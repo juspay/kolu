@@ -319,8 +319,8 @@ const useWorkSnapshots = createSharedRoot<Accessor<ReadonlyMap<WorkId, Work>>>(
  *  reading drops: a row memo outlives its work by the moment between the
  *  record leaving and the id list being folded again.
  *
- *  `equals` is what a reading that mints a CONTAINER per run (a work's notes,
- *  its joins, its setup answers) says to hold the previous one by: without
+ *  `equals` is what a reading that mints a CONTAINER per run (a work's joins,
+ *  its setup answers) says to hold the previous one by: without
  *  it every publish that re-runs a row hands the fold a new-but-equal array
  *  and the fold re-publishes too, which is the whole saving undone. */
 export const perWork = <T>(

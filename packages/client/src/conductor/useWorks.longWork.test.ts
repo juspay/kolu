@@ -10,7 +10,7 @@
  *
  *  So every row folds the SHARED SNAPSHOT instead (`createWorkRecord`, one
  *  node per event and per decision, read once for the app), and this file is
- *  the proof: a work of 102 events, the three deepest readings (`@` menu,
+ *  the proof: a work of 102 events, the two deepest readings (`@` menu,
  *  files) plus the answers, and no diagnostic. The siblings
  *  `useWorks.fleet.test.ts` and `useWorks.steady.test.ts` judge the other
  *  half — a fleet of works, each short.
