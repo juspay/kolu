@@ -237,39 +237,43 @@ export async function buildProfile(args: {
 }): Promise<BuiltProfile> {
   const { locked, host } = args;
   const what = `cannot build ${locked.reference} for ${args.hostSystem}`;
-  // `mkProfile`'s own `system` is the machine that BUILDS: this one, or the
-  // host itself when it is the one that can.
-  const system =
+  // ONE choice — where the build happens — deciding four facts: the `system`
+  // mkProfile builds for (the machine that BUILDS), the store Nix builds into
+  // (this one, or the host's over ssh, both evaluated here, so the flake and
+  // every plugin source stay local and are transferred), the env Nix's own ssh
+  // needs, and where the built `profile.json` is read.
+  const seat =
     host === undefined
-      ? "builtins.currentSystem"
-      : JSON.stringify(args.hostSystem);
-  const expr = `(builtins.getFlake ${JSON.stringify(`${args.flake}/${args.rev}`)}).lib.mkProfile { system = ${system}; hostSystem = ${JSON.stringify(args.hostSystem)}; profile = ${JSON.stringify(locked.tree)}; }`;
+      ? {
+          system: "builtins.currentSystem",
+          store: [] as readonly string[],
+          env: undefined,
+          profileJson: (path: string) =>
+            readFileSync(profileFile(path), "utf8"),
+        }
+      : {
+          system: JSON.stringify(args.hostSystem),
+          store: ["--eval-store", "auto", "--store", `ssh-ng://${host.ssh}`],
+          env: { NIX_SSHOPTS: nixSshOpts(host.keepalive) },
+          profileJson: (path: string) => profileOnHost(host, path),
+        };
+  const expr = `(builtins.getFlake ${JSON.stringify(`${args.flake}/${args.rev}`)}).lib.mkProfile { system = ${seat.system}; hostSystem = ${JSON.stringify(args.hostSystem)}; profile = ${JSON.stringify(locked.tree)}; }`;
   const out = await runNix(
     [
       "build",
       "--impure",
-      // Evaluated in THIS machine's store, built in the host's: the flake, its
-      // inputs and every plugin store path stay here and are transferred.
-      ...(host === undefined
-        ? []
-        : ["--eval-store", "auto", "--store", `ssh-ng://${host.ssh}`]),
+      ...seat.store,
       "--no-link",
       "--print-out-paths",
       "--expr",
       expr,
     ],
     what,
-    host === undefined
-      ? undefined
-      : { NIX_SSHOPTS: nixSshOpts(host.keepalive) },
+    seat.env,
   );
   const path = out.trim().split("\n").at(-1) ?? "";
   if (!path.startsWith("/"))
     throw new Error(`${what}: nix build printed no store path`);
-  const text =
-    host === undefined
-      ? readFileSync(profileFile(path), "utf8")
-      : await profileOnHost(host, path);
-  const file = parseProfileFile(text);
+  const file = parseProfileFile(await seat.profileJson(path));
   return { path, name: file.name, description: file.description };
 }
