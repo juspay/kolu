@@ -837,8 +837,10 @@ describeDaemon("createPtyHost", () => {
   it("keeps a program's status records: reports, a new prompt, and no words", async () => {
     host = createPtyHost({ log: silentLog });
     // `msg` rides every report and must reach no frame. The root goes
-    // `working`, a child reports `done`, then a new shell prompt (OSC 133 A)
-    // ends the `working` record and keeps the `done` one.
+    // `working`, a child reports `done` — twice, the second changing nothing —
+    // then a new shell prompt (OSC 133 A) ends the `working` record and keeps
+    // the `done` one. The second's pause leaves room to subscribe late while
+    // the root still stands.
     const { id } = host.spawn({
       shell: "/bin/sh",
       args: [
@@ -848,6 +850,8 @@ describeDaemon("createPtyHost", () => {
           "sleep 0.3",
           "printf '\\033]7501;state=done:id=sub:msg=U2VjcmV0\\007'",
           "sleep 0.3",
+          "printf '\\033]7501;state=done:id=sub:msg=U2VjcmV0\\007'",
+          "sleep 1",
           "printf '\\033]133;A\\007'",
           "sleep 5",
         ].join("; "),
@@ -855,40 +859,47 @@ describeDaemon("createPtyHost", () => {
       env: shellEnv,
       cwd: "/tmp",
     });
+    const working = { id: null, state: "working", kind: null, app: "prog" };
+    const both = [
+      working,
+      { id: "sub", state: "done", kind: null, app: "prog" },
+    ];
+    const last = [{ id: "sub", state: "done", kind: null, app: null }];
     const seen: (readonly ProgramStatusRecord[])[] = [];
-    const ended = (f: readonly ProgramStatusRecord[]): boolean =>
-      f.length === 1 && f[0]?.state === "done";
+    let lateWhileRootStood: readonly ProgramStatusRecord[] | undefined;
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const sub = yield* host.subscribeProgramStatus(id);
           seen.push(sub.current);
-          if (ended(sub.current)) return;
           const frames = subscribeFrames(sub.frames);
           yield* Effect.promise(() =>
             frames.until((f) => {
               seen.push(f);
-              return ended(f);
+              // A late subscriber, while the child takes the root's `app`:
+              // it must start from the view the frames carry, not the raw
+              // records (where the child's `app` is still null).
+              if (f.length === 2)
+                lateWhileRootStood = runScopedSync(
+                  host.subscribeProgramStatus(id),
+                ).current;
+              return f.length === 1 && f[0]?.state === "done";
             }, 5000),
           );
           frames.close();
         }),
       ),
     );
-    // While the root stood, the child took its `app`; with the root gone, the
-    // child has no ancestor left to take one from.
-    expect(seen).toContainEqual([
-      { id: null, state: "working", kind: null, app: "prog" },
-      { id: "sub", state: "done", kind: null, app: "prog" },
-    ]);
-    expect(seen.at(-1)).toEqual([
-      { id: "sub", state: "done", kind: null, app: null },
-    ]);
+    // One frame per change, from the empty set: the repeated `done` report
+    // changed nothing and sent nothing. While the root stood, the child took
+    // its `app`; with the root gone, it has no ancestor left to take one from.
+    expect(seen).toEqual([[], [working], both, last]);
+    expect(lateWhileRootStood).toEqual(both);
     for (const frame of seen)
       expect(JSON.stringify(frame)).not.toMatch(/msg|U2VjcmV0/);
     // A late subscriber starts from the set as it stands.
     expect(runScopedSync(host.subscribeProgramStatus(id)).current).toEqual(
-      seen.at(-1),
+      last,
     );
   });
 
