@@ -804,10 +804,13 @@ another, since the commands a profile puts on PATH are built where they run —
 then roots it here (`deliverClosure`, which only pins a profile this host built
 itself) — `packages/server/src/agentDelivery/` — and tells padi each step; padi
 records the set that landed. For its agents a host needs only the ssh login,
-`nix` on that login's PATH and outbound HTTPS to the cache — no flakes and no GitHub egress, for the agents or the profiles; a Linux
-host on Nix 2.17–2.34 needs no Nix settings (its paths are content-addressed);
-a Mac, or a Linux host on Nix 2.35+, must trust the login or the cache's key
-(`closureRoute`, for the package). A profile built on the machine running kolu
+`nix` on that login's PATH and outbound HTTPS to the cache — no flakes and no
+GitHub egress, for the agents or the profiles. A host that BUILDS its own
+profile also realises its derivations — a plugin reader and its Node, two npm
+sources, and each listed command's `bin/` — from its own Nix's substituters,
+building what none of them serves. A Linux host on Nix 2.17–2.34 needs no Nix
+settings (its paths are content-addressed); a Mac, or a Linux host on Nix 2.35+,
+must trust the login or the cache's key (`closureRoute`, for the package). A profile built on the machine running kolu
 is staged by the host's system and the Nix versions involved
 (`deliverClosure`): content-addressed to a Linux host when kolu-server's `nix`,
 its store's Nix and the host's all handle the same form (the same side of Nix

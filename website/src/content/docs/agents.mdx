@@ -89,9 +89,10 @@ reference.
 
 A host of the same kind of machine as the one running kolu takes that build as
 it is, so one build serves every such host. A host of another kind builds its
-own: the commands a profile puts on `PATH` are built for the machine that runs
-them. kolu sends it the sources, its Nix builds them, and the result stays
-there ([On other machines](#on-other-machines)).
+own, because the commands a profile puts on `PATH` are built for the machine
+that runs them. kolu sends it the sources; its own Nix realises the rest from
+its configured substituters, or compiles what none of them serves. The result
+stays there ([On other machines](#on-other-machines)).
 
 A terminal gets the built profiles as its `AI_PROFILE`, so starting an agent
 compiles nothing and works offline. A path is read on the machine running kolu,
@@ -162,16 +163,20 @@ running kolu delivers them.
    That cache holds everything the build needs, and the host reads no other.
 3. When the host is the same kind of machine as the one running kolu, your
    profiles go the same way: built here, then copied into its store over the
-   same login. Another kind of machine builds its own, from sources kolu sends
-   it, and nothing is copied.
+   same login. Another kind of machine builds its own: kolu sends it the
+   sources, and its Nix realises the result there. Nothing is copied.
 
 </Steps>
 
-A host needs only the ssh login, `nix` on the PATH of that login, and outbound
-HTTPS to the cache: no flakes and no GitHub access. A host of this machine's
-kind compiles nothing there; another kind compiles the commands its profiles
-list. A Mac must also trust the login or the cache's key before it takes the
-agents ([When a delivery fails](#when-a-delivery-fails)).
+A host needs the ssh login, `nix` on the PATH of that login, and no flakes and
+no GitHub access: kolu sends whatever is not already there. The agents, and the
+profiles of this machine's kind, come from agent-distro's cache over outbound
+HTTPS.
+
+A host of another kind also builds its own profiles, so it needs whatever its
+own Nix substitutes from (the caches in its `nix.conf`), and a way to build
+what none of them serves. A Mac must also trust the login or the cache's key
+before it takes the agents ([When a delivery fails](#when-a-delivery-fails)).
 
 Each host tab carries agent-distro's mark after the host name:
 
@@ -226,7 +231,7 @@ machine's host details, which carry the cause in full.
 | Cause | What to do |
 | --- | --- |
 | agent-distro has not published the agents for that kind of machine yet | Nothing; kolu tries again on its schedule. |
-| a profile would not build | Fix it or remove it. The cause is under its row in Settings ([Profiles](#profiles)). |
+| a profile would not build | Fix it or remove it. Where it failed decides where the cause is: this machine's build under its row in Settings ([Profiles](#profiles)), a host's own build in that machine's host details. |
 | the host could not reach the cache, or the download broke off | Nothing; kolu tries again. |
 | the host's Nix does not trust what it was sent | Add the login kolu connects as to its `nix.settings.trusted-users`, or agent-distro's cache key to `nix.settings.trusted-public-keys`. |
 
