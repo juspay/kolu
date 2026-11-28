@@ -46,6 +46,9 @@ import { type KoluWorld, POLL_TIMEOUT } from "../support/world.ts";
 
 /** Built at runtime so no typed line can carry it. */
 const UP_MARKER = ["agy", "e2e", "up"].join("-");
+/** What the fake prints once its status check is answered, or is not. */
+const CHECK_OK = ["agy", "e2e", "check", "ok"].join("-");
+const CHECK_FAILED = ["agy", "e2e", "check", "failed"].join("-");
 
 function antigravityDir(): string {
   const dir = process.env.KOLU_ANTIGRAVITY_DIR;
@@ -116,14 +119,15 @@ function newScratch(): void {
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), `kolu-agy-${process.pid}-`));
 }
 
-/** The file whose appearance lets the fake go on to its next part. */
-function goFile(): string {
+/** The file whose appearance lets the fake go on to its next part. A fake
+ *  with several parts waits on one named file each. */
+function goFile(name = "go"): string {
   if (!scratch) throw new Error("Start the process first");
-  return path.join(scratch, "go");
+  return path.join(scratch, name);
 }
 
-function signalGo(): void {
-  fs.writeFileSync(goFile(), "");
+function signalGo(name = "go"): void {
+  fs.writeFileSync(goFile(name), "");
 }
 
 /** A new conversation, created and held at once, as at a first prompt. */
@@ -235,6 +239,63 @@ When(
   "the running Antigravity process switches to the other conversation",
   function (this: KoluWorld) {
     signalGo();
+  },
+);
+
+/** An `agy` on a tool-calling turn that first asks the terminal whether it
+ *  takes status reports (OSC 7501), as the real one does at start, and stops
+ *  loudly unless an answer comes. Then it waits to report `blocked`, then
+ *  `working`, each on the scenario's word. */
+When(
+  "an Antigravity conversation with state {string} is running that checks for status reports",
+  async function (this: KoluWorld, state: string) {
+    newScratch();
+    fixture = writeAntigravityTranscript(
+      antigravityDir(),
+      state as AgentLifecycleState,
+    );
+    await startFakeAgy(this, [
+      ...fakeAgy.checkStatus(CHECK_OK, CHECK_FAILED),
+      ...startNew(fixture),
+      fakeAgy.waitFor(goFile("blocked")),
+      fakeAgy.report("state=blocked:kind=permission:app=antigravity"),
+      fakeAgy.waitFor(goFile("working")),
+      fakeAgy.report("state=working:app=antigravity"),
+    ]);
+  },
+);
+
+Then(
+  "the Antigravity process should have its status check answered",
+  async function (this: KoluWorld) {
+    const buf = await pollFor({
+      observe: () => readBufferText(this.page, ACTIVE_TERMINAL),
+      isDone: (b) =>
+        (b ?? "").includes(CHECK_OK) || (b ?? "").includes(CHECK_FAILED),
+      onTimeout: (last, ms) =>
+        new Error(
+          `Fake agy printed no check result after ${ms}ms: ${(last ?? "").slice(-400)}`,
+        ),
+      timeoutMs: POLL_TIMEOUT,
+    });
+    if (!(buf ?? "").includes(CHECK_OK))
+      throw new Error(
+        `kolu did not answer the status check: ${(buf ?? "").slice(-400)}`,
+      );
+  },
+);
+
+When(
+  "the running Antigravity process reports that it is blocked on the user",
+  function (this: KoluWorld) {
+    signalGo("blocked");
+  },
+);
+
+When(
+  "the running Antigravity process reports that it is working",
+  function (this: KoluWorld) {
+    signalGo("working");
   },
 );
 

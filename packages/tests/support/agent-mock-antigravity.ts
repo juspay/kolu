@@ -109,10 +109,10 @@ function linesInto(state: AgentLifecycleState): object[] {
     case "waiting":
       return [toolResult(), answer(false)];
     case "awaiting_user":
-      // Only the screen shows it — `agy`'s permission menu, while the
-      // tool-calling answer is the transcript's last line.
+      // Never in the transcript — `agy` says so in its own status report
+      // (OSC 7501) while the tool-calling answer is the last line.
       throw new Error(
-        "antigravity has no awaiting_user line — only its screen shows it",
+        "antigravity has no awaiting_user line — only its status report says it",
       );
   }
 }
@@ -184,6 +184,20 @@ export const fakeAgy = {
     `printf x > ${q(`${topFilePath(dir)}.tmp`)}`,
     `mv ${q(`${topFilePath(dir)}.tmp`)} ${q(topFilePath(dir))}`,
   ],
+  /** Ask the terminal whether it takes Program Status reports (OSC 7501 ;
+   *  ?), as `agy` does at start, and read the answer with the tty raw. Prints
+   *  `ok` when the answer is the protocol's `?` reply; prints `failed` and
+   *  exits when none comes within five seconds. */
+  checkStatus: (ok: string, failed: string): string[] => [
+    "stty raw -echo",
+    "printf '\\033]7501;?\\007'",
+    "reply=''",
+    "IFS= read -r -s -t 5 -d '\\' reply",
+    "stty sane",
+    `case "$reply" in $'\\e]7501;?'*) echo ${q(ok)} ;; *) echo ${q(failed)} ; exit 1 ;; esac`,
+  ],
+  /** One status report, BEL-ended as `agy` sends them. */
+  report: (pairs: string): string => `printf '\\033]7501;%s\\007' ${q(pairs)}`,
 };
 
 /** Remove every file a scenario made under `dir` but keep the directories:

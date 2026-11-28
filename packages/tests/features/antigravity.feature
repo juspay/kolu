@@ -1,7 +1,8 @@
 @antigravity-mock
 Feature: Antigravity CLI status detection
   When Google's Antigravity CLI (`agy`) is running in a terminal, the canvas
-  tile chrome shows its current state (thinking, tool use, waiting).
+  tile chrome shows its current state (thinking, tool use, waiting, awaiting
+  you).
 
   Requires KOLU_ANTIGRAVITY_DIR to point at a test-controlled directory and a
   fake `agy` binary (bash copy) that holds its conversation's presence lock
@@ -17,6 +18,20 @@ Feature: Antigravity CLI status detection
     Then the tile chrome should show an Antigravity indicator with state "tool_use"
     When the Antigravity conversation state changes to "waiting"
     Then the tile chrome should show an Antigravity indicator with state "waiting"
+    And there should be no page errors
+
+  # agy reports its own state into the terminal (OSC 7501) once the terminal
+  # answers its check. The transcript cannot see a permission menu: it reads
+  # tool_use throughout. The fake stops loudly when kolu does not answer, so
+  # this is the one test of kolu's answer reaching a program end to end.
+  Scenario: Tile chrome follows Antigravity's own status reports
+    When an Antigravity conversation with state "tool_use" is running that checks for status reports
+    Then the Antigravity process should have its status check answered
+    And the tile chrome should show an Antigravity indicator with state "tool_use"
+    When the running Antigravity process reports that it is blocked on the user
+    Then the tile chrome should show an Antigravity indicator with state "awaiting_user"
+    When the running Antigravity process reports that it is working
+    Then the tile chrome should show an Antigravity indicator with state "tool_use"
     And there should be no page errors
 
   # A fresh agy holds no conversation; its first prompt creates the lock it
