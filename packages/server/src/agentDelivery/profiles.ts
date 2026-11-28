@@ -10,7 +10,10 @@
  *   - BUILD (`buildProfile`): agent-distro's own `lib.mkProfile`, from the
  *     revision the host's package was published at, for the host's system,
  *     into a store path holding everything a launch reads — nothing is
- *     fetched, evaluated or compiled at launch.
+ *     fetched, evaluated or compiled at launch. A profile for another system
+ *     than this machine's is built in THAT host's store instead — its
+ *     `packages` (the commands a launch puts on PATH) can only be built by a
+ *     machine of that system, and no machine builds a Mac's binaries for it.
  *
  * Shipping the built path to a host is `./ops.ts`'s, beside the package's
  * pull. Every failure throws with Nix's own words — the cause on its first
@@ -33,6 +36,11 @@ import {
 } from "@juspay/agent-distro/profile/reference";
 import { failureMessage } from "@kolu/agent-distro/failure";
 import { parseProfileFile, profileFile } from "@kolu/agent-distro/profileFile";
+import {
+  buildSshProbeCommand,
+  nixSshOpts,
+  type SshKeepalive,
+} from "@kolu/surface-remote";
 
 /** A reference pinned: the tree it names (a store path, or a path on this
  *  machine) and, for a flake reference, the revision it was locked to. */
@@ -48,6 +56,19 @@ export interface BuiltProfile {
   readonly path: string;
   readonly name: string;
   readonly description: string;
+}
+
+/** A host to build a profile IN, when this machine cannot: the profile is for
+ *  a system this machine's Nix cannot build, and its `packages` can only be
+ *  built by a machine of that system. */
+export interface BuildHost {
+  /** The ssh destination of the host whose store the build belongs in. */
+  readonly ssh: string;
+  /** What words call the host. */
+  readonly label: string;
+  /** The dial's ssh dead-peer policy — the same one `./ops.ts` ships and pulls
+   *  over, so Nix's own ssh rides the one shared `ControlMaster`. */
+  readonly keepalive: SshKeepalive;
 }
 
 /** Nix's words for a failure — the cause's one line: its LAST `error:` and
@@ -73,6 +94,10 @@ const NIX_TIMEOUT_MS = 15 * 60_000;
 /** How much of Nix's output kolu reads before it gives up on the run. */
 const NIX_MAX_BUFFER = 64 * 1024 * 1024;
 
+/** One small file's text, read off a host over ssh (`cat`): long enough for a
+ *  slow link, never a hang. */
+const HOST_READ_TIMEOUT_MS = 60_000;
+
 /** A failed Nix run as one failure message: `what` and why — how the process
  *  ended when it was stopped (more output than kolu reads, the timeout, or a
  *  signal from elsewhere — the OOM killer, say), else Nix's own words — on the
@@ -94,25 +119,63 @@ export function nixFailure(
   return failureMessage(headline, stderr);
 }
 
-function runNix(args: readonly string[], what: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile(
-      "nix",
-      [...args],
-      {
-        timeout: NIX_TIMEOUT_MS,
-        maxBuffer: NIX_MAX_BUFFER,
-        encoding: "utf8",
-      },
-      (error, stdout, stderr) => {
-        if (error === null) resolve(stdout);
-        else
-          reject(
-            new Error(nixFailure(what, { stderr, error }, NIX_TIMEOUT_MS)),
-          );
-      },
-    );
-  });
+function runNix(
+  args: readonly string[],
+  what: string,
+  env?: Readonly<Record<string, string>>,
+): Promise<string> {
+  const { promise, resolve, reject } = Promise.withResolvers<string>();
+  execFile(
+    "nix",
+    [...args],
+    {
+      timeout: NIX_TIMEOUT_MS,
+      maxBuffer: NIX_MAX_BUFFER,
+      encoding: "utf8",
+      // `execFile`'s env REPLACES the process's, so it is handed everything
+      // Nix needs of it (PATH, HOME, …) plus the caller's own additions.
+      ...(env === undefined ? {} : { env: { ...process.env, ...env } }),
+    },
+    (error, stdout, stderr) => {
+      if (error === null) resolve(stdout);
+      else
+        reject(new Error(nixFailure(what, { stderr, error }, NIX_TIMEOUT_MS)));
+    },
+  );
+  return promise;
+}
+
+/** The `profile.json` a built profile has ON `host` — one `cat` over the dial's
+ *  ssh, for a profile this machine never held. That file is a SYMLINK into the
+ *  profile's own json tree (`mkProfile` joins them), which `nix store cat`
+ *  refuses as "not a regular file"; the host's own `cat` follows it. */
+function profileOnHost(host: BuildHost, profile: string): Promise<string> {
+  const file = profileFile(profile);
+  const { command, args } = buildSshProbeCommand(
+    { host: host.ssh, keepalive: host.keepalive },
+    "cat",
+    file,
+  );
+  const { promise, resolve, reject } = Promise.withResolvers<string>();
+  execFile(
+    command,
+    args,
+    { timeout: HOST_READ_TIMEOUT_MS, encoding: "utf8" },
+    (error, stdout, stderr) => {
+      if (error === null) resolve(stdout);
+      else
+        reject(
+          new Error(
+            nixFailure(
+              `the profile built on ${host.label} could not be read (${profile})`,
+              { stderr, error },
+              HOST_READ_TIMEOUT_MS,
+            ),
+          ),
+        );
+    },
+  );
+  return promise;
 }
 
 /** Pin `reference` — see the module header. What a reference names, the
@@ -147,28 +210,66 @@ export async function lockProfile(reference: string): Promise<LockedProfile> {
  *  from `flake` at `rev` — the revision the host's package was published at,
  *  so the same nixpkgs and the same plugin reader as the launcher that reads
  *  the profile there, and a launch fetches, evaluates and compiles nothing.
- *  A host of another system gets a profile built for this machine's, without
- *  packages — or, when it has packages for the host's system, mkProfile's
- *  refusal naming the profile and both systems (its `hostSystem`). Impure for
- *  `getFlake`, and for mkProfile locking a plugin named by a flake
+ *
+ *  WHERE the profile is built is `host`:
+ *
+ *   - absent: here, for this machine's own system — one build every host of
+ *     that system shares, and the answer Settings shows. `mkProfile` drops a
+ *     profile's `packages` when `hostSystem` is another system, and refuses
+ *     one that has any: this machine cannot build them (its `hostSystem`).
+ *   - present: in that host's own store — `--store ssh-ng://`, evaluated here
+ *     (which is where the flake and the plugins are fetched), built there,
+ *     for the host's own system. This is the only seat that can build the
+ *     packages a launch there puts on PATH, so a profile that has any is
+ *     never refused for the host it goes to. The result is in the host's
+ *     store before it ships, and `ship` only roots it there.
+ *
+ *  Impure for `getFlake`, and for mkProfile locking a plugin named by a flake
  *  reference. */
 export async function buildProfile(args: {
   readonly flake: string;
   readonly rev: string;
   readonly locked: LockedProfile;
   readonly hostSystem: string;
+  /** The host whose store the build belongs in, when this machine's Nix
+   *  cannot build the host's system (`./delivery.ts` compares them). */
+  readonly host?: BuildHost;
 }): Promise<BuiltProfile> {
-  const { locked } = args;
-  const expr = `(builtins.getFlake ${JSON.stringify(`${args.flake}/${args.rev}`)}).lib.mkProfile { system = builtins.currentSystem; hostSystem = ${JSON.stringify(args.hostSystem)}; profile = ${JSON.stringify(locked.tree)}; }`;
+  const { locked, host } = args;
+  const what = `cannot build ${locked.reference} for ${args.hostSystem}`;
+  // `mkProfile`'s own `system` is the machine that BUILDS: this one, or the
+  // host itself when it is the one that can.
+  const system =
+    host === undefined
+      ? "builtins.currentSystem"
+      : JSON.stringify(args.hostSystem);
+  const expr = `(builtins.getFlake ${JSON.stringify(`${args.flake}/${args.rev}`)}).lib.mkProfile { system = ${system}; hostSystem = ${JSON.stringify(args.hostSystem)}; profile = ${JSON.stringify(locked.tree)}; }`;
   const out = await runNix(
-    ["build", "--impure", "--no-link", "--print-out-paths", "--expr", expr],
-    `cannot build ${locked.reference} for ${args.hostSystem}`,
+    [
+      "build",
+      "--impure",
+      // Evaluated in THIS machine's store, built in the host's: the flake, its
+      // inputs and every plugin store path stay here and are transferred.
+      ...(host === undefined
+        ? []
+        : ["--eval-store", "auto", "--store", `ssh-ng://${host.ssh}`]),
+      "--no-link",
+      "--print-out-paths",
+      "--expr",
+      expr,
+    ],
+    what,
+    host === undefined
+      ? undefined
+      : { NIX_SSHOPTS: nixSshOpts(host.keepalive) },
   );
   const path = out.trim().split("\n").at(-1) ?? "";
   if (!path.startsWith("/"))
-    throw new Error(
-      `cannot build ${locked.reference} for ${args.hostSystem}: nix build printed no store path`,
-    );
-  const file = parseProfileFile(readFileSync(profileFile(path), "utf8"));
+    throw new Error(`${what}: nix build printed no store path`);
+  const text =
+    host === undefined
+      ? readFileSync(profileFile(path), "utf8")
+      : await profileOnHost(host, path);
+  const file = parseProfileFile(text);
   return { path, name: file.name, description: file.description };
 }

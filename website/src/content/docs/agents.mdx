@@ -81,12 +81,17 @@ list ends with a row saying so, which you cannot edit or remove.
 A repository's profile brings its own plugins and MCP servers, so open
 terminals only in repositories you trust, as with a `.envrc`.
 
-### Built once, by kolu
+### Where a profile is built
 
-The machine running kolu builds each profile: it fetches it, notes the revision
-it found, and builds it with agent-distro's own builder, which fetches any
-plugin the profile names by a flake reference. The result goes to every machine
-beside the agents ([On other machines](#on-other-machines)).
+kolu fetches each profile and notes the revision it found. agent-distro's own
+builder then builds it, fetching any plugin the profile names by a flake
+reference.
+
+A host of the same kind of machine as the one running kolu takes that build as
+it is, so one build serves every such host. A host of another kind builds its
+own: the commands a profile puts on `PATH` are built for the machine that runs
+them. kolu sends it the sources, its Nix builds them, and the result stays
+there ([On other machines](#on-other-machines)).
 
 A terminal gets the built profiles as its `AI_PROFILE`, so starting an agent
 compiles nothing and works offline. A path is read on the machine running kolu,
@@ -155,15 +160,18 @@ running kolu delivers them.
 2. Over the ssh login kolu already uses, the host downloads that build from
    agent-distro's binary cache and pins it against Nix's garbage collection.
    That cache holds everything the build needs, and the host reads no other.
-3. Your profiles go the same way, built here for the host's kind of machine and
-   copied into its store over the same login.
+3. When the host is the same kind of machine as the one running kolu, your
+   profiles go the same way: built here, then copied into its store over the
+   same login. Another kind of machine builds its own, from sources kolu sends
+   it, and nothing is copied.
 
 </Steps>
 
 A host needs only the ssh login, `nix` on the PATH of that login, and outbound
-HTTPS to the cache: no flakes, no GitHub access, nothing compiled on either
-side. A Mac must also trust the login or the cache's key
-([When a delivery fails](#when-a-delivery-fails)).
+HTTPS to the cache: no flakes and no GitHub access. A host of this machine's
+kind compiles nothing there; another kind compiles the commands its profiles
+list. A Mac must also trust the login or the cache's key before it takes the
+agents ([When a delivery fails](#when-a-delivery-fails)).
 
 Each host tab carries agent-distro's mark after the host name:
 
@@ -219,7 +227,6 @@ machine's host details, which carry the cause in full.
 | --- | --- |
 | agent-distro has not published the agents for that kind of machine yet | Nothing; kolu tries again on its schedule. |
 | a profile would not build | Fix it or remove it. The cause is under its row in Settings ([Profiles](#profiles)). |
-| a profile lists commands for the host's kind of machine | The machine running kolu cannot build those; the failure names it and both kinds of machine. |
 | the host could not reach the cache, or the download broke off | Nothing; kolu tries again. |
 | the host's Nix does not trust what it was sent | Add the login kolu connects as to its `nix.settings.trusted-users`, or agent-distro's cache key to `nix.settings.trusted-public-keys`. |
 
@@ -228,10 +235,14 @@ content-addressed, each store path named by the hash of what it holds. A Mac,
 and a Linux host on Nix 2.35 or later, gets the signed agents instead, and
 takes them only if its Nix trusts the login or the cache's key.
 
-A profile is built here and signed by no one. It goes content-addressed only
-when this machine's Nix and the host's sit on the same side of Nix 2.35, and as
-built otherwise, which a host takes only if its Nix trusts the login. A refusal
-names the versions that disagreed and the one-line fix.
+A profile for this machine's kind of machine is built here and signed by no
+one. It goes content-addressed only when this machine's Nix and the host's sit
+on the same side of Nix 2.35, and as built otherwise, which a host takes only
+if its Nix trusts the login. A refusal names the versions that disagreed and
+the one-line fix.
+
+A profile for another kind of machine is built by that host itself and never
+copied, so its Nix need trust nothing for it.
 
 ## Turning it off
 

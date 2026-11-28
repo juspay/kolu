@@ -8,9 +8,11 @@
  * told of each profile (`onResolution`); that upstream's index and each lock
  * are read ONCE per run (and reused within a schedule period for a host's
  * connect, afresh for the user's check and the schedule); that a build is
- * remembered by revision, tree and system; that a stack change is its own
- * delivery, the outdated run ending superseded; and that a re-check keeps the
- * answers Settings already has.
+ * remembered by revision, tree and system — and by host when it is made in
+ * that host's own store, which is where a profile for another system than this
+ * machine's must be built; that a stack change is its own delivery, the
+ * outdated run ending superseded; and that a re-check keeps the answers
+ * Settings already has.
  */
 
 import assert from "node:assert";
@@ -77,6 +79,7 @@ function fakeOps(
       rev: string;
       locked: LockedProfile;
       hostSystem: string;
+      host?: { ssh: string; label: string };
     }) => BuiltProfile | Error | undefined;
     ship?: (args: {
       ssh: string;
@@ -88,7 +91,12 @@ function fakeOps(
 ) {
   const reads: string[] = [];
   const locks: string[] = [];
-  const builds: { rev: string; tree: string; hostSystem: string }[] = [];
+  const builds: {
+    rev: string;
+    tree: string;
+    hostSystem: string;
+    host: { ssh: string; label: string } | undefined;
+  }[] = [];
   const shipped: {
     ssh: string;
     system: string;
@@ -127,6 +135,7 @@ function fakeOps(
         rev: args.rev,
         tree: args.locked.tree,
         hostSystem: args.hostSystem,
+        host: args.host,
       });
       const answer = opts.build?.(args);
       if (answer instanceof Error) throw answer;
@@ -445,16 +454,19 @@ describe("createAgentDelivery — the profiles", () => {
     });
     expect(await delivery.run({ trigger: "user" })).toEqual(["landed"]);
     // Each profile is built for the host's system with agent-distro at the
-    // revision the host's package was published at.
+    // revision the host's package was published at — in the box's own store,
+    // this machine's Nix being no aarch64-linux machine.
     expect(nix.builds).toContainEqual({
       rev: REV,
       tree: treeOf(JUSPAY),
       hostSystem: "aarch64-linux",
+      host: { ssh: "box", label: "box" },
     });
     expect(nix.builds).toContainEqual({
       rev: REV,
       tree: MINE,
       hostSystem: "aarch64-linux",
+      host: { ssh: "box", label: "box" },
     });
     // Shipped in stack order, every one before the package is pulled.
     expect(nix.steps).toEqual([
@@ -525,6 +537,52 @@ describe("createAgentDelivery — the profiles", () => {
     expect(
       nix.builds.filter((b) => b.hostSystem === "aarch64-darwin"),
     ).toHaveLength(2);
+  });
+
+  it("a profile for another system is built in that host's own store — each such host builds its own, and a profile for this machine's system is still built here once", async () => {
+    const nix = fakeOps({
+      systems: {
+        box: "x86_64-linux",
+        mac: "aarch64-darwin",
+        imac: "aarch64-darwin",
+      },
+    });
+    const hosts = [
+      fakeHost("remote:box", "box"),
+      fakeHost("remote:mac", "mac"),
+      fakeHost("remote:imac", "imac"),
+    ];
+    const { delivery } = setup({
+      ops: nix.ops,
+      hosts: hosts.map((h) => h.host),
+      stack: () => [JUSPAY],
+    });
+    expect(await delivery.run({ trigger: "user" })).toEqual([
+      "landed",
+      "landed",
+      "landed",
+    ]);
+    // A host of this machine's system takes the build made here: one build,
+    // shared with Settings' own answer.
+    expect(nix.builds.filter((b) => b.hostSystem === "x86_64-linux")).toEqual([
+      {
+        rev: REV,
+        tree: treeOf(JUSPAY),
+        hostSystem: "x86_64-linux",
+        host: undefined,
+      },
+    ]);
+    // Neither Mac can take a build from anywhere but itself — a profile's
+    // packages are built by the machine that runs them — so each names the
+    // host whose store the build belongs in, and they share nothing.
+    const macs = nix.builds.filter((b) => b.hostSystem === "aarch64-darwin");
+    expect(macs.map((b) => b.host)).toEqual(
+      expect.arrayContaining([
+        { ssh: "mac", label: "mac" },
+        { ssh: "imac", label: "imac" },
+      ]),
+    );
+    expect(macs).toHaveLength(2);
   });
 
   it("a profile that will not build fails that host, naming the reference — and nothing past it ships, nor is the package pulled", async () => {
