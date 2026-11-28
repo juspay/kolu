@@ -7,7 +7,7 @@
  * Pure observer: never creates a path under `agy`'s app data directory.
  */
 
-import { Schema } from "effect";
+import { agentInfoEqual } from "anyagent";
 import {
   COALESCE_DEBOUNCE_MS,
   COALESCE_MAX_WAIT_MS,
@@ -21,11 +21,8 @@ import {
   readAntigravityFold,
   readStartedAt,
 } from "./core.ts";
-import { type AntigravityInfo, AntigravityInfoSchema } from "./schemas.ts";
+import type { AntigravityInfo } from "./schemas.ts";
 import { readTitle } from "./title.ts";
-
-/** Equality over every field of `AntigravityInfo`, derived from its schema. */
-const sameInfo = Schema.toEquivalence(AntigravityInfoSchema);
 
 export interface AntigravityWatcher {
   readonly session: AntigravitySession;
@@ -56,7 +53,7 @@ export function createAntigravityWatcher(
       contextTokens: fold.contextTokens,
       startedAt: readStartedAt(session, log),
     };
-    if (lastInfo !== null && sameInfo(info, lastInfo)) return;
+    if (agentInfoEqual(info, lastInfo)) return;
     lastInfo = info;
     log?.debug(
       {
