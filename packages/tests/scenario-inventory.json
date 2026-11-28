@@ -13654,6 +13654,18 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "24ce008a1b46e6d8b7fa7c3b2392082a413662bd"
+    },
+    {
+      "revisionId": "revision-585902da85d77c42080f",
+      "scenarioKey": "scenario-5a494b6acc8d2ba85066",
+      "feature": "features/antigravity.feature",
+      "scenario": "Tile chrome follows Antigravity's own status reports",
+      "kind": "scenario",
+      "tags": ["@antigravity-mock"],
+      "bodyHash": "28cc26d038b1bb920bc59ffed11513530fd6b718cae7aac608b6487ca938b8f2",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "55730e5c93b7a291d70d46b9ee2636cbe9e3cc29"
     }
   ]
 }
