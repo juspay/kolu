@@ -797,21 +797,27 @@ Agents setting's profiles, built, in its `AI_PROFILE`
 binding kolu-server reads the host's build of the package off agent-distro's
 published index (content-addressed for Linux, signed for a Mac) and has this
 host pull it from agent-distro's cache over ssh (`@kolu/surface-remote`'s
-`pullClosure`), locks and BUILDS each profile itself (agent-distro's
-`lib.mkProfile`, at the package's revision, for this host's system) and ships it
-here (`deliverClosure`), rooted — `packages/server/src/agentDelivery/` — and
-tells padi each step; padi records the set that landed. For its agents a host
-needs only the ssh login, `nix` on that login's PATH and outbound HTTPS to the
-cache — no flakes and no GitHub egress, for the agents or the profiles; a Linux
-host on Nix 2.17–2.34 needs no Nix settings (its paths are content-addressed);
-a Mac, or a Linux host on Nix 2.35+, must trust the login or the cache's key
-(`closureRoute`, for the package). A profile kolu built is staged by the host's
-system and the Nix versions involved (`deliverClosure`): content-addressed to a
-Linux host when kolu-server's `nix`, its store's Nix and the host's all handle
-the same form (the same side of Nix 2.35), else as built here — signed by no
-one, so the host takes it only when its Nix trusts the login; to a Mac always
-as built. Two cells, two procedures (`padiSurface` 7.0, `models` since 7.6)
-and one spawn layer carry it; the module is `src/agentDistro/`.
+`pullClosure`), locks each profile and has it BUILT for this host's system
+(agent-distro's `lib.mkProfile`, at the package's revision) — on the machine
+running kolu when that is a machine of this system, and by THIS host when it is
+another, since the commands a profile puts on PATH are built where they run —
+then roots it here (`deliverClosure`, which only pins a profile this host built
+itself) — `packages/server/src/agentDelivery/` — and tells padi each step; padi
+records the set that landed. For its agents a host needs only the ssh login,
+`nix` on that login's PATH and outbound HTTPS to the cache — no flakes and no
+GitHub egress, for the agents or the profiles. A host that BUILDS its own
+profile also realises its derivations — a plugin reader and its Node, two npm
+sources, and each listed command's `bin/` — from its own Nix's substituters,
+building what none of them serves. A Linux host on Nix 2.17–2.34 needs no Nix
+settings (its paths are content-addressed); a Mac, or a Linux host on Nix 2.35+,
+must trust the login or the cache's key (`closureRoute`, for the package). A profile built on the machine running kolu
+is staged by the host's system and the Nix versions involved
+(`deliverClosure`): content-addressed to a Linux host when kolu-server's `nix`,
+its store's Nix and the host's all handle the same form (the same side of Nix
+2.35), else as built here — signed by no one, so the host takes it only when
+its Nix trusts the login; to a Mac always as built. Two cells, two procedures
+(`padiSurface` 7.0, `models` since 7.6) and one spawn layer carry it; the module
+is `src/agentDistro/`.
 
 - **`agentDistro` (memory-only, `get`/`set`)** — the Agents setting
   (`{ enabled, profiles }`: the harnesses on or off, and the stack of profile

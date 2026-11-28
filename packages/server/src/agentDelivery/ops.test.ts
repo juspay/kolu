@@ -1,17 +1,27 @@
 /** The real ops: the index read — which package a host pulls, read off
  *  agent-distro's index over HTTPS (a 200 is the paths, a 404 says "not
  *  published", anything else is loud) — the words a pull that did not land is
- *  reported in, and how a profile built here is shipped to a host and the
- *  words a refusal is reported in. */
+ *  reported in, and how a profile is built (here, or in a host's own store)
+ *  and shipped, with the words a refusal is reported in. */
 
-import { deliverClosure, pullClosure } from "@kolu/surface-remote";
+import {
+  deliverClosure,
+  DEFAULT_SSH_KEEPALIVE,
+  pullClosure,
+} from "@kolu/surface-remote";
 import { describe, expect, it, vi } from "vitest";
 import { readPublishedPackage, realDeliveryOps } from "./ops.ts";
+import { buildProfile } from "./profiles.ts";
 
 vi.mock("@kolu/surface-remote", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@kolu/surface-remote")>()),
   pullClosure: vi.fn(),
   deliverClosure: vi.fn(),
+}));
+
+vi.mock("./profiles.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./profiles.ts")>()),
+  buildProfile: vi.fn(),
 }));
 
 const INDEX = "https://raw.githubusercontent.com/juspay/agent-distro/ca-index";
@@ -56,6 +66,54 @@ const ops = realDeliveryOps({
   index: INDEX,
   cache: { url: CACHE, publicKey: KEY },
   schedule: { periodSeconds: 21600, offsetSeconds: 7200 },
+});
+
+describe("realDeliveryOps.build", () => {
+  const LOCKED = {
+    reference: "github:juspay/skills",
+    tree: "/nix/store/src-skills",
+    rev: "c".repeat(40),
+  };
+
+  it("gives the profile builder this machine's seat when the host is of this machine's system", async () => {
+    vi.mocked(buildProfile).mockResolvedValueOnce({
+      path: "/nix/store/here-profile",
+      name: "skills",
+      description: "d",
+    });
+    await ops.build({
+      rev: LOCKED.rev,
+      locked: LOCKED,
+      hostSystem: "x86_64-linux",
+    });
+    expect(buildProfile).toHaveBeenCalledWith({
+      flake: "github:juspay/agent-distro",
+      rev: LOCKED.rev,
+      locked: LOCKED,
+      hostSystem: "x86_64-linux",
+    });
+  });
+
+  it("gives it the HOST's store and the dial's ssh policy for another system — dropping either is the Mac delivery failing again", async () => {
+    vi.mocked(buildProfile).mockResolvedValueOnce({
+      path: "/nix/store/on-mac-profile",
+      name: "skills",
+      description: "d",
+    });
+    await ops.build({
+      rev: LOCKED.rev,
+      locked: LOCKED,
+      hostSystem: "aarch64-darwin",
+      host: { ssh: "ci@mac", label: "mac" },
+    });
+    expect(buildProfile).toHaveBeenCalledWith({
+      flake: "github:juspay/agent-distro",
+      rev: LOCKED.rev,
+      locked: LOCKED,
+      hostSystem: "aarch64-darwin",
+      host: { ssh: "ci@mac", label: "mac", keepalive: DEFAULT_SSH_KEEPALIVE },
+    });
+  });
 });
 
 describe("realDeliveryOps.pull", () => {
@@ -159,10 +217,12 @@ describe("realDeliveryOps.pull", () => {
 
 describe("realDeliveryOps.ship", () => {
   const BUILT = "/nix/store/p0p0p0p0p0p0p0p0p0p0p0p0p0p0p0p0-agent-profile";
+  const REF = "github:juspay/skills";
   const ship = (
     system = "x86_64-linux",
     ssh = "ci@box",
-    reference = "github:juspay/skills",
+    reference = REF,
+    hostBuilt = false,
   ) =>
     ops.ship({
       ssh,
@@ -170,6 +230,7 @@ describe("realDeliveryOps.ship", () => {
       hostNix: { system, nixVersion: "2.34.8" },
       reference,
       path: BUILT,
+      hostBuilt,
       onProgress: () => {},
     });
   const delivered = () => vi.mocked(deliverClosure).mock.calls.at(-1)?.[0];
@@ -232,6 +293,33 @@ describe("realDeliveryOps.ship", () => {
     expect(await ship()).toEqual({
       ok: false,
       message: `the machine running kolu could not stage ${BUILT} for box: ca hash mismatch importing path '/nix/store/hb9w44irkq2r97yl6q0hghgf8f2lxrvg-python3.14-cyclopts-5.4.0'`,
+    });
+  });
+
+  it("a profile the host built and no longer holds names that host — this machine never had it to send", async () => {
+    vi.mocked(deliverClosure).mockResolvedValueOnce({
+      ok: false,
+      kind: "not-delivered",
+      reason: "no local copy of the profile to ship",
+      at: "sender",
+      asBuiltBecause: null,
+    });
+    expect(await ship("aarch64-darwin", "ci@mac", REF, true)).toEqual({
+      ok: false,
+      message: `box no longer holds the ${REF} profile it built (${BUILT}) — that machine's own store is the only place it was, so there is nothing here to send, and the next delivery builds it there again: no local copy of the profile to ship`,
+    });
+  });
+
+  it("a host-built profile whose host could not be asked is that host's words too, never a staging failure here", async () => {
+    vi.mocked(deliverClosure).mockResolvedValueOnce({
+      ok: false,
+      kind: "failed",
+      reason: "ssh dropped",
+      cause: "network",
+    });
+    expect(await ship("aarch64-darwin", "ci@mac", REF, true)).toEqual({
+      ok: false,
+      message: `box could not be asked for the ${REF} profile it built (${BUILT}): ssh dropped`,
     });
   });
 
