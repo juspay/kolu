@@ -133,6 +133,12 @@ const DECLARED_ALLOWED = new Set([
   "@kolu/url-shape",
   "@kolu/surface-daemon",
   "@kolu/surface-daemon-supervisor",
+  // The Program Status Protocol's record type, which `anyagent`'s adapter
+  // contract names (`programStatus.apply(info, records)`). A zero-dependency
+  // leaf; the contract imports it through the `node:`-free `./programStatus`
+  // subpath, the same shape as `kolu-io/types` below, so a consumer's `tsc`
+  // compiles one module. Added by juspay/kolu#2443.
+  "@kolu/terminal-protocol",
   "@kolu/terminal-vocab",
   "@kolu/log",
   "@kolu/shell-quote",
@@ -228,6 +234,8 @@ const IMPORTED_ALLOWED = new Set([
   "@kolu/surface",
   "@kolu/surface-daemon",
   "@kolu/surface-daemon-supervisor",
+  // Reached through `anyagent`'s contract (see DECLARED_ALLOWED).
+  "@kolu/terminal-protocol",
   "@kolu/terminal-vocab",
   // Reached through the grafted odu trio's `surface` modules (kolu imports
   // their schemas; see DECLARED_ALLOWED).
