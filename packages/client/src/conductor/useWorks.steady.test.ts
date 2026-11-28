@@ -44,7 +44,7 @@ import {
   type WorkKey,
   workIdOf,
 } from "kolu-work";
-import { flush } from "solid-js";
+import { flush, OBSERVE } from "solid-js";
 import { expect, it, vi } from "vitest";
 
 /** The bound views this file serves, filled in once the mirrors below are
@@ -86,6 +86,19 @@ import {
   useWorkMentions,
   useWorkSplit,
 } from "./useWorks";
+
+/** HOW MANY TIMES A NAMED MEMO HAS RUN, from the engine's own `rerun`
+ *  records. A work's file-holder row is a memo named `fileHoldersByWork.row`
+ *  (`perWork` names its rows after the reading), and the published index
+ *  rebuilds its per-path lists on every run, so the rows themselves are what
+ *  say which works a move re-read. */
+const runs = new Map<string, number>();
+if (OBSERVE === undefined)
+  throw new Error("Solid's development build is not loaded");
+OBSERVE.records.subscribe("rerun", (event) => {
+  runs.set(event.nodeName, (runs.get(event.nodeName) ?? 0) + 1);
+});
+const ranFor = (name: string): number => runs.get(name) ?? 0;
 
 const HOST = "local";
 const T0 = Date.UTC(2026, 10, 20, 9, 0, 0);
@@ -333,7 +346,14 @@ it("holds every reading when one work's timeline moves", async () => {
   expect(split.done()).toBe(before.done);
 
   // And an event that DOES say something moves that work's reading alone:
-  // the other twenty-nine rows are the very objects they were.
+  // the other twenty-nine rows are the very objects they were. Each row is a
+  // `fileHoldersByWork.row` memo, so ONE re-run is the moved work's own; the
+  // other works' paths still name exactly the works they named.
+  const rowRunsBefore = ranFor("fileHoldersByWork.row");
+  const othersBefore = new Map(
+    [...before.holders].filter(([, holders]) => !holders.includes(moved)),
+  );
+  expect(othersBefore.size).toBeGreaterThan(0);
   await publish(moved, {
     at: at(500),
     by: "agent",
@@ -343,6 +363,9 @@ it("holds every reading when one work's timeline moves", async () => {
   });
 
   expect(raised()).toEqual([]);
+  expect(ranFor("fileHoldersByWork.row") - rowRunsBefore).toBe(1);
+  for (const [path, list] of othersBefore)
+    expect(holders().get(path)).toEqual(list);
   expect(holders().size).toBe(before.holders.size + 1);
   expect([...(holders().get("/home/code/kolu/work-0/done.md") ?? [])]).toEqual([
     moved,
