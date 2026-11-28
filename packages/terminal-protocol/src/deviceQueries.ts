@@ -2,10 +2,11 @@
  * The device-query matrix — which terminal queries kolu answers, and which it
  * deliberately leaves silent. This table IS the policy; the implementations
  * that honor it live elsewhere (the headless's native answerers + the
- * pty-host's XTVERSION handler; the client-side duplicate suppression in
- * `responseFilter.ts`), and `kaval`'s device-query contract tests
- * execute this table against a real headless so the policy and the
- * implementation cannot drift apart.
+ * pty-host's XTVERSION and program-status handlers; the client-side duplicate
+ * suppression in `responseFilter.ts`), and `kaval`'s device-query contract
+ * tests execute this table against a real headless (and a real program, for
+ * the host-answered rows) so the policy and the implementation cannot drift
+ * apart.
  *
  * Every query class the client filter suppresses sits in exactly one arm:
  *
@@ -21,6 +22,8 @@
  * A new suppressed class in `responseFilter.ts` MUST land in one arm here
  * (and thereby in the pty-host contract tests) before it ships.
  */
+import { PROGRAM_STATUS_CHECK_REPLY } from "./programStatus.ts";
+
 export interface DeviceQueryProbe {
   /** Human-readable class name, for test output. */
   name: string;
@@ -45,4 +48,27 @@ export const SILENT_DEVICE_QUERIES: readonly DeviceQueryProbe[] = [
   { name: "OSC 4 palette", query: "\x1b]4;1;?\x07" },
   { name: "win size px (14t)", query: "\x1b[14t" },
   { name: "win size chars (18t)", query: "\x1b[18t" },
+];
+
+/** A query the pty-host answers ITSELF, with fixed bytes, because the headless
+ *  has no answerer for it. `reply` is exactly what the program receives. */
+export interface HostAnsweredQuery extends DeviceQueryProbe {
+  reply: string;
+}
+
+/** Queries the pty-host answers itself — written straight to the child, never
+ *  through the headless (whose OSC replies are dropped). The mirroring
+ *  clients' own answers to them are suppressed (`responseFilter.ts`), so the
+ *  program hears exactly one. */
+export const HOST_ANSWERED_DEVICE_QUERIES: readonly HostAnsweredQuery[] = [
+  {
+    name: "OSC 7501 program-status check (BEL)",
+    query: "\x1b]7501;?\x07",
+    reply: PROGRAM_STATUS_CHECK_REPLY,
+  },
+  {
+    name: "OSC 7501 program-status check (ST)",
+    query: "\x1b]7501;?\x1b\\",
+    reply: PROGRAM_STATUS_CHECK_REPLY,
+  },
 ];

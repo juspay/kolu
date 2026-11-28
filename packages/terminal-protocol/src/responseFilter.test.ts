@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { PROGRAM_STATUS_CHECK_REPLY } from "./programStatus.ts";
 import {
   createTerminalResponseStripper,
   isTerminalQueryResponse,
@@ -25,6 +26,8 @@ describe("isTerminalQueryResponse — suppressed responses", () => {
     ["OSC 4 palette colour reply", `${ESC}]4;1;rgb:cccc/0000/0000${ST}`],
     ["XTVERSION (DCS > | … ST)", `${ESC}P>|xterm(370)${ST}`],
     ["DECRQSS reply (DCS 1$r … ST)", `${ESC}P1$r0;1m${ST}`],
+    ["the program-status reply kolu gives (OSC 7501 ; ? …)", PROGRAM_STATUS_CHECK_REPLY],
+    ["a program-status reply, BEL-terminated", `${ESC}]7501;?${BEL}`],
   ])("suppresses %s", (_label, payload) => {
     expect(isTerminalQueryResponse(payload)).toBe(true);
   });
@@ -58,6 +61,8 @@ describe("isTerminalQueryResponse — real input passes through", () => {
     // OSC 7 (cwd) / OSC 0/2 (title) sets are program output too — also not
     // colour replies, so they pass through.
     ["OSC 0 title set", `${ESC}]0;my title${BEL}`],
+    // A program-status REPORT is program output, not a reply — only `?…` is.
+    ["an OSC 7501 report", `${ESC}]7501;state=idle${ST}`],
   ])("forwards %s", (_label, payload) => {
     expect(isTerminalQueryResponse(payload)).toBe(false);
   });
@@ -122,6 +127,18 @@ describe("createTerminalResponseStripper — streaming raw-tty strip", () => {
   it("forwards OSC 52 clipboard reply (browser-only, must reach the PTY)", () => {
     const osc52 = `${ESC}]52;c;Zm9v${ST}`;
     expect(run([osc52])).toBe(osc52);
+  });
+
+  it("drops a program-status reply whole and split across reads, OSC 52 beside it kept", () => {
+    const osc52 = `${ESC}]52;c;Zm9v${ST}`;
+    expect(run([PROGRAM_STATUS_CHECK_REPLY])).toBe("");
+    expect(
+      run([
+        PROGRAM_STATUS_CHECK_REPLY.slice(0, 20),
+        PROGRAM_STATUS_CHECK_REPLY.slice(20, -1),
+        `${PROGRAM_STATUS_CHECK_REPLY.slice(-1)}${osc52}`,
+      ]),
+    ).toBe(osc52);
   });
 
   it("forwards a real keystroke typed in the same burst as the detach-arming Enter", () => {

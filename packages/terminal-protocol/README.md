@@ -23,15 +23,16 @@ It exists because that policy was one concept fragmented across four packages �
                    suppress the duplicate before it reaches the PTY
 ```
 
-Every suppressed query class sits in exactly one arm — **answered** (one answerer: the headless) or **uniformly silent** (zero answerers) — never in a state where a blocking TUI waits forever. That matrix is **data** here and is executed against a real headless by `kaval`'s device-query contract tests, so policy and implementation cannot drift.
+Every suppressed query class sits in exactly one arm — **answered** (one answerer: the headless, or the pty-host itself for XTVERSION and the program-status check) or **uniformly silent** (zero answerers) — never in a state where a blocking TUI waits forever. That matrix is **data** here and is executed against a real headless (and, for the host-answered rows, a real program) by `kaval`'s device-query contract tests, so policy and implementation cannot drift.
 
 ## Modules (one per concern)
 
 | Module | Owns | Consumers |
 | --- | --- | --- |
-| `responseFilter` | The query-reply grammars (CSI / OSC-colour / DCS) + two suppression entry points: `isTerminalQueryResponse` (whole-payload, for xterm `onData` — one discrete event per call) and `createTerminalResponseStripper` (streaming, boundary-aware, for raw tty reads where replies split/coalesce). | browser `Terminal.tsx` · kaval-tui `attach` |
+| `responseFilter` | The query-reply grammars (CSI / OSC-colour / OSC 7501 check reply / DCS) + two suppression entry points: `isTerminalQueryResponse` (whole-payload, for xterm `onData` — one discrete event per call) and `createTerminalResponseStripper` (streaming, boundary-aware, for raw tty reads where replies split/coalesce). | browser `Terminal.tsx` · kaval-tui `attach` |
 | `headlessReplies` | `shouldForwardHeadlessReply` — the server-side forward/drop policy for replies the headless mirror generates. | `kaval` |
-| `deviceQueries` | `ANSWERED_DEVICE_QUERIES` / `SILENT_DEVICE_QUERIES` — the matrix as data. | `kaval` contract tests |
+| `deviceQueries` | `ANSWERED_DEVICE_QUERIES` / `SILENT_DEVICE_QUERIES` / `HOST_ANSWERED_DEVICE_QUERIES` (queries the pty-host answers itself, with the exact `reply` bytes) — the matrix as data. | `kaval` contract tests |
+| `programStatus` | The [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501, revision 0.4): `PROGRAM_STATUS_CHECK_REPLY` (the fixed answer to a program's `?` check), `parseProgramStatus` (one sequence → a check, a report, or nothing, per the protocol's pair, id, value and limit rules), and the records a terminal holds — `applyProgramStatusReport` (replace by id, `clear` with descendants, least-recently-updated out past 64), `onShellPrompt` (OSC 133 `A` drops `working`/`blocked`), `NO_PROGRAM_STATUS` (a full reset), `programStatusView` (`app` inherited from the nearest ancestor). A record holds `id`, `state`, `kind`, `app` only: `msg`, `title` and `progress` are checked, then dropped. | `kaval` (per-terminal records) |
 | `bracketedPaste` | The `?2004` paste delimiters (`ESC [200~` / `ESC [201~`), and `createPasteTracker` — the one incremental matcher that follows them through a stream fed a unit at a time, markers split across reads included. | kaval-tui escape scanner · kolu-server paste injection · `submitInput` |
 | `keyInput` | The named-key → bytes table (`NAMED_KEY_BYTES`), the Ctrl/Meta folds (`controlByte` / `metaByte`), and the one name/chord grammar over them (`encodeKey`, with its drift-guarded `ACCEPTED_KEY_NAMES` help vocabulary). | browser sticky modifiers · mobile key bar · kaval-tui `send --key` · kolu-mcp `lifecycle_sendInput` |
 | `submitInput` | `createSubmitScanner(keys)` — whether a write to a terminal SUBMITS: one of the given keys (by name — the CALLER owns which keys submit; padi passes the agent registry's) typed unmodified outside a paste, never a pasted line or an Alt chord. Stateful across writes for the paste, per write for the Alt prefix; refuses a key that is not one code unit. | padi's input seam (an agent goes `prompted` the moment a prompt is submitted to it) |
@@ -43,6 +44,7 @@ What deliberately does *not* live here: the ssh-style `~.` escape state machine 
 
 - **One answerer or none.** A new suppressed class in `responseFilter` MUST land in one arm of `deviceQueries` (and thereby in the pty-host contract tests) before it ships — the failure mode is a TUI blocking forever on a query nobody answers.
 - **OSC 52 (clipboard) is NOT suppressed**: only the browser can answer it; its reply must reach the PTY.
+- **The program-status reply carries nothing from any report** — fixed bytes, always ended with `ESC \`. A report's free text never leaves `parseProgramStatus`.
 - **staleKey participation.** This package is hashed into `kaval`'s build id (derived from kaval's `dependencies` closure in `default.nix`; the manifest edges are guarded by kaval's `buildId.closure.test.ts`): a protocol change here is observable daemon behaviour, so it must flip the daemon-staleness key.
 - **Browser-safe by tree-shaking.** Tables and predicates are plain strings; the one byte-level member (the streaming stripper, `Buffer` in) is Node-side only and `sideEffects: false` keeps it out of the browser bundle.
 
