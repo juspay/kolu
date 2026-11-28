@@ -328,6 +328,24 @@ export function servePtyHost(deps: InProcessPtyHostDeps) {
             }),
           ),
       },
+      // Program Status records — the current set first (empty included, so a
+      // consumer always learns where it stands), then the whole set again on
+      // each change. A reconnect re-reads the current set, so a missed frame
+      // cannot leave a stale record behind.
+      programStatus: {
+        source: (input) =>
+          Stream.unwrap(
+            Effect.gen(function* () {
+              requirePtySync(input.id as PtyId);
+              const sub = yield* host.subscribeProgramStatus(input.id);
+              return Stream.make(sub.current).pipe(
+                Stream.concat(
+                  endOnOverflow("programStatus", input.id)(sub.frames),
+                ),
+              );
+            }),
+          ),
+      },
       // Foreground samples — a current snapshot first so a freshly-wired
       // consumer warms its cache immediately, then live deltas (a duplicate
       // snapshot is harmless: the consumer's reconcile is idempotent).

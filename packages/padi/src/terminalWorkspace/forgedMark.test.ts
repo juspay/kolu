@@ -17,6 +17,7 @@
  */
 
 import { inMemoryChannel } from "@kolu/surface/server";
+import type { ProgramStatusRecord } from "@kolu/terminal-protocol";
 import {
   type ActivityFeed,
   composeTerminalMetadata,
@@ -175,6 +176,7 @@ describe("a forged 633;E mark", () => {
       cwd: inMemoryChannel<string>(),
       title: inMemoryChannel<string>(),
       commandRun: inMemoryChannel<string>(),
+      programStatus: inMemoryChannel<readonly ProgramStatusRecord[]>(),
       foreground: inMemoryChannel<ForegroundSample>(),
       ports: inMemoryChannel<TerminalPorts>(),
       grid: inMemoryChannel<TerminalGrid>(),
@@ -245,6 +247,7 @@ describe("a forged 633;E mark", () => {
       cwd: inMemoryChannel<string>(),
       title: inMemoryChannel<string>(),
       commandRun: inMemoryChannel<string>(),
+      programStatus: inMemoryChannel<readonly ProgramStatusRecord[]>(),
       foreground: inMemoryChannel<ForegroundSample>(),
       ports: inMemoryChannel<TerminalPorts>(),
       grid: inMemoryChannel<TerminalGrid>(),

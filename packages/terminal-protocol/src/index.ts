@@ -25,6 +25,10 @@
  *    to know an agent was handed a prompt before its transcript says so.
  *  - `readingReports`  — the focus and mouse-wheel reports a terminal sends
  *    on a READER's behalf, which a gate on a person's typing lets through.
+ *  - `programStatus`   — the Program Status Protocol (OSC 7501): the fixed
+ *    reply to a program's support check, the parse of one report, and the
+ *    records a terminal keeps (a report, a new prompt, a reset). Pure; kaval
+ *    applies it per terminal, an agent package decides what a record means.
  *
  * A leaf: zero runtime dependencies, importable from the browser bundle, the
  * pty-host, and the CLI alike — which is exactly why this lives in its own
@@ -45,6 +49,8 @@ export {
 export {
   ANSWERED_DEVICE_QUERIES,
   type DeviceQueryProbe,
+  HOST_ANSWERED_DEVICE_QUERIES,
+  type HostAnsweredQuery,
   SILENT_DEVICE_QUERIES,
 } from "./deviceQueries.ts";
 export { shouldForwardHeadlessReply } from "./headlessReplies.ts";
@@ -55,6 +61,23 @@ export {
   metaByte,
   NAMED_KEY_BYTES,
 } from "./keyInput.ts";
+export {
+  applyProgramStatusReport,
+  NO_PROGRAM_STATUS,
+  onShellPrompt,
+  PROGRAM_STATUS_CHECK_REPLY,
+  PROGRAM_STATUS_KINDS,
+  PROGRAM_STATUS_MAX_RECORDS,
+  PROGRAM_STATUS_OSC,
+  PROGRAM_STATUS_STATES,
+  type ProgramStatusKind,
+  type ProgramStatusMessage,
+  type ProgramStatusRecord,
+  type ProgramStatusReport,
+  type ProgramStatusState,
+  parseProgramStatus,
+  programStatusView,
+} from "./programStatus.ts";
 export { isReadingReport } from "./readingReports.ts";
 export {
   createTerminalResponseStripper,

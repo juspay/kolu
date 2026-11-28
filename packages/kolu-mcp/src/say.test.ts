@@ -9,8 +9,8 @@
  * `agent_say` will actually press.
  *
  * The ONE place a stub is right is the last suite: the two refusals for an
- * agent kolu cannot steer are unreachable through the registry (all seven
- * shipped agents have a measured recipe for both states), so they are reached
+ * agent kolu cannot steer are unreachable through the registry (every
+ * shipped agent has a measured recipe for both states), so they are reached
  * through the vocabulary ARGUMENT `resolveSay` takes — a branch nobody can
  * enter is a branch nobody has run.
  */
@@ -21,6 +21,8 @@ import { describe, expect, it } from "vitest";
 import type { AgentStateOutcome } from "@kolu/padi-client/watch";
 import type { AgentInfo } from "@kolu/terminal-vocab/schema";
 import {
+  AGENT_VOCABS,
+  type AgentKind,
   agentPresence,
   agentVocab,
   type PaneReading,
@@ -145,16 +147,9 @@ describe("resolveSay — which keys, and what they do", () => {
     // The fence that matters for the tool's promise ("the conductor never
     // needs per-agent key knowledge again"): an agent added to the registry
     // without a measured recipe fails HERE, beside the claim, rather than in a
-    // live turn as a refusal nobody expected.
-    for (const kind of [
-      "claude-code",
-      "codex",
-      "opencode",
-      "grok",
-      "pi",
-      "omp",
-      "xyne",
-    ] as const) {
+    // live turn as a refusal nobody expected. The kinds come from the registry
+    // itself, so a new agent cannot be left off this list.
+    for (const kind of Object.keys(AGENT_VOCABS) as AgentKind[]) {
       const recipe = agentVocab(kind).say;
       expect(recipe, `${kind} has no say recipe`).not.toBeNull();
       expect(recipe?.idle.length, `${kind} idle keys`).toBeGreaterThan(0);

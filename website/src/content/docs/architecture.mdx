@@ -455,10 +455,10 @@ and kaval.
 ### Metadata
 
 Every per-terminal sensor lives in padi. A working-directory change (OSC 7)
-wakes the git sensor (branch, remote), which wakes the PR sensor (open PR and
-CI checks). Agent detection tails each agent's session store. padi folds those
-observations into each terminal's record and serves them on one collection the
-client reads directly. See [Agent detection](/agent-detection).
+wakes the git sensor (branch, remote), then the PR sensor (open PR and CI
+checks). Agent detection tails each agent's session store and OSC 7501
+reports. padi folds them into each terminal's record, served on one
+collection the client reads directly. See [Agent detection](/agent-detection).
 
 Live output activity comes from a layer down. [kaval](/kaval) sees every PTY
 byte and every resize, so it emits a host-global meaningful-output edge, with
@@ -513,7 +513,7 @@ out. The map:
 | `acp-client` | One agent process speaking that protocol: handshake, sessions, turns, sign-in, typed events out. | `acp`, `child` |
 | `acp-harness` | One conversation on that client: turns, the rows you read, the state a panel draws. | `acp`, `acp-client` |
 | `acp-claude` | The Claude Code leg, its model table, and the pinned adapter. | `acp` |
-| agent and forge leaves | One package per agent (`claude-code`, `codex`, `grok`, `opencode`, `pi`, `xyne`, `omp`), each with its vocabulary and detection adapter. `github` sits behind `anyforge`; `git` covers git itself. | `anyagent`, the agent-agnostic kernel; `kolu-agents` lists them |
+| agent and forge leaves | One package per agent (`claude-code`, `codex`, `grok`, `opencode`, `pi`, `xyne`, `omp`, `antigravity`), each with its vocabulary and detection adapter. `github` sits behind `anyforge`; `git` covers git. | `anyagent`, the agent-agnostic kernel; `kolu-agents` lists them |
 | `agent-distro` | kolu's contract with [agent-distro](https://github.com/juspay/agent-distro): the Nix half builds each host's agent floor, the TypeScript half reads the bakes, receipts and manifests. | nothing in kolu |
 | shared UI leaves | `theme`, `solid-statepip`, `solid-dockrow` (the whole Dock row), `solid-logtail`, `solid-pierre`, `solid-markdown`, `solid-fileview`, `solid-browser`, `serve-dir`, `artifact-sdk`. | `padi-client`, `theme`; several are shared with drishti and olai |
 | contracts and utilities | `common`, `terminal-vocab`, `terminal-protocol`, `transcript-core`, `transcript-html`, and the zero-dependency leaves `log`, `nonempty`, `shell-quote`, `html-escape`, `byte-units`. | nothing |
