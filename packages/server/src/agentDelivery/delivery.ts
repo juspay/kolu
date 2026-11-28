@@ -86,6 +86,10 @@ export interface DeliveryOps {
     readonly hostNix: HostNix;
     readonly reference: string;
     readonly path: string;
+    /** The path was built in THIS host's store (`build`'s own `host`), so it
+     *  is the only place it ever was: a host that no longer holds it is the
+     *  one to name, and there is nothing here to send. */
+    readonly hostBuilt: boolean;
     readonly onProgress: (line: string) => void;
   }): Promise<
     | { readonly ok: true; readonly path: string }
@@ -191,11 +195,11 @@ export function createAgentDelivery(deps: {
    *  host's connect reuses them within the schedule period. */
   const indexed = new Map<string, Known<Promise<PublishedClosure>>>();
   const locks = new Map<string, Known<Promise<LockedProfile>>>();
-  /** The last build per agent-distro revision, tree and system — reused like
-   *  the index and the locks, never longer: a path's tree is the user's own
-   *  directory, which changes under the same key, and a profile's plugins
-   *  named by a flake reference are locked only when it builds. A build made
-   *  in a host's own store is that host's alone: its key carries the host. */
+  /** The last build made HERE, per agent-distro revision, tree and system —
+   *  reused like the index and the locks, never longer: a path's tree is the
+   *  user's own directory, which changes under the same key, and a profile's
+   *  plugins named by a flake reference are locked only when it builds. A
+   *  build made in a HOST's store is not remembered at all (see `readBuild`). */
   const builds = new Map<string, Known<Promise<BuiltProfile>>>();
   /** This machine's Nix system — a fact of the install, not of a run, so asked
    *  once: Settings' resolution builds for it, and it decides whether a host's
@@ -313,32 +317,39 @@ export function createAgentDelivery(deps: {
      *  cannot build `hostSystem`; absent builds here. */
     on: DeliveryHost | undefined,
     run: Run,
-  ) =>
-    reuse(
-      builds,
-      JSON.stringify([rev, locked.tree, hostSystem, on?.key ?? null]),
-      run,
-      async () => {
-        const built = await ops.build({
-          rev,
-          locked,
+  ): Promise<BuiltProfile> => {
+    const build = async (): Promise<BuiltProfile> => {
+      const built = await ops.build({
+        rev,
+        locked,
+        hostSystem,
+        ...(on === undefined ? {} : { host: { ssh: on.ssh, label: on.label } }),
+      });
+      log.info(
+        {
+          reference: locked.reference,
           hostSystem,
-          ...(on === undefined
-            ? {}
-            : { host: { ssh: on.ssh, label: on.label } }),
-        });
-        log.info(
-          {
-            reference: locked.reference,
-            hostSystem,
-            path: built.path,
-            ...(on === undefined ? {} : { builtOn: on.key }),
-          },
-          "agent-distro profile built",
-        );
-        return built;
-      },
-    );
+          path: built.path,
+          ...(on === undefined ? {} : { builtOn: on.key }),
+        },
+        "agent-distro profile built",
+      );
+      return built;
+    };
+    // A build made HERE is an answer this machine holds, so it is remembered
+    // and reused. A build made in a HOST's store is not: that path can be
+    // collected on the host at any moment, and a remembered one would hand
+    // `ship` a path this machine never had to copy — the host's own `nix
+    // build` is the idempotent check that it is still there.
+    return on === undefined
+      ? reuse(
+          builds,
+          JSON.stringify([rev, locked.tree, hostSystem]),
+          run,
+          build,
+        )
+      : build();
+  };
 
   /** Lock and build `reference` for `hostSystem`, with the package's `rev` —
    *  in `on`'s store when this machine cannot build that system. */
@@ -523,6 +534,7 @@ export function createAgentDelivery(deps: {
           hostNix,
           reference,
           path: built.path,
+          hostBuilt: on !== undefined,
           onProgress,
         });
         if (!shipped.ok)

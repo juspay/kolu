@@ -115,13 +115,22 @@ export function realDeliveryOps(bake: AgentDistroDelivery): DeliveryOps {
           ? {}
           : { host: { ssh: host.ssh, label: host.label, keepalive } }),
       }),
-    ship: async ({ ssh, label, hostNix, reference, path, onProgress }) => {
+    ship: async ({
+      ssh,
+      label,
+      hostNix,
+      reference,
+      path,
+      hostBuilt,
+      onProgress,
+    }) => {
       const res = await deliverClosure({
         host: ssh,
         system: async () => hostNix.system,
         outPath: path,
-        // Built on this machine, so held here: the cache is never read for
-        // it. Named because a delivery is never cache-blind.
+        // Built on the seat that holds it — this machine for a same-system
+        // profile, the host itself for another's — so a cache never has it:
+        // named because a delivery is never cache-blind.
         binaryCache,
         published: null,
         // One root per reference ("latest", like the package's).
@@ -135,6 +144,16 @@ export function realDeliveryOps(bake: AgentDistroDelivery): DeliveryOps {
         keepalive,
       });
       if (res.ok) return { ok: true, path: res.outPath };
+      // A profile built in the HOST's store was only ever there — this machine
+      // has nothing to stage, and did not hold it to begin with — so the host
+      // is the machine to name, never this one.
+      if (hostBuilt) {
+        const why =
+          res.kind === "not-delivered"
+            ? `${label} no longer holds the ${reference} profile it built (${path}) — that machine's own store is the only place it was, so there is nothing here to send, and the next delivery builds it there again`
+            : `${label} could not be asked for the ${reference} profile it built (${path})`;
+        return { ok: false, message: `${why}: ${res.reason}` };
+      }
       if (res.kind === "not-delivered" && res.at === "sender")
         return {
           ok: false,

@@ -50,8 +50,9 @@ export interface LockedProfile {
   readonly rev?: string;
 }
 
-/** A profile built for a host's system: its store path on this machine, and
- *  the name and description the build gives itself. */
+/** A profile built for a host's system: the store path it landed in — this
+ *  machine's, or that host's own when it was built there (`buildProfile`'s
+ *  `host`) — and the name and description the build gives itself. */
 export interface BuiltProfile {
   readonly path: string;
   readonly name: string;
@@ -71,11 +72,12 @@ export interface BuildHost {
   readonly keepalive: SshKeepalive;
 }
 
-/** Nix's words for a failure — the cause's one line: its LAST `error:` and
+/** A failed command's own words — the cause's one line: its LAST `error:` and
  *  what follows, else its last line. Nix prints the trace that led to a
  *  `throw` above the thrown message, and the row under a profile must say the
  *  message, not the frames; the whole output follows it as evidence
- *  ({@link nixFailure}). */
+ *  ({@link nixFailure}). The ssh `cat` that reads a profile back is read the
+ *  same way, `error:` being ssh's own. */
 export function nixWords(stderr: string, fallback: string): string {
   const text = stderr.trim();
   const at = text.lastIndexOf("error:");
@@ -148,7 +150,9 @@ function runNix(
 /** The `profile.json` a built profile has ON `host` — one `cat` over the dial's
  *  ssh, for a profile this machine never held. That file is a SYMLINK into the
  *  profile's own json tree (`mkProfile` joins them), which `nix store cat`
- *  refuses as "not a regular file"; the host's own `cat` follows it. */
+ *  refuses as "not a regular file"; the host's own `cat` follows it. A failure
+ *  is worded as the ssh read it was, never as Nix: a stopped read is seconds
+ *  old, not a Nix run. */
 function profileOnHost(host: BuildHost, profile: string): Promise<string> {
   const file = profileFile(profile);
   const { command, args } = buildSshProbeCommand(
@@ -156,6 +160,7 @@ function profileOnHost(host: BuildHost, profile: string): Promise<string> {
     "cat",
     file,
   );
+  const what = `the profile built on ${host.label} could not be read (${profile})`;
   const { promise, resolve, reject } = Promise.withResolvers<string>();
   execFile(
     command,
@@ -166,10 +171,11 @@ function profileOnHost(host: BuildHost, profile: string): Promise<string> {
       else
         reject(
           new Error(
-            nixFailure(
-              `the profile built on ${host.label} could not be read (${profile})`,
-              { stderr, error },
-              HOST_READ_TIMEOUT_MS,
+            failureMessage(
+              error.killed === true
+                ? `${what}: no answer in ${Math.round(HOST_READ_TIMEOUT_MS / 1000)} seconds, and the read was stopped`
+                : `${what}: ${nixWords(stderr, error.message)}`,
+              stderr,
             ),
           ),
         );
