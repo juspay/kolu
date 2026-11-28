@@ -19,16 +19,17 @@ export { TaskProgressSchema };
 
 export const AntigravityInfoSchema = Schema.Struct({
   kind: Schema.Literal("antigravity"),
-  /** From the transcript's last line, except `awaiting_user`:
+  /** From the transcript's last line, unless `agy`'s own report says
+   *  otherwise:
    *  - `thinking`: a user line, a system line or a tool's result is last —
    *    `agy` writes the model's answer whole, only when it is finished.
    *  - `tool_use`: a model answer carrying `tool_calls` is last — it lands
    *    before the tool runs and stays last while it runs.
    *  - `waiting`: a model answer without `tool_calls` is last; the turn ended.
-   *  - `awaiting_user`: read off the screen — a permission menu `agy` paints
-   *    while the tool call is on disk (`screen.ts`).
-   *  Nothing is written when a turn is interrupted, so the state the
-   *  transcript last showed stays until the next prompt. */
+   *  - `awaiting_user`: `agy` reports in the terminal that it is blocked on
+   *    the user (OSC 7501) over a `thinking` / `tool_use` transcript
+   *    (`status.ts`). The same report saying `idle` settles those states to
+   *    `waiting` — nothing is written when a turn is interrupted. */
   state: Schema.Literals(["thinking", "tool_use", "waiting", "awaiting_user"]),
   /** The conversation id: a UUID, the name of its `brain/` directory. */
   sessionId: Schema.String,

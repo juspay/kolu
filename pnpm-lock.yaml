@@ -722,6 +722,9 @@ importers:
 
   packages/integrations/antigravity:
     dependencies:
+      '@kolu/terminal-protocol':
+        specifier: workspace:*
+        version: link:../../terminal-protocol
       anyagent:
         specifier: workspace:*
         version: link:../anyagent

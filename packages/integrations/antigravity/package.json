@@ -16,6 +16,7 @@
     "test:unit": "vitest run"
   },
   "dependencies": {
+    "@kolu/terminal-protocol": "workspace:*",
     "anyagent": "workspace:*",
     "effect": "4.1.5",
     "kolu-io": "workspace:*",

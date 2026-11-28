@@ -721,6 +721,7 @@
       "dir": "packages/integrations/antigravity",
       "vendored": true,
       "workspace": [
+        "@kolu/terminal-protocol",
         "anyagent",
         "kolu-io",
         "kolu-shared",

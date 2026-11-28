@@ -1,6 +1,6 @@
 /**
- * Antigravity CLI's AgentAdapter — wires core, the watcher and the screen
- * detector into anyagent's `AgentAdapter<Session, Info>` contract.
+ * Antigravity CLI's AgentAdapter — wires core, the watcher and `agy`'s own
+ * status reports into anyagent's `AgentAdapter<Session, Info>` contract.
  *
  * Pid-anchored where the platform allows: the terminal's `agy` process names
  * its conversation by the presence lock it holds open, so `resolveSessions`
@@ -24,11 +24,7 @@ import {
 } from "./core.ts";
 import { subscribeAntigravityDirs } from "./dir-watch.ts";
 import { type AntigravityInfo, antigravityVocab } from "./schemas.ts";
-import {
-  isAntigravityScreenPollable,
-  promoteAntigravityFromScreen,
-  TAIL_REGION_LINES,
-} from "./screen.ts";
+import { applyAntigravityStatus } from "./status.ts";
 import { createAntigravityWatcher } from "./session-watcher.ts";
 
 export const antigravityAdapter: AgentAdapter<
@@ -65,9 +61,7 @@ export const antigravityAdapter: AgentAdapter<
     },
   },
 
-  screenScrape: {
-    tailLines: TAIL_REGION_LINES,
-    isPollable: isAntigravityScreenPollable,
-    promote: promoteAntigravityFromScreen,
+  programStatus: {
+    apply: applyAntigravityStatus,
   },
 };

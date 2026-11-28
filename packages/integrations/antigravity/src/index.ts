@@ -7,7 +7,7 @@
  *   - `title.ts`           — the title file's protobuf text format
  *   - `dir-watch.ts`       — the process-wide wake on `agy`'s directories
  *   - `session-watcher.ts` — per-conversation watch → AntigravityInfo stream
- *   - `screen.ts`          — the permission-menu detector (promote only)
+ *   - `status.ts`          — what `agy`'s own status reports mean for its tile
  *   - `agent-adapter.ts`   — `AgentAdapter` the sensors consume
  *   - `transcript.ts`      — transcript → the shared export IR
  *   - `schemas.ts`         — Effect schemas, vocab (browser-safe)
@@ -33,12 +33,11 @@ export {
   type TaskProgress,
   TaskProgressSchema,
 } from "./schemas.ts";
-export {
-  isAntigravityScreenPollable,
-  promoteAntigravityFromScreen,
-  screenHasAntigravityMenu,
-} from "./screen.ts";
 export { decodeProtoTextString, readTitle } from "./title.ts";
+export {
+  ANTIGRAVITY_STATUS_APP,
+  applyAntigravityStatus,
+} from "./status.ts";
 export {
   loadAntigravityTranscript,
   normalizeAntigravityToolInput,
