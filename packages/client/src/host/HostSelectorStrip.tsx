@@ -744,12 +744,16 @@ const HostSelectorStrip: Component = () => {
   // `computeVisibleHosts` is the pure decision function; this component only
   // supplies its two reactive inputs (per-chip widths, the row's own
   // available width).
-  let containerRef: HTMLDivElement | undefined;
+  // The row's element as a SIGNAL, not a plain `let`: `createResizeObserver`
+  // reads its target inside an effect's COMPUTE, which runs while this body is
+  // still executing — before the returned JSX assigns any `ref`. A plain
+  // variable is read once as `undefined` and never revisited, so the row is
+  // never observed, its width stays 0, the budget below goes negative and
+  // every host folds into "⋯ +N" however much room the strip has. Writing the
+  // element from the `ref` re-runs the compute the frame it lands.
+  const [containerEl, setContainerEl] = createSignal<HTMLDivElement>();
   const [containerWidth, setContainerWidth] = createSignal(0);
-  createResizeObserver(
-    () => containerRef,
-    (rect) => setContainerWidth(rect.width),
-  );
+  createResizeObserver(containerEl, (rect) => setContainerWidth(rect.width));
 
   const [chipWidths, setChipWidths] = createStore<Record<string, number>>({});
   const [measureRefs, setMeasureRefs] = createStore<
@@ -849,7 +853,7 @@ const HostSelectorStrip: Component = () => {
 
   return (
     <div
-      ref={containerRef}
+      ref={setContainerEl}
       // `flex-1` is LOAD-BEARING, not decorative: ChromeBar's wrapper around
       // this component is itself `flex-1 min-w-0` so it fills the header's
       // leftover space regardless of content — but a flex item WITHOUT its
