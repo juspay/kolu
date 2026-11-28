@@ -9,7 +9,6 @@ import {
   type ProgramStatusRecord,
   type ProgramStatusReport,
   parseProgramStatus,
-  programStatusEqual,
   programStatusView,
 } from "./programStatus.ts";
 
@@ -227,22 +226,5 @@ describe("the records", () => {
     ]);
     // The stored records keep what each report said.
     expect(records[1]?.app).toBeNull();
-  });
-
-  it("two sets are equal only when every record matches, in order", () => {
-    const a = apply(NO_PROGRAM_STATUS, "state=working:app=x");
-    const b = apply(a, "state=done:id=sub");
-    expect(programStatusEqual(b, apply(a, "state=done:id=sub"))).toBe(true);
-    expect(programStatusEqual(a, b)).toBe(false);
-    expect(programStatusEqual(b, apply(a, "state=error:id=sub"))).toBe(false);
-    expect(
-      programStatusEqual(
-        b,
-        apply(
-          apply(NO_PROGRAM_STATUS, "state=done:id=sub"),
-          "state=working:app=x",
-        ),
-      ),
-    ).toBe(false);
   });
 });

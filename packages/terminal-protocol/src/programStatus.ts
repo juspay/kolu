@@ -21,7 +21,7 @@
  */
 
 /** The states a report may set (`clear` is an action, not a state) — the one
- *  list the parse accepts, the check's reply names, and kaval's wire carries. */
+ *  list the parse accepts and the check's reply names. */
 export const PROGRAM_STATUS_STATES = [
   "idle",
   "working",
@@ -200,27 +200,6 @@ export function applyProgramStatusReport(
       ? others.slice(others.length - PROGRAM_STATUS_MAX_RECORDS + 1)
       : others;
   return [...kept, record];
-}
-
-/** Two sets are equal when every record matches, in order — how a keeper of
- *  records tells that a report changed nothing a reader sees. */
-export function programStatusEqual(
-  a: readonly ProgramStatusRecord[],
-  b: readonly ProgramStatusRecord[],
-): boolean {
-  return (
-    a.length === b.length &&
-    a.every((r, i) => {
-      const o = b[i];
-      return (
-        o !== undefined &&
-        r.id === o.id &&
-        r.state === o.state &&
-        r.kind === o.kind &&
-        r.app === o.app
-      );
-    })
-  );
 }
 
 /** A new shell prompt (OSC 133 `A`): `working` and `blocked` records go. */

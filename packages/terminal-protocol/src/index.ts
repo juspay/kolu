@@ -76,7 +76,6 @@ export {
   type ProgramStatusReport,
   type ProgramStatusState,
   parseProgramStatus,
-  programStatusEqual,
   programStatusView,
 } from "./programStatus.ts";
 export { isReadingReport } from "./readingReports.ts";

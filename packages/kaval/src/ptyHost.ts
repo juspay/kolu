@@ -27,6 +27,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { isDeepStrictEqual } from "node:util";
 import { shellJoin } from "@kolu/shell-quote";
 import {
   applyProgramStatusReport,
@@ -36,7 +37,6 @@ import {
   PROGRAM_STATUS_OSC,
   type ProgramStatusRecord,
   parseProgramStatus,
-  programStatusEqual,
   programStatusView,
   shouldForwardHeadlessReply,
 } from "@kolu/terminal-protocol";
@@ -766,11 +766,9 @@ interface Entry {
   titleFanOut: FanOut<string>;
   commandRunFanOut: FanOut<string>;
   /** This terminal's Program Status records, as the reports left them (see
-   *  `@kolu/terminal-protocol` programStatus). SENSOR DATA. */
+   *  `@kolu/terminal-protocol` programStatus). Readers get
+   *  {@link programStatusView} of them. SENSOR DATA. */
   programStatus: readonly ProgramStatusRecord[];
-  /** The set last published — {@link programStatusView} of the records — so a
-   *  report that changes nothing a reader sees publishes nothing. */
-  programStatusView: readonly ProgramStatusRecord[];
   programStatusFanOut: FanOut<readonly ProgramStatusRecord[]>;
   /** Last command line seen on an OSC 633;E mark — or, for a command-rooted PTY,
    *  the `shellJoin` seed of its spawn argv (`undefined` until then). Retained so
@@ -1247,7 +1245,6 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
       titleFanOut: new FanOut<string>(),
       commandRunFanOut: new FanOut<string>(),
       programStatus: NO_PROGRAM_STATUS,
-      programStatusView: NO_PROGRAM_STATUS,
       programStatusFanOut: new FanOut<readonly ProgramStatusRecord[]>(),
       lastCommand: undefined,
       commandRooted: spawnOpts.commandRooted ?? false,
@@ -1389,14 +1386,12 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
     // bytes, written straight to the child like XTVERSION above — nothing from
     // any report is in them, and a mirroring client's own answer is suppressed
     // by the response filter. A report changes this terminal's records; the
-    // set is published whole, and only when what a reader sees changes.
+    // set is published whole, and only when it changed.
     // Records are SENSOR DATA: nothing that executes reads them.
     const setProgramStatus = (next: readonly ProgramStatusRecord[]): void => {
+      if (isDeepStrictEqual(next, entry.programStatus)) return;
       entry.programStatus = next;
-      const view = programStatusView(next);
-      if (programStatusEqual(view, entry.programStatusView)) return;
-      entry.programStatusView = view;
-      entry.programStatusFanOut.publishUnsafe(view);
+      entry.programStatusFanOut.publishUnsafe(programStatusView(next));
     };
     entry.disposables.push(
       headless.parser.registerOscHandler(PROGRAM_STATUS_OSC, (data: string) => {
