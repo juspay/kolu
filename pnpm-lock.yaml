@@ -756,6 +756,9 @@ importers:
       '@kolu/shell-quote':
         specifier: workspace:*
         version: link:../../shell-quote
+      '@kolu/terminal-protocol':
+        specifier: workspace:*
+        version: link:../../terminal-protocol
       effect:
         specifier: 4.1.5
         version: 4.1.5
