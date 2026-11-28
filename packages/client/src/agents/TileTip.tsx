@@ -287,8 +287,15 @@ const ChipRow: Component<{
   fill: boolean;
   onAct: (action: TipAction) => void;
 }> = (props) => {
-  let row: HTMLDivElement | undefined;
-  let measure: HTMLDivElement | undefined;
+  // The two measured elements as SIGNALS, not plain `let`s:
+  // `createResizeObserver` reads its targets inside an effect's COMPUTE, which
+  // runs while this body is still executing — before the returned JSX assigns
+  // any `ref`. Plain variables are read once as `undefined` and never
+  // revisited, so neither element is ever observed and a tile that narrows
+  // keeps showing chips that no longer fit. Written from the `ref`, the
+  // compute re-runs the frame each element lands.
+  const [row, setRow] = createSignal<HTMLDivElement>();
+  const [measure, setMeasure] = createSignal<HTMLDivElement>();
   let more: HTMLButtonElement | undefined;
   /** How many chips fit, `undefined` until the first measure — then every
    *  chip shows. A count taken from the props in this body would be a read of
@@ -297,12 +304,20 @@ const ChipRow: Component<{
   const [menuOpen, setMenuOpen] = createSignal(false);
 
   // Measure every chip (and a `+N`) off-screen in the same box, and keep the
-  // leading ones that fit the row's width.
-  const fitChips = () => {
+  // leading ones that fit the row's width. Both elements are ARGUMENTS: this
+  // runs from an effect's imperative phase, which may read no signal.
+  const fitChips = (
+    rowEl: HTMLDivElement | undefined,
+    measureEl: HTMLDivElement | undefined,
+  ) => {
     // A row with no width has not been laid out yet: nothing to decide.
-    if (row === undefined || measure === undefined || row.clientWidth === 0)
+    if (
+      rowEl === undefined ||
+      measureEl === undefined ||
+      rowEl.clientWidth === 0
+    )
       return;
-    const boxes = Array.from(measure.children) as HTMLElement[];
+    const boxes = Array.from(measureEl.children) as HTMLElement[];
     const plus = boxes.pop();
     if (plus === undefined)
       throw new Error("TileTip: the measuring row has no +N chip");
@@ -311,16 +326,21 @@ const ChipRow: Component<{
         boxes.map((b) => b.offsetWidth),
         plus.offsetWidth,
         CHIP_GAP,
-        row.clientWidth,
+        rowEl.clientWidth,
       ),
     );
   };
   // The row's width moves with the tile; the measured chips' with the font.
-  createResizeObserver(() => [row, measure], fitChips);
+  // The observer's callback is a browser callback, not a reactive phase, so
+  // it reads both elements itself.
+  createResizeObserver(
+    () => [row(), measure()],
+    () => fitChips(row(), measure()),
+  );
   createEffect(
-    () => props.chips,
-    () => {
-      fitChips();
+    () => ({ chips: props.chips, rowEl: row(), measureEl: measure() }),
+    ({ rowEl, measureEl }) => {
+      fitChips(rowEl, measureEl);
     },
   );
 
@@ -329,7 +349,7 @@ const ChipRow: Component<{
 
   return (
     <div
-      ref={row}
+      ref={setRow}
       data-testid="tile-tip-chips"
       class={[
         "relative flex items-center gap-[6px]",
@@ -385,7 +405,7 @@ const ChipRow: Component<{
         />
       </Show>
       <div
-        ref={measure}
+        ref={setMeasure}
         aria-hidden="true"
         class="invisible pointer-events-none absolute left-0 top-0 flex w-max"
       >
