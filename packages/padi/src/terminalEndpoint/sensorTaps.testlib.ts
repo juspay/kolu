@@ -13,7 +13,7 @@
  * while a tap that is MISSING throws — a different case, pinned on its own in
  * `adoptTolerance.test.ts`. A test that needs to OBSERVE the subscribe (the heal,
  * which is about re-wiring) passes a recording factory instead of re-listing the
- * five names. Each test file still owns its `terminal` mock (kill/list/spawn
+ * names. Each test file still owns its `terminal` mock (kill/list/spawn
  * semantics differ per test, and `vi.mock`'s hoisting forces the recorders to
  * stay local); only the tap set is shared.
  */
@@ -21,7 +21,14 @@
 import { Stream } from "effect";
 
 /** The taps the per-terminal sensor wiring subscribes, in wiring order. */
-const TAP_NAMES = ["cwd", "title", "commandRun", "foreground", "exit"] as const;
+const TAP_NAMES = [
+  "cwd",
+  "title",
+  "commandRun",
+  "programStatus",
+  "foreground",
+  "exit",
+] as const;
 
 type TapName = (typeof TAP_NAMES)[number];
 type Tap = { get: (...args: never[]) => unknown };
