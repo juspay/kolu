@@ -7,10 +7,13 @@
  * lock, build or ship fails that host in words naming it; what Settings is
  * told of each profile (`onResolution`); that upstream's index and each lock
  * are read ONCE per run (and reused within a schedule period for a host's
- * connect, afresh for the user's check and the schedule); that a build is
- * remembered by revision, tree and system; that a stack change is its own
- * delivery, the outdated run ending superseded; and that a re-check keeps the
- * answers Settings already has.
+ * connect, afresh for the user's check and the schedule); that a build made
+ * here is remembered by revision, tree and system, while one made in a HOST's
+ * store — where a profile for another system than this machine's must be
+ * built — is asked of that host again on every delivery, since its store can
+ * collect it; that `ship` is told which seat a profile was built in; that a
+ * stack change is its own delivery, the outdated run ending superseded; and
+ * that a re-check keeps the answers Settings already has.
  */
 
 import assert from "node:assert";
@@ -77,6 +80,7 @@ function fakeOps(
       rev: string;
       locked: LockedProfile;
       hostSystem: string;
+      host?: { ssh: string; label: string };
     }) => BuiltProfile | Error | undefined;
     ship?: (args: {
       ssh: string;
@@ -88,12 +92,18 @@ function fakeOps(
 ) {
   const reads: string[] = [];
   const locks: string[] = [];
-  const builds: { rev: string; tree: string; hostSystem: string }[] = [];
+  const builds: {
+    rev: string;
+    tree: string;
+    hostSystem: string;
+    host: { ssh: string; label: string } | undefined;
+  }[] = [];
   const shipped: {
     ssh: string;
     system: string;
     reference: string;
     path: string;
+    hostBuilt: boolean;
   }[] = [];
   const pulled: { ssh: string; system: string; storePath: string }[] = [];
   /** Every step in the order it was asked, as `op:subject`. */
@@ -127,6 +137,7 @@ function fakeOps(
         rev: args.rev,
         tree: args.locked.tree,
         hostSystem: args.hostSystem,
+        host: args.host,
       });
       const answer = opts.build?.(args);
       if (answer instanceof Error) throw answer;
@@ -139,8 +150,14 @@ function fakeOps(
         }
       );
     },
-    ship: async ({ ssh, hostNix, reference, path, onProgress }) => {
-      shipped.push({ ssh, system: hostNix.system, reference, path });
+    ship: async ({ ssh, hostNix, reference, path, hostBuilt, onProgress }) => {
+      shipped.push({
+        ssh,
+        system: hostNix.system,
+        reference,
+        path,
+        hostBuilt,
+      });
       steps.push(`ship:${ssh}:${reference}`);
       return (
         opts.ship?.({ ssh, reference, path, onProgress }) ?? {
@@ -445,16 +462,19 @@ describe("createAgentDelivery — the profiles", () => {
     });
     expect(await delivery.run({ trigger: "user" })).toEqual(["landed"]);
     // Each profile is built for the host's system with agent-distro at the
-    // revision the host's package was published at.
+    // revision the host's package was published at — in the box's own store,
+    // this machine's Nix being no aarch64-linux machine.
     expect(nix.builds).toContainEqual({
       rev: REV,
       tree: treeOf(JUSPAY),
       hostSystem: "aarch64-linux",
+      host: { ssh: "box", label: "box" },
     });
     expect(nix.builds).toContainEqual({
       rev: REV,
       tree: MINE,
       hostSystem: "aarch64-linux",
+      host: { ssh: "box", label: "box" },
     });
     // Shipped in stack order, every one before the package is pulled.
     expect(nix.steps).toEqual([
@@ -525,6 +545,89 @@ describe("createAgentDelivery — the profiles", () => {
     expect(
       nix.builds.filter((b) => b.hostSystem === "aarch64-darwin"),
     ).toHaveLength(2);
+  });
+
+  it("a profile for another system is built in that host's own store — each such host builds its own, and a profile for this machine's system is still built here once", async () => {
+    const nix = fakeOps({
+      systems: {
+        box: "x86_64-linux",
+        mac: "aarch64-darwin",
+        imac: "aarch64-darwin",
+      },
+    });
+    const hosts = [
+      fakeHost("remote:box", "box"),
+      fakeHost("remote:mac", "mac"),
+      fakeHost("remote:imac", "imac"),
+    ];
+    const { delivery } = setup({
+      ops: nix.ops,
+      hosts: hosts.map((h) => h.host),
+      stack: () => [JUSPAY],
+    });
+    expect(await delivery.run({ trigger: "user" })).toEqual([
+      "landed",
+      "landed",
+      "landed",
+    ]);
+    // A host of this machine's system takes the build made here: one build,
+    // shared with Settings' own answer.
+    expect(nix.builds.filter((b) => b.hostSystem === "x86_64-linux")).toEqual([
+      {
+        rev: REV,
+        tree: treeOf(JUSPAY),
+        hostSystem: "x86_64-linux",
+        host: undefined,
+      },
+    ]);
+    // Neither Mac can take a build from anywhere but itself — a profile's
+    // packages are built by the machine that runs them — so each names the
+    // host whose store the build belongs in, and they share nothing.
+    const macs = nix.builds.filter((b) => b.hostSystem === "aarch64-darwin");
+    expect(macs.map((b) => b.host)).toEqual(
+      expect.arrayContaining([
+        { ssh: "mac", label: "mac" },
+        { ssh: "imac", label: "imac" },
+      ]),
+    );
+    expect(macs).toHaveLength(2);
+    // `ship` is told which seat built each profile — a host-built path is only
+    // ever in that host's store, and its failure must name the host, never
+    // this machine.
+    expect(
+      nix.shipped.map((s) => ({ ssh: s.ssh, hostBuilt: s.hostBuilt })),
+    ).toEqual([
+      { ssh: "box", hostBuilt: false },
+      { ssh: "mac", hostBuilt: true },
+      { ssh: "imac", hostBuilt: true },
+    ]);
+  });
+
+  it("a host of another system is asked to build again on every delivery — its store can collect the profile", async () => {
+    const nix = fakeOps({ systems: { mac: "aarch64-darwin" } });
+    const mac = fakeHost("remote:mac", "mac");
+    let now = at("2026-10-08T09:00:00Z");
+    const { delivery } = setup({
+      ops: nix.ops,
+      hosts: [mac.host],
+      stack: () => [JUSPAY],
+      now: () => now,
+    });
+    await delivery.run({ trigger: "connect" });
+    // A reconnect in the same period: a same-system host reuses its build, but
+    // this profile's path lives in a store kolu does not own — remembering it
+    // would hand `ship` a path this machine has no copy of, and the next
+    // delivery's promise to build it there again would be untrue.
+    now = at("2026-10-08T13:00:00Z");
+    expect(await delivery.run({ trigger: "connect" })).toEqual(["landed"]);
+    expect(
+      nix.builds.filter((b) => b.hostSystem === "aarch64-darwin"),
+    ).toHaveLength(2);
+    // This machine's own build, for Settings' answer, is still asked once.
+    expect(
+      nix.builds.filter((b) => b.hostSystem === "x86_64-linux"),
+    ).toHaveLength(1);
+    expect(nix.shipped.map((s) => s.hostBuilt)).toEqual([true, true]);
   });
 
   it("a profile that will not build fails that host, naming the reference — and nothing past it ships, nor is the package pulled", async () => {

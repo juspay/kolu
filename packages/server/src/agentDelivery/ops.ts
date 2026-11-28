@@ -8,15 +8,19 @@
  * content-addressed rewrite, which needs no trust, or the signed package,
  * which needs the host's Nix to trust the login or the cache's key.
  *
- * A profile is locked and built on THIS machine (`./profiles.ts`), and shipped
- * with `@kolu/surface-remote`'s `deliverClosure` — the same route an agent's
- * closure takes: content-addressed to a Linux host when this machine's Nix and
- * the host's handle the same form (no trust needed), else sent as built,
- * which the host takes only when its Nix trusts the login — rooted either
- * way. A failure is worded by the seat it stopped at: this machine's, when it
- * could not stage the closure at all; the host's, when the host would not
- * take it. kolu's own words — the GC roots, the trust fix a refusal names —
- * stay here.
+ * A profile is locked on THIS machine and built here (`./profiles.ts`) — for
+ * this machine's own system. A profile for another system is built in that
+ * HOST's store instead: its `packages` can only be built by a machine of that
+ * system, so kolu evaluates the profile here and lets the host's Nix build it.
+ * Either way it is then shipped with `@kolu/surface-remote`'s `deliverClosure`
+ * — the same route an agent's closure takes: content-addressed to a Linux host
+ * when this machine's Nix and the host's handle the same form (no trust
+ * needed), else sent as built, which the host takes only when its Nix trusts
+ * the login — rooted either way. (A profile built on the host is already
+ * there: that delivery only roots it.) A failure is worded by the seat it
+ * stopped at: this machine's, when it could not stage the closure at all; the
+ * host's, when the host would not take it. kolu's own words — the GC roots,
+ * the trust fix a refusal names — stay here.
  */
 
 import type { AgentDistroDelivery } from "@kolu/agent-distro/bake";
@@ -101,15 +105,32 @@ export function realDeliveryOps(bake: AgentDistroDelivery): DeliveryOps {
       resolveHostNix(ssh, { onProgress: () => {}, keepalive }),
     published: (system) => readPublishedPackage(bake.index, system),
     lock: lockProfile,
-    build: ({ rev, locked, hostSystem }) =>
-      buildProfile({ flake: bake.flake, rev, locked, hostSystem }),
-    ship: async ({ ssh, label, hostNix, reference, path, onProgress }) => {
+    build: ({ rev, locked, hostSystem, host }) =>
+      buildProfile({
+        flake: bake.flake,
+        rev,
+        locked,
+        hostSystem,
+        ...(host === undefined
+          ? {}
+          : { host: { ssh: host.ssh, label: host.label, keepalive } }),
+      }),
+    ship: async ({
+      ssh,
+      label,
+      hostNix,
+      reference,
+      path,
+      hostBuilt,
+      onProgress,
+    }) => {
       const res = await deliverClosure({
         host: ssh,
         system: async () => hostNix.system,
         outPath: path,
-        // Built on this machine, so held here: the cache is never read for
-        // it. Named because a delivery is never cache-blind.
+        // Built on the seat that holds it — this machine for a same-system
+        // profile, the host itself for another's — so a cache never has it:
+        // named because a delivery is never cache-blind.
         binaryCache,
         published: null,
         // One root per reference ("latest", like the package's).
@@ -123,6 +144,16 @@ export function realDeliveryOps(bake: AgentDistroDelivery): DeliveryOps {
         keepalive,
       });
       if (res.ok) return { ok: true, path: res.outPath };
+      // A profile built in the HOST's store was only ever there — this machine
+      // has nothing to stage, and did not hold it to begin with — so the host
+      // is the machine to name, never this one.
+      if (hostBuilt) {
+        const why =
+          res.kind === "not-delivered"
+            ? `${label} no longer holds the ${reference} profile it built (${path}) — that machine's own store is the only place it was, so there is nothing here to send, and the next delivery builds it there again`
+            : `${label} could not be asked for the ${reference} profile it built (${path})`;
+        return { ok: false, message: `${why}: ${res.reason}` };
+      }
       if (res.kind === "not-delivered" && res.at === "sender")
         return {
           ok: false,
