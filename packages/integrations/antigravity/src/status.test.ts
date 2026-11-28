@@ -26,7 +26,11 @@ const root = (
 });
 
 /** Each records set, and what it does to a `thinking` / `tool_use` fold. */
-const cases: [string, readonly ProgramStatusRecord[], "lift" | "settle" | "none"][] = [
+const cases: [
+  string,
+  readonly ProgramStatusRecord[],
+  "lift" | "settle" | "none",
+][] = [
   ["no record", [], "none"],
   ["idle", [root("idle")], "settle"],
   ["working", [root("working")], "none"],
@@ -40,7 +44,14 @@ const cases: [string, readonly ProgramStatusRecord[], "lift" | "settle" | "none"
   ["a record naming no program", [root("blocked", { app: null })], "none"],
   [
     "a child record only",
-    [{ id: "worker", state: "blocked", kind: "permission", app: "antigravity" }],
+    [
+      {
+        id: "worker",
+        state: "blocked",
+        kind: "permission",
+        app: "antigravity",
+      },
+    ],
     "none",
   ],
 ];

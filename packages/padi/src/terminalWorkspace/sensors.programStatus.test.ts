@@ -101,9 +101,7 @@ function start(
 }
 
 /** A fake agent whose watcher the test drives. */
-function fakeAdapter(
-  extra: Partial<AgentAdapter<number, AgentInfoShape>>,
-): {
+function fakeAdapter(extra: Partial<AgentAdapter<number, AgentInfoShape>>): {
   adapter: AgentAdapter<number, AgentInfoShape>;
   watcher: (info: AgentInfoShape) => void;
 } {

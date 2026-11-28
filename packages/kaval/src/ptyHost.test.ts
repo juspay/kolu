@@ -817,7 +817,7 @@ describeDaemon("createPtyHost", () => {
         "const [want, query] = process.argv.slice(1).map((a) => Buffer.from(a, 'base64').toString('latin1'));",
         "process.stdin.setRawMode(true);",
         "let got = '';",
-        "const done = (s) => { clearTimeout(t); process.stdin.pause(); process.stdout.write(`\\r\\n${s}\\r\\n`); setTimeout(() => process.exit(0), 2000); };",
+        "const done = (s) => { clearTimeout(t); process.stdin.pause(); process.stdout.write('\\r\\n' + s + '\\r\\n'); setTimeout(() => process.exit(0), 2000); };",
         "const t = setTimeout(() => done(got === want ? 'REPLY-OK' : 'REPLY-BAD'), 1500);",
         "process.stdin.on('data', (b) => { got += b.toString('latin1'); if (got.length > want.length) done('REPLY-BAD'); });",
         "process.stdout.write(query);",
@@ -887,9 +887,9 @@ describeDaemon("createPtyHost", () => {
     for (const frame of seen)
       expect(JSON.stringify(frame)).not.toMatch(/msg|U2VjcmV0/);
     // A late subscriber starts from the set as it stands.
-    expect(
-      runScopedSync(host.subscribeProgramStatus(id)).current,
-    ).toEqual(seen.at(-1));
+    expect(runScopedSync(host.subscribeProgramStatus(id)).current).toEqual(
+      seen.at(-1),
+    );
   });
 
   it("routes write() to the child and lists live PTYs", async () => {

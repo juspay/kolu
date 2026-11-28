@@ -101,7 +101,8 @@ const DCS_RESPONSE = /^\x1bP(?:>\||[01]\$r)[\s\S]*?\x1b\\$/;
 // implements the protocol (a person attached from one) would otherwise hand the
 // program a second answer. Only the reply shape `?…` is matched: a REPORT
 // (`state=…`) is program output, never keyboard input.
-const OSC_PROGRAM_STATUS_RESPONSE = /^\x1b\]7501;\?[^\x07\x1b]*(?:\x07|\x1b\\)$/;
+const OSC_PROGRAM_STATUS_RESPONSE =
+  /^\x1b\]7501;\?[^\x07\x1b]*(?:\x07|\x1b\\)$/;
 
 /** True when `data` is a complete terminal-generated query response. */
 export function isTerminalQueryResponse(data: string): boolean {

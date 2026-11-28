@@ -462,7 +462,9 @@ export function runContractCorpus(opts: {
       const { id } = await Effect.runPromise(
         client().surface.terminal.spawn(spawnInput(opts.makeCwd())),
       );
-      const frames = subscribeFrames(client().surface.programStatus.get({ id }));
+      const frames = subscribeFrames(
+        client().surface.programStatus.get({ id }),
+      );
       try {
         // Nothing reported yet: the first frame is the empty set.
         expect(await frames.next()).toEqual([]);

@@ -21,7 +21,12 @@
  */
 
 /** The states a report may set (`clear` is an action, not a state). */
-export type ProgramStatusState = "idle" | "working" | "done" | "blocked" | "error";
+export type ProgramStatusState =
+  | "idle"
+  | "working"
+  | "done"
+  | "blocked"
+  | "error";
 
 /** What a `blocked` record is waiting for. */
 export type ProgramStatusKind = "permission" | "question" | "auth";
@@ -96,7 +101,10 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 
 /** True when a base64 free-text value is within its limits, decodes, and
  *  holds no control character. The decoded text is not kept. */
-function textIsValid(value: string, [encoded, decoded]: readonly [number, number]): boolean {
+function textIsValid(
+  value: string,
+  [encoded, decoded]: readonly [number, number],
+): boolean {
   if (value.length > encoded) return false;
   let binary: string;
   try {
@@ -153,8 +161,7 @@ export function parseProgramStatus(text: string): ProgramStatusMessage | null {
     if (parsed === undefined) return null;
     id = parsed;
   }
-  if (state === "clear")
-    return { type: "report", report: { clear: true, id } };
+  if (state === "clear") return { type: "report", report: { clear: true, id } };
   const rawKind = pairs.get("kind");
   const kind =
     state === "blocked" && rawKind !== undefined && KINDS.has(rawKind)

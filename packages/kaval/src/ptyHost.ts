@@ -1419,18 +1419,15 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
       entry.programStatusFanOut.publishUnsafe(view);
     };
     entry.disposables.push(
-      headless.parser.registerOscHandler(
-        PROGRAM_STATUS_OSC,
-        (data: string) => {
-          const message = parseProgramStatus(data);
-          if (message?.type === "check") proc.write(PROGRAM_STATUS_CHECK_REPLY);
-          else if (message?.type === "report")
-            setProgramStatus(
-              applyProgramStatusReport(entry.programStatus, message.report),
-            );
-          return true;
-        },
-      ),
+      headless.parser.registerOscHandler(PROGRAM_STATUS_OSC, (data: string) => {
+        const message = parseProgramStatus(data);
+        if (message?.type === "check") proc.write(PROGRAM_STATUS_CHECK_REPLY);
+        else if (message?.type === "report")
+          setProgramStatus(
+            applyProgramStatusReport(entry.programStatus, message.report),
+          );
+        return true;
+      }),
     );
     // A new shell prompt (OSC 133 `A`) ends whatever was working or blocked.
     // Not consumed (`false`): the mark is the shell's, not this tap's.

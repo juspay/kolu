@@ -81,7 +81,10 @@ describe("parseProgramStatus", () => {
 
   it("reads `clear`, with and without an id", () => {
     expect(report("state=clear")).toEqual({ clear: true, id: null });
-    expect(report("state=clear:id=build")).toEqual({ clear: true, id: "build" });
+    expect(report("state=clear:id=build")).toEqual({
+      clear: true,
+      id: "build",
+    });
   });
 
   it("takes an id of segments joined by `/`, and ignores a report whose id does not fit", () => {
@@ -154,7 +157,10 @@ describe("the records", () => {
   };
 
   it("replaces a record whole", () => {
-    let records = apply(NO_PROGRAM_STATUS, "state=blocked:kind=permission:app=agy");
+    let records = apply(
+      NO_PROGRAM_STATUS,
+      "state=blocked:kind=permission:app=agy",
+    );
     records = apply(records, "state=working");
     expect(records).toEqual([rec("working")]);
   });

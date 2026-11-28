@@ -26,7 +26,10 @@ describe("isTerminalQueryResponse — suppressed responses", () => {
     ["OSC 4 palette colour reply", `${ESC}]4;1;rgb:cccc/0000/0000${ST}`],
     ["XTVERSION (DCS > | … ST)", `${ESC}P>|xterm(370)${ST}`],
     ["DECRQSS reply (DCS 1$r … ST)", `${ESC}P1$r0;1m${ST}`],
-    ["the program-status reply kolu gives (OSC 7501 ; ? …)", PROGRAM_STATUS_CHECK_REPLY],
+    [
+      "the program-status reply kolu gives (OSC 7501 ; ? …)",
+      PROGRAM_STATUS_CHECK_REPLY,
+    ],
     ["a program-status reply, BEL-terminated", `${ESC}]7501;?${BEL}`],
   ])("suppresses %s", (_label, payload) => {
     expect(isTerminalQueryResponse(payload)).toBe(true);
