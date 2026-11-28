@@ -739,6 +739,18 @@ describe("the waterfall", () => {
       expect(full).toMatch(said);
   });
 
+  it("R99: at most three review rounds; the first review is whole; the rest goes to the human", () => {
+    const { full } = step("Review rounds");
+    for (const said of [
+      /at most three rounds/,
+      /first review holds everything/,
+      /later rounds only check the fixes/,
+      /do not start a fourth yourself/,
+      /`work_ask` the human about what is left, with what you would do/,
+    ])
+      expect(full).toMatch(said);
+  });
+
   it("R88: the implementor finishes — one refactor pass, then CI once", () => {
     for (const cell of Object.values(step("Finish")).filter(
       (one) => one !== "The same.",
@@ -760,6 +772,16 @@ describe("the waterfall", () => {
     expect(ON_GREEN).toEqual(["merge", "hand-over"]);
     expect(step("On green").full).toMatch(/Merge the PR/);
     expect(step("On green").full).toMatch(/hand it over/);
+  });
+
+  it("R100: after a merge, another open PR gets master merged in only when it conflicts", () => {
+    const { full } = step("On green");
+    for (const said of [
+      /Once a PR merges/,
+      /latest master merged into its branch only when it conflicts/,
+      /no conflict alone/,
+    ])
+      expect(full).toMatch(said);
   });
 
   it("R90: closes only the terminals it opened, once the PR is merged or closed", () => {
