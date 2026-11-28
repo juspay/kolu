@@ -8,8 +8,11 @@
  *     host from upstream's cache (`DeliveryOps.pull`) — nothing is built;
  *   - each PROFILE of the setting's stack, in order: locked once per run
  *     (`DeliveryOps.lock`), built with agent-distro's `mkProfile` at the
- *     package's own revision for the host's system (`DeliveryOps.build`), and shipped into the host's
- *     store, rooted (`DeliveryOps.ship`).
+ *     package's own revision for the host's system (`DeliveryOps.build`), and
+ *     shipped into the host's store, rooted (`DeliveryOps.ship`). A profile
+ *     for another system than this machine's is built in the HOST's own store
+ *     — its `packages` can only be built where they run — so `ship` finds it
+ *     there and roots it.
  *
  * The host's padi is told each step (`agentDistro.report`) and records the set
  * that landed. A profile that will not lock, build or ship fails that host's
@@ -65,11 +68,15 @@ export interface DeliveryOps {
   /** Pin one profile reference (`./profiles.ts`' `lockProfile`). */
   lock(reference: string): Promise<LockedProfile>;
   /** Build a locked profile for `hostSystem` with agent-distro at `rev`
-   *  (`./profiles.ts`' `buildProfile`). */
+   *  (`./profiles.ts`' `buildProfile`) — here, or in `host`'s own store when
+   *  this machine's Nix cannot build the host's system. */
   build(args: {
     readonly rev: string;
     readonly locked: LockedProfile;
     readonly hostSystem: string;
+    /** The host whose store the profile is built in, when this machine cannot
+     *  build the host's system; absent builds here. */
+    readonly host?: { readonly ssh: string; readonly label: string };
   }): Promise<BuiltProfile>;
   /** Get a built profile's closure into the host's store and root it there —
    *  never building on the host. Answers the path it has there. */
@@ -79,6 +86,10 @@ export interface DeliveryOps {
     readonly hostNix: HostNix;
     readonly reference: string;
     readonly path: string;
+    /** The path was built in THIS host's store (`build`'s own `host`), so it
+     *  is the only place it ever was: a host that no longer holds it is the
+     *  one to name, and there is nothing here to send. */
+    readonly hostBuilt: boolean;
     readonly onProgress: (line: string) => void;
   }): Promise<
     | { readonly ok: true; readonly path: string }
@@ -184,11 +195,27 @@ export function createAgentDelivery(deps: {
    *  host's connect reuses them within the schedule period. */
   const indexed = new Map<string, Known<Promise<PublishedClosure>>>();
   const locks = new Map<string, Known<Promise<LockedProfile>>>();
-  /** The last build per agent-distro revision, tree and system — reused like
-   *  the index and the locks, never longer: a path's tree is the user's own
-   *  directory, which changes under the same key, and a profile's plugins
-   *  named by a flake reference are locked only when it builds. */
+  /** The last build made HERE, per agent-distro revision, tree and system —
+   *  reused like the index and the locks, never longer: a path's tree is the
+   *  user's own directory, which changes under the same key, and a profile's
+   *  plugins named by a flake reference are locked only when it builds. A
+   *  build made in a HOST's store is not remembered at all (see `readBuild`). */
   const builds = new Map<string, Known<Promise<BuiltProfile>>>();
+  /** This machine's Nix system — a fact of the install, not of a run, so asked
+   *  once: Settings' resolution builds for it, and it decides whether a host's
+   *  profile is built here or in that host's store. Not remembered when the
+   *  ask fails; the next ask tries again. */
+  let thisSystemAsk: Promise<string> | undefined;
+  const machineSystem = (): Promise<string> => {
+    thisSystemAsk ??= ops.hostNixOf("localhost").then(
+      (nix) => nix.system,
+      (err: unknown) => {
+        thisSystemAsk = undefined;
+        throw err;
+      },
+    );
+    return thisSystemAsk;
+  };
   /** Each reference's last answer, shown while it is asked again — a re-check
    *  of a profile that built does not flash back to `pending`; only a
    *  reference never answered is. */
@@ -286,31 +313,58 @@ export function createAgentDelivery(deps: {
     rev: string,
     locked: LockedProfile,
     hostSystem: string,
+    /** The host whose store the profile is built in — when this machine's Nix
+     *  cannot build `hostSystem`; absent builds here. */
+    on: DeliveryHost | undefined,
     run: Run,
-  ) =>
-    reuse(
-      builds,
-      JSON.stringify([rev, locked.tree, hostSystem]),
-      run,
-      async () => {
-        const built = await ops.build({ rev, locked, hostSystem });
-        log.info(
-          { reference: locked.reference, hostSystem, path: built.path },
-          "agent-distro profile built",
-        );
-        return built;
-      },
-    );
+  ): Promise<BuiltProfile> => {
+    const build = async (): Promise<BuiltProfile> => {
+      const built = await ops.build({
+        rev,
+        locked,
+        hostSystem,
+        ...(on === undefined ? {} : { host: { ssh: on.ssh, label: on.label } }),
+      });
+      log.info(
+        {
+          reference: locked.reference,
+          hostSystem,
+          path: built.path,
+          ...(on === undefined ? {} : { builtOn: on.key }),
+        },
+        "agent-distro profile built",
+      );
+      return built;
+    };
+    // A build made HERE is an answer this machine holds, so it is remembered
+    // and reused. A build made in a HOST's store is not: that path can be
+    // collected on the host at any moment, and a remembered one would hand
+    // `ship` a path this machine never had to copy — the host's own `nix
+    // build` is the idempotent check that it is still there.
+    return on === undefined
+      ? reuse(
+          builds,
+          JSON.stringify([rev, locked.tree, hostSystem]),
+          run,
+          build,
+        )
+      : build();
+  };
 
-  /** Lock and build `reference` for `hostSystem`, with the package's `rev`. */
+  /** Lock and build `reference` for `hostSystem`, with the package's `rev` —
+   *  in `on`'s store when this machine cannot build that system. */
   const profileFor = async (
     run: Run,
     reference: string,
     rev: string,
     hostSystem: string,
+    on: DeliveryHost | undefined,
   ): Promise<{ locked: LockedProfile; built: BuiltProfile }> => {
     const locked = await readLock(reference, run);
-    return { locked, built: await readBuild(rev, locked, hostSystem, run) };
+    return {
+      locked,
+      built: await readBuild(rev, locked, hostSystem, on, run),
+    };
   };
 
   /** Say, for this machine's system, whether each profile of `stack` builds. */
@@ -340,7 +394,7 @@ export function createAgentDelivery(deps: {
     };
     publish();
     try {
-      const { system } = await ops.hostNixOf("localhost");
+      const system = await machineSystem();
       const { rev } = await readIndex(system, run);
       await Promise.all(
         stack.map(async (reference) => {
@@ -350,6 +404,8 @@ export function createAgentDelivery(deps: {
               reference,
               rev,
               system,
+              // Settings asks what builds HERE, not on any host.
+              undefined,
             );
             answers.set(reference, {
               kind: "resolved",
@@ -450,6 +506,10 @@ export function createAgentDelivery(deps: {
     };
     try {
       const hostNix = await ops.hostNixOf(host.ssh);
+      // A profile for another system than this machine's cannot be built
+      // here — a Mac's binaries are built on a Mac. It is built in that host's
+      // own store instead, and ships nowhere: `ship` finds it there.
+      const on = hostNix.system === (await machineSystem()) ? undefined : host;
       const published = await readIndex(hostNix.system, run);
       const delivered: DeliveredProfile[] = [];
       for (const reference of stack) {
@@ -461,6 +521,7 @@ export function createAgentDelivery(deps: {
             reference,
             published.rev,
             hostNix.system,
+            on,
           ));
         } catch (err) {
           return await failed(
@@ -473,6 +534,7 @@ export function createAgentDelivery(deps: {
           hostNix,
           reference,
           path: built.path,
+          hostBuilt: on !== undefined,
           onProgress,
         });
         if (!shipped.ok)
