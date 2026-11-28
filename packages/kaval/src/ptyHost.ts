@@ -28,7 +28,17 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { shellJoin } from "@kolu/shell-quote";
-import { shouldForwardHeadlessReply } from "@kolu/terminal-protocol";
+import {
+  applyProgramStatusReport,
+  NO_PROGRAM_STATUS,
+  onShellPrompt,
+  PROGRAM_STATUS_CHECK_REPLY,
+  PROGRAM_STATUS_OSC,
+  type ProgramStatusRecord,
+  parseProgramStatus,
+  programStatusView,
+  shouldForwardHeadlessReply,
+} from "@kolu/terminal-protocol";
 import type { Logger } from "@kolu/surface-daemon";
 import {
   BIRTH_GRID,
@@ -476,6 +486,21 @@ export interface CommandRunSubscription {
   readonly marks: Stream.Stream<string, SubscriberOverflow>;
 }
 
+/** {@link PtyHost.subscribeProgramStatus}'s two halves, taken in ONE
+ *  synchronous step so a change published between them can neither be lost nor
+ *  delivered twice. */
+export interface ProgramStatusSubscription {
+  /** Every Program Status record this terminal holds at subscribe time (as
+   *  {@link programStatusView} shows them) — empty when none. A consumer
+   *  replays it as its first frame. */
+  readonly current: readonly ProgramStatusRecord[];
+  /** The whole set again, each time it changes AFTER the reading. */
+  readonly frames: Stream.Stream<
+    readonly ProgramStatusRecord[],
+    SubscriberOverflow
+  >;
+}
+
 /** {@link PtyHost.subscribeForeground}'s two halves, taken in ONE synchronous
  *  step. */
 export interface ForegroundSubscription {
@@ -536,6 +561,13 @@ export interface PtyHost {
   subscribeForeground(
     id: PtyId,
   ): Effect.Effect<ForegroundSubscription, never, Scope.Scope>;
+  /** Per-PTY Program Status records (OSC 7501 reports, kept per the
+   *  protocol's rules), with the CURRENT set read in the same synchronous step
+   *  (see {@link ProgramStatusSubscription}). A frame is the whole set and is
+   *  published only when the set changes. */
+  subscribeProgramStatus(
+    id: PtyId,
+  ): Effect.Effect<ProgramStatusSubscription, never, Scope.Scope>;
   /** Succeeds with the exit code when the child exits; immediately for an
    *  already-exited PTY (the tombstone keeps the real code). Interrupting the
    *  waiting fiber deregisters the waiter, so a long-lived host doesn't retain
@@ -732,6 +764,13 @@ interface Entry {
   cwdFanOut: FanOut<string>;
   titleFanOut: FanOut<string>;
   commandRunFanOut: FanOut<string>;
+  /** This terminal's Program Status records, as the reports left them (see
+   *  `@kolu/terminal-protocol` programStatus). SENSOR DATA. */
+  programStatus: readonly ProgramStatusRecord[];
+  /** The set last published — {@link programStatusView} of the records — so a
+   *  report that changes nothing a reader sees publishes nothing. */
+  programStatusView: readonly ProgramStatusRecord[];
+  programStatusFanOut: FanOut<readonly ProgramStatusRecord[]>;
   /** Last command line seen on an OSC 633;E mark — or, for a command-rooted PTY,
    *  the `shellJoin` seed of its spawn argv (`undefined` until then). Retained so
    *  the `commandRun` source can replay it snapshot-first to a late subscriber —
@@ -954,6 +993,27 @@ function normalizeForegroundName(
   return foregroundNameFromArgv(argv) ?? reported;
 }
 
+/** Two published Program Status sets are equal when every record matches in
+ *  order — the check that keeps an unchanged set off the wire. */
+function sameProgramStatus(
+  a: readonly ProgramStatusRecord[],
+  b: readonly ProgramStatusRecord[],
+): boolean {
+  return (
+    a.length === b.length &&
+    a.every((r, i) => {
+      const o = b[i];
+      return (
+        o !== undefined &&
+        r.id === o.id &&
+        r.state === o.state &&
+        r.kind === o.kind &&
+        r.app === o.app
+      );
+    })
+  );
+}
+
 /** Read node-pty's foreground-pid accessor, collapsing the transient 0
  *  (before the child finishes `setsid`) to `undefined`. */
 function readForegroundPid(proc: pty.IPty): number | undefined {
@@ -1086,6 +1146,7 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
     entry.cwdFanOut.closeUnsafe();
     entry.titleFanOut.closeUnsafe();
     entry.commandRunFanOut.closeUnsafe();
+    entry.programStatusFanOut.closeUnsafe();
     entry.foregroundFanOut.closeUnsafe();
     entry.headless.dispose();
     if (entry.onDispose) {
@@ -1205,6 +1266,9 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
       cwdFanOut: new FanOut<string>(),
       titleFanOut: new FanOut<string>(),
       commandRunFanOut: new FanOut<string>(),
+      programStatus: NO_PROGRAM_STATUS,
+      programStatusView: NO_PROGRAM_STATUS,
+      programStatusFanOut: new FanOut<readonly ProgramStatusRecord[]>(),
       lastCommand: undefined,
       commandRooted: spawnOpts.commandRooted ?? false,
       foregroundFanOut: new FanOut<ForegroundSample>(),
@@ -1337,6 +1401,53 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
       headless.onData((response: string) => {
         if (!shouldForwardHeadlessReply(response)) return;
         proc.write(response);
+      }),
+    );
+
+    // The Program Status Protocol (OSC 7501, `@kolu/terminal-protocol`
+    // programStatus). A support check (`?`) is answered AT ONCE with fixed
+    // bytes, written straight to the child like XTVERSION above — nothing from
+    // any report is in them, and a mirroring client's own answer is suppressed
+    // by the response filter. A report changes this terminal's records; the
+    // set is published whole, and only when what a reader sees changes.
+    // Records are SENSOR DATA: nothing that executes reads them.
+    const setProgramStatus = (next: readonly ProgramStatusRecord[]): void => {
+      entry.programStatus = next;
+      const view = programStatusView(next);
+      if (sameProgramStatus(view, entry.programStatusView)) return;
+      entry.programStatusView = view;
+      entry.programStatusFanOut.publishUnsafe(view);
+    };
+    entry.disposables.push(
+      headless.parser.registerOscHandler(
+        PROGRAM_STATUS_OSC,
+        (data: string) => {
+          const message = parseProgramStatus(data);
+          if (message?.type === "check") proc.write(PROGRAM_STATUS_CHECK_REPLY);
+          else if (message?.type === "report")
+            setProgramStatus(
+              applyProgramStatusReport(entry.programStatus, message.report),
+            );
+          return true;
+        },
+      ),
+    );
+    // A new shell prompt (OSC 133 `A`) ends whatever was working or blocked.
+    // Not consumed (`false`): the mark is the shell's, not this tap's.
+    entry.disposables.push(
+      headless.parser.registerOscHandler(133, (data: string) => {
+        if (data === "A" || data.startsWith("A;"))
+          setProgramStatus(onShellPrompt(entry.programStatus));
+        return false;
+      }),
+    );
+    // A full reset (RIS, `ESC c`) removes every record. Seen in parse order, so
+    // a report written after the reset in the same read survives it; `false`
+    // leaves the reset itself to the terminal.
+    entry.disposables.push(
+      headless.parser.registerEscHandler({ final: "c" }, () => {
+        setProgramStatus(NO_PROGRAM_STATUS);
+        return false;
       }),
     );
 
@@ -2067,6 +2178,22 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
           ({ stream, reading }): CommandRunSubscription => ({
             retained: reading,
             marks: stream,
+          }),
+        );
+      }),
+    // The current set is read in the SAME step as the registration, so the set a
+    // late subscriber starts from and the frames it then hears partition the
+    // changes exactly once.
+    subscribeProgramStatus: (id) =>
+      Effect.suspend(() => {
+        const entry = requireEntry(id);
+        return Effect.map(
+          entry.programStatusFanOut.subscribeWith(
+            () => entry.programStatusView,
+          ),
+          ({ stream, reading }): ProgramStatusSubscription => ({
+            current: reading,
+            frames: stream,
           }),
         );
       }),

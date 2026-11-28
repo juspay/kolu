@@ -75,6 +75,7 @@ export {
   type ForegroundSample,
   type ForegroundSubscription,
   type InventorySubscription,
+  type ProgramStatusSubscription,
   type PtyAttachment,
   type PtyHandle,
   type PtyHistoryChunk,

@@ -18,9 +18,10 @@ knows nothing about shell-environment preparation: callers hand it a ready
                        ┌──────────────────────── PtyHost ───────────────────────┐
    spawn(shell,env) ──►│  node-pty child ──► @xterm/headless mirror              │
                        │        │                     │                          │
-                       │     onData              OSC 7 / 0,2 / 633               │
+                       │     onData        OSC 7 / 0,2 / 633 / 7501             │
                        │        ▼                     ▼                          │
-                       │   data Channel    cwd / title / commandRun Channels     │
+                       │   data Channel    cwd / title / commandRun /           │
+                       │                   programStatus Channels               │
                        └──────────┬───────────────────┬─────────────────────────┘
                         attach()  │      subscribe*()  │      exit / foregroundPid
                                   ▼                    ▼
@@ -36,6 +37,7 @@ knows nothing about shell-environment preparation: callers hand it a ready
 | cwd            | OSC 7 `file://` reports         | `subscribeCwd` / `getCwd` |
 | title          | OSC 0/2 title changes           | `subscribeTitle` / `getTitle` |
 | command-run    | OSC 633 ; E ; `<cmd>` preexec — a SENSOR; never replayed | `subscribeCommandRun` (retained replay + live marks) |
+| program status | OSC 7501 reports ([Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status)), kept per terminal by `@kolu/terminal-protocol` `programStatus` — a report replaces its record, OSC 133 `A` drops `working`/`blocked`, RIS empties the set. A support check (`OSC 7501 ; ?`) is answered at once with fixed bytes, like XTVERSION. `msg`/`title` never leave the parser. | `subscribeProgramStatus` · `programStatus` stream (current set first, the whole set per change) |
 | exit           | child exit code                 | `exit` (fails `PtyNotFound`) |
 | foreground pid | `tcgetpgrp(3)` at the tty       | `getForegroundPid`        |
 | foreground process | node-pty `argv[0]` basename; a dynamic-loader `argv[0]` (`ld-linux…` / `ld-musl-…` / `ld.so`) is resolved to the program it loads, read from `/proc/<fgpid>/cmdline` | `getProcess` · `foreground` stream |
@@ -111,7 +113,7 @@ to make that viewer current — and a better one, because it is the screen the
 viewer wants rather than the history of how the screen got there. The bound is
 derived from the last bounded snapshot kaval serialized for that PTY, with a
 baked floor, so it tracks the terminal instead of a constant. Every other tap
-(cwd, title, command-run, foreground, inventory, activity) keeps the plain
+(cwd, title, command-run, program status, foreground, inventory, activity) keeps the plain
 `maxQueue` item bound (default 10,000) — their items are a path, a title, a
 command line.
 
@@ -262,6 +264,8 @@ package otherwise refuses — every surviving kaval is recycled on deploy, so a
 host's terminals park and restore — and it is paid because the alternative is a
 pane silently painting a screen the program never drew. No optional field can
 buy it back: absence would mean "resize whenever you like", which is the defect.
+**9.1** (minor) added the `programStatus` stream: a new member a 9.0 survivor
+lacks, so it reports the lower minor and is recycled before anything subscribes.
 
 `terminal.getScreenCells` is the one place a reader might expect kaval to have
 grown a feature it deliberately did not. It returns the screen as **attributed
