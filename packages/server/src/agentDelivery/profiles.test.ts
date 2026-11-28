@@ -7,12 +7,12 @@
 
 import type { ExecFileException } from "node:child_process";
 import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_SSH_KEEPALIVE } from "@kolu/surface-remote";
 import { failureWords } from "@kolu/agent-distro/failure";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { buildProfile, lockProfile, nixFailure, nixWords } from "./profiles.ts";
 
 vi.mock("node:child_process", () => ({ execFile: vi.fn() }));
@@ -229,6 +229,7 @@ describe("buildProfile — which seat the build goes in", () => {
   it("a profile for THIS machine's system is built here, for this machine, and read from here", async () => {
     // A store path of this machine's, laid out as `mkProfile` leaves one.
     const here = mkdtempSync(join(tmpdir(), "kolu-profile-"));
+    onTestFinished(() => rmSync(here, { recursive: true, force: true }));
     mkdirSync(join(here, "share/agent-distro"), { recursive: true });
     writeFileSync(
       join(here, "share/agent-distro/profile.json"),

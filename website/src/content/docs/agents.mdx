@@ -169,9 +169,9 @@ running kolu delivers them.
 </Steps>
 
 A host needs the ssh login, `nix` on the PATH of that login, and no flakes and
-no GitHub access: kolu sends whatever is not already there. The agents, and the
-profiles of this machine's kind, come from agent-distro's cache over outbound
-HTTPS.
+no GitHub access: kolu sends whatever is not already there. The agents come
+from agent-distro's cache over outbound HTTPS; a profile for this machine's
+kind is copied to it over the same login, never from a cache.
 
 A host of another kind also builds its own profiles, so it needs whatever its
 own Nix substitutes from (the caches in its `nix.conf`), and a way to build
