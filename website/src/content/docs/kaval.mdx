@@ -175,7 +175,7 @@ Under the daemon sits one primitive, a multi-client PTY owner. Each PTY is a rea
   </Card>
 </CardGrid>
 
-kaval surfaces five taps per terminal:
+kaval surfaces six taps per terminal:
 
 | tap | source |
 | --- | --- |
@@ -183,6 +183,7 @@ kaval surfaces five taps per terminal:
 | `cwd` | from OSC 7 reports |
 | `title` | from OSC 0/2 changes |
 | `command` | from OSC 633 preexec |
+| `programStatus` | a program's own OSC 7501 status reports |
 | `exit` | the child's exit code |
 
 ## What lives above it

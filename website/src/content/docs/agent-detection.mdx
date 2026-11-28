@@ -66,8 +66,9 @@ shows up, is on [notifications](/notifications).
 
 Some states cannot come from the session file. A multiple-choice question or a
 permission gate is often not written to disk while it is pending. For those
-agents kolu matches the prompt on the rendered screen instead, on the server, so
-it works for background, mobile and remote terminals too.
+agents kolu matches the prompt on the rendered screen instead, or reads the
+agent's own status report (OSC 7501), on the server, so it works for
+background, mobile and remote terminals too.
 
 ### Before the first prompt
 
@@ -401,12 +402,11 @@ your next prompt at the latest. State comes from the transcript's last line:
 | Thinking | your prompt, a system note or a tool's result |
 | Tool use | a model answer that calls a tool |
 | Waiting | a model answer with no tool call |
-| Awaiting you | read off the screen: the command or file-creation permission menu |
+| Awaiting you | `agy` reports that it is blocked on you |
 
-Resume runs `agy --conversation=<id>` and replays the launch flags. After
-<kbd>Esc</kbd>, a refused permission, or <kbd>Esc</kbd> on a permission menu,
-the tile keeps showing thinking or tool use until your next prompt. Other
-prompts, including an in-place file edit's, are not read. On macOS kolu cannot
+Resume runs `agy --conversation=<id>` and replays the launch flags. Awaiting
+you, and the return to waiting after <kbd>Esc</kbd>, come from `agy`'s status
+reports (OSC 7501), so neither shows inside tmux. On macOS kolu cannot
 list open files, so it reads `cache/last_conversations.json`, which names one
 conversation per directory: a fresh `agy` shows the folder's last conversation
 until your first prompt.

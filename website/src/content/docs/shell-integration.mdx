@@ -22,13 +22,14 @@ invisible escape sequences (OSC sequences, in terminal jargon) that never render
 on screen but tell the terminal's owner what is going on inside. kolu's terminal
 daemon reads them on the host the terminal runs on.
 
-## The three signals
+## The signals
 
-| signal | your shell prints it | kolu uses it for |
+| signal | printed | kolu uses it for |
 | --- | --- | --- |
 | Working directory (OSC 7) | at every prompt | the directory and git branch on the dock and tile, repo grouping, and restoring a terminal into the directory it was in |
 | Title (OSC 0/2) | your directory at the prompt, the command while one runs, and whatever a full-screen app sets | tile and dock titles, and the nudge that the foreground process may have changed |
 | Command marks (OSC 633;E) | the exact command line, the moment you run it | [agent detection](/agent-detection) for shimmed CLIs, as a sensor only |
+| Program status (OSC 7501) | by a program about itself, such as `agy`, not by your shell | an agent's state on its tile, for an agent that reads it |
 
 The command mark carries the most, but only as a sensor. It is how kolu knows an
 agent installed through npm is `codex` and not the `node` the operating system
