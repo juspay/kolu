@@ -52,7 +52,6 @@ vi.mock("./useWorks", () => ({
   useWorkMap: () => () => new Map<WorkId, Work>([[ID, WORK]]),
   useWorkMembers: () => () => new Map(),
   useSeen: () => () => new Map(),
-  useAgentNotes: () => () => [],
   useFileHolders: () => () => new Map([[PATH, [ID]]]),
 }));
 vi.mock("./useConductor", () => ({

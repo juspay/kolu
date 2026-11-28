@@ -48,7 +48,6 @@ vi.mock("./useWorks", () => ({
   useWorkAt: (id: WorkId) => (id === ID ? WORK : undefined),
   useWorkMembers: () => () => new Map(),
   useSeen: () => () => new Map(),
-  useAgentNotes: () => () => [],
   useFileHolders: () => () => new Map(),
 }));
 vi.mock("./useConductor", () => ({

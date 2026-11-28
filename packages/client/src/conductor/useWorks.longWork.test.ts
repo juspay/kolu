@@ -11,7 +11,7 @@
  *  So every row folds the SHARED SNAPSHOT instead (`createWorkRecord`, one
  *  node per event and per decision, read once for the app), and this file is
  *  the proof: a work of 102 events, the three deepest readings (`@` menu,
- *  notes, files) plus the answers, and no diagnostic. The siblings
+ *  files) plus the answers, and no diagnostic. The siblings
  *  `useWorks.fleet.test.ts` and `useWorks.steady.test.ts` judge the other
  *  half — a fleet of works, each short.
  *
@@ -67,10 +67,8 @@ vi.mock("../wire", () => {
 
 import { workMentionOf } from "./mentionCandidates";
 import { pathsOf } from "./namedFiles";
-import { notesOfWork } from "./quietChat";
 import { joinsOfWork } from "./turnWorks";
 import {
-  useAgentNotes,
   useFileHolders,
   useJoins,
   useSetupAnswers,
@@ -202,7 +200,6 @@ const record = (): Work => {
 
 const answers = useSetupAnswers();
 const joins = useJoins();
-const notes = useAgentNotes();
 const holders = useFileHolders();
 const mentions = useWorkMentions();
 
@@ -215,8 +212,6 @@ it("reads a hundred-event work through one snapshot, and says what the folds sai
 
   expect(mentions()).toEqual([workMentionOf(id, held)]);
   expect(mentions()[0]?.standing.length).toBeGreaterThan(0);
-  expect(notes()).toEqual(notesOfWork(held));
-  expect(notes().length).toBeGreaterThan(5);
   expect([
     ...(holders().get(`/home/code/kolu/long-work/file-5.ts`) ?? []),
   ]).toEqual([id]);
@@ -235,7 +230,6 @@ it("holds every reading when the long timeline moves", () => {
   const before = {
     answers: answers(),
     joins: joins(),
-    notes: notes(),
     holders: holders(),
     mentions: mentions(),
   };
@@ -255,7 +249,6 @@ it("holds every reading when the long timeline moves", () => {
   expect(raised()).toEqual([]);
   expect(answers()).toBe(before.answers);
   expect(joins()).toBe(before.joins);
-  expect(notes()).toBe(before.notes);
   expect(holders()).toBe(before.holders);
   expect(mentions()).toBe(before.mentions);
 });

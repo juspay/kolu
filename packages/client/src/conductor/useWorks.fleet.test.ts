@@ -69,10 +69,8 @@ import { workPaletteRows } from "../palette/workActions";
 import { collectionMirror } from "./collectionMirror.testlib";
 import { workMentionOf } from "./mentionCandidates";
 import { mergeHolders, pathsOf } from "./namedFiles";
-import { mergeNotes, notesOfWork } from "./quietChat";
 import { joinsOfWork, mergeJoins } from "./turnWorks";
 import {
-  useAgentNotes,
   useFileHolders,
   useJoins,
   useMembership,
@@ -234,7 +232,6 @@ const raised = (): ReadonlyArray<string> =>
 const needs = useNeedsYou();
 const answers = useSetupAnswers();
 const joins = useJoins();
-const notes = useAgentNotes();
 const holders = useFileHolders();
 const mentions = useWorkMentions();
 const split = useWorkSplit();
@@ -255,10 +252,6 @@ const judgeEveryReading = (): void => {
     mergeJoins(byStart().map((id) => joinsOfWork(id, recordOf(id)))),
   );
   expect(joins().size).toBe(WORKS);
-  expect(notes()).toEqual(
-    mergeNotes(byStart().map((id) => notesOfWork(recordOf(id)))),
-  );
-  expect(notes().length).toBeGreaterThanOrEqual(WORKS);
   expect(holders()).toEqual(
     mergeHolders(published().map((id) => [id, pathsOf(recordOf(id))] as const)),
   );
@@ -324,7 +317,6 @@ it("says the same after one work's timeline moves", async () => {
   await settle();
   flush();
 
-  expect(notes().at(-1)?.text).toBe("One more word");
   judgeEveryReading();
   expect(raised()).toEqual([]);
 });

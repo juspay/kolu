@@ -57,7 +57,6 @@ import { app } from "../wire";
 import { workMentionOf, type WorkMention } from "./mentionCandidates";
 import { sameItems } from "./sameItems";
 import { type FileHolders, mergeHolders, pathsOf } from "./namedFiles";
-import { mergeNotes, notesOfWork, type WorkNote } from "./quietChat";
 import { type Joins, joinsOfWork, mergeJoins } from "./turnWorks";
 import { createWorkRecord } from "./workRecord";
 
@@ -543,32 +542,6 @@ export const useJoins = createSharedRoot<Accessor<Joins>>(() => {
   );
   const joined = joinRows("joins.rows", rows);
   return createMemo(() => mergeJoins(joined()), { name: "joins" });
-});
-
-/** EVERY NOTE THE CONDUCTOR WROTE ON ANY WORK, oldest first — what the
- *  transcript's folded turns say instead of a reply. Read work by work: a
- *  streamed chunk of the chat moves no work, and a work that moves re-reads
- *  only its own timeline. */
-export const useAgentNotes = createSharedRoot<
-  Accessor<ReadonlyArray<WorkNote>>
->(() => {
-  const rows = perWork(
-    "agentNotesByWork",
-    (_, record) => notesOfWork(record),
-    (a, b) =>
-      a.length === b.length &&
-      a.every((one, at) => {
-        const other = b[at];
-        return (
-          other !== undefined && other.at === one.at && other.text === one.text
-        );
-      }),
-  );
-  const joined = joinRows("agentNotes.rows", rows);
-  return createMemo(() => mergeNotes(joined()), {
-    name: "agentNotes",
-    equals: sameItems,
-  });
 });
 
 /** WHICH WORK HOLDS WHICH FILE — what makes a path named in the prose a

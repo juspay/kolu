@@ -1,7 +1,7 @@
 /** A READING HOLDS ITS OWN ANSWER WHILE THE RECORDS MOVE UNDER IT.
  *
  *  The whole-works readings — the setup memory a question opens on, the
- *  joins a chat turn is read through, the notes a folded turn says, which
+ *  joins a chat turn is read through, which
  *  work holds which file, the `@` menu's rows and the board's two halves —
  *  are each folded from one row per work. `useWorks.fleet.test.ts` judges
  *  what they SAY over 400 works; this file judges what they do when a work's
@@ -78,10 +78,8 @@ vi.mock("../wire", () => ({
 import { collectionMirror } from "./collectionMirror.testlib";
 import { workMentionCandidates, workMentionOf } from "./mentionCandidates";
 import { mergeHolders, pathsOf } from "./namedFiles";
-import { mergeNotes, notesOfWork } from "./quietChat";
 import { joinsOfWork, mergeJoins } from "./turnWorks";
 import {
-  useAgentNotes,
   useFileHolders,
   useJoins,
   useSetupAnswers,
@@ -255,7 +253,6 @@ const NO_NAMES: ReadonlySet<string> = new Set();
 
 const answers = useSetupAnswers();
 const joins = useJoins();
-const notes = useAgentNotes();
 const holders = useFileHolders();
 const mentions = useWorkMentions();
 const split = useWorkSplit();
@@ -288,10 +285,6 @@ it("reads a fleet of works one work at a time, and says what the folds said", as
     mergeJoins(byStart().map((id) => joinsOfWork(id, recordOf(id)))),
   );
   expect(joins().size).toBe(WORKS);
-  expect(notes()).toEqual(
-    mergeNotes(byStart().map((id) => notesOfWork(recordOf(id)))),
-  );
-  expect(notes().length).toBe(WORKS);
   expect(holders()).toEqual(
     mergeHolders(byStart().map((id) => [id, pathsOf(recordOf(id))] as const)),
   );
@@ -317,7 +310,6 @@ it("holds every reading when one work's timeline moves", async () => {
   const before = {
     answers: answers(),
     joins: joins(),
-    notes: notes(),
     holders: holders(),
     mentions: mentions(),
     live: split.live(),
@@ -335,7 +327,6 @@ it("holds every reading when one work's timeline moves", async () => {
   // The SAME readings, not equal ones: nothing downstream of them re-ran.
   expect(answers()).toBe(before.answers);
   expect(joins()).toBe(before.joins);
-  expect(notes()).toBe(before.notes);
   expect(holders()).toBe(before.holders);
   expect(mentions()).toBe(before.mentions);
   expect(split.live()).toBe(before.live);
@@ -346,16 +337,16 @@ it("holds every reading when one work's timeline moves", async () => {
   await publish(moved, {
     at: at(500),
     by: "agent",
-    kind: "note",
+    kind: "file",
     about: { kind: "work" },
-    text: "and now it is done",
+    path: "/home/code/kolu/work-0/done.md",
   });
 
   expect(raised()).toEqual([]);
-  expect(notes().length).toBe(WORKS + 1);
-  expect(notes().at(-1)?.text).toBe("and now it is done");
-  expect(notes().slice(0, WORKS)).toEqual(before.notes);
+  expect(holders().size).toBe(before.holders.size + 1);
+  expect([...(holders().get("/home/code/kolu/work-0/done.md") ?? [])]).toEqual([
+    moved,
+  ]);
   expect(joins()).toBe(before.joins);
-  expect(holders()).toBe(before.holders);
   expect(answers()).toBe(before.answers);
 });

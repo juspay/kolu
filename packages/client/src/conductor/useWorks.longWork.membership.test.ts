@@ -73,9 +73,8 @@ vi.mock("../wire", () => ({
 
 import { collectionMirror } from "./collectionMirror.testlib";
 
-import { mergeNotes, notesOfWork } from "./quietChat";
 import { joinsOfWork, mergeJoins } from "./turnWorks";
-import { useAgentNotes, useJoins, useMembership } from "./useWorks";
+import { useJoins, useMembership } from "./useWorks";
 
 const HOST = "local";
 const T0 = Date.UTC(2026, 10, 20, 9, 0, 0);
@@ -205,7 +204,6 @@ const raised = (): ReadonlyArray<string> =>
 
 const membership = useMembership();
 const joins = useJoins();
-const notes = useAgentNotes();
 
 it("reads a 250-event work and its member without one wide memo", async () => {
   await settle();
@@ -214,7 +212,6 @@ it("reads a 250-event work and its member without one wide memo", async () => {
 
   expect(held.events.length).toBe(EVENTS);
   expect(joins()).toEqual(mergeJoins([joinsOfWork(id, held)]));
-  expect(notes()).toEqual(mergeNotes([notesOfWork(held)]));
   expect([...membership()]).toEqual([
     ...membershipOf(
       new Map([[id, held]]),
@@ -253,8 +250,6 @@ it("holds both readings narrow when the long timeline moves", async () => {
 
   const held = record();
   expect(held.events.length).toBe(EVENTS + 1);
-  expect(notes()).toEqual(mergeNotes([notesOfWork(held)]));
-  expect(notes().at(-1)?.text).toBe("One more word");
   expect(joins()).toEqual(mergeJoins([joinsOfWork(id, held)]));
   expect([...membership()]).toEqual([
     ...membershipOf(
