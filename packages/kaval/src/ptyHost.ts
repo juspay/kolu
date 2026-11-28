@@ -2161,8 +2161,8 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
       Effect.suspend(() => {
         const entry = requireEntry(id);
         return Effect.map(
-          entry.programStatusFanOut.subscribeWith(
-            () => entry.programStatusView,
+          entry.programStatusFanOut.subscribeWith(() =>
+            programStatusView(entry.programStatus),
           ),
           ({ stream, reading }): ProgramStatusSubscription => ({
             current: reading,
