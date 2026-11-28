@@ -26,12 +26,14 @@ const log = pino({ level: "silent" });
 const SHELL_PID = 100;
 const AGENT_PID = 999;
 const agentSample: ForegroundSample = {
-  process: "claude",
+  process: "agy",
   foregroundPid: AGENT_PID,
 };
 
+/** A whole Antigravity info: the publish gate compares against the kind's own
+ *  wire schema, so the fake must be a valid value of it. */
 const INFO: AgentInfoShape = {
-  kind: "claude-code",
+  kind: "antigravity",
   state: "tool_use",
   sessionId: "S1",
   model: null,
@@ -107,7 +109,7 @@ function fakeAdapter(extra: Partial<AgentAdapter<number, AgentInfoShape>>): {
 } {
   let onChange: ((info: AgentInfoShape) => void) | undefined;
   const adapter: AgentAdapter<number, AgentInfoShape> = {
-    kind: "claude-code",
+    kind: "antigravity",
     resolveSessions: (state) =>
       state.foregroundPid === AGENT_PID ? [AGENT_PID] : [],
     sessionKey: (session) => String(session),
@@ -147,6 +149,25 @@ describe("an adapter's programStatus reading", () => {
       signals.programStatus.publish(WORKING);
       await flush();
       expect(states).toEqual(["tool_use", "awaiting_user", "tool_use"]);
+    } finally {
+      stop();
+    }
+  });
+
+  it("records that arrive before the conversation is matched are kept: the first state shown is already lifted", async () => {
+    // The ordinary order: `agy` reports before its first prompt creates a
+    // conversation, and after a padi restart the held set arrives before the
+    // watcher's first value.
+    const signals = signalsFor();
+    const { adapter } = fakeAdapter({ programStatus });
+    const { states, stop } = start(adapter, signals);
+    try {
+      signals.programStatus.publish(BLOCKED);
+      await flush();
+      expect(states).toEqual([]);
+      signals.foreground.publish(agentSample);
+      await flush();
+      expect(states[0]).toBe("awaiting_user");
     } finally {
       stop();
     }

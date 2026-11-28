@@ -56,10 +56,15 @@ export interface HostAnsweredQuery extends DeviceQueryProbe {
   reply: string;
 }
 
-/** Queries the pty-host answers itself — written straight to the child, never
- *  through the headless (whose OSC replies are dropped). The mirroring
- *  clients' own answers to them are suppressed (`responseFilter.ts`), so the
- *  program hears exactly one. */
+/** Queries the pty-host answers itself with bytes fixed HERE — written
+ *  straight to the child, never through the headless (whose OSC replies are
+ *  dropped). The mirroring clients' own answers to them are suppressed
+ *  (`responseFilter.ts`), so the program hears exactly one.
+ *
+ *  XTVERSION (`CSI > q`) is answered by the pty-host too, but is not a row:
+ *  its reply carries kaval's own terminal name (`HEADLESS_TERM_ID`), so its
+ *  bytes are kaval's, not this table's. kaval's device-query contract tests
+ *  pin that reply against the filter grammar and against a real program. */
 export const HOST_ANSWERED_DEVICE_QUERIES: readonly HostAnsweredQuery[] = [
   {
     name: "OSC 7501 program-status check (BEL)",

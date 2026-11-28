@@ -67,7 +67,7 @@ function flush(): Promise<void> {
 }
 
 /** One terminal's engine state, shared by both sensors below exactly as
- *  `startSensors` shares it across all seven registered adapters. */
+ *  `startSensors` shares it across every registered adapter. */
 const sharedState = freshAgentEngineState();
 
 function startOmpSensor() {

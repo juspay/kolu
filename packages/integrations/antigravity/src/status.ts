@@ -13,7 +13,8 @@
  *  `thinking` or `tool_use`:
  *
  *   - `blocked` → `awaiting_user`;
- *   - `idle` → `waiting` (`Esc`, a refusal: `agy` is back at its prompt).
+ *   - `idle` → `waiting`: `agy` is back at its prompt. Seen after `Esc` in
+ *     the middle of an answer and after `Esc` on a permission menu.
  *
  *  Anything else changes nothing, and `waiting` is never changed: the
  *  transcript's ended turn is already the answer. Only the root record counts,
@@ -25,7 +26,7 @@ import type { ProgramStatusRecord } from "@kolu/terminal-protocol/programStatus"
 import type { AntigravityInfo } from "./schemas.ts";
 
 /** The `app` value `agy` puts on its reports. */
-export const ANTIGRAVITY_STATUS_APP = "antigravity";
+const ANTIGRAVITY_STATUS_APP = "antigravity";
 
 /** The tile's state from the transcript's `info` and the terminal's records.
  *  Returns `info` itself when the records change nothing. */
