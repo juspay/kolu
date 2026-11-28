@@ -11,7 +11,7 @@ The agent kernel: the contracts every `kolu-<agent>` integration implements, and
 
 ## What it owns
 
-- **`AgentAdapter`** (`agent-adapter.ts`) — session resolution, session keys, per-session watching, and the optional `externalChanges` install. Info equality is a free function, `agentInfoEqual`, not a method.
+- **`AgentAdapter`** (`agent-adapter.ts`) — session resolution, session keys, per-session watching, the optional `externalChanges` install, and at most one of two optional state readings padi applies: `screenScrape` (a polled read of the rendered screen) or `programStatus` (a pure `apply(info, records)` over the terminal's OSC 7501 records, from `@kolu/terminal-protocol`; no clock). Info equality is a free function, `agentInfoEqual`, not a method.
 - **`AgentVocab` and `AgentPlugin`** (`vocab.ts`, `plugin.ts`) — what an agent declares about itself: kind, display name, mark, CLI grammar, resume policy, info schema, and on the node side its adapter, transcript fetcher and env keys.
 - **CLI rendering** (`agent-cli.ts`) — `buildCliRegistry`, `stableFlagTokens`, `resumeFormFor`, `resumableCommand`, `agentLaunchLine`, `willResume`.
 - **Presence and progress schemas** (`schemas.ts`) — the states an agent is in before it has a readable session, and the shared task-progress shape.

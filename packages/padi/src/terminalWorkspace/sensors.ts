@@ -78,6 +78,10 @@ import { subscribeGitInfo } from "kolu-git";
 import type { GitInfo } from "kolu-git/schemas";
 import { githubForgeAdapter } from "kolu-github";
 import type { ForegroundSample } from "kaval";
+import {
+  NO_PROGRAM_STATUS,
+  type ProgramStatusRecord,
+} from "@kolu/terminal-protocol";
 import { type Channel, inMemoryChannel } from "@kolu/surface/server";
 import type { Logger } from "pino";
 import type {
@@ -214,6 +218,11 @@ export interface SensorSignals {
    *  the agent-command tracker takes its head basename as a shim hint and
    *  re-samples the foreground; nothing here can become a command. */
   commandRun: Channel<string>;
+  /** This terminal's Program Status records (OSC 7501), the WHOLE set per
+   *  event — the host replays the current set on subscribe. RAW PTY BYTES'
+   *  conclusions: an adapter's `programStatus.apply` may change the state a
+   *  tile shows from them, and nothing else reads them. */
+  programStatus: Channel<readonly ProgramStatusRecord[]>;
   /** Foreground samples (`{process, foregroundPid}`) from pty-host's
    *  foreground tap — the channel form of the old synchronous
    *  `ptyHandle.process` / `.foregroundPid` reads, so the sensor set works across a
@@ -927,6 +936,20 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
   if (!isAgentKind(adapter.kind))
     throw new Error(`unknown agent kind: ${adapter.kind}`);
   const kind: AgentKind = adapter.kind;
+  // The two state readings are alternatives: each settles the shown state its
+  // own way (a polled screen with a self-demote, or a pure function of two
+  // latest values), and both at once would fight over the same publish.
+  if (adapter.screenScrape && adapter.programStatus)
+    throw new Error(
+      `agent adapter ${adapter.kind} declares both screenScrape and programStatus`,
+    );
+  // The adapter's reading of the terminal's Program Status records, and the
+  // latest set. The agent shown is `apply(latest watcher info, latest records)`
+  // — derived from two latest values, so no clock and no settle rule.
+  const status = adapter.programStatus;
+  let latestRecords: readonly ProgramStatusRecord[] = NO_PROGRAM_STATUS;
+  const shownInfo = (info: Info): Info =>
+    status ? status.apply(info, latestRecords) : info;
   // The live foreground process's allowlisted flag tokens — the ONLY thing a
   // restore replays. `null` = the OS could not be read this time, which is NOT
   // "no flags": `observationFromSample` carries the mirror's flags forward for
@@ -1238,7 +1261,7 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
             return;
           }
           emitAgentValue(agentState, emit, {
-            info: info as unknown as AgentInfo,
+            info: shownInfo(info) as unknown as AgentInfo,
             argv: liveArgv(),
           });
         },
@@ -1423,6 +1446,26 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
     onEvent: () => scheduleCommandRunReconciles(),
     onError: (err) => plog.error({ err }, "publisher subscription failed"),
   });
+  // A records change re-derives the shown agent from the latest watcher info,
+  // and publishes only when that differs from what is shown. Subscribed only by
+  // an adapter that reads the records.
+  const cleanupProgramStatus = status
+    ? signals.programStatus.consume({
+        onEvent: (records) => {
+          latestRecords = records;
+          const info = latestInfo;
+          if (info === null) return;
+          const desired = status.apply(info, records);
+          const published = publishedAgent();
+          if (published && !isDeepStrictEqual(published, desired))
+            emitAgentValue(agentState, emit, {
+              info: desired as unknown as AgentInfo,
+              argv: liveArgv(),
+            });
+        },
+        onError: (err) => plog.error({ err }, "publisher subscription failed"),
+      })
+    : () => {};
   // THE PRESENCE STEP is recorded once per terminal, not here
   // (`startPresenceStepSensor`); this detector only republishes its own
   // presence when told the step moved (`republishPresence`, registered above).
@@ -1435,6 +1478,7 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
     cleanupForeground();
     cleanupCwd();
     cleanupCommandRun();
+    cleanupProgramStatus();
     agentState.presenceListeners.delete(republishPresence);
     if (registeredForExternal) {
       activations.get(adapter.kind)?.reconcilers.delete(reconcile);

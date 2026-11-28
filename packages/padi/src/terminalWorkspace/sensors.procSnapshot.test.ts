@@ -14,6 +14,7 @@
  */
 
 import { inMemoryChannel } from "@kolu/surface/server";
+import type { ProgramStatusRecord } from "@kolu/terminal-protocol";
 import type {
   TerminalGrid,
   TerminalId,
@@ -74,6 +75,7 @@ function startOmpSensor() {
     cwd: inMemoryChannel<string>(),
     title: inMemoryChannel<string>(),
     commandRun: inMemoryChannel<string>(),
+    programStatus: inMemoryChannel<readonly ProgramStatusRecord[]>(),
     foreground: inMemoryChannel<ForegroundSample>(),
     ports: inMemoryChannel<TerminalPorts>(),
     grid: inMemoryChannel<TerminalGrid>(),

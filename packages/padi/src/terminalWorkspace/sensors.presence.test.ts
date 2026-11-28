@@ -94,6 +94,7 @@ function startHarness(opts: { store?: "readable" | "unreadable" } = {}) {
     cwd: inMemoryChannel<string>(),
     title: inMemoryChannel<string>(),
     commandRun: inMemoryChannel<string>(),
+    programStatus: inMemoryChannel(),
     foreground: inMemoryChannel<ForegroundSample>(),
     ports: inMemoryChannel<TerminalPorts>(),
     grid: inMemoryChannel<TerminalGrid>(),
