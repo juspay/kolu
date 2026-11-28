@@ -24,19 +24,21 @@
  *    cwd:<id>          ─►  git watcher           ─►  PR watcher        emit pr
  *                          emit git
  *    title:<id>        ─►  process observer                           emit foreground
- *    title/cwd/cmd     ─►  agent detector ×7                          emit agent (Known<>, argv)
+ *    title/cwd/cmd     ─►  agent detector ×8                          emit agent (Known<>, argv)
  *                          (presence from the foreground alone; the
  *                          session's watcher refines it)
  *    screenSettled:<id> ─► agent detector (starting/prompted → fresh)
  *    submitted:<id>    ─►  agent detector (starting/fresh → prompted)
  *    commandRun:<id>   ─►  agent-command tracker (sensor only: hint + re-sample)
+ *    programStatus:<id> ─► agent detector, for an adapter that reads it
+ *                          (shown = apply(latest watcher info, latest records))
  *    ports:<id>        ─►  port sensor (dedup)                        emit ports
  *                          (fed host-wide by padi's port sampler, not by a pty tap)
  *
  *  Note on the git→PR pipe: the PR sensor chains off the `GitInfo` the git sensor
  *  emits. That channel is an internal sensor-to-sensor wire, NOT a host input —
  *  `startSensors` constructs it itself and hands it to just those two
- *  sensors, so hosts plug in only the channels they actually drive (the four pty-host taps plus the host-wide `ports` feed).
+ *  sensors, so hosts plug in only the channels they actually drive (the five pty-host taps plus the host-wide `ports` feed).
  *
  *  ## Host contract
  *
@@ -132,8 +134,8 @@ interface AgentEngineState {
    *  SAMPLE and shared by every one of this terminal's detectors.
    *
    *  Keyed on the sample's object identity rather than a tick counter because
-   *  one `ForegroundSample` is published to all seven adapters' channels: the
-   *  first reconcile to ask pays the `/proc` read and the other six read the
+   *  one `ForegroundSample` is published to every registered adapter's channel:
+   *  the first reconcile to ask pays the `/proc` read and the others read the
    *  answer. A sample lasts until the foreground process or pid CHANGES, which
    *  is usually the whole agent run — and that is sound precisely because argv
    *  and environ are fixed at exec, so the sample is what names the pid in the
@@ -948,8 +950,18 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
   // — derived from two latest values, so no clock and no settle rule.
   const status = adapter.programStatus;
   let latestRecords: readonly ProgramStatusRecord[] = NO_PROGRAM_STATUS;
-  const shownInfo = (info: Info): Info =>
-    status ? status.apply(info, latestRecords) : info;
+  /** Publish the agent this adapter shows for `info`: the watcher's info,
+   *  through the adapter's reading of the latest records when it declares one.
+   *  The one publish of a watcher value, called on either change;
+   *  `emitAgentValue`'s own equality drops a value that changes nothing. */
+  function publishShown(info: Info): void {
+    emitAgentValue(agentState, emit, {
+      info: (status
+        ? status.apply(info, latestRecords)
+        : info) as unknown as AgentInfo,
+      argv: liveArgv(),
+    });
+  }
   // The live foreground process's allowlisted flag tokens — the ONLY thing a
   // restore replays. `null` = the OS could not be read this time, which is NOT
   // "no flags": `observationFromSample` carries the mirror's flags forward for
@@ -1260,10 +1272,7 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
           ) {
             return;
           }
-          emitAgentValue(agentState, emit, {
-            info: shownInfo(info) as unknown as AgentInfo,
-            argv: liveArgv(),
-          });
+          publishShown(info);
         },
         plog,
       ),
@@ -1446,22 +1455,16 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
     onEvent: () => scheduleCommandRunReconciles(),
     onError: (err) => plog.error({ err }, "publisher subscription failed"),
   });
-  // A records change re-derives the shown agent from the latest watcher info,
-  // and publishes only when that differs from what is shown. Subscribed only by
-  // an adapter that reads the records.
+  // A records change re-derives the shown agent from the latest watcher info.
+  // The set is kept even before a conversation is matched: `agy` reports
+  // `idle` before its first prompt, and after a padi restart the held set
+  // arrives before the watcher's first value. Subscribed only by an adapter
+  // that reads the records.
   const cleanupProgramStatus = status
     ? signals.programStatus.consume({
         onEvent: (records) => {
           latestRecords = records;
-          const info = latestInfo;
-          if (info === null) return;
-          const desired = status.apply(info, records);
-          const published = publishedAgent();
-          if (published && !isDeepStrictEqual(published, desired))
-            emitAgentValue(agentState, emit, {
-              info: desired as unknown as AgentInfo,
-              argv: liveArgv(),
-            });
+          if (latestInfo !== null) publishShown(latestInfo);
         },
         onError: (err) => plog.error({ err }, "publisher subscription failed"),
       })

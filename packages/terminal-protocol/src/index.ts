@@ -66,14 +66,17 @@ export {
   NO_PROGRAM_STATUS,
   onShellPrompt,
   PROGRAM_STATUS_CHECK_REPLY,
+  PROGRAM_STATUS_KINDS,
   PROGRAM_STATUS_MAX_RECORDS,
   PROGRAM_STATUS_OSC,
+  PROGRAM_STATUS_STATES,
   type ProgramStatusKind,
   type ProgramStatusMessage,
   type ProgramStatusRecord,
   type ProgramStatusReport,
   type ProgramStatusState,
   parseProgramStatus,
+  programStatusEqual,
   programStatusView,
 } from "./programStatus.ts";
 export { isReadingReport } from "./readingReports.ts";

@@ -36,6 +36,7 @@ import {
   PROGRAM_STATUS_OSC,
   type ProgramStatusRecord,
   parseProgramStatus,
+  programStatusEqual,
   programStatusView,
   shouldForwardHeadlessReply,
 } from "@kolu/terminal-protocol";
@@ -993,27 +994,6 @@ function normalizeForegroundName(
   return foregroundNameFromArgv(argv) ?? reported;
 }
 
-/** Two published Program Status sets are equal when every record matches in
- *  order — the check that keeps an unchanged set off the wire. */
-function sameProgramStatus(
-  a: readonly ProgramStatusRecord[],
-  b: readonly ProgramStatusRecord[],
-): boolean {
-  return (
-    a.length === b.length &&
-    a.every((r, i) => {
-      const o = b[i];
-      return (
-        o !== undefined &&
-        r.id === o.id &&
-        r.state === o.state &&
-        r.kind === o.kind &&
-        r.app === o.app
-      );
-    })
-  );
-}
-
 /** Read node-pty's foreground-pid accessor, collapsing the transient 0
  *  (before the child finishes `setsid`) to `undefined`. */
 function readForegroundPid(proc: pty.IPty): number | undefined {
@@ -1414,17 +1394,18 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
     const setProgramStatus = (next: readonly ProgramStatusRecord[]): void => {
       entry.programStatus = next;
       const view = programStatusView(next);
-      if (sameProgramStatus(view, entry.programStatusView)) return;
+      if (programStatusEqual(view, entry.programStatusView)) return;
       entry.programStatusView = view;
       entry.programStatusFanOut.publishUnsafe(view);
     };
     entry.disposables.push(
       headless.parser.registerOscHandler(PROGRAM_STATUS_OSC, (data: string) => {
         const message = parseProgramStatus(data);
-        if (message?.type === "check") proc.write(PROGRAM_STATUS_CHECK_REPLY);
-        else if (message?.type === "report")
+        if (message === null) return true;
+        if (message.type === "check") proc.write(PROGRAM_STATUS_CHECK_REPLY);
+        else
           setProgramStatus(
-            applyProgramStatusReport(entry.programStatus, message.report),
+            applyProgramStatusReport(entry.programStatus, message),
           );
         return true;
       }),

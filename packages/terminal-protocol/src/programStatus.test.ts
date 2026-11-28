@@ -9,18 +9,21 @@ import {
   type ProgramStatusRecord,
   type ProgramStatusReport,
   parseProgramStatus,
+  programStatusEqual,
   programStatusView,
 } from "./programStatus.ts";
 
 const b64 = (text: string): string =>
   btoa(String.fromCharCode(...new TextEncoder().encode(text)));
 
-/** The record a report would store, or the parse's verdict when it is not a
- *  stored record. */
-const report = (text: string): ProgramStatusReport | "check" | null => {
+/** The record a report would set, or the parse's verdict when it sets none. */
+const report = (
+  text: string,
+): ProgramStatusRecord | ProgramStatusReport | "check" | null => {
   const parsed = parseProgramStatus(text);
   if (parsed === null) return null;
-  return parsed.type === "check" ? "check" : parsed.report;
+  if (parsed.type === "check") return "check";
+  return parsed.type === "set" ? parsed.record : parsed;
 };
 
 const rec = (
@@ -80,9 +83,9 @@ describe("parseProgramStatus", () => {
   });
 
   it("reads `clear`, with and without an id", () => {
-    expect(report("state=clear")).toEqual({ clear: true, id: null });
+    expect(report("state=clear")).toEqual({ type: "clear", id: null });
     expect(report("state=clear:id=build")).toEqual({
-      clear: true,
+      type: "clear",
       id: "build",
     });
   });
@@ -152,8 +155,9 @@ describe("the records", () => {
     text: string,
   ): readonly ProgramStatusRecord[] => {
     const parsed = parseProgramStatus(text);
-    if (parsed?.type !== "report") throw new Error(`not a report: ${text}`);
-    return applyProgramStatusReport(records, parsed.report);
+    if (parsed === null || parsed.type === "check")
+      throw new Error(`not a report: ${text}`);
+    return applyProgramStatusReport(records, parsed);
   };
 
   it("replaces a record whole", () => {
@@ -223,5 +227,22 @@ describe("the records", () => {
     ]);
     // The stored records keep what each report said.
     expect(records[1]?.app).toBeNull();
+  });
+
+  it("two sets are equal only when every record matches, in order", () => {
+    const a = apply(NO_PROGRAM_STATUS, "state=working:app=x");
+    const b = apply(a, "state=done:id=sub");
+    expect(programStatusEqual(b, apply(a, "state=done:id=sub"))).toBe(true);
+    expect(programStatusEqual(a, b)).toBe(false);
+    expect(programStatusEqual(b, apply(a, "state=error:id=sub"))).toBe(false);
+    expect(
+      programStatusEqual(
+        b,
+        apply(
+          apply(NO_PROGRAM_STATUS, "state=done:id=sub"),
+          "state=working:app=x",
+        ),
+      ),
+    ).toBe(false);
   });
 });

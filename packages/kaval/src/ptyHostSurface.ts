@@ -58,6 +58,10 @@ import {
   type SurfaceTypes,
   type WireSchema,
 } from "@kolu/surface/define";
+import {
+  PROGRAM_STATUS_KINDS,
+  PROGRAM_STATUS_STATES,
+} from "@kolu/terminal-protocol/programStatus";
 import { Option, Schema, SchemaGetter } from "effect";
 import type {
   CellColor,
@@ -870,11 +874,12 @@ const ForegroundMsgSchema = Schema.Struct({
  *  `programStatus` stream carries it: `id` `null` for the root record, `kind`
  *  only beside `blocked`, `app` already inherited from the nearest ancestor.
  *  No `msg`, `title` or `progress` — the parser checks and drops them, so a
- *  report's words never cross this wire. */
+ *  report's words never cross this wire. The states and kinds are the
+ *  protocol module's own lists; a change there is a change to this contract. */
 const ProgramStatusRecordSchema = Schema.Struct({
   id: Schema.NullOr(Schema.String),
-  state: Schema.Literals(["idle", "working", "done", "blocked", "error"]),
-  kind: Schema.NullOr(Schema.Literals(["permission", "question", "auth"])),
+  state: Schema.Literals(PROGRAM_STATUS_STATES),
+  kind: Schema.NullOr(Schema.Literals(PROGRAM_STATUS_KINDS)),
   app: Schema.NullOr(Schema.String),
 });
 

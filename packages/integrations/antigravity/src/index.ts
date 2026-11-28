@@ -33,11 +33,8 @@ export {
   type TaskProgress,
   TaskProgressSchema,
 } from "./schemas.ts";
+export { applyAntigravityStatus } from "./status.ts";
 export { decodeProtoTextString, readTitle } from "./title.ts";
-export {
-  ANTIGRAVITY_STATUS_APP,
-  applyAntigravityStatus,
-} from "./status.ts";
 export {
   loadAntigravityTranscript,
   normalizeAntigravityToolInput,

@@ -20,16 +20,20 @@
  * (the pending command, the question) never leave this parser.
  */
 
-/** The states a report may set (`clear` is an action, not a state). */
-export type ProgramStatusState =
-  | "idle"
-  | "working"
-  | "done"
-  | "blocked"
-  | "error";
+/** The states a report may set (`clear` is an action, not a state) — the one
+ *  list the parse accepts, the check's reply names, and kaval's wire carries. */
+export const PROGRAM_STATUS_STATES = [
+  "idle",
+  "working",
+  "done",
+  "blocked",
+  "error",
+] as const;
+export type ProgramStatusState = (typeof PROGRAM_STATUS_STATES)[number];
 
-/** What a `blocked` record is waiting for. */
-export type ProgramStatusKind = "permission" | "question" | "auth";
+/** What a `blocked` record may be waiting for — the same one list. */
+export const PROGRAM_STATUS_KINDS = ["permission", "question", "auth"] as const;
+export type ProgramStatusKind = (typeof PROGRAM_STATUS_KINDS)[number];
 
 /** One record, as a terminal holds it. `id` is `null` for the root record;
  *  `kind` only ever accompanies `blocked`; `app` is what the report said,
@@ -41,16 +45,16 @@ export interface ProgramStatusRecord {
   readonly app: string | null;
 }
 
-/** One parsed report: a record to store, or a `clear` of a record and every
- *  record beneath it (all records when `id` is `null`). */
+/** One parsed report: set a record (replacing the one with its id), or clear
+ *  a record and every record beneath it (all records when `id` is `null`). */
 export type ProgramStatusReport =
-  | (ProgramStatusRecord & { readonly clear?: undefined })
-  | { readonly clear: true; readonly id: string | null };
+  | { readonly type: "set"; readonly record: ProgramStatusRecord }
+  | { readonly type: "clear"; readonly id: string | null };
 
-/** What one OSC 7501 sequence says. */
+/** What one OSC 7501 sequence says: a support check, or a report. */
 export type ProgramStatusMessage =
   | { readonly type: "check" }
-  | { readonly type: "report"; readonly report: ProgramStatusReport };
+  | ProgramStatusReport;
 
 /** The OSC number. */
 export const PROGRAM_STATUS_OSC = 7501;
@@ -58,22 +62,16 @@ export const PROGRAM_STATUS_OSC = 7501;
 /** kolu's reply to a program's support check: "A supporting terminal MUST
  *  reply with `?`. It MAY add `states` … and `kinds`". The bytes libghostty
  *  sends, always ended with `ESC \` (the terminal library kolu uses does not
- *  tell a handler how the check ended). Nothing from any report is in it. */
-export const PROGRAM_STATUS_CHECK_REPLY =
-  "\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\";
+ *  tell a handler how the check ended). Nothing from any report is in it, and
+ *  it names exactly what the parse accepts. */
+export const PROGRAM_STATUS_CHECK_REPLY = `\x1b]7501;?:states=${PROGRAM_STATUS_STATES.join(",")}:kinds=${PROGRAM_STATUS_KINDS.join(",")}\x1b\\`;
 
 /** A terminal holds at most this many records; past it, the one updated least
  *  recently goes. The protocol requires at least 64. */
 export const PROGRAM_STATUS_MAX_RECORDS = 64;
 
-const STATES: ReadonlySet<string> = new Set([
-  "idle",
-  "working",
-  "done",
-  "blocked",
-  "error",
-]);
-const KINDS: ReadonlySet<string> = new Set(["permission", "question", "auth"]);
+const STATES: ReadonlySet<string> = new Set(PROGRAM_STATUS_STATES);
+const KINDS: ReadonlySet<string> = new Set(PROGRAM_STATUS_KINDS);
 
 const KEY = /^[a-z]+$/;
 const VALUE = /^[A-Za-z0-9_.,+/=-]*$/;
@@ -161,7 +159,7 @@ export function parseProgramStatus(text: string): ProgramStatusMessage | null {
     if (parsed === undefined) return null;
     id = parsed;
   }
-  if (state === "clear") return { type: "report", report: { clear: true, id } };
+  if (state === "clear") return { type: "clear", id };
   const rawKind = pairs.get("kind");
   const kind =
     state === "blocked" && rawKind !== undefined && KINDS.has(rawKind)
@@ -170,8 +168,8 @@ export function parseProgramStatus(text: string): ProgramStatusMessage | null {
   const rawApp = pairs.get("app");
   const app = rawApp !== undefined && APP.test(rawApp) ? rawApp : null;
   return {
-    type: "report",
-    report: { id, state: state as ProgramStatusState, kind, app },
+    type: "set",
+    record: { id, state: state as ProgramStatusState, kind, app },
   };
 }
 
@@ -193,19 +191,36 @@ export function applyProgramStatusReport(
   records: readonly ProgramStatusRecord[],
   report: ProgramStatusReport,
 ): readonly ProgramStatusRecord[] {
-  if (report.clear) return records.filter((r) => !isAtOrBelow(r.id, report.id));
-  const record: ProgramStatusRecord = {
-    id: report.id,
-    state: report.state,
-    kind: report.kind,
-    app: report.app,
-  };
+  if (report.type === "clear")
+    return records.filter((r) => !isAtOrBelow(r.id, report.id));
+  const { record } = report;
   const others = records.filter((r) => r.id !== record.id);
   const kept =
     others.length >= PROGRAM_STATUS_MAX_RECORDS
       ? others.slice(others.length - PROGRAM_STATUS_MAX_RECORDS + 1)
       : others;
   return [...kept, record];
+}
+
+/** Two sets are equal when every record matches, in order — how a keeper of
+ *  records tells that a report changed nothing a reader sees. */
+export function programStatusEqual(
+  a: readonly ProgramStatusRecord[],
+  b: readonly ProgramStatusRecord[],
+): boolean {
+  return (
+    a.length === b.length &&
+    a.every((r, i) => {
+      const o = b[i];
+      return (
+        o !== undefined &&
+        r.id === o.id &&
+        r.state === o.state &&
+        r.kind === o.kind &&
+        r.app === o.app
+      );
+    })
+  );
 }
 
 /** A new shell prompt (OSC 133 `A`): `working` and `blocked` records go. */
