@@ -712,6 +712,7 @@
     },
     "@kolu/terminal-protocol": {
       "dir": "packages/terminal-protocol",
+      "vendored": true,
       "workspace": [],
       "external": {}
     },
@@ -818,6 +819,7 @@
       "workspace": [
         "@kolu/log",
         "@kolu/shell-quote",
+        "@kolu/terminal-protocol",
         "kolu-io",
         "nonempty"
       ],
@@ -889,6 +891,7 @@
         "@kolu/acp",
         "@kolu/acp-claude",
         "anyagent",
+        "kolu-antigravity",
         "kolu-claude-code",
         "kolu-codex",
         "kolu-grok",
@@ -897,6 +900,20 @@
         "kolu-pi",
         "kolu-transcript-core",
         "kolu-xyne"
+      ],
+      "external": {
+        "effect": "4.1.5"
+      }
+    },
+    "kolu-antigravity": {
+      "dir": "packages/integrations/antigravity",
+      "vendored": true,
+      "workspace": [
+        "@kolu/terminal-protocol",
+        "anyagent",
+        "kolu-io",
+        "kolu-shared",
+        "kolu-transcript-core"
       ],
       "external": {
         "effect": "4.1.5"

@@ -14,6 +14,7 @@
  */
 
 import { inMemoryChannel } from "@kolu/surface/server";
+import type { ProgramStatusRecord } from "@kolu/terminal-protocol";
 import type {
   TerminalGrid,
   TerminalId,
@@ -66,7 +67,7 @@ function flush(): Promise<void> {
 }
 
 /** One terminal's engine state, shared by both sensors below exactly as
- *  `startSensors` shares it across all seven registered adapters. */
+ *  `startSensors` shares it across every registered adapter. */
 const sharedState = freshAgentEngineState();
 
 function startOmpSensor() {
@@ -74,6 +75,7 @@ function startOmpSensor() {
     cwd: inMemoryChannel<string>(),
     title: inMemoryChannel<string>(),
     commandRun: inMemoryChannel<string>(),
+    programStatus: inMemoryChannel<readonly ProgramStatusRecord[]>(),
     foreground: inMemoryChannel<ForegroundSample>(),
     ports: inMemoryChannel<TerminalPorts>(),
     grid: inMemoryChannel<TerminalGrid>(),

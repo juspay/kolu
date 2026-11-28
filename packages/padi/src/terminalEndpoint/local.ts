@@ -30,6 +30,7 @@ import type {
 } from "@kolu/padi-client/surface";
 import {
   createSubmitScanner,
+  type ProgramStatusRecord,
   type SubmitScanner,
 } from "@kolu/terminal-protocol";
 import {
@@ -1315,6 +1316,7 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
       cwd: inMemoryChannel<string>(),
       title: inMemoryChannel<string>(),
       commandRun: inMemoryChannel<string>(),
+      programStatus: inMemoryChannel<readonly ProgramStatusRecord[]>(),
       foreground: inMemoryChannel<ForegroundSample>(),
       // Fed by the host-wide port sampler (below), not by a pty-host tap.
       ports: inMemoryChannel<TerminalPorts>(),
@@ -1448,6 +1450,14 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
         unresumable.noteRawCommand(msg);
         signals.commandRun.publish(msg);
       },
+    );
+    // The terminal's Program Status records (OSC 7501), the whole set per
+    // frame. A SENSOR: only an adapter's pure `programStatus.apply` reads it,
+    // to change the state a tile shows.
+    void bridgeStream(
+      ptyHostClient.surface.programStatus.get({ id }),
+      signal,
+      (records) => signals.programStatus.publish(records),
     );
     void bridgeStream(
       ptyHostClient.surface.foreground.get({ id }),

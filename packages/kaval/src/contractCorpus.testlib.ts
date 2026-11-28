@@ -58,6 +58,7 @@ export const CONTRACT_COVERAGE = {
     "cwd",
     "title",
     "commandRun",
+    "programStatus",
     "foreground",
     "exit",
     "inventory",
@@ -452,6 +453,45 @@ export function runContractCorpus(opts: {
       const replay = await firstYield(lateStream);
       expect(replay).toContain("corpus-command");
 
+      await Effect.runPromise(client().surface.terminal.kill({ id }));
+    });
+
+    it("streams: programStatus (OSC 7501) — the current set first, the whole set on each change", {
+      timeout: 20000,
+    }, async () => {
+      const { id } = await Effect.runPromise(
+        client().surface.terminal.spawn(spawnInput(opts.makeCwd())),
+      );
+      const frames = subscribeFrames(
+        client().surface.programStatus.get({ id }),
+      );
+      try {
+        // Nothing reported yet: the first frame is the empty set.
+        expect(await frames.next()).toEqual([]);
+        // A report, driven raw (a corpus shell has no hooks). `msg` is checked
+        // and dropped — it never crosses the wire.
+        await Effect.runPromise(
+          client().surface.terminal.write({
+            id,
+            data: "printf '\\033]7501;state=blocked:kind=permission:app=corpus:msg=UnVuIGl0Pw\\033\\\\'\n",
+          }),
+        );
+        const blocked = [
+          { id: null, state: "blocked", kind: "permission", app: "corpus" },
+        ];
+        expect(await frames.until((f) => f.length > 0)).toEqual(blocked);
+        // A late subscriber starts from the set as it stands.
+        expect(
+          await firstYield(client().surface.programStatus.get({ id })),
+        ).toEqual(blocked);
+        // A full reset (RIS) empties it.
+        await Effect.runPromise(
+          client().surface.terminal.write({ id, data: "printf '\\033c'\n" }),
+        );
+        expect(await frames.until((f) => f.length === 0)).toEqual([]);
+      } finally {
+        frames.close();
+      }
       await Effect.runPromise(client().surface.terminal.kill({ id }));
     });
 

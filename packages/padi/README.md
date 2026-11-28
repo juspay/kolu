@@ -262,7 +262,7 @@ handful of habits that paid for nothing; each is now a rule rather than a tuning
   the fork before it.
 - **One `/proc` read per foreground sample, and no re-parse of an unmoved file.**
   `AgentTerminalState.readProcessSnapshot()` is the host's single read, memoised
-  against the sample's identity in `AgentEngineState` and shared by all seven
+  against the sample's identity in `AgentEngineState` and shared by all eight
   adapters; claude-code's session file and omp's breadcrumb ride `kolu-io`'s
   `stampedCache`, keyed on `(mtimeMs, size)`.
 - **Focus is not a dirty source.** `setActiveTerminalId` pulses no
@@ -668,6 +668,14 @@ idle. It used to be persisted as the terminal's launch line and typed into a
 fresh shell on wake, so `LD_PRELOAD=/x claude --settings '{…}'` in a log file
 became a command kolu executed. It never does now — the mark only re-samples the
 foreground and names a shim for the adapters.
+
+A program's **Program Status** report (OSC 7501) is PTY output too. kaval keeps
+each terminal's records and padi carries them on the `programStatus` sensor
+channel to the agent detectors; only an adapter's pure `programStatus.apply`
+reads them, and only to change the state a tile shows (the agent shown is
+`apply(latest watcher info, latest records)`, re-derived when either changes —
+no clock). A detector refuses an adapter that declares both `programStatus` and
+`screenScrape`.
 
 What wake replays is the fold-derived **`restoreTarget`**, a structured value:
 

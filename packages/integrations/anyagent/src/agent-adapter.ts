@@ -23,6 +23,7 @@
  */
 
 import type { Logger } from "@kolu/log";
+import type { ProgramStatusRecord } from "@kolu/terminal-protocol/programStatus";
 import type { ProcessSnapshot } from "kolu-io/types";
 import type { AgentCliGrammar } from "./vocab.ts";
 import type { TaskProgress } from "./schemas.ts";
@@ -284,6 +285,26 @@ export interface AgentAdapter<Session, Info extends AgentInfoShape> {
      *  Returns the same `info` reference when nothing on screen warrants a
      *  promotion, or a new promoted `Info` when it does. */
     promote(info: Info, screenText: string): Info;
+  };
+
+  /** Optional reading of the terminal's Program Status records (OSC 7501 —
+   *  `@kolu/terminal-protocol` programStatus; kaval keeps them, padi carries
+   *  them). For an agent that REPORTS its own state into the terminal: `agy`
+   *  says it is blocked on the user there, and nowhere its watcher can read.
+   *
+   *  The shown agent is `apply(latest watcher info, latest records)`, worked
+   *  out again whenever either changes and published when the result differs
+   *  from what is shown. No clock: a report is an event, unlike a screen.
+   *
+   *  Pure, and returns the same `info` when the records change nothing. The
+   *  records are terminal output, so anything that prints in the terminal can
+   *  forge one: an adapter reads only a record that names its own program, and
+   *  only ever changes the state the tile shows — never what kolu runs.
+   *
+   *  Exclusive with `screenScrape`: padi refuses an adapter that declares
+   *  both. */
+  programStatus?: {
+    apply(info: Info, records: readonly ProgramStatusRecord[]): Info;
   };
 }
 

@@ -344,8 +344,15 @@ const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
  *  terminals park and restore. A cosmetic readout must never cost a terminal —
  *  but this is not a readout. Without it a pane silently paints a screen the
  *  program never drew, which is the defect, and no optional field can fix it:
- *  absence would mean "resize whenever you like", exactly today's behaviour. */
-export const PTY_HOST_CONTRACT_VERSION = "9.0";
+ *  absence would mean "resize whenever you like", exactly today's behaviour.
+ *
+ *  Bumped to 9.1 (MINOR · additive): the `programStatus` stream — each
+ *  terminal's Program Status Protocol records (OSC 7501), the whole set per
+ *  frame, the current set first. The 3.1 `inventory` / 5.3 `activity`
+ *  precedent: a new stream is a member an older daemon lacks, so a 9.0
+ *  survivor reports a lower minor and is recycled before anything subscribes to
+ *  it; nothing an existing member emits changes. */
+export const PTY_HOST_CONTRACT_VERSION = "9.1";
 
 /** PTY ids are opaque strings on the wire — the host neither mints nor
  *  interprets them. kolu validates against its own `TerminalIdSchema` at its
@@ -859,6 +866,24 @@ const ForegroundMsgSchema = Schema.Struct({
   foregroundPid: Schema.optional(Schema.Int),
 });
 
+/** One Program Status record (`@kolu/terminal-protocol` programStatus) as the
+ *  `programStatus` stream carries it: `id` `null` for the root record, `kind`
+ *  only beside `blocked`, `app` already inherited from the nearest ancestor.
+ *  No `msg`, `title` or `progress` — the parser checks and drops them, so a
+ *  report's words never cross this wire.
+ *
+ *  The states and kinds are written HERE, not read from the protocol module's
+ *  lists: they move on the protocol's revisions, this contract on its own
+ *  version. A state added there stops the producer compiling against this
+ *  schema, which is where the version decision gets made — a new emitted value
+ *  is a MAJOR (see the 9.0 note). */
+const ProgramStatusRecordSchema = Schema.Struct({
+  id: Schema.NullOr(Schema.String),
+  state: Schema.Literals(["idle", "working", "done", "blocked", "error"]),
+  kind: Schema.NullOr(Schema.Literals(["permission", "question", "auth"])),
+  app: Schema.NullOr(Schema.String),
+});
+
 /** The running pty-host's self-declared build identity, surfaced on
  *  `system.version` for the ChromeBar's `kaval` readout. `staleKey` is the
  *  hash of the `kaval` source closure (nix bakes `KAVAL_BUILD_ID`) — it flips
@@ -1015,6 +1040,16 @@ export const ptyHostSurface = defineSurface({
     exit: {
       inputSchema: TerminalIdInputSchema,
       outputSchema: Schema.Struct({ exitCode: Schema.Int }),
+    },
+    /** Program Status records (OSC 7501, contract 9.1) — the WHOLE set per
+     *  frame, the current set first (empty when the terminal holds none), then
+     *  a frame each time the set changes. Kept by kaval per the protocol's
+     *  rules: a report replaces its record, `clear` removes, a new prompt
+     *  (OSC 133 `A`) drops `working`/`blocked`, a full reset empties it.
+     *  SENSOR DATA: what an agent's state means is its adapter's call. */
+    programStatus: {
+      inputSchema: TerminalIdInputSchema,
+      outputSchema: Schema.Array(ProgramStatusRecordSchema),
     },
     /** Host-global membership feed (contract 3.1) — a snapshot of every live PTY,
      *  then created/exited deltas. Takes no id (it spans the whole host), so a

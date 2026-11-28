@@ -28,6 +28,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { PadiTerminal } from "@kolu/padi-client/surface";
 import { inMemoryChannel } from "@kolu/surface/server";
+import type { ProgramStatusRecord } from "@kolu/terminal-protocol";
 import type {
   AgentInfo,
   TerminalEvent,
@@ -221,6 +222,7 @@ function startTerminal(id: TerminalId, agentPid: number): Harness {
     cwd: inMemoryChannel<string>(),
     title: inMemoryChannel<string>(),
     commandRun: inMemoryChannel<string>(),
+    programStatus: inMemoryChannel<readonly ProgramStatusRecord[]>(),
     foreground: inMemoryChannel<ForegroundSample>(),
     ports: inMemoryChannel<TerminalPorts>(),
     grid: inMemoryChannel<TerminalGrid>(),
