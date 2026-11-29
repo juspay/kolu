@@ -68,7 +68,10 @@ import {
 import { fromAsync, testStartUnixUs } from "./createEndpoint.testlib.ts";
 import { createEndpointForKoluTest as createEndpoint } from "./createEndpoint.kolu.testlib.ts";
 import type { EndpointStatus } from "./endpoint.ts";
-import { probeDaemonIdentity } from "./probeDaemonIdentity.ts";
+import {
+  probeDaemonIdentity,
+  UNSPEAKABLE_SILENCE_MS,
+} from "./probeDaemonIdentity.ts";
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {} };
 
@@ -329,7 +332,10 @@ describeDaemon("unspeakable-protocol — the TAKEOVER disposition (padi)", () =>
             socketPath: path,
             gatePath,
             pid: classifiedPid,
-            evidence: { trigger: "silence", silentForMs: 8_000 },
+            evidence: {
+              trigger: "silence",
+              silentForMs: UNSPEAKABLE_SILENCE_MS,
+            },
           }),
         ),
       driver: {

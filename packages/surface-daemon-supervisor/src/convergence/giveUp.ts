@@ -55,9 +55,12 @@ function unconvergedDetail(
       // but this renderer is total over the cause union, and a cause that can be
       // constructed must be renderable. `converge` writes the operator-facing
       // sentence itself; this is the short form.
+      //
+      // The cause carries no TRIGGER, so it cannot know whether the peer spoke a
+      // foreign framing or said nothing: say what is true of both.
       return (
-        `the daemon holding ${cause.socketPath} (pid ${cause.pid}) speaks a protocol epoch this ` +
-        `supervisor cannot decode — its drain verb is unreachable`
+        `the daemon holding ${cause.socketPath} (pid ${cause.pid}) could not be read by ` +
+        `this supervisor, so its drain verb is unreachable`
       );
     default: {
       const _e: never = cause;

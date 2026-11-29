@@ -39,14 +39,15 @@ export type UnconvergedCause =
   /** Probe threw (not no-listener) — loud typed failure (F2). */
   | { readonly kind: "probe-failed"; readonly message: string }
   /**
-   * The daemon at our rendezvous speaks a protocol epoch this supervisor cannot
-   * decode (PLAN D6 / #3), raised at one of the TWO bounded triggers
-   * `UnspeakableEvidence` enumerates — an explicit first-frame decode failure,
-   * or a peer that accepted the connection and then stayed mute past the dial's
-   * silence deadline (what the previous release's oRPC `ServerPeer` does while
-   * it waits for a client hello it will never recognise) — and only from a peer
-   * whose gate file is ours and whose pid we verified. NOT a version skew: a
-   * version is something you read off a wire you can speak.
+   * The daemon at our rendezvous could not be read at all (PLAN D6 / #3),
+   * raised at one of the TWO bounded triggers `UnspeakableEvidence` enumerates —
+   * an explicit first-frame decode failure, or a peer that accepted the
+   * connection and then said nothing for the dial's whole silence bound — and
+   * only from a peer whose gate file is ours and whose pid we verified. NOT a
+   * version skew: a version is something you read off a wire you can speak. The
+   * cause carries no trigger, so nothing downstream of it may assert WHICH the
+   * supervisor saw: silence is what a previous epoch's waiting server looks
+   * like, and also what a stalled daemon of this epoch looks like.
    *
    * A corroborated peer is normally TAKEN OVER (PLAN D6 / Wave A: stopped by
    * signal — the in-process shutdown a drain verb would have requested — and

@@ -1,10 +1,5 @@
 import { mkdtempSync } from "node:fs";
-import {
-  createConnection,
-  createServer,
-  type Server,
-  type Socket,
-} from "node:net";
+import { createConnection, createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { silentLogger } from "@kolu/log/loggerStubs.testutil";
@@ -98,38 +93,22 @@ async function serveGarbage(
 }
 
 /** A unix-socket relay in front of a real daemon socket: the shape a busy
- *  machine produces — the peer is alive, the answer is just late.
- *
- *  `delay` holds every server→client chunk for `ms` and then forwards it;
- *  `blackhole` accepts the connection and never says anything at all. */
-type RelayMode = { kind: "delay"; ms: number } | { kind: "blackhole" };
-
+ *  machine produces — the peer is alive, the answer is just late. Every
+ *  server→client chunk is held for `delayMs` and then forwarded. */
 async function startRelay(
   target: string,
-  mode: RelayMode,
-): Promise<{
-  path: string;
-  accepted: Socket[];
-  close: () => Promise<void>;
-}> {
+  delayMs: number,
+): Promise<{ path: string }> {
   const path = socketPath("relay-");
-  const accepted: Socket[] = [];
   const server = createServer((client) => {
-    accepted.push(client);
     client.on("error", () => {});
-    if (mode.kind === "blackhole") {
-      // Never answer. Drained all the same, so the peer's own close reaches
-      // this socket's 'close' instead of sitting behind an unread buffer.
-      client.resume();
-      return;
-    }
     const upstream = createConnection(target);
     upstream.on("error", () => client.destroy());
     client.pipe(upstream);
     upstream.on("data", (chunk) =>
       setTimeout(() => {
         if (!client.destroyed) client.write(chunk);
-      }, mode.ms),
+      }, delayMs),
     );
     client.on("close", () => upstream.destroy());
   });
@@ -141,16 +120,7 @@ async function startRelay(
       resolve();
     });
   });
-  return {
-    path,
-    accepted,
-    close: () => {
-      for (const socket of accepted) socket.destroy();
-      const closed = Promise.withResolvers<void>();
-      server.close(() => closed.resolve());
-      return closed.promise;
-    },
-  };
+  return { path };
 }
 
 describe("probeDaemonIdentity", () => {
@@ -364,7 +334,7 @@ describe("probeDaemonIdentity", () => {
     // that was speaking all along and replaces it.
     const target = socketPath("probe-late-");
     await serveControl(target);
-    const relay = await startRelay(target, { kind: "delay", ms: 12_000 });
+    const relay = await startRelay(target, 12_000);
     const probe = await Effect.runPromise(
       probeDaemonIdentity({ capability: "not-drainable" })(relay.path),
     );

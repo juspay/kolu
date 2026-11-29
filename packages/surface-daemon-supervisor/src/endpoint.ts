@@ -877,6 +877,12 @@ export function createEndpoint<
                   ? `unspeakable (${err.evidence.trigger})`
                   : "failed",
                 tookMs: Date.now() - startedAt,
+                // The bound the probe was held to, on the silence trigger — the
+                // one number an operator needs to tell "mute" from "broken".
+                ...(isUnspeakableProtocolError(err) &&
+                err.evidence.trigger === "silence"
+                  ? { silentForMs: err.evidence.silentForMs }
+                  : {}),
                 err: String(err),
               },
               "convergence probe failed",
@@ -969,6 +975,7 @@ export function createEndpoint<
               holderPid: holder,
               byPid: process.pid,
               signal,
+              why,
             },
             `sending ${signal} to the daemon`,
           ),
