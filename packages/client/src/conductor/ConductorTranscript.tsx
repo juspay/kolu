@@ -264,19 +264,49 @@ const ConductorTranscript: Component<{
    *  any of its exits. */
   let following = { visible: false, pinned: false };
   /** A row's prose DOM was rewritten — a chunk landing, a diagram growing
-   *  the row a second after its fence closed. DOM WORK ANSWERING DOM WORK:
-   *  a view that is following is put back at the end of the column the
-   *  rewrite just grew, here, in the report itself. No counter and no
-   *  reactive write, so a redraw re-runs nothing: the pill's "something new
-   *  down there" ring compares `signature`, and a diagram replacing its own
-   *  source is not new. Opening a **Details** writes no HTML and never
-   *  reports, so a press does not re-pin the view. A re-place is idempotent,
-   *  which is why every mounted row reporting one gesture's rewrite is
-   *  harmless. */
+   *  the row a second after its fence closed. The report RAISES A FLAG and
+   *  nothing else: one gesture rewrites every mounted prose row at once (the
+   *  reader opening marks the open file in each of them), and that is one
+   *  thing to answer, not one per row. No counter and no reactive write, so
+   *  a redraw re-runs nothing: the pill's "something new down there" ring
+   *  compares `signature`, and a diagram replacing its own source is not
+   *  new. Opening a **Details** writes no HTML and never reports, so a press
+   *  does not re-pin the view. */
+  let redrawn = false;
   const noteRedrawn = () => {
-    if (!placed || !following.visible || !following.pinned) return;
-    applyTranscriptScroll(scroller, null);
+    redrawn = true;
   };
+
+  /** DOM WORK ANSWERING DOM WORK, ONCE PER BATCH. The browser hands every
+   *  mutation of one checkpoint to this callback together, so the flag above
+   *  is drained — and a view that is following put back at the end of the
+   *  column the rewrites grew — with a single layout read and a single
+   *  scroll write, however many rows reported. The callback is outside the
+   *  graph: it reads and writes nothing reactive, and what it waits on is
+   *  the browser's own checkpoint (before paint), not a frame bought to hide
+   *  a tear.
+   *
+   *  THE FLAG IS WHAT KEEPS IT TO PROSE. Rows arriving, a class turning an
+   *  item on as the chat is pointed at a work and a **Details** opening all
+   *  mutate this subtree too; the follow effect below already answers the
+   *  ones that may move the view, and this must not place a second time for
+   *  them. The mount's own restore above has answered the first render, so
+   *  the flag starts clear. */
+  onSettled(() => {
+    redrawn = false;
+    const observer = new MutationObserver(() => {
+      if (!redrawn) return;
+      redrawn = false;
+      if (!placed || !following.visible || !following.pinned) return;
+      applyTranscriptScroll(scroller, null);
+    });
+    observer.observe(scroller, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+    return () => observer.disconnect();
+  });
 
   const shown = useShown();
 
@@ -291,8 +321,8 @@ const ConductorTranscript: Component<{
     // the view being read, and which document it shows. The pin is a dep
     // because the pill and a sent message re-pin with no row arriving, and
     // the view must move then too. A row's prose being rewritten in place is
-    // NOT one: that is DOM work, and `noteRedrawn` above answers it with DOM
-    // work in the frame it lands in.
+    // NOT one: that is DOM work, and the mutation observer above answers it
+    // with DOM work at the checkpoint it lands in.
     //
     // THE WORKS are one because a work's record reaches this page on its own
     // stream, often after the rows that name it, and the column grows when it

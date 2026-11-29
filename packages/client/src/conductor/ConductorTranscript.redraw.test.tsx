@@ -10,11 +10,12 @@
  * those rewrites the prose's HTML, and `@kolu/solid-markdown` reports that
  * rewrite from a USER effect.
  *
- * THE REPORT ANSWERS IT WITH DOM WORK, where the rewrite happens: a view
- * that is following is put back at the end of the column the rewrite just
- * grew. No counter, so the follow effect is not woken by a redraw at all —
- * which is what these count: the gesture's own changes move it once each,
- * and a redraw moves it not at all.
+ * THE REPORT ANSWERS IT WITH DOM WORK, where the rewrite happens: it raises
+ * a plain flag, and the transcript's `MutationObserver` drains that flag at
+ * the browser's own mutation checkpoint — ONE placement for the whole batch,
+ * however many rows the gesture rewrote. No counter, so the follow effect is
+ * not woken by a redraw at all — which is what these count: the gesture's
+ * own changes move it once each, and a redraw moves it not at all.
  *
  * So the package runs FOR REAL here: the write under judgement is the one the
  * package's effect makes, and a scripted `Markdown` is a different write. The
@@ -83,6 +84,16 @@ const GROWTH = 120;
 const columnHeight = (): number =>
   COLUMN + (root?.querySelector("[aria-current]") == null ? 0 : GROWTH);
 
+/** THE BROWSER'S MUTATION CHECKPOINT, where the placement lands: the
+ *  observer the transcript drains its rewrite flag from delivers a whole
+ *  batch of records in one callback, on the microtask that ends the
+ *  checkpoint. One `await` after the flush is past it. */
+const checkpoint = (): Promise<void> => Promise.resolve();
+
+/** Every scroll write the transcript made, by where it left the view — what
+ *  says a gesture cost ONE placement rather than one per rewritten row. */
+const writes: number[] = [];
+
 /** The three numbers the follow rule reads, with a `scrollTop` that CLAMPS
  *  the way a browser's does — happy-dom lays nothing out. */
 function measure(el: HTMLElement): void {
@@ -93,6 +104,7 @@ function measure(el: HTMLElement): void {
     get: () => top,
     set: (want: number) => {
       top = Math.max(0, Math.min(want, columnHeight() - VIEWPORT));
+      writes.push(top);
     },
   });
 }
@@ -111,6 +123,20 @@ const TURNS: ReadonlyMap<string, Turn> = new Map([
   ["a1", { head: "a1", works: [ID] } satisfies Turn],
 ]);
 
+/** FOUR REPLIES, each naming the file the gesture opens — so one gesture
+ *  rewrites four rows' prose, which is the cost this file is about. */
+const MANY: readonly ConductorRow[] = [1, 2, 3, 4].map((n) => ({
+  id: `a${n}`,
+  seq: n,
+  since: "2026-01-01T00:00:00.000Z",
+  kind: "agent",
+  text: `the plan is at \`${PATH}\` now`,
+}));
+
+const MANY_TURNS: ReadonlyMap<string, Turn> = new Map(
+  MANY.map((row) => [row.id, { head: row.id, works: [ID] } satisfies Turn]),
+);
+
 let dispose: (() => void) | undefined;
 let root: HTMLElement | undefined;
 
@@ -128,15 +154,19 @@ const chatShownOnPhone = (): boolean =>
     filled: false,
   });
 
-function mount(shown: () => boolean): HTMLElement {
+function mount(
+  shown: () => boolean,
+  rows: readonly ConductorRow[] = ROWS,
+  turns: ReadonlyMap<string, Turn> = TURNS,
+): HTMLElement {
   root = document.createElement("div");
   document.body.append(root);
   dispose = render(
     () => (
       <Shown value={shown}>
         <ConductorTranscript
-          rows={ROWS}
-          turns={TURNS}
+          rows={rows}
+          turns={turns}
           pending={false}
           error={undefined}
           containerRef={measure}
@@ -175,6 +205,7 @@ afterEach(() => {
   root?.remove();
   dispose = undefined;
   root = undefined;
+  writes.length = 0;
   closeReader();
   showAllChat();
   pinTranscript(WHOLE_TRANSCRIPT);
@@ -223,14 +254,15 @@ describe("a file opened from the prose", () => {
     expect(moves).toEqual([2, 2, 2]);
   });
 
-  it("moves a follower's view in the frame the prose landed in", () => {
+  it("moves a follower's view in the frame the prose landed in", async () => {
     // WHAT THE REPORT IS FOR: the rewrite grows the column under a view
     // nobody moved, and no row arrived to say so. The reader opens in its
     // own pane here, so NOTHING the follow rule reads changes — the rows,
     // the works, the pin and the shown fact all stand still — and the view
-    // still ends at the new end, placed by the report itself.
+    // still ends at the new end, placed by the report's own drain.
     const host = mount(() => true);
     flush();
+    await checkpoint();
     const scroller = scrollerOf(host);
     // The mount put the reader at the end: this conversation has no
     // remembered place, and no place IS following.
@@ -241,21 +273,67 @@ describe("a file opened from the prose", () => {
     for (let round = 0; round < 3; round += 1) {
       openReader({ work: ID, path: PATH });
       flush();
+      await checkpoint();
       expect(
         host.querySelector(
           '[data-testid="conductor-transcript"] [aria-current]',
         ),
       ).not.toBeNull();
-      // The follower is at the NEW end, in the flush the prose landed in.
+      // The follower is at the NEW end, in the checkpoint the prose landed
+      // in — before the browser has painted it.
       expect(scroller.scrollTop).toBe(COLUMN + GROWTH - VIEWPORT);
       closeReader();
       flush();
+      await checkpoint();
       // And back at the end of the column the rewrite shrank again.
       expect(scroller.scrollTop).toBe(COLUMN - VIEWPORT);
       expect(findings()).toEqual([]);
     }
 
     // The follow rule never ran: a redraw is answered where it happens.
+    expect(followRuns()).toBe(before);
+  });
+
+  it("places once for a gesture that rewrote every mounted row", async () => {
+    // FOUR ROWS, ONE GESTURE. Each reply names the file, so opening the
+    // reader rewrites all four — four reports, and the column is read and
+    // written ONCE between them. The reader opens in its own pane again, so
+    // nothing the follow rule reads changes and every write counted here is
+    // the drain's.
+    const host = mount(() => true, MANY, MANY_TURNS);
+    flush();
+    await checkpoint();
+    const scroller = scrollerOf(host);
+    expect(host.querySelectorAll('[data-testid="conductor-row"]')).toHaveLength(
+      MANY.length,
+    );
+    expect(scroller.scrollTop).toBe(COLUMN - VIEWPORT);
+    expect(findings()).toEqual([]);
+    const before = followRuns();
+
+    for (let round = 0; round < 3; round += 1) {
+      writes.length = 0;
+      openReader({ work: ID, path: PATH });
+      flush();
+      await checkpoint();
+      // The package rewrote every row: each link now reads as the open file.
+      expect(
+        host.querySelectorAll(
+          '[data-testid="conductor-transcript"] [aria-current]',
+        ),
+      ).toHaveLength(MANY.length);
+      // ONE placement for the four rewrites, and it left the follower at the
+      // end of the column they grew.
+      expect(writes).toEqual([COLUMN + GROWTH - VIEWPORT]);
+
+      writes.length = 0;
+      closeReader();
+      flush();
+      await checkpoint();
+      expect(writes).toEqual([COLUMN - VIEWPORT]);
+      expect(findings()).toEqual([]);
+    }
+
     expect(followRuns()).toBe(before);
   });
 });

@@ -214,8 +214,9 @@ const ConductorProse: Component<{
           // A rewrite replaces the link a menu was anchored to, so the menu
           // goes with it rather than hanging off a detached node.
           setChoosing(null);
-          // The fold is queued first, so a transcript re-pinning on
-          // `onRedrawn` measures the folded row.
+          // The fold lands in this same update, and the transcript places
+          // its view at the mutation checkpoint after it — so the column it
+          // measures is the folded one either way.
           setRewrites((n) => n + 1);
           props.onRedrawn?.();
         }}
