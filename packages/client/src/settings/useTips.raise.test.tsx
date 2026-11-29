@@ -441,6 +441,47 @@ it("shows a re-deciding surface's tip once, and lets it go on time", () => {
   }
 });
 
+/** A MULTI-INSTANCE SURFACE — a chip per tile, a line per tool card, a card
+ *  per proposal. Each copy has its own decision, and an effect runs its
+ *  function when it is created, so a second copy mounting while the tip is
+ *  on the banner asks to show it again. That is the same show: the banner's
+ *  eight seconds keep running from the first one. */
+it("keeps a tip's turn when a second copy of its surface mounts", () => {
+  vi.useFakeTimers();
+  try {
+    state.arrive();
+    const handed = mountTips();
+    const tip = mintTip();
+    const first = announcerOver(tip, () => true);
+    const copies: { dispose: () => void }[] = [];
+    try {
+      flush();
+      expect(onScreen()).toContain(tip.text);
+
+      // Two more copies mount inside the tip's eight seconds.
+      for (let i = 0; i < 2; i++) {
+        vi.advanceTimersByTime(3000);
+        copies.push(announcerOver(tip, () => true));
+        flush();
+      }
+      expect(handed, "shown once").toEqual([tip.id]);
+
+      // Eight seconds after the FIRST show, not after the last mount.
+      vi.advanceTimersByTime(2000);
+      flush();
+      expect(onScreen(), "gone eight seconds after the show").toBe(null);
+      expect(handed).toEqual([tip.id, "none"]);
+      expect(state.seenTips()).toContain(tip.id);
+      expect(findings()).toEqual([]);
+    } finally {
+      first.dispose();
+      for (const copy of copies) copy.dispose();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 /** THE STARTUP PICK IS ROLLED ONCE: the compute answers the pool, the arm
  *  rolls, so a workspace that keeps changing does not re-pick. */
 it("rolls the startup tip once, however often its compute re-runs", () => {

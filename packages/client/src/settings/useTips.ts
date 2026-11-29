@@ -98,6 +98,9 @@ function letGo(tip: Tip) {
  *  ({@link tipDue}). A tip that replaces another leaves the one it replaced
  *  UNMARKED: it never had its turn, so its next trigger shows it. */
 function present(tip: Tip) {
+  // Already on screen: the same show — a second copy of a multi-instance
+  // surface mounting while it is up — so its turn is not restarted.
+  if (bannerHolder === tip) return;
   cancelAutoDismiss();
   bannerHolder = tip;
   setActiveTip(tip);
