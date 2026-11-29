@@ -338,24 +338,38 @@ export const padiMap = createRoot(() =>
  *  surface makes reaches it through the GROUNDED {@link setActiveHost}, which
  *  refuses to seat a host membership does not hold. The host-scope block seats
  *  straight, having already decided against membership. */
-const [activeHostIntent, setActiveHostIntent] = persistedPref<HostKey>({
-  name: "kolu-active-host",
-  fallback: LOCAL_HOST,
-  parse: (raw) => decodeHostKey(raw),
-  serialize: encodeHostKey,
-  storage: sessionStorage,
-  // Surface a corrupt/invalid stored host rather than silently collapsing to the local
-  // default — otherwise "the stored active host was garbage" reads identically to "this tab
-  // has always been local." Resetting to LOCAL_HOST is benign, so a warn is the right level
-  // (matches useDaemonStatus's reattachAnnouncedAt pref). caught-error-must-not-collapse.
-  onInvalid: (err, raw) =>
-    console.warn(
-      `[wire] stored active-host "${raw}" is invalid; resetting to the local default:`,
-      err,
-    ),
-});
+const [activeHostIntent, setActiveHostIntent, loadedActiveHost] =
+  persistedPref<HostKey>({
+    name: "kolu-active-host",
+    fallback: LOCAL_HOST,
+    parse: (raw) => decodeHostKey(raw),
+    serialize: encodeHostKey,
+    storage: sessionStorage,
+    // Surface a corrupt/invalid stored host rather than silently collapsing to the local
+    // default — otherwise "the stored active host was garbage" reads identically to "this tab
+    // has always been local." Resetting to LOCAL_HOST is benign, so a warn is the right level
+    // (matches useDaemonStatus's reattachAnnouncedAt pref). caught-error-must-not-collapse.
+    onInvalid: (err, raw) =>
+      console.warn(
+        `[wire] stored active-host "${raw}" is invalid; resetting to the local default:`,
+        err,
+      ),
+  });
 /** The per-tab ACTIVE host (see the pref above). */
 export const activeHost: Accessor<HostKey> = activeHostIntent;
+
+/** The host THIS TAB WAS ALREADY SEATED ON when the page loaded, encoded — the
+ *  stored `kolu-active-host` value, or the local default when the tab has none.
+ *
+ *  Not `encActiveHost()` read at construction: the accessor answers the
+ *  FALLBACK until `makePersisted`'s hydration write lands on the next flush
+ *  ({@link persistedPref}'s `loaded`), so a module built while this one is
+ *  being built would read `local` for a tab stored on a remote host. The
+ *  hydration write does not pass {@link seatActiveHost} either, so nothing
+ *  announces the real host afterwards — a boot-time consumer
+ *  ({@link ../host/hostRecency}'s boot visit) has only this. A plain string:
+ *  the seated host at boot cannot change. */
+export const encBootHost: string = encodeHostKey(loadedActiveHost);
 
 /** SEAT a host — the raw pref write, plus the switch announcement everything
  *  that must happen ON a switch hangs off ({@link hostSeated}). The ONE way

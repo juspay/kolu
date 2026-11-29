@@ -30,7 +30,7 @@ import {
   parseTolerantList,
   persistedPref,
 } from "../persistedPref";
-import { encActiveHost } from "../wire";
+import { encBootHost } from "../wire";
 import { onHostSeated } from "./hostSeat";
 
 /** Hard cap on the trail — a pool is a handful of hosts; this only bounds a
@@ -127,14 +127,21 @@ export function createHostRecency(): Accessor<readonly HostVisit[]> {
     onInvalid: defaultInvalidWarning(STORAGE_KEY, []),
   });
 
-  // THE BOOT HOST — the host this tab was ALREADY seated on, which no seat
+  // THE BOOT HOST — the host this tab was ALREADY SEATED ON, which no seat
   // ever announced — is folded in, not written: a write at construction is a
   // write inside an owned scope, which Solid 2 refuses. Its stamp is the
   // moment the trail was built, and the fold is a no-op from the instant the
   // stored trail (or a later switch) carries that host itself, so the entry
   // never re-promotes and the accessor keeps its identity across unrelated
   // ticks.
-  const bootHost = encActiveHost();
+  //
+  // {@link encBootHost}, NOT `encActiveHost()`: the active host is a persisted
+  // pref, and its accessor answers the FALLBACK (`local`) until hydration
+  // lands on the next flush, so reading it here would fold a boot visit for
+  // the wrong host in every tab stored on a remote one — and since hydration
+  // writes the signal without passing the seat, nothing would ever record the
+  // real one. `encBootHost` is what the stored string parsed to.
+  const bootHost = encBootHost;
   const bootAt = Date.now();
 
   // EVERY LATER SWITCH is recorded WHERE THE HOST IS SEATED (`wire.ts`'s

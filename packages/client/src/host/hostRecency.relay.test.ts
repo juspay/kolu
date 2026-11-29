@@ -45,8 +45,10 @@ vi.mock("../wire", async () => {
     if (switched) hostSeated(enc);
   };
   return {
-    // The boot entry is seeded off this, as `wire.ts` exposes it.
     encActiveHost: createRoot(() => createMemo(() => encodeHostKey(active()))),
+    // The boot entry is seeded off THIS, as `wire.ts` exposes it: what the
+    // active-host pref's stored string parsed to, which for this tab is local.
+    encBootHost: "local",
     // Every pool host reads connected — the row's status text, not the rank.
     padiMap: { entry: () => ({ state: () => ({ kind: "connected" }) }) },
   };

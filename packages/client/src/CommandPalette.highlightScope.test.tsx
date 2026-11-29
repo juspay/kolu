@@ -59,6 +59,8 @@ vi.mock("./useViewState", () => ({
 }));
 vi.mock("./wire", () => ({
   encActiveHost: () => encodeHostKey(activeHost()),
+  // The host trail's boot entry — what this tab had stored when it loaded.
+  encBootHost: "local",
   activeHost,
   padiMap: { entry: () => ({ state: () => ({ kind: "connected" }) }) },
 }));
