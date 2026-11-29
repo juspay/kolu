@@ -11,9 +11,18 @@
  *  - TAKEN BACK BY IDENTITY: a replacing view settles before the old one's
  *    cleanup runs, so the cleanup drops only its own reading.
  *
- *  One lender at a time, the last to register answering. Several views
- *  answering at once keep their own list keyed by address
- *  (`conductor/askForm.ts`). */
+ *  One lender at a time, the last to register answering.
+ *
+ *  WHAT A LENT READING MAY READ. It must not read through its lender's props,
+ *  nor through a `<Show>` / `<Match>` CHILD ACCESSOR: a reader here outlives
+ *  its lender, so it can ask for the reading after the condition has gone
+ *  false and before the take-back lands — and a non-keyed `<Show>` accessor
+ *  throws the instant its condition is false, not when the child is disposed.
+ *  Derive the reading from facts that stand on their own (the lender's own
+ *  feed, a module signal, a constant) and it can always answer. The three
+ *  lenders today keep that rule: the typed reply and the completion menu each
+ *  read a pane's feed and the orchestrator's state, and the peek's typing
+ *  reads a constant ref under a KEYED `<Show>`, which hands a value. */
 
 import { type Accessor, createSignal, onSettled } from "solid-js";
 
