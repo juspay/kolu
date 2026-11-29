@@ -2782,6 +2782,69 @@ describe("the conductor's pieces of work", () => {
     });
   });
 
+  it("`works` reads back what was decided — by the human, and by the Conductor while they were away", async () => {
+    // After a compaction at night the rules say "read the pieces of work
+    // again": this is where the Conductor finds a plan it already approved
+    // itself, and does not decide it twice.
+    const { fleet } = twoHostFleet();
+    const works = fakeWorks();
+    works.seed("work:1");
+    works.settle("work:1", [
+      {
+        label: "Setup",
+        answer: {
+          kind: "answered",
+          said: { kind: "picked", picked: ["full"] },
+        },
+        from: "card",
+        at: "2026-01-01T22:00:00.000Z",
+      },
+      {
+        label: "Plan approval",
+        answer: {
+          kind: "answered",
+          said: {
+            kind: "picked-and-typed",
+            picked: ["approve"],
+            text: "It covers every point of the request.",
+          },
+        },
+        from: "away",
+        at: "2026-01-02T01:00:00.000Z",
+      },
+      {
+        label: "Retry",
+        answer: { kind: "declined" },
+        from: "chat",
+        at: "2026-01-02T02:00:00.000Z",
+      },
+    ]);
+    const mcp = await servedFleet(fleet.hosts, works);
+    const read = jsonOf(
+      await mcp.readResource({ uri: "surface://cells/works" }),
+    ) as { works: ReadonlyArray<{ settledQuestions: unknown }> };
+    expect(read.works[0]?.settledQuestions).toEqual([
+      {
+        header: "Setup",
+        answer: "full",
+        from: "card",
+        at: "2026-01-01T22:00:00.000Z",
+      },
+      {
+        header: "Plan approval",
+        answer: "approve · It covers every point of the request.",
+        from: "away",
+        at: "2026-01-02T01:00:00.000Z",
+      },
+      {
+        header: "Retry",
+        answer: "declined",
+        from: "chat",
+        at: "2026-01-02T02:00:00.000Z",
+      },
+    ]);
+  });
+
   it("a member whose host is NOT answering says so, and one whose host has left keeps its row", async () => {
     // Both halves matter to an agent deciding what it still has: a warming
     // host is one to wait for, and a host that is gone is one to let go of.

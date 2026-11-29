@@ -66,6 +66,61 @@ export const ownDecisionsSince = (
       one.at >= since,
   );
 
+/** WHAT WAS SAID to a question about the work, in one phrase: the options
+ *  picked, then the words typed. Total over the three arms, because "said
+ *  nothing" is not one of them. */
+export const saidWords = (said: Said): string => {
+  switch (said.kind) {
+    case "picked":
+      return said.picked.join(" · ");
+    case "typed":
+      return said.text;
+    case "picked-and-typed":
+      return [...said.picked, said.text].join(" · ");
+    default:
+      return said satisfies never;
+  }
+};
+
+/** A QUESTION ABOUT THE WORK THAT IS SETTLED — answered with what was said,
+ *  or declined — named by its {@link questionLabel}, with where the answer
+ *  came from (`away` is the Conductor's own decision) and when. */
+export interface SettledQuestion {
+  readonly label: string;
+  readonly answer:
+    | { readonly kind: "answered"; readonly said: Said }
+    | { readonly kind: "declined" };
+  readonly from: AnswerFrom;
+  readonly at: string;
+}
+
+/** EVERY SETTLED QUESTION ABOUT THE WORK, oldest answer first — what the
+ *  Conductor reads back to know what has been decided, by the human or by
+ *  itself, after a restart or a compaction. A dropped one is left out:
+ *  nobody answered it. */
+export const settledQuestions = (work: Work): ReadonlyArray<SettledQuestion> =>
+  work.decisions
+    .flatMap((one): ReadonlyArray<SettledQuestion> => {
+      if (
+        one.topic !== "work" ||
+        one.kind !== "settled" ||
+        one.answer.how === "dropped"
+      )
+        return [];
+      return [
+        {
+          label: questionLabel(one),
+          answer:
+            one.answer.how === "answered"
+              ? { kind: "answered", said: one.answer.said }
+              : { kind: "declined" },
+          from: one.answer.from,
+          at: one.answer.at,
+        },
+      ];
+    })
+    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+
 /** THE PR, as the timeline last said it — what an observation is compared
  *  against so a PR seen from two members is recorded once, and what a
  *  restart compares against so it is not recorded again. */
