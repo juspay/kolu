@@ -51,11 +51,14 @@ const held = vi.hoisted(() => ({
 
 // The per-key path opens each key's stream through this one call; here it IS
 // the procedure, so this file can push frames down a stream of its own.
-vi.mock("@kolu/surface/client", async (original) => ({
-  ...(await original<Record<string, unknown>>()),
-  unenrolledStreamCall: (source: (input: unknown) => unknown, input: unknown) =>
-    source(input),
-}));
+vi.mock("@kolu/surface/client", async (original) => {
+  const { Stream } = await import("effect");
+  return {
+    ...(await original<Record<string, unknown>>()),
+    unenrolledStreamCall: (source: (input: unknown) => unknown, input: unknown) =>
+      Stream.suspend(() => source(input) as Stream.Stream<unknown, unknown>),
+  };
+});
 
 // The `works` collection and the `workMembers` map beside it, both driven
 // from this file through the REAL per-key collection view, so what is

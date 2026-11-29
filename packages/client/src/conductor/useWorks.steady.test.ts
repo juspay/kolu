@@ -56,11 +56,14 @@ const held = vi.hoisted(() => ({
 
 // The per-key path opens each key's stream through this one call; here it IS
 // the procedure, so this file can push frames down a stream of its own.
-vi.mock("@kolu/surface/client", async (original) => ({
-  ...(await original<Record<string, unknown>>()),
-  unenrolledStreamCall: (source: (input: unknown) => unknown, input: unknown) =>
-    source(input),
-}));
+vi.mock("@kolu/surface/client", async (original) => {
+  const { Stream } = await import("effect");
+  return {
+    ...(await original<Record<string, unknown>>()),
+    unenrolledStreamCall: (source: (input: unknown) => unknown, input: unknown) =>
+      Stream.suspend(() => source(input) as Stream.Stream<unknown, unknown>),
+  };
+});
 
 // The `works` collection, driven from this file; the three mirrors beside it
 // in `useWorks.ts` are empty here — every reading judged below is about works.

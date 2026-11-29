@@ -55,11 +55,14 @@ const held = vi.hoisted(() => ({
   empty: undefined as unknown,
 }));
 
-vi.mock("@kolu/surface/client", async (original) => ({
-  ...(await original<Record<string, unknown>>()),
-  unenrolledStreamCall: (source: (input: unknown) => unknown, input: unknown) =>
-    source(input),
-}));
+vi.mock("@kolu/surface/client", async (original) => {
+  const { Stream } = await import("effect");
+  return {
+    ...(await original<Record<string, unknown>>()),
+    unenrolledStreamCall: (source: (input: unknown) => unknown, input: unknown) =>
+      Stream.suspend(() => source(input) as Stream.Stream<unknown, unknown>),
+  };
+});
 
 vi.mock("../wire", () => ({
   app: {

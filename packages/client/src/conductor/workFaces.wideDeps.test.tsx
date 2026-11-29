@@ -77,11 +77,14 @@ const held = vi.hoisted(() => ({
 // The per-key path opens each key's stream through this one call
 // (`useCollection.ts:142-153`); here it IS the procedure, so this file can
 // push frames down a stream of its own.
-vi.mock("@kolu/surface/client", async (original) => ({
-  ...(await original<Record<string, unknown>>()),
-  unenrolledStreamCall: (source: (input: unknown) => unknown, input: unknown) =>
-    source(input),
-}));
+vi.mock("@kolu/surface/client", async (original) => {
+  const { Stream } = await import("effect");
+  return {
+    ...(await original<Record<string, unknown>>()),
+    unenrolledStreamCall: (source: (input: unknown) => unknown, input: unknown) =>
+      Stream.suspend(() => source(input) as Stream.Stream<unknown, unknown>),
+  };
+});
 
 // The collections this card reads, as the client binds them. The readings
 // themselves (`./useWorks`) are the real ones, over the real mirror. The rest

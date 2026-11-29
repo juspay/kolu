@@ -53,11 +53,14 @@ const held = vi.hoisted(() => ({
 
 // `useCollection` opens each key's stream through this; the mirror's procedure
 // IS the stream, so calling it is the whole wire.
-vi.mock("@kolu/surface/client", async (original) => ({
-  ...(await original<Record<string, unknown>>()),
-  unenrolledStreamCall: (source: (input: unknown) => unknown, input: unknown) =>
-    source(input),
-}));
+vi.mock("@kolu/surface/client", async (original) => {
+  const { Stream } = await import("effect");
+  return {
+    ...(await original<Record<string, unknown>>()),
+    unenrolledStreamCall: (source: (input: unknown) => unknown, input: unknown) =>
+      Stream.suspend(() => source(input) as Stream.Stream<unknown, unknown>),
+  };
+});
 
 // `vi.mock` is hoisted above every static import in this file, so the factory
 // cannot close over one: the stores it builds are reached through `await

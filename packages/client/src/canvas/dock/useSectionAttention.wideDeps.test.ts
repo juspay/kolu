@@ -26,11 +26,14 @@ import type { TerminalId } from "kolu-common/surface";
 import { createRoot, flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 
-vi.mock("@kolu/surface/client", async (original) => ({
-  ...(await original<Record<string, unknown>>()),
-  unenrolledStreamCall: (source: (input: unknown) => unknown, input: unknown) =>
-    source(input),
-}));
+vi.mock("@kolu/surface/client", async (original) => {
+  const { Stream } = await import("effect");
+  return {
+    ...(await original<Record<string, unknown>>()),
+    unenrolledStreamCall: (source: (input: unknown) => unknown, input: unknown) =>
+      Stream.suspend(() => source(input) as Stream.Stream<unknown, unknown>),
+  };
+});
 
 const held = vi.hoisted(() => ({
   entry: (() => undefined) as () => unknown,
