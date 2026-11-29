@@ -103,17 +103,17 @@ export type SshProv = "probing" | "provisioning";
  *     shutdown; it stays the budget because it still bounds that case.
  *   -  30_000ms — the endpoint's `socketReadyMs`: the replacement daemon binding
  *     its socket.
- *   -   8_000ms — `UNSPEAKABLE_SILENCE_MS`: the probe's silence deadline, the
+ *   -  25_000ms — `UNSPEAKABLE_SILENCE_MS`: the probe's silence deadline, the
  *     longest a single classification pass can take before it decides.
  *   -  10_000ms — `frontDaemonOverStdio`'s `DEFAULT_DAEMON_WAIT_MS`: the front
  *     polling for the daemon's socket after it spawns one.
  *
- * = 173_000ms worst case, rounded up to 180_000 for the ssh round-trips and
- * process-start latency that sit between them. Anything slower than three
+ * = 190_000ms worst case, rounded up to 200_000 for the ssh round-trips and
+ * process-start latency that sit between them. Anything slower than a few
  * minutes is not a slow takeover, it is a host that is not going to converge —
  * and saying so terminally beats an eternal spinner.
  */
-const AGENT_READINESS_DEADLINE_MS = 180_000;
+const AGENT_READINESS_DEADLINE_MS = 200_000;
 
 /** The owning dial context a deferred derivation resolver may consume.
  *

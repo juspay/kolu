@@ -49,6 +49,7 @@ import type { ConvergencePolicy, DrainCapability } from "./policy.ts";
 import {
   isUnspeakablePeerError,
   unspeakableClause,
+  unspeakableVerdict,
   type UnspeakablePeerError,
 } from "./unspeakable.ts";
 import { endpointPrivate, type TakeoverResult } from "../endpoint.private.ts";
@@ -373,8 +374,8 @@ function takeoverUntouchedOutcome(args: {
       ? "no live holder our identity law accepts"
       : `pid ${args.observed}`;
   const detail =
-    `the daemon holding ${args.peer.socketPath} ${unspeakableClause(args.peer.evidence)} — it speaks a ` +
-    `protocol epoch this supervisor cannot decode — but by the time the takeover re-attested it, our ` +
+    `the daemon holding ${args.peer.socketPath} ${unspeakableClause(args.peer.evidence)} — ` +
+    `${unspeakableVerdict(args.peer.evidence)} — but by the time the takeover re-attested it, our ` +
     `gate ${args.peer.gatePath} named ${holderNow} rather than the classified pid ${args.peer.pid}. ` +
     "NOTHING was signalled: a holder this supervisor has not proven unspeakable is one it does not " +
     "touch. Converging again re-observes whoever is there now.";

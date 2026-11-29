@@ -187,9 +187,9 @@ async function waitForPadi(socketPath: string, ms = 15000): Promise<void> {
   throw new Error(`padi socket never came up: ${socketPath}`);
 }
 
-async function startPadi(stateRoot: string): Promise<Padi> {
+async function startPadi(stateRoot: string, waitMs?: number): Promise<Padi> {
   const p = spawnPadi(stateRoot);
-  await waitForPadi(p.socketPath);
+  await waitForPadi(p.socketPath, waitMs);
   return p;
 }
 
@@ -783,6 +783,74 @@ describeDaemon("padi the process — dial acceptance", () => {
     }
     expect(probe.contractVersion).not.toBeNull();
   }, 360_000);
+
+  /**
+   * The same mistake at the other seam: padi restarts and converges on the
+   * kaval that survived it. A kaval that is silent for the whole silence bound
+   * when the probe dials is still the kaval that owns the terminals — it may be
+   * a previous-epoch daemon waiting for a greeting nobody sends, or a daemon of
+   * this epoch that has stopped answering — so the bound is what decides, and
+   * anything shorter replaces a daemon that was merely slow.
+   *
+   * SIGSTOP for 12 s is the reproduction: the daemon accepts the dial and says
+   * nothing, then answers. On the old 8 s bound this was a takeover every time;
+   * on a bound shaped by the probe's own deadline it is an adoption.
+   */
+  it("a padi restart ADOPTS a kaval that was silent for 12 s", async () => {
+    const stateRoot = makeStateRoot();
+    const p1 = await startPadi(stateRoot);
+    const kavalGate = join(dirname(p1.kavalSocket), "kaval.pid");
+    await waitUntil(
+      () => gatePid(kavalGate) !== undefined,
+      15_000,
+      "kaval never came up under the first padi",
+    );
+    const kavalPid = gatePid(kavalGate);
+    if (kavalPid === undefined) throw new Error("no kaval pid");
+
+    const conn = await connect(p1.socketPath);
+    await Effect.runPromise(
+      conn.client.padi.surface.lifecycle.create({
+        placement: TOPLEVEL_PLACEMENT,
+        cwd: makeStateRoot(),
+      }),
+    );
+    await conn.dispose();
+
+    p1.child.kill("SIGTERM");
+    await p1.exited;
+
+    process.kill(kavalPid, "SIGSTOP");
+    const continued = setTimeout(() => {
+      try {
+        process.kill(kavalPid, "SIGCONT");
+      } catch {
+        // Already gone — the assertion below reports it.
+      }
+    }, 12_000);
+    try {
+      // padi's own boot wait is 15 s by default; a front does its whole
+      // convergence (including up to the silence bound) before it answers, so
+      // this one gets a longer budget.
+      const p2 = await startPadi(stateRoot, 60_000);
+      expect(gatePid(kavalGate)).toBe(kavalPid);
+      const probe = await Effect.runPromise(probeKavalStatus(p2.kavalSocket));
+      expect(probe.terminalCount).toBe(1);
+    } finally {
+      clearTimeout(continued);
+      try {
+        process.kill(kavalPid, "SIGCONT");
+      } catch {
+        // Already gone.
+      }
+    }
+
+    const takeovers = readdirSync(stateRoot)
+      .filter((name) => name.startsWith("padi.log"))
+      .map((name) => readFileSync(join(stateRoot, name), "utf8"))
+      .filter((text) => text.includes("TOOK OVER"));
+    expect(takeovers).toEqual([]);
+  }, 120_000);
 });
 
 describeDaemon(

@@ -62,6 +62,7 @@ import {
   isUnspeakablePeerError,
   isUnspeakableProtocolError,
   unspeakableClause,
+  unspeakableVerdict,
   UnspeakablePeerError,
 } from "./convergence/unspeakable.ts";
 // The three the DIAL LEAF owns — imported from it and re-exported below, so
@@ -1515,11 +1516,11 @@ export function createEndpoint<
    *    process identity passed {@link liveServingHolderProbe}'s law. An
    *    uncorroborated unspeakable peer never reaches here; it is `probe-failed`
    *    and keeps the untouched {@link SocketSquatterForeignError} arm.
-   *  - The peer is UNREACHABLE BY CONSTRUCTION, not merely unresponsive. Both
-   *    triggers are bounded below the protocol's own liveness floor, so a daemon
-   *    of THIS epoch that is merely slow has demonstrably still spoken (its
-   *    protocol layer answers pings beneath its handlers) and yields an identity
-   *    — an ordinary adopt/drain decision, never this one.
+   *  - The peer is UNREACHABLE BY CONSTRUCTION, not merely unresponsive: it
+   *    either stayed silent for the whole silence bound or sent a frame this
+   *    epoch cannot decode. Slowness alone is not evidence of either — but a
+   *    stalled event loop is silent too, which is why the bound is a bound on
+   *    the WAIT and not a proof of the peer's age.
    *  - The holder is RE-ATTESTED immediately before the kill, and must still be
    *    the exact pid we corroborated. A daemon that was replaced under us is one
    *    we have proven nothing about, so we touch nothing and say so.
@@ -1557,7 +1558,7 @@ export function createEndpoint<
 
       const reap = yield* killLiveHolder(
         holder,
-        `it speaks a protocol epoch this supervisor cannot decode (${peer.evidence.trigger})`,
+        `${unspeakableVerdict(peer.evidence)} (${peer.evidence.trigger})`,
       );
       // THE takeover observation: everything an operator needs after the fact —
       // what was killed, why it was provably ours, and how long the wait took.

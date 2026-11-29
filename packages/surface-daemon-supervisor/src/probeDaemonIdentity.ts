@@ -8,6 +8,7 @@ import {
 } from "@kolu/surface-daemon";
 import { buildSurfaceFace } from "@kolu/surface/client";
 import { composeSurfaceContracts } from "@kolu/surface/define";
+import { RPC_PING_INTERVAL_MS } from "@kolu/surface/keepAlive";
 import { socketDuplexLink } from "@kolu/surface/links/stdio";
 import { Deferred, Effect } from "effect";
 import { RpcSerialization } from "effect/rpc";
@@ -24,42 +25,32 @@ import { dialSocket } from "./dialSocket.ts";
 const controlCoreContract = composeSurfaceContracts({
   control: controlCoreSurface,
 });
-const CONTROL_CORE_HELLO_TIMEOUT_MS = 30_000;
+export const CONTROL_CORE_HELLO_TIMEOUT_MS = 30_000;
 
 /**
  * Review #9's OWN bound for the second unspeakable trigger: how long a peer that
- * accepted our connection may say **nothing at all** before it is classified as
- * not-of-this-epoch.
+ * accepted our connection may say **nothing at all** before it is classified.
  *
- * The value is not a free knob — it is pinned between two facts of the link we
- * dial, both owned by `@kolu/surface`'s `keepAlive.ts` and both pinned by
- * `probeDaemonIdentity.test.ts`:
+ * Nothing about silence proves an epoch. A pong is written by the same event
+ * loop as every handler and every frame, so a daemon of THIS epoch whose loop
+ * is stalled or starved is silent exactly like a previous-epoch daemon waiting
+ * for a greeting nobody sends — and a serving daemon has been measured
+ * answering in 13.7 s. What the bound can do is bound the WAIT, and this is the
+ * latest the structure allows:
  *
- * - **Floor (5 s, `RPC_PING_INTERVAL_MS`).** The link pings every 5 s and a
- *   peer of this epoch answers `Pong` from the protocol layer, *below* its
- *   handlers. So a daemon that is merely SLOW — one whose `hello` handler is
- *   blocked, or whose event loop stalled — has still demonstrably spoken
- *   within 5 s. Any bound above that cannot mistake slowness for silence.
- * - **Ceiling (60 s, `RPC_PING_TIMEOUT_MS`).** A peer that sends no frame at
- *   all is ended by the link's keep-alive backstop, 60–65 s in, as an ordinary
- *   transport death. Past that there is nothing left to classify: the outcome
- *   degrades to `probe-failed`, which is exactly the measured failure this
- *   trigger exists to fix (a real previous-release kaval, silent, refused
- *   instead of recycled).
+ * - **One ping interval under the hello deadline** (`RPC_PING_INTERVAL_MS`
+ *   below {@link CONTROL_CORE_HELLO_TIMEOUT_MS}). Both timers live in THIS
+ *   process's event loop and Node fires timers in deadline order, so the
+ *   silence timer always fires first: a mute previous-epoch peer is still
+ *   classified as unspeakable rather than degrading to a generic probe error.
+ * - **Far under the link's backstop** (`RPC_PING_TIMEOUT_MS`, 60 s), so the
+ *   classifier decides before the transport dies underneath it.
  *
- * BETA-ASSUMPTION(4.1.5): an Effect RPC server answers a client's Ping with Pong from the protocol layer, below its handlers.
- *   Re-read in effect@4.1.5 src/rpc/RpcServer.ts (`Ping` → `send(client.id,
- *   constPong)`, outside any handler fiber); measured by the "a pong is speech"
- *   case in probeDaemonIdentity.test.ts. It is the one Effect behaviour the
- *   floor stands on — the numbers themselves are the link's own.
- *
- * 8 s sits 3 s above the floor (a slow peer's first pong) and far under the
- * ceiling, so a silent previous-epoch peer is classified in 8 s rather than
- * left to the backstop. Both timers live in THIS process's event loop and Node
- * fires timers in deadline order, so the ordering is deterministic under load,
- * not a race we hope to win.
+ * A peer silent for the whole bound is still replaced — that is also the only
+ * coma repair a supervisor daemon has.
  */
-export const UNSPEAKABLE_SILENCE_MS = 8_000;
+export const UNSPEAKABLE_SILENCE_MS =
+  CONTROL_CORE_HELLO_TIMEOUT_MS - RPC_PING_INTERVAL_MS;
 
 /** The already-dialed client shape the assembly authority needs — the frozen
  *  control-core fragment's two verbs, EFFECT-native because that is what a
