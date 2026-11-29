@@ -10,7 +10,8 @@
   "exports": {
     "./setup": "./src/setup.ts",
     "./vitest": "./src/vitest.ts",
-    "./attribution": "./src/attribution.ts"
+    "./attribution": "./src/attribution.ts",
+    "./fakes": "./src/fakes.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

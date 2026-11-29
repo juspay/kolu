@@ -36,7 +36,7 @@ test: {
 }
 ```
 
-It has three entries:
+It has four entries:
 
 - `./setup` (`src/setup.ts`): the setup file above. It also exports
   `takeSolidDiagnostics()`, which takes the raised diagnostics off the
@@ -60,6 +60,16 @@ It has three entries:
   decides: `HOT_SCOPE_RERUNS`, `HOT_SCOPE_FANOUT`, `HOT_SCOPE_TIME`,
   `WASTED_RECOMPUTE`, `SILENT_HOLD`, `UNTRACKED_ASYNC_HANDLER`, `LONG_HOLD`,
   `ASYNC_WATERFALL` and `STACKED_HOLDS`.
+- `./fakes` (`src/fakes.ts`): the platform surfaces happy-dom does not lay
+  out, faked once, underneath every library. `installResizeObserver()` puts a
+  recording `ResizeObserver` on the global and returns a world that answers
+  which elements are observed, lays an element out at a size, and delivers
+  that size to the observers holding it — observed first, sized after, as a
+  browser orders it. `installDocumentFonts()` gives the document a `fonts`
+  whose `load` resolves at once. A test fakes the platform here and never
+  replaces `createResizeObserver`, `createElementSize` or another primitive
+  with a double: the real primitive reads its target at creation, and only a
+  fake beneath it keeps that timing.
 
 It is a dev dependency of every package with Solid DOM tests.
 
