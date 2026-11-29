@@ -14,12 +14,9 @@
 
 import {
   type Component,
-  createEffect,
   createMemo,
   createSignal,
   For,
-  onSettled,
-  runWithOwner,
   Show,
 } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -147,52 +144,28 @@ const CanvasTile: Component<{
       h: DEFAULT_TILE_H,
     };
 
-  // One-shot "tile lands on the plane" — armed only once on mount when the
-  // tile is already tiled + awake + motion-ok. Any cancel path (maximize,
-  // sleep, reduced-motion, animationend/cancel) spends the cue for this
-  // shell instance (not re-armed without remount).
-  const [landing, setLanding] = createSignal(false);
-  const spendLanding = () => setLanding(false);
-  onSettled(() => {
-    if (prefersReducedMotion() || props.sleeping || props.mode !== "tiled")
-      return;
-    setLanding(true);
+  // One-shot "tile lands on the plane" — armed at creation when the tile is
+  // already tiled + awake + motion-ok, and spent by whatever ends the
+  // entrance: the animation's own end/cancel, or a loss of eligibility
+  // (maximize, sleep, reduced motion).
+  //
+  // DERIVED, not watched. The cue is a function of eligibility, so a tile
+  // that loses it mid-entrance recomputes the cue in the SAME pass as the
+  // props that cancelled it: the tile's chrome spread reads `landing()`
+  // beside `props.mode` and `props.sleeping`, and sees one consistent frame.
+  // Regaining eligibility never re-arms — the compute carries the spent
+  // `prev` forward, so the entrance plays once per shell — and the
+  // animation's own spend survives the recompute for the same reason.
+  const [landing, setLanding] = createSignal<boolean>((prev) => {
+    const eligible =
+      !props.sleeping && props.mode === "tiled" && !prefersReducedMotion();
+    return prev === undefined ? eligible : eligible && prev;
   });
-  createEffect(
-    // Mid-entrance loss of eligibility cancels CSS without animationend —
-    // spend so a later restore/wake never re-plays. The compute asks only
-    // about ELIGIBILITY, never about `landing()` itself: an effect whose
-    // compute reads the signal its effect phase writes would feed on its own
-    // write. Spending a cue that was never armed is an equal-value write, so
-    // the unguarded spend below costs nothing.
-    () => props.sleeping || props.mode !== "tiled" || prefersReducedMotion(),
-    (lostEligibility) => {
-      if (!lostEligibility) return;
-      // SETTLED, like the exhale below and for the same reason: the tile's
-      // chrome spread reads `landing` beside `props.mode` and `props.sleeping`
-      // — the very props this arm is answering — so an inline spend relays the
-      // cancel into a render effect that already ran for it, showing one frame
-      // of the new mode with the stale cue. From an UNOWNED `onSettled` the
-      // write lands in a later pass of the SAME flush (no extra frame) and
-      // carries no effect origin, so the attribute and the mode reach the DOM
-      // together. Unowned because an apply arm HAS an owner, under which
-      // `onSettled` would create a tracked effect right here — the relay
-      // again, plus a child per cancel. The callback writes one plain signal
-      // and returns nothing (a returned value reads as a cleanup, which an
-      // unowned `onSettled` forbids).
-      runWithOwner(null, () =>
-        onSettled(() => {
-          spendLanding();
-        }),
-      );
-    },
-    { name: "CanvasTile.spendLandingOnLostEligibility" },
-  );
   const onLandInAnim: JSX.EventHandlerUnion<HTMLDivElement, AnimationEvent> = (
     e,
   ) => {
     if (e.target === e.currentTarget && e.animationName === "tile-place-in") {
-      spendLanding();
+      setLanding(false);
     }
   };
 
@@ -265,48 +238,42 @@ const CanvasTile: Component<{
     () => aura() !== "none" && props.mode === "tiled" && onScreen(),
   );
 
-  // One-shot finished **exhale** — armed only when the tier *transitions*
-  // into finished while the motion is observable. Any cancel (off-screen
-  // Show gate, active mute, reduced motion, leave finished) spends it so
-  // a later re-show of `.tile-aura` on the same shell never re-plays.
-  // Held ring stays on `data-aura="finished"` alone.
-  const [exhale, setExhale] = createSignal(false);
-  createEffect(
-    () => ({
-      tier: aura(),
-      eligible: showAura() && props.active !== true && !prefersReducedMotion(),
-    }),
-    ({ tier, eligible }, prev) => {
-      // `prev` is the previous compute result, so the tier TRANSITION is read
-      // off it rather than a mutable closure variable.
-      const enteredFinished = tier === "finished" && prev?.tier !== "finished";
-      const next = enteredFinished
-        ? eligible
-        : tier !== "finished" || !eligible
-          ? false
-          : undefined;
-      if (next === undefined) return;
-      // SETTLED, not inline: the tile's chrome spread reads `exhale` beside the
-      // very tier this arm is answering, so an inline write relays into a render
-      // effect that already ran — one frame of the new tier with the stale
-      // exhale. From `onSettled` the write lands in a later pass of the SAME
-      // flush (no extra frame) and carries no effect origin, so the attribute
-      // and the tier reach the DOM together.
-      //
-      // UNOWNED: under an owner — which an apply arm has — `onSettled` is a
-      // tracked effect created and run right there, so the write would carry the
-      // arm's own frame (the relay) and the tile would grow a child per
-      // transition. With no owner it enqueues, which is the deferral. The
-      // callback writes one plain signal and returns NOTHING (a returned value
-      // reads as a cleanup, which `onSettled` forbids unowned): no children, no
-      // cleanup.
-      runWithOwner(null, () =>
-        onSettled(() => {
-          setExhale(next);
-        }),
-      );
+  // The tier, whether the motion is observable, and whether this pass is the
+  // one that ENTERED finished. The entry is a transition, so the memo carries
+  // its own previous facts rather than a mutable closure variable: entering
+  // while the motion is unobservable is still an entry, and it is spent by
+  // this same pass — a later re-show of `.tile-aura` on the same shell must
+  // not find an entry waiting for it.
+  const exhaleInput = createMemo(
+    (
+      prev: { tier: TileAura; eligible: boolean; entered: boolean } | undefined,
+    ) => {
+      const tier = aura();
+      return {
+        tier,
+        eligible:
+          showAura() && props.active !== true && !prefersReducedMotion(),
+        entered: tier === "finished" && prev?.tier !== "finished",
+      };
     },
   );
+  // One-shot finished **exhale** — armed only when the tier *transitions* into
+  // finished while the motion is observable. Any cancel (off-screen Show gate,
+  // active mute, reduced motion, leave finished) spends it. Held ring stays on
+  // `data-aura="finished"` alone.
+  //
+  // DERIVED, not watched: the tile's chrome spread reads `exhale()` beside the
+  // very tier it answers, so deciding the cue in the same pass as the tier is
+  // what keeps the attribute and the tier one frame. Staying finished and
+  // observable carries `prev` forward, which is what makes it one-shot: the
+  // animation's end (`onAuraAnim`) spends it with the setter and no later
+  // recompute re-arms it.
+  const [exhale, setExhale] = createSignal<boolean>((prev) => {
+    const { tier, eligible, entered } = exhaleInput();
+    if (entered) return eligible;
+    if (tier !== "finished" || !eligible) return false;
+    return prev ?? false;
+  });
   const onAuraAnim: JSX.EventHandlerUnion<HTMLDivElement, AnimationEvent> = (
     e,
   ) => {
