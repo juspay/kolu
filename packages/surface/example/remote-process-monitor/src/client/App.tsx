@@ -444,7 +444,10 @@ function SortableTh(props: {
     <th class={`px-3 py-1.5 ${alignClass()}`}>
       <button
         type="button"
-        class={`cursor-pointer ${props.active ? "text-emerald-600 dark:text-emerald-400" : ""}`}
+        class={[
+          "cursor-pointer",
+          { "text-emerald-600 dark:text-emerald-400": props.active },
+        ]}
         onClick={props.onClick}
       >
         {props.label}
