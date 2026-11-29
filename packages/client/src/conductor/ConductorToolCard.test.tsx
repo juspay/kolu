@@ -21,30 +21,51 @@ const landed = vi.hoisted(() => ({
   focused: [] as TerminalId[],
   /** The open-tile steps in the order they ran. */
   steps: [] as string[],
+  /** The active host as the FOCUS half read it — the fact the ordering is
+   *  about. A Solid 2 write is staged, so this is the committed value, and it
+   *  is the new host only if the switch was landed before the focus ran. */
+  activeAtFocus: [] as (HostKey | null)[],
+  /** The per-tab active-host cell this file's `selectHostTab` writes, wired
+   *  below the imports (the hoisted bag is built before any import runs). */
+  activeHost: (() => null) as () => HostKey | null,
+  setActiveHost: ((_host: HostKey | null) => {}) as (
+    host: HostKey | null,
+  ) => void,
 }));
 vi.mock("../host/selectHostTab", () => ({
+  // The REAL verb's one effect, in miniature: a staged write of the active
+  // host. `useOpenTile` wraps it in `flush`, which is what lands it.
   selectHostTab: (host: HostKey) => {
     landed.hosts.push(host);
     landed.steps.push("select");
-  },
-  landHostSwitch: () => {
-    landed.steps.push("land");
+    landed.setActiveHost(host);
   },
 }));
 vi.mock("../canvas/dock/useDockFocus", () => ({
   useDockFocus: () => (id: TerminalId) => {
     landed.focused.push(id);
     landed.steps.push("focus");
+    landed.activeAtFocus.push(landed.activeHost());
   },
 }));
 // The diffs block drags in the whole code viewer (and its Nix-backed grammar
 // aliases) for a row that carries none — stub it so this file tests the card.
 vi.mock("./ConductorDiffs", () => ({ default: () => null }));
 
+import { createSignal } from "solid-js";
 import ConductorToolCard from "./ConductorToolCard";
 import { Shown } from "../ui/shown";
 
 const TERMINAL = "11111111-1111-4111-8111-111111111111" as TerminalId;
+
+// The active-host cell, now that `solid-js` has loaded.
+{
+  const [active, setActive] = createSignal<HostKey | null>(null);
+  landed.activeHost = active;
+  landed.setActiveHost = (host) => {
+    setActive(host);
+  };
+}
 
 const row = (host: string | null): ConductorToolRow =>
   ({
@@ -75,6 +96,8 @@ afterEach(() => {
   landed.hosts = [];
   landed.focused = [];
   landed.steps = [];
+  landed.activeAtFocus = [];
+  landed.setActiveHost(null);
 });
 
 function mount(host: string | null): HTMLElement {
@@ -111,8 +134,14 @@ describe("a tool card naming a terminal on another host", () => {
     )?.click();
     expect(landed.hosts).toEqual([{ kind: "remote", target: "srid@zest" }]);
     expect(landed.focused).toEqual([TERMINAL]);
-    // The switch lands before the focus reads the active host's terminals.
-    expect(landed.steps).toEqual(["select", "land", "focus"]);
+    // The switch is LANDED before the focus runs: the focus half read the
+    // host the card named, not the one the tab was on. A staged write would
+    // have shown it `null` — the committed value — and sent it to ask the
+    // host we just left whether this tile exists.
+    expect(landed.steps).toEqual(["select", "focus"]);
+    expect(landed.activeAtFocus).toEqual([
+      { kind: "remote", target: "srid@zest" },
+    ]);
   });
 
   it("offers nothing to open for a call whose ref could not be resolved", () => {
