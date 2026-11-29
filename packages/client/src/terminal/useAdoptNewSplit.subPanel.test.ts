@@ -573,6 +573,85 @@ it("a split ALREADY THERE at the first census is not an arrival", () => {
   expect(diagnostics()).toEqual([]);
 });
 
+it("a tile and its SPLIT arriving together on a seeded host keep the saved collapse", async () => {
+  // THE ONE FLOW THAT DIFFERS FROM BEFORE. The host is live and seeded, and a
+  // tile lands with its split in the SAME census frame — a tile and a split
+  // made elsewhere arriving in one breath. Neither is news this browser made,
+  // and the tile's record says its panel is shut: a split is only an arrival
+  // under a tile that was already on screen.
+  const standing = freshId();
+  const tile = freshId();
+  const sub = freshId();
+  const later = freshId();
+  const t = mount(
+    [{ id: standing, parentId: null, subPanel: { ...OPEN } }],
+    [standing, tile, sub, later],
+  );
+  flush();
+  expect(diagnostics()).toEqual([]);
+  const runsBefore = t.budgets.length;
+
+  t.push([
+    { id: standing, parentId: null },
+    { id: tile, parentId: null, subPanel: { ...SHUT } },
+    { id: sub, parentId: tile },
+  ]);
+  flush();
+
+  expect(t.subPanel.savedSplit(tile).collapsed).toBe(true);
+  // ONE READER RUN for the frame, and nothing owed to the server: no panel
+  // was opened, so there is no write to save over the collapse.
+  expect(t.budgets.length - runsBefore).toBe(1);
+  await settled();
+  expect(t.writes).toEqual([]);
+  expect(diagnostics()).toEqual([]);
+
+  // A split appearing under that tile AFTERWARDS is a real arrival, and opens
+  // it — the rule narrows what counts as news, it does not switch adoption off.
+  t.push([
+    { id: standing, parentId: null },
+    { id: tile, parentId: null },
+    { id: sub, parentId: tile },
+    { id: later, parentId: tile },
+  ]);
+  flush();
+  expect(t.subPanel.savedSplit(tile).collapsed).toBe(false);
+  await settled();
+  expect(t.writes).toEqual([{ id: tile, collapsed: false, panelSize: 0.3 }]);
+  expect(diagnostics()).toEqual([]);
+});
+
+it("a host whose terminals went away and came back leaves a shut panel shut", async () => {
+  // The same frame, reached the other way: the host's terminals drain (its
+  // daemon is replaced, the machine goes away) and come back on their own ids
+  // while the browser never left the host and the session stays seeded.
+  const tile = freshId();
+  const sub = freshId();
+  const t = mount(
+    [
+      { id: tile, parentId: null, subPanel: { ...SHUT } },
+      { id: sub, parentId: tile },
+    ],
+    [tile, sub],
+  );
+  flush();
+  expect(t.subPanel.savedSplit(tile).collapsed).toBe(true);
+  expect(diagnostics()).toEqual([]);
+
+  t.push([]);
+  flush();
+  t.push([
+    { id: tile, parentId: null, subPanel: { ...SHUT } },
+    { id: sub, parentId: tile },
+  ]);
+  flush();
+
+  expect(t.subPanel.savedSplit(tile).collapsed).toBe(true);
+  await settled();
+  expect(t.writes).toEqual([]);
+  expect(diagnostics()).toEqual([]);
+});
+
 it("a HOST SWITCH does not open the switched-to host's tiles", () => {
   const tile = freshId();
   const sub = freshId();
