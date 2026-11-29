@@ -73,6 +73,12 @@ import { useMembership } from "./useWorks";
 import WorkLock from "./WorkLock";
 import { ROLE_WORD } from "./workReadings";
 
+/** The terminal a pane's size belongs to, and that size. */
+interface HeldGrid {
+  readonly of: string;
+  readonly grid: TerminalGrid | null;
+}
+
 const LivePane: Component<{
   host: string;
   id: TerminalId;
@@ -95,12 +101,23 @@ const LivePane: Component<{
   const driver = () => membership().get(ref())?.driver ?? "nobody";
   const mayType = () => inputAllowedAt(ref());
 
-  const openingGrid = untrack(() => liveArm(standing())?.grid ?? null);
-  const [grid, setGrid] = createSignal<TerminalGrid | null>(
-    // READ ONCE: the pane opens on the size the terminal has now, and every
-    // size after this one arrives through `onGrid`.
-    openingGrid,
-  );
+  /** THE SIZE THE PANE SHOWS, opened on the size the terminal has NOW and
+   *  moved by the screen's own reports from then on.
+   *
+   *  DERIVED FROM THE TERMINAL IT IS POINTED AT, not read once: the seed is
+   *  taken again if this pane is ever handed another terminal, and the
+   *  record's own size moving under an open pane is not a reason to take the
+   *  screen's reported size away (the run that finds the same terminal
+   *  answers with what it already holds). */
+  const [held, setHeld] = createSignal<HeldGrid>((prev) => {
+    const of = fleetTerminalRef(props.host, props.id);
+    if (prev?.of === of) return prev;
+    return { of, grid: liveArm(standing())?.grid ?? null };
+  });
+  const grid = (): TerminalGrid | null => held().grid;
+  const setGrid = (next: TerminalGrid): void => {
+    setHeld({ of: fleetTerminalRef(props.host, props.id), grid: next });
+  };
   const [cell, setCell] = createSignal<PeekCell | null>(null);
   /** THE CELL ONE CHARACTER TAKES AT THE BASE FONT — a measurement KEPT past
    *  the dispatch it arrived in, and the only such capture the pane holds.
