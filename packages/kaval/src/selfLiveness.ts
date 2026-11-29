@@ -62,6 +62,7 @@
 
 import { RPC_PING_TIMEOUT_MS } from "@kolu/surface/keepAlive";
 import type { Logger } from "@kolu/surface-daemon";
+import { isNoListenerError } from "@kolu/surface-daemon-supervisor";
 import { makeFailureLedger } from "@kolu/surface/failure-ledger";
 import { unixSocketLink } from "@kolu/surface/links/unix-socket";
 import { Effect } from "effect";
@@ -269,6 +270,10 @@ export function startKavalSelfLiveness(
       return;
     }
     failedProbes += 1;
+    // A refused dial is not the same fact as an accepted one that stayed mute:
+    // "nothing is listening" says the listener is gone, "unanswered" says it is
+    // there and serving nothing. Same predicate the probe itself uses.
+    const outcome = isNoListenerError(failure) ? "not-listening" : "unanswered";
     const verdict = ledger.record("selfProbe");
     if (!verdict.exhausted) {
       // One line per failed probe with its run: a streak building is the fact
@@ -276,7 +281,7 @@ export function startKavalSelfLiveness(
       opts.log.warn(
         {
           probe: "self",
-          outcome: "unanswered",
+          outcome,
           tookMs,
           deadlineMs,
           err: failure,
@@ -292,7 +297,7 @@ export function startKavalSelfLiveness(
     opts.log.error(
       {
         probe: "self",
-        outcome: "unanswered",
+        outcome,
         tookMs,
         deadlineMs,
         err: failure,

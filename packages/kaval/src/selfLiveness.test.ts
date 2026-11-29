@@ -172,10 +172,11 @@ describe("startKavalSelfLiveness — the daemon proves it can serve, or exits", 
     const socketPath = freshSocketPath();
     const served = await serveRealKaval(socketPath);
     const onExhausted = vi.fn();
+    const warn = vi.fn();
     stops.push(
       startKavalSelfLiveness({
         socketPath,
-        log: silentLogger,
+        log: { ...silentLogger, warn },
         onExhausted,
         pollMs: POLL_MS,
       }),
@@ -194,6 +195,12 @@ describe("startKavalSelfLiveness — the daemon proves it can serve, or exits", 
     // Fires ONCE and then stands down — the fault arm is not re-armed per tick.
     await sleep(POLL_MS * SELF_PROBE_CEILING * 4);
     expect(onExhausted).toHaveBeenCalledTimes(1);
+    // A REFUSED dial is "nothing is listening", not "accepted and mute": the
+    // journal must not call a gone listener unanswered (item 6).
+    expect(warn.mock.calls[0]![0]).toMatchObject({
+      probe: "self",
+      outcome: "not-listening",
+    });
   });
 
   it("a DISARMED loop never fires — a clean shutdown cannot race a fault exit", async () => {
@@ -259,8 +266,12 @@ describe("startKavalSelfLiveness — the daemon proves it can serve, or exits", 
     await vi.waitFor(() => expect(onExhausted).toHaveBeenCalledTimes(1), {
       timeout: 10_000,
     });
+    // "At the ceiling" is the whole claim: exactly one dial per probe, and no
+    // fourth probe after the exit was decided.
+    expect(relay.accepted.length).toBe(SELF_PROBE_CEILING);
     await sleep(1_000);
     expect(onExhausted).toHaveBeenCalledTimes(1);
+    expect(relay.accepted.length).toBe(SELF_PROBE_CEILING);
   });
 
   it("a failed self-probe is one line, with its run and its latency", async () => {
