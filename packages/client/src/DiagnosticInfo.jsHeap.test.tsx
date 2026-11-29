@@ -11,10 +11,15 @@
  *  `sameJsHeap` as the memo's `equals`, which is the REAL comparator here —
  *  only the dialog's sources are stubbed. */
 
+import { installComputedAnimationName } from "@kolu/solid-test-setup/fakes";
 import type { JSX } from "@solidjs/web";
 import { render } from "@solidjs/web";
 import { createSignal, flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
+
+// The real dialog's presence gate reads `animation-name` to tell a running
+// exit animation from none; happy-dom computes the empty string for it.
+installComputedAnimationName();
 
 const fixture = vi.hoisted(() => ({
   /** The socket status the dump reads — one of the many leaves whose tick
@@ -22,17 +27,7 @@ const fixture = vi.hoisted(() => ({
   ws: (() => "open") as () => string,
 }));
 
-vi.mock("./ui/ModalDialog", () => ({
-  default: (props: { open: boolean; children: JSX.Element }) => (
-    <div>{props.open ? props.children : null}</div>
-  ),
-}));
-vi.mock("@corvu-next/dialog", () => ({
-  default: {
-    Content: (props: { children: JSX.Element }) => <div>{props.children}</div>,
-    Label: (props: { children: JSX.Element }) => <h2>{props.children}</h2>,
-  },
-}));
+
 vi.mock("solid-sonner", () => ({
   toast: { success: () => {}, error: () => {} },
 }));
@@ -125,9 +120,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** The heap row's cell, by the figures it prints. */
+/** The heap row's cell, by the figures it prints. The real `ModalDialog`
+ *  portals its content to the body, as it does in the app. */
 function heapRow(): HTMLElement | undefined {
-  return [...(host?.querySelectorAll<HTMLElement>("span") ?? [])].find((s) =>
+  return [...document.querySelectorAll<HTMLElement>("span")].find((s) =>
     s.textContent?.startsWith("42 / 64 MiB"),
   );
 }

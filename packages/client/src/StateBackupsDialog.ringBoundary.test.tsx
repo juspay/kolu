@@ -13,6 +13,11 @@ import { Effect } from "effect";
 import { createSignal, flush } from "solid-js";
 import { type JSX, render } from "@solidjs/web";
 import { afterEach, expect, it, vi } from "vitest";
+import { installComputedAnimationName } from "@kolu/solid-test-setup/fakes";
+
+// The real dialog's presence gate reads `animation-name` to tell a running
+// exit animation from none; happy-dom computes the empty string for it.
+installComputedAnimationName();
 
 const fixture = vi.hoisted(() => ({
   /** Resolvers for the listings that have been asked for and not answered. */
@@ -95,16 +100,7 @@ vi.mock("./wire", () => ({
     },
   },
 }));
-vi.mock("./ui/ModalDialog", () => ({
-  default: (props: { open: boolean; children: JSX.Element }) => (
-    <div>{props.open ? props.children : null}</div>
-  ),
-}));
-vi.mock("@corvu-next/dialog", () => ({
-  default: {
-    Content: (props: { children: JSX.Element }) => <div>{props.children}</div>,
-  },
-}));
+
 vi.mock("solid-sonner", () => ({
   toast: {
     loading: () => 1,
@@ -138,14 +134,14 @@ async function settle(): Promise<void> {
   flush();
 }
 
+/** The real `ModalDialog` portals its content to the body, as it does in the
+ *  app, so the screen under test is read off the document. */
 function body(): string {
-  if (!host) throw new Error("not mounted");
-  return host.textContent ?? "";
+  return document.body.textContent ?? "";
 }
 
 function press(label: string): void {
-  if (!host) throw new Error("not mounted");
-  const button = [...host.querySelectorAll("button")].find((one) =>
+  const button = [...document.querySelectorAll("button")].find((one) =>
     (one.textContent ?? "").includes(label),
   );
   if (!button) throw new Error(`no button reading ${label}`);
@@ -155,8 +151,7 @@ function press(label: string): void {
 
 /** Is the rows container dimmed? `null` when no rows are drawn. */
 function rowsDimmed(): boolean | null {
-  if (!host) throw new Error("not mounted");
-  const containers = [...host.querySelectorAll("div")].filter(
+  const containers = [...document.querySelectorAll("div")].filter(
     (one) =>
       one.className.includes("space-y-1.5") &&
       (one.textContent ?? "").includes("terminals"),
@@ -221,8 +216,7 @@ it("draws the picked ring at once with Loading…, then its rows", async () => {
 
 /** Click a `data-testid`, then flush. */
 function pressTestid(testid: string): void {
-  if (!host) throw new Error("not mounted");
-  const button = host.querySelector<HTMLButtonElement>(
+  const button = document.querySelector<HTMLButtonElement>(
     `[data-testid="${testid}"]`,
   );
   if (!button) throw new Error(`no element at ${testid}`);

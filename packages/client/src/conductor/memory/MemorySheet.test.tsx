@@ -7,17 +7,14 @@ import {
 import { createSignal, flush } from "solid-js";
 import { type JSX, render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { installComputedAnimationName } from "@kolu/solid-test-setup/fakes";
 import { MemorySheet } from "./MemorySheet";
 
-vi.mock("@corvu-next/dialog", () => ({
-  default: {
-    Content: (props: { children: JSX.Element }) => <div>{props.children}</div>,
-    Label: (props: { children: JSX.Element }) => <h2>{props.children}</h2>,
-  },
-}));
-vi.mock("../../ui/ModalDialog", () => ({
-  default: (props: { children: JSX.Element }) => <div>{props.children}</div>,
-}));
+// The real dialog's presence gate reads `animation-name` to tell a running
+// exit animation from none; happy-dom computes the empty string for it.
+installComputedAnimationName();
+
+
 vi.mock("../../ui/shown", () => ({ useShown: () => () => true }));
 vi.mock("../useConductorFacts", () => ({
   useConductorFacts: () => () => ({

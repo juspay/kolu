@@ -30,6 +30,7 @@ import { type JSX, render } from "@solidjs/web";
 import { installComputedAnimationName } from "@kolu/solid-test-setup/fakes";
 import { afterEach, expect, it, vi } from "vitest";
 import { hostSeated } from "./host/hostSeat";
+import type { PaletteItem } from "./CommandPalette";
 
 /** The host pool, in the order the Hosts group lists it — pool order, never
  *  warmth order, which is what makes the HIGHLIGHT (not the position) the

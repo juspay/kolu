@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { installComputedAnimationName } from "@kolu/solid-test-setup/fakes";
 import type { TerminalId } from "kolu-common/surface";
 import { createSignal, flush } from "solid-js";
 import { render } from "@solidjs/web";
@@ -110,27 +111,13 @@ vi.mock("../personInput", () => ({
 vi.mock("../memberNames", () => ({
   useMemberName: () => (ref: string) => `name:${ref}`,
 }));
-vi.mock("../../ui/ModalDialog", () => ({
-  default: (props: {
-    open: boolean;
-    escapeCloses?: boolean;
-    children: unknown;
-  }) => (
-    <div
-      data-open={props.open ? "" : undefined}
-      data-escape-closes={String(props.escapeCloses)}
-    >
-      {props.children as never}
-    </div>
-  ),
-}));
-vi.mock("@corvu-next/dialog", () => ({
-  default: {
-    Content: (props: Record<string, unknown>) => <div {...props} />,
-  },
-}));
+
 
 import TerminalPeek from "./TerminalPeek";
+
+// The real dialog's presence gate reads `animation-name` to tell a running
+// exit animation from none; happy-dom computes the empty string for it.
+installComputedAnimationName();
 
 // The window the real `createWindowSize` reads, seeded before the peek is
 // rendered: 1440×900.
@@ -626,16 +613,24 @@ describe("TerminalPeek", () => {
     expect(seam.gateRefs).toHaveLength(0);
   });
 
-  it("tells the dialog to leave Esc alone only while the terminal holds the keyboard", () => {
+  it("leaves Esc to the terminal only while it holds the keyboard", () => {
     seam.allowed = true;
     openPeek({ host: "remote:nix@example", id: ID });
     mount();
-    const dialog = () =>
-      document.querySelector("[data-escape-closes]") as HTMLElement;
-    expect(dialog().getAttribute("data-escape-closes")).toBe("true");
     const onFocus = seam.props?.onFocus as (focused: boolean) => void;
+
+    // The terminal holds the keyboard: Esc is its own, and the window stays.
     onFocus(true);
     flush();
-    expect(dialog().getAttribute("data-escape-closes")).toBe("false");
+    keyDown("Escape");
+    flush();
+    expect(peekTarget()).not.toBeNull();
+
+    // It lets go: the dialog's own Esc closes the window.
+    onFocus(false);
+    flush();
+    keyDown("Escape");
+    flush();
+    expect(peekTarget()).toBeNull();
   });
 });

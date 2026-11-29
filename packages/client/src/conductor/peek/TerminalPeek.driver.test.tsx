@@ -27,6 +27,7 @@ import { render } from "@solidjs/web";
 import { afterEach, expect, it, vi } from "vitest";
 import type { FleetTerminalStanding } from "../../palette/fleetTerminals";
 import { Shown } from "../../ui/shown";
+import { installComputedAnimationName } from "@kolu/solid-test-setup/fakes";
 import { closePeek, openPeek } from "./usePeek";
 
 const ID = "11111111-1111-4111-8111-111111111111" as TerminalId;
@@ -120,18 +121,13 @@ vi.mock("../personInput", () => ({
 vi.mock("../memberNames", () => ({
   useMemberName: () => (ref: string) => `name:${ref}`,
 }));
-vi.mock("../../ui/ModalDialog", () => ({
-  default: (props: { open: boolean; children: unknown }) => (
-    <div data-open={props.open ? "" : undefined}>{props.children as never}</div>
-  ),
-}));
-vi.mock("@corvu-next/dialog", () => ({
-  default: {
-    Content: (props: Record<string, unknown>) => <div {...props} />,
-  },
-}));
+
 
 import TerminalPeek from "./TerminalPeek";
+
+// The real dialog's presence gate reads `animation-name` to tell a running
+// exit animation from none; happy-dom computes the empty string for it.
+installComputedAnimationName();
 
 // The window the real `createWindowSize` reads, seeded before the peek is
 // rendered: 1440×900.

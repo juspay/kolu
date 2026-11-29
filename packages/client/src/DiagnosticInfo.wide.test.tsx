@@ -29,8 +29,9 @@ import type { JSX } from "@solidjs/web";
 import { render } from "@solidjs/web";
 import type { TerminalId } from "kolu-common/surface";
 import { createRoot, createSignal, flush } from "solid-js";
-import type { Stream as StreamType } from "effect";
+import { installComputedAnimationName } from "@kolu/solid-test-setup/fakes";
 import { afterEach, expect, it, vi } from "vitest";
+import type { Stream as StreamType } from "effect";
 
 // `useCollection` opens each key's stream through this; the mirror's procedure
 // IS the stream, so calling it is the whole wire.
@@ -71,19 +72,10 @@ vi.mock("./terminal/useTerminalStore", () => ({
   }),
 }));
 
-// The dialog chrome: a plain open/closed wrapper, so the content under test
-// mounts without corvu's portal machinery.
-vi.mock("./ui/ModalDialog", () => ({
-  default: (props: { open: boolean; children: JSX.Element }) => (
-    <div>{props.open ? props.children : null}</div>
-  ),
-}));
-vi.mock("@corvu-next/dialog", () => ({
-  default: {
-    Content: (props: { children: JSX.Element }) => <div>{props.children}</div>,
-    Label: (props: { children: JSX.Element }) => <h2>{props.children}</h2>,
-  },
-}));
+// The real dialog's presence gate reads `animation-name` to tell a running
+// exit animation from none; happy-dom computes the empty string for it.
+installComputedAnimationName();
+
 vi.mock("solid-sonner", () => ({
   toast: { success: () => {}, error: () => {} },
 }));
@@ -263,18 +255,19 @@ async function dialog() {
   return { mirror };
 }
 
-/** The dialog's own readings, off the painted DOM. */
+/** The dialog's own readings, off the painted DOM — the real `ModalDialog`
+ *  portals its content to the body, as it does in the app. */
 const countRow = (): string | null =>
-  [...(root as HTMLElement).querySelectorAll("div")].find(
+  [...document.querySelectorAll("div")].find(
     (el) => el.firstElementChild?.textContent === "Count",
   )?.lastElementChild?.textContent ?? null;
 const hostCounts = (): string | null =>
-  [...(root as HTMLElement).querySelectorAll("div")].find(
+  [...document.querySelectorAll("div")].find(
     (el) => el.firstElementChild?.textContent === "host counts",
   )?.lastElementChild?.textContent ?? null;
 /** Each attention row's id prefix and its padi class, in painted order. */
 const attentionRows = (): string[] =>
-  [...(root as HTMLElement).querySelectorAll("div.pl-\\[9ch\\]")]
+  [...document.querySelectorAll("div.pl-\\[9ch\\]")]
     .map((el) => el.textContent ?? "")
     .filter((text) => text.startsWith("pip="));
 

@@ -15,7 +15,10 @@
  * peek moved to another terminal starts with no cell of the previous one.
  */
 
-import { installResizeObserver } from "@kolu/solid-test-setup/fakes";
+import {
+  installComputedAnimationName,
+  installResizeObserver,
+} from "@kolu/solid-test-setup/fakes";
 import type { TerminalGrid } from "@kolu/xterm-kit/solid";
 import type { WorkRole } from "kolu-work";
 import type { TerminalId } from "kolu-common/surface";
@@ -163,17 +166,14 @@ vi.mock("../attention/useAttentionFacts", () => ({
     attentionOf: () => ({ klass: "idle" as const, live: false }),
   }),
 }));
-vi.mock("../ui/ModalDialog", () => ({
-  default: (props: { children: unknown }) => (
-    <div>{props.children as never}</div>
-  ),
-}));
-vi.mock("@corvu-next/dialog", () => ({
-  default: { Content: (props: Record<string, unknown>) => <div {...props} /> },
-}));
+
 
 import LivePane from "./LivePane";
 import TerminalPeek from "./peek/TerminalPeek";
+
+// The real dialog's presence gate reads `animation-name` to tell a running
+// exit animation from none; happy-dom computes the empty string for it.
+installComputedAnimationName();
 
 /** The real `createElementSize` reads the pane's body through this observer;
  *  the real `createWindowSize` reads the window the line below lays out. */
