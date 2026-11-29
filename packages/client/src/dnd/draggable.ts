@@ -2,7 +2,7 @@
  *  the lifetime of the calling owner, bound to its elements through refs. */
 
 import { Draggable, Droppable } from "@dnd-kit/dom";
-import { type Accessor, createEffect, onCleanup, onSettled } from "solid-js";
+import { type Accessor, createEffect, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { nearestCenter } from "./collision";
 import {
@@ -43,7 +43,6 @@ export function createDraggable(
   const scope = useDragDropScope();
   const draggable = new Draggable({ id, register: false }, scope.manager);
   draggable.register();
-  onCleanup(draggable.destroy);
   // A ref callback is not a scope a cleanup may be registered in (Solid 2
   // answers `CLEANUP_IN_FORBIDDEN_SCOPE`), so the element the ref recorded is
   // held here and unbound either by this factory's own owner or by an explicit
@@ -54,7 +53,13 @@ export function createDraggable(
     if (draggable.handle === handleEl) draggable.handle = undefined;
     handleEl = undefined;
   };
-  onCleanup(releaseHandle);
+  // The dnd-kit registration and the handle grip are both this factory's: set
+  // up in the body, where the handle it returns needs them, and taken down by
+  // the cleanup below — the grip first, then the registration it belongs to.
+  onSettled(() => () => {
+    releaseHandle();
+    draggable.destroy();
+  });
   const disabled = options?.disabled;
   if (disabled)
     createEffect(
@@ -90,11 +95,11 @@ export function createDroppable(id: string): DroppableHandle {
     scope.manager,
   );
   droppable.register();
-  onCleanup(droppable.destroy);
   // Once the first render has settled the element is in the document, so a drag
-  // already under way can measure it.
+  // already under way can measure it; the registration goes with the cleanup.
   onSettled(() => {
     scope.measureArrival(droppable);
+    return () => droppable.destroy();
   });
   return {
     ref: (el) => {

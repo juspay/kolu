@@ -24,7 +24,7 @@ import {
   createMemo,
   createSignal,
   Match,
-  onCleanup,
+  onSettled,
   Show,
   Switch,
 } from "solid-js";
@@ -189,7 +189,7 @@ const App: Component = () => {
   // otherwise be the browser's to answer, and its answer — magnifying the page
   // — breaks the window-sized shell. The rule and the reasoning live in the
   // guard itself.
-  onCleanup(attachPageZoomGuard(window));
+  onSettled(() => attachPageZoomGuard(window));
 
   // One shared install controller drives both the inline welcome moments
   // (EmptyState) and the on-demand WelcomeDialog. The browser captures

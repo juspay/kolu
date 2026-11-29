@@ -30,7 +30,7 @@ import {
   type Accessor,
   createSignal,
   getOwner,
-  onCleanup,
+  onSettled,
   type Setter,
 } from "solid-js";
 
@@ -182,7 +182,7 @@ export function persistedPref<T>(
       sync: opts.sync,
     },
   );
-  if (getOwner()) onCleanup(dispose);
+  if (getOwner()) onSettled(() => dispose);
   return [value, setValue, loaded ?? opts.fallback];
 }
 
@@ -372,7 +372,7 @@ export function perHostPref<T>(opts: PerHostPrefOptions<T>): PersistedPref<T> {
     onInvalid: opts.onInvalid ?? defaultInvalidWarning(name, opts.fallback),
     storage,
   });
-  onCleanup(() => storage.removeItem(name));
+  onSettled(() => () => storage.removeItem(name));
   return signal;
 }
 

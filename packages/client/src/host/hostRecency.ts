@@ -22,7 +22,7 @@
  *  would let one tab's switch decide the other tab's toggle target. */
 
 import { isEncodedHostKey } from "kolu-common/hostKey";
-import { type Accessor, createMemo, createRoot, onCleanup } from "solid-js";
+import { type Accessor, createMemo, createRoot, onSettled } from "solid-js";
 import {
   defaultInvalidWarning,
   isSaneStamp,
@@ -152,7 +152,7 @@ export function createHostRecency(): Accessor<readonly HostVisit[]> {
   // the membership reconcile's fresh-but-equal `HostKey` write still stamps
   // nothing. `Date.now()` is what the trail means by "when", taken at the
   // switch.
-  onCleanup(
+  onSettled(() =>
     onHostSeated((hostKey) => {
       const at = Date.now();
       setMru((prev) => promoteHost(prev, hostKey, at));

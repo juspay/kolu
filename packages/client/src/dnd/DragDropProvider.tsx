@@ -20,7 +20,7 @@ import {
   type Component,
   createContext,
   createSignal,
-  onCleanup,
+  onSettled,
   Show,
   useContext,
 } from "solid-js";
@@ -155,7 +155,9 @@ export const DragDropProvider: Component<{
       });
     },
   );
-  onCleanup(() => {
+  // The manager and its monitor are the context's value, so they are built
+  // here; the teardown is the cleanup this returns.
+  onSettled(() => () => {
     stopDrop();
     manager.destroy();
   });

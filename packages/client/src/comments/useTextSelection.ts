@@ -19,7 +19,7 @@ import {
   rootTextContent,
   type SelectionRect,
 } from "@kolu/artifact-sdk/client";
-import { type Accessor, createEffect, createSignal, onCleanup } from "solid-js";
+import { type Accessor, createEffect, createSignal } from "solid-js";
 import { codeViewItemIdAt } from "@kolu/solid-pierre";
 import { walkShadowRoots } from "../dom/shadowWalk";
 import { useShown } from "../ui/shown";
@@ -284,11 +284,6 @@ export function useTextSelection(opts: UseTextSelectionOptions) {
   // immediately opened another composer; we should be ready.
   createEffect(selectionInputs, (inputs) => {
     if (!inputs.composing) evaluate(inputs);
-  });
-
-  onCleanup(() => {
-    document.removeEventListener("selectionchange", onSelectionChange);
-    clearTimeout(debounceHandle);
   });
 
   return { captured, activate };

@@ -8,7 +8,7 @@ import type { TerminalId } from "kolu-common/surface";
 import {
   createEffect,
   createSignal,
-  onCleanup,
+  onSettled,
   untrack,
 } from "solid-js";
 import { toast } from "solid-sonner";
@@ -91,7 +91,7 @@ export function useSessionRestore(deps: { store: TerminalStore }) {
     deadlineTimer = undefined;
     deadlineArmedFor = null;
   }
-  onCleanup(disarmDeadline);
+  onSettled(() => disarmDeadline);
 
   /** EVERY LISTED TERMINAL'S COMPOSED RECORD, one row per id. Hydration reads
    *  `parentId` and `subPanel` off the record for every terminal in the list,

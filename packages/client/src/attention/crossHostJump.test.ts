@@ -158,6 +158,9 @@ function withAttention(body: () => void): void {
     });
     return disposeRoot;
   });
+  // The engine's jump and notification-click registrations are made from
+  // `onSettled`, so the root settles before anything drives them.
+  flush();
   try {
     body();
   } finally {

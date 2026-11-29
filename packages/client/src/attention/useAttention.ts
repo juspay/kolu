@@ -71,6 +71,7 @@ import {
   flush,
   mapArray,
   onCleanup,
+  onSettled,
   untrack,
 } from "solid-js";
 import { match } from "ts-pattern";
@@ -472,7 +473,7 @@ export function useAttention(deps: AttentionDeps): {
   // (`host/HostSelectorStrip.tsx:262-266`). Relayed from an effect, the chip
   // paints one frame of the host you just arrived on still wearing its amber
   // dot. Written at the seat, the dot and the switch reach the chip together.
-  onCleanup(
+  onSettled(() =>
     onHostSeated((encHost) => {
       core.markHostSeen(encHost);
     }),
@@ -580,7 +581,7 @@ export function useAttention(deps: AttentionDeps): {
   // focus the next terminal blocked on you — cycling past the currently-active
   // one so repeated clicks walk every blocked agent. Navigation only; the count
   // clears exclusively when an agent leaves `awaiting_user`.
-  onCleanup(
+  onSettled(() =>
     registerAttentionJump((encHost) => {
       const ids = hostAskingIds(encHost);
       if (ids.length === 0) return;
@@ -602,7 +603,7 @@ export function useAttention(deps: AttentionDeps): {
   // through `flush`'s callback form, so the focus that follows resolves the
   // host the notification came from rather than the one on screen — an OS
   // notification click is an imperative boundary, so the flush is legal here.
-  onCleanup(
+  onSettled(() =>
     notify.onClick((data) =>
       match(data)
         .with({ kind: "terminal" }, ({ host, terminalId }) => {

@@ -23,7 +23,7 @@ import {
   createEffect,
   createSignal,
   createUniqueId,
-  onCleanup,
+  onSettled,
 } from "solid-js";
 import { walkShadowRoots } from "../dom/shadowWalk";
 import { useCommentScrollRequest } from "./commentView";
@@ -89,10 +89,15 @@ export function useHighlightOverlay(opts: OverlayOptions): void {
   const name = `${COMMENT_HIGHLIGHT_NAME_PREFIX}-${createUniqueId()}`;
   const styleEl = document.createElement("style");
   styleEl.textContent = `::highlight(${name}) { ${COMMENT_HIGHLIGHT_STYLE_THEMED} }`;
-  document.head.appendChild(styleEl);
-  onCleanup(() => {
-    window.CSS.highlights?.delete(name);
-    styleEl.remove();
+  // The stylesheet is this surface's own: installed once the first render has
+  // settled, and taken down — with the named highlight it paints — by the
+  // cleanup it returns.
+  onSettled(() => {
+    document.head.appendChild(styleEl);
+    return () => {
+      window.CSS.highlights?.delete(name);
+      styleEl.remove();
+    };
   });
   const scroll = useCommentScrollRequest();
 

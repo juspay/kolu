@@ -25,7 +25,7 @@
 import type { ConductorFrame } from "kolu-common/conductor";
 import { unenrolledStreamCall } from "@kolu/surface/client";
 import { runStreamScoped, toError } from "@kolu/surface/run-stream";
-import { type Accessor, createSignal, onCleanup } from "solid-js";
+import { type Accessor, createSignal, onSettled } from "solid-js";
 import { app } from "../wire";
 import {
   applyFrame,
@@ -51,7 +51,7 @@ export function createConductorTranscript(): TranscriptFeed {
   const [pending, setPending] = createSignal(true);
   const [error, setError] = createSignal<Error | undefined>();
 
-  onCleanup(
+  onSettled(() =>
     runStreamScoped<ConductorFrame>(
       unenrolledStreamCall(
         app.streams.conductorTranscript.unenrolled,

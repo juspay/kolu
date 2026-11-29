@@ -399,6 +399,43 @@ describe("createCodeTabOpenController", () => {
     expect(onResolved).toHaveBeenCalledOnce();
     dispose();
   });
+
+  it("takes the front door's seat once settled and vacates it on disposal", () => {
+    const req = request("t1");
+    // Every seat call in order: a function is "took", `null` is "vacated".
+    const seated: Array<"took" | "vacated"> = [];
+    const dispose = createRoot((dispose) => {
+      createCodeTabOpenController<readonly string[], string>({
+        snapshot: (): CodeTabOpenSnapshot<readonly string[]> => ({
+          request: null,
+          scope: req.scope,
+          inventoryScope: req.scope,
+          paths: [],
+          inventoryPending: false,
+          includeIgnored: false,
+          lister: "git",
+        }),
+        seat: (lander) => seated.push(lander === null ? "vacated" : "took"),
+        resolve: () => null,
+        readFresh: () => Effect.succeed([]),
+        planResolved: () => () => {},
+        onNotFound: vi.fn(),
+        onError: vi.fn(),
+      });
+      return dispose;
+    });
+    // The seat belongs to a view that has settled: the controller's body has
+    // run, and nothing has been seated yet.
+    expect(seated, "before the settle").toEqual([]);
+    flush();
+    expect(seated, "after the settle").toEqual(["took"]);
+
+    // And the teardown vacates exactly once, after it was taken.
+    dispose();
+    flush();
+    expect(seated, "through the disposal").toEqual(["took", "vacated"]);
+    expect(takeSolidDiagnostics()).toEqual([]);
+  });
 });
 
 /** WHERE THE LANDING IS WRITTEN, over the real selection writer.
