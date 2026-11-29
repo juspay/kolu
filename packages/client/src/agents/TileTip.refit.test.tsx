@@ -1,22 +1,25 @@
 // @vitest-environment happy-dom
-/** THE TIP'S CHIP ROW REFITS WHEN THE TILE RESIZES — through the REAL
- *  `createResizeObserver`.
+/** THE TIP'S CHIP ROW REFITS — through the REAL `createResizeObserver`, over
+ *  the shared recording `ResizeObserver` fake.
  *
- *  `TileTip.test.tsx` pins the fit the row makes at MOUNT, which a mount-time
- *  effect produces whether or not an observer was ever registered. The row's
- *  width, though, moves with the tile long after mount, and the only thing
- *  that notices is the observer. This file mocks the PLATFORM — a fake global
- *  `ResizeObserver` recording every `observe(el)` — so it can ask the question
- *  the mount-time fit cannot: was the row handed to an observer at all, and
- *  does a delivered resize re-decide the chips?
+ *  `TileTip.test.tsx` pins the fit the row makes at MOUNT. The row's width and
+ *  the chip list both move long after mount, and the only thing that notices a
+ *  size is the observer. This file fakes the PLATFORM — the shared recording
+ *  `ResizeObserver` and its layout table — so it can ask what a mount-time fit
+ *  cannot: is the row handed to an observer at all, does a delivered resize
+ *  re-decide the chips, and does a CHANGED CHIP LIST get its own answer rather
+ *  than the previous list's.
  *
  *  Why it can regress: the primitive reads its target inside an effect's
  *  COMPUTE, which runs while the component body is still executing — before
  *  the returned JSX assigns any `ref`. A non-reactive target is read once as
  *  `undefined` and never revisited, so the row is never observed and a tile
- *  that narrows keeps showing chips that no longer fit. */
+ *  that narrows keeps showing chips that no longer fit. And a count WRITTEN
+ *  from an effect, rather than derived from the measurements, survives the
+ *  chip list it was computed for. */
 
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
+import { installResizeObserver } from "@kolu/solid-test-setup/fakes";
 import { createSignal, flush } from "solid-js";
 import { render } from "@solidjs/web";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -30,6 +33,8 @@ const state = vi.hoisted(() => ({
   setActiveId: undefined as unknown as (v: string | null) => void,
   collapsed: undefined as unknown as () => boolean,
   setCollapsed: undefined as unknown as (v: boolean) => void,
+  harnesses: undefined as unknown as () => readonly string[],
+  setHarnesses: undefined as unknown as (v: readonly string[]) => void,
 }));
 
 vi.mock("../wire", () => ({
@@ -85,46 +90,20 @@ const HARNESSES = vi.hoisted(() => [
 vi.mock("./useAgentDistro", () => ({
   agentDistroListing: () => ({
     kind: "available",
-    harnesses: HARNESSES.map((name) => ({ name, title: name, version: "1" })),
+    harnesses: state
+      .harnesses()
+      .map((name) => ({ name, title: name, version: "1" })),
   }),
 }));
 
-/** The platform observer, recorded: which elements the primitive registered,
- *  and a door to deliver a size to them. */
-type FakeEntry = {
-  target: Element;
-  contentRect: { width: number; height: number };
-};
-class FakeResizeObserver {
-  static readonly live: FakeResizeObserver[] = [];
-  readonly targets = new Set<Element>();
-  constructor(private readonly callback: (entries: FakeEntry[]) => void) {
-    FakeResizeObserver.live.push(this);
-  }
-  observe(el: Element): void {
-    this.targets.add(el);
-  }
-  unobserve(el: Element): void {
-    this.targets.delete(el);
-  }
-  disconnect(): void {
-    this.targets.clear();
-  }
-  deliver(width: number): void {
-    const entries = [...this.targets].map((target) => ({
-      target,
-      contentRect: { width, height: 24 },
-    }));
-    if (entries.length > 0) this.callback(entries);
-  }
-}
-vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+const world = installResizeObserver();
 
 {
   const [tipsOn, setTipsOn] = createSignal(true);
   const [meta, setMeta] = createSignal<unknown>(undefined);
   const [activeId, setActiveId] = createSignal<string | null>("t-1");
   const [collapsed, setCollapsed] = createSignal(false);
+  const [harnesses, setHarnesses] = createSignal<readonly string[]>(HARNESSES);
   const settles =
     <T,>(set: (v: T) => void) =>
     (v: T) => {
@@ -140,6 +119,8 @@ vi.stubGlobal("ResizeObserver", FakeResizeObserver);
     setMeta: settles(setMeta),
     activeId,
     setActiveId: settles(setActiveId),
+    harnesses,
+    setHarnesses: settles(setHarnesses),
   });
 }
 
@@ -159,18 +140,29 @@ const AGENTS = {
 let dispose: (() => void) | undefined;
 let host: HTMLDivElement;
 
-/** The row's own width, read through `clientWidth`; every chip is 60px wide. */
-let rowWidth = 2000;
+/** Every chip twin measures the same; the `+N` twin is narrower. */
+const CHIP_WIDTH = 60;
+const PLUS_WIDTH = 40;
+
+/** Lay the row out at `rowWidth` and every twin at its own width, then
+ *  deliver — the order a browser has: observed first, sized after. */
+function deliver(rowWidth: number): void {
+  for (const el of world.observed()) {
+    if (el instanceof HTMLElement && el.dataset.chipLabel !== undefined)
+      world.setSize(el, { width: CHIP_WIDTH, height: 24 });
+    else if (el.getAttribute("data-testid") === "tile-tip-chips")
+      world.setSize(el, { width: rowWidth, height: 24 });
+    else world.setSize(el, { width: PLUS_WIDTH, height: 24 });
+  }
+  world.deliver();
+  flush();
+}
 
 beforeEach(() => {
-  rowWidth = 2000;
-  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(60);
-  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(
-    () => rowWidth,
-  );
   state.setTipsOn(true);
   state.setActiveId("t-1");
   state.setCollapsed(false);
+  state.setHarnesses(HARNESSES);
   state.setMeta({
     state: "active",
     git: { kind: "repo", info: { repoName: "kolu" } },
@@ -184,8 +176,7 @@ afterEach(() => {
   dispose?.();
   dispose = undefined;
   document.body.replaceChildren();
-  FakeResizeObserver.live.length = 0;
-  vi.restoreAllMocks();
+  world.sizes.clear();
 });
 
 const chips = (): (string | null)[] =>
@@ -199,32 +190,74 @@ const diagnostics = (): string[] =>
     (event) => `[${event.severity}] ${event.code} ${event.message}`,
   );
 
-it("observes its chip row, so a narrowed tile refits the chips", () => {
+const mount = (): void => {
   takeSolidDiagnostics();
   host = document.createElement("div");
   document.body.append(host);
   dispose = render(() => <TileTip id={"t-1" as never} />, host);
   flush();
+};
+
+it("observes its chip row, so a narrowed tile refits the chips", () => {
+  mount();
 
   // Wide: every chip fits, nothing behind `+N`.
+  deliver(2000);
   expect(chips()).toEqual(HARNESSES);
   expect(more()).toBeNull();
 
   const row = document.querySelector('[data-testid="tile-tip-chips"]');
   expect(row).not.toBeNull();
-  const observed = new Set<Element>();
-  for (const ro of FakeResizeObserver.live)
-    for (const el of ro.targets) observed.add(el);
   // The whole bug in one assertion: the row whose width decides the fit has to
   // reach a real observer.
-  expect(observed.has(row as Element)).toBe(true);
+  expect(world.isObserved(row as Element)).toBe(true);
 
   // The tile narrows: 200px holds two 60px chips beside the `+N`.
-  rowWidth = 200;
-  for (const ro of FakeResizeObserver.live) ro.deliver(rowWidth);
-  flush();
+  deliver(200);
 
   expect(chips()).toEqual(["claude", "codex"]);
   expect(more()?.textContent).toBe("+3");
+  expect(diagnostics()).toEqual([]);
+});
+
+it("answers each CHANGED chip list with its own fit, never the last one's", () => {
+  mount();
+  // A narrow row from the start: 200px seats two 60px chips beside the `+N`.
+  deliver(200);
+  expect(chips()).toEqual(["claude", "codex"]);
+  expect(more()?.textContent).toBe("+3");
+  expect(diagnostics()).toEqual([]);
+
+  // 1. Three chips: 3×60 + 2×6 = 192, which fits 200 whole — no `+N` at all.
+  //    A count kept from the five-chip list would still hide one.
+  state.setHarnesses(["claude", "codex", "pi"]);
+  deliver(200);
+  expect(chips()).toEqual(["claude", "codex", "pi"]);
+  expect(more()).toBeNull();
+  expect(diagnostics()).toEqual([]);
+
+  // 2. Eight chips: the same two fit, six go behind the `+N`. Each new chip's
+  //    twin is a newly observed element, so its width arrives from the
+  //    observer and nothing has to re-measure the old ones.
+  state.setHarnesses([
+    "claude",
+    "codex",
+    "opencode",
+    "pi",
+    "omp",
+    "aider",
+    "goose",
+    "cline",
+  ]);
+  deliver(200);
+  expect(chips()).toEqual(["claude", "codex"]);
+  expect(more()?.textContent).toBe("+6");
+  expect(diagnostics()).toEqual([]);
+
+  // 3. Four chips: 4×60 + 3×6 = 258 over the row, so two sit beside a `+2`.
+  state.setHarnesses(["claude", "codex", "opencode", "pi"]);
+  deliver(200);
+  expect(chips()).toEqual(["claude", "codex"]);
+  expect(more()?.textContent).toBe("+2");
   expect(diagnostics()).toEqual([]);
 });

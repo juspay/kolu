@@ -23,9 +23,9 @@ import type { TerminalId } from "kolu-common/surface";
 import { createResizeObserver } from "@solid-primitives/resize-observer";
 import {
   type Component,
-  createEffect,
   createMemo,
   createSignal,
+  createStore,
   For,
   Show,
 } from "solid-js";
@@ -287,62 +287,63 @@ const ChipRow: Component<{
   fill: boolean;
   onAct: (action: TipAction) => void;
 }> = (props) => {
-  // The two measured elements as SIGNALS, not plain `let`s:
-  // `createResizeObserver` reads its targets inside an effect's COMPUTE, which
-  // runs while this body is still executing — before the returned JSX assigns
-  // any `ref`. Plain variables are read once as `undefined` and never
-  // revisited, so neither element is ever observed and a tile that narrows
-  // keeps showing chips that no longer fit. Written from the `ref`, the
-  // compute re-runs the frame each element lands.
+  // EVERY MEASUREMENT ENTERS FROM A ResizeObserver CALLBACK — a browser
+  // callback, outside the graph — and the count is DERIVED from them. No
+  // effect writes a thing here, so a chip list that changes cannot leave the
+  // row showing the previous list's answer, which is what an early return on
+  // an unlaid-out row used to do.
+  //
+  // The measured elements are SIGNALS, not plain `let`s: `createResizeObserver`
+  // reads its targets inside an effect's COMPUTE, which runs while this body
+  // is still executing — before the returned JSX assigns any `ref`. A plain
+  // variable is read once as `undefined` and never revisited, so the element
+  // is never observed and a tile that narrows keeps showing chips that no
+  // longer fit.
   const [row, setRow] = createSignal<HTMLDivElement>();
-  const [measure, setMeasure] = createSignal<HTMLDivElement>();
-  let more: HTMLButtonElement | undefined;
-  /** How many chips fit, `undefined` until the first measure — then every
-   *  chip shows. A count taken from the props in this body would be a read of
-   *  them outside a tracking scope. */
-  const [count, setCount] = createSignal<number | undefined>();
-  const [menuOpen, setMenuOpen] = createSignal(false);
+  const [rowWidth, setRowWidth] = createSignal<number>();
+  createResizeObserver(row, (rect) => setRowWidth(rect.width));
 
-  // Measure every chip (and a `+N`) off-screen in the same box, and keep the
-  // leading ones that fit the row's width. Both elements are ARGUMENTS: this
-  // runs from an effect's imperative phase, which may read no signal.
-  const fitChips = (
-    rowEl: HTMLDivElement | undefined,
-    measureEl: HTMLDivElement | undefined,
-  ) => {
-    // A row with no width has not been laid out yet: nothing to decide.
-    if (
-      rowEl === undefined ||
-      measureEl === undefined ||
-      rowEl.clientWidth === 0
-    )
-      return;
-    const boxes = Array.from(measureEl.children) as HTMLElement[];
-    const plus = boxes.pop();
-    if (plus === undefined)
-      throw new Error("TileTip: the measuring row has no +N chip");
-    setCount(
-      chipsThatFit(
-        boxes.map((b) => b.offsetWidth),
-        plus.offsetWidth,
-        CHIP_GAP,
-        rowEl.clientWidth,
-      ),
-    );
-  };
-  // The row's width moves with the tile; the measured chips' with the font.
-  // The observer's callback is a browser callback, not a reactive phase, so
-  // it reads both elements itself.
+  /** Each chip's natural width, by its label — its off-screen twin's own
+   *  store leaf. A NEW chip is a NEWLY OBSERVED element, so its first size
+   *  arrives from the observer rather than from a pass over the props. */
+  const [chipWidths, setChipWidths] = createStore<Record<string, number>>({});
+  /** The twins the observer holds, as one list in one signal: a store read
+   *  per chip would put the observer's own compute a source deep per chip. */
+  const [twins, setTwins] = createSignal<readonly HTMLElement[]>([]);
   createResizeObserver(
-    () => [row(), measure()],
-    () => fitChips(row(), measure()),
-  );
-  createEffect(
-    () => ({ chips: props.chips, rowEl: row(), measureEl: measure() }),
-    ({ rowEl, measureEl }) => {
-      fitChips(rowEl, measureEl);
+    () => [...twins()],
+    (rect, el) => {
+      const label = el.dataset.chipLabel;
+      if (label !== undefined)
+        setChipWidths((widths) => {
+          widths[label] = rect.width;
+        });
     },
   );
+  /** The `+N` twin, measured on its own: its width is what the fit reserves
+   *  once the chips stop fitting, and it changes with the number it shows. */
+  const [plusTwin, setPlusTwin] = createSignal<HTMLElement>();
+  const [plusWidth, setPlusWidth] = createSignal<number>();
+  createResizeObserver(plusTwin, (rect) => setPlusWidth(rect.width));
+
+  const [moreEl, setMoreEl] = createSignal<HTMLButtonElement>();
+  const [menuOpen, setMenuOpen] = createSignal(false);
+  /** How many chips fit: a memo over the measurements. `undefined` until
+   *  every chip in THIS list has been measured in a row of known width —
+   *  then every chip shows, which is also what a fresh chip list gets for
+   *  the frame before its twin is measured. */
+  const count = createMemo<number | undefined>(() => {
+    const room = rowWidth();
+    const plus = plusWidth();
+    if (room === undefined || plus === undefined) return undefined;
+    const widths: number[] = [];
+    for (const chip of props.chips) {
+      const width = chipWidths[chip.label];
+      if (width === undefined) return undefined;
+      widths.push(width);
+    }
+    return chipsThatFit(widths, plus, CHIP_GAP, room);
+  });
 
   const visible = () => props.chips.slice(0, count() ?? props.chips.length);
   const hidden = () => props.chips.slice(count() ?? props.chips.length);
@@ -374,7 +375,7 @@ const ChipRow: Component<{
       </For>
       <Show when={hidden().length > 0}>
         <button
-          ref={more}
+          ref={setMoreEl}
           type="button"
           data-testid="tile-tip-more"
           aria-label={`${hidden().length} more`}
@@ -389,7 +390,7 @@ const ChipRow: Component<{
           +{hidden().length}
         </button>
         <OptionMenu
-          triggerRef={() => more}
+          triggerRef={moreEl}
           open={menuOpen}
           onDismiss={() => setMenuOpen(false)}
           anchor="bottom-end"
@@ -405,14 +406,28 @@ const ChipRow: Component<{
         />
       </Show>
       <div
-        ref={setMeasure}
         aria-hidden="true"
         class="invisible pointer-events-none absolute left-0 top-0 flex w-max"
       >
         <For each={props.chips}>
-          {(chip) => <span class={CHIP}>{chip.label}</span>}
+          {(chip) => {
+            // The twin joins the observed list on its ref and leaves it when
+            // the item's render owner hands the element back, so a departed
+            // chip leaves no element for the measuring observer to hold.
+            const twinRef = refWithRelease<HTMLSpanElement>(
+              (el) => setTwins((els) => [...els, el]),
+              (el) => setTwins((els) => els.filter((held) => held !== el)),
+            );
+            return (
+              <span ref={twinRef} data-chip-label={chip.label} class={CHIP}>
+                {chip.label}
+              </span>
+            );
+          }}
         </For>
-        <span class={CHIP}>+{props.chips.length}</span>
+        <span ref={setPlusTwin} class={CHIP}>
+          +{props.chips.length}
+        </span>
       </div>
     </div>
   );

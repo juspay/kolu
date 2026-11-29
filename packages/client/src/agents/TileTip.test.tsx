@@ -24,6 +24,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { installResizeObserver } from "@kolu/solid-test-setup/fakes";
 import { createSignal, flush } from "solid-js";
 import { render } from "@solidjs/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -137,6 +138,11 @@ vi.mock("./useAgentDistro", () => ({
     setActiveId: settles(setActiveId),
   });
 }
+
+/** The row's and the chip twins' sizes reach the tip the way a browser
+ *  delivers them: through its own `ResizeObserver`. happy-dom lays nothing
+ *  out, so the fake's layout table is where every width comes from. */
+const world = installResizeObserver();
 
 const { default: TileTip } = await import("./TileTip");
 
@@ -344,17 +350,29 @@ describe("TileTip — the chip types for you", () => {
 });
 
 describe("TileTip — rung 2's chips that do not fit go behind +N", () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    world.sizes.clear();
+  });
 
-  /** Every chip 60px wide, in a 200px row: two fit beside the `+N`. */
+  /** Every chip 60px wide, in a 200px row: two fit beside the `+N`. The sizes
+   *  arrive the way the browser delivers them — after the mount that got the
+   *  elements observed. */
   function narrow() {
-    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(60);
-    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(200);
+    for (const el of world.observed()) {
+      if (el instanceof HTMLElement && el.dataset.chipLabel !== undefined)
+        world.setSize(el, { width: 60, height: 24 });
+      else if (el.getAttribute("data-testid") === "tile-tip-chips")
+        world.setSize(el, { width: 200, height: 24 });
+      else world.setSize(el, { width: 40, height: 24 });
+    }
+    world.deliver();
+    flush();
   }
 
   it("keeps the whole chips that fit, then +N for the rest", () => {
-    narrow();
     mount();
+    narrow();
     expect(chips().map((c) => c.textContent)).toEqual(["claude", "codex"]);
     const more = document.querySelector('[data-testid="tile-tip-more"]');
     expect(more?.textContent).toBe("+3");
@@ -362,8 +380,8 @@ describe("TileTip — rung 2's chips that do not fit go behind +N", () => {
   });
 
   it("the +N menu lists the rest, and picking one launches it", () => {
-    narrow();
     mount();
+    narrow();
     document
       .querySelector<HTMLButtonElement>('[data-testid="tile-tip-more"]')
       ?.click();
