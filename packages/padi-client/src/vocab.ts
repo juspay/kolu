@@ -823,8 +823,9 @@ export const DaemonStatusSchema = Schema.Union([
     /** #2101 N1: the ms-epoch padi stamped when an automatic repair REPLACED an
      *  unresponsive kaval — never on a boot, and never on the button's recycle
      *  (the user who pressed it does not need to be told). Drives the client's
-     *  one-shot "kaval was unresponsive — restarted" toast, deduped against a
-     *  persisted high-water mark exactly as `adoptedAt` is.
+     *  restart notice — worded by {@link autoRecoveredWhy}, on screen until the
+     *  user dismisses it — and is deduped against a persisted high-water mark
+     *  exactly as `adoptedAt` is.
      *
      *  TWO stampers now, and the shared word is "replaced", not "probed"
      *  (juspay/kolu#2184): the supervision arm stamps it once a probe has PROVED

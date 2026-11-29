@@ -83,7 +83,7 @@ padi supervises its kaval continuously, not only at boot. Every ten seconds it a
 
 A re-made connection is the ordinary outcome, and it takes the daemon back over. Your terminals and the agents in them keep running, there is nothing to restore, and kolu says so once before the card clears itself.
 
-Two narrower cases end differently, and kolu says which you got. If the daemon exits between the check and the re-connect, the re-connect starts a fresh one. If a re-connected daemon holds terminals kolu cannot account for, kolu replaces it. Both show the restart message, _"kaval was unresponsive — kolu restarted it; your session is ready to restore"_, and your session comes back through the restore card.
+Two narrower cases end differently, and kolu says which you got. If the daemon exits between the check and the re-connect, the re-connect starts a fresh one. If a re-connected daemon holds terminals kolu cannot account for, kolu replaces it. Both show _"kolu lost its connection to the terminal daemon and had to start a fresh one. The terminals it was running ended; your session is ready to restore."_, and your session comes back through the restore card.
 
 kaval also watches itself from the other side of the wire. It asks its own address a trivial question on the same cadence, waiting as long for the answer, and three unanswered self-checks in a row make it exit non-zero rather than accept connections it cannot serve.
 
