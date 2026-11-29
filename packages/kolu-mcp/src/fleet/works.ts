@@ -46,7 +46,7 @@ import { Effect, Option, Schema } from "effect";
 import {
   AWAY_DECISIONS_PER_WORK,
   AWAY_HOLDS,
-  AWAY_REASON_CHECKS,
+  AWAY_REASON_ONE_LINE,
   AwayHoldSchema,
   type Driver,
   type Given,
@@ -60,6 +60,7 @@ import {
   type SetupReading,
   type Standing,
   type WaterfallRole,
+  TypedSchema,
   type WhenAway,
   type WorkAsked,
   type SettledQuestion,
@@ -477,17 +478,18 @@ type WorkOpenArgs = typeof WorkOpenArgsSchema.Type;
  *  `{ hold }`. Two arms, each refusing the other's keys (refused, not
  *  ignored, as {@link KoluChoiceSetupSchema} refuses `options`), so a
  *  question with both is refused by the decoder and the sum is in the type.
- *  The reason's one-line rule is `kolu-work`'s ({@link AWAY_REASON_CHECKS}). */
+ *  The reason is typed words on one line (`kolu-work`'s {@link TypedSchema}
+ *  and {@link AWAY_REASON_ONE_LINE}). */
 const WhenAwayArgSchema = Schema.Union([
   Schema.Struct({
     decide: Schema.NonEmptyArray(Schema.String).annotate({
       description:
         "What you would pick while the human is away: one of this question's own `options` (several only with `multiple`). Give `because` with it.",
     }),
-    because: Schema.String.annotate({
+    because: TypedSchema.annotate({
       description:
         "Why you would pick it, in one line. Shown on the work's card beside your decision.",
-    }).check(...AWAY_REASON_CHECKS),
+    }).check(AWAY_REASON_ONE_LINE),
     hold: Schema.optionalKey(Schema.Never),
   }),
   Schema.Struct({

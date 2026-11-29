@@ -36,7 +36,6 @@ import {
   type AskReply,
   askQuestions,
   askWhileAway,
-  awayAsked,
   dropQuestions,
   hasOpenAsk,
   isPut,
@@ -155,13 +154,14 @@ export interface Asking {
     questions: ReadonlyArray<Question>,
   ) => { readonly ask: string; readonly asked: boolean };
   /** Put questions about a work WHILE THE HUMAN IS AWAY since `since` —
-   *  `kolu-work`'s one door ({@link askWhileAway}). A decided question is
-   *  recorded as the Conductor's own and SAID NOWHERE: no row in the chat,
-   *  no news, nothing rings. The held ones are one ordinary ask, said in the
-   *  chat as any question is. The caller has checked every `whenAway`. */
+   *  `kolu-work`'s one door ({@link askWhileAway}), over the open work the
+   *  caller found. A decided question is recorded as the Conductor's own and
+   *  SAID NOWHERE: no row in the chat, no news, nothing rings. The held ones
+   *  are one ordinary ask, said in the chat as any question is. The caller
+   *  has checked every `whenAway`. */
   readonly putAway: (
-    work: string,
-    title: string,
+    id: string,
+    work: Work,
     questions: ReadonlyArray<AboutWorkQuestion>,
     since: string,
   ) => WorkAsked;
@@ -232,28 +232,20 @@ export const asking = (deps: AskingDeps): Asking => {
       });
     },
 
-    putAway: (id, title, questions, since) => {
-      const at = nowIso();
+    putAway: (id, work, questions, since) => {
       const ask = `ask:${crypto.randomUUID()}`;
-      const work = Option.getOrThrowWith(
-        deps.store.get(id),
-        () =>
-          new Error(
-            `asking.putAway: no work ${JSON.stringify(id)} — the caller found it open before it got here`,
-          ),
-      );
-      const asked = askWhileAway(work, { ask, questions, since, at });
-      if (asked.kind === "refused")
-        throw new Error(
-          "asking.putAway: a `whenAway` with a fault reached the record — the caller checks every one before it gets here",
-        );
+      const done = askWhileAway(work, { ask, questions, since, at: nowIso() });
       // WRITTEN BEFORE ANYTHING CAN ANSWER IT, as `put` is.
-      deps.store.save(id, asked.work);
-      const held = asked.held.map((one) => one.question);
-      if (held.length > 0)
-        deps.said(ask, id, askMessage(title, held), askFields(held));
+      deps.store.save(id, done.work);
+      if (done.held.length > 0)
+        deps.said(
+          ask,
+          id,
+          askMessage(work.title, done.held),
+          askFields(done.held),
+        );
       deps.store.changed();
-      return awayAsked(asked, ask);
+      return done.asked;
     },
 
     answer: ({ id, work, ask, from, reply }) => {

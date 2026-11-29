@@ -632,26 +632,24 @@ export type AwayHold = typeof AwayHoldSchema.Type;
  *  The next one is held for the human as `spend`. */
 export const AWAY_DECISIONS_PER_WORK = 8;
 
-/** WHY THE CONDUCTOR DECIDES A QUESTION ITSELF while the human is away, as
- *  it must be said: one line, trimmed, never empty. The one statement of
- *  that rule — `work_ask`'s input checks a reason with these (beside its own
- *  description), and the record refuses a reason that breaks them
- *  (`./record.ts`'s `whenAwayFaults`). */
-export const AWAY_REASON_CHECKS = [
-  Schema.isTrimmed(),
-  Schema.isMinLength(1),
-  Schema.makeFilter((text: string) =>
-    /[\r\n]/.test(text) ? "a reason is one line" : undefined,
-  ),
-] as const;
-export const AwayReasonSchema = Schema.String.check(...AWAY_REASON_CHECKS);
-
 /** Words a person typed, as the record keeps them: trimmed, and never none —
  *  a box left empty is not an answer. */
 export const TypedSchema = Schema.String.check(
   Schema.isTrimmed(),
   Schema.isMinLength(1),
 );
+
+/** ... ON ONE LINE: the one rule a reason the Conductor decides by adds to
+ *  typed words. `work_ask`'s input applies it after its own description
+ *  (a filter takes the annotation before it with it), and the record
+ *  refuses a reason that breaks it (`./record.ts`'s `whenAwayFaults`). */
+export const AWAY_REASON_ONE_LINE = Schema.makeFilter((text: string) =>
+  /[\r\n]/.test(text) ? "a reason is one line" : undefined,
+);
+
+/** WHY THE CONDUCTOR DECIDES A QUESTION ITSELF while the human is away, as
+ *  it must be said: typed words ({@link TypedSchema}) on one line. */
+export const AwayReasonSchema = TypedSchema.check(AWAY_REASON_ONE_LINE);
 
 /** WHAT A PERSON SAID to a question about the work: options they picked,
  *  words they typed, or both — and never neither, because "answered with

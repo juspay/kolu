@@ -52,8 +52,8 @@ const decided = (
   picked: string,
   because: string,
   since = SINCE,
-): Work => {
-  const asked = askWhileAway(work, {
+): Work =>
+  askWhileAway(work, {
     ask: `ask-${header}`,
     questions: [
       question(`q-${header}`, header, {
@@ -64,10 +64,7 @@ const decided = (
     ],
     since,
     at: at(minute),
-  });
-  if (asked.kind !== "put") throw new Error("refused");
-  return asked.work;
-};
+  }).work;
 
 const held = (work: Work, minute: number, header: string): Work =>
   askQuestions(work, {

@@ -14,7 +14,7 @@ import {
   answerAsk,
   askQuestions,
   askWhileAway,
-  type AwayAsked,
+  type AwayPut,
   type MergeState,
   needsYouOf,
   onGreenOf,
@@ -27,6 +27,7 @@ import {
   standing,
   type WhenAway,
   type Work,
+  whenAwayFaults,
   workIdOf,
 } from "./index.ts";
 
@@ -109,16 +110,14 @@ const question = (
 
 const SINCE = at(10);
 
-const put = (asked: AwayAsked) => {
-  if (asked.kind !== "put") throw new Error("expected the call to be put");
-  return asked;
-};
+/** The door's answer and the work it became, side by side. */
+const put = (done: AwayPut) => ({ work: done.work, ...done.asked });
 
 const away = (
   work: Work,
   questions: ReadonlyArray<AboutWorkQuestion>,
   minute = 20,
-): AwayAsked =>
+): AwayPut =>
   askWhileAway(work, {
     ask: `ask-${minute}`,
     questions,
@@ -345,6 +344,8 @@ describe("the bound", () => {
 });
 
 describe("only an offered option is recorded", () => {
+  // The caller refuses a call with any fault before the door, so nothing
+  // is recorded: these are the faults it refuses on.
   it.each([
     ["a pick outside the options", question("a", decide("Merge it", "Fine."))],
     [
@@ -356,12 +357,10 @@ describe("only an offered option is recorded", () => {
       }),
     ],
     ["a reason of two lines", question("a", decide("Approve", "One\ntwo"))],
-  ])("refuses %s and records nothing", (_, bad) => {
-    const asked = away(setUp("hand-over"), [
-      question("fine", decide("Approve", "Fine.")),
-      bad,
-    ]);
-    expect(asked.kind).toBe("refused");
+  ])("finds a fault in %s", (_, bad) => {
+    expect(
+      whenAwayFaults([question("fine", decide("Approve", "Fine.")), bad]),
+    ).toHaveLength(1);
   });
 
   it("takes two picks on a question that allows several", () => {

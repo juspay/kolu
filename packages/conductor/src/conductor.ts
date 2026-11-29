@@ -1855,9 +1855,9 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
    *  `false` is one that was already gone, which nobody needs telling about;
    *  a failure is said in the chat with its reason, and the question is
    *  published open again so the badge and the bell see it. */
-  const declineOwnAsks = (open: ReadonlyArray<string>): void => {
+  const declineOwnAsks = (): void => {
     if (state.away === null) return;
-    for (const id of open) {
+    for (const id of state.openAsks) {
       if (declining.has(id) || undeclinable.has(id)) continue;
       declining.add(id);
       ask((agent) => agent.answer(id, null)).then(
@@ -2219,7 +2219,7 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
             // An own question that arrived while the human is away is
             // declined before the frame goes out, so it is never published
             // as open.
-            declineOwnAsks(state.openAsks);
+            declineOwnAsks();
             publishState();
             records.schedule("record");
             // THE TURN BOUNDARY, whichever way the turn ended — answered,
@@ -2686,7 +2686,7 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
           kind: "here",
           ask: asks.put(id, askMessage(work.title, asked), asked).ask,
         };
-      return asks.putAway(id, work.title, asked, away.since);
+      return asks.putAway(id, work, asked, away.since);
     },
     answerWork: async ({ work, ask, from, reply }) => {
       remembered();
@@ -2904,13 +2904,13 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
       remembered();
       const was = state.away;
       if (on === (was !== null)) return;
-      if (on) {
+      if (was === null) {
         state = { ...state, away: { since: nowIso(), turnedAway: 0 } };
         // WHAT IS ALREADY HOLDING THE TURN OPEN goes now, as anything that
         // arrives later will: a question left on screen would freeze the
         // Conductor until morning.
-        declineOwnAsks(state.openAsks);
-      } else if (was !== null) {
+        declineOwnAsks();
+      } else {
         state = { ...state, away: null };
         declining.clear();
         undeclinable.clear();

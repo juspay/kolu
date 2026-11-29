@@ -8,8 +8,9 @@
  * says `hold` is asked as always. Three guards are kolu's, whatever the asker
  * says:
  *
- *  - only an offered option is recorded ({@link whenAwayFaults}): a call with
- *    one fault records nothing;
+ *  - only an offered option is recorded: the caller refuses a call with any
+ *    {@link whenAwayFaults}, whether or not the human is away, before it
+ *    gets here;
  *  - at most {@link AWAY_DECISIONS_PER_WORK} own decisions per work per Away
  *    period — the next is held as `spend`;
  *  - a work the Conductor decided anything on no longer merges by itself:
@@ -20,50 +21,16 @@
  * green (`./waterfall.ts`), which itself reads `./record.ts`.
  */
 
-import { Array as Arr, Option } from "effect";
+import { Option } from "effect";
 import { ownDecisionsSince, questionLabel } from "./readings.ts";
 import {
   type AboutWorkQuestion,
   askQuestions,
   decideOwn,
   handOverOnGreen,
-  type WhenAwayFault,
-  whenAwayFaults,
 } from "./record.ts";
 import { AWAY_DECISIONS_PER_WORK, type AwayHold, type Work } from "./schema.ts";
 import { onGreenOf } from "./waterfall.ts";
-
-/** A question the Conductor decided itself, and the ask it was recorded as. */
-export interface AwayDecided {
-  readonly question: AboutWorkQuestion;
-  readonly ask: string;
-  readonly picked: Arr.NonEmptyReadonlyArray<string>;
-  readonly because: string;
-}
-
-/** A question held for the human, and why: the asker's reason, or `spend`
- *  because the bound was reached (`bound`). */
-export interface AwayHeld {
-  readonly question: AboutWorkQuestion;
-  readonly why: AwayHold;
-  readonly bound: boolean;
-}
-
-/** WHAT THE DOOR DID: refused the whole call (nothing recorded), or put it —
- *  the work it became, what was decided, what was held (asked under `ask`,
- *  as one ordinary ask) and whether this call handed the PR over on green. */
-export type AwayAsked =
-  | {
-      readonly kind: "refused";
-      readonly faults: Arr.NonEmptyReadonlyArray<WhenAwayFault>;
-    }
-  | {
-      readonly kind: "put";
-      readonly work: Work;
-      readonly decided: ReadonlyArray<AwayDecided>;
-      readonly held: ReadonlyArray<AwayHeld>;
-      readonly handedOver: boolean;
-    };
 
 /** WHAT PUTTING QUESTIONS ABOUT A WORK CAME TO — the answer of the one door,
  *  read off what it recorded, as `SetupReading` is `work_open`'s. Every face
@@ -84,7 +51,7 @@ export type WorkAsked =
       readonly decided: ReadonlyArray<{
         readonly ask: string;
         readonly header: string;
-        readonly picked: Arr.NonEmptyReadonlyArray<string>;
+        readonly picked: ReadonlyArray<string>;
       }>;
       readonly held: ReadonlyArray<{
         readonly header: string;
@@ -94,29 +61,18 @@ export type WorkAsked =
       readonly handedOver: boolean;
     };
 
-/** What a call PUT while the human is away came to, the held questions
- *  asked under `ask`. */
-export const awayAsked = (
-  put: Extract<AwayAsked, { readonly kind: "put" }>,
-  ask: string,
-): WorkAsked => ({
-  kind: "away",
-  ask: put.held.length > 0 ? Option.some(ask) : Option.none(),
-  decided: put.decided.map((one) => ({
-    ask: one.ask,
-    header: questionLabel(one.question),
-    picked: one.picked,
-  })),
-  held: put.held.map((one) => ({
-    header: questionLabel(one.question),
-    why: one.why,
-    bound: one.bound,
-  })),
-  handedOver: put.handedOver,
-});
+/** WHAT THE DOOR DID: the work it became, the questions it held for the
+ *  human (asked under `ask`, as one ordinary ask — what the chat says), and
+ *  what the call came to. */
+export interface AwayPut {
+  readonly work: Work;
+  readonly held: ReadonlyArray<AboutWorkQuestion>;
+  readonly asked: Extract<WorkAsked, { readonly kind: "away" }>;
+}
 
 /** QUESTIONS ABOUT THE WORK, PUT WHILE THE HUMAN IS AWAY since `since`.
- *  `ask` is the id the held questions are asked under, when any are. */
+ *  `ask` is the id the held questions are asked under, when any are. The
+ *  caller has checked every `whenAway` ({@link whenAwayFaults}). */
 export const askWhileAway = (
   work: Work,
   asked: {
@@ -125,23 +81,26 @@ export const askWhileAway = (
     readonly since: string;
     readonly at: string;
   },
-): AwayAsked => {
-  const faults = whenAwayFaults(asked.questions);
-  if (Arr.isReadonlyArrayNonEmpty(faults)) return { kind: "refused", faults };
+): AwayPut => {
   const { at } = asked;
   let next = work;
   let made = ownDecisionsSince(work, asked.since).length;
   let handedOver = false;
-  const decided: AwayDecided[] = [];
-  const held: AwayHeld[] = [];
+  const decided: Array<AwayPut["asked"]["decided"][number]> = [];
+  const held: Array<AboutWorkQuestion> = [];
+  const holds: Array<AwayPut["asked"]["held"][number]> = [];
+  const hold = (question: AboutWorkQuestion, why: AwayHold, bound: boolean) => {
+    held.push(question);
+    holds.push({ header: questionLabel(question), why, bound });
+  };
   for (const question of asked.questions) {
     const when = question.whenAway;
     if (when.kind === "hold") {
-      held.push({ question, why: when.why, bound: false });
+      hold(question, when.why, false);
       continue;
     }
     if (made >= AWAY_DECISIONS_PER_WORK) {
-      held.push({ question, why: "spend", bound: true });
+      hold(question, "spend", true);
       continue;
     }
     // ONE ASK PER DECIDED QUESTION, so its `answered` event closes nothing
@@ -155,7 +114,7 @@ export const askWhileAway = (
       because: when.because,
     });
     made += 1;
-    decided.push({ question, ask, picked: when.picked, because: when.because });
+    decided.push({ ask, header: questionLabel(question), picked: when.picked });
     if (Option.exists(onGreenOf(next), (value) => value === "merge")) {
       next = handOverOnGreen(next, {
         id: `${question.id}:on-green`,
@@ -166,10 +125,16 @@ export const askWhileAway = (
     }
   }
   if (held.length > 0)
-    next = askQuestions(next, {
-      ask: asked.ask,
-      questions: held.map((one) => one.question),
-      at,
-    });
-  return { kind: "put", work: next, decided, held, handedOver };
+    next = askQuestions(next, { ask: asked.ask, questions: held, at });
+  return {
+    work: next,
+    held,
+    asked: {
+      kind: "away",
+      ask: held.length > 0 ? Option.some(asked.ask) : Option.none(),
+      decided,
+      held: holds,
+      handedOver,
+    },
+  };
 };

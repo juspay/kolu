@@ -229,7 +229,7 @@ describe("questions put while the human is away", () => {
   it("says no row and sends no news for a decided question", () => {
     const r = rig();
     const put = awayArm(
-      r.asks.putAway(ID, "fix the parser", [about("a", decide)], SINCE),
+      r.asks.putAway(ID, r.work(), [about("a", decide)], SINCE),
     );
     expect(put.decided).toHaveLength(1);
     expect(Option.isNone(put.ask)).toBe(true);
@@ -243,7 +243,7 @@ describe("questions put while the human is away", () => {
     const put = awayArm(
       r.asks.putAway(
         ID,
-        "fix the parser",
+        r.work(),
         [about("b", { kind: "hold", why: "only-you" })],
         SINCE,
       ),
@@ -257,7 +257,7 @@ describe("questions put while the human is away", () => {
     const put = awayArm(
       r.asks.putAway(
         ID,
-        "fix the parser",
+        r.work(),
         [
           about("a", decide),
           about("b", { kind: "hold", why: "request" }),
