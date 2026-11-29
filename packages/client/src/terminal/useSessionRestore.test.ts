@@ -2,7 +2,7 @@ import type { TerminalMetadata } from "@kolu/padi-client/surface";
 import { Effect } from "effect";
 import { LOCAL_HOST } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
-import { createRoot, createSignal, flush, runWithOwner } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // `isLoading` is a pure read over three reactive inputs: the terminal list's
@@ -140,15 +140,11 @@ import type { TerminalStore } from "./useTerminalStore";
   h.sessionVersion = version;
   h.pushSavedSession = (value: unknown) => {
     h.savedSession = value;
-    // A host PUSH arrives from the socket, not from inside the app's reactive
-    // owner: delivered detached, so a test that pushes while a root is being
-    // built is not making an owned-scope write the real cell never makes.
-    runWithOwner(null, () => {
-      bump((n) => n + 1);
-      // …and the frame that push provokes lands with it: Solid 2 stages the
-      // write, and a consumer sees the new snapshot on the next flush.
-      flush();
-    });
+    // A host PUSH arrives from the socket: a plain write with no computation
+    // around it, and the frame it provokes lands with it — Solid 2 stages the
+    // write, and a consumer sees the new snapshot on the next flush.
+    bump((n) => n + 1);
+    flush();
   };
 }
 
@@ -186,6 +182,21 @@ function makeStore(): TerminalStore {
 }
 
 const mount = () => useSessionRestore({ store: makeStore() });
+
+/** Build something inside a root and hand the disposer back to a caller
+ *  standing OUTSIDE it. Every host push a case makes then happens in the test
+ *  body, with no owner — where the socket callback that writes the real cell
+ *  stands. A push made inside the root's callback is an owned write Solid
+ *  rejects (`REACTIVE_WRITE_IN_OWNED_SCOPE`), and rightly: nothing in the app
+ *  writes that cell from a root's body. */
+function mountRoot<T>(build: () => T): [T, () => void] {
+  let dispose!: () => void;
+  const value = createRoot((disposeRoot) => {
+    dispose = disposeRoot;
+    return build();
+  });
+  return [value, dispose];
+}
 
 describe("useSessionRestore — isLoading gate (cold-launch restore race)", () => {
   it("keeps loading on an empty list until the saved-session cell reports", () => {
@@ -265,44 +276,35 @@ describe("useSessionRestore — isLoading gate (cold-launch restore race)", () =
     // otherwise the parked entries read as "not empty" and the restore card
     // never appears after a real reboot with active terminals (the exact case
     // the card exists for).
-    await new Promise<void>((resolve, reject) => {
-      createRoot((dispose) => {
-        void (async () => {
-          try {
-            h.listPending = false;
-            h.list = ["p0"] as TerminalId[]; // parked entry in the raw list
-            h.terminalIds = []; // ...excluded from the real (canvas) set
-            h.awaited = 0; // parked record has ARRIVED (settled) — not awaited
-            h.sessionPending = false;
-            h.pushSavedSession({
-              terminals: [
-                {
-                  id: "p0",
-                  state: "active",
-                  cwd: "/a",
-                  git: { kind: "none" },
-                  pr: { kind: "absent" },
-                  location: { kind: "local" },
-                  lastActivityAt: 0,
-                },
-              ],
-              activeTerminalId: "p0",
-              savedAt: 1,
-              resumableIds: [],
-            });
-            const session = mount();
-            // Let the hydration effect flush so the decision runs.
-            await new Promise((r) => setTimeout(r, 0));
-            expect(session.savedSession()).toEqual(h.savedSession);
-            dispose();
-            resolve();
-          } catch (e) {
-            dispose();
-            reject(e);
-          }
-        })();
-      });
+    h.listPending = false;
+    h.list = ["p0"] as TerminalId[]; // parked entry in the raw list
+    h.terminalIds = []; // ...excluded from the real (canvas) set
+    h.awaited = 0; // parked record has ARRIVED (settled) — not awaited
+    h.sessionPending = false;
+    h.pushSavedSession({
+      terminals: [
+        {
+          id: "p0",
+          state: "active",
+          cwd: "/a",
+          git: { kind: "none" },
+          pr: { kind: "absent" },
+          location: { kind: "local" },
+          lastActivityAt: 0,
+        },
+      ],
+      activeTerminalId: "p0",
+      savedAt: 1,
+      resumableIds: [],
     });
+    const [session, dispose] = mountRoot(mount);
+    try {
+      // Let the hydration effect flush so the decision runs.
+      await new Promise((r) => setTimeout(r, 0));
+      expect(session.savedSession()).toEqual(h.savedSession);
+    } finally {
+      dispose();
+    }
   });
 });
 
@@ -312,62 +314,52 @@ describe("useSessionRestore — restore fires ONLY session.restore (respawn loop
     rpc.create.mockClear();
     rpc.sendInput.mockClear();
 
-    await new Promise<void>((resolve, reject) => {
-      createRoot((dispose) => {
-        void (async () => {
-          try {
-            // Empty canvas + a saved session on the cell → the restore card's
-            // `savedSession` derives it.
-            h.listPending = false;
-            h.list = [];
-            h.terminalIds = [];
-            h.sessionPending = false;
-            h.pushSavedSession({
-              terminals: [
-                {
-                  id: "0",
-                  state: "active",
-                  cwd: "/a",
-                  git: { kind: "none" },
-                  pr: { kind: "absent" },
-                  location: { kind: "local" },
-                  lastActivityAt: 0,
-                },
-              ],
-              activeTerminalId: "0",
-              savedAt: 1,
-              resumableIds: ["0"],
-            });
-            const session = mount();
-            // Let the hydration effect flush so `savedSession()` is populated.
-            await new Promise((r) => setTimeout(r, 0));
-
-            await Effect.runPromise(
-              session.handleRestoreSession({
-                resumeAgents: true,
-                optOutIds: [],
-              }),
-            );
-
-            // ONE server call — the whole restore. Intent, not a client id list.
-            expect(rpc.restore).toHaveBeenCalledTimes(1);
-            expect(rpc.restore).toHaveBeenCalledWith({
-              resumeAgents: true,
-              optOutIds: undefined,
-            });
-            // The deleted client respawn loop: zero of these fire.
-            expect(rpc.create).not.toHaveBeenCalled();
-            expect(rpc.sendInput).not.toHaveBeenCalled();
-
-            dispose();
-            resolve();
-          } catch (err) {
-            dispose();
-            reject(err);
-          }
-        })();
-      });
+    // Empty canvas + a saved session on the cell → the restore card's
+    // `savedSession` derives it.
+    h.listPending = false;
+    h.list = [];
+    h.terminalIds = [];
+    h.sessionPending = false;
+    h.pushSavedSession({
+      terminals: [
+        {
+          id: "0",
+          state: "active",
+          cwd: "/a",
+          git: { kind: "none" },
+          pr: { kind: "absent" },
+          location: { kind: "local" },
+          lastActivityAt: 0,
+        },
+      ],
+      activeTerminalId: "0",
+      savedAt: 1,
+      resumableIds: ["0"],
     });
+    const [session, dispose] = mountRoot(mount);
+    try {
+      // Let the hydration effect flush so `savedSession()` is populated.
+      await new Promise((r) => setTimeout(r, 0));
+
+      await Effect.runPromise(
+        session.handleRestoreSession({
+          resumeAgents: true,
+          optOutIds: [],
+        }),
+      );
+
+      // ONE server call — the whole restore. Intent, not a client id list.
+      expect(rpc.restore).toHaveBeenCalledTimes(1);
+      expect(rpc.restore).toHaveBeenCalledWith({
+        resumeAgents: true,
+        optOutIds: undefined,
+      });
+      // The deleted client respawn loop: zero of these fire.
+      expect(rpc.create).not.toHaveBeenCalled();
+      expect(rpc.sendInput).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+    }
   });
 
   it("success toast reports 'Restored N terminals, resumed M agents' counts", async () => {
@@ -376,53 +368,43 @@ describe("useSessionRestore — restore fires ONLY session.restore (respawn loop
     // terminals, host stamps both resumable, one opted out → "Restored 2 terminals,
     // resumed 1 agent" (singular).
     toastSpy.success.mockClear();
-    await new Promise<void>((resolve, reject) => {
-      createRoot((dispose) => {
-        void (async () => {
-          try {
-            h.listPending = false;
-            h.list = [];
-            h.terminalIds = [];
-            h.sessionPending = false;
-            const savedTerminal = (id: string) => ({
-              id,
-              state: "active" as const,
-              cwd: `/${id}`,
-              git: { kind: "none" },
-              pr: { kind: "absent" as const },
-              location: { kind: "local" as const },
-              lastActivityAt: 0,
-            });
-            h.pushSavedSession({
-              terminals: [savedTerminal("0"), savedTerminal("1")],
-              activeTerminalId: "0",
-              savedAt: 1,
-              resumableIds: ["0", "1"],
-            });
-            const session = mount();
-            await new Promise((r) => setTimeout(r, 0));
-
-            await Effect.runPromise(
-              session.handleRestoreSession({
-                resumeAgents: true,
-                optOutIds: ["1"],
-              }),
-            );
-
-            expect(toastSpy.success).toHaveBeenCalledWith(
-              "Restored 2 terminals, resumed 1 agent",
-              expect.anything(),
-            );
-
-            dispose();
-            resolve();
-          } catch (err) {
-            dispose();
-            reject(err);
-          }
-        })();
-      });
+    h.listPending = false;
+    h.list = [];
+    h.terminalIds = [];
+    h.sessionPending = false;
+    const savedTerminal = (id: string) => ({
+      id,
+      state: "active" as const,
+      cwd: `/${id}`,
+      git: { kind: "none" },
+      pr: { kind: "absent" as const },
+      location: { kind: "local" as const },
+      lastActivityAt: 0,
     });
+    h.pushSavedSession({
+      terminals: [savedTerminal("0"), savedTerminal("1")],
+      activeTerminalId: "0",
+      savedAt: 1,
+      resumableIds: ["0", "1"],
+    });
+    const [session, dispose] = mountRoot(mount);
+    try {
+      await new Promise((r) => setTimeout(r, 0));
+
+      await Effect.runPromise(
+        session.handleRestoreSession({
+          resumeAgents: true,
+          optOutIds: ["1"],
+        }),
+      );
+
+      expect(toastSpy.success).toHaveBeenCalledWith(
+        "Restored 2 terminals, resumed 1 agent",
+        expect.anything(),
+      );
+    } finally {
+      dispose();
+    }
   });
 });
 
@@ -430,62 +412,52 @@ describe("useSessionRestore — forfeit fires session.forfeit; the HOST dismisse
   it("issues session.forfeit({}) and keeps the card until the host pushes null", async () => {
     rpc.forfeit.mockClear();
 
-    await new Promise<void>((resolve, reject) => {
-      createRoot((dispose) => {
-        void (async () => {
-          try {
-            // Empty canvas + a saved session on the cell → the restore card's
-            // `savedSession` derives it, so the forfeit path has something to
-            // discard.
-            h.listPending = false;
-            h.list = [];
-            h.terminalIds = [];
-            h.sessionPending = false;
-            const saved = {
-              terminals: [
-                {
-                  id: "0",
-                  state: "active",
-                  cwd: "/a",
-                  git: { kind: "none" },
-                  pr: { kind: "absent" },
-                  location: { kind: "local" },
-                  lastActivityAt: 0,
-                },
-              ],
-              activeTerminalId: "0",
-              savedAt: 1,
-              resumableIds: [],
-            };
-            h.pushSavedSession(saved);
-            const session = mount();
-            await new Promise((r) => setTimeout(r, 0));
-            expect(session.savedSession()).toEqual(saved);
+    // Empty canvas + a saved session on the cell → the restore card's
+    // `savedSession` derives it, so the forfeit path has something to
+    // discard.
+    h.listPending = false;
+    h.list = [];
+    h.terminalIds = [];
+    h.sessionPending = false;
+    const saved = {
+      terminals: [
+        {
+          id: "0",
+          state: "active",
+          cwd: "/a",
+          git: { kind: "none" },
+          pr: { kind: "absent" },
+          location: { kind: "local" },
+          lastActivityAt: 0,
+        },
+      ],
+      activeTerminalId: "0",
+      savedAt: 1,
+      resumableIds: [],
+    };
+    h.pushSavedSession(saved);
+    const [session, dispose] = mountRoot(mount);
+    try {
+      await new Promise((r) => setTimeout(r, 0));
+      expect(session.savedSession()).toEqual(saved);
 
-            await Effect.runPromise(session.handleForfeitSession());
+      await Effect.runPromise(session.handleForfeitSession());
 
-            // ONE server call — the explicit discard — with the empty input the
-            // contract declares.
-            expect(rpc.forfeit).toHaveBeenCalledTimes(1);
-            expect(rpc.forfeit).toHaveBeenCalledWith({});
-            // NOTHING is cleared locally: `savedSession` is the host's cell, and
-            // the card is dismissed by the `null` snapshot the forfeit writes.
-            expect(session.savedSession()).toEqual(saved);
-            expect(session.isForfeiting()).toBe(false);
+      // ONE server call — the explicit discard — with the empty input the
+      // contract declares.
+      expect(rpc.forfeit).toHaveBeenCalledTimes(1);
+      expect(rpc.forfeit).toHaveBeenCalledWith({});
+      // NOTHING is cleared locally: `savedSession` is the host's cell, and
+      // the card is dismissed by the `null` snapshot the forfeit writes.
+      expect(session.savedSession()).toEqual(saved);
+      expect(session.isForfeiting()).toBe(false);
 
-            // The host's answer lands → the card drops.
-            h.pushSavedSession(null);
-            expect(session.savedSession()).toBeNull();
-
-            dispose();
-            resolve();
-          } catch (err) {
-            dispose();
-            reject(err);
-          }
-        })();
-      });
-    });
+      // The host's answer lands → the card drops.
+      h.pushSavedSession(null);
+      expect(session.savedSession()).toBeNull();
+    } finally {
+      dispose();
+    }
   });
 
   it("gates a second forfeit while the first is in flight", async () => {
@@ -495,54 +467,44 @@ describe("useSessionRestore — forfeit fires session.forfeit; the HOST dismisse
       () => Effect.promise(() => gate.promise) as never,
     );
 
-    await new Promise<void>((resolve, reject) => {
-      createRoot((dispose) => {
-        void (async () => {
-          try {
-            h.listPending = false;
-            h.list = [];
-            h.terminalIds = [];
-            h.sessionPending = false;
-            h.pushSavedSession({
-              terminals: [
-                {
-                  id: "0",
-                  state: "active",
-                  cwd: "/a",
-                  git: { kind: "none" },
-                  pr: { kind: "absent" },
-                  location: { kind: "local" },
-                  lastActivityAt: 0,
-                },
-              ],
-              activeTerminalId: "0",
-              savedAt: 1,
-              resumableIds: [],
-            });
-            const session = mount();
-            await new Promise((r) => setTimeout(r, 0));
-
-            const first = Effect.runPromise(session.handleForfeitSession());
-            await new Promise((r) => setTimeout(r, 0));
-            expect(session.isForfeiting()).toBe(true);
-            // The card is still mounted and its buttons are gated while the write
-            // is in flight — a second click is a no-op, not a second discard.
-            await Effect.runPromise(session.handleForfeitSession());
-            expect(rpc.forfeit).toHaveBeenCalledTimes(1);
-
-            gate.resolve();
-            await first;
-            expect(session.isForfeiting()).toBe(false);
-
-            dispose();
-            resolve();
-          } catch (err) {
-            dispose();
-            reject(err);
-          }
-        })();
-      });
+    h.listPending = false;
+    h.list = [];
+    h.terminalIds = [];
+    h.sessionPending = false;
+    h.pushSavedSession({
+      terminals: [
+        {
+          id: "0",
+          state: "active",
+          cwd: "/a",
+          git: { kind: "none" },
+          pr: { kind: "absent" },
+          location: { kind: "local" },
+          lastActivityAt: 0,
+        },
+      ],
+      activeTerminalId: "0",
+      savedAt: 1,
+      resumableIds: [],
     });
+    const [session, dispose] = mountRoot(mount);
+    try {
+      await new Promise((r) => setTimeout(r, 0));
+
+      const first = Effect.runPromise(session.handleForfeitSession());
+      await new Promise((r) => setTimeout(r, 0));
+      expect(session.isForfeiting()).toBe(true);
+      // The card is still mounted and its buttons are gated while the write
+      // is in flight — a second click is a no-op, not a second discard.
+      await Effect.runPromise(session.handleForfeitSession());
+      expect(rpc.forfeit).toHaveBeenCalledTimes(1);
+
+      gate.resolve();
+      await first;
+      expect(session.isForfeiting()).toBe(false);
+    } finally {
+      dispose();
+    }
   });
 });
 
@@ -1129,26 +1091,24 @@ describe("useSessionRestore — savedSession is the host's cell, never a latched
       resumableIds: [],
     };
 
-    await createRoot(async (dispose) => {
-      try {
-        h.pushSavedSession(before);
-        const session = mount();
-        await new Promise((r) => setTimeout(r, 0));
-        expect(session.savedSession()).toEqual(before);
+    h.pushSavedSession(before);
+    const [session, dispose] = mountRoot(mount);
+    try {
+      await new Promise((r) => setTimeout(r, 0));
+      expect(session.savedSession()).toEqual(before);
 
-        // A local action (Start fresh) — the host answers with its own null.
-        await Effect.runPromise(session.handleForfeitSession());
-        h.pushSavedSession(null);
-        expect(session.savedSession()).toBeNull();
+      // A local action (Start fresh) — the host answers with its own null.
+      await Effect.runPromise(session.handleForfeitSession());
+      h.pushSavedSession(null);
+      expect(session.savedSession()).toBeNull();
 
-        // …then kaval restarts and padi offers the parked rows. The card must
-        // come back: the answer is the host's cell, not a latch.
-        h.pushSavedSession(afterRestart);
-        expect(session.savedSession()).toEqual(afterRestart);
-      } finally {
-        dispose();
-      }
-    });
+      // …then kaval restarts and padi offers the parked rows. The card must
+      // come back: the answer is the host's cell, not a latch.
+      h.pushSavedSession(afterRestart);
+      expect(session.savedSession()).toEqual(afterRestart);
+    } finally {
+      dispose();
+    }
   });
 
   it("answers null on a restarted lifecycle, then the cell again once connected", async () => {
@@ -1167,23 +1127,21 @@ describe("useSessionRestore — savedSession is the host's cell, never a latched
       resumableIds: [],
     };
 
-    await createRoot(async (dispose) => {
-      try {
-        h.pushSavedSession(saved);
-        const session = mount();
-        await new Promise((r) => setTimeout(r, 0));
-        expect(session.savedSession()).toEqual(saved);
-        // The dim overlay is the rescue UI on a genuine server restart — the
-        // restore button must not compete.
-        setKind("restarted");
-        flush();
-        expect(session.savedSession()).toBeNull();
-        setKind("connected");
-        flush();
-        expect(session.savedSession()).toEqual(saved);
-      } finally {
-        dispose();
-      }
-    });
+    h.pushSavedSession(saved);
+    const [session, dispose] = mountRoot(mount);
+    try {
+      await new Promise((r) => setTimeout(r, 0));
+      expect(session.savedSession()).toEqual(saved);
+      // The dim overlay is the rescue UI on a genuine server restart — the
+      // restore button must not compete.
+      setKind("restarted");
+      flush();
+      expect(session.savedSession()).toBeNull();
+      setKind("connected");
+      flush();
+      expect(session.savedSession()).toEqual(saved);
+    } finally {
+      dispose();
+    }
   });
 });
