@@ -1,11 +1,11 @@
 /**
  * An adapter's `programStatus` reading, driven through the real
  * `startAgentSensor`: the agent a tile shows is `apply(latest watcher info,
- * latest records)`, re-derived when either changes — no clock, no screen.
+ * latest records)`, re-derived when either changes — no clock.
  */
 
 import pino from "pino";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { AgentAdapter, AgentInfoShape } from "anyagent";
 import { inMemoryChannel } from "@kolu/surface/server";
 import type { ProgramStatusRecord } from "@kolu/terminal-protocol";
@@ -80,7 +80,6 @@ function signalsFor(): SensorSignals {
 function start(
   adapter: AgentAdapter<number, AgentInfoShape>,
   signals: SensorSignals,
-  readScreenText?: (tailLines: number) => Promise<string>,
 ) {
   const states: string[] = [];
   const stop = startAgentSensor(
@@ -90,7 +89,6 @@ function start(
     "/w",
     "term-1" as TerminalId,
     signals,
-    readScreenText,
     (o: TerminalEvent) => {
       if (o.kind === "agent" && o.agent !== "unknown" && o.agent.value)
         states.push(o.agent.value.info.state);
@@ -188,35 +186,5 @@ describe("an adapter's programStatus reading", () => {
     } finally {
       stop();
     }
-  });
-
-  it("reads no screen and runs no poll", async () => {
-    const signals = signalsFor();
-    const readScreenText = vi.fn(async () => "");
-    const { adapter } = fakeAdapter({ programStatus });
-    const { stop } = start(adapter, signals, readScreenText);
-    try {
-      signals.foreground.publish(agentSample);
-      await flush();
-      signals.programStatus.publish(BLOCKED);
-      await flush();
-      expect(readScreenText).not.toHaveBeenCalled();
-    } finally {
-      stop();
-    }
-  });
-
-  it("is refused beside screenScrape", () => {
-    const { adapter } = fakeAdapter({
-      programStatus,
-      screenScrape: {
-        tailLines: 1,
-        isPollable: () => false,
-        promote: (info) => info,
-      },
-    });
-    expect(() => start(adapter, signalsFor())).toThrow(
-      /both screenScrape and programStatus/,
-    );
   });
 });

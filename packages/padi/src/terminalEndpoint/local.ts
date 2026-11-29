@@ -105,7 +105,6 @@ import {
   registerTerminal,
   type SleepingTerminalProcess,
   type TerminalProcess,
-  terminalNotFound,
   unregisterTerminal,
 } from "../terminal-registry.ts";
 import {
@@ -600,20 +599,6 @@ export async function resubscribeStream<T>(opts: {
     if (signal.aborted) return;
     await abortableDelay(delayMs, signal);
   }
-}
-
-/** The producer's optional screen reader (Claude's AskUserQuestion / ExitPlanMode
- *  screen-scrape promotion, #905) — reads the rendered screen tail through the
- *  pty-host handle. `getScreenText` waits on `ready`, so it's safe even if a poll
- *  tick races spawn. The handle is read off the live active entry (the producer
- *  runs only while active). Looks the entry up explicitly rather than asserting:
- *  a poll tick can race teardown/sleep, and a bare TypeError would be misread by
- *  the producer's `isNotFoundError` gate as an UNEXPECTED scrape failure — so throw
- *  the structured `terminalNotFound` to keep the race classified as benign. */
-function readScreenTextFor(id: TerminalId, tailLines: number): Promise<string> {
-  const entry = getActiveTerminal(id);
-  if (!entry) throw terminalNotFound(id);
-  return entry.handle.getScreenText(undefined, undefined, tailLines);
 }
 
 /** Did any AUTHORED fact the fold writes change — the memory fields the
@@ -1476,7 +1461,6 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
         cwd,
         commandRooted,
         signals,
-        readScreenText: (tailLines) => readScreenTextFor(id, tailLines),
         log,
         onAgentsRead: () => markFirstRead(id),
       },
