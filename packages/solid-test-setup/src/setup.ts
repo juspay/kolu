@@ -10,19 +10,23 @@
  *      `development` condition under vitest. If a config ever resolves the
  *      production build, this throws at load instead of every diagnostic below
  *      going silent.
- *   2. **Solid's grade and the code together decide what fails.** Every event
+ *   2. **A NAMED LIST decides what fails, not Solid's grade.** Every event
  *      on `OBSERVE.diagnostics` (`@solidjs/signals` 2.0.4
  *      `dist/types/core/dev.d.ts`, `Diagnostics.subscribe`) — a strict read,
  *      a write in an owned scope, a cleanup in a forbidden scope, any code —
  *      is collected, and the test's `afterEach` throws with every one that is
- *      not advisory. EXACTLY ONE finding is advisory: `EFFECT_RELAY_TEAR`
- *      graded `info`, a DOM measurement's relay tear, which has no repair. It
- *      is printed and fails nothing. Every OTHER code fails at ANY grade,
- *      `info` included — Solid grades `EFFECT_WRITES_OWN_SOURCE` `info` for a
- *      two-effect cycle and `FALLBACK_FLASH`/`OPTIMISTIC_REVERTED` `info`
- *      always, and all three are defects here — and so does an event carrying
- *      no grade at all. A second advisory code is a decision, not a default:
- *      it needs its own disposition in `isAdvisorySolidDiagnostic` below.
+ *      not advisory. ADVISORY IS ONE SHAPE: an `EFFECT_RELAY_TEAR` graded
+ *      `info` whose relaying effect is on the shared ledger
+ *      (`MEASUREMENT_RELAY_TEARS`, `kolu-common/solidDiagnostics`, read by
+ *      the e2e lane's judge too) — a measurement of layout, focus or time,
+ *      which has no repair. It is printed and fails nothing. Every OTHER
+ *      finding fails at ANY grade, `info` included: an UNLISTED relay tear
+ *      (Solid grades a deferred write `info` exactly as it grades a
+ *      measurement), `EFFECT_WRITES_OWN_SOURCE` `info` for a two-effect
+ *      cycle, `FALLBACK_FLASH`/`OPTIMISTIC_REVERTED` `info` always, and an
+ *      event carrying no grade at all. A new advisory is a decision, not a
+ *      default: it needs its own row in that ledger, with the fact outside
+ *      the graph that it reads named.
  *   3. **The attribution tier is switched on too, once per test.** 19 of
  *      Solid's codes — the feedback family, `EFFECT_WRITES_OWN_SOURCE` among
  *      them — are raised by the attribution ENGINE, which the plain
@@ -66,6 +70,7 @@
  *      `OBSERVE.diagnostics` channel.
  */
 
+import { isLedgeredMeasurementTear } from "kolu-common/solidDiagnostics";
 import { type DiagnosticEvent, OBSERVE } from "solid-js";
 import { attribution } from "solid-js/attribution";
 import { afterAll, afterEach, beforeEach } from "vitest";
@@ -126,22 +131,31 @@ export function takeSolidDiagnostics(): DiagnosticEvent[] {
 }
 
 /**
- * IS THIS FINDING ADVISORY? Exactly one code is: `EFFECT_RELAY_TEAR` graded
- * `info`. Solid grades every diagnostic it emits (`@solidjs/signals` 2.0.4:
- * every `emitDiagnostic` call site in `dev-shared.js`, `dev.js` and
- * `dev.attribution.js` passes a `severity`), and for THAT code `info` is its
- * own word for "reported, not wrong": the relay tear of a DOM measurement is
- * the standing example — "the tear is the cost of measuring" is Solid's own
- * repair text for it (`dev.attribution.js:1222-1229`), and corvu-next's
- * vitest setup passes on exactly that grade.
+ * IS THIS FINDING ADVISORY? Exactly one shape is: an `EFFECT_RELAY_TEAR`
+ * graded `info` whose relay is on the shared ledger
+ * (`MEASUREMENT_RELAY_TEARS` in `kolu-common/solidDiagnostics`, read here
+ * and by the e2e lane's judge `packages/tests/support/solidDevBuild.ts`, so
+ * the two cannot drift). A measurement reads layout, focus or time — facts
+ * no signal holds — so its reading cannot become a memo, and "the tear is
+ * the cost of measuring" is Solid's own repair text for that shape
+ * (`@solidjs/signals` 2.0.4 `dev.attribution.js:1222-1229`).
  *
- * `info` IS NOT A BLANKET PASS. Solid grades `EFFECT_WRITES_OWN_SOURCE` by
- * cycle length — `links.length === 1 ? "warn" : "info"`
- * (`dev.attribution.js:1054`) — so a cycle relayed through two effects is
- * `info` while Solid's own repair text says "derive them in memos and drop
- * the writes". `FALLBACK_FLASH` and `OPTIMISTIC_REVERTED` are always `info`.
- * Every code other than `EFFECT_RELAY_TEAR` therefore fails whatever its
- * grade, and an unknown `info` code fails until it is dispositioned.
+ * `info` IS NOT A BLANKET PASS, and an `info` RELAY TEAR is not one either —
+ * that is what the ledger replaced. Solid grades a relay `info` whenever it
+ * declines to escalate: a copy into a signal with other writers, an apply
+ * arm that ignores its argument (`dev.attribution.js:1203-1207` reads the
+ * arm's ARITY, not what it reads), a tear seen fewer than three times. A
+ * write deferred out of the flush therefore buys exactly the grade a real
+ * measurement earns, which is how a deferral used to pass for one. An
+ * unlisted relay now fails, and listing one is a decision taken in
+ * `MEASUREMENT_RELAY_TEARS` with the outside-the-graph fact it reads named.
+ *
+ * Every other code fails at any grade too: Solid grades
+ * `EFFECT_WRITES_OWN_SOURCE` by cycle length — `links.length === 1 ? "warn"
+ * : "info"` (`dev.attribution.js:1054`) — so a cycle relayed through two
+ * effects is `info` while Solid's own repair text says "derive them in memos
+ * and drop the writes". `FALLBACK_FLASH` and `OPTIMISTIC_REVERTED` are
+ * always `info`.
  *
  * `error` and `warn` fail too, and so does an event carrying NO grade: a
  * shape this file does not know is a finding it must not wave through.
@@ -151,7 +165,7 @@ export function takeSolidDiagnostics(): DiagnosticEvent[] {
  * (`dev.attribution.js:1205-1217`).
  */
 export function isAdvisorySolidDiagnostic(event: DiagnosticEvent): boolean {
-  return event.severity === "info" && event.code === "EFFECT_RELAY_TEAR";
+  return isLedgeredMeasurementTear(event);
 }
 
 function words({ event, stack }: Raised): string {
@@ -163,15 +177,15 @@ function words({ event, stack }: Raised): string {
   );
 }
 
-/** Print what Solid graded advisory, then throw with what it graded wrong.
- *  A run with advisory findings alone prints and returns. */
+/** Print the ledgered measurements, then throw with everything else. A run
+ *  with ledgered findings alone prints and returns. */
 function judge(events: Raised[], when: string): void {
   const advisory = events.filter(({ event }) =>
     isAdvisorySolidDiagnostic(event),
   );
   if (advisory.length > 0)
     console.info(
-      `Solid graded ${advisory.length} finding(s) info ${when} — advisory, failing nothing:\n` +
+      `The measurement ledger names ${advisory.length} finding(s) ${when} — advisory, failing nothing:\n` +
         advisory.map(words).join("\n"),
     );
   const failures = events.filter(

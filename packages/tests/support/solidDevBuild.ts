@@ -87,6 +87,7 @@
 // toaster-memo allowance this lane and the client's unit tripwire both judge
 // by.
 import {
+  isLedgeredMeasurementTear,
   isSonnerToasterListMemo,
   SOLID_OBSERVE_GLOBAL as OBSERVE_GLOBAL,
 } from "kolu-common/solidDiagnostics";
@@ -258,19 +259,28 @@ function relayWords(event: PageDiagnostic): string {
   return parts.length === 0 ? "" : ` (${parts.join(", ")})`;
 }
 
-/** IS THIS FINDING ADVISORY? Exactly one code is: `EFFECT_RELAY_TEAR` graded
- *  `info`. Solid grades every diagnostic it emits, and for THAT code `info`
- *  is its own word for "reported, not wrong" — the relay tear of a DOM
- *  measurement is the standing example (`RightPanelDrawer.tsx:81` through
- *  corvu-next's `createSize`), and corvu-next's own vitest setup already
- *  passes on exactly that grade.
+/** IS THIS FINDING ADVISORY? Exactly one shape is: an `EFFECT_RELAY_TEAR`
+ *  graded `info` whose relay is on the shared ledger
+ *  ({@link isLedgeredMeasurementTear}, `kolu-common/solidDiagnostics`), so
+ *  this lane and the unit judge let through the same named measurement
+ *  effects and nothing else. A measurement reads layout, focus or time —
+ *  facts no signal holds — so its reading cannot become a memo, and Solid's
+ *  own repair text for that shape is "the tear is the cost of measuring"
+ *  (`dev.attribution.js:1222-1229`).
  *
- *  `info` IS NOT A BLANKET PASS. Solid grades `EFFECT_WRITES_OWN_SOURCE`
- *  `info` whenever the write cycle runs through more than one effect
- *  (`links.length === 1 ? "warn" : "info"`, `dev.attribution.js:1054`), and
- *  `FALLBACK_FLASH` and `OPTIMISTIC_REVERTED` are always `info`. So every
- *  other code fails whatever its grade, and an unknown `info` code fails
- *  until it is dispositioned.
+ *  `info` IS NOT A BLANKET PASS, and this is where that used to leak: Solid
+ *  grades a relay `info` whenever it declines to escalate — a non-derivable
+ *  copy, an apply arm that ignores its argument
+ *  (`dev.attribution.js:1203-1207` reads the arm's ARITY, not what it reads),
+ *  a tear seen fewer than three times. A deferred write therefore buys the
+ *  same grade a real measurement earns. The ledger is what tells them apart:
+ *  an unlisted relay fails, and listing one is a decision taken in
+ *  `MEASUREMENT_RELAY_TEARS` with the outside-the-graph fact it reads named.
+ *
+ *  Solid grades `EFFECT_WRITES_OWN_SOURCE` `info` whenever the write cycle
+ *  runs through more than one effect (`links.length === 1 ? "warn" : "info"`,
+ *  `dev.attribution.js:1054`), and `FALLBACK_FLASH` and `OPTIMISTIC_REVERTED`
+ *  are always `info`. So every other code fails whatever its grade.
  *
  *  `error` and `warn` fail, and so does an event carrying no grade at all: a
  *  shape this harness does not know is a finding it must not wave through.
@@ -278,18 +288,19 @@ function relayWords(event: PageDiagnostic): string {
  *  sighting, and a repeated one escalates to `warn` at three
  *  (`dev.attribution.js:1205-1217,1609`). */
 export function isAdvisoryDiagnostic(event: PageDiagnostic): boolean {
-  return event.severity === "info" && event.code === "EFFECT_RELAY_TEAR";
+  return isLedgeredMeasurementTear(event);
 }
 
-/** DOES THIS FINDING FAIL NOTHING? Either Solid itself graded it advisory
- *  ({@link isAdvisoryDiagnostic}) or it is the toaster's library memo kolu
- *  allows ({@link isSonnerToasterListMemo}, held in `kolu-common` so this
- *  lane and the unit tripwire that proves the warning is still raised
- *  (`packages/client/src/toasterDiagnostics.test.tsx`) read the same three
- *  conditions and cannot drift apart; both go when a `solid-sonner` release
- *  carries wobsoriano/solid-sonner#56). Both judges — the scenario verdict
- *  and the dev-server boot — ask this one question, so neither can pass what
- *  the other fails. */
+/** DOES THIS FINDING FAIL NOTHING? Either it is a measurement relay the
+ *  shared ledger names ({@link isAdvisoryDiagnostic}) or it is the toaster's
+ *  library memo kolu allows ({@link isSonnerToasterListMemo}). Both lists
+ *  are held in `kolu-common` so this lane, the unit judge
+ *  (`@kolu/solid-test-setup/setup`) and the client's own tripwire
+ *  (`packages/client/src/toasterDiagnostics.test.tsx`) read the same
+ *  conditions and cannot drift apart; the toaster pair goes when a
+ *  `solid-sonner` release carries wobsoriano/solid-sonner#56. Both judges
+ *  here — the scenario verdict and the dev-server boot — ask this one
+ *  question, so neither can pass what the other fails. */
 export function isAllowedDiagnostic(event: PageDiagnostic): boolean {
   return isAdvisoryDiagnostic(event) || isSonnerToasterListMemo(event);
 }

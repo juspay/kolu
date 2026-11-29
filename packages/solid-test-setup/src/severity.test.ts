@@ -1,30 +1,49 @@
 /**
  * WHICH FINDINGS ARE ADVISORY, judged through the setup file itself.
  *
- * Exactly one is: an `EFFECT_RELAY_TEAR` Solid grades `info`. There `info` is
- * Solid's own word for "reported, not wrong" — the relay tear of a value
- * measured from outside the graph is the standing example, and Solid's repair
- * text for it says so: "the tear is the cost of measuring" (`@solidjs/signals`
- * 2.0.4 `dev.attribution.js:1222-1229`). A judge that fails on it fails a
- * scenario for a finding Solid itself calls advisory, which is what both of
- * kolu's judges used to do.
+ * Exactly one shape is: an `EFFECT_RELAY_TEAR` Solid grades `info` whose
+ * RELAYING EFFECT is on the shared ledger (`MEASUREMENT_RELAY_TEARS`,
+ * `kolu-common/solidDiagnostics`). There `info` is Solid's own word for
+ * "reported, not wrong" — the relay tear of a value measured from outside the
+ * graph is the standing example, and Solid's repair text for it says so: "the
+ * tear is the cost of measuring" (`@solidjs/signals` 2.0.4
+ * `dev.attribution.js:1222-1229`).
  *
- * `info` IS NOT A BLANKET PASS, which is what both judges used to make it:
- * Solid grades `EFFECT_WRITES_OWN_SOURCE` by cycle length (`links.length === 1
- * ? "warn" : "info"`, `dev.attribution.js:1054`), so a write cycle relayed
- * through two effects comes out `info` while Solid's own message says "derive
- * them in memos and drop the writes". Every code but `EFFECT_RELAY_TEAR`
- * therefore fails whatever its grade.
+ * THE GRADE ALONE IS NOT THE ANSWER, which is what both judges used to make
+ * it. Solid grades a relay `info` whenever it declines to escalate — a copy
+ * into a signal with other writers, an apply arm that ignores its argument
+ * (`dev.attribution.js:1203-1207` reads the arm's ARITY, not what it reads),
+ * a tear seen fewer than three times — so a write deferred out of its flush
+ * comes out `info` exactly as a real measurement does. The ledger is what
+ * tells them apart: an `info` relay tear whose relay is not named FAILS.
+ * `info` is not a blanket pass across codes either: Solid grades
+ * `EFFECT_WRITES_OWN_SOURCE` by cycle length (`links.length === 1 ? "warn" :
+ * "info"`, `dev.attribution.js:1054`), so a write cycle relayed through two
+ * effects comes out `info` while Solid's own message says "derive them in
+ * memos and drop the writes".
  *
  * Every finding here is REAL: the attribution engine grades them, nothing is
  * hand-built. The advisory one is deliberately left in the collector, so the
  * setup file's own `afterEach` is what judges it — that test passes only
- * because an `info` relay tear fails nothing.
+ * because a ledgered relay tear fails nothing.
  */
 
+import {
+  MEASUREMENT_RELAY_TEARS,
+  type MeasurementRelay,
+} from "kolu-common/solidDiagnostics";
 import { createEffect, createRoot, createSignal } from "solid-js";
 import { expect, it } from "vitest";
 import { isAdvisorySolidDiagnostic, takeSolidDiagnostics } from "./setup.ts";
+
+/** The first row of the real ledger, driven as data: this file proves the
+ *  predicate reads the list, not a name copied out of it. */
+const LEDGERED: MeasurementRelay = (() => {
+  const first = MEASUREMENT_RELAY_TEARS[0];
+  if (first === undefined)
+    throw new Error("the measurement-relay ledger is empty");
+  return first;
+})();
 
 /** Solid stages writes and runs the engine's checks on a flush; a macrotask
  *  tick drains the queue the way a frame does. */
@@ -36,22 +55,31 @@ function tick(): Promise<void> {
 
 /**
  * A RELAY TEAR OF A MEASUREMENT. The relay effect tracks `source` and, in its
- * apply arm, writes `measured` with a value that is NOT its compute output —
- * the shape of an effect reading `offsetWidth` once the element exists. The
- * victim reads both, so one write of `source` runs it twice: once with the
- * stale `measured`, once after the relay. Not derivable (nothing to turn into
- * a memo), so Solid grades the first sighting `info`.
+ * apply arm, writes the measured signal with a value that is NOT its compute
+ * output — the shape of an effect reading `offsetWidth` once the element
+ * exists. The victim reads both, so one write of `source` runs it twice: once
+ * with the stale measurement, once after the relay. Not derivable (nothing to
+ * turn into a memo), so Solid grades the first sighting `info`.
+ *
+ * The two NAMES are the whole subject: Solid carries the relaying effect's
+ * name and the written node's name on the event (`data.relay`, `data.wrote`),
+ * and those are what the ledger matches. Pass the ledger's pair and this is
+ * the advisory finding; pass any other and it is a failure.
  */
-function measurementTear(): { run: () => void; dispose: () => void } {
+function measurementTear(names: MeasurementRelay): {
+  run: () => void;
+  dispose: () => void;
+} {
   let outside = 0;
   return createRoot((dispose) => {
     const [source, setSource] = createSignal(0);
-    const [measured, setMeasured] = createSignal(0);
+    const [measured, setMeasured] = createSignal(0, { name: names.wrote });
     createEffect(
       () => source(),
       () => {
         setMeasured(++outside);
       },
+      { name: names.relay },
     );
     createEffect(
       () => [source(), measured()],
@@ -87,11 +115,12 @@ function derivableTear(): { run: () => void; dispose: () => void } {
 }
 
 // The finding is LEFT for the setup's `afterEach`: this test passes only
-// because an `info` grade fails nothing.
-it("an info-grade finding does not fail the test that raised it", async () => {
-  // FIRST, PROVE THE FINDING IS REAL and that Solid graded it `info`: taken,
-  // so it is this assertion that judges it.
-  const judged = measurementTear();
+// because a ledgered relay tear fails nothing.
+it("a relay tear the ledger names does not fail the test that raised it", async () => {
+  // FIRST, PROVE THE FINDING IS REAL, that Solid graded it `info`, and that
+  // it carries the pair the ledger matches: taken, so it is this assertion
+  // that judges it.
+  const judged = measurementTear(LEDGERED);
   await tick();
   judged.run();
   await tick();
@@ -99,17 +128,66 @@ it("an info-grade finding does not fail the test that raised it", async () => {
   const events = takeSolidDiagnostics();
   const tear = events.find((event) => event.code === "EFFECT_RELAY_TEAR");
   expect(tear?.severity).toBe("info");
+  expect(tear?.data).toMatchObject({
+    relay: LEDGERED.relay,
+    wrote: LEDGERED.wrote,
+  });
   expect(events.every(isAdvisorySolidDiagnostic)).toBe(true);
 
   // NOW THE SAME FINDING AGAIN, from a second graph of its own so the
   // engine's once-per-relay memory does not swallow it — and LEFT in the
   // collector. The setup file's `afterEach` is what judges this one, and
-  // this test passes only because an `info` grade fails nothing.
-  const left = measurementTear();
+  // this test passes only because a ledgered relay tear fails nothing.
+  const left = measurementTear(LEDGERED);
   await tick();
   left.run();
   await tick();
   left.dispose();
+});
+
+// THE ROW THE BLANKET ALLOWANCE USED TO PASS. Same engine, same grade, same
+// code — a different relay. A deferred write produces exactly this event, so
+// letting it through is what let a deferral pass for a measurement.
+it("an info relay tear the ledger does not name is judged a failure", async () => {
+  const unlisted: MeasurementRelay = {
+    relay: "someEffectNobodyEntered",
+    wrote: "someSignalNobodyEntered",
+    outside: "layout",
+    measures: "not on the ledger: this pair is the subject of this test",
+  };
+  const { run, dispose } = measurementTear(unlisted);
+  await tick();
+  run();
+  await tick();
+  dispose();
+  // TAKEN, because this one WOULD fail the test — which is the assertion.
+  const events = takeSolidDiagnostics();
+  const tear = events.find((event) => event.code === "EFFECT_RELAY_TEAR");
+  expect(tear?.severity).toBe("info");
+  expect(tear?.data).toMatchObject({
+    relay: unlisted.relay,
+    wrote: unlisted.wrote,
+  });
+  expect(tear && isAdvisorySolidDiagnostic(tear)).toBe(false);
+  expect(events.filter(isAdvisorySolidDiagnostic)).toEqual([]);
+});
+
+// AND THE OTHER HALF OF THE PAIR: a ledgered relay earns its row for the node
+// it was entered for. The same effect writing something else is a finding
+// nobody dispositioned.
+it("a ledgered relay writing another node is judged a failure", async () => {
+  const { run, dispose } = measurementTear({
+    ...LEDGERED,
+    wrote: `${LEDGERED.wrote}SomethingElse`,
+  });
+  await tick();
+  run();
+  await tick();
+  dispose();
+  const events = takeSolidDiagnostics();
+  const tear = events.find((event) => event.code === "EFFECT_RELAY_TEAR");
+  expect(tear?.severity).toBe("info");
+  expect(tear && isAdvisorySolidDiagnostic(tear)).toBe(false);
 });
 
 it("a warn-grade finding is judged a failure", async () => {
@@ -170,6 +248,6 @@ it("an info-grade finding of any other code is judged a failure", async () => {
   );
   expect(cycle?.severity).toBe("info");
   expect(cycle && isAdvisorySolidDiagnostic(cycle)).toBe(false);
-  // Nothing here is advisory: only an info-graded relay tear ever is.
+  // Nothing here is advisory: only a ledgered relay tear ever is.
   expect(events.filter(isAdvisorySolidDiagnostic)).toEqual([]);
 });

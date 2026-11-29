@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, test } from "node:test";
+import { MEASUREMENT_RELAY_TEARS } from "kolu-common/solidDiagnostics";
 import {
   devSmokeFailures,
   foldDiagnostics,
@@ -12,6 +13,24 @@ import {
   solidObserveInitScript,
   stampDiagnostic,
 } from "./solidDevBuild.ts";
+
+/** The first row of the real ledger, read as data so these tests judge the
+ *  list the lanes judge by rather than a name copied out of it. */
+const LEDGERED = MEASUREMENT_RELAY_TEARS[0];
+if (LEDGERED === undefined)
+  throw new Error("the measurement-relay ledger is empty");
+
+/** Solid's own `data` for a relay tear, carrying whichever relay/write pair
+ *  a test is about. */
+const relayData = (relay: string, wrote: string) => ({
+  victim: "consumer",
+  root: "source",
+  relay,
+  wrote,
+  copy: false,
+  soleWriter: true,
+  occurrences: 1,
+});
 
 const MARKER = "what it means and how to fix it:";
 const WARNING = 'useHead: ignoring invalid attribute name "';
@@ -236,19 +255,21 @@ test("the verdict names each diagnostic, where it was and what threw", () => {
   );
 });
 
-// SOLID'S `info` IS ADVISORY, and this judge says so too: a measurement's
-// relay tear — the one corvu-next's own setup passes on — is reported and
-// fails nothing.
-test("an info finding is printed as advisory and fails nothing", () => {
+// A LEDGERED MEASUREMENT IS ADVISORY, and nothing else is. The relay and the
+// node it wrote are the identity: Solid carries both on the event, and the
+// shared ledger (`kolu-common/solidDiagnostics`) names the pairs whose write
+// reads layout, focus or time.
+test("a ledgered measurement relay is printed as advisory and fails nothing", () => {
   const verdict = solidDiagnosticVerdict({
     events: [
       {
         code: "EFFECT_RELAY_TEAR",
         severity: "info",
-        loc: "src/layout/RightPanelDrawer.tsx:81:5",
-        message: "an effect wrote a value another effect reads",
-        scenario: "the drawer opens",
-        step: "I open the right panel",
+        loc: "src/solid/Xterm.tsx:607:3",
+        message: "ran twice for one write",
+        data: relayData(LEDGERED.relay, LEDGERED.wrote),
+        scenario: "the pane is shown",
+        step: "I open the terminal",
       },
     ],
     lines: [],
@@ -259,16 +280,56 @@ test("an info finding is printed as advisory and fails nothing", () => {
     verdict?.words,
     [
       "Solid raised 1 advisory finding(s) — reported, failing nothing:",
-      '  [info] EFFECT_RELAY_TEAR at src/layout/RightPanelDrawer.tsx:81:5: an effect wrote a value another effect reads [first in "the drawer opens" at step "I open the right panel"]',
+      `  [info] EFFECT_RELAY_TEAR at src/solid/Xterm.tsx:607:3 (relay "${LEDGERED.relay}", wrote "${LEDGERED.wrote}"): ran twice for one write [first in "the pane is shown" at step "I open the terminal"]`,
     ].join("\n"),
   );
+});
+
+// THE ROW THE OLD BLANKET ALLOWANCE PASSED. Same code, same `info` grade, a
+// relay nobody entered — which is exactly what a write deferred out of its
+// flush produces, since Solid grades by the apply arm's arity rather than by
+// what it reads (`dev.attribution.js:1203-1207`).
+test("an info relay tear the ledger does not name fails", () => {
+  const verdict = solidDiagnosticVerdict({
+    events: [
+      {
+        code: "EFFECT_RELAY_TEAR",
+        severity: "info",
+        loc: "src/right-panel/useRightPanel.ts:436:5",
+        message: "ran twice for one write",
+        data: relayData("effect", "panelWidth"),
+      },
+    ],
+    lines: [],
+    pageErrors: [],
+  });
+  assert.equal(verdict?.fails, true);
+  assert.match(verdict?.words ?? "", /^Solid dev diagnostics \(1\):/);
+});
+
+// A ledgered relay earns its row for the node it was entered for: the same
+// effect writing something else is a finding nobody dispositioned.
+test("a ledgered relay writing another node fails", () => {
+  const verdict = solidDiagnosticVerdict({
+    events: [
+      {
+        code: "EFFECT_RELAY_TEAR",
+        severity: "info",
+        data: relayData(LEDGERED.relay, `${LEDGERED.wrote}Else`),
+      },
+    ],
+    lines: [],
+    pageErrors: [],
+  });
+  assert.equal(verdict?.fails, true);
 });
 
 // A RELAY TEAR NAMES THREE NODES AND THE LINE PRINTS ALL THREE. `nodeName` is
 // the victim that ran twice; `data.relay` is the effect whose write re-ran it
 // and `data.wrote` the value that write landed in. Without the pair, a tear
 // inside a library's own measurement and a tear the app causes by writing
-// back from inside that measurement's report read identically.
+// back from inside that measurement's report read identically — and the pair
+// is what the ledger is keyed by, so it is printed on a failing tear too.
 test("a relay tear names the relay and what it wrote", () => {
   const verdict = solidDiagnosticVerdict({
     events: [
@@ -291,7 +352,7 @@ test("a relay tear names the relay and what it wrote", () => {
     lines: [],
     pageErrors: [],
   });
-  assert.equal(verdict?.fails, false);
+  assert.equal(verdict?.fails, true);
   assert.match(
     verdict?.words ?? "",
     /EFFECT_RELAY_TEAR \(relay "rootSize", wrote "codeTabTreeSize"\) on "div\.spread"/,
@@ -317,27 +378,34 @@ test("another code's data is not printed as a relay", () => {
   assert.equal(verdict?.words.includes("relay"), false);
 });
 
-// A tear whose data did not survive the page boundary is printed as it
-// stands, rather than as a pair of `undefined`s.
-test("a relay tear with no data prints without the pair", () => {
+// A tear whose data did not survive the page boundary has no relay to look
+// up, so it is a finding this harness cannot disposition: it fails, and
+// prints as it stands rather than as a pair of `undefined`s.
+test("a relay tear with no data fails and prints without the pair", () => {
   const verdict = solidDiagnosticVerdict({
     events: [{ code: "EFFECT_RELAY_TEAR", severity: "info", loc: "a.tsx:1:1" }],
     lines: [],
     pageErrors: [],
   });
+  assert.equal(verdict?.fails, true);
   assert.equal(
     verdict?.words,
     [
-      "Solid raised 1 advisory finding(s) — reported, failing nothing:",
+      "Solid dev diagnostics (1):",
       "  [info] EFFECT_RELAY_TEAR at a.tsx:1:1",
     ].join("\n"),
   );
 });
 
-test("a warn finding fails, and carries its info neighbours along", () => {
+test("a warn finding fails, and carries its advisory neighbours along", () => {
   const verdict = solidDiagnosticVerdict({
     events: [
-      { code: "EFFECT_RELAY_TEAR", severity: "info", loc: "a.tsx:1:1" },
+      {
+        code: "EFFECT_RELAY_TEAR",
+        severity: "info",
+        loc: "a.tsx:1:1",
+        data: relayData(LEDGERED.relay, LEDGERED.wrote),
+      },
       { code: "EFFECT_RELAY_TEAR", severity: "warn", loc: "b.tsx:2:2" },
     ],
     lines: [],
@@ -350,7 +418,7 @@ test("a warn finding fails, and carries its info neighbours along", () => {
       "Solid dev diagnostics (1):",
       "  [warn] EFFECT_RELAY_TEAR at b.tsx:2:2",
       "Solid raised 1 advisory finding(s) — reported, failing nothing:",
-      "  [info] EFFECT_RELAY_TEAR at a.tsx:1:1",
+      `  [info] EFFECT_RELAY_TEAR at a.tsx:1:1 (relay "${LEDGERED.relay}", wrote "${LEDGERED.wrote}")`,
     ].join("\n"),
   );
 });
@@ -359,7 +427,7 @@ test("a warn finding fails, and carries its info neighbours along", () => {
 // cycle length (`links.length === 1 ? "warn" : "info"`,
 // `dev.attribution.js:1054`), so a cycle relayed through two effects arrives
 // `info` while Solid's own message says "derive them in memos and drop the
-// writes". Only an `info` relay tear is advisory; every other code fails.
+// writes". Only a ledgered relay tear is advisory; every other code fails.
 test("an info finding of another code fails rather than passing", () => {
   const verdict = solidDiagnosticVerdict({
     events: [
@@ -614,21 +682,32 @@ test("dev-smoke fails on a Solid diagnostic, not only on a console error", () =>
   );
 });
 
-// The boot judge grades exactly as the scenario judge does: an `info` finding
-// is reported, not a failure, and a `warn` one fails.
-test("dev-smoke reports an info finding and fails on a warn one", () => {
+// The boot judge grades exactly as the scenario judge does: a ledgered
+// measurement relay is reported, not a failure, and every other tear fails.
+test("dev-smoke reports a ledgered relay and fails on the rest", () => {
   assert.deepEqual(
     devSmokeFailures({
       consoleErrors: [],
       pageErrors: [],
       diagnostics: [
-        { code: "EFFECT_RELAY_TEAR", severity: "info", loc: "a.tsx:1:1" },
+        {
+          code: "EFFECT_RELAY_TEAR",
+          severity: "info",
+          loc: "a.tsx:1:1",
+          data: relayData(LEDGERED.relay, LEDGERED.wrote),
+        },
         { code: "EFFECT_RELAY_TEAR", severity: "warn", loc: "b.tsx:2:2" },
+        { code: "EFFECT_RELAY_TEAR", severity: "info", loc: "c.tsx:3:3" },
       ],
     }),
     {
-      failures: ["solid diagnostic: [warn] EFFECT_RELAY_TEAR at b.tsx:2:2"],
-      advisories: ["solid diagnostic: [info] EFFECT_RELAY_TEAR at a.tsx:1:1"],
+      failures: [
+        "solid diagnostic: [warn] EFFECT_RELAY_TEAR at b.tsx:2:2",
+        "solid diagnostic: [info] EFFECT_RELAY_TEAR at c.tsx:3:3",
+      ],
+      advisories: [
+        `solid diagnostic: [info] EFFECT_RELAY_TEAR at a.tsx:1:1 (relay "${LEDGERED.relay}", wrote "${LEDGERED.wrote}")`,
+      ],
     },
   );
 });

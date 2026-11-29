@@ -2318,6 +2318,9 @@ importers:
 
   packages/solid-test-setup:
     devDependencies:
+      kolu-common:
+        specifier: workspace:*
+        version: link:../common
       solid-js:
         specifier: ^2.0.4
         version: 2.0.4

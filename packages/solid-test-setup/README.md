@@ -10,11 +10,15 @@ makes three facts loud:
   exception.** It subscribes to `OBSERVE.diagnostics` and throws from
   `afterEach` with every event the test produced — strict reads, writes in
   owned scopes, cleanups in forbidden scopes, any code — at any severity, and
-  at none. The single exception is `EFFECT_RELAY_TEAR` graded `info`, a DOM
-  measurement's relay tear, which has no repair: it is printed as advisory and
-  fails nothing. `info` is not a blanket pass — `EFFECT_WRITES_OWN_SOURCE` is
-  `info` for a two-effect cycle, `FALLBACK_FLASH` and `OPTIMISTIC_REVERTED`
-  always are, and all three fail here.
+  at none. The single exception is an `EFFECT_RELAY_TEAR` graded `info` whose
+  RELAYING EFFECT is on the shared ledger `MEASUREMENT_RELAY_TEARS`
+  (`kolu-common/solidDiagnostics`): a measurement of layout, focus or time,
+  which has no repair — it is printed as advisory and fails nothing. Neither
+  `info` nor the code is a blanket pass: an `info` relay tear whose relay is
+  NOT on the ledger fails (a write deferred out of its flush earns exactly
+  that grade, because Solid grades by the apply arm's arity, not by what it
+  reads), `EFFECT_WRITES_OWN_SOURCE` is `info` for a two-effect cycle, and
+  `FALLBACK_FLASH` and `OPTIMISTIC_REVERTED` always are.
 - **The attribution engine is held for the whole worker, and again for each
   test.** The 19 codes it raises are off until something calls
   `attribution.enable()`, so the worker-long hold is taken at load — before
@@ -79,12 +83,14 @@ The running app gets the same check from the e2e lane `ci::e2e-solid-dev`
 ## What not to break
 
 - Never widen the advisory list by hand, and never filter on severity alone.
-  Exactly one code is advisory (`EFFECT_RELAY_TEAR` at `info`); a second one is
-  a decision that belongs in BOTH predicates that spell this rule out —
-  `isAdvisorySolidDiagnostic` here (`src/setup.ts`) and its e2e twin
-  `isAdvisoryDiagnostic` (`packages/tests/support/solidDevBuild.ts:249`) —
-  written down with the reason that code has no repair, and kept identical so
-  a finding is never advisory in one lane and red in the other. A diagnostic
-  that should not fail a test is otherwise a defect in the code that raised it.
+  The one advisory shape is a relay tear named on the shared ledger
+  `MEASUREMENT_RELAY_TEARS` (`packages/common/src/solidDiagnostics.ts`), which
+  both predicates read — `isAdvisorySolidDiagnostic` here (`src/setup.ts`) and
+  its e2e twin `isAdvisoryDiagnostic`
+  (`packages/tests/support/solidDevBuild.ts`) — so a finding is never advisory
+  in one lane and red in the other. A new row is a decision: name the relaying
+  effect, the node it writes, and the fact outside the graph (layout, focus,
+  time) that makes the reading underivable. A diagnostic that should not fail
+  a test is otherwise a defect in the code that raised it.
 - Load it only in DOM projects. A Node project gets Solid's server build, where
   `OBSERVE` is undefined, and this file would rightly refuse it.
