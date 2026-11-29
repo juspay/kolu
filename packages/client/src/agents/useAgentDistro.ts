@@ -124,18 +124,16 @@ const byHost = createRoot(() => {
       // the package alone: a profile-only
       // update keeps the same package.
       const landed = landedSet(() => sub.value());
-      // What has already been announced, as a plain variable: consuming the
-      // slot must not be a write this effect's own compute reads back. A fresh
-      // receipt for the same set is a new landing and announces again.
-      let announced: { set: string; receipt: unknown } | undefined;
-      createEffect(
+      // The landing still owed: a memo whose EQUALITY is "already announced" —
+      // the pair (set, receipt) is the landing's identity, so a re-decide on
+      // the same pair is the same value and the arm does not run again. A
+      // fresh receipt for the same set is a new landing and announces again.
+      const landing = createMemo(
         () => {
           const set = landed();
           if (set === undefined) return null;
           const receipt = receiptSub.value();
           if (receipt === undefined || receiptSet(receipt) !== set) return null;
-          if (announced?.set === set && announced.receipt === receipt)
-            return null;
           const run = receipt.lastRun;
           // Not a landing this padi recorded (say, the set moved under it):
           // there are no words to quote, so there is nothing to announce.
@@ -148,16 +146,22 @@ const byHost = createRoot(() => {
                 : null,
           };
         },
-        (landing) => {
-          if (landing === null) return;
-          announced = { set: landing.set, receipt: landing.receipt };
-          if (landing.words === null) return;
-          toast.success(landing.words.title, {
-            description: landing.words.description,
-            icon: agentDistroToastIcon(),
-          });
+        {
+          equals: (a, b) =>
+            a === b ||
+            (a !== null &&
+              b !== null &&
+              a.set === b.set &&
+              a.receipt === b.receipt),
         },
       );
+      createEffect(landing, (next) => {
+        if (next === null || next.words === null) return;
+        toast.success(next.words.title, {
+          description: next.words.description,
+          icon: agentDistroToastIcon(),
+        });
+      });
       // "Checking": the host is up and agents are on, but its status cell has
       // not sent its first frame. Derived here from the cell's own pending
       // state; padi has no such status.

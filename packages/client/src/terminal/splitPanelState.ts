@@ -478,38 +478,40 @@ export const useSplitPanelState = createSharedRoot((): SplitPanelStore => {
    *  reactive state, so no reader that folds the census with a tile's split
    *  runs twice for one arrival.
    *
-   *  `sent` is a PLAIN map: "this write has gone" is not a fact any reader
-   *  folds, and recording it in the derived state would be the relay this
-   *  shape exists to remove. The STAMP, not the value, is the comparison —
-   *  the same tile can be opened again at the value it carried before. */
+   *  `sent` is a PLAIN map owned by the arm alone: "this write has gone" is
+   *  not a fact any reader folds, and recording it in the derived state would
+   *  be the relay this shape exists to remove. The compute is a function of
+   *  what it tracks and nothing else — it hands over WHAT IS OWED, and the arm
+   *  that owns the map decides what of that is still to send. The STAMP, not
+   *  the value, is the comparison — the same tile can be opened again at the
+   *  value it carried before. */
   const sent = new Map<TerminalId, number>();
   createEffect(
-    () => {
-      const owed = Object.entries(splits.owed) as [
-        TerminalId,
-        { seq: number; state: SplitPanelState } | undefined,
-      ][];
-      return {
-        live: new Set(owed.map(([id]) => id)),
-        writes: owed.flatMap(([id, row]) =>
-          row === undefined || sent.get(id) === row.seq
-            ? []
-            : [
-                {
-                  id,
-                  seq: row.seq,
-                  state: {
-                    collapsed: row.state.collapsed,
-                    panelSize: row.state.panelSize,
-                  },
+    () =>
+      (
+        Object.entries(splits.owed) as [
+          TerminalId,
+          { seq: number; state: SplitPanelState } | undefined,
+        ][]
+      ).flatMap(([id, row]) =>
+        row === undefined
+          ? []
+          : [
+              {
+                id,
+                seq: row.seq,
+                state: {
+                  collapsed: row.state.collapsed,
+                  panelSize: row.state.panelSize,
                 },
-              ],
-        ),
-      };
-    },
-    ({ live, writes }) => {
+              },
+            ],
+      ),
+    (owed) => {
+      const live = new Set(owed.map(({ id }) => id));
       for (const id of sent.keys()) if (!live.has(id)) sent.delete(id);
-      for (const { id, seq, state } of writes) {
+      for (const { id, seq, state } of owed) {
+        if (sent.get(id) === seq) continue;
         sent.set(id, seq);
         persistSplitPanel(id, state, (ok) => settleWrite(id, ok));
       }

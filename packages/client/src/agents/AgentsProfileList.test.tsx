@@ -177,6 +177,24 @@ describe("the rows", () => {
     ).toBe("a");
   });
 
+  it("the refocus lands ONCE — a later republish does not steal the focus", async () => {
+    const f = mount([row("a"), row("b"), row("c")]);
+    f.button("down", 0)?.focus();
+    f.button("down", 0)?.click();
+    await Promise.resolve();
+    // The user moves on: the field has the focus now.
+    f.input()?.focus();
+
+    // The surface republishes the SAME list three times (a fresh array and
+    // fresh row objects each time, as the preferences cell hands them down).
+    // The refocus still owed is the same one, already spent, so nothing moves.
+    for (let i = 0; i < 3; i++) {
+      f.setRows([row("b"), row("a"), row("c")]);
+      await Promise.resolve();
+      expect(document.activeElement).toBe(f.input());
+    }
+  });
+
   it("remove hands the list without it", () => {
     const f = mount([row("a"), row("b")]);
     f.button("remove", 0)?.click();

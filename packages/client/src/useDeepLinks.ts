@@ -143,50 +143,27 @@ export function useDeepLinks(): void {
    *  arrive one record at a time, so absence is a verdict only after the same
    *  bound a terminal route waits for its host.
    *
-   *  Each raise mints a FRESH LINK, and the two effects below record the link
-   *  they ANSWERED in a plain variable rather than clearing the signal. An
-   *  effect that cleared the signal its own compute reads would re-run on its
-   *  own write — two flushes for one verdict — which is exactly what the
-   *  `armedRoute` mirror above avoids for a terminal route. A re-click is a new
-   *  link, so the same work can be linked twice. */
+ *  Each raise mints a FRESH LINK, and the bound below is a function of that
+ *  link alone: the signal is only ever SET, never cleared by what reads it,
+ *  because an effect that wrote a source its own compute reads would re-run
+ *  on its own write — two flushes for one verdict, which is what the
+ *  `armedRoute` mirror above avoids for a terminal route. A re-click is a new
+ *  link, so the same work can be linked twice. */
   type WorkLink = { work: WorkId };
   const [workLink, setWorkLink] = createSignal<WorkLink | null>(null);
-  /** The work link already answered — it arrived, or its bound expired. */
-  let answeredWork: WorkLink | null = null;
   function routeToWork(work: WorkId): void {
     setWorkLink({ work });
   }
-  // The link LANDED: its work reached the mirror, so the bound below has
-  // nothing left to answer. Read BY ITS KEY — one source, and no dependency
-  // on the works the link is not about.
   createEffect(
-    () => {
-      const link = workLink();
-      return link !== null &&
-        link !== answeredWork &&
-        useWorkAt(link.work) !== undefined
-        ? link
-        : null;
-    },
-    (arrived) => {
-      if (arrived !== null) answeredWork = arrived;
-    },
-  );
-  createEffect(
-    () => {
-      const link = workLink();
-      return link !== null && link !== answeredWork ? link : null;
-    },
+    () => workLink(),
     (link) => {
       if (link === null) return;
       // Started once per link, not again with every record that arrives: this
       // compute answers the LINK, which does not change while it waits.
       const timer = setTimeout(() => {
-        // The work may have landed since — the arrival above marks the link
-        // answered without disturbing this one's source, so check at expiry
-        // (the terminal backstop's `armedRoute !== route` guard, same reason).
-        if (answeredWork === link) return;
-        answeredWork = link;
+        // Has it landed? ASK THE MIRROR, the fact's own home — no second
+        // effect and no plain copy of "already answered" to keep in step.
+        if (useWorkAt(link.work) !== undefined) return;
         toast.error(
           "That piece of work isn't in kolu — it may have finished and been let go.",
         );

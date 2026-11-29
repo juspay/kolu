@@ -163,6 +163,30 @@ describe("the split's in-flight entry cannot outlive its write", () => {
     expect(split.state(T)).toEqual(DRAG_B);
   });
 
+  it("THE CENSUS SENDS A WRITE ONCE, however often it re-decides", () => {
+    // The census's compute is a function of what is owed and nothing else —
+    // "this write has gone" lives in the arm's own map, not in anything the
+    // compute reads. An effect's arm runs on every re-run, equal value or not,
+    // so the guard has to be where the map is.
+    const split = useSplitPanelState();
+    split.write(T, DRAG_A);
+    flush();
+    expect(h.setSubPanel).toHaveBeenCalledOnce();
+
+    // The record moves under the outstanding write, three times: each one
+    // wakes the derivation the census reads, and none of them owes a write.
+    for (const panelSize of [0.6, 0.65, 0.7]) {
+      record.setValue({ subPanel: { collapsed: false, panelSize } });
+      flush();
+    }
+    expect(h.setSubPanel).toHaveBeenCalledOnce();
+
+    // A real move is still sent, exactly once more.
+    split.write(T, DRAG_B);
+    flush();
+    expect(h.setSubPanel).toHaveBeenCalledTimes(2);
+  });
+
   it("A FAILED write reverts to the record", async () => {
     const split = useSplitPanelState();
     split.write(T, COLLAPSED);
