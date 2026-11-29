@@ -51,8 +51,8 @@ export function createConductorTranscript(): TranscriptFeed {
   const [pending, setPending] = createSignal(true);
   const [error, setError] = createSignal<Error | undefined>();
 
-  onSettled(() =>
-    runStreamScoped<ConductorFrame>(
+  onSettled(() => {
+    const closeStream = runStreamScoped<ConductorFrame>(
       unenrolledStreamCall(
         app.streams.conductorTranscript.unenrolled,
         {},
@@ -80,8 +80,9 @@ export function createConductorTranscript(): TranscriptFeed {
           setError(toError(err));
         },
       },
-    ),
-  );
+    );
+    return closeStream;
+  });
 
   return { rows: () => state().rows, pending, error };
 }

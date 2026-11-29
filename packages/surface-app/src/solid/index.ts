@@ -682,7 +682,11 @@ export function SurfaceAppProvider<
     // Bound and unbound together, once the first render has settled: an owner
     // disposed before that never binds, so nothing is left behind. A
     // module-level (owner-less) caller binds for the page's life.
-    if (getOwner()) onSettled(bind);
+    if (getOwner())
+      onSettled(() => {
+        const unbind = bind();
+        return unbind;
+      });
     else bind();
   }
   const model: SurfaceAppModel<T> = {
