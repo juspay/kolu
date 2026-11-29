@@ -57,12 +57,7 @@ import {
 import { toError } from "@kolu/surface/run-stream";
 import { Effect } from "effect";
 import type { TerminalId } from "kolu-common/surface";
-import {
-  createEffect,
-  createSignal,
-  createStore,
-  runWithOwner,
-} from "solid-js";
+import { createEffect, createSignal, createStore } from "solid-js";
 import { toast } from "solid-sonner";
 import { createSharedRoot } from "../createSharedRoot";
 import { runAction } from "../runAction";
@@ -244,10 +239,20 @@ interface PlaceMirror {
  *
  *  The copy is taken in the COMPUTE, which runs eagerly at creation and again
  *  in each propagation pass — so the mirror is current before ANY effect
- *  callback of that pass reads it, with no ordering between effects to rely on.
- *  Assigning a plain field is not a reactive write, and the compute does
- *  nothing else: no signal, no store, no I/O. The effect phase has nothing left
- *  to do, which is why it is empty rather than the keeper.
+ *  callback of that pass reads it, and before the handler that raised the pass
+ *  returns. Assigning a plain field is not a reactive write, and the compute
+ *  does nothing else: no signal, no store, no I/O. The effect phase has
+ *  nothing left to do, which is why it is empty rather than the keeper.
+ *
+ *  MEASURED, not preference. Moving the copy into the effect's own callback
+ *  (the shape `conductor/workCodeView.ts` uses, where the mirror is only ever
+ *  read a flush later) costs the Code view its landing-at-the-cause property:
+ *  `code-view/codeTabOpenController.test.ts`'s "lands an inventory open in the
+ *  gesture's own frame" then counts TWO runs of the pane's reader per open
+ *  instead of one, because the verb called from the raising handler reads a
+ *  place the callback has not assigned yet. A memo is not available either:
+ *  `now()` is called from the Code view's effect phase, where reading one is
+ *  STRICT_READ_UNTRACKED — which is the whole reason this mirror exists.
  *
  *  It is a copy of the VALUES ({@link plainRecord}), not of the reference:
  *  `stateOf` answers with the live store object, so mirroring it would hand
@@ -426,23 +431,21 @@ export function useRightPanel() {
   ): void {
     // Assigned by the mutator below, which the store setter runs synchronously.
     let written!: RightPanelPerTerminalState;
-    // DETACHED: `setSelectedFile` and the other write-only verbs run in the
-    // Code view's EFFECT PHASE, and a store setter under an owner is
-    // REACTIVE_WRITE_IN_OWNED_SCOPE — an error, not a warning. `createStore`
-    // has no `ownedWrite` to declare (only `createSignal` does), so detaching
-    // is the hatch, as `terminal/useTerminalDiagnostics.ts` detaches its own.
-    // It costs nothing: this is app-global per-terminal state rather than the
-    // caller's own, and nothing inside registers a cleanup.
-    runWithOwner(null, () =>
-      setPerTerminal((all) => {
-        const held = all[id];
-        const state = held ?? plainRecord(base);
-        if (typeof update === "function") update(state);
-        else Object.assign(state, update);
-        if (!held) all[id] = state;
-        written = plainRecord(state);
-      }),
-    );
+    // WRITTEN IN THE OPEN. Every caller is a gesture handler, an Effect
+    // continuation or an effect's own callback — none of them an owned scope —
+    // so the setter runs as itself. A caller that DID write from a component
+    // or hook body would be writing app-global per-terminal state during
+    // render, and Solid's REACTIVE_WRITE_IN_OWNED_SCOPE is the report that
+    // says so: the repair is to move that caller's write to its handler or
+    // effect phase, which is why nothing here hides the report.
+    setPerTerminal((all) => {
+      const held = all[id];
+      const state = held ?? plainRecord(base);
+      if (typeof update === "function") update(state);
+      else Object.assign(state, update);
+      if (!held) all[id] = state;
+      written = plainRecord(state);
+    });
     place.noteWrite(id, written);
     reportToServer(id, written, rpc);
   }
@@ -508,14 +511,21 @@ export function useRightPanel() {
    *  starts with no history. `lastRepo: undefined` resets the repo baseline so
    *  the next `syncRepo` re-adopts this terminal's current repo without
    *  resetting — the stack just seeded is the truth, and re-seeding is a "this
-   *  is a fresh start" event, same as first mount. */
-  function seedHistory(id: TerminalId): void {
+   *  is a fresh start" event, same as first mount.
+   *
+   *  TWO PHASES, because the session seed calls it from an effect: the one
+   *  read (the terminal's saved place) happens when {@link planSeedHistory}
+   *  is called — in the caller's compute — and the stack write rides what it
+   *  hands back. */
+  function planSeedHistory(id: TerminalId): () => void {
     const state = stateOf(id);
     const path = state.selectedFileByMode?.[state.codeMode] ?? null;
-    histories.seed(
-      id,
-      path !== null ? { mode: state.codeMode, path } : undefined,
-    );
+    const seeded = path !== null ? { mode: state.codeMode, path } : undefined;
+    return () => histories.seed(id, seeded);
+  }
+
+  function seedHistory(id: TerminalId): void {
+    planSeedHistory(id)();
   }
 
   /** The focused pane's stack as the LIVE focus names it — the rendered
@@ -778,6 +788,22 @@ export function useRightPanel() {
       };
     },
 
+    /** {@link adoptTileCollapsed} for a caller inside a Solid effect, whose
+     *  callback may read nothing: BOTH reads happen here — the leaving tile's
+     *  posture and the merge base the arriving id's own record provides — and
+     *  what comes back is the write alone. The id is known at plan time (it is
+     *  the split being promoted), which is what lets the base be read now. */
+    planAdoptTileCollapsed: (
+      fromTile: TerminalId | null,
+      id: TerminalId,
+    ): (() => void) => {
+      if (id === fromTile) return () => {};
+      const rpc = padiRpcOf(activeHost());
+      const seed = { collapsed: stateOf(fromTile).collapsed };
+      const base = stateOf(id);
+      return () => writeFrom(id, base, seed, rpc);
+    },
+
     /** Hand `id` the active tab of the terminal it came from — the pane a
      *  browser split was made from, or a split's own parent when it arrived from
      *  elsewhere — so creating a split never flips the panel. A no-op when the
@@ -800,6 +826,8 @@ export function useRightPanel() {
      *  the only right-panel state a record does not carry. Called by
      *  `useSessionRestore` during hydration. */
     seedHistory,
+    /** Reader half of {@link seedHistory}, for the hydration compute. */
+    planSeedHistory,
     /** Clean up state for a terminal that no longer exists. Mirrors
      *  `useSubPanel.removePanel`. */
     removePanel: (id: TerminalId) => {

@@ -380,16 +380,25 @@ describe("useRightPanel — the panel follows the focused pane", () => {
     // arrives once `perTerminal[tile]` exists.
     rp.code.setSelectedFile("browse", "seed.ts");
     flush();
-    createRoot((dispose) => {
-      let browseRuns = 0;
-      const browseFile = createMemo(() => {
+    // THE FLUSHES RUN OUTSIDE THE ROOT, as the app's do: an effect callback
+    // run by a `flush()` called from inside an owned scope inherits that
+    // scope's owner, and would make this write an owned-scope write the app
+    // never makes.
+    let browseRuns = 0;
+    let seeded = 0;
+    let browseFile!: () => string | null;
+    const dispose = createRoot((disposeRoot) => {
+      browseFile = createMemo(() => {
         browseRuns += 1;
         return rp.code.selectedFile("browse");
       });
-      expect(browseFile()).toBe("seed.ts");
-      flush();
-      const seeded = browseRuns;
-      // The real caller's phase: a write from an effect's apply arm.
+      return disposeRoot;
+    });
+    expect(browseFile()).toBe("seed.ts");
+    flush();
+    seeded = browseRuns;
+    // The real caller's phase: a write from an effect's apply arm.
+    const disposeArm = createRoot((disposeRoot) => {
       createEffect(
         () => undefined,
         () => {
@@ -397,29 +406,31 @@ describe("useRightPanel — the panel follows the focused pane", () => {
         },
         { name: "rightPanelArmSelection" },
       );
-      flush();
-      expect(rp.code.selectedFile("local")).toBe("from-the-arm.ts");
-      expect(rp.code.selectedFile("browse")).toBe("seed.ts");
-      // The `browse` leaf never moved, so nothing reading it re-ran.
-      expect(browseRuns).toBe(seeded);
-      // The report the write produced reached the wire's decode with the whole
-      // selection map readable — and raised nothing doing it, from inside the
-      // apply arm.
-      expect(h.decoded).toEqual({
-        selectedFileByMode: { browse: "seed.ts", local: "from-the-arm.ts" },
-      });
-      expect(h.setRightPanel).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          id: tile,
-          selectedFileByMode: { browse: "seed.ts", local: "from-the-arm.ts" },
-        }),
-      );
-      // RED AT THE FIRST SIGHTING: an effect-phase write is judged empty,
-      // advisory tears included, rather than left to the per-test afterEach
-      // that only throws from a relay's third.
-      expect(takeSolidDiagnostics()).toEqual([]);
-      dispose();
+      return disposeRoot;
     });
+    flush();
+    expect(rp.code.selectedFile("local")).toBe("from-the-arm.ts");
+    expect(rp.code.selectedFile("browse")).toBe("seed.ts");
+    // The `browse` leaf never moved, so nothing reading it re-ran.
+    expect(browseRuns).toBe(seeded);
+    // The report the write produced reached the wire's decode with the whole
+    // selection map readable — and raised nothing doing it, from inside the
+    // apply arm.
+    expect(h.decoded).toEqual({
+      selectedFileByMode: { browse: "seed.ts", local: "from-the-arm.ts" },
+    });
+    expect(h.setRightPanel).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: tile,
+        selectedFileByMode: { browse: "seed.ts", local: "from-the-arm.ts" },
+      }),
+    );
+    // RED AT THE FIRST SIGHTING: an effect-phase write is judged empty,
+    // advisory tears included, rather than left to the per-test afterEach
+    // that only throws from a relay's third.
+    expect(takeSolidDiagnostics()).toEqual([]);
+    disposeArm();
+    dispose();
   });
 
   // THE PROPERTY, through the real writer. Codetab-B asserted one panel
@@ -443,8 +454,8 @@ describe("useRightPanel — the panel follows the focused pane", () => {
     let localRuns = 0;
     let seededLocalRuns = 0;
     // The driving signal lives OUTSIDE the root: a plain signal write inside an
-    // owned scope is `REACTIVE_WRITE_IN_OWNED_SCOPE`. The selection write is not
-    // — `writeFrom` runs its store setter detached, which is the point.
+    // owned scope is `REACTIVE_WRITE_IN_OWNED_SCOPE`. The selection write below
+    // is made from an effect's own callback, which is not an owned scope.
     const [pick, setPick] = createSignal("f0.ts");
     let dispose!: () => void;
     createRoot((d) => {
@@ -844,5 +855,143 @@ describe("new panel initialization", () => {
     initializePanel(id);
     flush();
     expect(rp.activeTab()).toEqual({ kind: "inspector" });
+  });
+});
+
+// THE WRITE IS MADE IN THE OPEN. The module's store setter used to run inside
+// `runWithOwner(null, …)`, which removes Solid's REACTIVE_WRITE_IN_OWNED_SCOPE
+// report without changing when or how the write lands — and the reason given
+// for it (the Code view's effect phase) names a place where the report cannot
+// fire, since an effect's callback has no owner. These two pin what is left:
+// the phases the panel's callers really write from stay silent, and a write
+// made from an owned scope is reported again.
+describe("useRightPanel — panel writes are not detached", () => {
+  it("reports a write made from an owned scope", () => {
+    const tile = "owned-scope-write" as TerminalId;
+    h.activeId = tile;
+    const rp = useRightPanel();
+    let thrown: unknown;
+    createRoot((dispose) => {
+      // A hook or component BODY: the one place a panel write would be a
+      // render-time write of app-global state.
+      try {
+        rp.togglePanel();
+      } catch (error) {
+        thrown = error;
+      }
+      dispose();
+    });
+    expect(String(thrown)).toContain("REACTIVE_WRITE_IN_OWNED_SCOPE");
+    expect(
+      takeSolidDiagnostics().map((event) => event.code),
+    ).toEqual(["REACTIVE_WRITE_IN_OWNED_SCOPE"]);
+  });
+
+  it("stays silent for the three phases the panel is written from", () => {
+    const tile = "open-write-phases" as TerminalId;
+    h.activeId = tile;
+    const rp = useRightPanel();
+    // 1. A gesture handler, with no owner at all.
+    rp.togglePanel();
+    flush();
+    // 2. An Effect continuation — a create that has already awaited the wire.
+    rp.adoptTileCollapsed(null)("open-write-arrival" as TerminalId);
+    flush();
+    // 3. An effect's own callback, the Code view's phase.
+    const [pick, setPick] = createSignal("one.ts");
+    const dispose = createRoot((d) => {
+      createEffect(
+        pick,
+        (p) => {
+          rp.code.setSelectedFile("browse", p);
+        },
+        { name: "openWritePhaseSelection" },
+      );
+      return d;
+    });
+    for (const p of ["two.ts", "three.ts"]) {
+      setPick(p);
+      flush();
+    }
+    expect(rp.code.selectedFile("browse")).toBe("three.ts");
+    expect(takeSolidDiagnostics()).toEqual([]);
+    dispose();
+  });
+});
+
+// THE MIRROR'S KEEPER. `focusedPlace` hands the write-only verbs the focused
+// pane and its record as plain values, because those verbs are called from the
+// Code view's effect phase where a store read is STRICT_READ_UNTRACKED. The
+// copy is taken in the keeper's COMPUTE, so what this pins is the property
+// that placement buys: a verb called from an effect's callback lands on the
+// pane focus names in THAT flush, three moves running, with exactly one run of
+// the panel's own reader per change.
+describe("useRightPanel — the focused-place mirror", () => {
+  it("lands an effect-phase write on the pane focus names in that flush", () => {
+    const a = "mirror-pane-a" as TerminalId;
+    const b = "mirror-pane-b" as TerminalId;
+    const c = "mirror-pane-c" as TerminalId;
+    h.activeId = a;
+    const rp = useRightPanel();
+
+    // The Code view's phase: the open controller lands a resolved ref from its
+    // effect's callback, in the same flush the focus move arrives in.
+    const landed: string[] = [];
+    const [pick, setPick] = createSignal("start.ts");
+    let shownRuns = 0;
+    const dispose = createRoot((d) => {
+      // The focused pane's shown file — the panel's own reader, which must run
+      // exactly once per change of it.
+      const shown = createMemo(() => {
+        shownRuns += 1;
+        return rp.code.selectedFile("browse");
+      });
+      createEffect(shown, () => {}, { name: "readShownFile" });
+      createEffect(
+        pick,
+        (p) => {
+          rp.code.setSelectedFile("browse", p);
+          landed.push(p);
+        },
+        { name: "mirrorArmSelection" },
+      );
+      return d;
+    });
+    h.focusedId = a;
+    flush();
+    const seeded = shownRuns;
+
+    const deltas: string[] = [];
+    for (const [id, file] of [
+      [b, "b.ts"],
+      [c, "c.ts"],
+      [a, "a.ts"],
+    ] as const) {
+      let at = shownRuns;
+      h.focusedId = id;
+      deltas.push(`focus:${shownRuns - at}`);
+      at = shownRuns;
+      setPick(file);
+      flush();
+      deltas.push(`write:${shownRuns - at}`);
+      expect(rp.code.selectedFile("browse")).toBe(file);
+    }
+    expect(landed).toEqual(["start.ts", "b.ts", "c.ts", "a.ts"]);
+    h.focusedId = b;
+    expect(rp.code.selectedFile("browse")).toBe("b.ts");
+    h.focusedId = c;
+    expect(rp.code.selectedFile("browse")).toBe("c.ts");
+    // Two changes per round — the focus move, then the write it lands — and
+    // ONE reader run each: no frame pairing a new pane with the old file.
+    expect(deltas).toEqual([
+      "focus:1",
+      "write:1",
+      "focus:1",
+      "write:1",
+      "focus:1",
+      "write:1",
+    ]);
+    expect(takeSolidDiagnostics()).toEqual([]);
+    dispose();
   });
 });
