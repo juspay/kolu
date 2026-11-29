@@ -174,6 +174,22 @@ Nothing is deleted either way. The value kolu could not read is kept aside as
 `<state dir>/conductor/unreadable-<record>-<time>.json`, and the confirm step
 names the file.
 
+## Why did my terminal daemon restart?
+
+When padi replaces your terminal daemon by itself, it writes what it saw to its
+own log (`padi.log`, in its data folder), and the daemon writes its side to
+`kaval.log`, beside its socket. Grep these lines in the order they appear.
+
+| Line | Where | What it means |
+| --- | --- | --- |
+| `kaval supervision: the daemon answered slowly` | padi's log | A check took more than five seconds to answer. Nothing is restarted, and this is the notice you saw. |
+| `kaval supervision: probe got no answer (run 2 of 3)` | padi's log | One check went unanswered. The run counts consecutive misses; at the ceiling padi replaces the daemon. |
+| `kaval supervision: … recycling the daemon` | padi's log | The ceiling was reached. The line carries the evidence: the verdict, the run, the probe's time, and how long the daemon had been silent. |
+| `sending SIGTERM to the daemon` | padi's log | padi is asking the old daemon to stop. `holderPid` is the daemon's process, and `byPid` is padi's. |
+| `daemon stopped by SIGTERM after 8123ms` | padi's log | The old daemon is gone: which signal ended it, and how long the wait took. |
+| `shutdown signal received` | the terminal daemon's log | The old daemon received the signal, and `signal` names which one. |
+| `convergence: TOOK OVER` | padi's log | padi replaced a daemon it could not read at all, such as one left running from before a kolu update. |
+
 ## Something looks stuck, and I want to report it
 
 Open the palette with <kbd>Cmd</kbd>/<kbd>Super</kbd> + <kbd>K</kbd> → **Debug →

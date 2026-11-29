@@ -76,7 +76,8 @@ padi supervises its kaval continuously, not only at boot. Every ten seconds it a
 
 | What padi sees | What it does |
 | --- | --- |
-| three checks in a row with no answer at all, a little over three minutes | runs what the **Restart kaval** button runs: saves the session, stops the daemon, starts a fresh one, and offers your terminals back for restore |
+| answers, but slower than five seconds | shows a notice that the terminal daemon is answering slowly, and restarts nothing |
+| three checks in a row with no answer at all, a little over three minutes | runs what the **Restart kaval** button runs: saves the session, stops the daemon, starts a fresh one, and offers your terminals back for restore. A notice says why it restarted, and that the terminals it was running ended. |
 | three restarts that still produce no answering daemon | stops restarting, and leaves the card and the button for you |
 | the connection drops while the daemon still answers | re-makes the line about a second later, backing off to once every half-minute, for as long as it takes |
 

@@ -238,6 +238,10 @@ supervisor kill site shares.
 - It answers `{ kind: "reaped", endedBy, waitedMs, reason? }` or
   `{ kind: "survived", waitedMs, reason? }`. An operator reads which signal
   ended it, how long it took, and whether the graceful window was skipped.
+- `opts.onSignal` is called right before each signal is sent: `"SIGTERM"`, then
+  `"SIGKILL"` on escalation, or `"SIGKILL"` alone for a stopped holder. It is
+  the one place a caller can log who stopped a daemon and with what, because a
+  process cannot see the sender of a signal it receives.
 
 ### `ReadSocketHolders`
 
