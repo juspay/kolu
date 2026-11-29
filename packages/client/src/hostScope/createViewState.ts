@@ -101,14 +101,11 @@ export interface HostViewState {
    *  hydration seed asks before it writes — a pick the derivation shows is one
    *  it must not relay into this signal (see {@link createBootPick}). */
   seedCovers: (tileId: TerminalId) => boolean;
-  /** The activation SIDE EFFECTS of a seed the derivation covers — the unread
-   *  mark and the visit, i.e. everything {@link HostViewState.writeFocus} does
-   *  besides writing the focus fact, which the derivation already carries. The
-   *  VISIT is one of them: the derived MRU leads with the pick in session, but
-   *  the trail is what the NEXT boot reads, and a tile that was the active one
-   *  with no stamp behind it is a tile the palette's no-query Enter and the
-   *  Recent band's reserved seat cannot see. (The host's active-terminal report
-   *  is NOT one of them: it is derived from the active tile itself.) */
+  /** The activation SIDE EFFECT left for a seed the derivation covers: the
+   *  unread mark. The focus fact is the derivation's, the trail for a landing
+   *  it made is {@link HostViewState.mruOrder}'s own fold, and the host's
+   *  active-terminal report is derived from the active tile — so looking at
+   *  the terminal ending its mark is all that is left to say. */
   noteSeededActivation: (tileId: TerminalId) => void;
   /** The tile the focus DERIVATION moved to when the census dropped `from` —
    *  the tile whose departure produced that answer — taken once. `undefined`
@@ -116,11 +113,11 @@ export interface HostViewState {
    *  why the caller names the tile it is evicting: the box is filled by a
    *  derivation, and a derivation recomputes for a host nobody is viewing and
    *  for a drain no eviction follows. Unstamped, such an arming was handed to
-   *  the next close of this host's active tile, which then lost its pan, its
-   *  visit and its unread clear to an answer about another tile. */
+   *  the next close of this host's active tile, which then lost its pan and
+   *  its unread clear to an answer about another tile. */
   takeAutoSwitch: (from: TerminalId) => TerminalId | null | undefined;
-  /** That switch's imperative half: the unread mark and the visit. The report
-   *  is derived from the active tile, so it needs no call here. */
+  /** That switch's imperative half: the unread mark. The trail is the derived
+   *  MRU's own fold and the report is derived from the active tile. */
   noteAutoSwitch: (tileId: TerminalId) => void;
 }
 
@@ -365,12 +362,11 @@ export function createViewState(
       // Never-visited tiles rank below every visit, in the server's order —
       // the order a seeded-then-reconciled trail gave them.
       const order = [...visited, ...live.filter((id) => !seen.has(id))];
-      // The ACTIVE tile leads: it is by definition the most recently activated
-      // one. A gesture's own visit already puts its tile at the head of the
-      // trail, so this only ever hoists a tile the DERIVATION chose — the boot
-      // pick before hydration's actor records it, and an auto-switch whose
-      // imperative half no eviction has taken yet (a host you are not
-      // viewing). It is the in-flush answer; the trail catches up.
+      // The ACTIVE tile leads: it is by definition the most recently
+      // activated one. A gesture's own visit already puts its tile at the
+      // head of the trail, so this only ever hoists a tile the DERIVATION
+      // chose — the boot pick, and the survivor an auto-switch handed the
+      // slot to. For those two this fold IS the trail: neither writes one.
       const pick = activeId();
       if (pick === null || !liveSet.has(pick) || order[0] === pick)
         return order;
@@ -521,25 +517,28 @@ export function createViewState(
     return taken.target;
   }
 
-  /** That switch's imperative half: the unread mark and the visit — because a
-   *  tile the derivation hands the slot to IS the active tile, and the trail's
-   *  contract is that becoming the active tile records a visit. In session the
-   *  derived MRU would lead with it anyway; across a reload the stamp is the
-   *  only memory of where you were, which is what the palette's no-query Enter
-   *  and the Recent band's reserved seat rank by. The host's report is derived
-   *  from the active tile the derivation already moved, so it is not here. */
+  /** That switch's imperative half, which is now just the unread mark: a tile
+   *  the derivation hands the slot to IS the active tile, and the TRAIL for a
+   *  landing the derivation made is the fold above — `mruOrder` leads with
+   *  the active tile, in the flush the census moved. Writing a visit for it
+   *  instead put the trail's own readers (this fold, the palette's two
+   *  biggest memos, the WebGL budget) through a second run against the census
+   *  the taker's compute had just read, and the taker is an effect's apply
+   *  arm on every path but a close gesture. The cost is a stamp: a tile you
+   *  only ever reached by an auto-switch, and left, ranks by the census on
+   *  the NEXT boot rather than by a visit. The host's report is derived from
+   *  the active tile the derivation already moved, so it is not here either. */
   function noteAutoSwitch(tileId: TerminalId): void {
     attention.clearUnread(tileId);
-    noteVisit(tileId);
   }
 
-  /** The same for the boot pick the derivation covers: the mark and the visit.
-   *  The visit is what gives a cold-booted tile a stamp to come back to on the
-   *  NEXT boot — the trail is this browser's memory of where it has been, not
-   *  of this session's gestures only. */
+  /** The same for the boot pick the derivation covers: the mark, and nothing
+   *  else. The pick is a function of this host's census and the server's own
+   *  active-terminal marker — which the report above keeps current — so the
+   *  next boot re-derives the tile this one landed on without a trail entry
+   *  to remember it by. */
   function noteSeededActivation(tileId: TerminalId): void {
     attention.clearUnread(tileId);
-    noteVisit(tileId);
   }
 
   function reset(): void {

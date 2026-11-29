@@ -45,32 +45,52 @@
  *  it describes.
  *
  *  ── The restore WINDOW ───────────────────────────────────────────────────
- *  One member here IS reactive, deliberately: {@link HostRestoreLatch.restoreInFlight}
- *  — true from the click that issues `session.restore` until the seed for that
- *  restore has run (or the restore failed / its answer expired). It is not a
+ *  One member here IS reactive, deliberately:
+ *  {@link HostRestoreLatch.restoreInFlight} — true from the click that issues
+ *  `session.restore` until the facts that decide the seed are in. It is not a
  *  gate for this hook's effect (the phase is); it is read by the DERIVED boot
  *  pick (`createBootPick`), which must answer `null` for the whole window. The
  *  host re-spawns each parked row under its own id, so mid-restore the census
  *  shows a live set the marker's row is missing from, and a pick taken then
  *  names the wrong tile — the camera latches on it, and focus and `isWatched`
  *  follow it. Reactive because the pick is a memo: it must re-answer on the
- *  window's edges. */
-import { createSignal, onSettled, runWithOwner } from "solid-js";
+ *  window's edges.
+ *
+ *  DERIVED, not latched shut by the seed. The window is a function of three
+ *  facts, each written where it happens: the restore was REQUESTED (the card's
+ *  click, and the failure/forfeit that ends it), the restore ANSWERED which
+ *  tile is active (the RPC's own continuation, a fibre outside the graph), and
+ *  that answered tile is LISTED by this host — which is exactly what hydration
+ *  waits for before it seeds (`useSessionRestore`'s `await-answer` step). So
+ *  the window closes in the flush that makes the seed possible, with nothing
+ *  written from the seed's apply arm into the signal the pick, the focus fact,
+ *  the tile MRU and the WebGL budget all fold with that same census. */
+import {
+  type Accessor,
+  createMemo,
+  createSignal,
+  untrack,
+} from "solid-js";
+import type { TerminalId } from "kolu-common/surface";
 
 export type HydrationPhase = "pending" | "decided" | "seeded";
 
 export interface HostRestoreLatch {
   /** The current phase — a NON-reactive gate the hydration effect reads. */
   readonly phase: HydrationPhase;
-  /** Is a restore this client issued still between its click and its view seed?
-   *  A REACTIVE read, unlike `phase` and `restoredActive` — the derived boot pick
-   *  subscribes to it and answers `null` while it is true. */
-  readonly restoreInFlight: () => boolean;
+  /** Is a restore this client issued still between its click and the facts
+   *  that decide its seed? A REACTIVE read, unlike `phase` and
+   *  `restoredActive` — the derived boot pick subscribes to it and answers
+   *  `null` while it is true. DERIVED: see this file's header. */
+  readonly restoreInFlight: Accessor<boolean>;
+  /** The same answer the seed prefers, as a READ — what the derived boot pick
+   *  names while this host is seeding a restore, so the pick and the seed
+   *  agree the moment the answered tile is here. */
+  readonly answeredActive: Accessor<{ readonly id: string | null } | null>;
   /** Open the restore window (the click that issues `session.restore`). */
   beginRestore(): void;
-  /** Close it without a seed: the restore failed, was interrupted, or its answer
-   *  never arrived. `markSeeded` and `expireRestoredActive` close it too, so the
-   *  window can never outlive the trip it names. */
+  /** Close it without a seed: the restore failed, was interrupted, or its
+   *  answer never arrived. */
   endRestore(): void;
   /** `pending → decided`: the empty-vs-restore decision has run. Idempotent — a
    *  no-op once past `pending`, so it can never regress a `seeded` host. */
@@ -110,10 +130,39 @@ export interface HostRestoreLatch {
   expireRestoredActive(): void;
 }
 
-export function createSessionRestore(): HostRestoreLatch {
+export function createSessionRestore(
+  /** This host's KEY LIST (`HostWire.terminalKeys`), `undefined` until it has
+   *  answered — the census the restore's answered tile has to appear in
+   *  before anything can seed from it. */
+  keys: Accessor<readonly TerminalId[] | undefined>,
+): HostRestoreLatch {
   let phase: HydrationPhase = "pending";
+  // THE SEED'S GATE, a plain box: the restore's own continuation writes it and
+  // the hydration compute samples it in the same step, where a signal would
+  // still answer its pre-write value (a Solid 2 write is staged).
   let restoredActive: { readonly id: string | null } | null = null;
-  const [restoreInFlight, setRestoreInFlight] = createSignal(false);
+  // Is a restore of this client's own in progress at all? Written by the card
+  // (the click, and the failure that ends it) and by the deadline — each the
+  // place its own fact happens, never from an effect that read the census.
+  const [requested, setRequested] = createSignal(false);
+  // The SAME answer as a read, for the two derivations that follow it: the
+  // window below, and the boot pick's preference. One writer per mutator,
+  // beside the box it mirrors.
+  const [answered, setAnswered] = createSignal<{
+    readonly id: string | null;
+  } | null>(null);
+  const restoreInFlight = createMemo(() => {
+    if (!requested()) return false;
+    const answer = answered();
+    // The host has not said which tile it made active yet: the census it is
+    // re-spawning is not one a pick can be taken from.
+    if (answer === null) return true;
+    // It answered that it holds none — there is nothing left to wait for.
+    if (answer.id === null) return false;
+    // It named a tile: the window runs until this host LISTS that tile, the
+    // same fact hydration's `await-answer` step waits on.
+    return !(keys() ?? []).includes(answer.id as TerminalId);
+  });
   return {
     get phase() {
       return phase;
@@ -121,12 +170,15 @@ export function createSessionRestore(): HostRestoreLatch {
     get restoredActive() {
       return restoredActive;
     },
+    answeredActive: answered,
     restoreInFlight,
     beginRestore() {
-      setRestoreInFlight(true);
+      restoredActive = null;
+      setAnswered(null);
+      setRequested(true);
     },
     endRestore() {
-      setRestoreInFlight(false);
+      setRequested(false);
     },
     markDecided() {
       if (phase === "pending") phase = "decided";
@@ -134,42 +186,29 @@ export function createSessionRestore(): HostRestoreLatch {
     markSeeded() {
       if (phase === "decided") {
         phase = "seeded";
-        // The answer has been spent on THIS seed.
+        // The answer has been spent on THIS seed. A plain box, and the ONLY
+        // thing this transition touches: the window closed when the answered
+        // tile landed in this host's list, in the flush that let the seed
+        // run, so there is nothing reactive left to write here — and the one
+        // production caller is the hydration effect's apply arm, whose
+        // compute had just read that same list. A later census move can only
+        // reopen a window whose pick was answered long ago, and a pick is
+        // answered once.
         restoredActive = null;
       }
-      // The seed this restore was waiting for has run: the pick may answer
-      // again — SETTLED, because the one production caller is the hydration
-      // effect's APPLY ARM, whose compute has just read the terminal census.
-      // This flag is read by the DERIVED boot pick, and so by the focus fact,
-      // the tile MRU and the WebGL budget, every one of which folds that same
-      // census: closed inline, they re-run inside the arm's frame against the
-      // list the compute was answering — the judged `EFFECT_RELAY_TEAR`,
-      // advisory once and `warn` from its third sighting, which three restores
-      // in one session reach. An owner-less `onSettled` lands the close in a
-      // later pass of the SAME flush — the pass the seed's own writes land in
-      // — so the window closing and the landing it waited for are one frame
-      // and none is lost. The phase above stays immediate: it is the arm's
-      // non-reactive once-only gate, which a second plan in this same flush
-      // must already find shut. Unowned so the one-shot enqueues instead of
-      // becoming a child effect of the arm (which would carry this very
-      // frame); the write creates no children and registers no cleanup, which
-      // `onSettled` forbids.
-      runWithOwner(null, () => {
-        onSettled(() => {
-          setRestoreInFlight(false);
-        });
-      });
     },
     reseedForRestore() {
       if (phase === "seeded") phase = "decided";
     },
     reportRestoredActive(id: string | null) {
       restoredActive = { id };
+      setAnswered({ id });
     },
     expireRestoredActive() {
       restoredActive = null;
-      // Nothing will seed from this answer, so the window ends here instead.
-      setRestoreInFlight(false);
+      setAnswered(null);
+      // Nothing will seed from this answer, so the trip ends here instead.
+      setRequested(false);
     },
   };
 }

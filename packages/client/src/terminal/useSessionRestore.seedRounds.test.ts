@@ -148,11 +148,11 @@ it("seeds three restores with no reader left torn", async () => {
     // host's own census — so `override` is the writable memo production
     // writes, not a plain signal.
     const wire = createHostWire(LOCAL_HOST);
-    const restore = createSessionRestore();
+    const restore = createSessionRestore(wire.terminalKeys);
     const view = createViewState(
       LOCAL_HOST,
       wire.placementOf,
-      createBootPick(wire, restore.restoreInFlight),
+      createBootPick(wire, restore),
       wire.tileIds,
       wire.terminalKeys,
       wire.listIsCensus,

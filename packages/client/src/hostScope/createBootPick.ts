@@ -26,10 +26,12 @@
  *   - a deep link's target tile wins, then the persisted marker, then the first
  *     tile in the server's order.
  *
- *  What this memo CANNOT see is the answer `session.restore` gives for an
- *  in-session restore: that fact is parked non-reactively on the host's restore
- *  latch. Hydration covers it — a pick the derivation does not already show is
- *  written through the ordinary focus path (`createViewState.seedCovers`).
+ *  A restore's own answer is part of that census knowledge, not something a
+ *  seed has to write past the derivation: when `session.restore` says which
+ *  tile it made active, this memo prefers that tile, and the window above
+ *  holds the pick at `null` until the host lists it. So the pick and
+ *  hydration's `picked` answer the same tile in the same flush, and the seed
+ *  finds the derivation already covering it (`createViewState.seedCovers`).
  *
  *  TWO things keep it the answer hydration would have seeded, and not merely a
  *  function of whatever the census says this instant:
@@ -55,19 +57,21 @@ import { type Accessor, createMemo } from "solid-js";
 import { deepLinkFocusIntent } from "../deepLinkFocusIntent";
 import { containingTileOf, type ParentEdge } from "../terminal/terminalTree";
 import type { HostWire } from "./createHostWire";
+import type { HostRestoreLatch } from "./createSessionRestore";
 
 export function createBootPick(
   wire: HostWire,
-  /** This host's restore window — see {@link HostRestoreLatch.restoreInFlight}. */
-  restoreInFlight: Accessor<boolean>,
+  /** This host's restore latch — its window (the pick is `null` while a
+   *  restore is in flight) and the tile that restore answered with. */
+  restore: Pick<HostRestoreLatch, "restoreInFlight" | "answeredActive">,
 ): Accessor<TerminalId | null> {
   const pick = createMemo<TerminalId | null>(
     (previous) => {
       // Answered once: a later census cannot move the tile this boot landed on.
       if (previous != null) return previous;
-      // A restore this client issued is mid-flight: the census is half re-spawned
-      // and no pick taken from it is honest.
-      if (restoreInFlight()) return null;
+      // A restore this client issued is mid-flight: the census is half
+      // re-spawned and no pick taken from it is honest.
+      if (restore.restoreInFlight()) return null;
       const keys = wire.terminalKeys();
       if (keys === undefined || keys.length === 0) return null;
       // The census, as the host's wire already folded it: the parent edge of
@@ -89,6 +93,13 @@ export function createBootPick(
       const intentTile =
         intent === null ? null : containingTileOf(intent, parentEdge);
       if (intentTile !== null && topIds.includes(intentTile)) return intentTile;
+      // A RESTORE'S OWN ANSWER outranks the persisted marker, which for that
+      // hydration is the very blob the restore consumed — hydration's `picked`
+      // reads the two in this order, and the window above has already held
+      // this memo until the host listed the answered tile.
+      const answered = restore.answeredActive()?.id ?? null;
+      if (answered !== null && topIds.includes(answered as TerminalId))
+        return answered as TerminalId;
       const saved = wire.session.value()?.activeTerminalId ?? null;
       if (saved !== null && topIds.includes(saved as TerminalId))
         return saved as TerminalId;

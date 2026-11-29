@@ -311,18 +311,13 @@ describe("the first active tile on a cold boot", () => {
     expect(seen).toEqual([B]);
     expect(planSetActiveSilently).not.toHaveBeenCalled();
 
-    // The activation's SIDE effects, which are not derivable, happen ONCE
-    // each: the host hears which tile is active, and the trail records the
-    // tile this boot landed on. The in-session MRU would lead with the pick
-    // either way; the stamp is for the NEXT boot, where it is the only
-    // memory of where this browser was — what the palette's no-query Enter
-    // and the Recent band's reserved seat rank by.
+    // The activation's SIDE effect that is not derivable happens ONCE: the
+    // host hears which tile is active. The TRAIL is not written at all — a
+    // landing the derivation made has no gesture behind it, and the answer
+    // every reader wants in this flush is the derived MRU, which leads with
+    // the pick.
     expect(spy.setActive.mock.calls).toEqual([[B]]);
-    expect(
-      JSON.parse(localStorage.getItem("kolu-visit-recency") ?? "[]"),
-    ).toEqual([
-      { hostKey: "local", terminalId: B, visitedAt: expect.any(Number) },
-    ]);
+    expect(localStorage.getItem("kolu-visit-recency")).toBeNull();
     expect(activeScope()?.view.mruOrder()).toEqual([B, A]);
 
     dispose();
@@ -443,9 +438,10 @@ describe("a restore from the card", () => {
       // after `null` is C.
       expect(seen).toEqual([null, C]);
       expect(store.activeId()).toBe(C);
-      // The seed's own write — the derivation does not cover a restore's
-      // answered tile — and the host hears about C exactly once.
-      expect(planSetActiveSilently.mock.calls).toEqual([[C]]);
+      // NO SEEDING WRITE: the pick itself prefers the tile the restore
+      // answered with, so the seed finds the derivation already covering it
+      // (`createViewState.seedCovers`). The host hears about C exactly once.
+      expect(planSetActiveSilently.mock.calls).toEqual([]);
       expect(spy.setActive.mock.calls).toEqual([[C]]);
     } finally {
       dispose();
@@ -545,24 +541,24 @@ function evictionPorts(
   };
 }
 
-/** THE VISIT A DERIVED LANDING RECORDS, UNDER THE JUDGE.
+/** WHAT A DERIVED LANDING LEAVES BEHIND, UNDER THE JUDGE.
  *
- *  The boot pick's seed and an auto-switch are both performed from an effect's
- *  APPLY ARM — hydration's and the removal reconcile's — and both record a
- *  visit, because becoming the active tile is what the trail records. That
- *  trail is read by this host's `mruOrder`, by the command palette's two
- *  biggest memos (`commands.tsx`'s rows and `CommandPalette`'s `partitioned`)
- *  and by the WebGL budget, every one of which reads the TERMINAL CENSUS too —
- *  the same census those arms' computes had just read. Written from the arm,
- *  the visit re-runs all of them inside that effect's frame:
- *  `EFFECT_RELAY_TEAR`, advisory on the first sighting and `warn` from the
- *  third against the same (effect, signal), which is why the auto-switch case
- *  below drives five from ONE effect.
+ *  The boot pick's seed and an auto-switch are both performed from an
+ *  effect's APPLY ARM — hydration's and the removal reconcile's. Neither
+ *  writes the visit trail: that trail is read by this host's `mruOrder`, by
+ *  the command palette's two biggest memos (`commands.tsx`'s rows and
+ *  `CommandPalette`'s `partitioned`) and by the WebGL budget, every one of
+ *  which reads the TERMINAL CENSUS too — the same census those arms' computes
+ *  had just read. Written from the arm, the visit re-ran all of them inside
+ *  that effect's frame: `EFFECT_RELAY_TEAR`, advisory on the first sighting
+ *  and `warn` from the third against the same (effect, signal), which is why
+ *  the auto-switch case below drives five from ONE effect. Deferring it kept
+ *  both runs and hid the origin; the landing is a DERIVATION, so the answer
+ *  is the fold — `mruOrder` leads with the active tile.
  *
- *  The victim is shaped like those readers and nothing else: one memo over the
- *  census AND the trail, counting its own runs. So each case says both halves
- *  — the judge saw nothing, and the reader ran once per change rather than
- *  twice. */
+ *  The victim is shaped like those readers and nothing else: one memo over
+ *  the census AND the trail, counting its own runs. So each case says both
+ *  halves — the judge saw nothing, and the reader ran ONCE per change. */
 describe("the visit a derived landing records", () => {
   const tiles = Array.from(
     { length: 6 },
@@ -591,7 +587,7 @@ describe("the visit a derived landing records", () => {
   const raised = () =>
     takeSolidDiagnostics().map((event) => `${event.code} ${event.message}`);
 
-  it("stamps the boot pick on five cold boots with no tear on that reader", () => {
+  it("leaves five cold boots' landings to the fold, with no tear", () => {
     let runs = 0;
     for (const pick of tiles.slice(0, 5)) {
       // A fresh page: no census, then a new per-host owner and a new latch.
@@ -625,14 +621,16 @@ describe("the visit a derived landing records", () => {
         w.deliver({ ...census(tiles), session: saved });
         flush();
         expect(made.store.activeId()).toBe(pick);
-        // The seed is the DERIVATION'S — the pick already stands, so the only
-        // writes are its side effects. (A landing written through the
+        // The seed is the DERIVATION'S — the pick already stands, so there
+        // is no landing write at all. (A landing written through the
         // ordinary focus path is the restore case above.)
         expect(made.planSetActiveSilently).not.toHaveBeenCalled();
-        expect(useVisitRecency().mruForHost(LOCAL_HOST)[0]).toBe(pick);
-        // Woken by the census, and again by the seed's visit — never twice
-        // for the census alone.
-        expect(runs - before).toBe(2);
+        // Nothing was written to the trail, and the answer every reader
+        // wants is the fold, which leads with the tile this boot landed on.
+        expect(useVisitRecency().mruForHost(LOCAL_HOST)).not.toContain(pick);
+        expect(activeScope()?.view.mruOrder()[0]).toBe(pick);
+        // Woken by the census, ONCE — there is no second write behind it.
+        expect(runs - before).toBe(1);
       } finally {
         dispose();
       }
@@ -640,7 +638,7 @@ describe("the visit a derived landing records", () => {
     expect(raised()).toEqual([]);
   });
 
-  it("stamps five auto-switches from one effect's apply arm, likewise", () => {
+  it("lands five auto-switches from one effect's apply arm, likewise", () => {
     // The removal reconcile in miniature, and the part that matters is its
     // SHAPE: the census in the compute, the auto-switch's imperative half in
     // the apply arm. Five departures through one effect is five sightings of
@@ -678,15 +676,16 @@ describe("the visit a derived landing records", () => {
         w.deliver({ ...census(live), session: saved });
         flush();
       }
-      // Each departure handed the slot to the last survivor, and each landing
-      // left its stamp. The trail keeps only what is live: every tile but the
-      // first died, and each visit prunes the host's dead ids.
+      // Each departure handed the slot to the last survivor, and each
+      // landing is the derivation's: no stamp, no write, and the MRU fold
+      // leads with the tile that holds the slot now.
       expect(landed).toEqual([...tiles].reverse());
-      expect(useVisitRecency().mruForHost(LOCAL_HOST)).toEqual([tiles[0]]);
+      expect(useVisitRecency().mruForHost(LOCAL_HOST)).not.toContain(tiles[0]);
+      expect(activeScope()?.view.mruOrder()).toEqual([tiles[0]]);
       expect(spy.setActive.mock.calls.at(-1)).toEqual([tiles[0]]);
-      // One census move plus one visit per departure — never a third run for
-      // a tile that had already landed.
-      expect(runs - before).toBe(10);
+      // One run of the reader per departure, never a second for the landing
+      // beside it.
+      expect(runs - before).toBe(5);
       expect(raised()).toEqual([]);
     } finally {
       dispose();

@@ -1,5 +1,20 @@
+import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
+import type { TerminalId } from "kolu-common/surface";
+import {
+  createEffect,
+  createRoot,
+  createSignal,
+  flush,
+  OBSERVE,
+} from "solid-js";
 import { describe, expect, it } from "vitest";
+import { createBootPick } from "./createBootPick";
+import type { HostWire } from "./createHostWire";
 import { createSessionRestore } from "./createSessionRestore";
+
+/** A latch for a host whose key list is empty and never moves — the phase
+ *  cases below are about the state machine, not the census. */
+const phaseLatch = () => createSessionRestore(() => []);
 
 /** The `HydrationPhase` state machine (L18): the named transitions replace the
  *  pre-W7 `decided`/`viewSeeded` boolean pair and the raw `phase = "…"` writes.
@@ -7,24 +22,24 @@ import { createSessionRestore } from "./createSessionRestore";
  *  invariant is enforced by the API, not by call-site discipline. */
 describe("createSessionRestore — HydrationPhase transitions", () => {
   it("starts pending", () => {
-    expect(createSessionRestore().phase).toBe("pending");
+    expect(phaseLatch().phase).toBe("pending");
   });
 
   it("markDecided: pending → decided", () => {
-    const latch = createSessionRestore();
+    const latch = phaseLatch();
     latch.markDecided();
     expect(latch.phase).toBe("decided");
   });
 
   it("markSeeded: decided → seeded", () => {
-    const latch = createSessionRestore();
+    const latch = phaseLatch();
     latch.markDecided();
     latch.markSeeded();
     expect(latch.phase).toBe("seeded");
   });
 
   it("markSeeded from a fresh (pending) latch is a no-op — the pending→seeded skip is unspellable", () => {
-    const latch = createSessionRestore();
+    const latch = phaseLatch();
     // seeded is reachable ONLY through decided; markSeeded before markDecided
     // must not skip the empty-vs-restore decision. The `if (phase === "decided")`
     // guard makes it a no-op, pinning the transition table total-and-legal-only.
@@ -33,7 +48,7 @@ describe("createSessionRestore — HydrationPhase transitions", () => {
   });
 
   it("markDecided is idempotent — it can NEVER regress a seeded host", () => {
-    const latch = createSessionRestore();
+    const latch = phaseLatch();
     latch.markDecided();
     latch.markSeeded();
     // A stray markDecided (e.g. the effect re-running) must not drop seeded→decided
@@ -43,7 +58,7 @@ describe("createSessionRestore — HydrationPhase transitions", () => {
   });
 
   it("reseedForRestore: seeded → decided (the in-session-restore re-arm)", () => {
-    const latch = createSessionRestore();
+    const latch = phaseLatch();
     latch.markDecided();
     latch.markSeeded();
     latch.reseedForRestore();
@@ -59,11 +74,11 @@ describe("createSessionRestore — HydrationPhase transitions", () => {
  *  the terminals reach the client before that snapshot does. */
 describe("createSessionRestore — the restore's answered active tile", () => {
   it("starts unanswered", () => {
-    expect(createSessionRestore().restoredActive).toBeNull();
+    expect(phaseLatch().restoredActive).toBeNull();
   });
 
   it("boxes the answer, so 'host holds no active' is not 'no restore answered'", () => {
-    const latch = createSessionRestore();
+    const latch = phaseLatch();
     latch.reportRestoredActive(null);
     // `{ id: null }`, NOT `null`: the seed must take the host at its word here
     // rather than fall back to the blob the restore consumed.
@@ -73,12 +88,150 @@ describe("createSessionRestore — the restore's answered active tile", () => {
   });
 
   it("the seed SPENDS it — markSeeded clears the answer", () => {
-    const latch = createSessionRestore();
+    const latch = phaseLatch();
     latch.markDecided();
     latch.reportRestoredActive("t-2");
     latch.markSeeded();
     // A consumed answer must never seed a LATER hydration (a reconnect, a
     // host switch-back): that restore is over.
     expect(latch.restoredActive).toBeNull();
+  });
+});
+
+/** HOW MANY TIMES A NAMED NODE HAS RUN — the engine's own `rerun` record,
+ *  subscribed at module load so no run is missed. */
+const nodeRuns = new Map<string, number>();
+if (OBSERVE === undefined)
+  throw new Error("this file needs Solid's development build");
+OBSERVE.records.subscribe("rerun", (event) => {
+  nodeRuns.set(event.nodeName, (nodeRuns.get(event.nodeName) ?? 0) + 1);
+});
+const ranFor = (name: string): number => nodeRuns.get(name) ?? 0;
+const findings = (): ReadonlyArray<string> =>
+  takeSolidDiagnostics().map(
+    (event) => `[${event.severity ?? "none"}] ${event.code} ${event.message}`,
+  );
+
+const T1 = "t-1" as TerminalId;
+const T2 = "t-2" as TerminalId;
+
+/** THE RESTORE WINDOW, AND WHO CLOSES IT.
+ *
+ *  The window exists for ONE reader: this host's derived boot pick, which must
+ *  answer `null` while a restore is re-spawning the census. It is a function
+ *  of the facts that decide the seed — the click, the restore's answer, and
+ *  that answered tile standing in this host's list — so it closes in the flush
+ *  that makes the seed possible, with no write from the seed's own apply arm.
+ *  The pick is driven here for real, three restores over three host scopes,
+ *  and counted: one run per fact that moves, and an empty diagnostics drain. */
+describe("createSessionRestore — the restore window", () => {
+  /** One host scope's worth: the latch, the REAL boot pick over it, and the
+   *  census the two share. */
+  function hostUnderRestore() {
+    const [keys, setKeys] = createSignal<readonly TerminalId[] | undefined>([]);
+    const latch = createSessionRestore(keys);
+    // The five members the pick reads, over the census this case moves. Cast
+    // once: a wire is a dozen retained subscriptions, and the reader under
+    // test is `createBootPick` itself, not the transport beneath it.
+    const wire = {
+      terminalKeys: keys,
+      tileIds: () => [...(keys() ?? [])],
+      tileParents: () =>
+        new Map((keys() ?? []).map((id) => [id, null as TerminalId | null])),
+      session: {
+        value: () => ({ activeTerminalId: null }),
+        sub: Object.assign(() => undefined, { pending: () => false }),
+      },
+    } as unknown as HostWire;
+    const seen: (TerminalId | null)[] = [];
+    const dispose = createRoot((d) => {
+      const pick = createBootPick(wire, latch);
+      createEffect(pick, (answer) => {
+        seen.push(answer);
+      });
+      return d;
+    });
+    flush();
+    takeSolidDiagnostics();
+    return { latch, setKeys, seen, pick: () => seen.at(-1) ?? null, dispose };
+  }
+
+  it("holds the pick until the answered tile is listed, then hands it over", () => {
+    for (let round = 0; round < 3; round++) {
+      const host = hostUnderRestore();
+      const runsPer: number[] = [];
+      const drive = (move: () => void) => {
+        const before = ranFor("bootPick");
+        move();
+        flush();
+        runsPer.push(ranFor("bootPick") - before);
+      };
+
+      // The click: the window opens before anything is re-spawned.
+      drive(() => host.latch.beginRestore());
+      expect(host.latch.restoreInFlight()).toBe(true);
+
+      // The host re-spawns its rows. The marker's row is not back yet, so the
+      // census alone would answer `t-1` — and the pick is answered ONCE, so
+      // that tile would be this host's active one for good.
+      drive(() => host.setKeys([T1]));
+      expect(host.pick()).toBeNull();
+
+      // The restore answers which tile it made active. Still not listed.
+      drive(() => host.latch.reportRestoredActive(T2));
+      expect(host.latch.restoreInFlight()).toBe(true);
+      expect(host.pick()).toBeNull();
+
+      // It lands. The window closes on that fact, and the pick names the tile
+      // the seed is about to prefer — in the same flush.
+      drive(() => host.setKeys([T1, T2]));
+      expect(host.latch.restoreInFlight()).toBe(false);
+      expect(host.pick()).toBe(T2);
+
+      // The seed runs. It closes nothing the pick reads: the answer is spent,
+      // the trip is over, and the tile stands.
+      host.latch.markDecided();
+      const beforeSeed = ranFor("bootPick");
+      host.latch.markSeeded();
+      flush();
+      expect(ranFor("bootPick") - beforeSeed).toBe(0);
+      expect(host.latch.restoredActive).toBeNull();
+      expect(host.latch.restoreInFlight()).toBe(false);
+      expect(host.pick()).toBe(T2);
+
+      // The pick runs for the facts that MOVE IT, and no more: once when the
+      // window opens (its answer goes to `null`), and once when the window
+      // closes on the answered tile. While the window is open the pick is
+      // parked on it, and the census moving underneath costs nothing.
+      expect(runsPer).toEqual([1, 0, 0, 1]);
+      expect(findings()).toEqual([]);
+      host.dispose();
+    }
+  });
+
+  it("ends the window where the trip ends: a failure, and an expired answer", () => {
+    const failed = hostUnderRestore();
+    failed.latch.beginRestore();
+    flush();
+    expect(failed.latch.restoreInFlight()).toBe(true);
+    failed.latch.endRestore();
+    flush();
+    expect(failed.latch.restoreInFlight()).toBe(false);
+    failed.dispose();
+
+    const stale = hostUnderRestore();
+    stale.latch.beginRestore();
+    stale.latch.reportRestoredActive(T2);
+    flush();
+    // The answered tile never reaches this host: the deadline expires it, and
+    // the pick is free to answer from the census again.
+    expect(stale.latch.restoreInFlight()).toBe(true);
+    stale.latch.expireRestoredActive();
+    stale.setKeys([T1]);
+    flush();
+    expect(stale.latch.restoreInFlight()).toBe(false);
+    expect(stale.pick()).toBe(T1);
+    expect(findings()).toEqual([]);
+    stale.dispose();
   });
 });

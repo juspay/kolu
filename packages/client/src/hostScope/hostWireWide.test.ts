@@ -94,7 +94,15 @@ async function fleet(
   const built = createRoot((disposeRoot) => {
     dispose = disposeRoot;
     const wire = createHostWire(HOST);
-    return { wire, pick: createBootPick(wire, () => false) };
+    return {
+      wire,
+      // No restore of this client's own: the window is shut and nothing has
+      // answered, so the pick reads the census alone.
+      pick: createBootPick(wire, {
+        restoreInFlight: () => false,
+        answeredActive: () => null,
+      }),
+    };
   });
   mirror.pushKeys(ids);
   for (const [n, id] of ids.entries())

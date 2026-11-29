@@ -74,12 +74,12 @@ const scopes: () => ScopedByEntry<HostKey, HostScope> = createSharedRoot(() =>
       // mid-restore the census is half re-spawned, and a pick taken from it —
       // answered once, and then the tile the camera and focus follow — would be
       // the wrong one for the rest of the session.
-      const restore = createSessionRestore();
+      const restore = createSessionRestore(wire.terminalKeys);
       return {
         view: createViewState(
           host,
           wire.placementOf,
-          createBootPick(wire, restore.restoreInFlight),
+          createBootPick(wire, restore),
           wire.tileIds,
           wire.terminalKeys,
           // ONE authority fact for one list, read off this host's own wire.

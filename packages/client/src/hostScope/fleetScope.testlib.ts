@@ -77,11 +77,11 @@ export function fleetScope(): FleetScope {
   const wire = createHostWire(LOCAL_HOST);
   // The latch before the pick, and the pick before the view: the order
   // `hostScopes.ts` builds them in, and the order their dependencies demand.
-  const restore = createSessionRestore();
+  const restore = createSessionRestore(wire.terminalKeys);
   const view = createViewState(
     LOCAL_HOST,
     wire.placementOf,
-    createBootPick(wire, restore.restoreInFlight),
+    createBootPick(wire, restore),
     wire.tileIds,
     wire.terminalKeys,
     wire.listIsCensus,

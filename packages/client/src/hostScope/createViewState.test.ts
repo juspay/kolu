@@ -649,41 +649,55 @@ describe("a host's view-state derivations", () => {
   });
 });
 
-/** A visit is what a tile becoming the ACTIVE tile leaves behind, and the two
- *  landings the derivation makes — the boot pick and the auto-switch — are
- *  activations like any other. In session nothing shows it: the derived MRU
- *  leads with the active tile whether or not the trail has heard of it. A
- *  reload is where the difference is the whole answer, because the trail is
- *  then the only memory this browser has of where it was. */
+/** A visit is what a tile becoming the ACTIVE tile leaves behind when a
+ *  GESTURE put it there. The two landings the derivation makes — the boot
+ *  pick and the auto-switch — leave none: in session the derived MRU leads
+ *  with the active tile whether the trail has heard of it or not, and across
+ *  a reload the tile this host is on is the server's own active-terminal
+ *  marker, which the report keeps current. The trail is this browser's memory
+ *  of where a gesture has taken it. */
 describe("the trail the next boot reads", () => {
   beforeEach(() => localStorage.clear());
 
-  it("ranks the tile an auto-switch handed the slot to, a reload later", async () => {
-    // PAGE ONE. A cold boot lands on A — an activation, so it leaves a visit
-    // behind like any other.
+  it("writes nothing for a landing the derivation made", async () => {
+    // A cold boot lands on A. The pick leads the MRU in the flush it is
+    // answered in — and the trail is untouched.
     const page = await loadPage({ pick: A, tiles: [A, B, C] });
     page.view.noteSeededActivation(A);
     page.flush();
-    expect(page.visits.mruForHost(LOCAL_HOST)).toEqual([A]);
+    expect(page.view.activeId()).toBe(A);
+    expect(page.view.mruOrder()).toEqual([A, B, C]);
+    expect(page.visits.mruForHost(LOCAL_HOST)).toEqual([]);
 
-    // The user clicks C; C then exits, and the derivation hands its slot to
-    // B — a tile this browser has never been on — whose imperative half the
-    // removal reconcile takes.
+    // The user clicks C: a gesture, so it stamps.
     page.view.writeFocus({ id: C, tileHint: C });
     page.flush();
+    expect(page.visits.mruForHost(LOCAL_HOST)).toEqual([C]);
+
+    // C exits. The derivation hands its slot to B — a tile this browser has
+    // never been on — and the reconcile takes the imperative half. The MRU
+    // leads with B in that same flush, with nothing written for it.
     page.setTiles([A, B]);
     page.flush();
     expect(page.view.takeAutoSwitch(C)).toBe(B);
     page.view.noteAutoSwitch(B);
     page.flush();
+    expect(page.view.activeId()).toBe(B);
+    expect(page.view.mruOrder()).toEqual([B, A]);
+    expect(page.visits.mruForHost(LOCAL_HOST)).toEqual([C]);
+  });
 
-    // Then the user clicks A — the one landing that was always a gesture.
+  it("ranks the tile you last left, a reload later", async () => {
+    // PAGE ONE: two gestures, oldest first.
+    const page = await loadPage({ pick: A, tiles: [A, B] });
+    page.view.writeFocus({ id: B, tileHint: B });
+    page.flush();
     page.view.writeFocus({ id: A, tileHint: A });
     page.flush();
 
     // PAGE TWO: a reload, with A restored as the active tile. The trail came
-    // back off the disk, and B — the tile the auto-switch had put you on
-    // before you clicked A — is the one visit behind the live census.
+    // back off the disk, and B — where you were before you clicked A — is the
+    // one visit behind the live census.
     const next = await loadPage({ pick: A, tiles: [A, B] });
     const local = encodeHostKey(LOCAL_HOST);
     const stampOf = (id: TerminalId) =>
