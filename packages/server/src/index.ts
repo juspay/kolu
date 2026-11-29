@@ -56,6 +56,7 @@ import {
   modeOf,
   onGreenOf,
   policyOf,
+  settledQuestions,
   standing,
 } from "kolu-work";
 import { placement } from "kolu-conductor";
@@ -727,6 +728,10 @@ export async function bootKoluWeb(flags: KoluBootFlags): Promise<void> {
             openQuestions: work.decisions
               .filter((one) => one.kind === "asked")
               .map((one) => one.question),
+            // ... and what is SETTLED, by the human or by the Conductor
+            // itself while they were away: read back after a restart or a
+            // compaction, so nothing is decided twice.
+            settledQuestions: settledQuestions(work),
           })),
         finished: stored.flatMap(([id, work]) =>
           work.state.kind === "ended"

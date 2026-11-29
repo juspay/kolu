@@ -1,5 +1,5 @@
 /**
- * THE HELP'S SHAPE: seven sections in the order they are read, eighteen
+ * THE HELP'S SHAPE: seven sections in the order they are read, nineteen
  * bullets in all — short enough to read whole on a laptop — and keys labelled
  * for the reader's platform. The words themselves are a browser's to show and
  * a person's to judge.
@@ -30,7 +30,7 @@ describe("the Conductor's help", () => {
     ]);
     expect(
       sections.reduce((sum, section) => sum + section.items.length, 0),
-    ).toBe(18);
+    ).toBe(19);
   });
 
   it("draws two keys, the composer's two completions, on both platforms", () => {
@@ -46,5 +46,14 @@ describe("the Conductor's help", () => {
       ),
     );
     expect(digits).toEqual([]);
+  });
+
+  it("points the Away bullet at its own page", () => {
+    const links = helpSections().flatMap((section) =>
+      section.items.flatMap((item) =>
+        item.flatMap((part) => (part.kind === "doc" ? [part.slug] : [])),
+      ),
+    );
+    expect(links).toEqual(["conductor-away"]);
   });
 });

@@ -13,12 +13,14 @@
 import { Option } from "effect";
 import type { ConductorWorkAskStanding } from "kolu-common/conductor";
 import {
+  type AboutWorkQuestion,
   openWork,
   type Question,
   setupStanding,
   type Work,
   type WorkId,
   workIdOf,
+  type WorkAsked,
 } from "kolu-work";
 import { describe, expect, it } from "vitest";
 import { asking } from "./asking.ts";
@@ -58,7 +60,8 @@ const SETUP: ReadonlyArray<Question> = [
   },
 ];
 
-/** `asking` over a work held in a map, with every row move and wake kept. */
+/** `asking` over a work held in a map, with every row said, every row move
+ *  and every wake kept. */
 const rig = () => {
   const works = new Map<WorkId, Work>([
     [
@@ -71,6 +74,7 @@ const rig = () => {
       }),
     ],
   ]);
+  const said: Array<{ ask: string; keys: ReadonlyArray<string> }> = [];
   const rows: Array<ConductorWorkAskStanding> = [];
   const news: Array<AnsweredNews> = [];
   const asks = asking({
@@ -81,7 +85,9 @@ const rig = () => {
       },
       changed: () => {},
     },
-    said: () => {},
+    said: (ask, _work, _message, fields) => {
+      said.push({ ask, keys: fields.map((one) => one.key) });
+    },
     settled: (_ask, standing) => {
       rows.push(standing);
     },
@@ -91,7 +97,7 @@ const rig = () => {
   });
   const work = (): Work =>
     Option.getOrThrow(Option.fromUndefinedOr(works.get(ID)));
-  return { asks, work, rows, news };
+  return { asks, work, said, rows, news };
 };
 
 describe("a form answered with one question left blank", () => {
@@ -192,5 +198,78 @@ describe("a form answered with one question left blank", () => {
     expect(r.work()).toBe(before);
     expect(r.rows).toEqual([]);
     expect(r.news).toEqual([]);
+  });
+});
+
+describe("questions put while the human is away", () => {
+  const SINCE = "2026-02-01T09:00:00.000Z";
+  const about = (
+    id: string,
+    whenAway: AboutWorkQuestion["whenAway"],
+  ): AboutWorkQuestion => ({
+    id,
+    topic: "work",
+    question: `Question ${id}?`,
+    header: { kind: "header", text: id },
+    options: ["Approve", "Change it"],
+    multiple: false,
+    file: { kind: "none" },
+    whenAway,
+  });
+  const decide: AboutWorkQuestion["whenAway"] = {
+    kind: "decide",
+    picked: ["Approve"],
+    because: "It covers the request.",
+  };
+  const awayArm = (asked: WorkAsked) => {
+    if (asked.kind !== "away") throw new Error("the human is away");
+    return asked;
+  };
+
+  it("says no row and sends no news for a decided question", () => {
+    const r = rig();
+    const put = awayArm(
+      r.asks.putAway(ID, r.work(), [about("a", decide)], SINCE),
+    );
+    expect(put.decided).toHaveLength(1);
+    expect(Option.isNone(put.ask)).toBe(true);
+    expect(r.said).toEqual([]);
+    expect(r.news).toEqual([]);
+    expect(r.rows).toEqual([]);
+  });
+
+  it("says its row for a held question", () => {
+    const r = rig();
+    const put = awayArm(
+      r.asks.putAway(
+        ID,
+        r.work(),
+        [about("b", { kind: "hold", why: "only-you" })],
+        SINCE,
+      ),
+    );
+    expect(r.said).toEqual([{ ask: Option.getOrThrow(put.ask), keys: ["b"] }]);
+    expect(r.news).toEqual([]);
+  });
+
+  it("makes separate asks for a mixed call: one per decided, one for the held", () => {
+    const r = rig();
+    const put = awayArm(
+      r.asks.putAway(
+        ID,
+        r.work(),
+        [
+          about("a", decide),
+          about("b", { kind: "hold", why: "request" }),
+          about("c", decide),
+        ],
+        SINCE,
+      ),
+    );
+    const held = Option.getOrThrow(put.ask);
+    const asks = new Set(r.work().decisions.map((one) => one.ask));
+    expect(asks.size).toBe(3);
+    expect(put.decided.map((one) => one.ask)).not.toContain(held);
+    expect(r.said).toEqual([{ ask: held, keys: ["b"] }]);
   });
 });

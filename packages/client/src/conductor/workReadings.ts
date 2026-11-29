@@ -45,7 +45,7 @@ import {
   isOpenDraft,
   policyOf,
   prOf,
-  type Said,
+  saidWords,
   roleRank,
   roleSetupOf,
   setupKeyOf,
@@ -651,22 +651,6 @@ function askedIn(work: Work, ask: string): Option.Option<Decision> {
   );
 }
 
-/** WHAT A PERSON SAID to a question about the work, in one phrase: the
- *  options they picked, then the words they typed. Total over the three arms,
- *  because "said nothing" is not one of them. */
-function saidWords(said: Said): string {
-  switch (said.kind) {
-    case "picked":
-      return said.picked.join(" · ");
-    case "typed":
-      return said.text;
-    case "picked-and-typed":
-      return [...said.picked, said.text].join(" · ");
-    default:
-      return said satisfies never;
-  }
-}
-
 /** What a decision came to, in one phrase: the value a setup question was
  *  answered with, what was said to a question about the work — or how it
  *  ended when nobody answered it, and `waiting` while it is still asked. */
@@ -687,15 +671,53 @@ export function answerWords(decision: Decision): string {
 }
 
 /** WHERE AN ANSWER CAME FROM, said plainly — the card, the chat, the reader,
- *  the request itself or an earlier record it was carried over from. None for
- *  a question still asked, and for one that was DROPPED: nobody answered it,
- *  so there is no face it came from. */
+ *  the request itself, an earlier record it was carried over from, or the
+ *  Conductor itself while the human was away. None for a question still
+ *  asked, and for one that was DROPPED: nobody answered it, so there is no
+ *  face it came from.
+ *
+ *  EXHAUSTIVE over the sources, so a new one cannot reach a reader as the
+ *  word `from the <literal>`: `away` is not a face at all, and it reads as
+ *  what happened rather than as a place somebody pressed a button. */
 export function answerSource(decision: Decision): Option.Option<string> {
   if (!isSettled(decision)) return Option.none();
   const answer = decision.answer;
-  return answer.how === "dropped"
-    ? Option.none()
-    : Option.some(`from the ${answer.from}`);
+  if (answer.how === "dropped") return Option.none();
+  switch (answer.from) {
+    case "card":
+    case "chat":
+    case "reader":
+    case "popout":
+    case "request":
+    case "carried-over":
+      return Option.some(`from the ${answer.from}`);
+    case "away":
+      return Option.some("decided by the Conductor while you were away");
+    default:
+      return answer satisfies never;
+  }
+}
+
+/** WHY A SETUP ANSWER IS NOT THE PERSON'S — the one setup answer `from:
+ *  "away"` is kolu's hand-over on green beside a decision the Conductor made
+ *  while they were away, and the card says so under the Setup line. */
+const SET_BY_KOLU =
+  "set by kolu: the Conductor decided something here while you were away";
+
+/** AN `answered` ROW, naming WHO answered — the human; the Conductor, for a
+ *  question it decided itself while they were away; or kolu, for the
+ *  hand-over on green it wrote beside such a decision. Read off the answer's
+ *  own source, where "away" is recorded, and its topic: kolu's hand-over is
+ *  the one `away` answer to a setup question. */
+function answeredWords(decision: Decision): string {
+  const away =
+    isSettled(decision) &&
+    decision.answer.how === "answered" &&
+    decision.answer.from === "away";
+  if (!away) return `You: ${answerWords(decision)}`;
+  return decision.topic === "setup"
+    ? `kolu: ${setupAnswer(decision)}`
+    : `Conductor, while you were away: ${answerWords(decision)}`;
 }
 
 /** WHEN A DECISION SETTLED — the answer's own time, or when it was put for
@@ -799,10 +821,15 @@ export function eventReader(work: Work): (event: WorkEvent) => string {
           onNone: () => "something",
           onSome: decisionLabel,
         })}`;
+      // WHO ANSWERED IS PART OF THE ROW. Most answers are the person's; one
+      // the Conductor recorded for itself while they were away is not, and
+      // neither is kolu's own hand-over — a timeline that said `You:` to
+      // either would be the record telling the human they did something
+      // they did not do.
       case "answered":
         return Option.match(askedIn(work, event.ask), {
           onNone: () => "You answered",
-          onSome: (decision) => `You: ${answerWords(decision)}`,
+          onSome: answeredWords,
         });
       // PART OF A FORM, and the rest of it still open — what a person pressing
       // Answer with one question blank does. The ask stays on screen with the
@@ -988,13 +1015,18 @@ export function decisionRows(work: Work): ReadonlyArray<DecisionRow> {
 
 /** ONE PART OF THE SETUP LINE — `full`, `planner omp/Fable 5.2`, `on green:
  *  hand over` — with what was recorded and where it came from, which the
- *  line carries as data. */
+ *  line carries as data, and — for a part kolu set itself — why, in words
+ *  the card shows. */
 export interface SetupPart {
   readonly key: SetupKey;
   readonly text: string;
   /** The answers AS RECORDED (`hand-over`, not "hand over"). */
   readonly answer: string;
   readonly from: Option.Option<AnswerFrom>;
+  /** WHY KOLU SET IT ({@link SET_BY_KOLU}) — its hand-over beside a decision
+   *  the Conductor made while the human was away. None for an answer a
+   *  person gave: the card does not explain their own choice. */
+  readonly setByKolu: Option.Option<string>;
 }
 
 /** THE SETUP, AS ONE LINE: the mode, each role's harness and model, and what
@@ -1018,6 +1050,9 @@ export function setupLine(work: Work): ReadonlyArray<SetupPart> {
         text,
         answer: row.decisions.map((one) => answerWords(one)).join(" · "),
         from: row.from,
+        setByKolu: Option.exists(row.from, (from) => from === "away")
+          ? Option.some(SET_BY_KOLU)
+          : Option.none(),
       },
     ];
   });

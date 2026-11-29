@@ -237,7 +237,10 @@ kolu saw in that terminal, how it joined, who is DRIVING it (`driver`:
 to type into, and not to be sent input until a wake says it was handed back),
 and the ref's host *as this fleet
 stands now* (`host` / `hostName` / `hostState`, all three `null` for a host
-that is no longer a member), plus any question still open with the human; the
+that is no longer a member), plus any question still open with the human and
+every question already settled (`settledQuestions`: its header, the answer or
+`declined`, where it came from — `away` for one the Conductor decided itself
+while the human was away — and when, oldest first); the
 last few FINISHED works follow, with their outcomes. **`onGreen` is read here
 and nowhere else** — it is a decision on the work, so the script consults the
 record rather than its own memory of what was agreed. The works belong to kolu
@@ -310,7 +313,21 @@ it offers.
 `work_ask { work, questions }` is every other question about a work — the ask
 NAMES the work, so the answer lands on it as a decision instead of being
 inferred from timing; a question about no work is the agent's own question
-tool and stays the conversation's alone. `work_adopt { id, work, role }` adds
+tool and stays the conversation's alone. EVERY question carries `whenAway`,
+either `{ decide, because }` — what the Conductor would pick, from that
+question's own `options` (several only with `multiple`), and why in one line
+— or `{ hold }`, the reason only the human may decide it (`AWAY_HOLDS`). It
+is required whether or not they are away, so the Conductor calls the tool ONE
+way; a `decide` the question does not offer is refused and records nothing.
+While they are HERE the call asks as always and answers `{ ask }`, the field
+read and not kept. While they are AWAY it answers what happened to each:
+`decided` — recorded at once as the Conductor's own decision, under an ask of
+its own, nobody asked, to act on in the same turn — and `held`, asked as
+always under the one `ask` and never to be waited for, decided another way or
+asked again, a question past the work's bound among them as `spend` with
+`bound` set; `handedOver` says this call turned the work's `onGreen` to
+`hand-over`. What the call came to is `kolu-work`'s `WorkAsked`, which the
+host answers and this face renders. `work_adopt { id, work, role }` adds
 a terminal that was already running (refusing a malformed reference, a host
 that is not connected, a terminal that is not in its host's roster, and a work
 that is unknown or already ended — a watch on something that does not exist is

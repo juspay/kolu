@@ -24,6 +24,7 @@ import {
   dropQuestions,
   hasOpenAsk,
   openAsks,
+  questionLabel,
   type Settled,
   type Work,
   type WorkId,
@@ -66,14 +67,10 @@ const saidOf = (one: Settled): Option.Option<NewsSaid> =>
       : Option.none();
 
 /** ... and the words it is named by: a setup question is its KEY (the name
- *  kolu asks and reads it back under), a question about the work is its short
- *  header, or the whole question when it was given none. */
+ *  kolu asks and reads it back under), a question about the work its
+ *  {@link questionLabel}. */
 const labelOf = (one: Decision): string =>
-  one.topic === "work"
-    ? one.header.kind === "header"
-      ? one.header.text
-      : one.question
-    : one.key;
+  one.topic === "work" ? questionLabel(one) : one.key;
 
 /** The values a face logs for one answered question — the picks, and the
  *  words typed beside them. */

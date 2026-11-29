@@ -93,6 +93,7 @@ import {
   ConductorAnswerOutputSchema,
   ConductorAnswerWorkInputSchema,
   ConductorWorkInputSchema,
+  ConductorSetAwayInputSchema,
   ConductorAnswerWorkOutputSchema,
   ConductorAttachInputSchema,
   ConductorAttachOutputSchema,
@@ -1495,6 +1496,18 @@ export const koluSurface = defineSurfaceWithPolicy<ToastOnlyPolicy>()({
       reopenWork: {
         input: ConductorWorkInputSchema,
         error: Schema.Union([ConductorRefused]),
+      },
+      /** THE AWAY SWITCH — the person is leaving, or back. While on, the
+       *  Conductor decides the questions about a work it can and holds the
+       *  rest for them; turning it off writes one summary in the chat.
+       *  Saved, and kept across a restart and `New session`. Setting the
+       *  value it already has does nothing.
+       *
+       *  No declared error, and never through the agent: it moves kolu's own
+       *  state and asks the conversation nothing, so it works while the
+       *  conversation is down, signed out or busy. */
+      setAway: {
+        input: ConductorSetAwayInputSchema,
       },
       /** PUT A WORK'S CODE VIEW WHERE A PERSON LEFT IT — the work and its
        *  whole view, a replace. A write equal to what is held is dropped,

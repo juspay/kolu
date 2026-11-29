@@ -19,6 +19,7 @@ export const DOC_SLUGS = [
   "canvas",
   "clipboard",
   "code-tab",
+  "conductor-away",
   "conductor-setup",
   "conductor-memory",
   "concepts",

@@ -13,24 +13,113 @@
 
 import { Option } from "effect";
 import type {
+  AnswerFrom,
   CheckHead,
   Decision,
   EventKind,
   EventOf,
+  Header,
   MergeState,
   PrLink,
   PrOpenedDraft,
+  Said,
+  Settled,
   WaterfallRole,
   Work,
   WorkEvent,
 } from "./schema.ts";
 import { isWaterfallRole } from "./schema.ts";
 
+/** THE WORDS A QUESTION ABOUT THE WORK IS NAMED BY — its short header, or
+ *  the whole question when it was given none. The one reading every face
+ *  and every message that names such a question takes. */
+export const questionLabel = (one: {
+  readonly header: Header;
+  readonly question: string;
+}): string => (one.header.kind === "header" ? one.header.text : one.question);
+
 /** The decisions of one ask, in the order they were asked. */
 export const decisionsOfAsk = (
   work: Work,
   ask: string,
 ): ReadonlyArray<Decision> => work.decisions.filter((one) => one.ask === ask);
+
+/** A QUESTION ABOUT THE WORK THE CONDUCTOR DECIDED ITSELF while the human
+ *  was away — answered `from: "away"`, with what it picked and why. */
+export type OwnDecision = Extract<Settled, { readonly topic: "work" }> & {
+  readonly answer: { readonly how: "answered"; readonly from: "away" };
+};
+
+/** THE CONDUCTOR'S OWN DECISIONS ON THIS WORK since a moment — the Away
+ *  period that began then — oldest first. What the bound on them counts,
+ *  and what the summary on the human's return lists. */
+export const ownDecisionsSince = (
+  work: Work,
+  since: string,
+): ReadonlyArray<OwnDecision> =>
+  work.decisions.filter(
+    (one): one is OwnDecision =>
+      one.topic === "work" &&
+      one.kind === "settled" &&
+      one.answer.how === "answered" &&
+      one.answer.from === "away" &&
+      one.at >= since,
+  );
+
+/** WHAT WAS SAID to a question about the work, in one phrase: the options
+ *  picked, then the words typed. Total over the three arms, because "said
+ *  nothing" is not one of them. */
+export const saidWords = (said: Said): string => {
+  switch (said.kind) {
+    case "picked":
+      return said.picked.join(" · ");
+    case "typed":
+      return said.text;
+    case "picked-and-typed":
+      return [...said.picked, said.text].join(" · ");
+    default:
+      return said satisfies never;
+  }
+};
+
+/** A QUESTION ABOUT THE WORK THAT IS SETTLED — answered with what was said,
+ *  or declined — named by its {@link questionLabel}, with where the answer
+ *  came from (`away` is the Conductor's own decision) and when. */
+export interface SettledQuestion {
+  readonly label: string;
+  readonly answer:
+    | { readonly kind: "answered"; readonly said: Said }
+    | { readonly kind: "declined" };
+  readonly from: AnswerFrom;
+  readonly at: string;
+}
+
+/** EVERY SETTLED QUESTION ABOUT THE WORK, oldest answer first — what the
+ *  Conductor reads back to know what has been decided, by the human or by
+ *  itself, after a restart or a compaction. A dropped one is left out:
+ *  nobody answered it. */
+export const settledQuestions = (work: Work): ReadonlyArray<SettledQuestion> =>
+  work.decisions
+    .flatMap((one): ReadonlyArray<SettledQuestion> => {
+      if (
+        one.topic !== "work" ||
+        one.kind !== "settled" ||
+        one.answer.how === "dropped"
+      )
+        return [];
+      return [
+        {
+          label: questionLabel(one),
+          answer:
+            one.answer.how === "answered"
+              ? { kind: "answered", said: one.answer.said }
+              : { kind: "declined" },
+          from: one.answer.from,
+          at: one.answer.at,
+        },
+      ];
+    })
+    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
 
 /** THE PR, as the timeline last said it — what an observation is compared
  *  against so a PR seen from two members is recorded once, and what a

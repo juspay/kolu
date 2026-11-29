@@ -71,6 +71,7 @@ import { hostLabel } from "../host/hostChipTone";
 import { selectHostTab } from "../host/selectHostTab";
 import {
   conductorAsks,
+  useConductorAway,
   useConductorBadge,
   useConductorFacts,
 } from "../conductor/useConductorFacts";
@@ -256,6 +257,7 @@ export function useAttention(deps: AttentionDeps): {
     },
   });
   const memoryNeed = useMemoryNeed();
+  const away = useConductorAway();
   createEffect(() => {
     const asks = conductorAsks();
     // Silence is not an empty list: before the server's first frame there is
@@ -265,7 +267,13 @@ export function useAttention(deps: AttentionDeps): {
       ...asks,
       works: new Set(workMap().keys()),
       needs: needs(),
-      memory: memoryNeed(),
+      // A MEMORY PROPOSAL DOES NOT RING WHILE THE HUMAN IS AWAY. It still
+      // waits for them — nothing is remembered without their press — but a
+      // chime is for getting somebody's attention, and they said they are
+      // not there. `null`, not `undefined`: this reading says nothing is
+      // waiting, so the proposal rings once when they are back rather than
+      // becoming a fresh baseline nobody ever hears.
+      memory: away() === null ? memoryNeed() : null,
       reply: typedReply(),
     });
   });

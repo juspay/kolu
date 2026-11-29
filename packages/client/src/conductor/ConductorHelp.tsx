@@ -42,6 +42,13 @@ const Part: Component<{ part: HelpPart }> = (props) => (
       <span class="font-semibold text-fg">{props.part.text}</span>
     </Match>
     <Match when={props.part.kind === "text"}>{props.part.text}</Match>
+    <Match when={props.part.kind === "doc" && props.part}>
+      {(part) => (
+        <DocLink slug={part().slug} data-testid="conductor-help-doc">
+          {part().text}
+        </DocLink>
+      )}
+    </Match>
   </Switch>
 );
 

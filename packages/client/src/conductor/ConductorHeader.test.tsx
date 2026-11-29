@@ -43,6 +43,7 @@ const verbs = vi.hoisted(() => ({
   cancel: vi.fn(),
   setOption: vi.fn(),
   signIn: vi.fn(),
+  setAway: vi.fn(),
 }));
 vi.mock("./useConductor", () => ({
   useConductor: () => verbs,
@@ -260,5 +261,30 @@ describe("the context meter's line about compaction", () => {
     expect(compactsTip("Claude Code", "model-limit")).toBe(
       "Your Claude Code settings decide when it is compacted.",
     );
+  });
+});
+
+describe("the Away switch", () => {
+  it("is a switch that says which way it is, and asks for the OTHER way", () => {
+    // OFF: an outlined, unchecked switch, and a tip that says what turning
+    // it on does rather than naming a mode.
+    const off = mount({ away: null });
+    const switchOff = off.at("conductor-away");
+    expect(switchOff?.getAttribute("role")).toBe("switch");
+    expect(switchOff?.getAttribute("aria-checked")).toBe("false");
+    expect(switchOff?.textContent).toContain("Away");
+    // No confirm: one press, and it asks for the opposite of what is.
+    switchOff?.click();
+    expect(verbs.setAway).toHaveBeenCalledWith(true);
+  });
+
+  it("reads as on, and the press asks for off", () => {
+    const on = mount({
+      away: { since: "2026-01-01T23:02:00.000Z", turnedAway: 0 },
+    });
+    const switchOn = on.at("conductor-away");
+    expect(switchOn?.getAttribute("aria-checked")).toBe("true");
+    switchOn?.click();
+    expect(verbs.setAway).toHaveBeenCalledWith(false);
   });
 });

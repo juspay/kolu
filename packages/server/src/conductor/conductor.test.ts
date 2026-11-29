@@ -243,6 +243,15 @@ interface Spawned {
    *  (`Harness.turn`) — set by a test, because which message the running
    *  turn answers is exactly what kolu's own rows must take from it. */
   readonly answering: (turn: string | null) => void;
+  /** Every answer this conversation was handed for one of the agent's own
+   *  questions, by ask id — `null` is a decline. */
+  readonly answered: () => ReadonlyArray<{
+    askId: string;
+    answers: unknown;
+  }>;
+  /** What the next answers come back as — `true` (taken) unless a test
+   *  says the question was already gone (`false`) or the call fails. */
+  readonly answerWith: (outcome: boolean | Error) => void;
 }
 
 /** WHICH CONVERSATION a spawn was asked for — the id its opening names, or
@@ -276,6 +285,8 @@ function fakeSpawner(): {
     const wiped: string[] = [];
     let taughtAgain = 0;
     const said: string[] = [];
+    const answered: Array<{ askId: string; answers: unknown }> = [];
+    let answerOutcome: boolean | Error = true;
     let running: string | null = null;
     let state: HarnessState = {
       ...DEFAULT_CONDUCTOR_STATE,
@@ -315,11 +326,15 @@ function fakeSpawner(): {
         state = { ...state, phase: "idle", busySince: null };
         options.onChange({ kind: "state", state });
       },
-      // NOTHING IS HELD HERE ANY MORE. The only questions that reach a
-      // harness are the AGENT'S own elicitations, and this stand-in never
-      // sends one: kolu's questions about a work are decisions on the work,
-      // answered through `answerWork` with nothing waiting on them.
-      answer: async () => true,
+      // NOTHING IS HELD HERE. The only questions that reach a harness are the
+      // AGENT'S own elicitations, which a test pushes as `openAsks`; kolu's
+      // questions about a work are decisions on the work, answered through
+      // `answerWork` with nothing waiting on them. What it was handed is kept.
+      answer: async (askId, answers) => {
+        answered.push({ askId, answers });
+        if (answerOutcome instanceof Error) throw answerOutcome;
+        return answerOutcome;
+      },
       signIn: async () => {
         signingIn?.();
         return "signed-in";
@@ -401,6 +416,10 @@ function fakeSpawner(): {
       wiped: () => wiped,
       taughtAgain: () => taughtAgain,
       said: () => said,
+      answered: () => answered,
+      answerWith: (outcome) => {
+        answerOutcome = outcome;
+      },
     });
     return harness;
   };
@@ -929,6 +948,7 @@ describe("the restart fence (B1)", () => {
     model: null,
     fleet: [],
     taught: false,
+    away: null,
   };
   const rows = [row("old-1", 1), row("old-2", 2), row("old-3", 3)];
 
@@ -1255,6 +1275,7 @@ describe("a dead adapter (M3)", () => {
         model: null,
         fleet: [],
         taught: false,
+        away: null,
       },
       rows: [row("agent:1", 1, "an answer")],
     });
@@ -1294,6 +1315,7 @@ describe("a dead adapter (M3)", () => {
         model: null,
         fleet: [],
         taught: false,
+        away: null,
       },
       rows: [row("agent:1", 1, "an answer")],
     });
@@ -1341,6 +1363,7 @@ describe("a dead adapter (M3)", () => {
         model: null,
         fleet: [],
         taught: false,
+        away: null,
       },
       rows: [row("agent:1", 1, "an answer")],
     });
@@ -1440,6 +1463,7 @@ describe("a dead adapter (M3)", () => {
         model: null,
         fleet: [],
         taught: false,
+        away: null,
       },
       rows: [row("agent:1", 1, "an answer")],
     });
@@ -1476,6 +1500,7 @@ describe("a dead adapter (M3)", () => {
         model: null,
         fleet: [],
         taught: false,
+        away: null,
       },
       rows: [row("agent:1", 1, "an answer")],
     });
@@ -1521,6 +1546,7 @@ describe("a dead adapter (M3)", () => {
         model: null,
         fleet: [],
         taught: false,
+        away: null,
       },
       rows: [row("agent:1", 1, "an answer")],
     });
@@ -1903,6 +1929,7 @@ describe("the remembered fleet survives the resume (R3)", () => {
         model: null,
         fleet,
         taught: false,
+        away: null,
       },
       rows: [row("old-1", 1)],
     });
@@ -2141,6 +2168,7 @@ describe("a prompt's attachments", () => {
         model: null,
         fleet: [],
         taught: false,
+        away: null,
       },
       rows: [
         {
@@ -2227,6 +2255,7 @@ describe("a run of NEW SESSION dividers", () => {
         model: null,
         fleet: [],
         taught: false,
+        away: null,
       },
       rows: [
         row("agent-1", 1, "you're welcome"),
@@ -2259,6 +2288,7 @@ describe("a run of NEW SESSION dividers", () => {
         model: null,
         fleet: [],
         taught: false,
+        away: null,
       },
       rows: [row("agent-1", 1, "you're welcome"), divider("div-1", 2)],
     });
@@ -2283,6 +2313,7 @@ describe("a run of NEW SESSION dividers", () => {
         model: null,
         fleet: [],
         taught: false,
+        away: null,
       },
       rows: [divider("div-1", 1), row("agent-1", 2, "hello")],
     });
@@ -2799,6 +2830,7 @@ describe("the wipe (`clearSession`)", () => {
       model: null,
       fleet: ["local/term-1"],
       taught: false,
+      away: null,
     },
     rows: [row("user:1", 1, "hello"), row("agent:2", 2, "hello back")],
   };
@@ -2841,15 +2873,18 @@ describe("the wipe (`clearSession`)", () => {
     idle(agent);
     const work = await watchWork(r);
     r.host.joinWork(work, A, "implementor", "created");
-    const { ask } = r.host.askAboutWork(work, [
+    const put = r.host.askAboutWork(work, [
       {
         header: { kind: "header", text: "Plan approval" },
         question: "Approve the plan?",
         options: ["yes", "no"],
         multiple: false,
         file: { kind: "none" },
+        whenAway: { kind: "hold", why: "only-you" },
       },
     ]);
+    if (put.kind !== "here") throw new Error("the human is here");
+    const { ask } = put;
     // The question is a row in the chat, under the ask's own id.
     expect(served(r.host).some((one) => one.id === ask)).toBe(true);
 
@@ -3490,15 +3525,22 @@ describe("opening a piece of work", () => {
       const r = rig();
       const agent = await asked(r);
       const work = await watchWork(r);
-      const { ask } = r.host.askAboutWork(work, [
+      const asking = r.host.askAboutWork(work, [
         {
           header: { kind: "header", text: "Plan approval" },
           question: "Approve the plan?",
           options: ["approve", "change it"],
           multiple: false,
           file: { kind: "file", path: ".waterfall/plan.md" },
+          whenAway: {
+            kind: "decide",
+            picked: ["approve"],
+            because: "It covers the request.",
+          },
         },
       ]);
+      if (asking.kind !== "here") throw new Error("the human is here");
+      const { ask } = asking;
       // ANSWERED ALREADY — before a single millisecond has passed.
       expect(ask).toMatch(/^ask:/);
 
@@ -4239,6 +4281,7 @@ describe("a call about a work that is refused", () => {
               options: ["yes"],
               multiple: false,
               file: { kind: "none" },
+              whenAway: { kind: "hold", why: "only-you" },
             },
           ]),
         )
@@ -5848,5 +5891,248 @@ describe("the rows kolu writes itself, while a second message waits (#2420)", ()
       teaching: null,
     });
     expect("turn" in rowNamed(r, "kolu:compaction:c2")).toBe(false);
+  });
+});
+
+describe("the Away switch", () => {
+  const AWAY_SINCE = "2026-11-20T23:02:00.000Z";
+
+  /** The agent's own question tool, open — the state a harness publishes
+   *  while an elicitation holds the turn. */
+  const ownQuestion = (agent: Spawned, ids: ReadonlyArray<string>): void => {
+    agent.push({
+      kind: "state",
+      state: {
+        ...DEFAULT_CONDUCTOR_STATE,
+        taught: true,
+        methods: [],
+        title: null,
+        queues: false,
+        phase: ids.length > 0 ? "asking" : "working",
+        busySince: T0,
+        openAsks: ids,
+      },
+    });
+  };
+
+  const notices = (r: Rig): ReadonlyArray<string> =>
+    served(r.host).flatMap((one) => (one.kind === "notice" ? [one.text] : []));
+
+  it("publishes and saves the switch without starting the agent", async () => {
+    const r = rig();
+    r.host.watch(() => {});
+    r.host.setAway(true);
+    expect(r.spawns).toEqual([]);
+    expect(r.published().at(-1)?.away).toMatchObject({ turnedAway: 0 });
+    await r.host.dispose();
+    expect(r.record.value().away).toMatchObject({ turnedAway: 0 });
+  });
+
+  it("does nothing when set to the value it already has", () => {
+    const r = rig();
+    r.host.watch(() => {});
+    r.host.setAway(false);
+    expect(notices(r)).toEqual([]);
+    r.host.setAway(true);
+    const frames = r.published().length;
+    const since = r.host.state().away?.since;
+    r.host.setAway(true);
+    expect(r.published()).toHaveLength(frames);
+    expect(r.host.state().away?.since).toBe(since);
+  });
+
+  it("comes back after a restart, also when the home moved", () => {
+    for (const cwd of [HOME, "/somewhere/else"]) {
+      const r = rig({
+        record: {
+          ...EMPTY_PERSISTED_CONDUCTOR,
+          cwd,
+          away: { since: AWAY_SINCE, turnedAway: 2 },
+        },
+      });
+      r.host.watch(() => {});
+      expect(r.host.state().away).toEqual({
+        since: AWAY_SINCE,
+        turnedAway: 2,
+      });
+    }
+  });
+
+  it("is kept by New session", async () => {
+    const r = rig({
+      record: { ...EMPTY_PERSISTED_CONDUCTOR, sessionId: "sess-1", cwd: HOME },
+      rows: [row("user:1", 1, "hello"), row("agent:2", 2, "hello back")],
+    });
+    r.host.watch(() => {});
+    r.host.setAway(true);
+    await r.host.clearSession();
+    expect(r.host.state().away).not.toBeNull();
+    expect(r.record.value().away).not.toBeNull();
+  });
+
+  it("rides the rules between the teaching and the memory, and a flip teaches them again", async () => {
+    const r = rig();
+    await r.host.prompt("hello", [], [], false);
+    const agent = r.spawns[0];
+    if (agent === undefined) throw new Error("the host spawned nothing");
+    const here = wordsOf(agent.options.teaching);
+    expect(here).toContain("# [kolu] Away\n\nThe human is here.");
+    expect(here.indexOf("# [kolu] How you work")).toBeLessThan(
+      here.indexOf("# [kolu] Away"),
+    );
+    expect(here.indexOf("# [kolu] Away")).toBeLessThan(
+      here.indexOf("# [kolu] What you remember"),
+    );
+    r.host.setAway(true);
+    expect(agent.taughtAgain()).toBe(1);
+    expect(wordsOf(agent.options.teaching)).toContain(
+      "The human is away since",
+    );
+  });
+
+  it("with no conversation up, marks the saved one as owing its rules again", async () => {
+    const r = rig({
+      record: { ...EMPTY_PERSISTED_CONDUCTOR, cwd: HOME, taught: true },
+    });
+    r.host.watch(() => {});
+    r.host.setAway(true);
+    await r.host.dispose();
+    expect(r.record.value().taught).toBe(false);
+  });
+
+  it("declines the agent's own question once, counts it, and never publishes it as open", async () => {
+    const r = rig();
+    await r.host.prompt("hello", [], [], false);
+    const agent = r.spawns[0];
+    if (agent === undefined) throw new Error("the host spawned nothing");
+    r.host.setAway(true);
+    const from = r.published().length;
+    ownQuestion(agent, ["el-1"]);
+    ownQuestion(agent, ["el-1"]);
+    await drained();
+    expect(agent.answered()).toEqual([{ askId: "el-1", answers: null }]);
+    expect(r.host.state().away?.turnedAway).toBe(1);
+    expect(
+      r
+        .published()
+        .slice(from)
+        .map((one) => one.openAsks),
+    ).not.toContainEqual(["el-1"]);
+    expect(notices(r)).toHaveLength(1);
+  });
+
+  it("declines a question already open when it turns on", async () => {
+    const r = rig();
+    await r.host.prompt("hello", [], [], false);
+    const agent = r.spawns[0];
+    if (agent === undefined) throw new Error("the host spawned nothing");
+    ownQuestion(agent, ["el-1"]);
+    expect(r.host.state().openAsks).toEqual(["el-1"]);
+    r.host.setAway(true);
+    await drained();
+    expect(agent.answered()).toEqual([{ askId: "el-1", answers: null }]);
+    expect(r.host.state().openAsks).toEqual([]);
+    expect(r.host.state().away?.turnedAway).toBe(1);
+  });
+
+  it("counts and says nothing for a question that was already gone", async () => {
+    const r = rig();
+    await r.host.prompt("hello", [], [], false);
+    const agent = r.spawns[0];
+    if (agent === undefined) throw new Error("the host spawned nothing");
+    agent.answerWith(false);
+    r.host.setAway(true);
+    ownQuestion(agent, ["el-1"]);
+    await drained();
+    expect(agent.answered()).toEqual([{ askId: "el-1", answers: null }]);
+    expect(r.host.state().away?.turnedAway).toBe(0);
+    expect(notices(r)).toEqual([]);
+  });
+
+  it("says a decline that failed, with its reason, and publishes the question open again", async () => {
+    const r = rig();
+    await r.host.prompt("hello", [], [], false);
+    const agent = r.spawns[0];
+    if (agent === undefined) throw new Error("the host spawned nothing");
+    agent.answerWith(new Error("the adapter went away mid-answer"));
+    r.host.setAway(true);
+    ownQuestion(agent, ["el-1"]);
+    await drained();
+    expect(r.host.state().away?.turnedAway).toBe(0);
+    expect(r.host.state().openAsks).toEqual(["el-1"]);
+    expect(notices(r)).toEqual([
+      expect.stringContaining("the adapter went away mid-answer"),
+    ]);
+    // ... and it is not tried again on every frame that still names it.
+    ownQuestion(agent, ["el-1"]);
+    await drained();
+    expect(agent.answered()).toHaveLength(1);
+  });
+
+  it("writes one summary when it turns off", () => {
+    const r = rig();
+    r.host.watch(() => {});
+    r.host.setAway(true);
+    expect(notices(r)).toEqual([]);
+    r.host.setAway(false);
+    expect(notices(r)).toHaveLength(1);
+    expect(notices(r)[0]).toMatch(
+      /^While you were away for .*: the Conductor decided nothing, and nothing is waiting on you\.$/,
+    );
+    expect(r.host.state().away).toBeNull();
+  });
+
+  it("records a decided question as the Conductor's, with no row in the chat", async () => {
+    const r = rig();
+    r.host.watch(() => {});
+    const work = await watchWork(r);
+    r.host.setAway(true);
+    const put = r.host.askAboutWork(work, [
+      {
+        header: { kind: "header", text: "Failing check" },
+        question: "Fix the test or the code?",
+        options: ["the test", "the code"],
+        multiple: false,
+        file: { kind: "none" },
+        whenAway: {
+          kind: "decide",
+          picked: ["the test"],
+          because: "It asserts the old label.",
+        },
+      },
+    ]);
+    if (put.kind !== "away") throw new Error("the human is away");
+    expect(Option.isNone(put.ask)).toBe(true);
+    expect(put.held).toEqual([]);
+    expect(served(r.host).filter((one) => one.kind === "work-ask")).toEqual([]);
+    expect(
+      decisionNamed(theWork(r), "Fix the test or the code?"),
+    ).toMatchObject({ kind: "settled", answer: { from: "away" } });
+  });
+
+  it("refuses a decision the question does not offer, and records nothing", async () => {
+    const r = rig();
+    r.host.watch(() => {});
+    const work = await watchWork(r);
+    const before = theWork(r);
+    expect(
+      refused(() =>
+        r.host.askAboutWork(work, [
+          {
+            header: { kind: "header", text: "Failing check" },
+            question: "Fix the test or the code?",
+            options: ["the test", "the code"],
+            multiple: false,
+            file: { kind: "none" },
+            whenAway: {
+              kind: "decide",
+              picked: ["neither"],
+              because: "Fine.",
+            },
+          },
+        ]),
+      ).kind,
+    ).toBe("not-offered");
+    expect(theWork(r)).toEqual(before);
   });
 });

@@ -1,3 +1,4 @@
+export * from "./away.ts";
 export * from "./folds.ts";
 export * from "./needsYou.ts";
 export * from "./readings.ts";

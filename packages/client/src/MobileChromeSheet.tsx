@@ -22,7 +22,10 @@ import MobileHostRow from "./host/MobileHostRow";
 import { ACTIONS } from "./input/actions";
 import { formatKeybind } from "./input/keyboard";
 import { daemonTransportLive, serverDot } from "./kaval/useDaemonStatus";
-import { useConductorBadge } from "./conductor/useConductorFacts";
+import {
+  useConductorAway,
+  useConductorBadge,
+} from "./conductor/useConductorFacts";
 import {
   enterConductorMode,
   conductorMode,
@@ -48,6 +51,9 @@ const MobileChromeSheet: Component<{
   const pwa = useSurfaceApp();
   // The conversation's one badge — the same derivation the desktop tab wears.
   const badge = useConductorBadge();
+  // ... and the same ONE away derivation: the entry is marked wherever the
+  // conversation is drawn.
+  const away = useConductorAway();
   let settingsTriggerRef!: HTMLButtonElement;
 
   return (
@@ -85,6 +91,7 @@ const MobileChromeSheet: Component<{
         <button
           type="button"
           data-testid="conductor-tab"
+          data-away={away() === null ? undefined : ""}
           data-active={conductorMode() ? "" : undefined}
           aria-current={conductorMode() ? "page" : undefined}
           class="relative flex min-h-[44px] w-full items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
@@ -101,12 +108,14 @@ const MobileChromeSheet: Component<{
           aria-label={ACTIONS.toggleConductor.label}
         >
           {/* The mark carries the accent at rest here too — one destination,
-              one hue, whichever layout you reach it from. */}
+              one hue, whichever layout you reach it from; and hollow while
+              the human is away, off the same shared derivation the desktop
+              tab reads. */}
           <span
             aria-hidden="true"
             classList={{ "text-accent": !conductorMode() }}
           >
-            ◆
+            {away() === null ? "◆" : "◇"}
           </span>
           <span>Conductor</span>
           {/* THE SAME ONE BADGE the desktop tab wears, from the same memo:

@@ -20,9 +20,13 @@
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const cell = vi.hoisted(() => ({ waiting: 0 }));
+const cell = vi.hoisted(() => ({
+  waiting: 0,
+  away: null as { since: string; turnedAway: number } | null,
+}));
 vi.mock("./useConductorFacts", () => ({
   useConductorBadge: () => ({ waiting: () => cell.waiting }),
+  useConductorAway: () => () => cell.away,
 }));
 
 import ConductorTab from "./ConductorTab";
@@ -33,6 +37,7 @@ let root: HTMLElement | undefined;
 
 beforeEach(() => {
   cell.waiting = 0;
+  cell.away = null;
   exitConductorMode();
 });
 
@@ -135,5 +140,20 @@ describe("the conductor's tab", () => {
     // separate values, which is what makes leaving a RETURN.
     expect(sessionStorage.getItem("kolu-active-host")).toBeNull();
     expect(sessionStorage.getItem("kolu-active-chrome-tab")).toBe("conductor");
+  });
+
+  it("goes hollow while the human is away, and says so as data", () => {
+    // Here: the filled mark, and nothing claiming a mode.
+    const here = entryOf(mount());
+    expect(here.textContent).toContain("◆");
+    expect(here.dataset.away).toBeUndefined();
+    // Away: a mode that changes who answers a question is readable from the
+    // chrome bar, without entering the conversation.
+    remount();
+    cell.away = { since: "2026-01-01T23:02:00.000Z", turnedAway: 0 };
+    const gone = entryOf(mount());
+    expect(gone.textContent).toContain("◇");
+    expect(gone.textContent).not.toContain("◆");
+    expect(gone.dataset.away).toBe("");
   });
 });

@@ -1026,14 +1026,18 @@ export const setupMemory = (
   works: ReadonlyArray<Work>,
   host: string,
 ): SetupMemory => {
-  /** Every setup answer, with the harness its role ran on in that work. */
+  /** Every setup answer A PERSON gave, with the harness its role ran on in
+   *  that work. kolu's own hand-over, written beside a decision the
+   *  Conductor made while the human was away (`from: "away"`), is nobody's
+   *  choice, so it is never offered back as their last answer. */
   const answers = works
     .flatMap((work) =>
       work.decisions.flatMap((one) => {
         if (
           one.topic !== "setup" ||
           one.kind !== "settled" ||
-          one.answer.how !== "answered"
+          one.answer.how !== "answered" ||
+          one.answer.from === "away"
         )
           return [];
         const named = roleOfSetupKey(one.key);

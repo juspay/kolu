@@ -370,6 +370,12 @@ Given(
     // moved.
     await turnAgentsOnReady(this);
     await stopEveryOpenWork();
+    // ... AND AWAY OFF. It is the person's, kept across New session by
+    // design, so on the one server a worker serves every scenario, a scenario
+    // that turned it on left every later one away: their own questions
+    // declined, their plan approvals decided. Turning it off writes its
+    // summary into the chat, which the wipe below takes with the rest.
+    await surfaceCall("surface/kolu/conductor/setAway", { on: false });
     // The conversation has to be ON SCREEN to be read — the wipe below opens
     // it anyway, and this step is where a scenario asks for it.
     await enterConductor(this);
@@ -5554,5 +5560,212 @@ When(
       .locator('[data-testid="conductor-mark-signin"]')
       .last()
       .click();
+  },
+);
+
+/* ── Away ──────────────────────────────────────────────────────────────── */
+
+/** The switch in the conversation's header — `role="switch"` with its state
+ *  in `aria-checked`, which is what a person's screen reader reads and what
+ *  these steps read too. It is inside the pane, so a step cannot pass off
+ *  some other page's switch as this one. */
+const AWAY_CONTROL = '[data-testid="conductor-away"]';
+const AWAY = `${PANE} ${AWAY_CONTROL}`;
+
+When("I turn Away {word}", async function (this: KoluWorld, to: string) {
+  assert.ok(to === "on" || to === "off", `Away is turned on or off, not ${to}`);
+  await enterConductor(this);
+  const away = this.page.locator(AWAY);
+  await away.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+  // ONE PRESS EACH WAY, and only when it would change something: the
+  // procedure is idempotent, but a step that pressed regardless would read
+  // as "turn it on" while actually turning it off.
+  const checked = (await away.getAttribute("aria-checked")) === "true";
+  if (checked !== (to === "on")) await away.click();
+  await waitForValue(
+    "the Away switch's aria-checked",
+    async () => (await away.getAttribute("aria-checked")) ?? "absent",
+    to === "on" ? "true" : "false",
+  );
+});
+
+Then(
+  "the Away switch should be {word}",
+  async function (this: KoluWorld, state: string) {
+    assert.ok(
+      state === "on" || state === "off",
+      `the switch is on or off, not ${state}`,
+    );
+    await enterConductor(this);
+    await waitForValue(
+      "the Away switch's aria-checked",
+      async () =>
+        (await this.page.locator(AWAY).getAttribute("aria-checked")) ??
+        "absent",
+      state === "on" ? "true" : "false",
+    );
+    await waitForValue(
+      "the Away control's role",
+      async () =>
+        (await this.page.locator(AWAY).getAttribute("role")) ?? "absent",
+      "switch",
+    );
+  },
+);
+
+/** THE MARK ON THE HOST TAB. A mode that changes who answers a question has
+ *  to be visible from a host tab, so the Conductor's own tab carries
+ *  `data-away` wherever the chrome bar is drawn. */
+Then(
+  "the conductor tab should be marked away",
+  async function (this: KoluWorld) {
+    await waitForCount(this, `${TAB}[data-away]`, 1);
+  },
+);
+
+Then(
+  "the conductor tab should not be marked away",
+  async function (this: KoluWorld) {
+    await waitForCount(this, `${TAB}[data-away]`, 0);
+  },
+);
+
+/** NO FORM WAS PUT TO ANYBODY for this question. A question the Conductor
+ *  decided for itself leaves no row to answer in the chat — the decision is
+ *  on the work instead. Named by its words, because the work's setup form,
+ *  answered earlier in the same chat, is still a question row there. */
+Then(
+  "the chat should show no question {string} about a work",
+  async function (this: KoluWorld, words: string) {
+    await showChat(this);
+    await waitForCount(
+      this,
+      `${TRANSCRIPT} [data-testid="work-question"]:has-text(${JSON.stringify(words)})`,
+      0,
+    );
+  },
+);
+
+/** A HELD QUESTION REACHES YOU EXACTLY AS ONE DOES TODAY: the form stands in
+ *  the chat where it was asked, headed by the words the Conductor used. */
+Then(
+  "the chat should show the question {string} about a work",
+  async function (this: KoluWorld, header: string) {
+    await showChat(this);
+    await waitForAtLeastOne(
+      this,
+      `${TRANSCRIPT} [data-testid="work-question"]:has-text(${JSON.stringify(header)})`,
+    );
+  },
+);
+
+/** A DECISION THE CONDUCTOR MADE ITSELF: recorded like any other, but
+ *  sourced `away` and wearing the tag that says so, so a person reading the
+ *  card months later knows nobody was asked. */
+Then(
+  "the work's decisions should include {string} decided while away",
+  async function (this: KoluWorld, text: string) {
+    await waitForDecision(this, text, '[data-from="away"]', "while away");
+    await waitForDecision(
+      this,
+      "decided while away",
+      '[data-from="away"]',
+      "while away",
+    );
+  },
+);
+
+/** THE SUMMARY kolu writes when Away goes off: ONE notice, several lines.
+ *  Read whitespace-collapsed, so a step says what the line SAYS and not how
+ *  the paragraph happens to wrap. */
+async function awaySummary(world: KoluWorld): Promise<string> {
+  await showChat(world);
+  let inventoryAtTimeout = "(not observed)";
+  return pollFor({
+    observe: async () =>
+      (
+        await world.page
+          .locator(`${TRANSCRIPT} ${ROW}[data-row-kind="notice"]`)
+          .evaluateAll((all) =>
+            all
+              .map((one) => (one.textContent ?? "").replace(/\s+/g, " ").trim())
+              .filter((one) => one.includes("While you were away")),
+          )
+      ).at(-1) ?? "",
+    isDone: (seen) => seen !== "",
+    timeoutMs: POLL_TIMEOUT,
+    onTick: async () => {
+      inventoryAtTimeout = await transcriptInventory(world);
+    },
+    onTimeout: (_last, ms) =>
+      new Error(
+        `no notice said what happened while you were away after ${ms}ms; the transcript holds ${inventoryAtTimeout}`,
+      ),
+  });
+}
+
+Then(
+  "the away summary should say {string}",
+  async function (this: KoluWorld, text: string) {
+    const said = await awaySummary(this);
+    assert.ok(
+      said.includes(text),
+      `the summary does not say ${JSON.stringify(text)}; it reads ${JSON.stringify(said)}`,
+    );
+  },
+);
+
+/** ONE OF KOLU'S OWN LINES in the chat — a notice row — saying this. */
+Then(
+  "the chat should show kolu's notice saying {string}",
+  async function (this: KoluWorld, text: string) {
+    await showChat(this);
+    await waitForAtLeastOne(
+      this,
+      `${TRANSCRIPT} ${ROW}[data-row-kind="notice"]:has-text(${JSON.stringify(text)})`,
+    );
+  },
+);
+
+/** THE SETUP LINE AFTER A DECISION MADE WHILE AWAY: on green reads hand
+ *  over, sourced `away`, and the card says beneath it that kolu set it and
+ *  why — a person who chose merge must not read it as their own answer. */
+Then(
+  "the work's Setup line should say kolu set on green to hand over",
+  async function (this: KoluWorld) {
+    await waitForDecision(
+      this,
+      "hand-over",
+      '[data-key="on-green"][data-from="away"]',
+      "by kolu",
+    );
+    const putBack = await pickToRead(this);
+    await waitForAtLeastOne(
+      this,
+      `${WORK_COLUMN} [data-testid="work-setup-set-by-kolu"]:has-text("set by kolu")`,
+    );
+    await putBack();
+  },
+);
+
+/** ON A PHONE the switch is where it is on a desktop — in the header, which
+ *  both of the phone's tabs carry — and the header's row holds it: a control
+ *  hanging out of its own row is how a crowded header fails first. */
+Then(
+  "the Away switch should be in the conductor's header",
+  async function (this: KoluWorld) {
+    await enterConductor(this);
+    const away = this.page.locator(`${PANE} header ${AWAY_CONTROL}`);
+    await away.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    const row = await this.page.locator(`${PANE} header`).first().boundingBox();
+    const box = await away.boundingBox();
+    assert.ok(
+      row !== null && box !== null,
+      "the header or the switch is not drawn",
+    );
+    assert.ok(
+      box.x >= row.x - 1 && box.x + box.width <= row.x + row.width + 1,
+      `the Away switch (x=${box.x}..${box.x + box.width}) hangs out of the header row (x=${row.x}..${row.x + row.width})`,
+    );
   },
 );

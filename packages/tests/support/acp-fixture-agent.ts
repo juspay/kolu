@@ -804,6 +804,11 @@ const turn = async (
     // ASK, SAY WHAT YOU ASKED, END THE TURN. The call answers at once with
     // the ask's id and nothing else: whatever the human says arrives later,
     // as the wake handled at the top of this function.
+    //
+    // EVERY QUESTION SAYS WHAT HAPPENS IF NOBODY IS THERE (`whenAway`): the
+    // tool refuses one without it. A plan is the Conductor's to approve, so
+    // this one carries a pick and the reason for it; while the human is here
+    // the field is read and not stored, and this is still today's form.
     const answer = await callTool("work_ask", {
       work: lastWork,
       questions: [
@@ -811,6 +816,10 @@ const turn = async (
           header: "Plan approval",
           question: "Approve the plan?",
           options: ["approve", "revise"],
+          whenAway: {
+            decide: ["approve"],
+            because: "The plan covers every point of the request.",
+          },
         },
       ],
     });
@@ -836,6 +845,64 @@ const turn = async (
           question: "Approve the plan?",
           options: ["approve", "revise"],
           file: ".waterfall/plan.md",
+          whenAway: {
+            decide: ["approve"],
+            because: "The plan covers every point of the request.",
+          },
+        },
+      ],
+    });
+    say(`asked: ${answer}`);
+    endTurn(id);
+    return;
+  }
+  if (text === "ask what it can decide") {
+    if (lastWork === null) {
+      say("no work is open");
+      endTurn(id);
+      return;
+    }
+    // A QUESTION THE CONDUCTOR MAY ANSWER ITSELF. Nothing here is
+    // destructive, outward, a merge, a spend, a person's own doing, or a
+    // change to what was asked for — so `whenAway` carries the pick and the
+    // one line behind it. While the human is here it is today's form; while
+    // they are away kolu records it as the Conductor's decision and asks
+    // nobody, and the tool's answer says so.
+    const answer = await callTool("work_ask", {
+      work: lastWork,
+      questions: [
+        {
+          header: "Retry strategy",
+          question: "What should the flaky check do?",
+          options: ["back off", "fail fast"],
+          whenAway: {
+            decide: ["back off"],
+            because: "The plan names no limit.",
+          },
+        },
+      ],
+    });
+    say(`asked: ${answer}`);
+    endTurn(id);
+    return;
+  }
+  if (text === "ask what only I can do") {
+    if (lastWork === null) {
+      say("no work is open");
+      endTurn(id);
+      return;
+    }
+    // A QUESTION THAT NEEDS A PERSON. A deploy trial is `only-you`, so the
+    // question is HELD whatever the switch says: the form stands in the chat
+    // and on the card, and the tab counts it — away or not.
+    const answer = await callTool("work_ask", {
+      work: lastWork,
+      questions: [
+        {
+          header: "Deploy trial",
+          question: "Did the deploy trial pass on your device?",
+          options: ["it passed", "it failed"],
+          whenAway: { hold: "only-you" },
         },
       ],
     });

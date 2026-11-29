@@ -131,6 +131,8 @@ describe("surfaces map — two siblings (the W1 padi seam)", () => {
       // stopped and reopened from its card.
       "stopWork",
       "reopenWork",
+      // ...and the Away switch, which moves kolu's own state.
+      "setAway",
       // ...and where a person left a work's Code view, which asks the agent
       // nothing either.
       "setWorkCodeView",
