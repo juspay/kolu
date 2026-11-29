@@ -749,8 +749,9 @@ const HostSelectorStrip: Component = () => {
   // still executing — before the returned JSX assigns any `ref`. A plain
   // variable is read once as `undefined` and never revisited, so the row is
   // never observed, its width stays 0, the budget below goes negative and
-  // every host folds into "⋯ +N" however much room the strip has. Writing the
-  // element from the `ref` re-runs the compute the frame it lands.
+  // every host but the active one folds into "⋯ +N" however much room the
+  // strip has. Writing the element from the `ref` re-runs the compute the
+  // frame it lands.
   const [containerEl, setContainerEl] = createSignal<HTMLDivElement>();
   const [containerWidth, setContainerWidth] = createSignal(0);
   createResizeObserver(containerEl, (rect) => setContainerWidth(rect.width));

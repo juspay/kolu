@@ -675,8 +675,10 @@ const RepoSection: Component<{
   flatIndexOf: ReadonlyMap<TerminalId, number>;
   /** Section-level sortable wiring: `ref + style` from the consumer's
    *  `createSortable(name)`, forwarded to the DockSection root via the
-   *  package's own sockets — the package's layout, our drag. */
-  sectionRef: HTMLElement | ((el: HTMLElement) => void);
+   *  package's own sockets — the package's layout, our drag. A ref is a
+   *  FUNCTION in Solid 2 — never an element — so this socket takes only the
+   *  callback the sortable hands out. */
+  sectionRef: (el: HTMLElement) => void;
   sectionStyle: JSX.CSSProperties;
   /** Section-level drag handle from `createSortable(name)` — the header's
    *  identity chrome (monogram, name, tally: the touches that have no click
