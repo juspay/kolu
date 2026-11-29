@@ -151,7 +151,6 @@ import {
   isConductorDeclaredError,
 } from "kolu-common/conductorErrors";
 import type { MemberReading, WorkCodeView } from "kolu-common/works";
-import type { FleetWorkAsked } from "kolu-mcp";
 import { splitFleetTerminalRef } from "kolu-mcp/fleetRef";
 import {
   ABOUT_WORK,
@@ -207,6 +206,7 @@ import {
   type WhenAway,
   type WhenAwayFault,
   whenAwayFaults,
+  type WorkAsked,
 } from "kolu-work";
 import type { Logger } from "pino";
 import { dropSuperseded } from "./askNews.ts";
@@ -568,7 +568,7 @@ export interface ConductorHost {
       /** What happens to it while the human is away. */
       readonly whenAway: WhenAway;
     }>,
-  ) => FleetWorkAsked;
+  ) => WorkAsked;
   /** THE HUMAN'S REPLY to one of those questions, from whichever face they
    *  were looking at. Records what it settles, moves the row in the chat, and
    *  WAKES the conversation with what they said — which is the only way an
@@ -1101,11 +1101,6 @@ const hadATurn = (rows: ReadonlyArray<ConductorRow>): boolean => {
   return false;
 };
 
-/** The label a question about the work is drawn under — its header, or the
- *  question itself when it has none. */
-const headerWords = (question: AboutWorkQuestion): string =>
-  question.header.kind === "header" ? question.header.text : question.question;
-
 /** WHY ONE `whenAway` CANNOT BE RECORDED, in the words `work_ask` refuses
  *  with. */
 const faultWords = (fault: WhenAwayFault): string => {
@@ -1326,9 +1321,10 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
    *  browser has to know which a question is the moment it appears — the
    *  work's own record can arrive after it — so they travel as two lists.
    *
-   *  WHILE THE HUMAN IS AWAY `openAsks` is published EMPTY: kolu declines
-   *  each of the agent's own questions as it arrives ({@link declineOwnAsks}),
-   *  so none is a question in front of anybody, and nothing rings for one.
+   *  WHILE THE HUMAN IS AWAY the agent's own questions kolu is declining, or
+   *  has declined, are left out of `openAsks` ({@link declineOwnAsks}): none
+   *  of them is a question in front of anybody, so nothing rings for one. A
+   *  question kolu could NOT decline is published open, because it is.
    *
    *  AND THE GATE IS HERE, answering `true` when it published. A caller
    *  cannot decide "did anything visible move?" for itself without naming
@@ -1338,7 +1334,7 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
    *  out is compared with the one that did. */
   const frameNow = (): ConductorState => ({
     ...state,
-    openAsks: state.away === null ? state.openAsks : [],
+    openAsks: state.openAsks.filter((id) => !declining.has(id)),
     workAsks: works.openAsks(),
   });
 
@@ -1839,41 +1835,61 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
     });
   };
 
-  /** The agent's own questions kolu has declined this Away period, by id —
-   *  so each is answered ONCE, however many frames still name it before the
-   *  harness hears the answer. */
-  const declined = new Set<string>();
+  /** The agent's own questions kolu is declining, or has declined, this Away
+   *  period, by id — so each is answered ONCE, however many frames still
+   *  name it before the harness hears the answer. */
+  const declining = new Set<string>();
+
+  /** ... and the ones it could NOT decline: published open, said in the
+   *  chat, and not tried again on every frame that still names them. */
+  const undeclinable = new Set<string>();
 
   /** WHILE THE HUMAN IS AWAY, THE AGENT'S OWN QUESTIONS ARE DECLINED AT ONCE
    *  — its question tool and its permission requests alike. Either holds the
    *  turn open until a person answers, and while it is open no wake goes out,
    *  so left alone one would freeze the Conductor until morning. Declined is
    *  the only answer kolu gives: a permission is never granted this way.
-   *  Each is counted on `away.turnedAway` and said in the chat. */
+   *
+   *  COUNTED AND SAID ON THE OUTCOME, never before it: `true` is a question
+   *  kolu declined, counted on `away.turnedAway` and said in the chat;
+   *  `false` is one that was already gone, which nobody needs telling about;
+   *  a failure is said in the chat with its reason, and the question is
+   *  published open again so the badge and the bell see it. */
   const declineOwnAsks = (open: ReadonlyArray<string>): void => {
-    const away = state.away;
-    if (away === null) return;
-    const fresh = open.filter((id) => !declined.has(id));
-    if (fresh.length === 0) return;
-    for (const id of fresh) {
-      declined.add(id);
-      ask((agent) => agent.answer(id, null)).catch((err: unknown) => {
-        log.error(
-          { err, ask: id },
-          "kolu-server: the Conductor's own question could not be declined while the human is away",
-        );
-      });
+    if (state.away === null) return;
+    for (const id of open) {
+      if (declining.has(id) || undeclinable.has(id)) continue;
+      declining.add(id);
+      ask((agent) => agent.answer(id, null)).then(
+        (answered) => {
+          if (disposed || !answered) return;
+          const away = state.away;
+          if (away !== null)
+            state = {
+              ...state,
+              away: { ...away, turnedAway: away.turnedAway + 1 },
+            };
+          sayNotice(
+            "You are away, so kolu declined the question the Conductor asked with its own question tool. Nothing waits on it.",
+          );
+          publishState();
+          records.schedule("record");
+        },
+        (err: unknown) => {
+          if (disposed) return;
+          declining.delete(id);
+          undeclinable.add(id);
+          log.error(
+            { err, ask: id },
+            "kolu-server: the Conductor's own question could not be declined while the human is away",
+          );
+          sayNotice(
+            `kolu could not decline the question the Conductor asked with its own question tool, so it is still open: answer it in the chat. The reason: ${sentenceOf(err)}`,
+          );
+          publishState();
+        },
+      );
     }
-    state = {
-      ...state,
-      away: { ...away, turnedAway: away.turnedAway + fresh.length },
-    };
-    sayNotice(
-      fresh.length === 1
-        ? "You are away, so kolu declined the question the Conductor asked with its own question tool. Nothing waits on it."
-        : `You are away, so kolu declined the ${fresh.length} questions the Conductor asked with its own question tool. Nothing waits on them.`,
-    );
-    records.schedule("record");
   };
 
   const UNFINISHED = "it stopped before it finished";
@@ -2670,22 +2686,7 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
           kind: "here",
           ask: asks.put(id, askMessage(work.title, asked), asked).ask,
         };
-      const put = asks.putAway(id, work.title, asked, away.since);
-      return {
-        kind: "away",
-        ask: put.held.length > 0 ? put.ask : null,
-        decided: put.decided.map((one) => ({
-          ask: one.ask,
-          header: headerWords(one.question),
-          picked: one.picked,
-        })),
-        held: put.held.map((one) => ({
-          header: headerWords(one.question),
-          why: one.why,
-          bound: one.bound,
-        })),
-        handedOver: put.handedOver,
-      };
+      return asks.putAway(id, work.title, asked, away.since);
     },
     answerWork: async ({ work, ask, from, reply }) => {
       remembered();
@@ -2911,7 +2912,8 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
         declineOwnAsks(state.openAsks);
       } else if (was !== null) {
         state = { ...state, away: null };
-        declined.clear();
+        declining.clear();
+        undeclinable.clear();
         sayNotice(
           awayDigest(
             works.all(),

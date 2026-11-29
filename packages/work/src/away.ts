@@ -21,7 +21,7 @@
  */
 
 import { Array as Arr, Option } from "effect";
-import { ownDecisionsSince } from "./readings.ts";
+import { ownDecisionsSince, questionLabel } from "./readings.ts";
 import {
   type AboutWorkQuestion,
   askQuestions,
@@ -64,6 +64,56 @@ export type AwayAsked =
       readonly held: ReadonlyArray<AwayHeld>;
       readonly handedOver: boolean;
     };
+
+/** WHAT PUTTING QUESTIONS ABOUT A WORK CAME TO — the answer of the one door,
+ *  read off what it recorded, as `SetupReading` is `work_open`'s. Every face
+ *  takes it from here: the host answers it, `work_ask` renders it.
+ *
+ *  - `here` — the human is here: every question was asked, under `ask`;
+ *  - `away` — each question the Conductor could decide is its own decision,
+ *    under an ask of its own; the rest were held for the human under `ask`
+ *    (none when nothing was held); `bound` marks a question held as `spend`
+ *    because the work already holds {@link AWAY_DECISIONS_PER_WORK} of its
+ *    decisions; `handedOver` says this call turned `onGreen` to
+ *    `hand-over`. Each question is named by its {@link questionLabel}. */
+export type WorkAsked =
+  | { readonly kind: "here"; readonly ask: string }
+  | {
+      readonly kind: "away";
+      readonly ask: Option.Option<string>;
+      readonly decided: ReadonlyArray<{
+        readonly ask: string;
+        readonly header: string;
+        readonly picked: Arr.NonEmptyReadonlyArray<string>;
+      }>;
+      readonly held: ReadonlyArray<{
+        readonly header: string;
+        readonly why: AwayHold;
+        readonly bound: boolean;
+      }>;
+      readonly handedOver: boolean;
+    };
+
+/** What a call PUT while the human is away came to, the held questions
+ *  asked under `ask`. */
+export const awayAsked = (
+  put: Extract<AwayAsked, { readonly kind: "put" }>,
+  ask: string,
+): WorkAsked => ({
+  kind: "away",
+  ask: put.held.length > 0 ? Option.some(ask) : Option.none(),
+  decided: put.decided.map((one) => ({
+    ask: one.ask,
+    header: questionLabel(one.question),
+    picked: one.picked,
+  })),
+  held: put.held.map((one) => ({
+    header: questionLabel(one.question),
+    why: one.why,
+    bound: one.bound,
+  })),
+  handedOver: put.handedOver,
+});
 
 /** QUESTIONS ABOUT THE WORK, PUT WHILE THE HUMAN IS AWAY since `since`.
  *  `ask` is the id the held questions are asked under, when any are. */

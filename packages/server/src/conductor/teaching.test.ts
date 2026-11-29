@@ -670,6 +670,19 @@ describe("while the human is away", () => {
   it("R112: the compaction re-sends the rules with whether the human is away", () => {
     expect(says(WHO, /older part is replaced by a summary/, /away/)).toBe(true);
   });
+
+  it("R116: what it decided is read back in `works`, never decided twice", () => {
+    expect(
+      says(
+        AWAY,
+        /What you decided is in `works`/,
+        /`settledQuestions`/,
+        /`away`/,
+        /after a\s+restart or a compaction/,
+        /never decide a question twice/,
+      ),
+    ).toBe(true);
+  });
 });
 
 describe("the waterfall", () => {

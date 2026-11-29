@@ -20,6 +20,7 @@ import {
   type Work,
   type WorkId,
   workIdOf,
+  type WorkAsked,
 } from "kolu-work";
 import { describe, expect, it } from "vitest";
 import { asking } from "./asking.ts";
@@ -220,16 +221,18 @@ describe("questions put while the human is away", () => {
     picked: ["Approve"],
     because: "It covers the request.",
   };
+  const awayArm = (asked: WorkAsked) => {
+    if (asked.kind !== "away") throw new Error("the human is away");
+    return asked;
+  };
 
   it("says no row and sends no news for a decided question", () => {
     const r = rig();
-    const put = r.asks.putAway(
-      ID,
-      "fix the parser",
-      [about("a", decide)],
-      SINCE,
+    const put = awayArm(
+      r.asks.putAway(ID, "fix the parser", [about("a", decide)], SINCE),
     );
     expect(put.decided).toHaveLength(1);
+    expect(Option.isNone(put.ask)).toBe(true);
     expect(r.said).toEqual([]);
     expect(r.news).toEqual([]);
     expect(r.rows).toEqual([]);
@@ -237,31 +240,36 @@ describe("questions put while the human is away", () => {
 
   it("says its row for a held question", () => {
     const r = rig();
-    const put = r.asks.putAway(
-      ID,
-      "fix the parser",
-      [about("b", { kind: "hold", why: "only-you" })],
-      SINCE,
+    const put = awayArm(
+      r.asks.putAway(
+        ID,
+        "fix the parser",
+        [about("b", { kind: "hold", why: "only-you" })],
+        SINCE,
+      ),
     );
-    expect(r.said).toEqual([{ ask: put.ask, keys: ["b"] }]);
+    expect(r.said).toEqual([{ ask: Option.getOrThrow(put.ask), keys: ["b"] }]);
     expect(r.news).toEqual([]);
   });
 
   it("makes separate asks for a mixed call: one per decided, one for the held", () => {
     const r = rig();
-    const put = r.asks.putAway(
-      ID,
-      "fix the parser",
-      [
-        about("a", decide),
-        about("b", { kind: "hold", why: "request" }),
-        about("c", decide),
-      ],
-      SINCE,
+    const put = awayArm(
+      r.asks.putAway(
+        ID,
+        "fix the parser",
+        [
+          about("a", decide),
+          about("b", { kind: "hold", why: "request" }),
+          about("c", decide),
+        ],
+        SINCE,
+      ),
     );
+    const held = Option.getOrThrow(put.ask);
     const asks = new Set(r.work().decisions.map((one) => one.ask));
     expect(asks.size).toBe(3);
-    expect(put.decided.map((one) => one.ask)).not.toContain(put.ask);
-    expect(r.said).toEqual([{ ask: put.ask, keys: ["b"] }]);
+    expect(put.decided.map((one) => one.ask)).not.toContain(held);
+    expect(r.said).toEqual([{ ask: held, keys: ["b"] }]);
   });
 });

@@ -55,7 +55,12 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ResourceUpdatedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { Effect, Option, Queue, Stream } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type SetupAsk, WorkRefusal } from "kolu-work";
+import {
+  type SettledQuestion,
+  type SetupAsk,
+  type WorkAsked,
+  WorkRefusal,
+} from "kolu-work";
 import { normalisePromptText } from "kolu-agents/vocab";
 import { SAY_STEER_CAP_MS } from "../say.ts";
 import { KOLU_FLEET_EXPOSE, KOLU_MCP_EXPOSE } from "../expose.ts";
@@ -72,7 +77,6 @@ import type {
 } from "./memory.ts";
 import {
   type FleetWatchJoin,
-  type FleetWorkAsked,
   type FleetWorkMemberRow,
   type FleetWorkOpened,
   type FleetWorkRow,
@@ -677,6 +681,9 @@ function fakeWorks(): FleetWorks & {
    *  and writes back what it found. Nothing on this face does it, and the
    *  `works` resource has to show it. */
   sawIn(ref: string, name: string, agent: string | null): void;
+  /** What kolu-server records as the work's settled questions — answered by
+   *  the human, or decided by the Conductor while they were away. */
+  settle(id: string, settled: ReadonlyArray<SettledQuestion>): void;
   /** End a work, as kolu-server would when its PR merged. */
   end(id: string): void;
   readonly saids: string[];
@@ -692,7 +699,7 @@ function fakeWorks(): FleetWorks & {
   }[];
   /** What the next `ask` answers — the human here by default; a case about
    *  Away sets what kolu-server would answer while they are away. */
-  answering: FleetWorkAsked | null;
+  answering: WorkAsked | null;
   readonly notes: { work: string; text: string }[];
   /** What a waterfall role of a seeded work starts on — what `startOf`
    *  answers once kolu-server has judged the saved setup against its offer
@@ -759,6 +766,7 @@ function fakeWorks(): FleetWorks & {
     },
     members: [],
     openQuestions: [],
+    settledQuestions: [],
   });
   const self = {
     rows: () => ({
@@ -863,7 +871,7 @@ function fakeWorks(): FleetWorks & {
       asks.push({ work, questions });
       return self.answering ?? { kind: "here", ask: `ask:${works.size}` };
     },
-    answering: null as FleetWorkAsked | null,
+    answering: null as WorkAsked | null,
     join(
       ref: string,
       work: string,
@@ -938,6 +946,12 @@ function fakeWorks(): FleetWorks & {
         });
         moved();
       }
+    },
+    settle(id: string, settled: ReadonlyArray<SettledQuestion>) {
+      const work = works.get(id);
+      if (work === undefined) throw new Error(`no work ${id}`);
+      works.set(id, { ...work, settledQuestions: settled });
+      moved();
     },
     end(id: string) {
       const work = works.get(id);
@@ -2599,7 +2613,7 @@ describe("the conductor's pieces of work", () => {
       works.seed("work:1");
       works.answering = {
         kind: "away",
-        ask: "ask:held",
+        ask: Option.some("ask:held"),
         decided: [
           { ask: "away:q1", header: "Plan approval", picked: ["approve"] },
         ],
@@ -2645,7 +2659,7 @@ describe("the conductor's pieces of work", () => {
       works.seed("work:1");
       works.answering = {
         kind: "away",
-        ask: null,
+        ask: Option.none(),
         decided: [
           { ask: "away:q1", header: "Plan approval", picked: ["approve"] },
         ],
@@ -2736,6 +2750,7 @@ describe("the conductor's pieces of work", () => {
             since: "2026-01-01",
           },
           openQuestions: [],
+          settledQuestions: [],
           members: [
             {
               ref: `local/${ALPHA_1}`,

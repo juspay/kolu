@@ -249,6 +249,9 @@ interface Spawned {
     askId: string;
     answers: unknown;
   }>;
+  /** What the next answers come back as — `true` (taken) unless a test
+   *  says the question was already gone (`false`) or the call fails. */
+  readonly answerWith: (outcome: boolean | Error) => void;
 }
 
 /** WHICH CONVERSATION a spawn was asked for — the id its opening names, or
@@ -283,6 +286,7 @@ function fakeSpawner(): {
     let taughtAgain = 0;
     const said: string[] = [];
     const answered: Array<{ askId: string; answers: unknown }> = [];
+    let answerOutcome: boolean | Error = true;
     let running: string | null = null;
     let state: HarnessState = {
       ...DEFAULT_CONDUCTOR_STATE,
@@ -328,7 +332,8 @@ function fakeSpawner(): {
       // `answerWork` with nothing waiting on them. What it was handed is kept.
       answer: async (askId, answers) => {
         answered.push({ askId, answers });
-        return true;
+        if (answerOutcome instanceof Error) throw answerOutcome;
+        return answerOutcome;
       },
       signIn: async () => {
         signingIn?.();
@@ -412,6 +417,9 @@ function fakeSpawner(): {
       taughtAgain: () => taughtAgain,
       said: () => said,
       answered: () => answered,
+      answerWith: (outcome) => {
+        answerOutcome = outcome;
+      },
     });
     return harness;
   };
@@ -6027,6 +6035,40 @@ describe("the Away switch", () => {
     expect(r.host.state().away?.turnedAway).toBe(1);
   });
 
+  it("counts and says nothing for a question that was already gone", async () => {
+    const r = rig();
+    await r.host.prompt("hello", [], [], false);
+    const agent = r.spawns[0];
+    if (agent === undefined) throw new Error("the host spawned nothing");
+    agent.answerWith(false);
+    r.host.setAway(true);
+    ownQuestion(agent, ["el-1"]);
+    await drained();
+    expect(agent.answered()).toEqual([{ askId: "el-1", answers: null }]);
+    expect(r.host.state().away?.turnedAway).toBe(0);
+    expect(notices(r)).toEqual([]);
+  });
+
+  it("says a decline that failed, with its reason, and publishes the question open again", async () => {
+    const r = rig();
+    await r.host.prompt("hello", [], [], false);
+    const agent = r.spawns[0];
+    if (agent === undefined) throw new Error("the host spawned nothing");
+    agent.answerWith(new Error("the adapter went away mid-answer"));
+    r.host.setAway(true);
+    ownQuestion(agent, ["el-1"]);
+    await drained();
+    expect(r.host.state().away?.turnedAway).toBe(0);
+    expect(r.host.state().openAsks).toEqual(["el-1"]);
+    expect(notices(r)).toEqual([
+      expect.stringContaining("the adapter went away mid-answer"),
+    ]);
+    // ... and it is not tried again on every frame that still names it.
+    ownQuestion(agent, ["el-1"]);
+    await drained();
+    expect(agent.answered()).toHaveLength(1);
+  });
+
   it("writes one summary when it turns off", () => {
     const r = rig();
     r.host.watch(() => {});
@@ -6059,7 +6101,9 @@ describe("the Away switch", () => {
         },
       },
     ]);
-    expect(put).toMatchObject({ kind: "away", ask: null, held: [] });
+    if (put.kind !== "away") throw new Error("the human is away");
+    expect(Option.isNone(put.ask)).toBe(true);
+    expect(put.held).toEqual([]);
     expect(served(r.host).filter((one) => one.kind === "work-ask")).toEqual([]);
     expect(
       decisionNamed(theWork(r), "Fix the test or the code?"),

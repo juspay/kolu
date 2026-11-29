@@ -36,8 +36,7 @@ import {
   type AskReply,
   askQuestions,
   askWhileAway,
-  type AwayDecided,
-  type AwayHeld,
+  awayAsked,
   dropQuestions,
   hasOpenAsk,
   isPut,
@@ -45,6 +44,7 @@ import {
   type Work,
   type WorkId,
   unneededSetupQuestions,
+  type WorkAsked,
 } from "kolu-work";
 import { askNews, askStanding, stillOpen } from "./askNews.ts";
 import type { AnsweredNews } from "./wakeText.ts";
@@ -125,16 +125,6 @@ export const askMessage = (
     ? (questions[0]?.question ?? title)
     : `About «${title}»`;
 
-/** WHAT A CALL PUT WHILE THE HUMAN IS AWAY DID: what was decided (each
- *  under its own ask), what was held (asked under `ask`, when anything was)
- *  and whether the work now hands over on green. */
-export interface PutAway {
-  readonly ask: string;
-  readonly decided: ReadonlyArray<AwayDecided>;
-  readonly held: ReadonlyArray<AwayHeld>;
-  readonly handedOver: boolean;
-}
-
 /** WHAT A REPLY DID TO AN ASK — the sum every face and the Conductor itself
  *  branch on.
  *
@@ -174,7 +164,7 @@ export interface Asking {
     title: string,
     questions: ReadonlyArray<AboutWorkQuestion>,
     since: string,
-  ) => PutAway;
+  ) => WorkAsked;
   /** The human's reply to one ask, from wherever they gave it — a DECLINE
    *  settles the whole of it, an ANSWER settles the questions it gives a
    *  value for and leaves the rest asked. Answers {@link Answered}. What the
@@ -263,12 +253,7 @@ export const asking = (deps: AskingDeps): Asking => {
       if (held.length > 0)
         deps.said(ask, id, askMessage(title, held), askFields(held));
       deps.store.changed();
-      return {
-        ask,
-        decided: asked.decided,
-        held: asked.held,
-        handedOver: asked.handedOver,
-      };
+      return awayAsked(asked, ask);
     },
 
     answer: ({ id, work, ask, from, reply }) => {

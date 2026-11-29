@@ -60,6 +60,7 @@ import {
   GitStatusOutputSchema,
 } from "kolu-git/schemas";
 import {
+  AnswerFromSchema,
   OnGreenSchema,
   WorkKeySchema,
   WorkModeSchema,
@@ -261,7 +262,9 @@ const FleetSetupAnswerSchema = <S extends Schema.Top>(value: S) =>
  *
  *  `openQuestions` is what the human has been asked and has not answered, in
  *  the words they were asked in: an agent reading its own work must see what
- *  it is waiting on without guessing at an ask id. */
+ *  it is waiting on without guessing at an ask id. `settledQuestions` is
+ *  what has been decided, by the human or — `from: "away"` — by the
+ *  Conductor itself while they were away, so neither is decided twice. */
 export const FleetWorkSchema = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
@@ -276,6 +279,20 @@ export const FleetWorkSchema = Schema.Struct({
   standing: FleetWorkStandingSchema,
   members: Schema.Array(FleetWorkMemberSchema),
   openQuestions: Schema.Array(Schema.String),
+  settledQuestions: Schema.Array(
+    Schema.Struct({
+      header: Schema.String,
+      answer: Schema.String,
+      from: AnswerFromSchema.annotate({
+        description:
+          "Where the answer came from: a face the human answered on (`card`, `chat`, `reader`, `popout`), their request (`request`), an older record (`carried-over`), or `away` — you decided it yourself while the human was away.",
+      }),
+      at: Schema.String,
+    }),
+  ).annotate({
+    description:
+      "Every question about this work that is settled, oldest first: its header, the answer (or `declined`), where it came from and when. Read what was decided here; never decide it again.",
+  }),
 });
 export type FleetWork = typeof FleetWorkSchema.Type;
 

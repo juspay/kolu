@@ -19,8 +19,8 @@
 import type { ConductorAway } from "kolu-common/conductor";
 import {
   needsYou,
-  type OwnDecision,
   ownDecisionsSince,
+  questionLabel,
   type WorkRow,
 } from "kolu-work";
 
@@ -40,10 +40,6 @@ const lasted = (from: string, to: Date): string => {
   if (hours === 0) return `${rest} min`;
   return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
 };
-
-/** The label a decision is drawn under — its header, or its question. */
-const labelOf = (one: OwnDecision): string =>
-  one.header.kind === "header" ? one.header.text : one.question;
 
 export function awayDigest(
   works: ReadonlyArray<WorkRow>,
@@ -75,7 +71,7 @@ export function awayDigest(
     const said = one.answer.said;
     const picked = said.kind === "typed" ? [] : said.picked;
     const because = said.kind === "picked" ? "" : ` — ${said.text}`;
-    return `Decided — «${title}» · ${labelOf(one)}: ${picked.join(", ")}${because}`;
+    return `Decided — «${title}» · ${questionLabel(one)}: ${picked.join(", ")}${because}`;
   });
   const waitingLines = waiting.map(
     (item) => `Waiting on you — «${item.title}» · ${item.wanted}`,

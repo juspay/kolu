@@ -147,14 +147,22 @@ card. Every other work is the same value it was.
 `Question` carries `whenAway` (`record.ts`), a sum of `{ decide, because }`
 and `{ hold }`, whether or not the human is away, so the asker asks ONE way;
 `whenAwayFaults` judges it the same either way (a pick the question does not
-offer, two picks without `multiple`, a reason that is not one trimmed line).
-`hold`'s reasons are `AWAY_HOLDS` (`schema.ts`), the closed list the
+offer, two picks without `multiple`, a reason that breaks
+`AWAY_REASON_CHECKS` — one trimmed line — the rule `work_ask`'s input checks
+with too). `hold`'s reasons are `AWAY_HOLDS` (`schema.ts`), the closed list the
 Conductor is taught — `destructive`, `merge`, `outward`, `spend`,
 `only-you`, `request` — and nothing outside it is the human's. The field
 itself is never written down: the whole stored trace of an own decision is
 `"away"` in `ANSWER_FROM`, which is why no field here had to become optional
 (`noNull.test.ts`), and `ownDecisionsSince(work, since)` (`readings.ts`)
-reads them back — what the bound counts and what the summary lists.
+reads them back — what the bound counts and what the summary lists. What a
+call came to is `WorkAsked` (`away.ts`, `awayAsked` for the away arm), the
+answer every face takes. `setupMemory` reads only what a PERSON chose, so
+kolu's own hand-over is never offered back as their last answer. The readings
+every face names a question with are here too: `questionLabel` (its header,
+or the question), `saidWords` (what was said, in one phrase) and
+`settledQuestions` (every settled question about the work with where its
+answer came from, oldest first — what the `works` resource carries).
 
 **The mechanism does not read the vocabulary.** `schema.ts`, `record.ts`,
 `folds.ts` and `readings.ts` import nothing from `waterfall.ts`; the rules that

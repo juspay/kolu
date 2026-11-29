@@ -13,19 +13,30 @@
 
 import { Option } from "effect";
 import type {
+  AnswerFrom,
   CheckHead,
   Decision,
   EventKind,
   EventOf,
+  Header,
   MergeState,
   PrLink,
   PrOpenedDraft,
+  Said,
   Settled,
   WaterfallRole,
   Work,
   WorkEvent,
 } from "./schema.ts";
 import { isWaterfallRole } from "./schema.ts";
+
+/** THE WORDS A QUESTION ABOUT THE WORK IS NAMED BY — its short header, or
+ *  the whole question when it was given none. The one reading every face
+ *  and every message that names such a question takes. */
+export const questionLabel = (one: {
+  readonly header: Header;
+  readonly question: string;
+}): string => (one.header.kind === "header" ? one.header.text : one.question);
 
 /** The decisions of one ask, in the order they were asked. */
 export const decisionsOfAsk = (

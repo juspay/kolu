@@ -166,10 +166,13 @@ appending what it observes.
   whatever directory the session resumes in, because it is about the person.
   A flip re-teaches the way a memory change does (`teachAgain`, or
   `taught = false` with no harness up), so `./awayBlock.ts` rides the next
-  message. While it is on, `publishState` publishes an EMPTY `openAsks` and
-  every elicitation the harness reports — the Conductor's own question tool,
-  a permission request — is answered `null` once, counted on
-  `away.turnedAway` and said in the chat; turning it off writes
+  message. While it is on, every elicitation the harness reports — the
+  Conductor's own question tool, a permission request — is answered `null`
+  once, and left out of the published `openAsks` while kolu is declining it.
+  It is counted on `away.turnedAway` and said in the chat only when the
+  answer comes back `true`; one already gone (`false`) is neither, and one
+  that fails is said in the chat with its reason and published open again.
+  `askAboutWork` answers `kolu-work`'s `WorkAsked`. Turning Away off writes
   `./awayDigest.ts`'s notice.
 - **A message says what it is ABOUT.** `prompt` takes `ConductorMention`s, each
   a terminal (`host/id`, its name, cwd and intent) or a piece of work (the

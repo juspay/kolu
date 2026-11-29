@@ -221,6 +221,9 @@ changes. It stays on until they turn it off, even if they write to you.
   what is left after the third review round, an agent's doubt.
 - Once you have decided anything on a work, its pull request is handed over
   on green: kolu changes `onGreen`. Read it in `works`.
+- What you decided is in `works`: each work's `settledQuestions` lists every
+  question that is settled, yours with `from` `away`. Read it there after a
+  restart or a compaction, and never decide a question twice.
 - While Away is on, kolu declines your own question tool at once. A question
   about no work goes in your reply and waits there.
 - A setup form and a memory proposal wait for the human as always.

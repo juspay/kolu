@@ -632,6 +632,20 @@ export type AwayHold = typeof AwayHoldSchema.Type;
  *  The next one is held for the human as `spend`. */
 export const AWAY_DECISIONS_PER_WORK = 8;
 
+/** WHY THE CONDUCTOR DECIDES A QUESTION ITSELF while the human is away, as
+ *  it must be said: one line, trimmed, never empty. The one statement of
+ *  that rule — `work_ask`'s input checks a reason with these (beside its own
+ *  description), and the record refuses a reason that breaks them
+ *  (`./record.ts`'s `whenAwayFaults`). */
+export const AWAY_REASON_CHECKS = [
+  Schema.isTrimmed(),
+  Schema.isMinLength(1),
+  Schema.makeFilter((text: string) =>
+    /[\r\n]/.test(text) ? "a reason is one line" : undefined,
+  ),
+] as const;
+export const AwayReasonSchema = Schema.String.check(...AWAY_REASON_CHECKS);
+
 /** Words a person typed, as the record keeps them: trimmed, and never none —
  *  a box left empty is not an answer. */
 export const TypedSchema = Schema.String.check(

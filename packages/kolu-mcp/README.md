@@ -237,7 +237,10 @@ kolu saw in that terminal, how it joined, who is DRIVING it (`driver`:
 to type into, and not to be sent input until a wake says it was handed back),
 and the ref's host *as this fleet
 stands now* (`host` / `hostName` / `hostState`, all three `null` for a host
-that is no longer a member), plus any question still open with the human; the
+that is no longer a member), plus any question still open with the human and
+every question already settled (`settledQuestions`: its header, the answer or
+`declined`, where it came from — `away` for one the Conductor decided itself
+while the human was away — and when, oldest first); the
 last few FINISHED works follow, with their outcomes. **`onGreen` is read here
 and nowhere else** — it is a decision on the work, so the script consults the
 record rather than its own memory of what was agreed. The works belong to kolu
@@ -323,7 +326,8 @@ its own, nobody asked, to act on in the same turn — and `held`, asked as
 always under the one `ask` and never to be waited for, decided another way or
 asked again, a question past the work's bound among them as `spend` with
 `bound` set; `handedOver` says this call turned the work's `onGreen` to
-`hand-over`. `work_adopt { id, work, role }` adds
+`hand-over`. What the call came to is `kolu-work`'s `WorkAsked`, which the
+host answers and this face renders. `work_adopt { id, work, role }` adds
 a terminal that was already running (refusing a malformed reference, a host
 that is not connected, a terminal that is not in its host's roster, and a work
 that is unknown or already ended — a watch on something that does not exist is

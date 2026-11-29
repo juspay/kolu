@@ -46,7 +46,7 @@ import { Effect, Option, Schema } from "effect";
 import {
   AWAY_DECISIONS_PER_WORK,
   AWAY_HOLDS,
-  type AwayHold,
+  AWAY_REASON_CHECKS,
   AwayHoldSchema,
   type Driver,
   type Given,
@@ -61,6 +61,8 @@ import {
   type Standing,
   type WaterfallRole,
   type WhenAway,
+  type WorkAsked,
+  type SettledQuestion,
   type WorkMode,
   WorkModeSchema,
   type Outcome,
@@ -133,6 +135,11 @@ export interface FleetWorkRow {
   readonly standing: Standing;
   readonly members: ReadonlyArray<FleetWorkMemberRow>;
   readonly openQuestions: ReadonlyArray<string>;
+  /** EVERY QUESTION ABOUT IT THAT IS SETTLED, oldest answer first —
+   *  `kolu-work`'s {@link SettledQuestion}: what was decided and by whom,
+   *  so the Conductor reads back after a restart or a compaction what the
+   *  human answered and what it decided itself while they were away. */
+  readonly settledQuestions: ReadonlyArray<SettledQuestion>;
 }
 
 /** A finished work, as the resource still names it: enough to say what
@@ -182,33 +189,6 @@ export interface FleetWorkOpened {
   /** ... and `true` when it had ended and this call brought it back. */
   readonly reopened: boolean;
 }
-
-/** A question put, and what happened to it. While the human is HERE every
- *  question is asked, under `ask`. While they are AWAY each question the
- *  Conductor could decide was recorded as its own decision, each under an
- *  ask of its own, and the rest were held for the human under `ask` — none
- *  when nothing was held. */
-export type FleetWorkAsked =
-  | { readonly kind: "here"; readonly ask: string }
-  | {
-      readonly kind: "away";
-      readonly ask: string | null;
-      readonly decided: ReadonlyArray<{
-        readonly ask: string;
-        readonly header: string;
-        readonly picked: ReadonlyArray<string>;
-      }>;
-      readonly held: ReadonlyArray<{
-        readonly header: string;
-        readonly why: AwayHold;
-        /** Held as `spend` because this work already holds
-         *  {@link AWAY_DECISIONS_PER_WORK} of the Conductor's decisions
-         *  this Away period, whatever the question said. */
-        readonly bound: boolean;
-      }>;
-      /** Whether this call turned the work's `onGreen` to `hand-over`. */
-      readonly handedOver: boolean;
-    };
 
 /** The Conductor's pieces of work, as the fleet face reaches them.
  *  kolu-server owns them — this is only the door. */
@@ -265,14 +245,14 @@ export interface FleetWorks {
     readonly model: string;
     readonly launch: AgentModelLaunch;
   }>;
-  /** Ask the human something about a work — and answer at once: what was
-   *  asked, and, while the human is away, what was decided and what was held
-   *  ({@link FleetWorkAsked}). An answer comes back as a wake. The questions
-   *  arrive in the record's own arms: the tool's optional JSON fields are
-   *  turned into them at the edge ({@link workAskTool}), so nothing below
-   *  this door has to decide what a missing header means. Refused, with
-   *  nothing recorded, for a `whenAway` that decides something the question
-   *  does not offer. */
+  /** Ask the human something about a work — and answer at once with what
+   *  that came to, `kolu-work`'s own reading of it ({@link WorkAsked}): what
+   *  was asked, and, while the human is away, what was decided and what was
+   *  held. An answer comes back as a wake. The questions arrive in the
+   *  record's own arms: the tool's optional JSON fields are turned into them
+   *  at the edge ({@link workAskTool}), so nothing below this door has to
+   *  decide what a missing header means. Refused, with nothing recorded, for
+   *  a `whenAway` that decides something the question does not offer. */
   ask(
     work: string,
     questions: ReadonlyArray<{
@@ -283,7 +263,7 @@ export interface FleetWorks {
       readonly file: QuestionFile;
       readonly whenAway: WhenAway;
     }>,
-  ): FleetWorkAsked;
+  ): WorkAsked;
   /** A terminal joins a work in a role, saying how it got there. Idempotent:
    *  a terminal already in that work keeps the role it was given first. */
   join(ref: string, work: string, role: WorkRole, joined: FleetWatchJoin): void;
@@ -494,60 +474,40 @@ const WorkOpenArgsSchema = Schema.Struct({
 type WorkOpenArgs = typeof WorkOpenArgsSchema.Type;
 
 /** `whenAway`, as the tool's JSON says it: `{ decide, because }` or
- *  `{ hold }`, exactly one — checked here so a question with neither arm or
- *  both is refused by the decoder, and turned into `kolu-work`'s sum at the
- *  edge ({@link whenAwayOf}). */
-const WhenAwayArgSchema = Schema.Struct({
-  decide: Schema.optionalKey(
-    Schema.NonEmptyArray(Schema.String).annotate({
+ *  `{ hold }`. Two arms, each refusing the other's keys (refused, not
+ *  ignored, as {@link KoluChoiceSetupSchema} refuses `options`), so a
+ *  question with both is refused by the decoder and the sum is in the type.
+ *  The reason's one-line rule is `kolu-work`'s ({@link AWAY_REASON_CHECKS}). */
+const WhenAwayArgSchema = Schema.Union([
+  Schema.Struct({
+    decide: Schema.NonEmptyArray(Schema.String).annotate({
       description:
         "What you would pick while the human is away: one of this question's own `options` (several only with `multiple`). Give `because` with it.",
     }),
-  ),
-  because: Schema.optionalKey(
-    Schema.String.annotate({
+    because: Schema.String.annotate({
       description:
         "Why you would pick it, in one line. Shown on the work's card beside your decision.",
-    }).check(
-      Schema.isTrimmed(),
-      Schema.isMinLength(1),
-      Schema.makeFilter((text: string) =>
-        /[\r\n]/.test(text) ? "`because` is one line" : undefined,
-      ),
-    ),
-  ),
-  hold: Schema.optionalKey(
-    AwayHoldSchema.annotate({
+    }).check(...AWAY_REASON_CHECKS),
+    hold: Schema.optionalKey(Schema.Never),
+  }),
+  Schema.Struct({
+    hold: AwayHoldSchema.annotate({
       description: `Why only the human can decide this, one of: ${AWAY_HOLDS.join(", ")}. Held questions wait for them.`,
     }),
-  ),
-})
-  .annotate({
-    description:
-      "What happens to this question if the human is away: `{ decide, because }` — what you would pick and why — or `{ hold }` — which reason makes it theirs. Exactly one of the two. Required on every question, whether they are away or not.",
-  })
-  .check(
-    Schema.makeFilter((arg) =>
-      (
-        arg.hold === undefined
-          ? arg.decide !== undefined && arg.because !== undefined
-          : arg.decide === undefined && arg.because === undefined
-      )
-        ? undefined
-        : "`whenAway` is either `{ decide, because }` or `{ hold }` — exactly one of the two",
-    ),
-  );
+    decide: Schema.optionalKey(Schema.Never),
+    because: Schema.optionalKey(Schema.Never),
+  }),
+]).annotate({
+  description:
+    "What happens to this question if the human is away: `{ decide, because }` — what you would pick and why — or `{ hold }` — which reason makes it theirs. Exactly one of the two. Required on every question, whether they are away or not.",
+});
 type WhenAwayArg = typeof WhenAwayArgSchema.Type;
 
 /** The tool's `whenAway`, as `kolu-work`'s sum. */
-const whenAwayOf = (arg: WhenAwayArg): WhenAway => {
-  if (arg.hold !== undefined) return { kind: "hold", why: arg.hold };
-  if (arg.decide !== undefined && arg.because !== undefined)
-    return { kind: "decide", picked: arg.decide, because: arg.because };
-  throw new Error(
-    "work_ask: a `whenAway` with neither arm passed its schema's check",
-  );
-};
+const whenAwayOf = (arg: WhenAwayArg): WhenAway =>
+  arg.hold === undefined
+    ? { kind: "decide", picked: arg.decide, because: arg.because }
+    : { kind: "hold", why: arg.hold };
 
 const WorkAskArgsSchema = Schema.Struct({
   work: Schema.String.annotate({
@@ -1089,7 +1049,10 @@ export function workAskTool(works: FleetWorks): BespokeTool {
             asked.held.some((one) => one.bound) ? [BOUND_SAID] : [],
           ].flat();
           return {
-            ...(asked.ask === null ? {} : { ask: asked.ask }),
+            ...Option.match(asked.ask, {
+              onNone: () => ({}),
+              onSome: (ask) => ({ ask }),
+            }),
             decided: asked.decided,
             held: asked.held,
             said: said.join(" "),

@@ -20,7 +20,7 @@
  * own that disagrees with that map.
  */
 
-import { Array as Arr, Option } from "effect";
+import { Array as Arr, Option, Schema } from "effect";
 import {
   holdStep,
   isCheckEvent,
@@ -33,6 +33,7 @@ import {
   ABOUT_WORK,
   type AnsweredFromFace,
   type AnswerFrom,
+  AwayReasonSchema,
   type AwayHold,
   type Asked,
   aboutMember,
@@ -395,6 +396,9 @@ export type WhenAwayFault =
   | { readonly kind: "one-pick"; readonly question: string }
   | { readonly kind: "no-reason"; readonly question: string };
 
+/** Whether a reason is one the record can keep ({@link AwayReasonSchema}). */
+const isAwayReason = Schema.is(AwayReasonSchema);
+
 /** Every fault in these questions' {@link WhenAway} — checked whether or not
  *  the human is away, so a call that would be refused while they are away
  *  is refused while they are here too. */
@@ -413,11 +417,7 @@ export const whenAwayFaults = (
       }));
     if (!one.multiple && when.picked.length > 1)
       faults.push({ kind: "one-pick", question: one.question });
-    if (
-      when.because !== when.because.trim() ||
-      when.because === "" ||
-      /[\r\n]/.test(when.because)
-    )
+    if (!isAwayReason(when.because))
       faults.push({ kind: "no-reason", question: one.question });
     return faults;
   });
