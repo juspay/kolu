@@ -666,6 +666,44 @@ describe("a host's view-state derivations", () => {
 describe("the trail the next boot reads", () => {
   beforeEach(() => localStorage.clear());
 
+  it("ranks a derived landing without reading a clock", async () => {
+    // THE CLOCK STANDS STILL — every reading of it answers the same
+    // millisecond, which is what a busy flush looks like anyway. A fold that
+    // measured the time would hand two landings the same rank, and a gesture
+    // after them a rank BELOW theirs; a fold that only carries order cannot.
+    const now = Date.now();
+    const realNow = Date.now;
+    Date.now = () => now;
+    try {
+      const page = await loadPage({ pick: A, tiles: [A, B, C] });
+      page.view.noteSeededActivation(A);
+      page.flush();
+      // C exits is not what moves it here: the user clicks C, then C goes and
+      // the derivation hands the slot to B — two landings and one gesture,
+      // all inside the frozen millisecond.
+      page.view.writeFocus({ id: C, tileHint: C });
+      page.flush();
+      page.setTiles([A, B]);
+      page.flush();
+      expect(page.view.takeAutoSwitch(C)).toBe(B);
+      page.view.noteAutoSwitch(B);
+      page.flush();
+      page.view.writeFocus({ id: A, tileHint: A });
+      page.flush();
+
+      const local = encodeHostKey(LOCAL_HOST);
+      const stampOf = (id: TerminalId) =>
+        visitedAtOf(page.visits.visits(), local, id);
+      // The order they happened in, strictly — and C is gone from the trail
+      // with its tile, pruned by the click that followed it.
+      expect(stampOf(A)).toBeGreaterThan(stampOf(B));
+      expect(stampOf(B)).toBeGreaterThan(0);
+      expect(page.visits.mruForHost(LOCAL_HOST)).toEqual([A, B]);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
   it("records a landing the derivation made, without writing it", async () => {
     // A cold boot lands on A — an activation, so the fold stamps it, and the
     // trail carries it with no imperative write behind it.

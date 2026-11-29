@@ -39,7 +39,7 @@ import {
   TerminalIdSchema,
   type TerminalId,
 } from "@kolu/terminal-vocab/terminalId";
-import { type Accessor, createEffect, createMemo } from "solid-js";
+import { type Accessor, createEffect, untrack } from "solid-js";
 import { createSharedRoot } from "../createSharedRoot";
 import {
   defaultInvalidWarning,
@@ -241,6 +241,11 @@ export type VisitRecencyApi = {
   ) => void;
   clearHost: (host: HostKey) => void;
   mruForHost: (host: HostKey) => TerminalId[];
+  /** The newest stamp the WRITTEN half carries — the last reading of the
+   *  clock this browser took at a handler. A host's fold ranks its derived
+   *  landings above it without reading a clock of its own (see
+   *  `hostScope/createViewState`'s `derivedLandings`). */
+  writtenCeiling: Accessor<number>;
 };
 
 /** App-lifetime visit store. */
@@ -271,17 +276,25 @@ export const useVisitRecency = createSharedRoot((): VisitRecencyApi => {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
   });
 
+  const writtenCeiling = (): number => written()[0]?.visitedAt ?? 0;
+
   function noteVisit(
     host: HostKey,
     terminalId: TerminalId,
     opts: NoteVisitOptions = {},
   ): void {
+    // THE CLOCK IS READ HERE, in the handler whose gesture caused the visit,
+    // and floored above the WHOLE trail — the derived half included, because
+    // a fold ranks its landings above the newest written stamp it can see
+    // and a gesture made after one of those must still outrank it. Sampled:
+    // a write verb may not subscribe its caller to the trail.
+    const ceiling = untrack(visits)[0]?.visitedAt ?? 0;
     setWritten((prev) =>
       upsertVisit(
         prev,
         encodeHostKey(host),
         terminalId,
-        opts.at ?? Date.now(),
+        opts.at ?? Math.max(Date.now(), ceiling + 1),
         opts.dead,
       ),
     );
@@ -300,5 +313,6 @@ export const useVisitRecency = createSharedRoot((): VisitRecencyApi => {
     noteVisit,
     clearHost,
     mruForHost,
+    writtenCeiling,
   };
 });

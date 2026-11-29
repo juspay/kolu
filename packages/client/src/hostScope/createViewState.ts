@@ -360,16 +360,21 @@ export function createViewState(
   // slot to. Neither has a gesture behind it to write a visit, and writing
   // one from the arm that takes the switch (or seeds the view) relayed the
   // census into the very list that census's readers fold with it — the
-  // judged `EFFECT_RELAY_TEAR`. As a fold the stamp arrives in the SAME flush
-  // the fact moved, and `useVisitRecency` merges it with the written trail,
-  // so the NEXT boot reads it exactly as it reads a click.
+  // judged `EFFECT_RELAY_TEAR`. As a fold the landing arrives in the SAME
+  // flush the fact moved, and `useVisitRecency` merges it with the written
+  // trail, so the NEXT boot reads it exactly as it reads a click.
   //
-  // IDEMPOTENT, which is what makes a clock honest in a derivation: the fold
-  // re-stamps nothing it already holds (the head names the active tile) and
-  // drops what the census no longer lists, so a re-run for an unrelated
-  // reason moves no stamp. `Date.now()` is a fact from outside the graph —
-  // the one a visit IS — taken once per landing, floored above the stamp it
-  // follows so two landings in one millisecond still rank in order.
+  // PURE: no clock. A derivation is a function of its tracked reads, and a
+  // reading of `Date.now()` here would be a measurement dressed as one. What
+  // the fold produces is ORDER — one past the newest stamp the written trail
+  // carries (`writtenCeiling`, the browser's last reading of the clock, taken
+  // at the handler that read it), and one past its own head for the landings
+  // after that. A gesture then outranks every fold before it, because
+  // `noteVisit` floors its own clock above the whole merged trail.
+  //
+  // It drops what the census no longer lists, and re-ranks nothing it
+  // already holds (its head names the active tile), so a run for an
+  // unrelated reason answers the same list.
   const [derivedLandings] = createSignal<readonly VisitEntry[]>(
     (prev = []): readonly VisitEntry[] => {
       const live = new Set(tileIds());
@@ -378,12 +383,9 @@ export function createViewState(
       const tile = activeId();
       if (tile === null || !live.has(tile) || held[0]?.terminalId === tile)
         return held;
+      const after = Math.max(visits.writtenCeiling(), held[0]?.visitedAt ?? 0);
       return [
-        {
-          hostKey: encoded,
-          terminalId: tile,
-          visitedAt: Math.max(Date.now(), (held[0]?.visitedAt ?? 0) + 1),
-        },
+        { hostKey: encoded, terminalId: tile, visitedAt: after + 1 },
         ...held,
       ].slice(0, VISIT_MRU_CAP);
     },
