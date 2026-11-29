@@ -15,7 +15,7 @@
  *  acts on its own press. */
 
 import type { ConductorRow, ConductorState } from "kolu-common/conductor";
-import { type Component, createEffect, createSignal, Show } from "solid-js";
+import { type Component, createSignal, Show } from "solid-js";
 import Tip from "../ui/Tip";
 import { isDesktop } from "../useMobile";
 import ConductorMenu from "./ConductorMenu";
@@ -47,8 +47,6 @@ const ConductorHeader: Component<{
   // held at that instant — `undefined` for a trigger built later.
   const [modelEl, setModelEl] = createSignal<HTMLButtonElement>();
   const [menuEl, setMenuEl] = createSignal<HTMLButtonElement>();
-  const [settingsOpen, setSettingsOpen] = createSignal(false);
-  const [menuOpen, setMenuOpen] = createSignal(false);
   // BOTH POPOVERS WITHDRAW WHEN THE PANE GOES BEHIND A HOST TAB. They are
   // PORTALLED to the document, so they are not hidden by the pane's own
   // `content-visibility` — an open `⋯` panel would stay on screen over
@@ -56,14 +54,17 @@ const ConductorHeader: Component<{
   // is no longer the view. Closing them is the retained pane's side of the
   // bargain: everything IN the pane is kept, everything it put on top of the
   // page is taken back.
+  //
+  // Each flag is EDITABLE STATE RESET BY A SOURCE, which is what the
+  // function form of `createSignal` is: the press writes it, and the pane
+  // going behind a tab takes it back in that same flush — no effect closing
+  // them one pass later.
   const shown = useShown();
-  createEffect(
-    () => shown(),
-    (isShown) => {
-      if (isShown) return;
-      setSettingsOpen(false);
-      setMenuOpen(false);
-    },
+  const [settingsOpen, setSettingsOpen] = createSignal<boolean>(
+    (prev) => shown() && (prev ?? false),
+  );
+  const [menuOpen, setMenuOpen] = createSignal<boolean>(
+    (prev) => shown() && (prev ?? false),
   );
   const usage = () => props.state.usage;
   const identity = () => props.state.identity;

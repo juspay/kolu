@@ -18,11 +18,11 @@ import {
   createSignal,
   createUniqueId,
   For,
-  onCleanup,
   Show,
   untrack,
 } from "solid-js";
 import { Portal, type JSX } from "@solidjs/web";
+import { refWithRelease } from "./refWithRelease";
 import { surface } from "./Surface";
 import { type AnchorSide, useAnchoredPopover } from "./useAnchoredPopover";
 
@@ -147,19 +147,8 @@ export const OptionMenu = <T extends string>(props: {
   /** The panel's ref, AND its clear: the panel lives inside the `<Show>`, so
    *  a closed menu has no panel at all, and BOTH holders — this signal and
    *  the popover's — empty with it rather than keeping the detached subtree
-   *  for the life of the trigger. A ref callback may not register its own
-   *  cleanup (`CLEANUP_IN_FORBIDDEN_SCOPE` — "register it in the factory that
-   *  returns the ref"), so the factory runs under the `<Show>`'s own scope. */
-  const panelElRef = (): ((el: HTMLElement) => void) => {
-    onCleanup(() => {
-      setPanelEl(undefined);
-      releasePanel();
-    });
-    return (el) => {
-      panelRef(el);
-      setPanelEl(el);
-    };
-  };
+   *  for the life of the trigger. `refWithRelease` is called in the JSX
+   *  below, so the owner that takes the element back is the `<Show>`'s own. */
   createEffect(
     () => ({ open: props.open(), panel: panelEl() }),
     ({ open, panel }) => {
@@ -174,7 +163,16 @@ export const OptionMenu = <T extends string>(props: {
     <Show when={props.open()}>
       <Portal>
         <div
-          ref={panelElRef()}
+          ref={refWithRelease<HTMLElement>(
+            (el) => {
+              panelRef(el);
+              setPanelEl(el);
+            },
+            () => {
+              setPanelEl(undefined);
+              releasePanel();
+            },
+          )}
           data-testid={`${props.testIdPrefix}-menu`}
           class={[
             "fixed z-50 flex flex-col",

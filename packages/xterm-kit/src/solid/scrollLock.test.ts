@@ -1,5 +1,11 @@
 import type { Terminal } from "@xterm/xterm";
-import { createEffect, createRoot, createSignal, flush } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createRoot,
+  createSignal,
+  flush,
+} from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createScrollLock, SCROLL_INTENT_WINDOW_MS } from "./scrollLock";
 
@@ -633,6 +639,54 @@ describe("createScrollLock — the write door runs inside the effect phase", () 
     expect(t.trace).toEqual(["w:a1b1a2b2a3b3a4b4a5b5"]);
     expect(t.lock.isLocked()).toBe(false);
     disposeEffect();
+    t.dispose();
+  });
+
+  it("answers unlocked in the setting's own flush, three toggles over", () => {
+    // "Disabled means unlocked" is DERIVED: a reader of `isLocked` learns it
+    // from the write that turned the setting off, in that write's own flush,
+    // and runs exactly once per change — not a second time for a mirror the
+    // disable effect would otherwise write behind it.
+    const [setting, setSetting] = createSignal(true);
+    const t = setup(() => setting());
+    const seen: boolean[] = [];
+    const disposeReader = createRoot((d) => {
+      // A memo in the compute, as the cheatsheet asks: the apply arm then
+      // counts CHANGES, not re-decisions.
+      const locked = createMemo(() => t.lock.isLocked());
+      createEffect(
+        locked,
+        (now) => {
+          seen.push(now);
+        },
+        { name: "scrollLockLockedReader" },
+      );
+      return d;
+    });
+    flush();
+    expect(seen).toEqual([false]);
+    for (const round of [1, 2, 3]) {
+      t.lock.armUserScrollIntent("wheel");
+      t.scrollUp(10);
+      flush();
+      expect(seen.at(-1), `round ${round} engaged`).toBe(true);
+      const runsBeforeDisable = seen.length;
+      setSetting(false);
+      flush();
+      // One run, in this flush: unlocked, and only once.
+      expect(seen.length, `round ${round} runs`).toBe(runsBeforeDisable + 1);
+      expect(seen.at(-1), `round ${round} disabled`).toBe(false);
+      setSetting(true);
+      flush();
+      // Re-enabling finds no latch: the effect cleared the authority.
+      expect(seen.length, `round ${round} re-enabled`).toBe(
+        runsBeforeDisable + 1,
+      );
+    }
+    expect(seen).toEqual([false, true, false, true, false, true, false]);
+    // Nothing was ever held, so the drain wrote nothing.
+    expect(t.trace).toEqual([]);
+    disposeReader();
     t.dispose();
   });
 });

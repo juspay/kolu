@@ -194,11 +194,10 @@ export const DockRow: Component<DockRowProps> = (props) => {
         }
       }}
       class={[
-        `relative grid col-span-full items-center ${s().rowPad} ${DOCK_CARDS_SUBGRID_LEFT_RESTORE} ${s().rowGutter} ${DOCK_ROW_STRIPE_CLASS} text-left cursor-pointer transition-colors duration-150 ${s().rowFocus} ${s().rowPress} ${
-          props.depth === undefined
-            ? "w-full grid-cols-subgrid"
-            : `${DOCK_ROW_GRID} ${DOCK_ROW_GAP}`
-        }`,
+        `relative grid col-span-full items-center ${s().rowPad} ${DOCK_CARDS_SUBGRID_LEFT_RESTORE} ${s().rowGutter} ${DOCK_ROW_STRIPE_CLASS} text-left cursor-pointer transition-colors duration-150 ${s().rowFocus} ${s().rowPress}`,
+        props.depth === undefined
+          ? "w-full grid-cols-subgrid"
+          : `${DOCK_ROW_GRID} ${DOCK_ROW_GAP}`,
         { [SLEEPING_RECEDE_CLASS]: props.pip.sleeping },
       ]}
       // A nested row indents by insetting its own tracks, and it CANNOT do that

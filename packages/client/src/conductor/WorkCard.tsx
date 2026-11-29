@@ -516,13 +516,12 @@ const WorkCard: Component<{
       // on you without being read. A row is one line of its group's table,
       // and its group draws the edges. A work a chip asked for flashes once
       // (`index.css`, `.work-card`).
-      class={
-        flat()
-          ? "work-card min-w-0 scroll-m-3 overflow-hidden bg-surface-0"
-          : `work-card min-w-0 scroll-m-3 overflow-hidden rounded-xl border bg-surface-0 ${
-              at().who === "you" ? "border-alert/55" : "border-edge"
-            }`
-      }
+      class={[
+        "work-card min-w-0 scroll-m-3 overflow-hidden bg-surface-0",
+        { "rounded-xl border": !flat() },
+        { "border-alert/55": !flat() && at().who === "you" },
+        { "border-edge": !flat() && at().who !== "you" },
+      ]}
     >
       <Show
         when={props.shape === "line"}

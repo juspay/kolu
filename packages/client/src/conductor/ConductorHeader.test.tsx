@@ -146,6 +146,31 @@ describe("the header's ⋯", () => {
     expect(at("conductor-menu-panel")).toBeUndefined();
   });
 
+  it("closes BOTH popovers in the hiding's own flush, three rounds over", () => {
+    // Both flags follow `shown()`: the hide is the source that resets them,
+    // so one flush of the hiding write leaves neither panel on the page —
+    // and re-showing the pane opens nothing by itself.
+    const [shown, setShown] = createSignal(true);
+    const { at } = mount({}, shown);
+    for (const round of [1, 2, 3]) {
+      at("conductor-menu")?.click();
+      at("conductor-model")?.click();
+      flush();
+      expect(at("conductor-menu-panel"), `round ${round} menu`).toBeDefined();
+      expect(at("conductor-settings"), `round ${round} settings`).toBeDefined();
+
+      setShown(false);
+      flush();
+      expect(at("conductor-menu-panel"), `round ${round} menu gone`).toBeUndefined();
+      expect(at("conductor-settings"), `round ${round} settings gone`).toBeUndefined();
+
+      setShown(true);
+      flush();
+      expect(at("conductor-menu-panel"), `round ${round} stays shut`).toBeUndefined();
+      expect(at("conductor-settings"), `round ${round} stays shut`).toBeUndefined();
+    }
+  });
+
   it("wipes only after the confirm step", () => {
     const { at } = mount();
     open(at);

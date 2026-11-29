@@ -157,13 +157,17 @@ export function createScrollLock(
     lockMirror();
     return lock;
   };
-  const isLocked = () => lockNow() !== null;
+  /** Locked, as every TRACKED reader asks it. The setting being off IS
+   *  unlocked — a fact derived from `enabled()`, never a state the disable
+   *  effect writes into the mirror. */
+  const isLocked = () => enabled() !== false && lockNow() !== null;
   /** The lock, answered WITHOUT subscribing — for the imperative paths (the
    *  write door, the flush/release path) that are not waiting to be re-run by
    *  a later value. They run inside the effect phase, where a tracked read is
    *  a dev diagnostic (STRICT_READ_UNTRACKED) as well as a pointless
-   *  subscription. Same answer as `isLocked()` by construction: both report
-   *  the plain authority, and only the mirror subscription differs. */
+   *  subscription. It reports the plain authority ALONE: `onScroll` returns
+   *  before reaching it while the setting is off, and the disable effect
+   *  clears the authority, so "off" never leaves a latch behind it. */
   const lockedNow = (): boolean => lock !== null;
 
   /** What the lock is holding back, IN ORDER — flushed on unlock.
@@ -365,18 +369,24 @@ export function createScrollLock(
     setLockState(null);
   }
 
-  // Clear scroll lock when the setting is toggled off. The compute reads ONLY
-  // the setting: the buffer is whatever the door has accumulated by the time
-  // this runs, so the apply arm takes it from the plain authority. Riding it
-  // on the compute instead subscribed this effect to every chunk the door
-  // buffers — a write that lands in the effect phase, so one root write ran
-  // this effect twice (EFFECT_RELAY_TEAR) for a dependency it never needed.
+  // Turning the setting off DRAINS what the door is holding. It does not
+  // announce the unlock: "disabled means unlocked" is derived by `isLocked`
+  // from `enabled()` itself, in the setting's own flush, so no reader waits
+  // for a mirror write this effect would have to make. What is left here is
+  // the drain and the plain authority the imperative paths read.
+  //
+  // The compute reads ONLY the setting: the buffer is whatever the door has
+  // accumulated by the time this runs, so the function takes it from the
+  // plain authority. Riding it on the compute instead subscribed this effect
+  // to every chunk the door buffers — a write that lands in the effect phase,
+  // so one root write ran this effect twice (EFFECT_RELAY_TEAR) for a
+  // dependency it never needed.
   createEffect(
     () => enabled() === false,
     (off) => {
       if (!off) return;
       drain(pendingNow());
-      setLockState(null);
+      lock = null;
     },
     { defer: true, name: "scrollLockDisabled" },
   );

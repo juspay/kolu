@@ -69,9 +69,8 @@ export const DockNeedsYouRow: Component<{
     onClick={() => props.onSelect()}
     title={props.title}
     class={[
-      `flex items-center gap-1.5 w-full rounded-md cursor-pointer text-left transition-colors duration-150 ${DOCK_ROW_FOCUS_RING} ${
-        props.density === "icon" ? "justify-center py-1" : "px-1.5 py-1"
-      }`,
+      `flex items-center gap-1.5 w-full rounded-md cursor-pointer text-left transition-colors duration-150 ${DOCK_ROW_FOCUS_RING}`,
+      props.density === "icon" ? "justify-center py-1" : "px-1.5 py-1",
       { "opacity-70": props.hiddenByFilter ?? false },
     ]}
   >
