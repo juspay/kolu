@@ -603,6 +603,10 @@ createRoot(() => {
       toast.warning(KAVAL_SLOW_MESSAGE, {
         id: KAVAL_SLOW_TOAST_ID,
         duration: Number.POSITIVE_INFINITY,
+        // Dismissible for the same reason the restart notice is: it does not
+        // time out. `slowShown` keeps a re-run of this effect from bringing it
+        // back within the same slow spell.
+        action: { label: "Dismiss", onClick: () => {} },
       });
     } else if (!slow && slowShown) {
       toast.dismiss(KAVAL_SLOW_TOAST_ID);
