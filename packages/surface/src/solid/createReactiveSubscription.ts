@@ -69,10 +69,7 @@ export function createReactiveSubscription<I, T>(
   // and the bound `.use()` hooks reach this primitive and carry the requirement
   // with it; none of them exposes a `signal`, so the advice offers none.
   if (!getOwner())
-    throw noLifetimeRefusal({
-      name: "createReactiveSubscription",
-      acceptsSignal: false,
-    });
+    throw noLifetimeRefusal({ name: "createReactiveSubscription" });
   const [store, setStore] = createStore<{ v: T | undefined }>({ v: undefined });
 
   /** THE INPUT A PUBLISHED FACT ANSWERS FOR, as a SERIAL NUMBER: one per input

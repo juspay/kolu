@@ -293,12 +293,15 @@ export function writeWrappedValue<T>(
   const frame: object = next;
   setStore((draft) => {
     const prev: unknown = draft.v;
+    // No second mergeability check on `prev`: {@link frameMerge} already
+    // answers that question — it returns `null` for anything a merge cannot
+    // reach — and re-asking it here would be the decision restated.
     const merge = frameMerge(prev, frame, arrayKey);
-    if (merge === null || !mergeable(prev)) {
+    if (merge === null) {
       draft.v = next;
       return;
     }
-    merge(prev);
+    merge(prev as object);
   });
 }
 

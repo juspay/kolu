@@ -168,10 +168,7 @@ export function useCell<Name extends string, T, P = T>(
   // shared and does take a `signal`, so its own wording would name a primitive
   // this caller never called and offer an option this hook has no way to accept.
   if (!getOwner())
-    throw noLifetimeRefusal({
-      name: "`.cells.X.use()` (useCell)",
-      acceptsSignal: false,
-    });
+    throw noLifetimeRefusal({ name: "`.cells.X.use()` (useCell)" });
   if (options.authority === "local") {
     return useCellLocal(
       cell as Cell<Name, T & object>,

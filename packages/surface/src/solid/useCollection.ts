@@ -122,10 +122,7 @@ export function useCollection<Name extends string, K, T, I>(
   // has no lifetime.
   const owner = getOwner();
   if (!owner)
-    throw noLifetimeRefusal({
-      name: "`.collections.X.use()` (useCollection)",
-      acceptsSignal: false,
-    });
+    throw noLifetimeRefusal({ name: "`.collections.X.use()` (useCollection)" });
   const lookups = new Map<K, Accessor<Subscription<T> | undefined>>();
   let index: Accessor<Map<K, Subscription<T>>> | undefined;
   function byKey(key: K): Subscription<T> | undefined {
@@ -386,7 +383,6 @@ export function useCollectionDeltas<Name extends string, K, T>(
   if (!getOwner())
     throw noLifetimeRefusal({
       name: "`.collections.X.use()` (useCollectionDeltas)",
-      acceptsSignal: false,
     });
   // THE store, owned here rather than reached through `createSubscription`'s generic
   // reduce: a frame NAMES the keys it touches, and the whole point of this path is to
@@ -685,11 +681,14 @@ export function useCollectionDeltas<Name extends string, K, T>(
   const fold = <A>(
     foldOptions: CollectionFoldOptions<K, T, A>,
   ): Accessor<A | undefined> => {
-    if (getOwner() === null) {
-      throw new Error(
-        "useCollectionDeltas: fold() must be called under a reactive owner — its registration is dropped by that owner's onCleanup, and an ownerless fold would accumulate for the life of the shared collection slot",
-      );
-    }
+    if (getOwner() === null)
+      throw noLifetimeRefusal({
+        name: "`.collections.X.use()` (useCollectionDeltas) fold()",
+        leaks:
+          "its registration is dropped by that owner's onCleanup, and an " +
+          "ownerless fold would accumulate for the life of the shared " +
+          "collection slot.",
+      });
     // ONE holder for the accumulator: `acc` below IS it, and the accessor reads it
     // through a pulse signal. `undefined` reads as "there is no valid
     // accumulator" and means nothing else, so a second seeded/unseeded flag beside

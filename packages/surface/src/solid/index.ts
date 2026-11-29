@@ -35,6 +35,7 @@ export { createKeyedRoot } from "./createKeyedRoot";
 // it, as are kolu's client folds.
 export {
   CHUNK,
+  copyKeys,
   foldEach,
   joinChunks,
   type JoinChunksOptions,

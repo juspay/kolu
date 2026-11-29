@@ -445,30 +445,83 @@ export interface SubscriptionState {
   readonly complete: Accessor<boolean>;
 }
 
-/** The refusal every view-opening primitive throws when the call has neither a
- *  reactive owner nor an `AbortSignal` — one wording, worded from the CALLER.
+/** The refusal every view-opening primitive throws when the call has no
+ *  lifetime — one wording, worded from the CALLER.
  *
  *  `name` is the primitive the consumer actually called, so the message names
- *  something they can find, not the shared seam underneath it. `acceptsSignal`
- *  says whether that primitive exposes `options.signal`: the batched collection
- *  path does not, so its advice stops at "call it from a component / createRoot"
- *  rather than offering an option its caller has no way to spell. */
+ *  something they can find, not the shared seam underneath it. `remedy:
+ *  "signal"` says that primitive exposes `options.signal`: the batched
+ *  collection path does not, so its advice stops at "call it from a component /
+ *  createRoot" rather than offering an option its caller has no way to spell.
+ *
+ *  `leaks` is WHAT an ownerless call would leave standing — the one sentence
+ *  that genuinely differs between primitives, carried as data so a refusal
+ *  whose consequence is neither default (a detached root, a fold accumulating
+ *  for the life of a shared slot) reaches this wording instead of being written
+ *  out again by hand. Omitted, it is the stream view's: a fiber and the wire
+ *  subscription behind it. */
 export function noLifetimeRefusal(caller: {
   name: string;
-  acceptsSignal: boolean;
+  leaks?: string;
+  remedy?: "signal";
 }): Error {
   return new Error(
-    caller.acceptsSignal
+    caller.remedy === "signal"
       ? `${caller.name}: must run under a reactive owner, or be given ` +
-          "`options.signal` — the view's lifetime is one or the other, and with " +
-          "neither nothing can ever interrupt its fiber or close the wire " +
-          "subscription behind it. Call it from a component / createRoot, or " +
-          "pass an AbortSignal."
-      : `${caller.name}: must run under a reactive owner — the owner's ` +
-          "disposal is the only thing that can interrupt the view's fiber and " +
-          "close the wire subscription behind it, so an ownerless view would " +
-          "leak both. Call it from a component / createRoot.",
+          "`options.signal` — " +
+          (caller.leaks ??
+            "the view's lifetime is one or the other, and with " +
+              "neither nothing can ever interrupt its fiber or close the wire " +
+              "subscription behind it.") +
+          " Call it from a component / createRoot, or pass an AbortSignal."
+      : `${caller.name}: must run under a reactive owner — ` +
+          (caller.leaks ??
+            "the owner's disposal is the only thing that can interrupt the " +
+              "view's fiber and close the wire subscription behind it, so an " +
+              "ownerless view would leak both.") +
+          " Call it from a component / createRoot.",
   );
+}
+
+/** THE FIBER SLOT a view-opening primitive here holds: at most one running
+ *  fiber, opened by `open`, under a lifetime that can END for good.
+ *
+ *  The interrupt-safety law lives here once because its wrong half compiles. A
+ *  lifetime that ended before a DEFERRED start (an abort in the same tick as
+ *  the creation) must open no fiber nobody will close. And the view can END
+ *  FROM INSIDE `open`: a source whose first step aborts the external signal, or
+ *  a handler that aborts on the first occurrence, runs before the stopper
+ *  exists, so that `end` found nothing to stop — it is caught here on return.
+ *  Without that re-check the fiber, and the wire subscription its finalizers
+ *  close, outlive the view with no handle left; and since the latch the stopper
+ *  sets is what makes a failure racing the stop silent, the dead view would
+ *  report its exit.
+ *
+ *  `stop` interrupts without latching — a re-arming view's input-change
+ *  teardown. `end` latches: it interrupts and refuses every later start. */
+export function fiberSlot<A extends unknown[]>(
+  open: (...args: A) => () => void,
+): { start: (...args: A) => void; stop: () => void; end: () => void } {
+  /** The running fiber's stopper, while one is running. */
+  let active: (() => void) | undefined;
+  let ended = false;
+  const stop = (): void => {
+    active?.();
+    active = undefined;
+  };
+  return {
+    start: (...args) => {
+      if (ended) return;
+      const stopFiber = open(...args);
+      if (ended) stopFiber();
+      else active = stopFiber;
+    },
+    stop,
+    end: () => {
+      ended = true;
+      stop();
+    },
+  };
 }
 
 /** Drive `source` on its own scoped fiber and report its lifecycle as the three
@@ -532,18 +585,11 @@ export function createStreamLifecycle<T>(
   const [complete, setComplete] = createSignal(false);
   const state: SubscriptionState = { error, pending, complete };
 
-  /** The running fiber's stopper, once {@link start} has run. */
-  let stop: (() => void) | undefined;
-  /** This view's lifetime is OVER — set by {@link end}, and read by {@link start} so
-   *  a lifetime that ended before the deferred start (an abort in the same tick as
-   *  the creation) never opens a fiber nobody will close. */
-  let ended = false;
-
   /** Open the fiber. `runStreamScoped` owns the "a disposed subscription reports
-   *  nothing" rule, so nothing in the handlers re-checks an aborted flag. */
-  const start = (): void => {
-    if (ended) return;
-    const stopFiber = runStreamScoped<T>(source, {
+   *  nothing" rule, so nothing in the handlers re-checks an aborted flag. The
+   *  slot carries the interrupt-safety law (see {@link fiberSlot}). */
+  const fiber = fiberSlot((): (() => void) => {
+    return runStreamScoped<T>(source, {
       onFrame: (item) => {
         options.onFrame(item);
         // Unconditional: writing `false` over `false` is a no-op under the signal's
@@ -570,28 +616,13 @@ export function createStreamLifecycle<T>(
         setPending(false);
       },
     });
-    // The view can END from INSIDE the call above: a source whose first step
-    // aborts the external signal (an opening that cancels its own view) runs
-    // before the stopper exists, so that `end` found nothing to stop. Re-check
-    // here and stop it — the latch the stopper sets is what makes the failure
-    // racing the stop silent, so without this the dead view reports its exit.
-    if (ended) stopFiber();
-    else stop = stopFiber;
-  };
-
-  /** End this view: interrupt the fiber (which runs the stream's finalizers — the
-   *  wire unsubscribe) and refuse any later start. */
-  const end = (): void => {
-    ended = true;
-    stop?.();
-    stop = undefined;
-  };
+  });
 
   if (options.signal) {
     // The signal OWNS the lifetime, so nothing here binds the fiber to the creating
     // owner: the effect below starts it and returns no cleanup.
-    if (options.signal.aborted) ended = true;
-    else options.signal.addEventListener("abort", end, { once: true });
+    if (options.signal.aborted) fiber.end();
+    else options.signal.addEventListener("abort", fiber.end, { once: true });
     // Under an owner, the start still belongs in THAT owner's effect phase — the
     // frames would otherwise be written in its scope, whoever ends the view. With
     // no owner (the case this arm exists for) the inline start is not a fallback
@@ -604,11 +635,11 @@ export function createStreamLifecycle<T>(
       createEffect(
         () => undefined,
         () => {
-          start();
+          fiber.start();
         },
       );
     } else {
-      start();
+      fiber.start();
     }
   } else {
     // The creating owner IS the lifetime: the effect's returned cleanup interrupts
@@ -627,13 +658,16 @@ export function createStreamLifecycle<T>(
     if (!getOwner())
       throw noLifetimeRefusal({
         name: "createSubscription",
-        acceptsSignal: true,
+        remedy: "signal",
       });
     createEffect(
       () => undefined,
       () => {
-        start();
-        return end;
+        fiber.start();
+        // The effect's returned cleanup is this view's end: interrupt the
+        // fiber — which runs the stream's finalizers, the wire unsubscribe —
+        // and refuse any later start.
+        return fiber.end;
       },
     );
   }

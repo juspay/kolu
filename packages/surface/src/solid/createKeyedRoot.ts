@@ -23,18 +23,20 @@ import {
   getOwner,
   mapArray,
 } from "solid-js";
+import { noLifetimeRefusal } from "./createSubscription";
 
 export function createKeyedRoot<K, T>(
   key: Accessor<K>,
   factory: (key: K) => T,
 ): Accessor<T> {
   if (!getOwner()) {
-    throw new Error(
-      "createKeyedRoot must run under a reactive owner — on the flush a key " +
-        "change schedules it disposes the prior key's root (the switch-abort " +
-        "ordering) and would leak a detached root otherwise. Call it inside a " +
-        "component / createRoot.",
-    );
+    throw noLifetimeRefusal({
+      name: "createKeyedRoot",
+      leaks:
+        "on the flush a key change schedules it disposes the prior key's " +
+        "root (the switch-abort ordering) and would leak a detached root " +
+        "otherwise.",
+    });
   }
   // Single-element keyed array. mapArray re-runs `factory` on a KEY change (not when
   // an incidental value rebuilds under the same key — the identity-keying), disposing

@@ -36,6 +36,25 @@ import { type Accessor, createMemo, mapArray } from "solid-js";
 /** Rows per chunk: one chunk memo stays well under the 200-source judge. */
 export const CHUNK = 128;
 
+/** A SUBSCRIPTION'S KEY ARRAY AS A PLAIN LIST, narrowly — the copy every
+ *  membership reading starts from.
+ *
+ *  A keys stream hands back the STORE ARRAY itself (`./createSubscription.ts`
+ *  opens it as a subscription), and iterating a store array in user code costs
+ *  its `length` leaf plus one index leaf per entry — the whole membership, on
+ *  whatever scope walks it, which is the judge this module's header opens
+ *  with. `mapArray` reads the container instead and iterates its backing
+ *  untracked, which is TWO sources however many keys there are, so every
+ *  reading downstream walks a plain array and nothing pays per key for merely
+ *  knowing the membership.
+ *
+ *  The copy is by identity, so it republishes only when the membership moves. */
+export const copyKeys = <K>(
+  /** The copy's name in dev diagnostics. */
+  name: string,
+  keys: Accessor<ReadonlyArray<K>>,
+): Accessor<ReadonlyArray<K>> => mapArray(keys, (key) => key, { name });
+
 /** Two lists holding the SAME members in the same order — the default gate a
  *  chunk and the join close themselves with, for values that carry their own
  *  identity (rows, keys, strings, numbers). A fold whose reading MINTS a fresh
