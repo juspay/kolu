@@ -29,7 +29,7 @@ import {
 } from "solid-js";
 import { sameFields } from "../sameItems";
 import { activeScope } from "../hostScope/hostScopes";
-import { foldEach } from "@kolu/surface/solid";
+import { foldEach, sameMembers } from "@kolu/surface/solid";
 import { activeHost, padiMap } from "../wire";
 import { reprojectTerminalClock } from "./reprojectClock";
 import {
@@ -56,27 +56,6 @@ type RecordPhase = "awaited" | "parked" | "live";
 interface ParentRow {
   readonly id: TerminalId;
   readonly parent: TerminalId | null | undefined;
-}
-
-/** Whether two top-level terminal-id lists are identical — the same ids in the
- *  same order. Serves as the `equals` gate on the `terminalIds` memo below: a
- *  metadata change that leaves the *set* of top-level terminals untouched (the
- *  common case — a git / PR / agent field updating on one terminal) keeps the
- *  prior array reference, so `terminalIds()` stops *notifying* downstream when
- *  the set is unchanged. That spares dependants that key off the reference the
- *  spurious recompute non-display writes (PR / agent / foreground) used to
- *  trigger; display-relevant changes (git / cwd / parentId) still re-run
- *  `displayInfos` via its own field-level subscriptions, as they should. This is
- *  the reactivity keystone of the performance map
- *  (`docs/atlas/.../performance.mdx`). Order is significant — it drives sidebar
- *  position labels — so a reorder must invalidate. A bounded-algorithm leaf,
- *  deliberately domain-specific to terminal ids rather than a generic
- *  array-equality receptacle. */
-export function sameTerminalIdOrder(
-  a: readonly TerminalId[],
-  b: readonly TerminalId[],
-): boolean {
-  return a.length === b.length && a.every((id, i) => id === b[i]);
 }
 
 /** Whether a composed record is a PARKED restore-pending record (W1.R6) — a
@@ -468,15 +447,20 @@ export function useTerminalMetadata(deps: {
   /** Top-level terminal IDs in server-provided order.
    *  Terminals whose metadata hasn't arrived yet are excluded (still loading).
    *
-   *  The `equals` gate keeps the prior array reference whenever a metadata
-   *  change leaves the top-level id set unchanged (the common case), so
-   *  dependants keyed off the reference skip the no-op recompute an unchanged
-   *  set would otherwise trigger — the reactivity keystone of the performance
-   *  map. The accessor re-runs cheaply on each membership change; what it no
-   *  longer does is *notify* downstream when the set is identical. */
+   *  The `sameMembers` gate — the same ids in the same order — keeps the prior
+   *  array reference whenever a metadata change leaves the top-level id set
+   *  unchanged (the common case: a git / PR / agent field updating on one
+   *  terminal), so dependants keyed off the reference skip the no-op recompute
+   *  an unchanged set would otherwise trigger — the reactivity keystone of the
+   *  performance map (`docs/atlas/.../performance.mdx`). The accessor re-runs
+   *  cheaply on each membership change; what it no longer does is *notify*
+   *  downstream when the set is identical. Display-relevant changes (git / cwd
+   *  / parentId) still re-run `displayInfos` via its own field-level
+   *  subscriptions, as they should. Order is significant — it drives sidebar
+   *  position labels — so a reorder must invalidate. */
   const terminalIds = createMemo<TerminalId[]>(() => census().topLevel, {
     name: "useTerminalMetadata.terminalIds",
-    equals: sameTerminalIdOrder,
+    equals: sameMembers,
   });
 
   /** Every descendant of a root tile, flattened, in server-provided order.
@@ -491,7 +475,7 @@ export function useTerminalMetadata(deps: {
       const next = new Map(census().splits);
       for (const [id, ids] of next) {
         const old = prev?.get(id);
-        if (old && sameTerminalIdOrder(old, ids)) next.set(id, old);
+        if (old && sameMembers(old, ids)) next.set(id, old);
       }
       return next;
     },

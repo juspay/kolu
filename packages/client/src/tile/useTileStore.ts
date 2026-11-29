@@ -40,7 +40,7 @@ export const useTileStore = createSharedRoot(() => {
 
   /** The ordered tile ids — the canvas `<For>` source and the dock/switcher
    *  set. Re-exposes the terminal store's stabilized `terminalIds()` memo
-   *  VERBATIM (TileId === TerminalId), so the `sameTerminalIdOrder`
+   *  VERBATIM (TileId === TerminalId), so the `sameMembers`
    *  reference-stability keystone (#1425) is inherited rather than
    *  re-implemented: a metadata-only tick that leaves the tile set unchanged
    *  still does NOT notify the canvas / dock / mode. PR 2 merges sleeping tile

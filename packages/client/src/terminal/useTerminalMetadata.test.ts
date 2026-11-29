@@ -117,11 +117,8 @@ vi.mock("solid-sonner", () => ({
 import type { TerminalKey } from "@kolu/terminal-vocab/terminalKey";
 import type { TerminalDisplayInfo } from "./terminalDisplay";
 import type { PaneNode } from "./terminalTree";
-import {
-  mergeDisplayInfo,
-  sameTerminalIdOrder,
-  useTerminalMetadata,
-} from "./useTerminalMetadata";
+import { sameMembers } from "@kolu/surface/solid";
+import { mergeDisplayInfo, useTerminalMetadata } from "./useTerminalMetadata";
 
 const tids = (...xs: string[]) => xs as TerminalId[];
 /** Solid flushes `createEffect` on a microtask; a macrotask tick drains it.
@@ -206,35 +203,29 @@ describe("root-ancestor flatten vs nested pane tree (#2059)", () => {
   });
 });
 
-describe("sameTerminalIdOrder", () => {
+describe("sameMembers, as the terminal-id order gate", () => {
   it("is true for the same ids in the same order", () => {
-    expect(sameTerminalIdOrder(tids("a", "b", "c"), tids("a", "b", "c"))).toBe(
-      true,
-    );
+    expect(sameMembers(tids("a", "b", "c"), tids("a", "b", "c"))).toBe(true);
   });
 
   it("is true for two empty lists", () => {
-    expect(sameTerminalIdOrder(tids(), tids())).toBe(true);
+    expect(sameMembers(tids(), tids())).toBe(true);
   });
 
   it("is false when the order differs (position labels depend on order)", () => {
-    expect(sameTerminalIdOrder(tids("a", "b"), tids("b", "a"))).toBe(false);
+    expect(sameMembers(tids("a", "b"), tids("b", "a"))).toBe(false);
   });
 
   it("is false when an id is added", () => {
-    expect(sameTerminalIdOrder(tids("a", "b"), tids("a", "b", "c"))).toBe(
-      false,
-    );
+    expect(sameMembers(tids("a", "b"), tids("a", "b", "c"))).toBe(false);
   });
 
   it("is false when an id is removed", () => {
-    expect(sameTerminalIdOrder(tids("a", "b", "c"), tids("a", "b"))).toBe(
-      false,
-    );
+    expect(sameMembers(tids("a", "b", "c"), tids("a", "b"))).toBe(false);
   });
 
   it("is false when an id is swapped for another", () => {
-    expect(sameTerminalIdOrder(tids("a", "b"), tids("a", "x"))).toBe(false);
+    expect(sameMembers(tids("a", "b"), tids("a", "x"))).toBe(false);
   });
 });
 
@@ -242,7 +233,7 @@ describe("terminalIds reference stability (the #1422 reactivity keystone)", () =
   // Drives the REAL `terminalIds` memo (not a reconstruction): the
   // signal-backed mock feeds metadata into the hook, and a subscribing effect
   // counts how often a downstream dependant re-runs. The `equals` gate
-  // (`sameTerminalIdOrder`) must keep the prior array reference — so the effect
+  // (`sameMembers`) must keep the prior array reference — so the effect
   // does NOT re-run — when a metadata change leaves the top-level id set
   // identical. This is the regression #1422 guards against.
   // `cwd` is read by the eagerly-computed `displayInfos` memo (via
