@@ -13,7 +13,14 @@
  *  not a popover, so it shares no chrome with this panel. The panel-chrome
  *  itself is shared via `surface()`. */
 
-import { createEffect, createUniqueId, For, Show, untrack } from "solid-js";
+import {
+  createEffect,
+  createSignal,
+  createUniqueId,
+  For,
+  Show,
+  untrack,
+} from "solid-js";
 import { Portal, type JSX } from "@solidjs/web";
 import { surface } from "./Surface";
 import { type AnchorSide, useAnchoredPopover } from "./useAnchoredPopover";
@@ -131,18 +138,28 @@ export const OptionMenu = <T extends string>(props: {
   // in the JSX below.
   const widthClass = () =>
     props.truncate ? "min-w-[180px] max-w-[min(420px,90vw)]" : "min-w-[180px]";
+  /** The panel element, as a signal: a ref runs BEFORE its element is
+   *  attached, so the focus below cannot happen there — it is an effect over
+   *  the element and the open fact, which Solid runs once the DOM is in
+   *  place. Never a microtask. */
+  const [panelEl, setPanelEl] = createSignal<HTMLElement>();
+  createEffect(
+    () => ({ open: props.open(), panel: panelEl() }),
+    ({ open, panel }) => {
+      if (!open || panel === undefined) return;
+      (
+        panel.querySelector<HTMLButtonElement>('[aria-checked="true"]') ??
+        panel.querySelector<HTMLButtonElement>('[role^="menuitem"]')
+      )?.focus();
+    },
+  );
   return (
     <Show when={props.open()}>
       <Portal>
         <div
           ref={(el) => {
             panelRef(el);
-            queueMicrotask(() =>
-              (
-                el.querySelector<HTMLButtonElement>('[aria-checked="true"]') ??
-                el.querySelector<HTMLButtonElement>('[role^="menuitem"]')
-              )?.focus(),
-            );
+            setPanelEl(el);
           }}
           data-testid={`${props.testIdPrefix}-menu`}
           class={`fixed z-50 flex flex-col ${chrome.class} p-1 ${widthClass()} ${props.maxHeight !== undefined ? "overflow-y-auto" : ""}`}

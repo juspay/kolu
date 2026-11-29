@@ -217,4 +217,23 @@ describe("two comment-capturing views mounted at once", () => {
       expect(a.scroll.request()?.commentId).toBe(comment.id);
     });
   });
+
+  /** THE DRAFT TAKES THE KEYBOARD ON THE FLUSH IT IS DRAWN ON — a person
+   *  selects text and types. A ref runs before its element is attached, so
+   *  the focus is an `onSettled` over a setter ref; a timer would leave the
+   *  box unfocused for the frame the person starts typing in. */
+  it("gives the keyboard to the draft's text box as it lands", () => {
+    const a = createCommentView();
+    const b = createCommentView();
+    twoViews(a, b);
+
+    a.composer.open(draft);
+    flush();
+
+    const box = document.querySelector<HTMLTextAreaElement>(
+      "[data-testid=kolu-comment-composer] textarea",
+    );
+    expect(box).not.toBeNull();
+    expect(document.activeElement).toBe(box);
+  });
 });

@@ -5,7 +5,13 @@
  *  iframe) routes through that view's composer, and no other view's. */
 
 import type { SelectionRect } from "@kolu/artifact-sdk/client";
-import { type Component, createMemo, createSignal, Show } from "solid-js";
+import {
+  type Component,
+  createMemo,
+  createSignal,
+  onSettled,
+  Show,
+} from "solid-js";
 import { Portal } from "@solidjs/web";
 import { useComposer } from "./commentView";
 import type { CommentQueue } from "./types";
@@ -74,6 +80,14 @@ export const CommentComposer: Component<{
         const pos = createMemo(() =>
           clampPosition(target().rect, COMPOSER_WIDTH, 180),
         );
+        // THE COMPOSER TAKES THE KEYBOARD when it lands. A ref runs BEFORE
+        // its element is attached, so focusing from inside one does nothing;
+        // `onSettled` is the window after the DOM is in place. The element
+        // arrives through a setter ref, never a timer.
+        const [bodyEl, setBodyEl] = createSignal<HTMLTextAreaElement>();
+        onSettled(() => {
+          bodyEl()?.focus();
+        });
         return (
           <Portal>
             <div
@@ -115,7 +129,7 @@ export const CommentComposer: Component<{
                 "{target().locator.quote}"
               </div>
               <textarea
-                ref={(el) => setTimeout(() => el?.focus(), 0)}
+                ref={setBodyEl}
                 value={body()}
                 onInput={(e) => setBody(e.currentTarget.value)}
                 placeholder="What should the agent change?"
