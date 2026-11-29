@@ -16,14 +16,12 @@ import { createKeySelector } from "../createKeySelector";
 import { createSharedRoot } from "../createSharedRoot";
 
 import { toError } from "@kolu/surface/run-stream";
-import { parseLoopbackUrl } from "@kolu/url-shape";
 import { Effect } from "effect";
 import { hostKeysEqual as sameHost } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
 import { portReach } from "kolu-common/surface";
 import {
   type Component,
-  createEffect,
   createMemo,
   createSignal,
   Match,
@@ -294,14 +292,6 @@ export const PrintedUrlCard: Component<{ target: PrintedUrlCardTarget }> = (
         Effect.ensuring(Effect.sync(() => setBusy(false))),
       );
     });
-
-  // External should never open the card — but if the target drifts, dismiss.
-  createEffect(
-    () => parseLoopbackUrl(props.target.uri) === null,
-    (drifted) => {
-      if (drifted) closePrintedUrlCard();
-    },
-  );
 
   return (
     <Portal>
