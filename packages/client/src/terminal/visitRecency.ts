@@ -39,7 +39,7 @@ import {
   TerminalIdSchema,
   type TerminalId,
 } from "@kolu/terminal-vocab/terminalId";
-import type { Accessor } from "solid-js";
+import { type Accessor, createEffect, createMemo } from "solid-js";
 import { createSharedRoot } from "../createSharedRoot";
 import {
   defaultInvalidWarning,
@@ -169,6 +169,53 @@ export function visitLiveKey(hostKey: string, terminalId: TerminalId): string {
 
 const STORAGE_KEY = "kolu-visit-recency";
 
+/** THE TRAIL'S DERIVED HALF. A landing the user did not make — this browser's
+ *  boot pick, and the survivor an auto-switch hands a departing tile's slot to
+ *  — is a FOLD over the host's focus fact (`hostScope/createViewState`'s
+ *  `derivedLandings`), not a write: writing it meant an effect whose compute
+ *  had just read the terminal census wrote the very list that census's readers
+ *  fold with it, and every one of them ran twice for one change.
+ *
+ *  `hostScopes` lends the live hosts' folds here, once, at module scope — a
+ *  plain function pointer, not a signal, because the lender is built inside a
+ *  keyed root and a write there would be a write in a compute. {@link visits}
+ *  reads it, so the folds are tracked like any other source. A graph with no
+ *  host scopes in it (a unit test of the palette's ranking) answers the
+ *  written trail alone. */
+let lentLandings: () => readonly VisitEntry[] = () => [];
+export function lendDerivedLandings(
+  source: () => readonly VisitEntry[],
+): void {
+  lentLandings = source;
+}
+
+/** The written trail and the derived landings as ONE list: one entry per
+ *  (host, terminal), the newer stamp winning — a gesture on a tile the
+ *  derivation had already landed on is the same visit, said twice — most
+ *  recent first, capped. Pure.
+ *
+ *  A DERIVED landing leads a tie, which the millisecond clock produces often
+ *  enough to matter: it is the landing that is happening NOW, and the written
+ *  entry it ties with is one this browser already had. `sort` is stable, so
+ *  listing the folds first is the whole of that rule. */
+export function mergeVisits(
+  written: readonly VisitEntry[],
+  derived: readonly VisitEntry[],
+  cap: number = VISIT_MRU_CAP,
+): VisitEntry[] {
+  if (derived.length === 0) return [...written];
+  const best = new Map<string, VisitEntry>();
+  for (const entry of [...derived, ...written]) {
+    const key = visitLiveKey(entry.hostKey, entry.terminalId);
+    const held = best.get(key);
+    if (held === undefined || entry.visitedAt > held.visitedAt)
+      best.set(key, entry);
+  }
+  return [...best.values()]
+    .sort((a, b) => b.visitedAt - a.visitedAt)
+    .slice(0, cap);
+}
+
 /** What one activation writes: when it happened, and which of this host's
  *  trailed ids are gone. The caller samples `dead` — it is the only layer
  *  that can ask the live census without subscribing a write verb to it. */
@@ -178,13 +225,14 @@ export type NoteVisitOptions = {
 };
 
 export type VisitRecencyApi = {
-  /** The cross-host trail of GESTURES — an activation, and a close-all's
-   *  clear. A kill writes nothing of its own: a dead id is dropped where the
-   *  trail is READ (`hostScope/createViewState.mruOrder` narrows it to the
-   *  host's live census), and PRUNED from storage by the next activation on
-   *  that host, which carries the dead ids it saw ({@link upsertVisit}'s
-   *  `dead`) — so the {@link VISIT_MRU_CAP} slots hold live history rather
-   *  than the last 50 terminals to die. */
+  /** The cross-host trail: the GESTURES this browser wrote, merged with the
+   *  landings the hosts' derivations folded (see {@link lendDerivedLandings}).
+   *  A kill writes nothing of its own: a dead id is dropped where the trail is
+   *  READ (`hostScope/createViewState.mruOrder` narrows it to the host's live
+   *  census, and the fold drops what the census no longer lists), and PRUNED
+   *  from storage by the next gesture on that host, which carries the dead ids
+   *  it saw ({@link upsertVisit}'s `dead`) — so the {@link VISIT_MRU_CAP}
+   *  slots hold live history rather than the last 50 terminals to die. */
   visits: Accessor<VisitEntry[]>;
   noteVisit: (
     host: HostKey,
@@ -197,12 +245,30 @@ export type VisitRecencyApi = {
 
 /** App-lifetime visit store. */
 export const useVisitRecency = createSharedRoot((): VisitRecencyApi => {
-  const [visits, setVisits] = persistedPref<VisitEntry[]>({
+  const [written, setWritten] = persistedPref<VisitEntry[]>({
     name: STORAGE_KEY,
     fallback: [],
     parse: parseVisitList,
     serialize: (v) => JSON.stringify(v),
     onInvalid: defaultInvalidWarning(STORAGE_KEY, []),
+  });
+  /** The one trail, merged AT THE READ rather than cached in a memo of its
+   *  own: a host scope is born lazily, so a memo that had already answered
+   *  before that birth would hold a trail the new fold is not even a
+   *  dependency of. Read here, every reader tracks the written half and
+   *  whatever folds are joined when IT runs — and the merge is a fold over
+   *  at most {@link VISIT_MRU_CAP} entries. */
+  const visits = (): VisitEntry[] => mergeVisits(written(), lentLandings());
+
+  // THE WHOLE TRAIL IS WHAT THE NEXT BOOT READS, so the merged list is what
+  // goes to storage — the pref above persists only the written half. An
+  // effect, and one that writes NO reactive state: `localStorage` is not a
+  // node in the graph, so a landing the fold recorded reaches the disk with
+  // nothing re-running for it. Created after the pref's own storage effect,
+  // so for a flush that moves both it is this value that lands.
+  createEffect(visits, (entries) => {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
   });
 
   function noteVisit(
@@ -210,7 +276,7 @@ export const useVisitRecency = createSharedRoot((): VisitRecencyApi => {
     terminalId: TerminalId,
     opts: NoteVisitOptions = {},
   ): void {
-    setVisits((prev) =>
+    setWritten((prev) =>
       upsertVisit(
         prev,
         encodeHostKey(host),
@@ -222,7 +288,7 @@ export const useVisitRecency = createSharedRoot((): VisitRecencyApi => {
   }
 
   function clearHost(host: HostKey): void {
-    setVisits((prev) => clearHostVisits(prev, encodeHostKey(host)));
+    setWritten((prev) => clearHostVisits(prev, encodeHostKey(host)));
   }
 
   function mruForHost(host: HostKey): TerminalId[] {

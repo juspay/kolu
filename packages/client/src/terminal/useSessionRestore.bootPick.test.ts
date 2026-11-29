@@ -622,9 +622,10 @@ describe("the visit a derived landing records", () => {
         // is no landing write at all. (A landing written through the
         // ordinary focus path is the restore case above.)
         expect(made.planSetActiveSilently).not.toHaveBeenCalled();
-        // Nothing was written to the trail, and the answer every reader
-        // wants is the fold, which leads with the tile this boot landed on.
-        expect(useVisitRecency().mruForHost(LOCAL_HOST)).not.toContain(pick);
+        // The landing the derivation made is in the trail — folded there, not
+        // written — so the next boot ranks this tile as it ranks a click, and
+        // the MRU leads with it now.
+        expect(useVisitRecency().mruForHost(LOCAL_HOST)[0]).toBe(pick);
         expect(activeScope()?.view.mruOrder()[0]).toBe(pick);
         // Woken by the census, ONCE — there is no second write behind it.
         expect(runs - before).toBe(1);
@@ -677,7 +678,7 @@ describe("the visit a derived landing records", () => {
       // landing is the derivation's: no stamp, no write, and the MRU fold
       // leads with the tile that holds the slot now.
       expect(landed).toEqual([...tiles].reverse());
-      expect(useVisitRecency().mruForHost(LOCAL_HOST)).not.toContain(tiles[0]);
+      expect(useVisitRecency().mruForHost(LOCAL_HOST)[0]).toBe(tiles[0]);
       expect(activeScope()?.view.mruOrder()).toEqual([tiles[0]]);
       expect(spy.setActive.mock.calls.at(-1)).toEqual([tiles[0]]);
       // One run of the reader per departure, never a second for the landing

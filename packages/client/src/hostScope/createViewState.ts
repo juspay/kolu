@@ -55,7 +55,11 @@ import {
 } from "../terminal/focusedTerminal";
 import { descendantsByRoot, sameIdOrder } from "../terminal/terminalTree";
 import { pickAutoSwitchTarget } from "../terminal/autoSwitchTarget";
-import { useVisitRecency } from "../terminal/visitRecency";
+import {
+  useVisitRecency,
+  VISIT_MRU_CAP,
+  type VisitEntry,
+} from "../terminal/visitRecency";
 import { padiRpcOf } from "../wire";
 
 // A terminal that has drawn attention while unwatched carries a dock unread
@@ -119,6 +123,12 @@ export interface HostViewState {
   /** That switch's imperative half: the unread mark. The trail is the derived
    *  MRU's own fold and the report is derived from the active tile. */
   noteAutoSwitch: (tileId: TerminalId) => void;
+  /** The landings this host's DERIVATION made, stamped — the trail's derived
+   *  half, folded from the focus fact and merged into the one cross-host
+   *  trail by `useVisitRecency` (see `lendDerivedLandings`). A gesture's
+   *  visit is written at its handler; this is everything else that became the
+   *  active tile: the boot pick, and an auto-switch's survivor. */
+  derivedLandings: Accessor<readonly VisitEntry[]>;
 }
 
 /** Whether two focus facts name the same pane and the same tile. `TerminalFocus`
@@ -344,6 +354,40 @@ export function createViewState(
   // shared with the attention engine (which clears a mark on a host whose view
   // state may never have been built).
   const attention = attentionRecordOf(encoded);
+
+  // THE LANDINGS THIS HOST'S DERIVATION MADE, FOLDED FROM THE FOCUS FACT —
+  // the boot pick, and the survivor an auto-switch hands a departing tile's
+  // slot to. Neither has a gesture behind it to write a visit, and writing
+  // one from the arm that takes the switch (or seeds the view) relayed the
+  // census into the very list that census's readers fold with it — the
+  // judged `EFFECT_RELAY_TEAR`. As a fold the stamp arrives in the SAME flush
+  // the fact moved, and `useVisitRecency` merges it with the written trail,
+  // so the NEXT boot reads it exactly as it reads a click.
+  //
+  // IDEMPOTENT, which is what makes a clock honest in a derivation: the fold
+  // re-stamps nothing it already holds (the head names the active tile) and
+  // drops what the census no longer lists, so a re-run for an unrelated
+  // reason moves no stamp. `Date.now()` is a fact from outside the graph —
+  // the one a visit IS — taken once per landing, floored above the stamp it
+  // follows so two landings in one millisecond still rank in order.
+  const [derivedLandings] = createSignal<readonly VisitEntry[]>(
+    (prev = []): readonly VisitEntry[] => {
+      const live = new Set(tileIds());
+      const kept = prev.filter((e) => live.has(e.terminalId));
+      const held = kept.length === prev.length ? prev : kept;
+      const tile = activeId();
+      if (tile === null || !live.has(tile) || held[0]?.terminalId === tile)
+        return held;
+      return [
+        {
+          hostKey: encoded,
+          terminalId: tile,
+          visitedAt: Math.max(Date.now(), (held[0]?.visitedAt ?? 0) + 1),
+        },
+        ...held,
+      ].slice(0, VISIT_MRU_CAP);
+    },
+  );
 
   // THIS HOST'S TILE MRU, DERIVED. The persisted trail records ACTIVATIONS —
   // `noteVisit`, and a close-all's clear — and nothing else;
@@ -576,5 +620,6 @@ export function createViewState(
     noteSeededActivation,
     takeAutoSwitch,
     noteAutoSwitch,
+    derivedLandings,
   };
 }

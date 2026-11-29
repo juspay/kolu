@@ -31,9 +31,13 @@
  *  `TerminalCanvas`) read `activeScope()` as a WINDOW onto the owner. */
 
 import { type ScopedByEntry, scopedByEntry } from "@kolu/surface-map/client";
-import type { HostKey } from "kolu-common/hostKey";
-import type { Accessor } from "solid-js";
+import { encodeHostKey, type HostKey } from "kolu-common/hostKey";
+import { type Accessor, createMemo, onCleanup } from "solid-js";
 import { createSharedRoot } from "../createSharedRoot";
+import {
+  lendDerivedLandings,
+  type VisitEntry,
+} from "../terminal/visitRecency";
 import { groundedActiveHost, padiMap } from "../wire";
 import { createBootPick } from "./createBootPick";
 import { createCamera, type HostCamera } from "./createCamera";
@@ -56,6 +60,11 @@ export interface HostScope {
   wire: HostWire;
 }
 
+/** Every LIVE host scope's folded landings, by encoded host — the registry
+ *  the join below reads. Written in `build`, emptied on that owner's
+ *  disposal. */
+const landingFolds = new Map<string, Accessor<readonly VisitEntry[]>>();
+
 const scopes: () => ScopedByEntry<HostKey, HostScope> = createSharedRoot(() =>
   scopedByEntry(
     padiMap,
@@ -75,8 +84,7 @@ const scopes: () => ScopedByEntry<HostKey, HostScope> = createSharedRoot(() =>
       // answered once, and then the tile the camera and focus follow — would be
       // the wrong one for the rest of the session.
       const restore = createSessionRestore(wire.terminalKeys);
-      return {
-        view: createViewState(
+      const view = createViewState(
           host,
           wire.placementOf,
           createBootPick(wire, restore),
@@ -89,7 +97,15 @@ const scopes: () => ScopedByEntry<HostKey, HostScope> = createSharedRoot(() =>
           // on the same fact, so a supervised recycle's drain cannot clamp
           // the selection to an explicit `null` behind the reconcile's back.
           wire.listIsCensus,
-        ),
+      );
+      // Join this host's folded landings to the registry the trail's derived
+      // half is read from, for as long as this owner lives. A PLAIN map: a
+      // signal written from inside a keyed root's build is a write in a
+      // compute, which Solid refuses outright.
+      landingFolds.set(encodeHostKey(host), view.derivedLandings);
+      onCleanup(() => landingFolds.delete(encodeHostKey(host)));
+      return {
+        view,
         prefs: createHostPrefs(host),
         camera: createCamera(),
         restore,
@@ -118,3 +134,20 @@ export const activeScope: Accessor<HostScope | undefined> = () =>
 export function hostScopeOf(host: HostKey): HostScope | undefined {
   return scopes().get(host);
 }
+
+// THE TRAIL'S DERIVED HALF, LENT TO THE ONE STORE THAT KEEPS IT. Every live
+// host folds the landings its own derivation made (`createViewState`'s
+// `derivedLandings`), and `useVisitRecency` merges them with the gestures
+// this browser wrote — so a boot pick and an auto-switch rank on the next
+// boot exactly as a click does, with nothing written from an effect to say
+// so.
+//
+// A plain join over the registry, with no node of its own: whoever reads the
+// trail tracks the folds joined WHEN IT RUNS, so a scope born after some
+// earlier read is not a dependency anybody is missing. A memo here would
+// cache the list from before that birth, and the edge that would invalidate
+// it is the scopes index — the keyed root this registry is written from,
+// which reading here would re-enter.
+lendDerivedLandings(() =>
+  [...landingFolds.values()].flatMap((fold) => fold()),
+);
