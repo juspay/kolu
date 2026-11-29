@@ -2955,7 +2955,7 @@ retirements:
           test: "delivery reports — what a host does with kolu-server's word > a newer landing names what changed in the history; the same set again writes no line"
           note: Human review confirmed this collected test exercises the declared defect surface; CI verifies collection, not behavioral equivalence.
       - file: packages/client/src/agents/watchLanding.test.ts
-        test: "watchLanding > fires once when another package lands, though the value object never changes identity"
+        test: "the landed set > moves once when another package lands, though the value object never changes identity"
         lane: unit
         platforms:
           - linux
@@ -2964,7 +2964,7 @@ retirements:
           - reconciled-store
         reviewEvidence:
           file: packages/client/src/agents/watchLanding.test.ts
-          test: "watchLanding > fires once when another package lands, though the value object never changes identity"
+          test: "the landed set > moves once when another package lands, though the value object never changes identity"
           note: Human review confirmed this collected test exercises the declared defect surface; CI verifies collection, not behavioral equivalence.
     survivorRevisionIds: [revision-be86d57fae51c77c4039]
     sameCodePathEvidence:
@@ -2993,7 +2993,7 @@ retirements:
           test: "delivery reports — what a host does with kolu-server's word > a newer landing names what changed in the history; the same set again writes no line"
           note: Human review confirmed this collected test exercises the declared defect surface; CI verifies collection, not behavioral equivalence.
       - file: packages/client/src/agents/watchLanding.test.ts
-        test: "watchLanding > a first delivery or a change of the stack is not an update"
+        test: "the landed set > a first delivery or a change of the stack is not an update"
         lane: unit
         platforms:
           - linux
@@ -3002,7 +3002,7 @@ retirements:
           - reconciled-store
         reviewEvidence:
           file: packages/client/src/agents/watchLanding.test.ts
-          test: "watchLanding > a first delivery or a change of the stack is not an update"
+          test: "the landed set > a first delivery or a change of the stack is not an update"
           note: Human review confirmed this collected test exercises the declared defect surface; CI verifies collection, not behavioral equivalence.
     survivorRevisionIds: [revision-be86d57fae51c77c4039]
     sameCodePathEvidence:
