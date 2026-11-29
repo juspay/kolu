@@ -194,7 +194,26 @@ async function startPadi(stateRoot: string, waitMs?: number): Promise<Padi> {
   return p;
 }
 
-/** The pid a gate file records (decimal text), or undefined if unreadable. */
+/** Start padi and wait for the kaval it spawns to claim its gate — the arrange
+ *  every kaval-facing case in this file shares. */
+async function startPadiWithKaval(
+  stateRoot: string,
+  waitMs?: number,
+): Promise<{ padi: Padi; kavalGate: string; kavalPid: number }> {
+  const padi = await startPadi(stateRoot, waitMs);
+  const kavalGate = join(dirname(padi.kavalSocket), "kaval.pid");
+  await waitUntil(
+    () => gatePid(kavalGate) !== undefined,
+    15_000,
+    "kaval never came up under the padi",
+  );
+  const kavalPid = gatePid(kavalGate);
+  if (kavalPid === undefined) throw new Error("no kaval pid");
+  return { padi, kavalGate, kavalPid };
+}
+
+/**
+ * The pid a gate file records (decimal text), or undefined if unreadable. */
 function gatePid(gatePath: string): number | undefined {
   try {
     const pid = Number.parseInt(readFileSync(gatePath, "utf8").trim(), 10);
@@ -632,15 +651,11 @@ describeDaemon("padi the process — dial acceptance", () => {
    */
   it("does NOT recycle a kaval that answers late", async () => {
     const stateRoot = makeStateRoot();
-    const p = await startPadi(stateRoot);
-    const kavalGate = join(dirname(p.kavalSocket), "kaval.pid");
-    await waitUntil(
-      () => gatePid(kavalGate) !== undefined,
-      15_000,
-      "kaval never came up under the padi",
-    );
-    const kavalPid = gatePid(kavalGate);
-    if (kavalPid === undefined) throw new Error("no kaval pid to slow down");
+    const {
+      padi: p,
+      kavalGate,
+      kavalPid,
+    } = await startPadiWithKaval(stateRoot);
 
     const conn = await connect(p.socketPath);
     const { id } = await Effect.runPromise(
@@ -710,15 +725,11 @@ describeDaemon("padi the process — dial acceptance", () => {
    */
   it("REPAIRS a comatose kaval by itself — SIGSTOP, no human (#2101 N1)", async () => {
     const stateRoot = makeStateRoot();
-    const p = await startPadi(stateRoot);
-    const kavalGate = join(dirname(p.kavalSocket), "kaval.pid");
-    await waitUntil(
-      () => gatePid(kavalGate) !== undefined,
-      15000,
-      "kaval never came up under the padi",
-    );
-    const comatose = gatePid(kavalGate);
-    if (comatose === undefined) throw new Error("no kaval pid to freeze");
+    const {
+      padi: p,
+      kavalGate,
+      kavalPid: comatose,
+    } = await startPadiWithKaval(stateRoot);
 
     process.kill(comatose, "SIGSTOP");
     try {
@@ -802,15 +813,11 @@ describeDaemon("padi the process — dial acceptance", () => {
    */
   it("a padi restart ADOPTS a kaval that was silent for 12 s", async () => {
     const stateRoot = makeStateRoot();
-    const p1 = await startPadi(stateRoot);
-    const kavalGate = join(dirname(p1.kavalSocket), "kaval.pid");
-    await waitUntil(
-      () => gatePid(kavalGate) !== undefined,
-      15_000,
-      "kaval never came up under the first padi",
-    );
-    const kavalPid = gatePid(kavalGate);
-    if (kavalPid === undefined) throw new Error("no kaval pid");
+    const {
+      padi: p1,
+      kavalGate,
+      kavalPid,
+    } = await startPadiWithKaval(stateRoot);
 
     const conn = await connect(p1.socketPath);
     await Effect.runPromise(
@@ -866,15 +873,11 @@ describeDaemon("padi the process — dial acceptance", () => {
    */
   it("padi binds within its spawner's budget when its kaval is silent for the whole bound", async () => {
     const stateRoot = makeStateRoot();
-    const p1 = await startPadi(stateRoot);
-    const kavalGate = join(dirname(p1.kavalSocket), "kaval.pid");
-    await waitUntil(
-      () => gatePid(kavalGate) !== undefined,
-      15_000,
-      "kaval never came up under the first padi",
-    );
-    const kavalPid = gatePid(kavalGate);
-    if (kavalPid === undefined) throw new Error("no kaval pid");
+    const {
+      padi: p1,
+      kavalGate,
+      kavalPid,
+    } = await startPadiWithKaval(stateRoot);
 
     p1.child.kill("SIGTERM");
     await p1.exited;

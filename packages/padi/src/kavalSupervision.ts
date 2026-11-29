@@ -124,6 +124,24 @@ export const KAVAL_SUPERVISION_SPEC: Record<
   unrepaired: { ceiling: 3, resets: ["wedged", "unreachable"] },
 };
 
+/** The ONE shape of a supervision probe line — the vocabulary every probe in the
+ *  workspace shares (`probe`, `outcome`, `tookMs`, `deadlineMs`), plus whatever
+ *  the particular line adds. Written once so the four lines cannot drift in
+ *  which of those fields they carry. */
+function probeLine(
+  outcome: "answered" | "answered-slow" | "unanswered" | "not-listening",
+  timing: ProbeTiming,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    probe: "supervision",
+    outcome,
+    tookMs: timing.tookMs,
+    deadlineMs: timing.deadlineMs,
+    ...extra,
+  };
+}
+
 export interface KavalSupervisorDeps {
   /** The ONE repair routine — the same `recycleLocalKaval` the "Restart kaval"
    *  button's RPC invokes (one rule, one implementation). Resolves once a fresh
@@ -175,10 +193,11 @@ export function makeKavalSupervisor(
   /** ms epoch of the last probe that got an ANSWER, for the "silent since" the
    *  decision line carries. A failed probe never updates it. */
   let lastAnsweredAt: number | undefined;
-  /** Consecutive failed probes across both failing classes, cleared by an
-   *  answer — the count the "streak cleared" line reports. The ledger keeps the
-   *  authoritative per-class runs; this is only what the journal says. */
-  let failedProbes = 0;
+  /** The current failing STREAK across both classes (`wedged` and `unreachable`
+   *  together), cleared by an answer — what the "streak cleared" line reports.
+   *  Named a streak, not a count: it resets. The ledger keeps the authoritative
+   *  per-class runs; this is only what the journal says. */
+  let failedStreak = 0;
 
   return {
     observe: (observation, timing) =>
@@ -188,41 +207,26 @@ export function makeKavalSupervisor(
         if (observation.kind === "healthy") {
           ledger.success();
           standingDown = false;
-          if (failedProbes > 0) {
+          if (failedStreak > 0) {
             deps.log.info(
-              {
-                probe: "supervision",
-                outcome: "answered",
-                tookMs: timing.tookMs,
-                deadlineMs: timing.deadlineMs,
-                clearedAfterRuns: failedProbes,
-              },
+              probeLine("answered", timing, { clearedAfterRuns: failedStreak }),
               "kaval supervision: the daemon answered — streak cleared",
             );
           } else if (timing.tookMs > timing.slowAfterMs) {
             deps.log.warn(
-              {
-                probe: "supervision",
-                outcome: "answered-slow",
-                tookMs: timing.tookMs,
-                deadlineMs: timing.deadlineMs,
+              probeLine("answered-slow", timing, {
                 slowAfterMs: timing.slowAfterMs,
-              },
+              }),
               "kaval supervision: the daemon answered slowly — alive, nothing restarted",
             );
           } else {
             deps.log.debug(
-              {
-                probe: "supervision",
-                outcome: "answered",
-                tookMs: timing.tookMs,
-                deadlineMs: timing.deadlineMs,
-              },
+              probeLine("answered", timing),
               "kaval supervision: probe answered",
             );
           }
           lastAnsweredAt = Date.now();
-          failedProbes = 0;
+          failedStreak = 0;
           if (pendingRecovery !== undefined) {
             const why =
               pendingRecovery === "wedged" ? "no-answer" : "not-listening";
@@ -237,7 +241,7 @@ export function makeKavalSupervisor(
         }
 
         const verdict = ledger.record(observation.kind);
-        failedProbes += 1;
+        failedStreak += 1;
         const silentForMs =
           lastAnsweredAt === undefined
             ? undefined
@@ -245,17 +249,16 @@ export function makeKavalSupervisor(
         // One line per failed probe with its run: a streak building towards a
         // verdict is the fact an operator needs to see BEFORE the kill.
         deps.log.warn(
-          {
-            probe: "supervision",
-            outcome:
-              observation.kind === "wedged" ? "unanswered" : "not-listening",
-            run: verdict.run,
-            ceiling: verdict.ceiling,
-            tookMs: timing.tookMs,
-            deadlineMs: timing.deadlineMs,
-            silentForMs,
-            err: observation.kind === "wedged" ? observation.err : undefined,
-          },
+          probeLine(
+            observation.kind === "wedged" ? "unanswered" : "not-listening",
+            timing,
+            {
+              run: verdict.run,
+              ceiling: verdict.ceiling,
+              silentForMs,
+              err: observation.kind === "wedged" ? observation.err : undefined,
+            },
+          ),
           `kaval supervision: probe got no answer (run ${verdict.run} of ${verdict.ceiling})`,
         );
         if (!verdict.exhausted) return Effect.void;

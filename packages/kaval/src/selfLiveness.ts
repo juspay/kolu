@@ -166,6 +166,23 @@ function selfProbe(
   );
 }
 
+/** The ONE shape of a self-probe line — the vocabulary every probe in the
+ *  workspace shares, plus whatever the particular line adds. */
+function probeLine(
+  outcome: "answered" | "answered-slow" | "unanswered" | "not-listening",
+  tookMs: number,
+  deadlineMs: number,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    probe: "self",
+    outcome,
+    tookMs,
+    deadlineMs,
+    ...extra,
+  };
+}
+
 export interface KavalSelfLivenessOptions {
   /** The socket this daemon is serving — the address it dials itself at. */
   readonly socketPath: string;
@@ -195,9 +212,10 @@ export function startKavalSelfLiveness(
   const deadlineMs = opts.deadlineMs ?? KAVAL_COMA_DEADLINE_MS;
   const abort = new AbortController();
   let stopped = false;
-  /** Consecutive unanswered probes, cleared by an answer — what the journal's
-   *  "streak cleared" line reports. The ledger keeps the authoritative run. */
-  let failedProbes = 0;
+  /** The current failing STREAK, cleared by an answer — what the journal's
+   *  "streak cleared" line reports. Named a streak, not a count: it resets. The
+   *  ledger keeps the authoritative run. */
+  let failedStreak = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let dueAt = Date.now() + everyMs;
 
@@ -236,40 +254,32 @@ export function startKavalSelfLiveness(
     if (failure === undefined) {
       // An answer is an answer: say when it was slow (worth an operator's
       // attention) and say when a streak just ended, quietly otherwise.
-      if (failedProbes > 0) {
+      if (failedStreak > 0) {
         opts.log.info(
-          {
-            probe: "self",
-            outcome: "answered",
-            tookMs,
-            deadlineMs,
-            clearedAfterRuns: failedProbes,
-          },
+          probeLine("answered", tookMs, deadlineMs, {
+            clearedAfterRuns: failedStreak,
+          }),
           "kaval self-liveness: answered — streak cleared",
         );
       } else if (tookMs > SELF_PROBE_SLOW_MS) {
         opts.log.warn(
-          {
-            probe: "self",
-            outcome: "answered-slow",
-            tookMs,
-            deadlineMs,
+          probeLine("answered-slow", tookMs, deadlineMs, {
             slowAfterMs: SELF_PROBE_SLOW_MS,
-          },
+          }),
           "kaval self-liveness: answered slowly — alive, not exiting",
         );
       } else {
         opts.log.debug(
-          { probe: "self", outcome: "answered", tookMs, deadlineMs },
+          probeLine("answered", tookMs, deadlineMs),
           "kaval self-liveness: probe answered",
         );
       }
-      failedProbes = 0;
+      failedStreak = 0;
       ledger.success();
       schedule();
       return;
     }
-    failedProbes += 1;
+    failedStreak += 1;
     // A refused dial is not the same fact as an accepted one that stayed mute:
     // "nothing is listening" says the listener is gone, "unanswered" says it is
     // there and serving nothing. Same predicate the probe itself uses.
@@ -279,15 +289,11 @@ export function startKavalSelfLiveness(
       // One line per failed probe with its run: a streak building is the fact
       // an operator needs before the exit, not after it.
       opts.log.warn(
-        {
-          probe: "self",
-          outcome,
-          tookMs,
-          deadlineMs,
+        probeLine(outcome, tookMs, deadlineMs, {
           err: failure,
           run: verdict.run,
           ceiling: verdict.ceiling,
-        },
+        }),
         "kaval self-liveness: self-probe failed",
       );
       schedule();
@@ -295,15 +301,11 @@ export function startKavalSelfLiveness(
     }
     stopped = true;
     opts.log.error(
-      {
-        probe: "self",
-        outcome,
-        tookMs,
-        deadlineMs,
+      probeLine(outcome, tookMs, deadlineMs, {
         err: failure,
         run: verdict.run,
         ceiling: verdict.ceiling,
-      },
+      }),
       `FATAL: kaval self-liveness — ${verdict.run} consecutive self-probes failed (ceiling ${verdict.ceiling}). This daemon accepts connections and cannot serve them; exiting non-zero so its padi respawns it, rather than staying comatose.`,
     );
     opts.onExhausted();

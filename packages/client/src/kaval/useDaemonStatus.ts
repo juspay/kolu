@@ -544,6 +544,10 @@ createRoot(() => {
     // The record is keyed by the host's CANONICAL string (`encodeHostKey`) — a `HostKey`
     // object can't itself be a `Record` key.
     const host = encodeHostKey(activeHost());
+    /** One read of the host's daemon status per effect run: all four
+     *  announcements below are facts about the SAME snapshot, and a read per
+     *  announcement was four chances to describe different ones. */
+    const status = localDaemonStatus();
     /** Commit a proven stamp as THIS host's new high-water mark on one rail —
      *  the write all three rails share, so the read and the commit target the
      *  same host and the same shape. */
@@ -553,7 +557,7 @@ createRoot(() => {
         setMarks((prev) => ({ ...prev, [host]: mark }));
       };
     announceReattach(
-      localDaemonStatus(),
+      status,
       reattachAnnouncedAt()[host] ?? 0,
       markFor(setReattachAnnouncedAt),
       (count) =>
@@ -568,7 +572,7 @@ createRoot(() => {
     // terminals ended, so it does not time out; the Dismiss action is what ends
     // it for someone who is reading.
     announceAutoRecovery(
-      localDaemonStatus(),
+      status,
       autoRecoveryAnnouncedAt()[host] ?? 0,
       markFor(setAutoRecoveryAnnouncedAt),
       (why) =>
@@ -583,7 +587,7 @@ createRoot(() => {
     // every clause. Its own per-host mark, for the reason the one above has its
     // own.
     announceLinkRestored(
-      localDaemonStatus(),
+      status,
       linkRestoredAnnouncedAt()[host] ?? 0,
       markFor(setLinkRestoredAnnouncedAt),
       () =>
@@ -595,17 +599,12 @@ createRoot(() => {
     // spell and gone the moment the daemon answers on time, so the user sees it
     // BEFORE anything could be restarted. One toast with a fixed id, updated in
     // place; `slowShown` only keeps a re-run of this effect from re-issuing it.
-    const daemon = localDaemonStatus();
-    const slowSince =
-      daemon?.state === "connected" ? daemon.slowSince : undefined;
-    const slow = slowSince !== undefined;
+    const slow =
+      status?.state === "connected" && status.slowSince !== undefined;
     if (slow && !slowShown) {
       toast.warning(KAVAL_SLOW_MESSAGE, {
         id: KAVAL_SLOW_TOAST_ID,
         duration: Number.POSITIVE_INFINITY,
-        // Dismissible for the same reason the restart notice is: it does not
-        // time out. `slowShown` keeps a re-run of this effect from bringing it
-        // back within the same slow spell.
         action: { label: "Dismiss", onClick: () => {} },
       });
     } else if (!slow && slowShown) {

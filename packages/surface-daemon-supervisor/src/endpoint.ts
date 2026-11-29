@@ -959,24 +959,22 @@ export function createEndpoint<
     why: string,
   ): Effect.Effect<Extract<ReapOutcome, { kind: "reaped" }>, Error> =>
     Effect.gen(function* () {
-      // `holderPid`, not `pid`: the logger already stamps its OWN `pid`
-      // (`process.pid`) on every line, so a field named `pid` here wrote the
-      // key twice and a pretty-printed line read the writer, not the daemon.
-      // `byPid` names the writer explicitly.
-      spec.log.info(
-        { hostId: spec.hostId, holderPid: holder, byPid: process.pid },
-        `stopping live daemon — ${why}`,
-      );
+      // Every line this kill writes names the same two pids: the DAEMON's under
+      // `holderPid` (never `pid` — the logger already stamps its OWN `pid`, so a
+      // field of that name wrote the key twice and a pretty-printed line read
+      // the writer), and this process under `byPid`. One builder, so the three
+      // lines cannot disagree about which is which.
+      const holderLine = (extra: Record<string, unknown> = {}) => ({
+        hostId: spec.hostId,
+        holderPid: holder,
+        byPid: process.pid,
+        ...extra,
+      });
+      spec.log.info(holderLine(), `stopping live daemon — ${why}`);
       const reap = yield* reapHolder(holder, spec.readProcessState, {
         onSignal: (signal) =>
           spec.log.info(
-            {
-              hostId: spec.hostId,
-              holderPid: holder,
-              byPid: process.pid,
-              signal,
-              why,
-            },
+            holderLine({ signal, why }),
             `sending ${signal} to the daemon`,
           ),
       }).pipe(
@@ -1004,13 +1002,11 @@ export function createEndpoint<
       // The outcome the incident's journal never had: WHICH signal ended it and
       // how long the whole ladder waited.
       spec.log.info(
-        {
-          hostId: spec.hostId,
-          holderPid: holder,
+        holderLine({
           endedBy: reap.endedBy,
           waitedMs: reap.waitedMs,
           ...(reap.reason === undefined ? {} : { reapReason: reap.reason }),
-        },
+        }),
         `daemon stopped by ${reap.endedBy} after ${reap.waitedMs}ms`,
       );
       return reap;
