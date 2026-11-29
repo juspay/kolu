@@ -8,15 +8,14 @@
  *  effect-ordering invariant lives here, not at every call site.
  *
  *  Visibility (desktop uncollapse / mobile drawer open) is dispatched
- *  imperatively from here rather than by a deferred subscriber over
- *  `pendingOpen` (`createEffect(() => pendingOpen(), effect, { defer: true })`).
- *  The deferred-effect shape worked in dev but lost subsequent fires under the
- *  production Solid build — even with `equals: false` on the signal — when the
- *  same `req` value flowed through twice with a manual collapse in between (the
- *  `file-ref-link.feature` "re-click after collapse" canary). Driving
- *  visibility from the producer call itself sidesteps that elision
- *  path entirely; the `pendingOpen` signal remains for the *content*
- *  consumer. */
+ *  IMPERATIVELY from here, not by a subscriber over `pendingOpen`. Revealing
+ *  the panel is an act, not state: the only thing that decides it is the call
+ *  that was just made, and an act driven from a subscription answers the
+ *  signal's notification rules instead — which is how the
+ *  `file-ref-link.feature` "re-click after collapse" canary was lost once
+ *  already. The `pendingOpen` signal stays for the *content* consumer, where
+ *  a repeat of the same `path:line` must still re-paint: that is what its
+ *  `equals: false` is for (`codeDoor.ts`'s `pendingRequest`). */
 
 import type { TerminalId } from "kolu-common/surface";
 import type { Accessor } from "solid-js";

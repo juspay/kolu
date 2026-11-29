@@ -5,7 +5,7 @@
  *  inside reactive effects, and call `cleanUp()` on disposal.
  *  Construction throws are routed to the `onError` prop so consumers can
  *  show a fallback panel instead of letting the exception escape Solid's
- *  `<ErrorBoundary>` (which only catches errors during *Solid* render). */
+ *  `<Errored>` boundary (which only catches errors during *Solid* render). */
 
 import {
   FileTree as FileTreeClass,

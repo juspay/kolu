@@ -25,10 +25,12 @@ import { daemonTransportLive } from "../kaval/useDaemonStatus";
  *  build. Every consumer (both mobile chromes, the Kolu dialog badge, the rail) inherits the
  *  floor by construction. */
 export const clientStale = (): boolean => {
-  // Read the surface-app model FIRST (unconditionally), so its "must be used within
-  // <SurfaceAppProvider>" fail-fast throw always fires — do NOT let `daemonTransportLive()`
-  // short-circuit past it (the `&&` order would skip the provider check exactly in the
-  // disconnected state, flipping fail-fast to fail-silent). THEN floor the verdict.
+  // Read the surface-app model FIRST (unconditionally), so its missing-provider
+  // throw always fires — the context has no default in Solid 2, so `useContext`
+  // raises `ContextNotFoundError` anywhere outside `<SurfaceAppProvider>`. Do
+  // NOT let `daemonTransportLive()` short-circuit past it (the `&&` order would
+  // skip the provider check exactly in the disconnected state, flipping
+  // fail-fast to fail-silent). THEN floor the verdict.
   const stale = useSurfaceApp<KoluBuildInfo>().stale();
   return daemonTransportLive() && stale;
 };

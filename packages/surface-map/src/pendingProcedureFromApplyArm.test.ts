@@ -8,7 +8,8 @@
  * subscription is still in flight. Three things must hold, and each is a separate
  * decision in `client.ts`:
  *
- * - `entry(key)` outside an owner reads NO membership id (`client.ts:1058`), so it
+ * - `entry(key)` outside an owner reads NO membership id (`client.ts`'s `entry`
+ *   lens, which consults `membershipIdOf` only under `getOwner()`), so it
  *   routes onto the `#pending` per-key client. That client is total, not a
  *   placeholder: the wire folds the key by its ENCODING, never by the id, so the
  *   ask reaches the right session on the first try — exactly ONE dispatch, no
@@ -16,11 +17,13 @@
  * - The answer arrives, over the real served map, with no membership frame
  *   anywhere in its path.
  * - When the first frame lands, the real id's client SUPERSEDES the pending one
- *   (`client.ts:954`), and supersession is pure cleanup: it re-asks nothing. The
+ *   (`client.ts`'s `clientFor`, where a REAL id disposes every prior client for
+ *   that enc), and supersession is pure cleanup: it re-asks nothing. The
  *   ask count is still one after the pending client has been disposed.
  *
  * `useEntry` cannot stand in for this: it THROWS without an owner
- * (`client.ts:1098`), which is the whole reason the pure `entry(key)` lens exists.
+ * (`client.ts`'s `useEntry` guard), which is the whole reason the pure
+ * `entry(key)` lens exists.
  */
 
 import { defineSurface } from "@kolu/surface/define";
