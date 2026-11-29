@@ -1,23 +1,19 @@
 // @vitest-environment happy-dom
 
+import { installResizeObserver } from "@kolu/solid-test-setup/fakes";
 import type { ITheme } from "@xterm/xterm";
 import type { TerminalId } from "kolu-common/surface";
-import type { Component } from "solid-js";
-import { render, type JSX } from "@solidjs/web";
+import { flush } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const MAIN = "focus-intent-main" as TerminalId;
 const SUB = "focus-intent-sub" as TerminalId;
 
 const h = vi.hoisted(() => ({
-  onExpand: undefined as (() => void) | undefined,
-  onCollapse: undefined as (() => void) | undefined,
-  onHandleDragStart: undefined as (() => void) | undefined,
-  onHandleDragEnd: undefined as (() => void) | undefined,
-  onPointerCancel: undefined as (() => void) | undefined,
-  onLostPointerCapture: undefined as (() => void) | undefined,
-  onKeyDown: undefined as ((key: string) => void) | undefined,
-  onBlur: undefined as (() => void) | undefined,
+  /** Collapses and expands the sub pane through the record the controlled
+   *  `sizes` are derived from — the only way the app itself moves it. */
+  setCollapsed: (() => {}) as (on: boolean) => void,
   expandPanel: vi.fn(),
   expandAndFocusPanel: vi.fn(),
   collapsePanel: vi.fn(),
@@ -26,57 +22,12 @@ const h = vi.hoisted(() => ({
   focusVisibleSubPane: vi.fn(),
 }));
 
-vi.mock("@corvu-next/resizable", () => {
-  type Bag = { children?: JSX.Element } & Record<string, unknown>;
-  const Root: Component<Bag> = (props) => <div>{props.children}</div>;
-  const Panel: Component<Bag> = (props) => {
-    if (typeof props.onExpand === "function") {
-      h.onExpand = props.onExpand as () => void;
-    }
-    if (typeof props.onCollapse === "function") {
-      h.onCollapse = props.onCollapse as () => void;
-    }
-    return <div>{props.children}</div>;
-  };
-  const Handle: Component<Bag> = (props) => {
-    if (typeof props.onHandleDragStart === "function") {
-      h.onHandleDragStart = () =>
-        (props.onHandleDragStart as (event: PointerEvent) => void)(
-          new PointerEvent("pointerdown"),
-        );
-    }
-    if (typeof props.onHandleDragEnd === "function") {
-      h.onHandleDragEnd = () =>
-        (props.onHandleDragEnd as (event: PointerEvent) => void)(
-          new PointerEvent("pointerup"),
-        );
-    }
-    if (typeof props.onPointerCancel === "function") {
-      h.onPointerCancel = () =>
-        (props.onPointerCancel as (event: PointerEvent) => void)(
-          new PointerEvent("pointercancel"),
-        );
-    }
-    if (typeof props.onLostPointerCapture === "function") {
-      h.onLostPointerCapture = () =>
-        (props.onLostPointerCapture as (event: PointerEvent) => void)(
-          new PointerEvent("lostpointercapture"),
-        );
-    }
-    if (typeof props.onKeyDown === "function") {
-      h.onKeyDown = (key) =>
-        (props.onKeyDown as (event: KeyboardEvent) => void)(
-          new KeyboardEvent("keydown", { key }),
-        );
-    }
-    if (typeof props.onBlur === "function") {
-      h.onBlur = () =>
-        (props.onBlur as (event: FocusEvent) => void)(new FocusEvent("blur"));
-    }
-    return <div data-testid="resize-handle" />;
-  };
-  return { default: Object.assign(Root, { Panel, Handle }) };
-});
+// THE REAL `@corvu-next/resizable`, over the shared recording observer: the
+// library measures its root through a `ResizeObserver` happy-dom does not
+// ship. It registers each panel in `onSettled` and fires `onCollapse` /
+// `onExpand` from an effect's apply arm, which a double capturing the
+// callbacks in its body cannot reproduce.
+installResizeObserver();
 
 vi.mock(import("@kolu/padi-client/surface"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -93,23 +44,29 @@ vi.mock("./useTerminalStore", () => ({
   }),
 }));
 
-vi.mock("./useSubPanel", () => ({
-  useSubPanel: () => ({
-    savedSplit: () => ({ collapsed: false, panelSize: 0.3 }),
-    paneChrome: () => ({
-      activeSubTab: SUB,
-      refocusNonce: 0,
+vi.mock("./useSubPanel", async () => {
+  // Hoisted factory: the import cannot be static here.
+  const { createSignal } = await import("solid-js");
+  const [collapsed, setCollapsed] = createSignal(false);
+  h.setCollapsed = (on) => setCollapsed(on);
+  return {
+    useSubPanel: () => ({
+      savedSplit: () => ({ collapsed: collapsed(), panelSize: 0.3 }),
+      paneChrome: () => ({
+        activeSubTab: SUB,
+        refocusNonce: 0,
+      }),
+      setPanelSize: vi.fn(),
+      expandPanel: h.expandPanel,
+      expandAndFocusPanel: h.expandAndFocusPanel,
+      collapsePanel: h.collapsePanel,
+      collapsePanelChrome: h.collapsePanelChrome,
+      selectSubTab: vi.fn(),
+      focusMainPane: h.focusMainPane,
+      focusVisibleSubPane: h.focusVisibleSubPane,
     }),
-    setPanelSize: vi.fn(),
-    expandPanel: h.expandPanel,
-    expandAndFocusPanel: h.expandAndFocusPanel,
-    collapsePanel: h.collapsePanel,
-    collapsePanelChrome: h.collapsePanelChrome,
-    selectSubTab: vi.fn(),
-    focusMainPane: h.focusMainPane,
-    focusVisibleSubPane: h.focusVisibleSubPane,
-  }),
-}));
+  };
+});
 
 vi.mock("./useTerminalCrud", () => ({
   useTerminalCrud: () => ({
@@ -144,16 +101,21 @@ afterEach(() => {
   host?.remove();
   dispose = undefined;
   host = undefined;
-  h.onExpand = undefined;
-  h.onCollapse = undefined;
-  h.onHandleDragStart = undefined;
-  h.onHandleDragEnd = undefined;
-  h.onPointerCancel = undefined;
-  h.onLostPointerCapture = undefined;
-  h.onKeyDown = undefined;
-  h.onBlur = undefined;
+  h.setCollapsed(false);
   vi.clearAllMocks();
 });
+
+/** The library's own handle element, as the product labels it. */
+const handle = (): HTMLElement =>
+  host?.querySelector('[data-testid="resize-handle"]') as HTMLElement;
+
+/** Collapse or expand the sub pane the way the app does: through the record
+ *  the controlled `sizes` are derived from. Corvu sees the panel reach (or
+ *  leave) its collapsed size and reports the transition itself. */
+const setCollapsed = (on: boolean): void => {
+  h.setCollapsed(on);
+  flush();
+};
 
 describe("TerminalContent panel expansion intent", () => {
   function mountContent(): void {
@@ -178,52 +140,75 @@ describe("TerminalContent panel expansion intent", () => {
   it("ignores controlled transitions but focuses after a handle gesture", () => {
     mountContent();
 
-    expect(h.onExpand).toBeTypeOf("function");
-    h.onExpand?.();
-    h.onCollapse?.();
+    // No gesture on the handle: the transition is the controlled value's own
+    // consequence and must write nothing back.
+    setCollapsed(true);
+    setCollapsed(false);
     expect(h.expandPanel).not.toHaveBeenCalled();
     expect(h.collapsePanel).not.toHaveBeenCalled();
     expect(h.expandAndFocusPanel).not.toHaveBeenCalled();
 
-    h.onHandleDragStart?.();
-    h.onCollapse?.();
+    handle().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    setCollapsed(true);
     expect(h.collapsePanel).toHaveBeenCalledExactlyOnceWith(MAIN);
-    h.onExpand?.();
+    setCollapsed(false);
     expect(h.expandAndFocusPanel).toHaveBeenCalledExactlyOnceWith(MAIN);
   });
 
   it("clears pointer intent when the resize gesture is cancelled", () => {
     mountContent();
+    setCollapsed(true);
 
-    h.onHandleDragStart?.();
-    h.onPointerCancel?.();
-    h.onExpand?.();
+    handle().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    handle().dispatchEvent(
+      new PointerEvent("pointercancel", { bubbles: true }),
+    );
+    setCollapsed(false);
 
     expect(h.expandPanel).not.toHaveBeenCalled();
     expect(h.expandAndFocusPanel).not.toHaveBeenCalled();
-    expect(h.onHandleDragEnd).toBeTypeOf("function");
-    expect(h.onLostPointerCapture).toBeTypeOf("function");
+
+    // The same for a capture lost mid-gesture.
+    setCollapsed(true);
+    handle().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    handle().dispatchEvent(
+      new PointerEvent("lostpointercapture", { bubbles: true }),
+    );
+    setCollapsed(false);
+
+    expect(h.expandPanel).not.toHaveBeenCalled();
+    expect(h.expandAndFocusPanel).not.toHaveBeenCalled();
   });
 
   it("does not treat keyboard navigation as resize intent", () => {
     mountContent();
 
-    h.onKeyDown?.("Tab");
-    h.onExpand?.();
+    setCollapsed(true);
+    handle().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
+    );
+    setCollapsed(false);
     expect(h.expandPanel).not.toHaveBeenCalled();
+    expect(h.expandAndFocusPanel).not.toHaveBeenCalled();
 
-    h.onKeyDown?.("ArrowRight");
-    h.onBlur?.();
-    h.onExpand?.();
+    setCollapsed(true);
+    handle().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+    );
+    handle().dispatchEvent(new FocusEvent("blur"));
+    setCollapsed(false);
     expect(h.expandPanel).not.toHaveBeenCalled();
     expect(h.expandAndFocusPanel).not.toHaveBeenCalled();
   });
 
   it("treats Corvu's Enter toggle as explicit resize intent", () => {
     mountContent();
+    setCollapsed(true);
 
-    h.onKeyDown?.("Enter");
-    h.onExpand?.();
+    handle().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
+    setCollapsed(false);
 
     expect(h.expandAndFocusPanel).toHaveBeenCalledExactlyOnceWith(MAIN);
   });
