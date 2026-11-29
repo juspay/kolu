@@ -1,23 +1,26 @@
 // @vitest-environment happy-dom
 
-/** THE DERIVED-DEFAULT PLACEMENT PASS DOES NOT TEAR WHAT READS THE TILE'S CHROME.
+/** THE DERIVED-DEFAULT PLACEMENT PASS WAKES A TILE'S READER ONCE PER CHANGE.
  *
- *  `persistDerivedDefaults` (`TerminalCanvas.tsx`) places every brand-new tile,
- *  reports each default through the REAL layout writer — `useTileStore.planSetLayout`
- *  → `persistCanvasLayout` → the RPC — and then LANDS the active one. That landing
- *  writes the tile's pane chrome (`useSubPanel`'s `state.<terminal-uuid>` store),
- *  which a tile's own content reads beside the WebGL gate `useTerminalStore`'s
- *  `webglTileBudget` answers. Written inline from the effect's apply arm, that write
- *  relays into a consumer which has already run this flush: run R's largest finding,
- *  `EFFECT_RELAY_TEAR` on `useTerminalStore.ts:63`'s budget (242 lines over 68
- *  scenarios, `info` only because each terminal's uuid is its own counter key).
+ *  `persistDerivedDefaults` (`TerminalCanvas.tsx`) places every brand-new tile
+ *  and reports each default through the REAL layout writer —
+ *  `useTileStore.planSetLayout` → `persistCanvasLayout` → the RPC. That send is
+ *  ALL its apply arm does besides its own bookkeeping and the centering
+ *  request: the default the tile paints from is the placement MEMO (lent to
+ *  `usePendingLayouts` as a read), and the pass no longer re-lands the tile
+ *  that is already active — a landing whose only remaining effect was the pane
+ *  chrome's refocus nonce, written from the arm into a store a tile's content
+ *  reads beside the WebGL gate `useTerminalStore`'s `webglTileBudget` answers.
  *
- *  Two tiles land in the first pass and a third arrives the way a create does — its
- *  key first, its record after — and the budget is read the way a tile's own subtree
- *  reads it (`holdsWebgl`), paired with the chrome. The assertion is that
- *  `takeSolidDiagnostics()` is EMPTY, info included, so the tear fails at its FIRST
- *  sighting rather than at the third the dev lane needs, while every default still
- *  goes out through the real writer and the landing still stands. */
+ *  So the count is the claim. A consumer reading that pairing the way a tile's
+ *  own subtree reads it runs ONCE per change: two tiles landing in the first
+ *  pass, then two more arriving the way a create does — key first, record
+ *  after. The earlier shape ran it TWICE for one arrival (once for the record,
+ *  once for the write the arm relayed back), which deferring the arm's writes
+ *  to `onSettled` kept exactly as it was while hiding their origin. Beside the
+ *  count: an empty `takeSolidDiagnostics()`, info included, every default out
+ *  through the real writer, and the viewport asked to centre the tile the pass
+ *  placed. */
 
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { Effect, Stream } from "effect";
@@ -243,6 +246,7 @@ import { usePendingLayouts } from "./usePendingLayouts";
 const A = "tile-a" as TerminalId;
 const B = "tile-b" as TerminalId;
 const C = "tile-c" as TerminalId;
+const D = "tile-d" as TerminalId;
 
 const [ids, setIds] = createSignal<TerminalId[]>([]);
 // The composed records, as the collection serves them: replaced wholesale, the
@@ -288,7 +292,7 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-it("places and lands new tiles with no tear in the WebGL budget", async () => {
+it("places and reports new tiles, waking a tile's reader once each", async () => {
   // TWO layout-less records in one push: both are brand-new tiles, so one
   // placement pass derives a default for each, reports both through the real
   // writer, and LANDS the active one.
@@ -336,12 +340,12 @@ it("places and lands new tiles with no tear in the WebGL budget", async () => {
   disposeProbe = createRoot((d) => {
     createEffect(
       () =>
-        [A, B, C].map((id) => ({
+        [A, B, C, D].map((id) => ({
           nonce: panel.paneChrome(id).refocusNonce,
           webgl: store.holdsWebgl(id),
         })),
-      (seen) => {
-        bag.log.push(`chrome+budget:${seen.map((s) => s.webgl).join(",")}`);
+      () => {
+        bag.log.push("chrome+budget");
       },
       { name: "tileChromeAndBudget" },
     );
@@ -362,59 +366,77 @@ it("places and lands new tiles with no tear in the WebGL budget", async () => {
   // And both tiles paint ADMITTED — the attribute and the budget it came from
   // agree once the flush is over.
   expect(webgl()).toEqual(["true", "true"]);
-  // The landing stands — the active tile's own main pane is the focused one.
+  // The pass seeds NO pane chrome: the tile it placed is the one already
+  // active, so there is nothing for it to land.
   expect(useSubPanel().paneChrome(A).activeSubTab).toBeNull();
-  // THE BEHAVIOUR, not just the absence of a finding: the tile the pass landed
-  // on is the one the canvas and the dock read as active, and the one input
-  // goes to. An empty diagnostics list says the engine saw no tear; it says
-  // nothing about whether the answer survived.
+  // THE BEHAVIOUR, not just the absence of a finding: the tile the pass
+  // placed is the one the canvas and the dock read as active, the one input
+  // goes to, and the one the viewport was asked to centre now that its layout
+  // is derivable.
   expect(tileStore.activeId()).toBe(A);
   expect(store.focusedTerminalId()).toBe(A);
+  expect(store.centerActiveRequest()).toBe(A);
 
-  // THE SECOND SHAPE — a tile arriving later, the way a create does. The
-  // selection is landed on the new id FIRST (creation answers it a daemon
-  // round trip before any member carries it); then its key arrives and
-  // placement DEFERS it (no record yet, `tilePlacementPlan`); then its record
-  // lands and that flush places it, reports it through the same writer and
-  // lands it. The standing leads the key stream by a tick here exactly as it
-  // does in production — the roster is a cell, the key list a stream.
-  bag.saved.length = 0;
-  bag.log.length = 0;
-  takeSolidDiagnostics();
-  const placed = (id: TerminalId): TileLayout =>
-    tileStore.getLayout(id) as TileLayout;
-  const [savedA, savedB] = [placed(A), placed(B)];
-  tileStore.activate(C);
-  flush();
-  pushKeys([A, B, C]);
-  await settle();
-  flush();
-  bag.log.length = 0;
-  takeSolidDiagnostics();
+  /** A tile arriving the way a create does, and what the flush cost. The
+   *  selection is landed on the new id FIRST (creation answers it a daemon
+   *  round trip before any member carries it); then its key arrives and
+   *  placement DEFERS it (no record yet, `tilePlacementPlan`); then its record
+   *  lands and THAT flush places it and reports it through the same writer.
+   *  The standing leads the key stream by a tick here exactly as it does in
+   *  production — the roster is a cell, the key list a stream. */
+  const arrives = async (
+    id: TerminalId,
+    census: readonly TerminalId[],
+    camera: { x: number; y: number },
+  ): Promise<void> => {
+    const saved = census.map(
+      (placedId) =>
+        [placedId, { canvasLayout: tileStore.getLayout(placedId) }] as [
+          TerminalId,
+          Record_,
+        ],
+    );
+    bag.saved.length = 0;
+    bag.log.length = 0;
+    takeSolidDiagnostics();
+    tileStore.activate(id);
+    flush();
+    pushKeys([...census, id]);
+    await settle();
+    flush();
+    bag.log.length = 0;
+    takeSolidDiagnostics();
 
-  bag.camera = { x: 5000, y: 5000 };
-  pushRecords([
-    [A, { canvasLayout: savedA }],
-    [B, { canvasLayout: savedB }],
-    [C, {}],
-  ]);
-  flush();
+    bag.camera = camera;
+    pushRecords([...saved, [id, {}]]);
+    flush();
+  };
 
+  await arrives(C, [A, B], { x: 5000, y: 5000 });
   expect(takeSolidDiagnostics()).toEqual([]);
-  // The flush's shape, which is what the grade is about: the consumer runs for
-  // the record that arrived, the pass reports the layout, and the landing beside
-  // it makes the consumer ask the budget a second time. Settled, that second ask
-  // carries no effect origin; inline, it is the tear.
-  expect(bag.log).toEqual([
-    "chrome+budget:true,true,true",
-    `write:${C}`,
-    "chrome+budget:true,true,true",
-  ]);
+  // THE FLUSH'S SHAPE, which is what this is about: the consumer runs ONCE,
+  // for the record that arrived, and the pass reports the layout. A second
+  // run would be the arm's own write coming back at a reader that had already
+  // answered this flush.
+  expect(bag.log).toEqual(["chrome+budget", `write:${C}`]);
   expect(bag.saved.map((w) => w.id)).toEqual([C]);
   expect(bag.saved[0]?.layout.x).toBeGreaterThan(4000);
   expect(webgl()).toEqual(["true", "true", "true"]);
-  // And the tile that arrived is the active, focused one — through the whole
-  // gap between its key and its record.
+  // And the tile that arrived is the active, focused, centred one — through
+  // the whole gap between its key and its record.
   expect(tileStore.activeId()).toBe(C);
   expect(store.focusedTerminalId()).toBe(C);
+  expect(store.centerActiveRequest()).toBe(C);
+
+  // A THIRD arrival, on a board that already holds three: the count is per
+  // change, not a first-pass accident.
+  await arrives(D, [A, B, C], { x: -3000, y: 2000 });
+  expect(takeSolidDiagnostics()).toEqual([]);
+  expect(bag.log).toEqual(["chrome+budget", `write:${D}`]);
+  expect(bag.saved.map((w) => w.id)).toEqual([D]);
+  expect(bag.saved[0]?.layout.x).toBeLessThan(-2000);
+  expect(webgl()).toEqual(["true", "true", "true", "true"]);
+  expect(tileStore.activeId()).toBe(D);
+  expect(store.focusedTerminalId()).toBe(D);
+  expect(store.centerActiveRequest()).toBe(D);
 });

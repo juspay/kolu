@@ -23,8 +23,6 @@ import {
   For,
   Match,
   onCleanup,
-  onSettled,
-  runWithOwner,
   Show,
   Switch,
   untrack,
@@ -364,6 +362,11 @@ const TerminalCanvas: Component<{
     },
   );
 
+  // The map a gesture minted OUTSIDE this component reads a brand-new tile's
+  // layout from (`useCanvasArrange`'s "Reset terminal size"): the memo
+  // itself, lent once, so there is no copy to publish and none to forget.
+  pendingLayouts.lendDerivedDefaults(defaultPlacements);
+
   // The create-time size is armed for ONE create, so exactly one tile claims
   // it: the first tile of the pass that needs a FRESH default, in
   // `props.tileIds` order — a tile already holding an earlier default never
@@ -406,67 +409,35 @@ const TerminalCanvas: Component<{
               ({ id, layout, write: props.planLayoutChange(id) }) as const,
           );
         const placed = [...persistedDefaults].filter((id) => !defaults.has(id));
-        // Nothing to write: no active tile to read, and no landing to plan.
+        // Nothing to write: no active tile to pan to.
         const activeId = writes.length > 0 ? tileStore.activeId() : null;
-        return {
-          writes,
-          placed,
-          activeId,
-          // The landing is PLANNED here, where its reads (the tile's
-          // remembered pane, its split's state) belong; the effect below only
-          // runs the thunk, and only if the active tile is one it just placed.
-          landActive: activeId
-            ? tileStore.planActivateVisiblePane(activeId)
-            : null,
-        };
+        return { writes, placed, activeId };
       });
     },
     (work) => {
-      // The reported default is published to the pending singleton as it goes
-      // out, and dropped when the tile leaves the map, so a gesture raised
-      // outside this component (`useCanvasArrange`'s reset) can mint against
-      // the layout the tile is SHOWING — this component's `layoutOf`.
-      //
-      // The BOOKKEEPING stays synchronous: `persistedDefaults` is the guard
-      // that keeps one tile's default from being planned twice, so it must
-      // record the write the moment it is queued, not when it drains.
+      // The BOOKKEEPING is a plain set, not state: `persistedDefaults` is the
+      // guard that keeps one tile's default from being planned twice, so it
+      // records the write the moment it is queued.
       for (const id of work.placed) persistedDefaults.delete(id);
       for (const { id } of work.writes) persistedDefaults.add(id);
-      // SETTLED, not inline: `write` lands in the tile's metadata record
-      // (`state.<terminal-uuid>`), which `useTerminalStore`'s `webglTileBudget`
-      // reads — so an inline write from this arm relays into a memo that has
-      // already run this flush (`EFFECT_RELAY_TEAR`, the dev lane's largest
-      // advisory). From `onSettled` the whole write phase lands in a later pass
-      // of the SAME flush — no extra frame, the same order — carrying no effect
-      // origin.
-      //
-      // UNOWNED: with an owner, `onSettled` is a tracked effect created and run
-      // right there, which would carry this arm's frame and grow a child per
-      // pass. With no owner it enqueues, which is the deferral. The callback is
-      // a BLOCK that returns nothing: an unowned `onSettled` reads a returned
-      // value as a cleanup and throws from the drain.
-      runWithOwner(null, () =>
-        onSettled(() => {
-          for (const id of work.placed) pendingLayouts.forgetDerivedDefault(id);
-          for (const { id, layout, write } of work.writes) {
-            pendingLayouts.publishDerivedDefault(id, layout);
-            write(layout);
-          }
-          // Pan to the active newly-placed tile. This is a tile-level landing
-          // with no explicit pane target, so it preserves the visible
-          // remembered pane; the call's job is bumping the centering signal
-          // once the new tile's layout is derivable. Same mechanism the
-          // `focus.request` effect below uses for every other system-driven
-          // activation.
-          const { activeId, landActive } = work;
-          if (
-            landActive &&
-            activeId &&
-            work.writes.some((w) => w.id === activeId)
-          )
-            landActive();
-        }),
-      );
+      // What is left here is the SEND: `write` hands the derived layout to
+      // the tile's metadata record through the RPC, and the record comes back
+      // on the collection as an echo. The default the tile PAINTS from in the
+      // meantime is not published from here at all — `defaultPlacements` is
+      // the map, lent to the pending singleton above, so a gesture minted
+      // outside this component reads the same memo this component paints
+      // from.
+      for (const { layout, write } of work.writes) write(layout);
+      // Pan to the active newly-placed tile: the one thing this pass owes the
+      // viewport, once that tile's layout is derivable. Same centering signal
+      // the `focus.request` effect below reads for every other system-driven
+      // activation. NOT a landing verb — the tile is ALREADY the active one
+      // (that is how this arm found it), so a landing would re-state the pane
+      // it is on and the only thing left of it would be the refocus nonce,
+      // which answers a DOM focus this pass never took.
+      const { activeId } = work;
+      if (activeId && work.writes.some((w) => w.id === activeId))
+        store.requestCenterActive(activeId);
     },
     { name: "persistDerivedDefaults" },
   );

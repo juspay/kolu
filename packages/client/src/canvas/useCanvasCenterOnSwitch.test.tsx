@@ -184,6 +184,11 @@ it("settles a host switch onto a new tile in one resolver pass", () => {
   setTileIds([NEW_TILE]);
   flush();
 
-  expect(tiles.centered).toEqual([NEW_TILE]); // the switch was serviced
+  // The switch was serviced, on the tile that arrived. TWICE, by two asks for
+  // the same thing: this resolver's, and the placement pass's own "centre the
+  // tile I just placed" (`TerminalCanvas`'s `persistDerivedDefaults`), which
+  // the pass used to make through a landing verb this file doubles as a no-op
+  // and now makes through the centering signal itself.
+  expect(tiles.centered).toEqual([NEW_TILE, NEW_TILE]);
   expect(probe.reads).toBe(1); // ONE resolver pass, not two
 });

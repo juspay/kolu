@@ -61,9 +61,9 @@ afterEach(() => {
 
 it("holds the reset when the tile's derived default echoes", () => {
   const pending = usePendingLayouts();
-  // The canvas placed the tile and reported that default (the effect's apply
-  // arm publishes it here).
-  pending.publishDerivedDefault(TILE, DERIVED);
+  // The canvas placed the tile: its placement memo answers that default, and
+  // this singleton reads the memo the canvas lent it.
+  pending.lendDerivedDefaults(() => new Map([[TILE, DERIVED]]));
 
   useCanvasArrange().resetActiveTileSize();
   // The pending store's write lands on the flush, as it does in the app.

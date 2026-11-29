@@ -127,9 +127,9 @@ export function authoredTrailLength(id: string): number {
 let nextDefaultSize: { w: number; h: number; claimedBy: string | null } | null =
   null;
 
-// The default layouts the canvas DERIVED for brand-new tiles and reported, by
-// tile id — the third term of the canvas's `layoutOf` (`TerminalCanvas.tsx`:
-// standing override, else saved, else derived default), published here so a
+// The default layouts the canvas DERIVED for brand-new tiles — the third term
+// of the canvas's `layoutOf` (`TerminalCanvas.tsx`: standing override, else
+// saved, else derived default), LENT here as the placement memo itself so a
 // gesture raised OUTSIDE the canvas component can mint against the layout the
 // tile is actually SHOWING. `useCanvasArrange`'s "Reset terminal size" is that
 // gesture: its tile may be a new one whose derived default is still in flight,
@@ -138,10 +138,14 @@ let nextDefaultSize: { w: number; h: number; claimedBy: string | null } | null =
 // (see the note above), so the fact travels with the overrides rather than
 // through an imperative ref handshake.
 //
-// NOT reactive and NOT a second source of truth: the canvas's placement memo
-// owns the value, publishes what it reported and forgets what left the map, in
-// the same effect arm. Emptied with the overrides (`dropIds`, `clear`).
-const derivedDefaults = new Map<string, TileLayout>();
+// A READ, not a copy: the placement memo owns these layouts, so nothing is
+// published when one is reported and nothing is forgotten when a tile leaves
+// the map — the memo has already stopped answering for it. It used to be a
+// Map the canvas wrote one entry at a time from its placement effect's apply
+// arm. Dropped on canvas unmount with the overrides (`clear`).
+const NO_DERIVED_DEFAULTS: ReadonlyMap<string, TileLayout> = new Map();
+let derivedDefaults: () => ReadonlyMap<string, TileLayout> = () =>
+  NO_DERIVED_DEFAULTS;
 
 // E2e test hook — bounded ring of recent `applyMany` calls. Use
 // instead of a snapshot getter on the live store: the snapshot races
@@ -226,10 +230,9 @@ export function usePendingLayouts(): {
     id: TerminalId,
     saved: TileLayout | undefined,
   ) => TileLayout | undefined;
-  /** Record the default the canvas derived and reported for a tile, and drop
-   *  it when the tile leaves the placement map. Writes — effect phase only. */
-  publishDerivedDefault: (id: TerminalId, layout: TileLayout) => void;
-  forgetDerivedDefault: (id: TerminalId) => void;
+  /** Lend the canvas's derived-default map — its placement memo itself, read
+   *  by {@link resolveShownLayout}. Dropped by `clear()` on canvas unmount. */
+  lendDerivedDefaults: (source: () => ReadonlyMap<string, TileLayout>) => void;
 } {
   /** The override as it STANDS: released by its own echo (the saved value has
    *  caught up with it) and by any FOREIGN saved value; held while the saved
@@ -309,13 +312,10 @@ export function usePendingLayouts(): {
       return standingOverride(id, saved) ?? saved;
     },
     resolveShownLayout(id, saved) {
-      return standingOverride(id, saved) ?? saved ?? derivedDefaults.get(id);
+      return standingOverride(id, saved) ?? saved ?? derivedDefaults().get(id);
     },
-    publishDerivedDefault(id, layout) {
-      derivedDefaults.set(id, layout);
-    },
-    forgetDerivedDefault(id) {
-      derivedDefaults.delete(id);
+    lendDerivedDefaults(source) {
+      derivedDefaults = source;
     },
     hasOverride(id, saved) {
       return standingOverride(id, saved) !== undefined;
@@ -348,10 +348,7 @@ export function usePendingLayouts(): {
       setPending((draft) => {
         for (const id of ids) delete draft[id];
       });
-      for (const id of ids) {
-        authoredTrails.delete(id);
-        derivedDefaults.delete(id);
-      }
+      for (const id of ids) authoredTrails.delete(id);
     },
     clear() {
       // `null` key: positional reconcile. The value is `{}`, so every entry
@@ -359,7 +356,7 @@ export function usePendingLayouts(): {
       // so there is nothing to match rows by.
       setPending(reconcile({}, null));
       authoredTrails.clear();
-      derivedDefaults.clear();
+      derivedDefaults = () => NO_DERIVED_DEFAULTS;
       // The one-shot size slot is part of the same cleanup contract: a
       // canvas unmount wipes the keyed pending AND any size armed but not
       // yet claimed, so a remount can't have a stale create-time size
