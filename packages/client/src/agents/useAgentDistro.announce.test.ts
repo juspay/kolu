@@ -48,7 +48,7 @@ vi.mock("../wire", async () => {
   h.setStatus = setStatus;
   h.receipt = receipt;
   h.setReceipt = setReceipt;
-  const cell = <T,>(read: () => T) =>
+  const cell = <T>(read: () => T) =>
     Object.assign({ value: read, pending: () => false }, {});
   return {
     app: {

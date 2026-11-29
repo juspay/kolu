@@ -834,7 +834,10 @@ const HostSelectorStrip: Component = () => {
   // go). The tip announces the gesture there, then never again — and "never
   // again" is the tip's own due-ness, folded into this moment by
   // `announceTip`.
-  announceTip(CONTEXTUAL_TIPS.hostRearrange, () => draggableVisible().length > 1);
+  announceTip(
+    CONTEXTUAL_TIPS.hostRearrange,
+    () => draggableVisible().length > 1,
+  );
   /** A drop writes the WHOLE next arrangement — every re-orderable member,
    *  seated or overflowed — so the stored order stays a total list and the next
    *  merge rule stays one. `updatePreferences` owns the failure report (a toast

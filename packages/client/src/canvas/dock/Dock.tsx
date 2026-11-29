@@ -83,7 +83,6 @@ import { AttentionTriplet } from "@kolu/solid-statepip";
 import type { TerminalId } from "kolu-common/surface";
 import {
   type Component,
-  createEffect,
   createMemo,
   createSignal,
   For,

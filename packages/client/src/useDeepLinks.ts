@@ -143,12 +143,12 @@ export function useDeepLinks(): void {
    *  arrive one record at a time, so absence is a verdict only after the same
    *  bound a terminal route waits for its host.
    *
- *  Each raise mints a FRESH LINK, and the bound below is a function of that
- *  link alone: the signal is only ever SET, never cleared by what reads it,
- *  because an effect that wrote a source its own compute reads would re-run
- *  on its own write — two flushes for one verdict, which is what the
- *  `armedRoute` mirror above avoids for a terminal route. A re-click is a new
- *  link, so the same work can be linked twice. */
+   *  Each raise mints a FRESH LINK, and the bound below is a function of that
+   *  link alone: the signal is only ever SET, never cleared by what reads it,
+   *  because an effect that wrote a source its own compute reads would re-run
+   *  on its own write — two flushes for one verdict, which is what the
+   *  `armedRoute` mirror above avoids for a terminal route. A re-click is a new
+   *  link, so the same work can be linked twice. */
   type WorkLink = { work: WorkId };
   const [workLink, setWorkLink] = createSignal<WorkLink | null>(null);
   function routeToWork(work: WorkId): void {

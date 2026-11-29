@@ -161,13 +161,25 @@ describe("the header's ⋯", () => {
 
       setShown(false);
       flush();
-      expect(at("conductor-menu-panel"), `round ${round} menu gone`).toBeUndefined();
-      expect(at("conductor-settings"), `round ${round} settings gone`).toBeUndefined();
+      expect(
+        at("conductor-menu-panel"),
+        `round ${round} menu gone`,
+      ).toBeUndefined();
+      expect(
+        at("conductor-settings"),
+        `round ${round} settings gone`,
+      ).toBeUndefined();
 
       setShown(true);
       flush();
-      expect(at("conductor-menu-panel"), `round ${round} stays shut`).toBeUndefined();
-      expect(at("conductor-settings"), `round ${round} stays shut`).toBeUndefined();
+      expect(
+        at("conductor-menu-panel"),
+        `round ${round} stays shut`,
+      ).toBeUndefined();
+      expect(
+        at("conductor-settings"),
+        `round ${round} stays shut`,
+      ).toBeUndefined();
     }
   });
 
