@@ -17,7 +17,7 @@ import {
   createContext,
   createSignal,
   getOwner,
-  onCleanup,
+  onSettled,
   useContext,
 } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -195,7 +195,7 @@ function runProbe<A>(effect: Effect.Effect<A, unknown>): Promise<A> {
  *  server rejected a stale tab, the link will never re-dial, no probe can run).
  *
  *  Listener cleanup: if called inside a reactive owner the wire subscription is
- *  detached via `onCleanup`; the returned `dispose()` is the explicit handle for
+ *  detached via `onSettled`'s cleanup; the returned `dispose()` is the explicit handle for
  *  a module-level caller with no owner. */
 export function createServerLifecycle<
   P extends ServerProbe = ServerProbe,
@@ -245,8 +245,8 @@ export function createServerLifecycle<
   lifecycle: Accessor<ServerLifecycleEvent>;
   status: Accessor<ConnectionStatus>;
   serverProcessId: Accessor<string | undefined>;
-  /** Detach the wire subscription. Auto-wired to `onCleanup` under an owner;
-   *  call it directly for a module-level (owner-less) lifecycle. */
+  /** Detach the wire subscription. Auto-wired to the owner's cleanup under an
+   *  owner; call it directly for a module-level (owner-less) lifecycle. */
   dispose: () => void;
 } {
   const [lifecycle, setLifecycle] = createSignal<ServerLifecycleEvent>({
@@ -361,7 +361,7 @@ export function createServerLifecycle<
     detachWake?.();
     heartbeat?.dispose();
   };
-  if (getOwner()) onCleanup(dispose);
+  if (getOwner()) onSettled(() => dispose);
   return {
     lifecycle,
     status: () => STATUS_OF[lifecycle().kind],
@@ -670,7 +670,7 @@ export function SurfaceAppProvider<
     const mq = window.matchMedia("(display-mode: standalone)");
     mq.addEventListener?.("change", refresh);
     if (getOwner())
-      onCleanup(() => {
+      onSettled(() => () => {
         window.removeEventListener("appinstalled", refresh);
         mq.removeEventListener?.("change", refresh);
       });

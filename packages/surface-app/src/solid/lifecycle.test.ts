@@ -69,6 +69,8 @@ describe("createServerLifecycle — default-on liveness heartbeat", () => {
         wire: w.wire,
         probe: () => Effect.never as Effect.Effect<{ processId: string }>,
       });
+      // The teardown is registered from `onSettled`, so the root settles first.
+      flush();
       vi.advanceTimersByTime(15_000); // arm a probe
       dispose(); // tears down the lifecycle AND its heartbeat
       vi.advanceTimersByTime(60_000);
