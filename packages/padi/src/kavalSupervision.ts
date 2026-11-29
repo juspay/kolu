@@ -50,6 +50,7 @@ import {
   observeHeldKaval,
   type ProbeTiming,
 } from "./kavalObservation.ts";
+import { makeKavalSlowness } from "./kavalSlowness.ts";
 import { recycleLocalKaval } from "./ptyHost/restartLocal.ts";
 
 export type KavalFailureClass =
@@ -133,10 +134,11 @@ export interface KavalSupervisorDeps {
     evidence: KavalKillEvidence,
   ) => Effect.Effect<void, unknown>;
   readonly log: Logger;
-  /** Stamp the recovery so the client can announce it exactly once. Called only
-   *  after a repair that a subsequent probe PROVED (the healthy edge), never on
-   *  the repair's own resolution. */
-  readonly onRecovered: () => void;
+  /** Stamp the recovery so the client can announce it exactly once, with the
+   *  reason the daemon was replaced. Called only after a repair that a
+   *  subsequent probe PROVED (the healthy edge), never on the repair's own
+   *  resolution. */
+  readonly onRecovered: (why: "no-answer" | "not-listening") => void;
 }
 
 export interface KavalSupervisor {
@@ -164,9 +166,12 @@ export function makeKavalSupervisor(
    *  are dropped rather than recorded, which is also what keeps one slow repair
    *  from being counted by three ticks. */
   let repairing = false;
-  /** Whether a repair has run since the last healthy probe — the edge
-   *  `onRecovered` fires on. */
-  let awaitingProof = false;
+  /** WHICH failing class caused the repair in flight — the reason the client's
+   *  restart notice reads. Set when the repair is launched, cleared at the
+   *  healthy edge that announces it: the pair IS the "awaiting proof" state, so
+   *  a repair that has not been proven yet cannot be spelled without its
+   *  reason. */
+  let pendingRecovery: Exclude<KavalObservation["kind"], "healthy"> | undefined;
   /** ms epoch of the last probe that got an ANSWER, for the "silent since" the
    *  decision line carries. A failed probe never updates it. */
   let lastAnsweredAt: number | undefined;
@@ -218,13 +223,15 @@ export function makeKavalSupervisor(
           }
           lastAnsweredAt = Date.now();
           failedProbes = 0;
-          if (awaitingProof) {
-            awaitingProof = false;
+          if (pendingRecovery !== undefined) {
+            const why =
+              pendingRecovery === "wedged" ? "no-answer" : "not-listening";
+            pendingRecovery = undefined;
             deps.log.info(
-              {},
+              { why },
               "kaval supervision: the recycled kaval is serving again",
             );
-            deps.onRecovered();
+            deps.onRecovered(why);
           }
           return Effect.void;
         }
@@ -267,7 +274,7 @@ export function makeKavalSupervisor(
         const spent = ledger.record("unrepaired");
         standingDown = spent.exhausted;
         repairing = true;
-        awaitingProof = true;
+        pendingRecovery = observation.kind;
         const evidence: KavalKillEvidence = {
           verdict: observation.kind,
           run: verdict.run,
@@ -358,8 +365,11 @@ export function startKavalSupervision(opts: {
    *  every tick so a recycle that relocates the socket is followed. */
   readonly stateRoot: string;
   readonly log: Logger;
-  /** Stamp the proven recovery for the client's one-shot toast. */
-  readonly onRecovered: () => void;
+  /** Stamp the proven recovery for the client's one-shot toast, with why. */
+  readonly onRecovered: (why: "no-answer" | "not-listening") => void;
+  /** Report when this daemon starts answering slowly (padi's clock), and that
+   *  it stopped (`undefined`). Called only on a CHANGE of the value. */
+  readonly onSlow: (since: number | undefined) => void;
   /** Poll cadence override, in ms — a TEST seam (like `daemonMain`'s
    *  `anchorPollMs`); production omits it and uses the inventory cadence. */
   readonly pollMs?: number;
@@ -370,6 +380,8 @@ export function startKavalSupervision(opts: {
     onRecovered: opts.onRecovered,
   });
   const everyMs = opts.pollMs ?? HOST_INVENTORY_SAMPLE_INTERVAL_MS;
+  /** The one place "is it slow?" is decided, fed by what each probe did. */
+  const slowness = makeKavalSlowness(PROBE_TIMEOUT_MS);
   const abort = new AbortController();
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -391,11 +403,31 @@ export function startKavalSupervision(opts: {
       // the loop is stopped, so a draining padi is never held open for the coma
       // deadline by its own supervisor.
       const startedAt = Date.now();
-      const observation = await Effect.runPromise(
-        observeHeldKaval(opts.stateRoot),
-        { signal: abort.signal },
+      // A probe still outstanding at the sampling deadline means the daemon is
+      // answering slowly NOW — say so while it is still true, before any answer
+      // (or the coma deadline) arrives. Cleared when the probe settles.
+      const slowTimer = setTimeout(
+        () => opts.onSlow(slowness.outstanding(startedAt)),
+        PROBE_TIMEOUT_MS,
       );
+      slowTimer.unref?.();
+      let observation: KavalObservation;
+      try {
+        observation = await Effect.runPromise(
+          observeHeldKaval(opts.stateRoot),
+          { signal: abort.signal },
+        );
+      } finally {
+        clearTimeout(slowTimer);
+      }
       const tookMs = Date.now() - startedAt;
+      opts.onSlow(
+        observation.kind === "healthy"
+          ? slowness.answered(startedAt, tookMs)
+          : observation.kind === "wedged"
+            ? slowness.unanswered(startedAt)
+            : slowness.gone(),
+      );
       await Effect.runPromise(
         supervisor.observe(observation, {
           tookMs,

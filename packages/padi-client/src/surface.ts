@@ -873,8 +873,16 @@ export * from "./transcriptSchema.ts";
  *  state into the terminal (OSC 7501), and a `blocked` report — an extension
  *  dialog, a sign-in — now shows as awaiting the person, which pi's
  *  transcript could never say. A value added to an emitted union — the
- *  5.3/7.3 class, like the error union 7.10 widened: a minor. */
-export const PADI_SURFACE_VERSION = "7.14";
+ *  5.3/7.3 class, like the error union 7.10 widened: a minor.
+ *
+ *  7.15 (additive · minor) — THE DAEMON STATUS SAYS WHEN IT IS SLOW, AND WHY
+ *  IT WAS REPLACED. The `connected` arm gains `slowSince` (padi's clock, an
+ *  identity for "this daemon is answering slowly, nothing has been restarted")
+ *  and `autoRecoveredWhy` (`no-answer` / `not-listening` /
+ *  `lost-on-reconnect`), set together with `autoRecoveredAt`. Two optional keys
+ *  on one arm: an older padi omits both, and a newer reader treats their
+ *  absence as it always did. */
+export const PADI_SURFACE_VERSION = "7.15";
 
 /** The `version` cell payload — padi's self-declared surface contract version. */
 export const PadiVersionSchema = Schema.Struct({

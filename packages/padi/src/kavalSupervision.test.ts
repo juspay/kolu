@@ -288,6 +288,17 @@ describe("makeKavalSupervisor — announcing a recovery", () => {
     expect(onRecovered).not.toHaveBeenCalled();
     await feed(HEALTHY);
     expect(onRecovered).toHaveBeenCalledTimes(1);
+    // …and it says WHY the daemon was replaced: this one accepted and answered
+    // nothing.
+    expect(onRecovered).toHaveBeenCalledWith("no-answer");
+  });
+
+  it("names 'not-listening' when the daemon had stopped", async () => {
+    const { onRecovered, feed } = harness();
+    await feed(UNREACHABLE, UNREACHABLE, UNREACHABLE);
+    expect(onRecovered).not.toHaveBeenCalled();
+    await feed(HEALTHY);
+    expect(onRecovered).toHaveBeenCalledWith("not-listening");
   });
 
   it("never announces a kaval that was healthy all along", async () => {
