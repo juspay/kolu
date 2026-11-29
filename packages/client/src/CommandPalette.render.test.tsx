@@ -1,4 +1,7 @@
-import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
+import {
+  isAdvisorySolidDiagnostic,
+  takeSolidDiagnostics,
+} from "@kolu/solid-test-setup/setup";
 import { encodeHostKey } from "kolu-common/hostKey";
 import { createEffect, createMemo, createSignal, flush } from "solid-js";
 import { render } from "@solidjs/web";
@@ -309,7 +312,14 @@ it("keeps its section headers still across four republished trees", () => {
     flush();
   }
   expect(sections()).toEqual(["canvas", "ui", "help"]);
-  expect(takeSolidDiagnostics().map((e) => `${e.code} ${e.message}`)).toEqual(
+  // Less the measurement relays the shared ledger names — closing the
+  // palette's dialog measures its content's exit animation
+  // (`createPresence.exit`); everything else is asserted whole.
+  expect(
+    takeSolidDiagnostics()
+      .filter((e) => !isAdvisorySolidDiagnostic(e))
+      .map((e) => `${e.code} ${e.message}`),
+  ).toEqual(
     [],
   );
 });
@@ -459,7 +469,11 @@ it("holds mode and the breadcrumb still across four open/close cycles", () => {
     "Level 1",
   ]);
   expect(document.querySelector('[role="option"]')?.textContent).toBe("Leaf");
-  expect(takeSolidDiagnostics().map((e) => `${e.code} ${e.message}`)).toEqual(
+  expect(
+    takeSolidDiagnostics()
+      .filter((e) => !isAdvisorySolidDiagnostic(e))
+      .map((e) => `${e.code} ${e.message}`),
+  ).toEqual(
     [],
   );
 });
@@ -511,7 +525,11 @@ it("clears the filter on the open edge, with no write relaying it", () => {
   // The torn run is the subject, and only the collector sees it: an `info`
   // `EFFECT_RELAY_TEAR` fails here at its FIRST sighting, where the judge
   // would let it through until it escalated.
-  expect(takeSolidDiagnostics().map((e) => `${e.code} ${e.message}`)).toEqual(
+  expect(
+    takeSolidDiagnostics()
+      .filter((e) => !isAdvisorySolidDiagnostic(e))
+      .map((e) => `${e.code} ${e.message}`),
+  ).toEqual(
     [],
   );
 });

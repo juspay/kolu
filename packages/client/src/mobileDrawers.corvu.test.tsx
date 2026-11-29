@@ -32,7 +32,10 @@ import {
   installComputedAnimationName,
   installComputedTransitionDuration,
 } from "@kolu/solid-test-setup/fakes";
-import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
+import {
+  isAdvisorySolidDiagnostic,
+  takeSolidDiagnostics,
+} from "@kolu/solid-test-setup/setup";
 import { flush } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { render } from "@solidjs/web";
@@ -243,6 +246,16 @@ const drawerContent = (testId: string): HTMLElement => {
   return content;
 };
 
+/** The whole drain, less the measurement relays the shared ledger names:
+ *  closing a drawer measures whether its content has an exit animation to
+ *  play (`createPresence.exit`, `MEASUREMENT_RELAY_TEARS` in
+ *  `kolu-common/solidDiagnostics`). Everything else, at every grade, is
+ *  asserted here. */
+const drained = (): string[] =>
+  takeSolidDiagnostics()
+    .filter((event) => !isAdvisorySolidDiagnostic(event))
+    .map((event) => `[${event.severity}] ${event.code} ${event.message}`);
+
 it("opens the dock drawer on a mouse click, drags it and closes it", async () => {
   mount(() => (
     <Shown value={() => true}>
@@ -252,7 +265,7 @@ it("opens the dock drawer on a mouse click, drags it and closes it", async () =>
       />
     </Shown>
   ));
-  expect(takeSolidDiagnostics()).toEqual([]);
+  expect(drained()).toEqual([]);
 
   for (let gesture = 0; gesture < 3; gesture++) {
     expect(found("mobile-dock-sheet")).toBeNull();
@@ -260,18 +273,18 @@ it("opens the dock drawer on a mouse click, drags it and closes it", async () =>
     await click(sheet("mobile-dock-handle"));
     paint();
     expect(found("mobile-dock-sheet")).not.toBeNull();
-    expect(takeSolidDiagnostics()).toEqual([]);
+    expect(drained()).toEqual([]);
 
     // A short pull that snaps back: the sheet stays open.
     await drag(drawerContent("mobile-dock-sheet"), "x", -40);
     expect(found("mobile-dock-sheet")).not.toBeNull();
-    expect(takeSolidDiagnostics()).toEqual([]);
+    expect(drained()).toEqual([]);
 
     // A pull past the halfway mark: the sheet goes.
     await drag(drawerContent("mobile-dock-sheet"), "x", -280);
     paint();
     expect(found("mobile-dock-sheet")).toBeNull();
-    expect(takeSolidDiagnostics()).toEqual([]);
+    expect(drained()).toEqual([]);
   }
 });
 
@@ -279,7 +292,7 @@ it("opens the chrome drawer on a mouse click, drags it and closes it", async () 
   mount(() => (
     <MobilePullChrome status="open" appTitle="kolu" onOpenPalette={() => {}} />
   ));
-  expect(takeSolidDiagnostics()).toEqual([]);
+  expect(drained()).toEqual([]);
 
   for (let gesture = 0; gesture < 3; gesture++) {
     expect(found("chrome-sheet")).toBeNull();
@@ -287,17 +300,17 @@ it("opens the chrome drawer on a mouse click, drags it and closes it", async () 
     await click(sheet("mobile-pull-handle"));
     paint();
     expect(found("chrome-sheet")).not.toBeNull();
-    expect(takeSolidDiagnostics()).toEqual([]);
+    expect(drained()).toEqual([]);
 
     // The top sheet is pulled back up a little: it snaps open again.
     await drag(drawerContent("chrome-sheet"), "y", -40);
     expect(found("chrome-sheet")).not.toBeNull();
-    expect(takeSolidDiagnostics()).toEqual([]);
+    expect(drained()).toEqual([]);
 
     // And then all the way up: it goes.
     await drag(drawerContent("chrome-sheet"), "y", -280);
     paint();
     expect(found("chrome-sheet")).toBeNull();
-    expect(takeSolidDiagnostics()).toEqual([]);
+    expect(drained()).toEqual([]);
   }
 });

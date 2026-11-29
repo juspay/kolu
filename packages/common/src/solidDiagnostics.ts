@@ -147,6 +147,23 @@ export const MEASUREMENT_RELAY_TEARS: readonly MeasurementRelay[] = [
       "element. Entered apart from `peekDriverKeyboard` because the two " +
       "effects are two decisions; a row covers the relay it names.",
   },
+  {
+    relay: "createPresence.exit",
+    wrote: "createPresence.presentState",
+    outside: "layout",
+    measures:
+      "@corvu-next/presence — whether a closing element has an exit " +
+      "animation to play. The animation is declared for the state the " +
+      "element MOVES to (`[data-closed]`, a closed class), so the effect " +
+      "reads the element's computed `animation-name` and `display` after " +
+      "the flush's DOM writes have landed and writes `hidden` when there " +
+      "is nothing to wait for; with an animation it writes nothing and the " +
+      "element's own `animationend` ends the hiding. Nothing in the graph " +
+      "holds the style the element is about to carry, so a reader that " +
+      "folds `open` with the presence runs once on the close and once on " +
+      "the measurement. Opening is derived and costs nothing — a tear on " +
+      "an OPEN is not this row.",
+  },
 ];
 
 /** Is this finding a measurement relay the ledger names — Solid's own grade,

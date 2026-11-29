@@ -22,7 +22,10 @@
  *  Every case also drains `takeSolidDiagnostics()` to empty, advisories
  *  included: the index must arrive in the flush its scope changed. */
 
-import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
+import {
+  isAdvisorySolidDiagnostic,
+  takeSolidDiagnostics,
+} from "@kolu/solid-test-setup/setup";
 import { encodeHostKey, type HostKey } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
 import { createSignal, flush, untrack } from "solid-js";
@@ -104,8 +107,14 @@ const optionNames = (): string[] =>
     (row) => row.getAttribute("data-palette-name") ?? "",
   );
 
+// The whole drain, less the measurement relays the shared ledger names:
+// closing the palette's dialog measures whether its content has an exit
+// animation to play (`createPresence.exit`, `MEASUREMENT_RELAY_TEARS` in
+// `kolu-common/solidDiagnostics`). Everything else, at every grade, is here.
 const drained = (): string[] =>
-  takeSolidDiagnostics().map((e) => `${e.severity} ${e.code} ${e.message}`);
+  takeSolidDiagnostics()
+    .filter((e) => !isAdvisorySolidDiagnostic(e))
+    .map((e) => `${e.severity} ${e.code} ${e.message}`);
 
 const input = (): HTMLInputElement => {
   const el = document.querySelector("input");
