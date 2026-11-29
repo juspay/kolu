@@ -107,10 +107,12 @@ export interface HostViewState {
   canvasMaximized: Accessor<boolean>;
   setCanvasMaximized: Setter<boolean>;
   reset: () => void;
-  /** True when the derived boot pick ALREADY stands on `tileId`: nothing has
-   *  overridden it on this host, and the census picks exactly that tile. The
-   *  hydration seed asks before it writes — a pick the derivation shows is one
-   *  it must not relay into this signal (see {@link createBootPick}). */
+  /** True when the focus ALREADY stands on `tileId` — the derived boot pick
+   *  nobody overrode, or a landing that reached the tile before hydration
+   *  did. The hydration seed asks before it writes: re-landing on the pane
+   *  that holds the focus writes nothing the view reads, only the tile's
+   *  DOM-refocus impulse, and from the seed's effect arm that relays the
+   *  census into the tile's chrome a flush late (see {@link createBootPick}). */
   seedCovers: (tileId: TerminalId) => boolean;
   /** The tile the focus DERIVATION moved to when the census dropped `from` —
    *  the tile whose departure produced that answer — taken once. `undefined`
@@ -542,8 +544,13 @@ export function createViewState(
     { name: "reportActiveTerminal" },
   );
 
+  /** Read from the two facts `focus` folds, not through `focusedTerminalId`:
+   *  asked from the seed's untracked planning in the flush a restore answers
+   *  in, the memo still gave the focus from before that flush
+   *  (`useSessionRestore.bootPick.test.ts`, "a restore from the card"). */
   function seedCovers(tileId: TerminalId): boolean {
-    return override().focus === undefined && seededPick() === tileId;
+    const written = override().focus;
+    return (written === undefined ? seededPick() : written?.id) === tileId;
   }
 
   /** The tile the focus derivation moved to when the census dropped `from` —
@@ -584,7 +591,7 @@ export function createViewState(
     // written "nothing is selected", and the census it empties is observed a
     // flush later. Dropping to the pick would paint a doomed tile active for
     // that flush; the next activation (or an in-session restore's seed, which
-    // asks `seedCovers` and finds the derivation overridden) writes it again.
+    // asks `seedCovers` and finds the focus on nothing) writes it again.
     setOverride((prev) => ({ ...prev, focus: null }));
     visits.clearHost(host);
     attention.clearAllUnread();

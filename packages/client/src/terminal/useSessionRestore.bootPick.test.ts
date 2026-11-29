@@ -49,6 +49,8 @@ const w = vi.hoisted(() => ({
   records: (() => ({})) as () => Record<string, TerminalMetadata>,
   session: (() => null) as () => SavedBlob | null,
   sessionPending: () => false,
+  /** Hold the saved-session cell unanswered (or answer it), detached. */
+  holdSession: (_pending: boolean) => {},
   /** Publish a census the way the socket does — detached, then observed. */
   deliver: (_census: {
     keys: TerminalId[];
@@ -109,6 +111,9 @@ vi.mock("../hostScope/createHostWire", () => ({
       sub: { pending: () => w.sessionPending() },
     },
     roster: { value: () => undefined },
+    // Every census these cases deliver is a whole one — no supervised recycle
+    // is draining the list — so the focus derivation may read a departure.
+    listIsCensus: () => true,
     activityFeed: { value: () => undefined },
     daemonStatus: { byKey: () => undefined },
     placementOf: (id: TerminalId) => {
@@ -186,9 +191,15 @@ const tile = (): TerminalMetadata =>
     {},
   );
   const [session, setSession] = createSignal<SavedBlob | null>(null);
+  const [sessionPending, setSessionPending] = createSignal(false);
   w.keys = keys;
   w.records = records;
   w.session = session;
+  w.sessionPending = sessionPending;
+  w.holdSession = (pending) => {
+    setSessionPending(pending);
+    flush();
+  };
   w.deliver = (census) => {
     // A host's snapshot arrives from the socket: a plain write, made from this
     // body — no computation around it, exactly as the real stream callback has
@@ -202,6 +213,7 @@ const tile = (): TerminalMetadata =>
     setKeys(undefined);
     setRecords({});
     setSession(null);
+    setSessionPending(false);
     flush();
   };
 }
@@ -350,6 +362,38 @@ describe("the first active tile on a cold boot", () => {
     activeScope()?.view.reset();
     flush();
     expect(store.activeId()).toBe(null);
+
+    dispose();
+  });
+
+  it("lands nothing on a tile an earlier landing already focused", () => {
+    // The lane's boot: the census is in, the saved session has not answered,
+    // and a landing (a new terminal's own activation) puts the focus on A —
+    // the very tile the seed is about to pick, with no session naming another.
+    w.holdSession(true);
+    w.deliver({
+      keys: [A, B],
+      records: { [A]: tile(), [B]: tile() },
+      session: null,
+    });
+    const [{ store, planSetActiveSilently }, dispose] = mountRoot(() => {
+      const made = makeStore();
+      useSessionRestore({ store: made.store });
+      return made;
+    });
+    flush();
+    activeScope()?.view.writeFocus({ id: A, tileHint: A });
+    flush();
+    expect(store.activeId()).toBe(A);
+
+    // The session answers, and the seed picks A. The focus already stands
+    // there, so re-landing would write nothing the view reads — only the
+    // DOM-refocus impulse into A's chrome, from the seed's effect arm, a flush
+    // behind the census it read.
+    w.holdSession(false);
+    flush();
+    expect(store.activeId()).toBe(A);
+    expect(planSetActiveSilently).not.toHaveBeenCalled();
 
     dispose();
   });

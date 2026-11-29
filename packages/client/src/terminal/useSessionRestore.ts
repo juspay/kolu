@@ -391,10 +391,13 @@ export function useSessionRestore(deps: { store: TerminalStore }) {
     // trail narrowed to the census with the pick leading it
     // (`hostScope/createViewState.mruOrder`).
     //
-    // A pick the derivation does NOT cover still writes through the ordinary
-    // path: a restore's answered tile (parked non-reactively on the latch), a
-    // tile whose landing pane is a remembered SUB pane, and a host whose
-    // selection was explicitly cleared by a close-all. `setActiveSilently`, not
+    // A pick the focus does NOT already stand on still writes through the
+    // ordinary path: a restore's answered tile the focus has not reached (it
+    // is parked non-reactively on the latch), a tile whose landing pane is a
+    // remembered SUB pane, and a host whose selection was explicitly cleared
+    // by a close-all. A pick it does stand on — the derived one, or one a
+    // landing reached first — re-lands nothing (`createViewState.seedCovers`).
+    // `setActiveSilently`, not
     // `activate`: the canvas's first-mount fallback effect pans the viewport to
     // the picked active when restoring at default origin, so centering here
     // would double-pan and race the still-assembling pendingLayouts.
