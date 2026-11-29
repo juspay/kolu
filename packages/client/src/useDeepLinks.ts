@@ -589,8 +589,12 @@ export function useDeepLinks(): void {
   // run. That listener is outside the graph, which is what keeps `navigate`
   // untracked (the loop pin).
   routeExternalHash = navigateFromExternal;
-  onSettled(() => () => {
-    routeExternalHash = null;
+  onSettled(() => {
+    // An explicit `return`: an apply arm's value IS its cleanup, so the one
+    // that really hands one back says so (`governance/effectCleanup.ts`).
+    return () => {
+      routeExternalHash = null;
+    };
   });
 
   onSettled(() => {
