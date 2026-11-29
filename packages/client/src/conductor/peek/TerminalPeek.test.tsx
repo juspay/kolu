@@ -516,6 +516,7 @@ describe("TerminalPeek", () => {
     (seam.props?.onHandle as (h: unknown) => void)({
       focus,
       blur: () => {},
+      held: () => false,
     });
     // The pane takes the keyboard in an effect, a frame after the handle is
     // handed over.
