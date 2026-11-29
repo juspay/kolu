@@ -194,9 +194,7 @@ describe("useSubPanel focus verbs", () => {
       createEffect(
         () => {
           const id = target();
-          return id === null
-            ? null
-            : { id, land: panel.planFocusMainPane(id) };
+          return id === null ? null : { id, land: panel.planFocusMainPane(id) };
         },
         (plan) => {
           if (plan === null) return;

@@ -48,7 +48,7 @@ const w = vi.hoisted(() => ({
   keys: (() => undefined) as () => TerminalId[] | undefined,
   records: (() => ({})) as () => Record<string, TerminalMetadata>,
   session: (() => null) as () => SavedBlob | null,
-  sessionPending: () => false,
+  sessionPending: (() => false) as () => boolean,
   /** Hold the saved-session cell unanswered (or answer it), detached. */
   holdSession: (_pending: boolean) => {},
   /** Publish a census the way the socket does — detached, then observed. */

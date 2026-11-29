@@ -28,9 +28,7 @@ import { useConductorAway } from "./useConductorFacts";
 const SINCE = "2026-01-01T23:02:00.000Z";
 
 it("wakes its readers when the human goes away, not for every frame after", () => {
-  const [frame, setFrame] = createSignal<ConductorState | undefined>(
-    undefined,
-  );
+  const [frame, setFrame] = createSignal<ConductorState | undefined>(undefined);
   wire.frame = frame;
   /** A frame as the wire decodes it: every record in it is new. */
   const send = (away: { since: string; turnedAway: number } | null) => {
