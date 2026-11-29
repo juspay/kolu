@@ -110,7 +110,6 @@ describe("the Setup line", () => {
       since: at(5),
       at: at(10),
     });
-    if (decided.kind !== "put") throw new Error("refused");
     const card = mount(decided.work);
     const green = card.querySelector<HTMLElement>(
       '[data-testid="work-setup-part"][data-key="on-green"]',

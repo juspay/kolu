@@ -1380,13 +1380,6 @@ describe("a decision the Conductor made while you were away", () => {
     expect(answerSource(own)).toEqual(
       Option.some("decided by the Conductor while you were away"),
     );
-    // The hand-over is kolu's doing, not an answer anybody gave: it says so
-    // rather than reading as another of the Conductor's picks.
-    expect(answerSource(handedOver)).toEqual(
-      Option.some(
-        "set by kolu: the Conductor decided something here while you were away",
-      ),
-    );
     // Every other source is untouched.
     expect(answerSource(picked("Approve"))).toEqual(
       Option.some("from the chat"),

@@ -678,9 +678,7 @@ export function answerWords(decision: Decision): string {
  *
  *  EXHAUSTIVE over the sources, so a new one cannot reach a reader as the
  *  word `from the <literal>`: `away` is not a face at all, and it reads as
- *  what happened rather than as a place somebody pressed a button.
- *  A SETUP answer from away is kolu's own hand-over, not a decision the
- *  Conductor was asked — it says so. */
+ *  what happened rather than as a place somebody pressed a button. */
 export function answerSource(decision: Decision): Option.Option<string> {
   if (!isSettled(decision)) return Option.none();
   const answer = decision.answer;
@@ -694,15 +692,17 @@ export function answerSource(decision: Decision): Option.Option<string> {
     case "carried-over":
       return Option.some(`from the ${answer.from}`);
     case "away":
-      return Option.some(
-        decision.topic === "setup"
-          ? "set by kolu: the Conductor decided something here while you were away"
-          : "decided by the Conductor while you were away",
-      );
+      return Option.some("decided by the Conductor while you were away");
     default:
       return answer satisfies never;
   }
 }
+
+/** WHY A SETUP ANSWER IS NOT THE PERSON'S — the one setup answer `from:
+ *  "away"` is kolu's hand-over on green beside a decision the Conductor made
+ *  while they were away, and the card says so under the Setup line. */
+const SET_BY_KOLU =
+  "set by kolu: the Conductor decided something here while you were away";
 
 /** AN `answered` ROW, naming WHO answered — the human; the Conductor, for a
  *  question it decided itself while they were away; or kolu, for the
@@ -1023,9 +1023,9 @@ export interface SetupPart {
   /** The answers AS RECORDED (`hand-over`, not "hand over"). */
   readonly answer: string;
   readonly from: Option.Option<AnswerFrom>;
-  /** WHY KOLU SET IT — its hand-over beside a decision the Conductor made
-   *  while the human was away ({@link answerSource}'s words). None for an
-   *  answer a person gave: the card does not explain their own choice. */
+  /** WHY KOLU SET IT ({@link SET_BY_KOLU}) — its hand-over beside a decision
+   *  the Conductor made while the human was away. None for an answer a
+   *  person gave: the card does not explain their own choice. */
   readonly setByKolu: Option.Option<string>;
 }
 
@@ -1051,10 +1051,7 @@ export function setupLine(work: Work): ReadonlyArray<SetupPart> {
         answer: row.decisions.map((one) => answerWords(one)).join(" · "),
         from: row.from,
         setByKolu: Option.exists(row.from, (from) => from === "away")
-          ? Option.flatMap(
-              Option.fromUndefinedOr(row.decisions[0]),
-              answerSource,
-            )
+          ? Option.some(SET_BY_KOLU)
           : Option.none(),
       },
     ];

@@ -175,11 +175,11 @@ const ConductorHeader: Component<{
           // ON is the conductor's own theme token, filled; OFF is the
           // outline every quiet chip on this row wears. No hex here: a raw
           // colour is one that is wrong in one of the two themes.
-          class={
+          class={`cursor-pointer rounded-full border px-2 py-px ${
             away() === null
-              ? "cursor-pointer rounded-full border border-edge px-2 py-px text-fg-3 hover:text-fg"
-              : "cursor-pointer rounded-full border border-conductor bg-conductor px-2 py-px font-semibold text-surface-0"
-          }
+              ? "border-edge text-fg-3 hover:text-fg"
+              : "border-conductor bg-conductor font-semibold text-surface-0"
+          }`}
           onClick={() => conductor.setAway(away() === null)}
         >
           Away
