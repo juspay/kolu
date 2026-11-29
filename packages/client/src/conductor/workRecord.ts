@@ -8,18 +8,18 @@
  *
  *  A fold over a work (where it stands, how long it waited on you, its
  *  stages, its timeline, who it waits on) is a total function of the record,
- *  so read off the store it subscribes every leaf it touches: two hundred
- *  and more nodes on ONE scope for a work with a long timeline, and one such
- *  scope per fold per face.
+ *  so read off the store it subscribes every leaf it touches: a node per
+ *  leaf of every event of a long timeline, on ONE scope, and one such scope
+ *  per fold per face.
  *
  *  This splits that one scope the way the record itself is split. Each event
  *  and each decision is read by a memo of ITS OWN (`deep`, which subscribes
  *  a record's container and deep witness rather than every path under it),
  *  and their answers are joined in CHUNKS (`@kolu/surface/solid`): no scope
  *  holds more than a chunk of rows, so a timeline of any length stays under
- *  the 200-source judge, each row's scope is the handful that row holds,
- *  and every fold downstream carries ONE — the whole record is subscribed
- *  once per face however many folds read it.
+ *  the `WIDE_SCOPE_DEPS` judge, each row's scope is the handful that row
+ *  holds, and every fold downstream carries ONE — the whole record is
+ *  subscribed once per face however many folds read it.
  *
  *  An unmoved row is handed back the SAME object (`deep` copies nothing it
  *  does not have to), so a row that did not move republishes nothing and
@@ -50,12 +50,12 @@ export function createWorkRecord(
 ): Accessor<Work | undefined> {
   // THE ROWS, JOINED IN CHUNKS ({@link joinRows}): a memo that read one row
   // per event would be as wide as the timeline is long — one source per
-  // event and per decision, past the 200-source judge at about 195 of them
-  // on ONE work, which a work a month old reaches (only agent-state events
-  // are capped, `AGENT_STATES_KEPT`). The join is two levels instead, so no
-  // scope here holds more than a chunk's worth however long the timeline
-  // grows. Rows are keyed by POSITION, which is what a timeline is: events
-  // and decisions are appended, so an existing row keeps its chunk.
+  // event and per decision, past the judge on ONE work, which a work a
+  // month old reaches (only agent-state events are capped,
+  // `AGENT_STATES_KEPT`). The join is two levels instead, so no scope here
+  // holds more than a chunk's worth however long the timeline grows. Rows
+  // are keyed by POSITION, which is what a timeline is: events and
+  // decisions are appended, so an existing row keeps its chunk.
   const events = joinRows(
     "workRecord.events",
     mapArray(

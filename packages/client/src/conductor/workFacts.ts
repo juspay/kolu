@@ -124,8 +124,8 @@ export function readWorkFacts(
   // ONE ROW MEMO PER MEMBER, JOINED A CHUNK AT A TIME. A member's standing is
   // the fleet index's per-key memo and that key's `store.v` on top of the
   // host's own three reads, so a single memo over the whole list carried two
-  // to four sources per member and was past Solid's 200-source
-  // `WIDE_SCOPE_DEPS` judge at about a hundred of them.
+  // to four sources per member and was past Solid's `WIDE_SCOPE_DEPS` judge
+  // on a fleet (`dev/skills/kolu-client/SKILL.md` owns the threshold).
   //
   // Keyed by the member's SLOT, not its row object: `membersByWork` mints a
   // fresh row per run of the one app-wide map, so the object is no identity

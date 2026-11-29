@@ -95,7 +95,7 @@ const ConductorStatus: Component<{
    *  The first is the running half of the board ({@link useWorkSplit}),
    *  counted once for the whole app: reading each work's `state` here
    *  instead put one leaf per work on this one memo, which crosses the
-   *  development build's 200-source judge at about a hundred works. */
+   *  development build's `WIDE_SCOPE_DEPS` judge. */
   const { live } = useWorkSplit();
   const needs = useNeedsYou();
   const memory = useMemoryNeed();

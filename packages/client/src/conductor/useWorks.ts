@@ -73,12 +73,13 @@ import { createWorkRecord } from "./workRecord";
  *
  *  ONE MEMO PER KEY, JOINED IN CHUNKS ({@link foldEach}), and not one memo
  *  reading every key: a single fold over the binding's per-key accessors is
- *  `1 + N` sources, which the development build judges past 200
- *  (`WIDE_SCOPE_DEPS`) at about 199 entries — reached by a browser that has
- *  been open for days (works are never capped while they are open) and by a
- *  fleet of member terminals. The join is two levels deep instead, so no
- *  scope here holds more than a chunk's worth of rows, and ONE entry moving
- *  re-runs its own row and its chunk rather than the whole mirror. */
+ *  `1 + N` sources, which the development build judges `WIDE_SCOPE_DEPS`
+ *  (`dev/skills/kolu-client/SKILL.md` owns the threshold) — and N here is a
+ *  browser that has been open for days (works are never capped while they
+ *  are open) and a fleet of member terminals. The join is two levels deep
+ *  instead, so no scope here holds more than a chunk's worth of rows, and
+ *  ONE entry moving re-runs its own row and its chunk rather than the whole
+ *  mirror. */
 const mapFrom = <K extends string, V>(
   /** The fold's name in dev diagnostics — one shape serves every mirror, so
    *  the collection it folds is the caller's to say. */
@@ -122,13 +123,13 @@ const mapOf = <K extends string, V extends object>(
   });
 
 /** A BINDING'S KEYS AS A PLAIN LIST. The binding hands out the keys STREAM'S
- *  own store array (`surface/src/solid/surfaceClient.ts` opens it as a
- *  subscription, `createSubscription.ts:686,713`), and iterating a store
- *  array in user code costs its `length` leaf plus one index leaf per entry
- *  — the whole collection, on whatever scope walks it. `mapArray` reads the
- *  container instead and iterates its backing untracked, which is TWO
- *  sources however many keys there are, so every reading below walks a
- *  plain array and nothing pays per key for merely knowing the membership. */
+ *  own store array (`@kolu/surface/solid`'s `createSubscription` keeps each
+ *  frame in a store), and iterating a store array in user code costs its
+ *  `length` leaf plus one index leaf per entry — the whole collection, on
+ *  whatever scope walks it. `mapArray` reads the container instead and
+ *  iterates its backing untracked, which is TWO sources however many keys
+ *  there are, so every reading below walks a plain array and nothing pays
+ *  per key for merely knowing the membership. */
 const keyListOf = <K>(
   keys: Accessor<ReadonlyArray<K>>,
   name: string,
@@ -151,18 +152,19 @@ export const useWorkKeys = createSharedRoot<Accessor<ReadonlyArray<WorkId>>>(
 );
 
 /** ONE WORK, BY THE ID IT IS FILED UNDER — a READ, taken in whatever scope
- *  asks: the binding's own per-key memo plus that subscription's stored
- *  value (`surface/src/solid/useCollection.ts:178`,
- *  `createSubscription.ts:713`), so TWO sources for one work and none for
- *  any other. A face drawing one work stops waking for every other work's
- *  frame as well as stopping being part of a fold as wide as the collection.
+ *  asks: the binding's own per-key memo (`useCollection`'s `byKey`) plus
+ *  that subscription's stored value, so TWO sources for one work and none
+ *  for any other. A face drawing one work stops waking for every other
+ *  work's frame as well as stopping being part of a fold as wide as the
+ *  collection.
  *
  *  CAVEAT, WRITTEN DOWN BECAUSE IT IS REAL: the binding's `lookups` cache
- *  never evicts (`useCollection.ts:129,180-183`). One per-key memo survives
- *  per id ever looked up — its upstream subscription does die with the key
- *  (`:131-140`), so what is retained is the memo, not a stream. Bounded by
- *  the distinct work ids one session sees, and strictly cheaper than a
- *  mirror-wide re-fold per publish. */
+ *  never evicts. One per-key memo survives per id ever looked up — its
+ *  upstream subscription does die with the key, because the per-key owner
+ *  `mapArray` holds is disposed and its fiber interrupted, so what is
+ *  retained is the memo, not a stream. Bounded by the distinct work ids one
+ *  session sees, and strictly cheaper than a mirror-wide re-fold per
+ *  publish. */
 export const useWorkAt = (id: WorkId): Work | undefined =>
   useWorkCollection().byKey(id)?.();
 
@@ -197,8 +199,8 @@ const sameWorkRows = sameEach<WorkRow>(
  *  WHEN A WORK STARTED IS READ IN THAT WORK'S OWN ROW, one stamp per row and
  *  the stamps joined in chunks, so this memo sorts a PLAIN list and holds
  *  one source whatever the fleet's size. Reading the stamps here instead is
- *  what put three store leaves per work on one scope, and 205 of them past
- *  the development build's 200-source judge in a real session.
+ *  what put three store leaves per work on this one scope, which is how a
+ *  real session crossed the `WIDE_SCOPE_DEPS` judge.
  *
  *  A row's stamp is TRACKED, not read untracked behind the key list: a key
  *  arrives before the record under it does (the keys stream and the per-key
@@ -254,8 +256,8 @@ export const useWorks = createSharedRoot<Accessor<ReadonlyArray<WorkRow>>>(
  *  ({@link createWorkRecord}) every whole-collection reading folds.
  *
  *  A fold over a work read off the STORE subscribes every leaf it touches:
- *  about five nodes an event, so a work with a hundred events puts one
- *  reading's row over five hundred sources on its own — the `WIDE_SCOPE_DEPS`
+ *  several nodes per event, so one reading's row over a work with a long
+ *  timeline carries hundreds of sources on its own — the `WIDE_SCOPE_DEPS`
  *  the per-work split exists to remove, moved rather than removed. The
  *  snapshot is one node per event and per decision, read ONCE here and
  *  handed to all six readings, so a reading's row carries ONE dependency and
@@ -311,7 +313,10 @@ const useWorkSnapshots = createSharedRoot<Accessor<ReadonlyMap<WorkId, Work>>>(
  *
  *  A row reads `undefined` while its work is no longer in the mirror, which a
  *  reading drops: a row memo outlives its work by the moment between the
- *  record leaving and the id list being folded again.
+ *  record leaving and the id list being folded again. A reading that wants
+ *  the mirror's OWN record as well ({@link useWorkAt}, whose identity is what
+ *  a `WorkRow` carries) reads it inside its own `of`, where it is that row's
+ *  two sources and no other reading's.
  *
  *  `equals` is what a reading that mints a CONTAINER per run (a work's joins,
  *  its setup answers) says to hold the previous one by: without
@@ -323,10 +328,11 @@ export const perWork = <T>(
    *  them, or one reading would become N fold keys carrying repo paths and
    *  branch names. */
   name: string,
-  /** ONE WORK'S READING. `record` is the shared SNAPSHOT
-   *  ({@link useWorkRecords}): fold that, and the row carries one dependency
-   *  it is what puts a row over the wide-scope threshold. */
-  of: (id: WorkId, record: Work, held: Work) => T,
+  /** ONE WORK'S READING, off the shared SNAPSHOT ({@link useWorkRecords}):
+   *  fold that, and the row carries one dependency rather than the leaf per
+   *  event it is what puts a row over the wide-scope threshold. `undefined`
+   *  is a work this reading has no row for. */
+  of: (id: WorkId, record: Work) => T | undefined,
   /** When two readings of ONE work are the same thing. A work that has left
    *  the mirror reads `undefined`, which is equal only to itself. */
   equals?: (a: T, b: T) => boolean,
@@ -340,19 +346,13 @@ export const perWork = <T>(
   return mapArray(
     useWorkOrder(),
     (id) => {
-      const held = createMemo(() => useWorkAt(id), {
-        name: `${name}.record`,
-      });
       const record = createMemo(() => records().get(id)?.(), {
         name: `${name}.snapshot`,
       });
       return createMemo(
         () => {
           const one = record();
-          const live = held();
-          return one === undefined || live === undefined
-            ? undefined
-            : of(id, one, live);
+          return one === undefined ? undefined : of(id, one);
         },
         { name: `${name}.row`, equals: same },
       );
@@ -387,9 +387,9 @@ export const useWorkMembers = createSharedRoot<
  *
  *  FOLDED OFF THE SNAPSHOTS ({@link useWorkSnapshots}), never the store's own
  *  records: `driverOf` walks a member's work BACKWARDS to the event it
- *  joined at, reading about four leaves per event it crosses, so one work
- *  with a member and fifty events put this one scope past the development
- *  build's 200-source judge. Over the snapshots it is TWO sources — the
+ *  joined at, reading several leaves per event it crosses, so one work with
+ *  a member and a timeline of any length puts this one scope past the
+ *  `WIDE_SCOPE_DEPS` judge. Over the snapshots it is TWO sources — the
  *  joined records and the members — however long any timeline grows. */
 const useMembershipIndex = createSharedRoot<Store<Record<string, Membership>>>(
   () => {
@@ -427,9 +427,9 @@ export const useMembershipAt = (
  *  halves of that matter: a single fold over every key is `1 + N` sources,
  *  and a reader that then walks the entries (`./memberNames.ts`' names,
  *  through `memberDetail`) adds two or three leaf reads per terminal to ITS
- *  own scope, which crosses 200 at about seventy members. A row that has
- *  not moved is handed back the same object, so the identity a reader
- *  compares memberships by is kept. */
+ *  own scope, so a fleet crosses the judge sooner there than here. A row
+ *  that has not moved is handed back the same object, so the identity a
+ *  reader compares memberships by is kept. */
 export const useMembership = createSharedRoot<
   Accessor<ReadonlyMap<string, Membership>>
 >(() => {
@@ -523,6 +523,27 @@ export const useJoins = createSharedRoot<Accessor<Joins>>(() => {
   return createMemo(() => mergeJoins(joined()), { name: "joins" });
 });
 
+/** A READING IN THE BOARD'S PUBLISHED ORDER. The rows are folded in
+ *  MEMBERSHIP order (oldest start first) and read in the order the board
+ *  draws them, which is a rule about this module and not about either
+ *  reading: the works holding one path are the `choose` offer a person picks
+ *  from (`./namedFiles.ts`), and the `@` menu keeps the order it is given
+ *  (`./mentionCandidates.ts` only moves what needs the human to the front).
+ *  A work the rows have nothing for is simply not there. */
+const inBoardOrder = <T>(
+  rows: Accessor<ReadonlyArray<T>>,
+  keyOf: (one: T) => WorkId,
+): Accessor<ReadonlyArray<T>> => {
+  const order = useWorks();
+  return () => {
+    const byWork = new Map(rows().map((one) => [keyOf(one), one] as const));
+    return order().flatMap(([id]) => {
+      const one = byWork.get(id);
+      return one === undefined ? [] : [one];
+    });
+  };
+};
+
 /** WHICH WORK HOLDS WHICH FILE — what makes a path named in the prose a
  *  link. One work's paths are its own reading, so a work writing a file
  *  rebuilds the index without re-reading every other work's. */
@@ -535,24 +556,11 @@ export const useFileHolders = createSharedRoot<Accessor<FileHolders>>(() => {
       paths.size === otherPaths.size &&
       [...paths].every((path) => otherPaths.has(path)),
   );
-  const joined = joinRows("fileHolders.rows", rows);
-  const order = useWorks();
-  return createMemo(
-    () => {
-      // IN THE PUBLISHED ORDER: the works holding one path are the `choose`
-      // offer a person picks from (`./namedFiles.ts`), so they are emitted
-      // the way the board draws them and not in the membership order the
-      // rows are folded in.
-      const paths = new Map(joined());
-      return mergeHolders(
-        order().flatMap(([id]) => {
-          const one = paths.get(id);
-          return one === undefined ? [] : [[id, one] as const];
-        }),
-      );
-    },
-    { name: "fileHolders" },
+  const ordered = inBoardOrder(
+    joinRows("fileHolders.rows", rows),
+    ([id]) => id,
   );
+  return createMemo(() => mergeHolders(ordered()), { name: "fileHolders" });
 });
 
 /** EVERY WORK AS THE `@` MENU READS IT, in the works' own order — the title
@@ -564,24 +572,20 @@ export const useWorkMentions = createSharedRoot<
 >(() => {
   const rows = perWork(
     "workMentionsByWork",
-    workMentionOf,
+    // THE ROW HANDS ON THE MIRROR'S OWN RECORD, which is what a face given
+    // this row reads its leaves off (`WorkChipFace`); the title and the
+    // standing beside it are folded off the snapshot.
+    (id, record) => {
+      const held = useWorkAt(id);
+      return held === undefined ? undefined : workMentionOf(id, record, held);
+    },
     sameFields,
   );
-  const joined = joinRows("workMentions.rows", rows);
-  const order = useWorks();
-  return createMemo(
-    () => {
-      // IN THE WORKS' OWN ORDER: the menu keeps the order it is given
-      // (`./mentionCandidates.ts` only moves what needs the human to the
-      // front), so the rows are emitted the way the board draws them.
-      const byWork = new Map(joined().map((one) => [one.work, one]));
-      return order().flatMap(([id]) => {
-        const one = byWork.get(id);
-        return one === undefined ? [] : [one];
-      });
-    },
-    { name: "workMentions", equals: sameMembers },
+  const ordered = inBoardOrder(
+    joinRows("workMentions.rows", rows),
+    (one) => one.work,
   );
+  return createMemo(ordered, { name: "workMentions", equals: sameMembers });
 });
 
 /** THE BOARD'S TWO HALVES — what is running and what has finished, and the
@@ -604,12 +608,20 @@ export const useWorkSplit = createSharedRoot<{
 }>(() => {
   const rows = perWork(
     "workOpenByWork",
-    (id, record, held) => ({
-      row: [id, held] as WorkRow,
-      open: record.state.kind === "open",
-      watch: record.key.kind === "watch",
-      ended: Option.getOrElse(endedAt(record), () => record.startedAt),
-    }),
+    (id, record) => {
+      // THE ROW IS THE MIRROR'S OWN RECORD, paired with the id: every face
+      // drawn from a `WorkRow` reads its leaves off that record, and its
+      // identity is what `sameWorkRows` holds the published list by.
+      const held = useWorkAt(id);
+      return held === undefined
+        ? undefined
+        : {
+            row: [id, held] as WorkRow,
+            open: record.state.kind === "open",
+            watch: record.key.kind === "watch",
+            ended: Option.getOrElse(endedAt(record), () => record.startedAt),
+          };
+    },
     (a, b) =>
       a.open === b.open &&
       a.watch === b.watch &&

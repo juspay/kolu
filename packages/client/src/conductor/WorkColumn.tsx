@@ -221,7 +221,7 @@ const WorkColumn: Component = () => {
    *  list moves for a timeline tick and this column reads no leaf of any
    *  record. Reading `work.key.kind` per row here instead put two store
    *  leaves per open work on the one memo below, past the development
-   *  build's 200-source judge at about a hundred of them. */
+   *  build's `WIDE_SCOPE_DEPS` judge. */
   const { live, done, watching: watches } = useWorkSplit();
   /** On a phone every work is a card: a row needs a side to stand beside. */
   const rowShape = (): "card" | "row" =>
