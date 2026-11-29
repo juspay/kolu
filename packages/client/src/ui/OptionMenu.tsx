@@ -162,7 +162,13 @@ export const OptionMenu = <T extends string>(props: {
             setPanelEl(el);
           }}
           data-testid={`${props.testIdPrefix}-menu`}
-          class={`fixed z-50 flex flex-col ${chrome.class} p-1 ${widthClass()} ${props.maxHeight !== undefined ? "overflow-y-auto" : ""}`}
+          class={[
+            "fixed z-50 flex flex-col",
+            chrome.class,
+            "p-1",
+            widthClass(),
+            { "overflow-y-auto": props.maxHeight !== undefined },
+          ]}
           style={{
             ...panelStyle(),
             ...chrome.style,

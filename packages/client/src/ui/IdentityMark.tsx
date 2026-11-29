@@ -28,7 +28,7 @@ export const IdentityMark: Component<{
   imgClass?: string;
 }> = (props) => (
   <span class="relative grid h-5 w-5 shrink-0 place-items-center">
-    <img src={props.logoSrc} alt="" class={`h-4 w-4 ${props.imgClass ?? ""}`} />
+    <img src={props.logoSrc} alt="" class={["h-4 w-4", props.imgClass]} />
     {props.children}
   </span>
 );

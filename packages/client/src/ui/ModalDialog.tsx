@@ -168,7 +168,7 @@ const ModalDialog: Component<{
             { hidden: !props.open },
           ]}
         >
-          <div class={`pointer-events-auto ${SIZE_CLASS[props.size ?? "md"]}`}>
+          <div class={["pointer-events-auto", SIZE_CLASS[props.size ?? "md"]]}>
             {props.children}
           </div>
         </div>

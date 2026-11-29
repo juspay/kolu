@@ -445,7 +445,10 @@ const DiagnosticInfoContent: Component<{ activeId: TerminalId | null }> = (
                 const occluded = !p.hidden && !p.hasFocus;
                 return (
                   <span
-                    class={`font-mono ${occluded ? "text-danger" : "text-fg-3"}`}
+                    class={[
+                      "font-mono",
+                      occluded ? "text-danger" : "text-fg-3",
+                    ]}
                   >
                     {p.visibility} · focus:{p.hasFocus ? "yes" : "no"}
                     {occluded ? " (occluded)" : ""}
@@ -672,11 +675,12 @@ const DiagnosticInfoContent: Component<{ activeId: TerminalId | null }> = (
             </Row>
             <Row label="Zombies">
               <span
-                class={`font-mono tabular-nums ${
+                class={[
+                  "font-mono tabular-nums",
                   snapshot().webgl.aliveDetached > 0
                     ? "text-danger font-semibold"
-                    : "text-fg"
-                }`}
+                    : "text-fg",
+                ]}
               >
                 {snapshot().webgl.aliveDetached}
               </span>

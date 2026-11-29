@@ -24,7 +24,10 @@ const Chip: Component<{
   children: JSX.Element;
 }> = (props) => (
   <span
-    class={`inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-md border px-1.5 py-px font-mono text-[10px] leading-relaxed ${TONES[props.tone ?? "neutral"]}`}
+    class={[
+      "inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-md border px-1.5 py-px font-mono text-[10px] leading-relaxed",
+      TONES[props.tone ?? "neutral"],
+    ]}
     title={props.title}
     data-testid={props["data-testid"]}
   >

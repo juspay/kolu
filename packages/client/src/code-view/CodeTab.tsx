@@ -220,7 +220,7 @@ const NavButton: Component<{
       disabled={props.disabled}
       onClick={props.onClick}
     >
-      <ChevronRightIcon class={`h-3.5 w-3.5${back ? " rotate-180" : ""}`} />
+      <ChevronRightIcon class={["h-3.5 w-3.5", { "rotate-180": back }]} />
     </ToolbarIconButton>
   );
 };

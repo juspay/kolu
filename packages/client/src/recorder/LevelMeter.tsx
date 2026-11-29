@@ -15,7 +15,7 @@ const LevelMeter: Component<{
   // segments toward amber/red so a clipping signal reads as "too loud"
   // rather than just "loud".
   return (
-    <div class={`flex items-stretch gap-[2px] ${props.class ?? "h-1.5"}`}>
+    <div class={["flex items-stretch gap-[2px]", props.class ?? "h-1.5"]}>
       <For each={Array.from({ length: SEGMENTS })}>
         {(_, i) => {
           // The row index is reactive, so it is read where it is used (the

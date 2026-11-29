@@ -153,11 +153,12 @@ const RightPanel: Component<{
                 type="button"
                 data-testid={`right-panel-tab-${kind}`}
                 data-active={isActive() ? "" : undefined}
-                class={`h-full px-3 text-xs cursor-pointer transition-colors ${
+                class={[
+                  "h-full px-3 text-xs cursor-pointer transition-colors",
                   isActive()
                     ? "font-medium text-fg-2 bg-surface-0 border-b-2"
-                    : "text-fg-3/50 hover:text-fg-2 hover:bg-surface-0/50 border-b-2 border-transparent"
-                }`}
+                    : "text-fg-3/50 hover:text-fg-2 hover:bg-surface-0/50 border-b-2 border-transparent",
+                ]}
                 style={{
                   "border-bottom-color": isActive()
                     ? ACTIVE_TERMINAL_ACCENT

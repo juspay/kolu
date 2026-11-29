@@ -298,7 +298,10 @@ const PortsSection: Component<{ terminalId: TerminalId }> = (props) => {
                 onClick={() => setElsewhereOpen((open) => !open)}
               >
                 <ChevronRightIcon
-                  class={`h-3 w-3 shrink-0 transition-transform motion-reduce:transition-none ${elsewhereOpen() ? "rotate-90" : ""}`}
+                  class={[
+                    "h-3 w-3 shrink-0 transition-transform motion-reduce:transition-none",
+                    { "rotate-90": elsewhereOpen() },
+                  ]}
                 />
                 <span>elsewhere on this host</span>
                 <span class="tabular-nums text-fg-3/50">

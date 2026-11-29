@@ -74,7 +74,10 @@ export const HostChipShell: Component<{
 }> = (props) => (
   <div
     {...props.tab}
-    class={`host-tab relative flex h-8 items-center has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent/50 has-[:focus-visible]:ring-inset ${tabStateClass(props.active ?? false, props.down ?? false)}`}
+    class={[
+      "host-tab relative flex h-8 items-center has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent/50 has-[:focus-visible]:ring-inset",
+      tabStateClass(props.active ?? false, props.down ?? false),
+    ]}
   >
     <button
       type="button"
@@ -86,7 +89,10 @@ export const HostChipShell: Component<{
     <button
       type="button"
       {...props.select}
-      class={`pointer-events-auto flex h-8 items-center gap-1.5 pl-1 pr-2.5 transition-colors focus-visible:outline-none cursor-pointer ${labelToneClass(props.active ?? false, props.down ?? false)}`}
+      class={[
+        "pointer-events-auto flex h-8 items-center gap-1.5 pl-1 pr-2.5 transition-colors focus-visible:outline-none cursor-pointer",
+        labelToneClass(props.active ?? false, props.down ?? false),
+      ]}
     >
       <HostIdentityLabel
         host={props.host}

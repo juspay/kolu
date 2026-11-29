@@ -28,7 +28,11 @@ const SettingHint: Component<{
     // `whitespace-pre-line`: a hint may carry several lines (the Agents
     // row's, while agents are off); a one-line hint renders as before.
     <p
-      class={`text-xs whitespace-pre-line leading-relaxed ${cfg().colorClass} ${props.class ?? ""}`}
+      class={[
+        "text-xs whitespace-pre-line leading-relaxed",
+        cfg().colorClass,
+        props.class,
+      ]}
     >
       <Show when={cfg().glyph}>
         <span aria-hidden="true">{cfg().glyph}</span>

@@ -167,7 +167,10 @@ const KavalMark: Component<{
       <span
         data-testid="kaval-update-pip"
         data-attention={props.attention}
-        class={`absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full border border-surface-2 ${props.attention === "incompatible" ? "bg-danger" : "bg-amber-500"}`}
+        class={[
+          "absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full border border-surface-2",
+          props.attention === "incompatible" ? "bg-danger" : "bg-amber-500",
+        ]}
         aria-hidden="true"
       />
     </Show>

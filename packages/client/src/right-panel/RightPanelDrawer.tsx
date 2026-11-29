@@ -59,7 +59,10 @@ const RightPanelDrawer: Component<HostProps> = (props) => {
   return (
     <>
       <div
-        class={`flex-1 min-h-0 min-w-0 flex overflow-hidden ${props.contentClass ?? ""}`}
+        class={[
+          "flex-1 min-h-0 min-w-0 flex overflow-hidden",
+          props.contentClass,
+        ]}
       >
         {props.children}
       </div>
