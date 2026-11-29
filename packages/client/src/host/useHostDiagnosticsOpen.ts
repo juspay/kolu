@@ -55,7 +55,7 @@ const open = createSharedRoot(() =>
     const pool = hostKeys();
     if (prev === null) return null;
     return pool.some((host) => encodeHostKey(host) === prev) ? prev : null;
-  }),
+  }, { name: "hostDiagnosticsOpenKey" }),
 );
 const openKey: Accessor<string | null> = () => open()[0]();
 const setOpenKey = (key: string | null): void => {

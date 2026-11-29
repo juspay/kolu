@@ -171,7 +171,7 @@ export function createHostRecency(): Accessor<readonly HostVisit[]> {
         ? [...trail, boot]
         : [...trail.slice(0, older), boot, ...trail.slice(older)];
     return merged.slice(0, HOST_MRU_CAP);
-  });
+  }, { name: "hostRecency" });
 }
 
 /** App-lifetime host trail. EAGER — a module-scope `createRoot`, exactly like

@@ -172,7 +172,7 @@ const paneChromeStore = createSharedRoot(() => {
         panes: [...panes],
       };
     }
-  }, {});
+  }, {}, { name: "paneChrome" });
 });
 
 export function useSubPanel() {

@@ -44,5 +44,5 @@ export function landedSet(
       ? { facts: now, set: now.set }
       : { facts: now, set: prev.set };
   });
-  return createMemo(() => seen().set);
+  return createMemo(() => seen().set, { name: "landedSet" });
 }
