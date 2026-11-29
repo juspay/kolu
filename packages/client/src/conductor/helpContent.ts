@@ -153,12 +153,12 @@ export function helpSections(
           screen("Conductor"),
           text(" tab’s badge is violet until you do"),
         ],
+        // ONE LINE, like every other bullet: the sheet is sized to be read
+        // whole on a laptop, and a wrapped bullet pushes it past the bottom.
         [
           screen("Away"),
-          text(
-            " in the header: it decides what it can while you are gone, and holds the rest — ",
-          ),
-          doc("how Away works", "conductor-away"),
+          text(" in the header decides what it can while you are gone — "),
+          doc("how", "conductor-away"),
         ],
       ],
     },
