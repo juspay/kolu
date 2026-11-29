@@ -9,7 +9,7 @@ import {
   CONDUCTOR_COMPACTS_AT_MIN,
   CONDUCTOR_MODEL_LIMIT,
 } from "kolu-common/surface";
-import { type Component, createSignal, Show } from "solid-js";
+import { type Component, createMemo, createSignal, Show } from "solid-js";
 import { tokens } from "../conductor/tokens";
 import SegmentedControl, {
   type SegmentedControlOption,
@@ -59,10 +59,22 @@ const CompactsAtRow: Component = () => {
     if (at === CONDUCTOR_MODEL_LIMIT) return "model-limit";
     return at === CONDUCTOR_COMPACTS_AT_DEFAULT ? "default" : "custom";
   };
-  const storedThousands = (): string => {
+  /** The stored count as the field spells it — a MEMO, so a preferences frame
+   *  that re-publishes the same compaction point (any other preference being
+   *  saved while this row is open) is not a change the draft below has to
+   *  answer for. */
+  const storedThousands = createMemo((): string => {
     const at = stored();
     return at === CONDUCTOR_MODEL_LIMIT ? "" : String(at / 1000);
-  };
+  });
+  /** WHAT IS IN THE BOX. A `value={…}` binding writes the DOM property every
+   *  time it re-runs, without comparing it with what the person has typed, so
+   *  a field bound straight to the stored count loses a half-typed entry the
+   *  moment anything else in this template moves
+   *  (`UNCOMMITTED_INPUT_OVERWRITTEN`). The edit is held here and written on
+   *  every keystroke; the stored count SEEDS it, so a count saved elsewhere
+   *  re-reads into the field while an uncommitted edit stands on its own. */
+  const [draft, setDraft] = createSignal(() => storedThousands());
   const pick = (choice: CompactsAtChoice): void => {
     if (choice === "custom") {
       setField("open");
@@ -114,11 +126,12 @@ const CompactsAtRow: Component = () => {
               aria-label="Compact the Conductor's conversation at, in thousands of tokens"
               data-testid="conductor-compacts-at-field"
               class="h-7 w-16 rounded-lg border border-edge bg-surface-1 px-2 text-right font-mono text-xs text-fg transition-colors focus:border-accent/50 focus:bg-surface-2 focus:outline-none"
-              value={storedThousands()}
+              value={draft()}
+              onInput={(e) => setDraft(e.currentTarget.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") enter(e.currentTarget.value);
+                if (e.key === "Enter") enter(draft());
               }}
-              onBlur={(e) => enter(e.currentTarget.value)}
+              onBlur={() => enter(draft())}
             />
             k
           </label>
