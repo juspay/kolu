@@ -190,7 +190,8 @@ it("lands an effect-raised tip in the flush its moment happened in", () => {
     createEffect(
       () => moment(),
       (n) => {
-        if (n > 0) showTipOnce(tips[n - 1]);
+        const tip = tips[n - 1];
+        if (tip) showTipOnce(tip);
       },
       { name: "momentWorthAnnouncing" },
     );
