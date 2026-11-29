@@ -47,10 +47,11 @@ vi.mock("../hostScope/hostScopes", () => ({
   activeScope: () => ({
     wire: {
       terminals: { byKey: () => record.value },
-      // The keys stream every host wire carries; the split's settle rule
+      // The keys stream every host wire carries; the split's census rule
       // subscribes to it. A literal id, because a `vi.mock` factory is
-      // hoisted above `MAIN`.
-      terminalKeys: () => ["resize-main"],
+      // hoisted above `MAIN` — and no id at all once the record is cleared,
+      // which is how a tile departs.
+      terminalKeys: () => (record.value() === undefined ? [] : ["resize-main"]),
     },
     view: { focusedTerminalId: () => MAIN, writeFocus: h.writeFocus },
   }),
@@ -98,7 +99,6 @@ vi.mock("./DormantTileBody", () => ({ default: () => <div /> }));
 vi.mock("./SubPanelTabBar", () => ({ default: () => <div /> }));
 
 const { default: TerminalContent } = await import("./TerminalContent");
-const { useSplitPanelState } = await import("./splitPanelState");
 const { useSubPanel } = await import("./useSubPanel");
 
 let dispose: (() => void) | undefined;
@@ -129,8 +129,10 @@ afterEach(() => {
   dispose = undefined;
   host = undefined;
   // The split store is a shared root for the whole module, so a test's
-  // in-flight entry would otherwise be the next test's starting divider.
-  useSplitPanelState().forget(MAIN);
+  // in-flight entry would otherwise be the next test's starting divider. It
+  // ends the way production ends one: the tile leaves the census.
+  record.setValue(undefined);
+  flush();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });

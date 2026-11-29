@@ -22,9 +22,6 @@ function setupAdopt(init: {
   host?: string;
 }) {
   const calls = {
-    planExpandPanel: vi.fn<(parentId: TerminalId) => () => void>(
-      () => () => {},
-    ),
     seedSplitTab: vi.fn<(subId: TerminalId, parentId: TerminalId) => void>(),
   };
   let handles!: {
@@ -43,7 +40,6 @@ function setupAdopt(init: {
     );
     const [host, setHost] = createSignal(init.host ?? "local");
     const ports: SplitAdoptPorts = {
-      planExpandPanel: calls.planExpandPanel,
       // Both ids in the plan, the way the right panel takes them: the spy
       // records (subId, parentId) when the SEED runs, so the assertions below
       // are unchanged.
@@ -70,11 +66,11 @@ function setupAdopt(init: {
 }
 
 describe("useAdoptNewSplit — adopt an externally-created split", () => {
-  it("(a) a new split in a seeded session expands the panel AND selects the tab", async () => {
+  it("(a) a new split in a seeded session seeds the arrival's panel tab", async () => {
     // Parent P exists (top-level), no splits yet.
     const h = setupAdopt({ rawIds: [T("P")], parents: { P: null } });
     await tick();
-    expect(h.calls.planExpandPanel).not.toHaveBeenCalled();
+    expect(h.calls.seedSplitTab).not.toHaveBeenCalled();
 
     // padi-tui creates a split under P — arrives on the list with parentId = P.
     h.setParents({ P: null, S: T("P") });
@@ -82,14 +78,15 @@ describe("useAdoptNewSplit — adopt an externally-created split", () => {
     // Both halves of the delta land in ONE frame, as the server's tick does.
     flush();
 
-    expect(h.calls.planExpandPanel).toHaveBeenCalledWith(T("P"));
-    // The arrival also gets the parent's panel tab, so clicking into it does
-    // not flip the panel from Inspector to Code.
+    // The arrival gets the parent's panel tab, so clicking into it does not
+    // flip the panel from Inspector to Code. (The tile's panel OPENING to
+    // show it is `splitPanelState`'s derivation over the census — this hook
+    // does not write it; see `useAdoptNewSplit.subPanel.test.ts`.)
     expect(h.calls.seedSplitTab).toHaveBeenCalledWith(T("S"), T("P"));
     h.dispose();
   });
 
-  it("(b) a second split still expands the parent's panel", async () => {
+  it("(b) a second split is adopted too — a tile already having one is no reason to skip it", async () => {
     // P already has an active split S1 the user is working in.
     const h = setupAdopt({
       rawIds: [T("P"), T("S1")],
@@ -102,7 +99,10 @@ describe("useAdoptNewSplit — adopt an externally-created split", () => {
     h.setRawIds([T("P"), T("S1"), T("S2")]);
     flush();
 
-    expect(h.calls.planExpandPanel).toHaveBeenCalledWith(T("P")); // still opens
+    expect(h.calls.seedSplitTab).toHaveBeenCalledExactlyOnceWith(
+      T("S2"),
+      T("P"),
+    );
     h.dispose();
   });
 
@@ -120,20 +120,19 @@ describe("useAdoptNewSplit — adopt an externally-created split", () => {
     h.setParents({ P: null, S1: T("P") });
     h.setRawIds([T("P"), T("S1")]);
     flush();
-    expect(h.calls.planExpandPanel).not.toHaveBeenCalled();
     expect(h.calls.seedSplitTab).not.toHaveBeenCalled();
 
     // Session seeds. Flipping phase alone must NOT retroactively adopt S1 — it's
     // baseline, not an arrival (phase is sampled, so the effect doesn't even run).
     h.setPhase("seeded");
     await tick();
-    expect(h.calls.planExpandPanel).not.toHaveBeenCalled();
+    expect(h.calls.seedSplitTab).not.toHaveBeenCalled();
 
     // NOW a genuinely-new split S2 arrives live → adopted.
     h.setParents({ P: null, S1: T("P"), S2: T("P") });
     h.setRawIds([T("P"), T("S1"), T("S2")]);
     flush();
-    expect(h.calls.planExpandPanel).toHaveBeenCalledWith(T("P"));
+    // …and NOW it is adopted.
     expect(h.calls.seedSplitTab).toHaveBeenCalledExactlyOnceWith(
       T("S2"),
       T("P"),
@@ -143,8 +142,7 @@ describe("useAdoptNewSplit — adopt an externally-created split", () => {
 
   it("(g) seeds the tab from the arrival's TRUE parent — a nested external split", async () => {
     // A split S of tile P already exists; an agent hangs a grandchild G under S.
-    // The tab seed must read S (the pane G was split from), not the root tile P —
-    // and the panel CHROME must still key on P.
+    // The tab seed must read S (the pane G was split from), not the root tile P.
     const h = setupAdopt({
       rawIds: [T("P"), T("S")],
       parents: { P: null, S: T("P") },
@@ -159,7 +157,6 @@ describe("useAdoptNewSplit — adopt an externally-created split", () => {
       T("G"),
       T("S"),
     );
-    expect(h.calls.planExpandPanel).toHaveBeenCalledExactlyOnceWith(T("P"));
     h.dispose();
   });
 
@@ -171,7 +168,6 @@ describe("useAdoptNewSplit — adopt an externally-created split", () => {
     h.setParents({ P: null, Q: null });
     h.setRawIds([T("P"), T("Q")]);
 
-    expect(h.calls.planExpandPanel).not.toHaveBeenCalled();
     expect(h.calls.seedSplitTab).not.toHaveBeenCalled();
     h.dispose();
   });
@@ -184,7 +180,7 @@ describe("useAdoptNewSplit — adopt an externally-created split", () => {
     });
     await tick();
 
-    expect(h.calls.planExpandPanel).not.toHaveBeenCalled();
+    expect(h.calls.seedSplitTab).not.toHaveBeenCalled();
     h.dispose();
   });
 
@@ -205,13 +201,12 @@ describe("useAdoptNewSplit — adopt an externally-created split", () => {
     h.setHost("remote:B");
     // The token flip and the re-keyed list land in ONE frame, as a switch does.
     flush();
-    expect(h.calls.planExpandPanel).not.toHaveBeenCalled();
+    expect(h.calls.seedSplitTab).not.toHaveBeenCalled();
 
     // A genuinely-new split on B (B3) THEN arrives → adopted (baseline advanced to B).
     h.setParents({ B1: null, B2: T("B1"), B3: T("B1") });
     h.setRawIds([T("B1"), T("B2"), T("B3")]);
     flush();
-    expect(h.calls.planExpandPanel).toHaveBeenCalledWith(T("B1"));
     expect(h.calls.seedSplitTab).toHaveBeenCalledWith(T("B3"), T("B1"));
     h.dispose();
   });
@@ -231,9 +226,6 @@ describe("useAdoptNewSplit — composed with hydration", () => {
   it("baselines a restored split on the seed-boundary flush, then adopts a later live split", async () => {
     const latch = { phase: "decided" as HydrationPhase };
     const calls = {
-      planExpandPanel: vi.fn<(parentId: TerminalId) => () => void>(
-        () => () => {},
-      ),
       seedSplitTab: vi.fn<(subId: TerminalId, parentId: TerminalId) => void>(),
     };
     let handles!: {
@@ -253,7 +245,6 @@ describe("useAdoptNewSplit — composed with hydration", () => {
         activeHostKey: () => "local",
         restorePhase: () => latch.phase,
         ports: {
-          planExpandPanel: calls.planExpandPanel,
           seedSplitTab: (parentId, subId) => () =>
             calls.seedSplitTab(subId, parentId),
         },
@@ -287,13 +278,11 @@ describe("useAdoptNewSplit — composed with hydration", () => {
     // same batch. S must be baselined, not adopted.
     handles.deliverSeedBoundary();
     flush();
-    expect(calls.planExpandPanel).not.toHaveBeenCalled();
     expect(calls.seedSplitTab).not.toHaveBeenCalled();
 
     // Later, a genuinely-new split S2 arrives while seeded — the real feature.
     handles.deliverLiveSplit();
     flush();
-    expect(calls.planExpandPanel).toHaveBeenCalledWith(T("P"));
     expect(calls.seedSplitTab).toHaveBeenCalledWith(T("S2"), T("P"));
     handles.dispose();
   });

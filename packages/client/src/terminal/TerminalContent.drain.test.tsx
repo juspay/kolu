@@ -125,7 +125,6 @@ vi.mock("./SubPanelTabBar", () => ({
 }));
 
 const { default: TerminalContent } = await import("./TerminalContent");
-const { useSplitPanelState } = await import("./splitPanelState");
 
 let dispose: (() => void) | undefined;
 let host: HTMLElement | undefined;
@@ -155,7 +154,12 @@ afterEach(() => {
   host?.remove();
   dispose = undefined;
   host = undefined;
-  useSplitPanelState().forget(MAIN);
+  // The split store is a shared root for the whole module, so a test's
+  // in-flight entry would otherwise be the next test's starting divider. It
+  // ends the way production ends one: the tile leaves the census.
+  census.setSubIds([]);
+  census.setRecord(undefined);
+  flush();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });

@@ -31,6 +31,7 @@ vi.mock("solid-sonner", () => ({
   toast: { error: vi.fn() },
 }));
 
+import { useSplitPanelState } from "./splitPanelState";
 import { planTileTabsRepair, useSubPanel } from "./useSubPanel";
 
 /** A `TerminalId` is a UUID-checked string, not a brand: the cast only names
@@ -54,15 +55,22 @@ describe("useSubPanel focus verbs", () => {
     h.setSubPanel.mockClear();
   });
 
-  it("expands chrome for an external arrival without stealing focus", () => {
+  it("re-opening the panel without a gesture takes no focus", () => {
+    // The open an ARRIVAL causes is `splitPanelState`'s derivation over the
+    // census now (covered against the real census in
+    // `useAdoptNewSplit.subPanel.test.ts`). What this file still owns is the
+    // rule the panel verbs obey around it: a split's saved state moving on
+    // its own is not a landing, so nothing here touches the focus fact.
     const panel = useSubPanel();
     panel.collapsePanelChrome(PARENT);
     flush();
     h.setSubPanel.mockClear();
+    h.writeFocus.mockClear();
 
-    panel.expandPanel(PARENT);
+    useSplitPanelState().write(PARENT, { collapsed: false, panelSize: 0.3 });
     flush();
 
+    expect(panel.savedSplit(PARENT).collapsed).toBe(false);
     expect(h.writeFocus).not.toHaveBeenCalled();
     expect(h.setSubPanel).toHaveBeenCalledExactlyOnceWith({
       id: PARENT,
@@ -233,7 +241,7 @@ describe("useSubPanel focus verbs", () => {
     flush();
     panel.focusVisiblePane(PARENT);
     flush();
-    panel.expandPanel(PARENT);
+    useSplitPanelState().write(PARENT, { collapsed: false, panelSize: 0.3 });
     flush();
     panel.focusMainPane(OTHER);
     flush();

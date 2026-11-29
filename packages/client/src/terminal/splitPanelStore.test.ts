@@ -58,7 +58,9 @@ vi.mock("../hostScope/hostScopes", () => ({
     wire: {
       terminals: { byKey: () => record.value },
       // Literal, not `T`: a `vi.mock` factory is hoisted above its bindings.
-      terminalKeys: () => ["split-store-tile"],
+      // No id at all once the record is cleared, which is how a tile departs.
+      terminalKeys: () =>
+        record.value() === undefined ? [] : ["split-store-tile"],
     },
   }),
 }));
@@ -99,7 +101,11 @@ async function answerWrite(ok: boolean): Promise<void> {
 
 describe("the split's in-flight entry cannot outlive its write", () => {
   beforeEach(() => {
-    useSplitPanelState().forget(T);
+    // The store is a shared root for the whole file, so a previous test's
+    // entry would be this one's starting value. It ends the way production
+    // ends one: the tile leaves the census.
+    record.setValue(undefined);
+    flush();
     h.pendingWrites.length = 0;
     h.setSubPanel.mockClear();
     h.toastError.mockClear();

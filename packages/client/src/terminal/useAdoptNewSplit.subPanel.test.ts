@@ -1,19 +1,22 @@
-/** THE SPLIT-ARRIVAL ADOPTION OVER THE REAL SUB-PANEL, COUNTING THE READER.
+/** THE SPLIT ARRIVAL OVER THE REAL SUB-PANEL, COUNTING THE READER.
  *
  *  The other adoption suite drives the hook through spy ports, and a spy is
- *  exactly what hides this: the adoption's writes ARE the subject here. The
- *  tile's `activeSubTab` and its `collapsed` were written from the arrival
- *  mirror's APPLY ARM, whose compute had just folded the terminal census — so
- *  a reader that folds that same census with a tile's panel state (the WebGL
- *  tile budget, `useTerminalStore.ts`, through `tileWebglCost`) ran TWICE for
- *  one arrival, the first time against the panel state the arrival had not
- *  reached yet. The tab is a derivation now (`useSubPanel`'s chrome store over
- *  the census) and the tile's saved split is persisted with no optimistic
- *  entry, so this file counts the reader's runs — one per arrival — and takes
- *  the whole drain, `info` included. */
+ *  exactly what hides this: the arrival's EFFECT on the tile is the subject
+ *  here. Two facts move when a split lands — which pane the tile shows, and
+ *  whether its panel is open at all — and both are read by the same readers
+ *  that fold the terminal census (the WebGL tile budget,
+ *  `useTerminalStore.ts`, through `tileWebglCost`). Written from an effect's
+ *  apply arm, as they were, such a reader ran TWICE for one arrival, the
+ *  first time against a tile that had a new pane and nowhere to put it.
+ *
+ *  Both are derivations over the census now (`useSubPanel`'s chrome store,
+ *  `splitPanelState`'s entries), so this file asserts the thing that follows
+ *  from that and from nothing else: the pane SHOWS IN THE FLUSH THE CENSUS
+ *  MOVED — before the server has answered, and whether or not it ever does —
+ *  with one reader run and the whole drain taken, `info` included. */
 
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
-import { Effect } from "effect";
+import { Deferred, Effect } from "effect";
 import { LOCAL_HOST } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
 import {
@@ -23,35 +26,42 @@ import {
   createStore,
   flush,
 } from "solid-js";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import type { HydrationPhase } from "../hostScope/createSessionRestore";
 import type { HostViewState } from "../hostScope/createViewState";
 
-/** The host scope the real `useSubPanel` reads through: this file's own view
- *  state, and this file's own census — the list the pane chrome is kept in
- *  step with, and the records a saved split is read off. The real
- *  `activeScope` is an accessor over a reactive map, so it registers its
- *  reads whatever it answers; this one is always present for the same reason,
- *  since a double that appears only later would hide the derivation's first
- *  run. */
+/** The host scope the real `useSubPanel` and `splitPanelState` read through:
+ *  this file's own view state, this file's own census — the list both
+ *  derivations are kept in step with — and this file's restore latch, which
+ *  is what says an arriving split is news rather than a session coming back.
+ *  The real `activeScope` is an accessor over a reactive map, so it registers
+ *  its reads whatever it answers; this one is always present for the same
+ *  reason, since a double that appears only later would hide a derivation's
+ *  first run. */
 const h = vi.hoisted(() => ({
   view: undefined as HostViewState | undefined,
   /** The pane the right panel treats as focused — the tile, until a seeded
    *  split is inspected. */
   focused: null as string | null,
+  phase: "seeded" as HydrationPhase,
   keys: (() => []) as () => TerminalId[],
   record: ((_id: string) => undefined) as (
     id: string,
   ) => { parentId: TerminalId | null; subPanel?: unknown } | undefined,
-  /** The server's `chrome.setSubPanel`, as this fixture's daemon takes it. */
-  saveSubPanel: ((_id: string, _state: unknown) => {}) as (
-    id: string,
-    state: { collapsed: boolean; panelSize: number },
-  ) => void,
+  /** The server's `chrome.setSubPanel`, as this fixture's daemon takes it:
+   *  one Effect per call, so a test can answer it late, or refuse it. */
+  setSubPanel: vi.fn(),
+  toastError: vi.fn(),
 }));
 
 vi.mock("../hostScope/hostScopes", () => ({
   activeScope: () => ({
     view: h.view,
+    restore: {
+      get phase() {
+        return h.phase;
+      },
+    },
     wire: {
       terminalKeys: () => h.keys(),
       terminals: { byKey: (id: string) => () => h.record(id) },
@@ -68,19 +78,11 @@ vi.mock("../wire", () => ({
   }),
   activePadiRpc: {
     chrome: {
-      // THE ROUND TRIP, as the daemon makes it: the call lands on the record,
-      // and the record is what the tile reads back.
       setSubPanel: (arg: {
         id: string;
         collapsed: boolean;
         panelSize: number;
-      }) =>
-        Effect.sync(() =>
-          h.saveSubPanel(arg.id, {
-            collapsed: arg.collapsed,
-            panelSize: arg.panelSize,
-          }),
-        ),
+      }) => Effect.suspend(() => h.setSubPanel(arg)),
       setRightPanel: () => Effect.void,
     },
   },
@@ -106,7 +108,7 @@ vi.mock("../tile/useTileStore", () => ({
   useTileStore: () => ({ tileCount: () => 1 }),
 }));
 
-vi.mock("solid-sonner", () => ({ toast: { error: vi.fn() } }));
+vi.mock("solid-sonner", () => ({ toast: { error: h.toastError } }));
 
 import { createViewState } from "../hostScope/createViewState";
 import { useRightPanel } from "../right-panel/useRightPanel";
@@ -118,13 +120,15 @@ import {
   WEBGL_CONTEXT_CAP,
 } from "./webglBudget";
 
-const T = (s: string) => s as TerminalId;
-const P = T("p0000000-0000-4000-8000-000000000001");
-const SUBS = [
-  T("s1000000-0000-4000-8000-000000000002"),
-  T("s2000000-0000-4000-8000-000000000003"),
-  T("s3000000-0000-4000-8000-000000000004"),
-];
+/** Ids are MINTED FRESH PER TEST. The panel stores are shared roots for the
+ *  whole module — as they are for the whole app — and the arrival rule's
+ *  memory is keyed by id, so a reused id would carry the previous test's
+ *  census into this one, which no session does. */
+let minted = 0;
+const freshId = (): TerminalId =>
+  `${(++minted)
+    .toString()
+    .padStart(8, "0")}-0000-4000-8000-000000000000` as TerminalId;
 
 interface Row {
   id: TerminalId;
@@ -132,7 +136,15 @@ interface Row {
   subPanel?: { collapsed: boolean; panelSize: number };
 }
 
-/** Let the `setSubPanel` call's continuation run, then settle the graph. */
+const OPEN = { collapsed: false, panelSize: 0.3 } as const;
+const SHUT = { collapsed: true, panelSize: 0.3 } as const;
+
+const diagnostics = (): string[] =>
+  takeSolidDiagnostics().map(
+    (event) => `[${event.severity}] ${event.code} ${event.message}`,
+  );
+
+/** Let a `setSubPanel` call's continuation run, then settle the graph. */
 const settled = async (): Promise<void> => {
   await Promise.resolve();
   await Promise.resolve();
@@ -140,46 +152,117 @@ const settled = async (): Promise<void> => {
   flush();
 };
 
-it("adopts three arriving splits with one reader run each", async () => {
-  localStorage.clear();
-  // THE ROOT, under the product's own store name: the surface subscription's
-  // store (`surface/src/solid/createSubscription.ts`), whose records carry
-  // `parentId` — what a `lifecycle.create({child-of})` from anywhere lands on.
-  const [census, setCensus] = createStore<{ rows: Row[] }>(
-    { rows: [{ id: P, parentId: null }] },
+/** One `setSubPanel` as the fixture's server received it. */
+interface AskedWrite {
+  id: string;
+  collapsed: boolean;
+  panelSize: number;
+}
+
+let teardown: (() => void) | undefined;
+
+afterEach(() => {
+  teardown?.();
+  teardown = undefined;
+  h.view = undefined;
+  h.focused = null;
+  h.phase = "seeded";
+  h.toastError.mockClear();
+});
+
+/** THE COLLECTION, ONE PER FILE, under the product's own store name: the
+ *  surface subscription's store (`surface/src/solid/createSubscription.ts`),
+ *  whose records carry `parentId` — what a `lifecycle.create({child-of})`
+ *  from anywhere lands on. ONE, because the panel stores are shared roots
+ *  whose memos subscribe to whatever collection they first read, exactly as
+ *  a host's retained wire is one collection for the session.  */
+const { census, setCensus } = createRoot(() => {
+  const [store, set] = createStore<{ rows: Row[] }>(
+    { rows: [] },
     { name: "createSubscription.store" },
   );
-  const rowOf = (id: string): Row | undefined =>
-    census.rows.find((r) => r.id === id);
-  const parentOf = (id: TerminalId): TerminalId | null | undefined =>
-    rowOf(id)?.parentId;
-  const ids = (): TerminalId[] => census.rows.map((r) => r.id);
+  return { census: store, setCensus: set };
+});
 
-  h.keys = ids;
-  h.record = rowOf;
-  h.saveSubPanel = (id, state) => {
-    // A ROUND TRIP, so the record moves on its own turn rather than inside
-    // the caller's frame — a server that answered synchronously would make
-    // this fixture, not the code, the thing being judged. Leaf by leaf, as
-    // the collection merges a frame into the record standing at a key.
-    queueMicrotask(() =>
-      setCensus((draft) => {
-        const row = draft.rows.find((r) => r.id === id);
-        if (!row) return;
-        if (row.subPanel === undefined) row.subPanel = { ...state };
-        else {
-          row.subPanel.collapsed = state.collapsed;
-          row.subPanel.panelSize = state.panelSize;
-        }
-      }),
-    );
-  };
+const rowOf = (id: string): Row | undefined =>
+  census.rows.find((r) => r.id === id);
+const parentOf = (id: TerminalId): TerminalId | null | undefined =>
+  rowOf(id)?.parentId;
+const ids = (): TerminalId[] => census.rows.map((r) => r.id);
+h.keys = ids;
+h.record = rowOf;
+
+/** Deliver a census frame the way the collection merges one: rows that left
+ *  are dropped, rows that arrived are added, and a row that stayed is merged
+ *  LEAF BY LEAF — a spread-copy would wake every reader of that record for
+ *  the one leaf that moved, which is the fixture deciding the result rather
+ *  than the code. A row given no `subPanel` leaves the record's own alone
+ *  (the server owns it). */
+const pushRows = (rows: Row[]): void => {
+  setCensus((draft) => {
+    for (let at = draft.rows.length - 1; at >= 0; at--) {
+      const held = draft.rows[at];
+      if (held && !rows.some((row) => row.id === held.id))
+        draft.rows.splice(at, 1);
+    }
+    for (const row of rows) {
+      const held = draft.rows.find((one) => one.id === row.id);
+      if (held === undefined) {
+        draft.rows.push({
+          ...row,
+          ...(row.subPanel ? { subPanel: { ...row.subPanel } } : {}),
+        });
+        continue;
+      }
+      if (held.parentId !== row.parentId) held.parentId = row.parentId;
+      if (row.subPanel === undefined) continue;
+      if (held.subPanel === undefined) held.subPanel = { ...row.subPanel };
+      else {
+        if (held.subPanel.collapsed !== row.subPanel.collapsed)
+          held.subPanel.collapsed = row.subPanel.collapsed;
+        if (held.subPanel.panelSize !== row.subPanel.panelSize)
+          held.subPanel.panelSize = row.subPanel.panelSize;
+      }
+    }
+  });
+};
+
+/** Stand up this test's rows, the real panel stores, the adoption hook and
+ *  the readers that fold them — the production composition, minus the
+ *  canvas. `watch` is every id this test will name, which the standing
+ *  reader below keeps pulled. */
+function mount(initial: Row[], watch: readonly TerminalId[]) {
+  localStorage.clear();
+  const writes: AskedWrite[] = [];
+
+  pushRows(initial);
+  flush();
+  h.setSubPanel.mockImplementation((arg: AskedWrite) =>
+    Effect.sync(() => {
+      writes.push({ ...arg });
+      // A ROUND TRIP, so the record moves on its own turn rather than inside
+      // the caller's frame — a server that answered synchronously would make
+      // this fixture, not the code, the thing being judged. Leaf by leaf, as
+      // the collection merges a frame into the record standing at a key.
+      queueMicrotask(() =>
+        setCensus((draft) => {
+          const row = draft.rows.find((r) => r.id === arg.id);
+          if (!row) return;
+          const next = { collapsed: arg.collapsed, panelSize: arg.panelSize };
+          if (row.subPanel === undefined) row.subPanel = next;
+          else {
+            row.subPanel.collapsed = next.collapsed;
+            row.subPanel.panelSize = next.panelSize;
+          }
+        }),
+      );
+    }),
+  );
+
   const subPanel = useSubPanel();
   const rightPanel = useRightPanel();
-  h.focused = P;
-  /** Every budget this test's reader was handed, in order. */
   const budgets: string[][] = [];
-  const dispose = createRoot((dispose) => {
+  const dispose = createRoot((disposeRoot) => {
     const view = createViewState(
       LOCAL_HOST,
       (id) => {
@@ -230,80 +313,375 @@ it("adopts three arriving splits with one reader run each", async () => {
       () => {},
       { name: "inBudget" },
     );
+    // A STANDING READER of every id this test names. The split entries are a
+    // DERIVED store, so they are computed when somebody reads them — in the
+    // app, always, because a tile on screen reads its own split. The budget
+    // above stops asking once its tile list is empty, which is exactly the
+    // teardown frame where this file needs the derivation to see the
+    // departure.
+    createEffect(
+      () => watch.map((id) => subPanel.savedSplit(id).collapsed),
+      () => {},
+      { name: "standingSplitReader" },
+    );
 
     useAdoptNewSplit({
       rawList: ids,
       parentOf,
       activeHostKey: () => "local",
-      restorePhase: () => "seeded",
+      restorePhase: () => h.phase,
       ports: {
-        // THE REAL WRITERS: the panel's own verb and the right panel's own
-        // seed, not spies.
-        planExpandPanel: subPanel.planExpandPanel,
+        // THE REAL WRITER: the right panel's own seed, not a spy.
         seedSplitTab: rightPanel.planSeedSplitTab,
       },
     });
-    return dispose;
+    return disposeRoot;
   });
+
+  teardown = () => {
+    // The panel stores are shared roots for the whole module, so a test's
+    // chrome and its in-flight entry would be the next test's starting state.
+    // Both end the way production ends them: the terminals leave the census.
+    const gone = ids();
+    setCensus((draft) => {
+      draft.rows.splice(0, draft.rows.length);
+    });
+    flush();
+    // The split entries are a DERIVED store — lazy, like every derivation,
+    // so with the budget memo answering an empty tile list nobody is left to
+    // pull it. Read it once, which is what prunes the departed ids out of
+    // the memory the next test starts from.
+    for (const id of gone) subPanel.savedSplit(id);
+    flush();
+    for (const id of gone) {
+      subPanel.removePanel(id);
+      rightPanel.removePanel(id);
+    }
+    flush();
+    dispose();
+  };
+
+  return {
+    push: pushRows,
+    budgets,
+    subPanel,
+    rightPanel,
+    writes,
+  };
+}
+
+it("shows an arriving split's pane in the census's own flush, three times over", async () => {
+  const tile = freshId();
+  const subs = [freshId(), freshId(), freshId()];
+  const t = mount(
+    [{ id: tile, parentId: null, subPanel: { ...OPEN } }],
+    [tile, ...subs],
+  );
+  flush();
   // The tile is on the Inspector — the tab every arrival must inherit, so a
   // split created elsewhere does not flip the panel when you click into it.
-  rightPanel.showInspector();
+  h.focused = tile;
+  t.rightPanel.showInspector();
   flush();
-  expect(budgets.at(-1)).toEqual([P]);
+  expect(t.budgets.at(-1)).toEqual([tile]);
   // Everything up to the first arrival is this fixture's setup, not its
   // subject.
-  expect(
-    takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
-  ).toEqual([]);
+  expect(diagnostics()).toEqual([]);
 
-  for (const sub of SUBS) {
+  // The tile's record is the SERVER's from here: every frame below carries
+  // the census only, so a gesture's echo is not overwritten by the fixture.
+  const arrived: Row[] = [{ id: tile, parentId: null }];
+  for (const sub of subs) {
     // The user shuts the split panel — the tab strip's own shut button, a
     // gesture, so it shows at once and is saved — giving the next arrival a
     // panel to open, exactly as the first one had.
-    subPanel.collapsePanelChrome(P);
+    t.subPanel.collapsePanelChrome(tile);
     await settled();
-    expect(subPanel.savedSplit(P).collapsed).toBe(true);
-    expect(
-      takeSolidDiagnostics().map(
-        (e) => `[${e.severity}] ${e.code} ${e.message}`,
-      ),
-    ).toEqual([]);
-    const runsBefore = budgets.length;
+    expect(t.subPanel.savedSplit(tile).collapsed).toBe(true);
+    expect(diagnostics()).toEqual([]);
+    const runsBefore = t.budgets.length;
+    const writesBefore = t.writes.length;
 
     // THE ARRIVAL: one write of the census, from `kolu create --parent`,
     // another client or MCP `lifecycle_create {child-of}`.
-    setCensus((draft) => {
-      draft.rows.push({ id: sub, parentId: P });
-    });
+    arrived.push({ id: sub, parentId: tile });
+    t.push(arrived);
     flush();
 
-    // ONE READER RUN FOR THE ARRIVAL — the tile's tab is derived from the
-    // census, so the budget never saw the new pane beside the old strip.
-    expect(budgets.length - runsBefore).toBe(1);
-    expect(subPanel.paneChrome(P).activeSubTab).toBe(SUBS[0]);
+    // THE PANE IS SHOWN NOW — not one flush later, and not when the server
+    // gets around to echoing the record. The tile's panel is open and the
+    // newcomer is the pane it shows.
+    expect(t.subPanel.savedSplit(tile).collapsed).toBe(false);
+    expect(t.subPanel.paneChrome(tile).activeSubTab).toBe(subs[0]);
+    // ONE READER RUN FOR THE ARRIVAL — both facts moved in the same flush as
+    // the census, so the budget never saw the pane beside the shut panel.
+    expect(t.budgets.length - runsBefore).toBe(1);
     // RED AT THE FIRST SIGHTING: an advisory relay tear is a finding here,
     // and `info` is a grade, not an exemption.
-    expect(takeSolidDiagnostics()).toEqual([]);
+    expect(diagnostics()).toEqual([]);
 
-    // The tile's panel re-opens off the record the arrival's own write
-    // produced — the server's news answered by the server's record.
+    // …and the open is OWED to the server, by the same decision that showed
+    // it: one write, with the value the tile is already showing.
     await settled();
-    expect(subPanel.savedSplit(P).collapsed).toBe(false);
-    expect(takeSolidDiagnostics()).toEqual([]);
+    expect(t.writes.slice(writesBefore)).toEqual([
+      { id: tile, collapsed: false, panelSize: 0.3 },
+    ]);
+    expect(t.subPanel.savedSplit(tile).collapsed).toBe(false);
+    expect(diagnostics()).toEqual([]);
     // The newcomer carries the tile's panel tab.
     h.focused = sub;
-    expect(rightPanel.activeTab().kind).toBe("inspector");
-    h.focused = P;
+    expect(t.rightPanel.activeTab().kind).toBe("inspector");
+    h.focused = tile;
   }
 
   // The tile holds its WebGL context throughout: an expanded tile with an
   // active split is one admitted tile, never a frame of neither.
-  expect(budgets.at(-1)).toEqual([P]);
+  expect(t.budgets.at(-1)).toEqual([tile]);
+});
 
-  h.view = undefined;
-  h.focused = null;
-  subPanel.removePanel(P);
-  for (const sub of SUBS) rightPanel.removePanel(sub);
-  rightPanel.removePanel(P);
-  dispose();
+it("shows the pane even when the write FAILS, and puts the tile back when it does", async () => {
+  const tile = freshId();
+  const sub = freshId();
+  const t = mount(
+    [{ id: tile, parentId: null, subPanel: { ...SHUT } }],
+    [tile, sub],
+  );
+  flush();
+  expect(t.subPanel.savedSplit(tile).collapsed).toBe(true);
+  expect(diagnostics()).toEqual([]);
+  // The server takes the write but does not answer it yet — a refusal that
+  // arrived inside the caller's own frame would make this fixture, not the
+  // code, the thing being judged.
+  const parked: Deferred.Deferred<void, Error>[] = [];
+  h.setSubPanel.mockImplementation(() => {
+    const gate = Deferred.makeUnsafe<void, Error>();
+    parked.push(gate);
+    return Deferred.await(gate);
+  });
+  const runsBefore = t.budgets.length;
+
+  t.push([
+    { id: tile, parentId: null },
+    { id: sub, parentId: tile },
+  ]);
+  flush();
+
+  // Shown at once, with nothing owed yet answered — the whole point of a
+  // value in front of the record.
+  expect(t.subPanel.savedSplit(tile).collapsed).toBe(false);
+  expect(t.budgets.length - runsBefore).toBe(1);
+  expect(diagnostics()).toEqual([]);
+
+  // …and then the server refuses it.
+  const refused = parked.shift();
+  if (!refused) throw new Error("no parked write");
+  await Effect.runPromise(Deferred.fail(refused, new Error("refused")));
+  await settled();
+  // Nothing was saved, so nothing may be shown as saved: the tile goes back
+  // to the record it has, rather than sitting on an open the server never
+  // took — and the refusal is reported, because the health pip only speaks
+  // for the transport.
+  expect(t.subPanel.savedSplit(tile).collapsed).toBe(true);
+  expect(h.toastError).toHaveBeenCalledOnce();
+  expect(diagnostics()).toEqual([]);
+});
+
+it("shows the pane with a gesture of the user's still in flight", async () => {
+  const tile = freshId();
+  const sub = freshId();
+  const t = mount(
+    [{ id: tile, parentId: null, subPanel: { ...OPEN } }],
+    [tile, sub],
+  );
+  flush();
+  expect(diagnostics()).toEqual([]);
+
+  // The server stops answering: the gesture below stays outstanding across
+  // the arrival, which is the case no test had.
+  const parked: Deferred.Deferred<void, Error>[] = [];
+  const asked: AskedWrite[] = [];
+  h.setSubPanel.mockImplementation((arg: AskedWrite) => {
+    asked.push({ ...arg });
+    const gate = Deferred.makeUnsafe<void, Error>();
+    parked.push(gate);
+    return Deferred.await(gate);
+  });
+
+  t.subPanel.collapsePanelChrome(tile);
+  flush();
+  expect(t.subPanel.savedSplit(tile).collapsed).toBe(true);
+  expect(parked).toHaveLength(1);
+  const runsBefore = t.budgets.length;
+
+  t.push([
+    { id: tile, parentId: null },
+    { id: sub, parentId: tile },
+  ]);
+  flush();
+
+  // The arrival replaces what the gesture claimed, in that flush, with one
+  // reader run — a tile cannot be shut and showing a pane at the same time.
+  expect(t.subPanel.savedSplit(tile).collapsed).toBe(false);
+  expect(t.budgets.length - runsBefore).toBe(1);
+  expect(diagnostics()).toEqual([]);
+  expect(asked).toEqual([
+    { id: tile, collapsed: true, panelSize: 0.3 },
+    { id: tile, collapsed: false, panelSize: 0.3 },
+  ]);
+
+  // The GESTURE's write answers first — it was sent first — and its answer
+  // must not retire the open that superseded it: one write of ours is still
+  // outstanding, so an older echo is not the record moving on.
+  const first = parked.shift();
+  if (!first) throw new Error("no parked write");
+  await Effect.runPromise(Deferred.succeed(first, undefined));
+  await settled();
+  expect(t.subPanel.savedSplit(tile).collapsed).toBe(false);
+  expect(diagnostics()).toEqual([]);
+
+  // The arrival's own write answers, and the record catches up: the entry
+  // ends because the record now says what it claimed.
+  const second = parked.shift();
+  if (!second) throw new Error("no parked write");
+  await Effect.runPromise(Deferred.succeed(second, undefined));
+  await settled();
+  t.push([
+    { id: tile, parentId: null, subPanel: { ...OPEN } },
+    { id: sub, parentId: tile },
+  ]);
+  flush();
+  expect(t.subPanel.savedSplit(tile).collapsed).toBe(false);
+  expect(diagnostics()).toEqual([]);
+});
+
+it("a split ALREADY THERE at the first census is not an arrival", () => {
+  // A reload lands with the tile collapsed and its split present. The user
+  // saved that collapse; nothing here may undo it.
+  const tile = freshId();
+  const sub = freshId();
+  const t = mount(
+    [
+      { id: tile, parentId: null, subPanel: { ...SHUT } },
+      { id: sub, parentId: tile },
+    ],
+    [tile, sub],
+  );
+  flush();
+
+  expect(t.subPanel.savedSplit(tile).collapsed).toBe(true);
+  expect(t.writes).toEqual([]);
+  expect(diagnostics()).toEqual([]);
+});
+
+it("a HOST SWITCH does not open the switched-to host's tiles", () => {
+  const tile = freshId();
+  const sub = freshId();
+  const other = freshId();
+  const otherSub = freshId();
+  const otherNew = freshId();
+  const t = mount(
+    [
+      { id: tile, parentId: null, subPanel: { ...OPEN } },
+      { id: sub, parentId: tile },
+    ],
+    [tile, sub, other, otherSub, otherNew],
+  );
+  flush();
+  expect(diagnostics()).toEqual([]);
+
+  // The census re-keys wholesale onto another host's ids, which already
+  // carry a split under a collapsed tile. Tile and pane arrive together, so
+  // neither is news this browser made.
+  t.push([
+    { id: other, parentId: null, subPanel: { ...SHUT } },
+    { id: otherSub, parentId: other },
+  ]);
+  flush();
+
+  expect(t.subPanel.savedSplit(other).collapsed).toBe(true);
+  expect(t.writes).toEqual([]);
+  expect(diagnostics()).toEqual([]);
+
+  // A genuinely-new split on the host now showing IS adopted — the baseline
+  // advanced with the switch.
+  t.push([
+    { id: other, parentId: null },
+    { id: otherSub, parentId: other },
+    { id: otherNew, parentId: other },
+  ]);
+  flush();
+  expect(t.subPanel.savedSplit(other).collapsed).toBe(false);
+  expect(diagnostics()).toEqual([]);
+});
+
+it("a split arriving before the host has SEEDED is not adopted, and a later one is", async () => {
+  h.phase = "decided";
+  const tile = freshId();
+  const restored = freshId();
+  const live = freshId();
+  const t = mount(
+    [{ id: tile, parentId: null, subPanel: { ...SHUT } }],
+    [tile, restored, live],
+  );
+  flush();
+
+  // Mid-restore the host re-spawns what it had; a pane coming back then is
+  // not a split anybody just made, and opening it would overwrite the
+  // collapse the record holds.
+  t.push([
+    { id: tile, parentId: null },
+    { id: restored, parentId: tile },
+  ]);
+  flush();
+  expect(t.subPanel.savedSplit(tile).collapsed).toBe(true);
+  expect(t.writes).toEqual([]);
+  expect(diagnostics()).toEqual([]);
+
+  // The session seeds. The phase alone adopts nothing — it is sampled, not
+  // watched — and the pane already there stays baseline.
+  h.phase = "seeded";
+  flush();
+  expect(t.subPanel.savedSplit(tile).collapsed).toBe(true);
+  expect(t.writes).toEqual([]);
+
+  // NOW a live arrival: opened in its own flush, and owed to the server.
+  t.push([
+    { id: tile, parentId: null },
+    { id: restored, parentId: tile },
+    { id: live, parentId: tile },
+  ]);
+  flush();
+  expect(t.subPanel.savedSplit(tile).collapsed).toBe(false);
+  await settled();
+  expect(t.writes).toEqual([{ id: tile, collapsed: false, panelSize: 0.3 }]);
+  expect(diagnostics()).toEqual([]);
+});
+
+it("a NESTED arrival opens the root tile, not the pane it hangs under", async () => {
+  const tile = freshId();
+  const sub = freshId();
+  const grandchild = freshId();
+  const t = mount(
+    [
+      { id: tile, parentId: null, subPanel: { ...SHUT } },
+      { id: sub, parentId: tile },
+    ],
+    [tile, sub, grandchild],
+  );
+  flush();
+  expect(t.subPanel.savedSplit(tile).collapsed).toBe(true);
+  expect(diagnostics()).toEqual([]);
+
+  // An agent hangs a grandchild under the existing split.
+  t.push([
+    { id: tile, parentId: null },
+    { id: sub, parentId: tile },
+    { id: grandchild, parentId: sub },
+  ]);
+  flush();
+
+  expect(t.subPanel.savedSplit(tile).collapsed).toBe(false);
+  await settled();
+  expect(t.writes).toEqual([{ id: tile, collapsed: false, panelSize: 0.3 }]);
+  expect(diagnostics()).toEqual([]);
 });

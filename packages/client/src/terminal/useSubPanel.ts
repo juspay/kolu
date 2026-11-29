@@ -328,19 +328,16 @@ export function useSubPanel() {
     };
   }
 
-  /** Reader half of `expandPanel` — a split ARRIVED on the list and the tile
-   *  opens to show it. PERSISTED WITHOUT AN OPTIMISTIC ENTRY: the arrival is
-   *  the server's own news, so the record's echo is one delta behind it, and
-   *  an entry armed here would relay the census the arrival effect just read
-   *  into a fact that census's readers fold (`splitPanelState.planPersist`). */
-  const planExpandPanel = (parentId: TerminalId): (() => void) =>
-    split.planPersist(parentId, {
-      ...split.state(parentId),
-      collapsed: false,
-    });
-
-  /** The mirror for a DEPARTURE: the tile's last pane left, so its panel has
-   *  nothing to show. Persist-only for the same reason the arrival is. */
+  /** The shut a DEPARTURE owes: the tile's last pane left, so its panel has
+   *  nothing to show. PERSIST-ONLY — nothing is put in front of the record,
+   *  because a tile with no panes draws no panel whatever its `collapsed`
+   *  says, so there is nothing to show early and nothing of this census to
+   *  relay into state its own readers fold.
+   *
+   *  There is no mirror for the ARRIVAL here any more: a split appearing on
+   *  a tile opens that tile in the flush the census moved, derived from the
+   *  census by `splitPanelState` itself — the one place that can both show
+   *  it at once and own the write it owes. */
   const planShutPanelOnDeparture = (parentId: TerminalId): (() => void) =>
     split.planPersist(parentId, { ...split.state(parentId), collapsed: true });
 
@@ -425,20 +422,12 @@ export function useSubPanel() {
       else focusExpandedPanel(parentId);
     },
 
-    /** A split ARRIVED (created here, or by an agent through MCP) and the tile
-     *  opens to show it — a real change of what the user is looking at, so it
-     *  is saved. It takes no focus; `expandAndFocusPanel` is the gesture. */
-    expandPanel(parentId: TerminalId) {
-      planExpandPanel(parentId)();
-    },
-    planExpandPanel,
-
     /** The eviction's shut — the tile's last pane departed. */
     planShutPanelOnDeparture,
 
     /** User-driven expansion: open the split and focus its visible active
-     *  split. External split adoption uses the chrome-only `expandPanel` so an
-     *  arrival never steals focus. */
+     *  split. An arriving split opens its tile from `splitPanelState`'s own
+     *  census derivation, which takes no focus either. */
     expandAndFocusPanel(parentId: TerminalId) {
       saveSplit(parentId, { collapsed: false });
       focusExpandedPanel(parentId);
@@ -525,13 +514,14 @@ export function useSubPanel() {
       });
     },
 
-    /** Clean up state for a parent that no longer exists — the browser-only
-     *  chrome here, and any in-flight split write it left behind. */
+    /** Clean up the browser-only chrome of a parent that no longer exists.
+     *  Its in-flight split entry needs no word from here: the census says the
+     *  tile is gone (or is somebody's split now), and `splitPanelState`'s
+     *  derivation drops it in that same flush. */
     removePanel(parentId: TerminalId) {
       setState((s) => {
         delete s[parentId];
       });
-      split.forget(parentId);
     },
   } as const;
 }

@@ -171,9 +171,8 @@ it("watches 250 tiles' saved splits with no wide scope", async () => {
   mirror.pushRecord(tileAt(9), recordOf({ ...gesture }, 9));
   await settle();
   flush();
-  expect(split.state(tileAt(9))).toEqual(gesture);
-  split.forget(tileAt(9));
-  flush();
+  // …and the record is the source again: the entry ended with no word from
+  // anybody, because the record came to say what it claimed.
   expect(split.state(tileAt(9))).toEqual(gesture);
   expect(diagnostics()).toEqual([]);
 });

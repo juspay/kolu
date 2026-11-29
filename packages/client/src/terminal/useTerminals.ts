@@ -23,7 +23,6 @@ import { terminalSubject } from "./terminalSubject";
 import { useActiveReconcile } from "./useActiveReconcile";
 import { useAdoptNewSplit } from "./useAdoptNewSplit";
 import { useSessionRestore } from "./useSessionRestore";
-import { useSubPanel } from "./useSubPanel";
 import { useTerminalCrud } from "./useTerminalCrud";
 import { useTerminalExits } from "./useTerminalExits";
 import { useTerminalStore } from "./useTerminalStore";
@@ -128,11 +127,13 @@ export function useTerminals() {
     listIsAuthoritative,
   });
 
-  // Make an EXTERNALLY-created split (padi-tui `create --parent`, another client)
-  // behave like a manual one: expand the parent's panel and — unless a live split
-  // is already active — select the new tab. Reacts to the arrival on the list, so
-  // no actor has to reach into the browser's sub-panel state. Host-scoped and
-  // gated on the restore seed so it never fights hydration. See useAdoptNewSplit.
+  // Give an EXTERNALLY-created split (padi-tui `create --parent`, another
+  // client, MCP) the panel tab of the pane it was split from, so clicking into
+  // it does not flip the right panel. The other two halves of "behave like a
+  // manual split" — the tile's open panel and its selected tab — are
+  // derivations over the census itself (`splitPanelState`, `useSubPanel`), so
+  // no actor has to reach into browser state for them. Host-scoped and gated
+  // on the restore seed so it never fights hydration. See useAdoptNewSplit.
   //
   // Installed BEFORE useSessionRestore so adopt observes the pre-seed phase on the
   // seed-boundary flush. On the flush where the last terminal's metadata arrives,
@@ -145,7 +146,6 @@ export function useTerminals() {
   // hydration reads its sources directly. So it samples the pre-flip `decided`,
   // baselines the sub, and skips; hydration then owns the seed. (Verified
   // against the installed runtime in useAdoptNewSplit.test.)
-  const subPanel = useSubPanel();
   const rightPanel = useRightPanel();
   useAdoptNewSplit({
     rawList: allTerminalIds,
@@ -153,7 +153,6 @@ export function useTerminals() {
     activeHostKey,
     restorePhase: () => activeScope()?.restore.phase ?? "pending",
     ports: {
-      planExpandPanel: subPanel.planExpandPanel,
       // The funnel knows the split's own parent, which is the source it has;
       // both ids are in hand in the compute, which is where the seed reads.
       seedSplitTab: rightPanel.planSeedSplitTab,

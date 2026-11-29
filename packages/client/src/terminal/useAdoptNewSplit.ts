@@ -3,25 +3,22 @@
  *  A split created OUTSIDE the browser (`kolu create --parent`, another
  *  client, a future API) reaches the daemon via
  *  `lifecycle.create({placement: {kind: "child-of", parentId}})`
- *  and shows up on the terminals collection — but nothing runs the two
- *  BROWSER-LOCAL steps the manual split path does (`useTerminalCrud.
- *  handleCreateSubTerminal`): expand the parent's sub-panel and select the new
- *  tab. Without them the sub-panel keeps its prior state and the new sub's body
- *  never paints — its `visible` gate is `activeSubTab() === subId`, and no one
- *  set `activeSubTab`. This hook closes that gap by REACTING to the arrival on
- *  the list, so a split from ANY actor behaves like a manual one.
+ *  and shows up on the terminals collection. Two of the three BROWSER-LOCAL
+ *  steps the manual split path does (`useTerminalCrud.handleCreateSubTerminal`)
+ *  are functions of that census, and are DERIVED from it in the flush the
+ *  arrival lands: which pane the tile shows (`useSubPanel`'s chrome store,
+ *  don't-steal rule included — a tile with an active split keeps it) and the
+ *  tile's panel OPENING to show it at all (`splitPanelState`, which owns the
+ *  write that open owes the server, because the value it shows and the value
+ *  it writes have to be one decision).
  *
- *  It is also the ONE place that sees every new split, so the new split's panel
- *  tab is seeded here too (`seedSplitTab`) — only this funnel covers an
- *  agent-created, `kolu create --parent`, or MCP `lifecycle_create {child-of}`
- *  split.
- *
- *  Expand-but-don't-steal: a new split ALWAYS expands the parent's panel (like a
- *  manual create), but becomes the ACTIVE tab only when the parent has no active
- *  split — an arrival never yanks the view off a split you're already working in.
- *  A plain `activeSubTab === null` check suffices because `evictTerminal` clears
- *  the active tab when a parent's last split departs (the reconcile), so the tab
- *  is null-or-live by invariant — never dangling at a gone sub.
+ *  WHAT IS NOT A FUNCTION OF THE CENSUS IS THIS HOOK'S: the arrival's own
+ *  RIGHT-PANEL tab, inherited from the pane it is a split of, so an
+ *  externally-created split does not flip the panel from Code to Inspector
+ *  when you click into it. That is a one-shot about where the newcomer CAME
+ *  FROM — a fact the census no longer carries a frame later — and this hook
+ *  is the ONE place that sees every new split, whether it came from an agent,
+ *  `kolu create --parent`, or MCP `lifecycle_create {child-of}`.
  *
  *  Adopt only in a LIVE, seeded session. During initial load / restore /
  *  supervised recycle the host is not `seeded` and `useSessionRestore` owns the
@@ -37,16 +34,12 @@ import type { TerminalId } from "kolu-common/surface";
 import { type Accessor, createEffect, untrack } from "solid-js";
 import type { HydrationPhase } from "../hostScope/createSessionRestore";
 import { createHostScopedParentSnapshot } from "./parentSnapshot";
-import { containingTileOf, type ParentEdge } from "./terminalTree";
+import type { ParentEdge } from "./terminalTree";
 
-/** The sub-panel seams a new split drives — read live, mutated to adopt. Bundled
- *  so the hook is a pure function of (ports, list, phase): unit-testable with
- *  plain spies, wired once in useTerminals. */
+/** The seam a new split drives — read live, acted on to adopt. Bundled so the
+ *  hook is a pure function of (ports, list, phase): unit-testable with plain
+ *  spies, wired once in useTerminals. */
 export interface SplitAdoptPorts {
-  /** Reader half of "expand the parent's sub-panel" (idempotent) — run on every
-   *  adopted split. Two phases because the adoption is decided in an effect:
-   *  the plan reads the tile's saved split, the actor writes the new one. */
-  planExpandPanel: (parentId: TerminalId) => () => void;
   /** Give the new split the panel tab of the terminal it is a child of, so an
    *  externally-created split does not flip the panel from Code to Inspector
    *  when you click into it. A no-op when the split already carries panel
@@ -93,78 +86,55 @@ export function useAdoptNewSplit(deps: {
     },
   );
 
-  /** One split to adopt, decided in the compute and acted on in the effect.
-   *  Every read the adoption needs — the root tile walk, the source pane's
-   *  panel record — happens in the compute; what travels is the writes,
-   *  because an effect callback is a strict-read window.
+  /** The seeds one pass owes, decided in the compute and run in the effect:
+   *  the read (the arrival's source pane, and whatever panel record it already
+   *  carries) happens in the compute, and what travels is the write, because
+   *  an effect callback is a strict-read window.
    *
-   *  The tile's `activeSubTab` is NOT among them: which pane a tile shows is
-   *  a function of the census, derived by `useSubPanel`'s chrome store in the
-   *  flush the arrival landed — a frame earlier than this arm, and with no
-   *  reader of the census left torn. The don't-steal rule is the derivation's
-   *  too: only a tile with no active split adopts the newcomer. */
-  interface Adoption {
-    /** Seed the arrival's panel tab from the pane it is a split of. */
-    readonly seed: () => void;
-    /** Open the root tile's panel. */
-    readonly expand: () => void;
-  }
+   *  Neither of the census's own answers is here: which pane the tile shows
+   *  (`useSubPanel`'s chrome store) and whether its panel is open at all
+   *  (`splitPanelState`) are derived in the flush the arrival landed — a
+   *  frame earlier than this arm, and with no reader of the census left
+   *  torn. */
   interface AdoptPass {
     readonly snap: { host: string; map: Map<TerminalId, TerminalId> };
-    readonly adopt: readonly Adoption[];
+    readonly seeds: readonly (() => void)[];
   }
   createEffect(
     (prev?: AdoptPass): AdoptPass => {
       const curr = snapshot();
       const prevSnap = prev?.snap;
-      // First run OR a host SWITCH — advance the baseline and adopt NONE: a fresh
-      // host must not auto-open its existing splits. The baseline is the pass's
+      // First run OR a host SWITCH — advance the baseline and seed NONE: a fresh
+      // host's existing splits are not arrivals. The baseline is the pass's
       // own previous value, so the switched-to host's subs land in it next tick
       // for free — no manual accumulator to reset.
       if (prevSnap === undefined || curr.host !== prevSnap.host)
-        return { snap: curr, adopt: [] };
-      // Not seeded (load/restore/recycle) → hydration owns the tabs; we skip, but
-      // `curr` still becomes next tick's baseline, so a sub seen while unseeded is
-      // baseline, never a deferred false arrival. SAMPLED (untracked): a phase
-      // flip alone must not adopt anything — only a snapshot change may.
+        return { snap: curr, seeds: [] };
+      // Not seeded (load/restore/recycle) → hydration owns the panel; we skip,
+      // but `curr` still becomes next tick's baseline, so a sub seen while
+      // unseeded is baseline, never a deferred false arrival. SAMPLED
+      // (untracked): a phase flip alone must not adopt anything — only a
+      // snapshot change may.
       if (untrack(deps.restorePhase) !== "seeded")
-        return { snap: curr, adopt: [] };
+        return { snap: curr, seeds: [] };
       // Arrivals are curr − prev: a sub in the live map absent from last tick's.
-      const adopt: Adoption[] = [];
+      const seeds: (() => void)[] = [];
       for (const [subId, parentId] of curr.map) {
         if (prevSnap.map.has(subId)) continue;
-        adopt.push(
-          untrack(() => {
-            // Sub-panel chrome is keyed on the ROOT tile. A nested create
-            // (`parentId` = a middle split) must expand that tile's panel,
-            // not a middle node that has no canvas chrome of its own. The
-            // tree walk is a SAMPLE of the current state — the snapshot is
-            // what wakes this, exactly as the retired `on(snapshot, …)` form
-            // had it.
-            const tileId = containingTileOf(parentId, deps.parentOf);
-            return {
-              seed: deps.ports.seedSplitTab(parentId, subId),
-              expand: deps.ports.planExpandPanel(tileId),
-            };
-          }),
-        );
+        // The tab is inherited from the pane the newcomer was split FROM —
+        // its true parent, not the root tile. A SAMPLE of the current state:
+        // the snapshot is what wakes this, exactly as the retired
+        // `on(snapshot, …)` form had it.
+        seeds.push(untrack(() => deps.ports.seedSplitTab(parentId, subId)));
       }
-      return { snap: curr, adopt };
+      return { snap: curr, seeds };
     },
-    ({ adopt }) => {
-      if (adopt.length === 0) return;
-      // TWO WRITES, INLINE, AND NEITHER IS REACTIVE STATE THIS CENSUS'S
-      // READERS FOLD: the arrival's own panel record (its tab, inherited
-      // from the pane it is a split of) and the tile's saved split, both
-      // persisted on the server — the tile's `collapsed` without an
-      // optimistic entry, because the arrival is the server's own news and
-      // its echo is one delta behind it (`splitPanelState.planPersist`).
-      // What used to make this arm a relay — the tile's `activeSubTab` — is
-      // the chrome store's derivation now.
-      for (const { seed, expand } of adopt) {
-        seed();
-        expand();
-      }
+    ({ seeds }) => {
+      // ONE WRITE, INLINE, AND IT IS NOT REACTIVE STATE THIS CENSUS'S READERS
+      // FOLD: the arrival's own panel record, persisted on the server. The
+      // two that used to make this arm a relay — the tile's `activeSubTab`
+      // and its saved split — are derivations over the census now.
+      for (const seed of seeds) seed();
     },
     { name: "adoptNewSplit" },
   );
