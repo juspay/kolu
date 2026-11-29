@@ -27,6 +27,7 @@ import {
   OMP_GONE_MARKER,
   OMP_HEARD_MARKER,
   OMP_UP_MARKER,
+  type OMP_REPORTS,
   type OmpFixture,
   ompMockPayload,
   ompTranscriptPath,
@@ -258,24 +259,28 @@ When(
   },
 );
 
-/** Ask the resident fake to paint omp's tool-approval dialog. */
+/** Tell the resident fake to send one of its status reports. */
+async function sendOmpReport(
+  world: KoluWorld,
+  name: keyof typeof OMP_REPORTS,
+): Promise<void> {
+  await world.page.keyboard.type(`report ${name}`);
+  await world.page.keyboard.press("Enter");
+}
+
+/** omp's tool-approval dialog is up: omp reports it is blocked on a
+ *  permission. */
 When(
-  "Oh My Pi renders a tool approval prompt",
+  "Oh My Pi reports that it is blocked on a tool approval",
   async function (this: KoluWorld) {
-    await this.page.keyboard.type("approval");
-    await this.page.keyboard.press("Enter");
+    await sendOmpReport(this, "blocked-permission");
   },
 );
 
-/** Ask it to paint enough output that the dialog scrolls out of the screen
- *  tail — the "the prompt is gone now" state. */
-When(
-  "Oh My Pi clears its prompt from the screen",
-  async function (this: KoluWorld) {
-    await this.page.keyboard.type("clear");
-    await this.page.keyboard.press("Enter");
-  },
-);
+/** The dialog is answered and the tool runs: omp reports it is working. */
+When("Oh My Pi reports that it is working", async function (this: KoluWorld) {
+  await sendOmpReport(this, "working");
+});
 
 async function observeOmpIndicator(world: KoluWorld): Promise<{
   state: string | null;

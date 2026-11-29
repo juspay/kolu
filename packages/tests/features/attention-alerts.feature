@@ -127,11 +127,12 @@ Feature: Attention Alerts
 
   Scenario: An agent asking you before kolu restarts is still asking after it comes back, and rings nothing
     # Claude Code's question is never in its transcript: a permission prompt
-    # leaves it at `tool_use`, and kolu reads "asking" off the screen.
+    # leaves it at `tool_use`, and Claude Code reports "blocked" itself. The
+    # terminal daemon keeps that report across the restart.
     When I stub the notification sound
     And I stub the Badging API
     And a Claude Code session is mocked with state "tool_use"
-    And the terminal renders a Claude permission prompt
+    And the Claude Code process reports that it is blocked on a permission
     Then the tile chrome should show an agent indicator with state "awaiting_user"
     When I create a terminal
     And I save the active canvas tile id

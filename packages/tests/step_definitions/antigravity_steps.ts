@@ -42,6 +42,11 @@ import {
   waitForBufferContains,
 } from "../support/buffer.ts";
 import { pollFor } from "../support/poll.ts";
+import {
+  checkStatus,
+  expectStatusCheckAnswered,
+  report,
+} from "../support/programStatus.ts";
 import { type KoluWorld, POLL_TIMEOUT } from "../support/world.ts";
 
 /** Built at runtime so no typed line can carry it. */
@@ -255,12 +260,12 @@ When(
       state as AgentLifecycleState,
     );
     await startFakeAgy(this, [
-      ...fakeAgy.checkStatus(CHECK_OK, CHECK_FAILED),
+      ...checkStatus(CHECK_OK, CHECK_FAILED),
       ...startNew(fixture),
       fakeAgy.waitFor(goFile("blocked")),
-      fakeAgy.report("state=blocked:kind=permission:app=antigravity"),
+      report("state=blocked:kind=permission:app=antigravity"),
       fakeAgy.waitFor(goFile("working")),
-      fakeAgy.report("state=working:app=antigravity"),
+      report("state=working:app=antigravity"),
     ]);
   },
 );
@@ -268,20 +273,7 @@ When(
 Then(
   "the Antigravity process should have its status check answered",
   async function (this: KoluWorld) {
-    const buf = await pollFor({
-      observe: () => readBufferText(this.page, ACTIVE_TERMINAL),
-      isDone: (b) =>
-        (b ?? "").includes(CHECK_OK) || (b ?? "").includes(CHECK_FAILED),
-      onTimeout: (last, ms) =>
-        new Error(
-          `Fake agy printed no check result after ${ms}ms: ${(last ?? "").slice(-400)}`,
-        ),
-      timeoutMs: POLL_TIMEOUT,
-    });
-    if (!(buf ?? "").includes(CHECK_OK))
-      throw new Error(
-        `kolu did not answer the status check: ${(buf ?? "").slice(-400)}`,
-      );
+    await expectStatusCheckAnswered(this.page, CHECK_OK, CHECK_FAILED, "agy");
   },
 );
 

@@ -22,6 +22,11 @@ import {
 } from "../support/buffer.ts";
 import { nudgeDir, nudgeFiles } from "../support/nudge.ts";
 import { pollFor } from "../support/poll.ts";
+import {
+  checkStatus,
+  expectStatusCheckAnswered,
+  reportVerbs,
+} from "../support/programStatus.ts";
 import { redeployUnderThisPage } from "../support/redeploy.ts";
 import {
   HYDRATION_TIMEOUT,
@@ -430,6 +435,19 @@ After(() => {
  *  wait on it (dev/skills/e2e-testing). */
 const HEARD_HALVES = ["claude-stand-in", "-heard"] as const;
 const CLAUDE_HEARD_MARKER = HEARD_HALVES.join("");
+/** What the stand-in prints once its status check is answered, or is not. */
+const CHECK_OK = ["claude", "e2e", "check", "ok"].join("-");
+const CHECK_FAILED = ["claude", "e2e", "check", "failed"].join("-");
+
+/** The status reports the stand-in can send, by the name a scenario types
+ *  (`report <name>`). Bodies in the shape Claude Code's own record writer
+ *  builds: `state=…`, `app=claude-code`, then `kind=…` when blocked. */
+const CLAUDE_REPORTS = {
+  "blocked-question": "state=blocked:app=claude-code:kind=question",
+  "blocked-permission": "state=blocked:app=claude-code:kind=permission",
+  working: "state=working:app=claude-code",
+} as const;
+type ClaudeReport = keyof typeof CLAUDE_REPORTS;
 
 /**
  * The fake `claude` process's payload — a bash copy that behaves like Claude
@@ -447,14 +465,14 @@ const CLAUDE_HEARD_MARKER = HEARD_HALVES.join("");
  *     `claude` for the scenario's whole life (a compound command keeps bash
  *     itself in front, so `/proc/<pid>/comm` stays `claude`).
  *
- * Its vocabulary is three lines: `paint <text>` writes one line to the screen
- * (how a scenario puts Claude's own prompt chrome in front of the server's
- * screen scrape), `quit` ends the process, and ANY OTHER line is a prompt —
- * which writes the staged transcript and echoes the words with the heard
- * marker.
+ * Its vocabulary: `check` asks the terminal whether it takes status reports
+ * (OSC 7501), as the real CLI does once at start, and prints whether it got
+ * the answer; `report <name>` sends one of {@link CLAUDE_REPORTS}, the way
+ * the real CLI says whose turn it is; `quit` ends the process; and ANY OTHER
+ * line is a prompt — which writes the staged transcript and echoes the words
+ * with the heard marker.
  *
- * Quoting: the payload uses only double quotes inside, so it reads the same
- * as a script file or as a single-quoted `-c` argument.
+ * The payload is written to a script file the fake binary runs.
  */
 function claudeMockPayload(opts: {
   sessionsDir: string;
@@ -464,9 +482,6 @@ function claudeMockPayload(opts: {
   stagePath: string;
 }): string {
   const assembleHeard = `h="${HEARD_HALVES[0]}"; h="$h""${HEARD_HALVES[1]}"`;
-  // `$` + `{` built by concatenation: the linter reads a literal `${` inside a
-  // template string as a mistaken placeholder.
-  const stripPaint = "line=$" + `{ccline#"paint "}`;
   const sessionJson = [
     String.raw`printf "{\"pid\":%s,\"sessionId\":\"%s\",\"cwd\":\"%s\",\"startedAt\":%s}\n"`,
     `"$$" "${SESSION_ID}" "${opts.cwd}" "$(date +%s)000"`,
@@ -480,7 +495,8 @@ function claudeMockPayload(opts: {
     String.raw`printf "%s %s\n" "$h" "$ccline"`,
   ].join("; ");
   const cases = [
-    `"paint "*) ${stripPaint}; printf "%s\\n" "$line" ;;`,
+    `check) ${checkStatus(CHECK_OK, CHECK_FAILED).join("; ")} ;;`,
+    ...reportVerbs(CLAUDE_REPORTS),
     "quit) break ;;",
     `*) ${onPrompt} ;;`,
   ].join(" ");
@@ -743,22 +759,16 @@ function nudgeSessionsDir() {
   nudgeDir(getSessionsDir());
 }
 
-/** Paint a block of lines into the live PTY — one `paint` line per line, spoken
- *  to the resident stand-in, which writes each to the screen. Used by step
- *  definitions that simulate Claude prompts on screen so the server-side
- *  screen-scrape poll sees the rendered chrome.
- *
- *  The stand-in holds the foreground for the scenario's whole life, so the
- *  terminal has no shell to run a `printf` at: the agent paints its own
- *  dialogs, which is also how the real one does it. */
-async function paintLinesToTerminal(
+/** Tell the resident stand-in to send one of its status reports, as a line
+ *  on its own stdin: the stand-in holds the foreground for the scenario's
+ *  whole life, so the agent prints its own report, which is also how the real
+ *  one does it. */
+async function sendClaudeReport(
   page: KoluWorld["page"],
-  lines: string[],
+  name: ClaudeReport,
 ): Promise<void> {
-  for (const line of lines) {
-    await page.keyboard.type(`paint ${line}`);
-    await page.keyboard.press("Enter");
-  }
+  await page.keyboard.type(`report ${name}`);
+  await page.keyboard.press("Enter");
 }
 
 When(
@@ -821,58 +831,45 @@ When(
   },
 );
 
+/** Ask the terminal whether it takes status reports, as Claude Code does once
+ *  at start, and stop loudly unless kolu answers. */
 When(
-  "the terminal renders a Claude AskUserQuestion prompt",
+  "the Claude Code process checks for status reports",
   async function (this: KoluWorld) {
-    // #905: an `AskUserQuestion` prompt never reaches the JSONL while it's
-    // pending (the SDK buffers it), so the transcript stays `waiting`. kolu
-    // recovers `awaiting_user` by scraping the *rendered screen* server-side.
-    // Paint the prompt's real v2.1.162 signature — the `↑/↓ to navigate` select
-    // footer — into the live PTY so the screen-scrape poll (which reads
-    // `getScreenText` off the buffer) sees exactly what Claude paints.
-    await paintLinesToTerminal(this.page, [
-      " Which database do you prefer?",
-      "",
-      "❯ 1. Postgres",
-      "  2. SQLite",
-      "",
-      " Enter to select · ↑/↓ to navigate · Esc to cancel",
-    ]);
+    await this.page.keyboard.type("check");
+    await this.page.keyboard.press("Enter");
+    await expectStatusCheckAnswered(
+      this.page,
+      CHECK_OK,
+      CHECK_FAILED,
+      "the fake claude",
+    );
+  },
+);
+
+/** An `AskUserQuestion` prompt never reaches the JSONL while it's pending (the
+ *  SDK buffers it), so the transcript stays on whatever came before. Claude
+ *  Code reports the open dialog itself. */
+When(
+  "the Claude Code process reports that it is blocked on a question",
+  async function (this: KoluWorld) {
+    await sendClaudeReport(this.page, "blocked-question");
+  },
+);
+
+/** A tool-permission gate's call sits on disk (`tool_use`) while its approval
+ *  lives only in the dialog; Claude Code reports the dialog itself. */
+When(
+  "the Claude Code process reports that it is blocked on a permission",
+  async function (this: KoluWorld) {
+    await sendClaudeReport(this.page, "blocked-permission");
   },
 );
 
 When(
-  "the terminal renders a Claude AskUserQuestion prompt with a notes hint",
+  "the Claude Code process reports that it is working",
   async function (this: KoluWorld) {
-    // claude-code v2.1.173 added a `· n to add notes` segment to the footer,
-    // landing between `to navigate` and `Esc to cancel`. The old marker required
-    // those two adjacent, so the prompt stopped promoting (the dock looked idle).
-    // Paint the real v2.1.173 footer so the screen scrape sees exactly what
-    // Claude paints now — the awaiting promotion must still fire.
-    await paintLinesToTerminal(this.page, [
-      " Which package decomposition is cleanest?",
-      "",
-      "❯ 1. Entry with behaviour",
-      "  2. Supervisor owns the entry",
-      "",
-      " Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel",
-    ]);
-  },
-);
-
-When(
-  "the terminal renders a Claude permission prompt",
-  async function (this: KoluWorld) {
-    // A tool-permission gate (here the edit-family one) is on screen while the
-    // tool call sits on disk — so the session reads as `tool_use`. Paint its real
-    // v2.1.162 signature — the `Tab to amend` footer — into the live PTY.
-    await paintLinesToTerminal(this.page, [
-      " Do you want to create notes.txt?",
-      "❯ 1. Yes",
-      "  2. Yes, allow all edits during this session (shift+tab)",
-      "  3. No",
-      " Esc to cancel · Tab to amend",
-    ]);
+    await sendClaudeReport(this.page, "working");
   },
 );
 

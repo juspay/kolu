@@ -1,8 +1,8 @@
 @claude-mock
 Feature: Claude Code status detection
   When Claude Code is running in a terminal, the canvas tile chrome shows
-  its current state (thinking, tool use, waiting). The workspace switcher pings the
-  branch when an agent has unread completion.
+  its current state (thinking, tool use, awaiting you, waiting). The workspace
+  switcher pings the branch when an agent has unread completion.
 
   Requires KOLU_CLAUDE_SESSIONS_DIR and KOLU_CLAUDE_PROJECTS_DIR env vars
   pointing the server at test-controlled directories.
@@ -104,28 +104,31 @@ Feature: Claude Code status detection
     And the tile chrome should show workflow badge "deep-research"
     And there should be no page errors
 
-  Scenario: An AskUserQuestion prompt on screen promotes thinking to awaiting (screen scrape, #905)
+  Scenario: A question Claude Code reports lifts thinking to awaiting, and its next report brings it back
     # A pending AskUserQuestion reads as `thinking` on disk — the user's prompt is
     # the newest JSONL entry and the assistant's tool_use reply is buffered in the
-    # SDK, so the screen scrape MUST promote from `thinking`, not only `waiting`
-    # (gating to `waiting` left the dock stuck on "Thinking" with the prompt up).
-    # kolu recognizes its `↑/↓ to navigate` footer on the rendered screen and
-    # promotes to awaiting_user — the full pipeline from the real starting state.
+    # SDK. Claude Code says it is blocked on a question in a status report
+    # (OSC 7501), after asking whether the terminal takes them.
     When a Claude Code session is mocked with state "thinking"
     Then the tile chrome should show an agent indicator with state "thinking"
-    When the terminal renders a Claude AskUserQuestion prompt
+    When the Claude Code process checks for status reports
+    And the Claude Code process reports that it is blocked on a question
     Then the tile chrome should show an agent indicator with state "awaiting_user"
+    When the Claude Code process reports that it is working
+    Then the tile chrome should show an agent indicator with state "thinking"
     And there should be no page errors
 
-  Scenario: A tool-permission prompt on screen promotes tool_use to awaiting (screen scrape, #905)
-    # A permission gate (Write/Edit/Bash/WebFetch approval) is on screen while the
-    # tool call sits on disk, so the session reads as `tool_use`. kolu recognizes
-    # the gate's footer (`Tab to amend`) on the rendered screen and promotes to
-    # awaiting_user — same pipeline as AskUserQuestion, from the tool_use state.
+  Scenario: A permission prompt Claude Code reports lifts tool_use to awaiting, and its next report brings it back
+    # A permission gate (Write/Edit/Bash/WebFetch approval) is up while the tool
+    # call sits on disk, so the session reads as `tool_use`. Claude Code says it
+    # is blocked on a permission in a status report.
     When a Claude Code session is mocked with state "tool_use"
     Then the tile chrome should show an agent indicator with state "tool_use"
-    When the terminal renders a Claude permission prompt
+    When the Claude Code process checks for status reports
+    And the Claude Code process reports that it is blocked on a permission
     Then the tile chrome should show an agent indicator with state "awaiting_user"
+    When the Claude Code process reports that it is working
+    Then the tile chrome should show an agent indicator with state "tool_use"
     And there should be no page errors
 
   Scenario: Claude Code indicator disappears when session ends

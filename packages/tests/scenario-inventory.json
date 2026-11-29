@@ -13666,6 +13666,66 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "55730e5c93b7a291d70d46b9ee2636cbe9e3cc29"
+    },
+    {
+      "revisionId": "revision-969f9b5e612bf928c592",
+      "scenarioKey": "scenario-f0527f1d75610f7aead7",
+      "feature": "features/attention-alerts.feature",
+      "scenario": "An agent asking you before kolu restarts is still asking after it comes back, and rings nothing",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "a39df3f01b3641d43e91847dc59db42469eaf5aafe835e78824a7c097670ac12",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "bfeb45d29d79efa92b728f54f42b6bc79d7311a1"
+    },
+    {
+      "revisionId": "revision-2eccb1964cc4a0b47df8",
+      "scenarioKey": "scenario-1572c8e36bf661fb40b7",
+      "feature": "features/claude-code.feature",
+      "scenario": "A permission prompt Claude Code reports lifts tool_use to awaiting, and its next report brings it back",
+      "kind": "scenario",
+      "tags": ["@claude-mock"],
+      "bodyHash": "4b121cbaa390b92798aa3d7a8ebeed2ee2aff610df81d040996eb34878775b2f",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "bfeb45d29d79efa92b728f54f42b6bc79d7311a1"
+    },
+    {
+      "revisionId": "revision-8ca189534c7dd1f1f804",
+      "scenarioKey": "scenario-5b1dab5e16940d0a0fb7",
+      "feature": "features/claude-code.feature",
+      "scenario": "A question Claude Code reports lifts thinking to awaiting, and its next report brings it back",
+      "kind": "scenario",
+      "tags": ["@claude-mock"],
+      "bodyHash": "9aa8967bdef92016b36ec15fdc7b7a7fe4b049d1f4a23ea20fd81c36b5075d1d",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "bfeb45d29d79efa92b728f54f42b6bc79d7311a1"
+    },
+    {
+      "revisionId": "revision-13d04eb1dc240b7e6955",
+      "scenarioKey": "scenario-c749d934e673f76562d2",
+      "feature": "features/omp.feature",
+      "scenario": "An approval omp reports lifts tool use to awaiting, and its next report brings it back",
+      "kind": "scenario",
+      "tags": ["@omp-mock"],
+      "bodyHash": "aefae02f3a0a9e8295f57fc7279d91f69fb39717bf52702d44d9bb2c5105425b",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "bfeb45d29d79efa92b728f54f42b6bc79d7311a1"
+    },
+    {
+      "revisionId": "revision-add8b1440115de225867",
+      "scenarioKey": "scenario-ae32c8201815ea582a86",
+      "feature": "features/pi.feature",
+      "scenario": "A prompt pi reports shows as awaiting you, and its next report brings the turn back",
+      "kind": "scenario",
+      "tags": ["@pi-mock"],
+      "bodyHash": "c28b50e5573d102b76e0ec9544129c717ad90b0b9ed0c428aa478b58ad4a5826",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "bfeb45d29d79efa92b728f54f42b6bc79d7311a1"
     }
   ]
 }

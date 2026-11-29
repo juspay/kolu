@@ -21,17 +21,40 @@ import {
 } from "../support/agent-mock-pi.ts";
 import { waitForBufferContains } from "../support/buffer.ts";
 import { pollFor } from "../support/poll.ts";
+import {
+  checkStatus,
+  expectStatusCheckAnswered,
+  reportVerbs,
+} from "../support/programStatus.ts";
 import { type KoluWorld, POLL_TIMEOUT } from "../support/world.ts";
 
 const getPiDir = () => process.env.KOLU_PI_DIR;
 
 let mockCwd: string | null = null;
 let mockFixture: PiFixture | null = null;
+/** Where a reporting stand-in's program file lives — not the session dir. */
+let scratch: string | null = null;
+
+/** What the reporting stand-in prints once its status check is answered, or
+ *  is not. Built at runtime so no typed line can carry it. */
+const CHECK_OK = ["pi", "e2e", "check", "ok"].join("-");
+const CHECK_FAILED = ["pi", "e2e", "check", "failed"].join("-");
+
+/** The status reports the reporting stand-in can send, by the name a scenario
+ *  types (`report <name>`). Bodies in the shape pi's own reporter writes
+ *  (`{ ...status, app: "pi" }`); the message is invented. */
+const PI_REPORTS = {
+  "blocked-permission":
+    "state=blocked:app=pi:kind=permission:msg=QWxsb3cgYmFzaD8=",
+  working: "state=working:app=pi",
+} as const;
 
 function cleanup() {
   if (mockCwd && fs.existsSync(mockCwd)) {
     fs.rmSync(mockCwd, { recursive: true, force: true });
   }
+  if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
+  scratch = null;
   mockCwd = null;
   mockFixture = null;
   const piDir = getPiDir();
@@ -130,6 +153,76 @@ When(
       throw new Error("No Pi fixture to update — call mock step first");
     }
     updatePiFixture(mockFixture, state as AgentLifecycleState);
+  },
+);
+
+/** A pi that reports its own state, run from a program file: it asks the
+ *  terminal whether it takes status reports (as pi does at start, and sends
+ *  none unless answered), then stays resident; the line `report <name>` sends
+ *  one of {@link PI_REPORTS}. */
+When(
+  "a Pi session that reports its status is running with state {string}",
+  async function (this: KoluWorld, state: string) {
+    const piDir = getPiDir();
+    if (!piDir) throw new Error("KOLU_PI_DIR must be set");
+    const bin = process.env.KOLU_FAKE_PI_BIN;
+    if (!bin) throw new Error("KOLU_FAKE_PI_BIN must be set");
+    cleanup();
+    mockCwd = fs.mkdtempSync(path.join(os.tmpdir(), `kolu-pi-${process.pid}-`));
+    mockFixture = writePiFixture({
+      piDir,
+      cwd: mockCwd,
+      state: state as AgentLifecycleState,
+    });
+    scratch = fs.mkdtempSync(path.join(os.tmpdir(), "kolu-pi-agent-"));
+    const program = path.join(scratch, "pi-stand-in.sh");
+    fs.writeFileSync(
+      program,
+      [
+        String.raw`printf "\033]0;pi\007"`,
+        ...checkStatus(CHECK_OK, CHECK_FAILED),
+        `while IFS= read -r picmd; do case "$picmd" in ${reportVerbs(PI_REPORTS).join(" ")} quit) break ;; esac; done`,
+        ":",
+      ].join("\n"),
+    );
+    await cdTerminalInto(this, mockCwd);
+    await this.page.keyboard.type(`${bin} ${program}`);
+    await this.page.keyboard.press("Enter");
+  },
+);
+
+Then(
+  "the Pi process should have its status check answered",
+  async function (this: KoluWorld) {
+    await expectStatusCheckAnswered(
+      this.page,
+      CHECK_OK,
+      CHECK_FAILED,
+      "the fake pi",
+    );
+  },
+);
+
+/** Tell the reporting stand-in to send one of its status reports. */
+async function sendPiReport(
+  world: KoluWorld,
+  name: keyof typeof PI_REPORTS,
+): Promise<void> {
+  await world.page.keyboard.type(`report ${name}`);
+  await world.page.keyboard.press("Enter");
+}
+
+When(
+  "the running Pi process reports that it is blocked on the user",
+  async function (this: KoluWorld) {
+    await sendPiReport(this, "blocked-permission");
+  },
+);
+
+When(
+  "the running Pi process reports that it is working",
+  async function (this: KoluWorld) {
+    await sendPiReport(this, "working");
   },
 );
 
