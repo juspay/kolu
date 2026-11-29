@@ -50,6 +50,9 @@ import {
   announceAutoRecovery,
   announceLinkRestored,
   announceReattach,
+  autoRecoveryMessage,
+  KAVAL_SLOW_MESSAGE,
+  KAVAL_SLOW_TOAST_ID,
 } from "./reattachAnnounce";
 
 // Re-export the pure presentation so existing `from "./useDaemonStatus"` imports
@@ -528,6 +531,10 @@ createRoot(() => {
   const [linkRestoredAnnouncedAt, setLinkRestoredAnnouncedAt] = perHostMarks(
     "kolu.kaval.linkRestoredAnnouncedAt",
   );
+  /** Whether the standing "answering slowly" notice is up. A plain variable, not
+   *  a signal: it exists only to avoid re-issuing the same toast on every run of
+   *  the effect below, and nothing renders from it. */
+  let slowShown = false;
   createEffect(() => {
     // The glue (`announceReattach`) commits the proven adoptedAt as the new high-water mark
     // BEFORE toasting, so a re-run on the same snapshot is silent — both halves are unit-tested
@@ -556,14 +563,19 @@ createRoot(() => {
     // probe proved the replacement serves. Same rail, same dedupe law, its OWN
     // per-host mark — an adoption and a recovery are independent facts, and one
     // shared mark would let either suppress the other.
+    //
+    // Persistent AND dismissible: a user who was away must still learn why their
+    // terminals ended, so it does not time out; the Dismiss action is what ends
+    // it for someone who is reading.
     announceAutoRecovery(
       localDaemonStatus(),
       autoRecoveryAnnouncedAt()[host] ?? 0,
       markFor(setAutoRecoveryAnnouncedAt),
-      () =>
-        toast.warning(
-          "kaval was unresponsive — kolu restarted it; your session is ready to restore",
-        ),
+      (why) =>
+        toast.warning(autoRecoveryMessage(why), {
+          duration: Number.POSITIVE_INFINITY,
+          action: { label: "Dismiss", onClick: () => {} },
+        }),
     );
     // #2184's one toast, and a SUCCESS rather than a warning: the connection
     // dropped, kolu re-made it, and nothing was lost — no process was restarted
@@ -579,5 +591,22 @@ createRoot(() => {
           "lost the connection to kaval — kolu reconnected; your terminals kept running",
         ),
     );
+    // The standing "answering slowly" notice: up about five seconds into a slow
+    // spell and gone the moment the daemon answers on time, so the user sees it
+    // BEFORE anything could be restarted. One toast with a fixed id, updated in
+    // place; `slowShown` only keeps a re-run of this effect from re-issuing it.
+    const daemon = localDaemonStatus();
+    const slowSince =
+      daemon?.state === "connected" ? daemon.slowSince : undefined;
+    const slow = slowSince !== undefined;
+    if (slow && !slowShown) {
+      toast.warning(KAVAL_SLOW_MESSAGE, {
+        id: KAVAL_SLOW_TOAST_ID,
+        duration: Number.POSITIVE_INFINITY,
+      });
+    } else if (!slow && slowShown) {
+      toast.dismiss(KAVAL_SLOW_TOAST_ID);
+    }
+    slowShown = slow;
   });
 });

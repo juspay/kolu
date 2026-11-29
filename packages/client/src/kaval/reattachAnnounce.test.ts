@@ -276,6 +276,34 @@ describe("announceAutoRecovery — one toast per PROVEN automatic repair (#2101 
     );
     expect(notify).not.toHaveBeenCalled();
   });
+
+  it("hands the stamped reason to the notice", () => {
+    const notify = vi.fn();
+    announceAutoRecovery(
+      {
+        state: "connected",
+        autoRecoveredAt: 1_700,
+        autoRecoveredWhy: "no-answer",
+      },
+      0,
+      vi.fn(),
+      notify,
+    );
+    expect(notify).toHaveBeenCalledWith("no-answer");
+  });
+
+  it("announces a stamp with NO reason — an older padi on a remote host", () => {
+    // The dedupe law and the toast must not depend on the new field: a host
+    // running an older padi replaced its daemon just as much.
+    const notify = vi.fn();
+    announceAutoRecovery(
+      { state: "connected", autoRecoveredAt: 1_700 },
+      0,
+      vi.fn(),
+      notify,
+    );
+    expect(notify).toHaveBeenCalledWith(undefined);
+  });
 });
 
 describe("announceLinkRestored — one toast per re-made link (#2184)", () => {

@@ -75,3 +75,18 @@ Feature: kaval daemon lifecycle (B2 — the door)
     And the sub-panel should be visible
     And the restored split sub-terminal should be visible
     And there should be no page errors
+
+  # The slow-daemon notice (juspay/kolu#2452). A daemon that ACCEPTS and answers
+  # nothing for a while used to be restarted; now padi waits, says so, and leaves
+  # it alone. SIGSTOP is the reproduction the incident itself presented: the
+  # socket keeps accepting, and every supervision probe goes unanswered until the
+  # pause ends. The notice must appear WHILE it is slow and go when it answers
+  # again — with the same pid, because nothing was restarted.
+  @kaval-restart
+  Scenario: A paused terminal daemon is reported as slow, and nothing is restarted
+    Given the terminal is ready
+    When I pause the kaval daemon for 20 seconds
+    Then the slow-daemon notice should be visible
+    And the slow-daemon notice should go away
+    And the kaval daemon still has the same pid
+    And there should be no page errors

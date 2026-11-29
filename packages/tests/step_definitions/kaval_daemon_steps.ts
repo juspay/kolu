@@ -109,6 +109,73 @@ Then(
   },
 );
 
+// The slow-daemon notice: SIGSTOP the worker's kaval so every supervision probe
+// goes unanswered, then SIGCONT from a timer so the scenario can watch the
+// notice appear and go away while it is stopped (the notice shows about five
+// seconds in, and nothing is restarted). The step must NOT block for the pause —
+// the assertions run while the daemon is still stopped.
+When(
+  "I pause the kaval daemon for {int} seconds",
+  async function (this: KoluWorld, seconds: number) {
+    const pid = readKavalGatePid();
+    if (pid === undefined) {
+      throw new Error(
+        "no kaval daemon to pause — the server should have spawned one at boot",
+      );
+    }
+    this.capturedKavalPid = pid;
+    process.kill(pid, "SIGSTOP");
+    setTimeout(() => {
+      // Best-effort: a scenario that tore the world down first must not fail
+      // here — the assertion below reports the outcome.
+      try {
+        process.kill(pid, "SIGCONT");
+      } catch {
+        // Already gone.
+      }
+    }, seconds * 1_000).unref();
+  },
+);
+
+const SLOW_NOTICE = "The terminal daemon is answering slowly";
+
+Then(
+  "the slow-daemon notice should be visible",
+  async function (this: KoluWorld) {
+    await this.page
+      .locator("[data-sonner-toaster] li")
+      .filter({ hasText: SLOW_NOTICE })
+      .first()
+      .waitFor({ state: "visible", timeout: 25_000 });
+  },
+);
+
+Then("the slow-daemon notice should go away", async function (this: KoluWorld) {
+  // It goes when the daemon answers on time again — after the SIGCONT timer,
+  // plus one probe. Nothing dismissed it: the notice has no timeout.
+  await this.page
+    .locator("[data-sonner-toaster] li")
+    .filter({ hasText: SLOW_NOTICE })
+    .first()
+    .waitFor({ state: "detached", timeout: 30_000 });
+});
+
+Then(
+  "the kaval daemon still has the same pid",
+  async function (this: KoluWorld) {
+    if (this.capturedKavalPid === undefined) {
+      throw new Error(
+        "no captured kaval pid — run 'I pause the kaval daemon for …' first",
+      );
+    }
+    assert.strictEqual(
+      readKavalGatePid(),
+      this.capturedKavalPid,
+      "a slow daemon must not be replaced — the gate pid changed",
+    );
+  },
+);
+
 When("the kaval daemon is killed", async function (this: KoluWorld) {
   const pid = killKavalDaemon();
   if (pid === undefined) {
