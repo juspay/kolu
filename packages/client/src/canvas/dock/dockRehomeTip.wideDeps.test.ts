@@ -128,7 +128,7 @@ it("answers the re-home tip over a 125-row card with no wide scope", async () =>
     clock: { toLocal: (at: number) => at },
     ...(mirror.entry as object),
   });
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   /** Every answer the effect published, in order. */
   const answers: boolean[] = [];
   const built = createRoot((disposeRoot) => {

@@ -362,7 +362,9 @@ it("lands the selection on a terminal created beside an existing tile", async ()
   expect(marked("data-active")).toEqual([A]);
   const first = tileStore.getLayout(A);
   expect(first).toBeDefined();
-  takeSolidDiagnostics();
+  expect(
+    takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+  ).toEqual([]);
 
   // THE SECOND, created BESIDE it — the shape the whole dev lane drives.
   await create(B, [A, B], { w: first?.w ?? 0, h: first?.h ?? 0 });

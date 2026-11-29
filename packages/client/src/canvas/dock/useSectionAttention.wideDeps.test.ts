@@ -147,7 +147,7 @@ it("counts one section's 250 rows with no wide scope", async () => {
     clock: { toLocal: (at: number) => at },
     ...(mirror.entry as object),
   });
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   const built = createRoot((disposeRoot) => {
     dispose = disposeRoot;
     const fleet = fleetScope();

@@ -172,7 +172,7 @@ it("orders 42 tiles and 208 panes with no wide scope", async () => {
     clock: { toLocal: (at: number) => at },
     ...(mirror.entry as object),
   });
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   const tree = createRoot((disposeRoot) => {
     dispose = disposeRoot;
     held.scope = fleetScope().scope;

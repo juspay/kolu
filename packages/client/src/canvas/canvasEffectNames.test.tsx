@@ -205,9 +205,14 @@ it("names the centring effect in its own finding", () => {
   // its first line drops the impulse while `mounted()` is false.
   measure();
 
-  const wide = takeSolidDiagnostics().filter(
-    (event) => event.code === "WIDE_SCOPE_DEPS",
-  );
+  // THE WHOLE FRAME, nothing filtered away: the board this fixture builds
+  // crosses the dependency budget on purpose, and these are the only
+  // findings it may raise.
+  const events = takeSolidDiagnostics();
+  expect([
+    ...new Set(events.map((event) => `[${event.severity}] ${event.code}`)),
+  ]).toEqual(["[warn] WIDE_SCOPE_DEPS"]);
+  const wide = events.filter((event) => event.code === "WIDE_SCOPE_DEPS");
   // The effect ran and crossed the budget — otherwise this file judges nothing.
   expect(wide.length).toBeGreaterThan(0);
   // …and every one of them is addressable: a bare `effect` is the collision

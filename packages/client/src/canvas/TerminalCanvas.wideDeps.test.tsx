@@ -184,7 +184,7 @@ it("places 250 tiles, deferring the one whose record is in flight", async () => 
       terminals: { use: (options: { keys: () => TerminalId[] }) => unknown };
     };
   };
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   const metadata = createRoot((disposeRoot) => {
     disposeStore = disposeRoot;
     held.scope = {

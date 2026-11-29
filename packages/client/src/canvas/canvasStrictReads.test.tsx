@@ -202,10 +202,14 @@ it("mounts the desktop canvas with no location-less strict read", () => {
   flush();
   measure();
 
-  // TAKEN, so this assertion is what judges them: a finding with no location
-  // and no owner is the one the lane cannot name, and its stack — captured
-  // where Solid raised it — is the name.
-  const nameless = takeSolidDiagnostics().filter(
+  // TAKEN WHOLE, so this assertion is what judges every finding the frame
+  // raised — a finding with no location and no owner is the one the lane
+  // cannot name, and its stack, captured where Solid raised it, is the name.
+  const events = takeSolidDiagnostics();
+  expect([
+    ...new Set(events.map((event) => `[${event.severity}] ${event.code}`)),
+  ]).toEqual([]);
+  const nameless = events.filter(
     (event) =>
       event.code === "STRICT_READ_UNTRACKED" &&
       event.loc === undefined &&
@@ -244,7 +248,12 @@ it("would catch a location-less strict read if the canvas raised one", () => {
   flush();
   held.disposeRoot();
 
-  const nameless = takeSolidDiagnostics().filter(
+  const events = takeSolidDiagnostics();
+  // The probe raises its own finding and NOTHING else.
+  expect([
+    ...new Set(events.map((event) => `[${event.severity}] ${event.code}`)),
+  ]).toEqual(["[warn] STRICT_READ_UNTRACKED"]);
+  const nameless = events.filter(
     (event) =>
       event.code === "STRICT_READ_UNTRACKED" &&
       event.loc === undefined &&
