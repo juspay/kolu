@@ -2,7 +2,8 @@
  *
  *  Owns: the `AgentAdapter` contract, terminal-state matching, the
  *  `AgentVocab`/`AgentPlugin` vocabulary contracts, the stable-flag filter and
- *  restore-target renderer, and the cross-integration TaskProgress schema.
+ *  restore-target renderer, the shared Program Status reading, and the
+ *  cross-integration TaskProgress schema.
  *
  *  Generic utilities (Logger, file/DB helpers, WAL subscription factory)
  *  live in `@kolu/log` — agent integrations and `kolu-git` import them
@@ -32,6 +33,7 @@ export {
 } from "./agent-cli.ts";
 export { classifyByAwaiting } from "./lifecycle.ts";
 export type { AgentPlugin } from "./plugin.ts";
+export { programStatusReading } from "./program-status.ts";
 export {
   AGENT_PRESENCE_STATES,
   type AgentPresenceState,

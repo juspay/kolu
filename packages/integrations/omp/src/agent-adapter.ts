@@ -39,6 +39,7 @@ import {
   type AgentAdapter,
   type AgentTerminalState,
   matchesAgent,
+  programStatusReading,
 } from "anyagent";
 import type { Logger } from "kolu-shared";
 import { type AgentDirResolution, resolveAgentDir } from "./agent-dir.ts";
@@ -46,11 +47,6 @@ import { type OmpSession, readBreadcrumb, ttyIdForPid } from "./breadcrumb.ts";
 import { AGENT_DIR_OVERRIDE, BREADCRUMB_DIR } from "./config.ts";
 import { subscribeBreadcrumbDir } from "./core.ts";
 import { type OmpInfo, ompVocab } from "./schemas.ts";
-import {
-  isOmpScreenPollable,
-  promoteOmpFromScreen,
-  TAIL_REGION_LINES,
-} from "./screen-scrape.ts";
 import { createOmpWatcher } from "./session-watcher.ts";
 
 /**
@@ -174,6 +170,12 @@ function agentDirFor(
   return resolved;
 }
 
+/** The `app` omp puts on its Program Status reports (OSC 7501, since
+ *  18.8.7): `APP_NAME = "omp"` in `packages/utils/src/dirs.ts`, written by
+ *  `run-status.ts` as `state=…:kind=…:app=omp`. omp sends them without waiting
+ *  for kolu's answer, unless `terminal.programStatus` is off. */
+const OMP_STATUS_APP = "omp";
+
 export const ompAdapter: AgentAdapter<OmpSession, OmpInfo> = {
   kind: "omp",
 
@@ -236,17 +238,9 @@ export const ompAdapter: AgentAdapter<OmpSession, OmpInfo> = {
   },
 
   // The transcript can show the tool call (`tool_use`) but not the dialog the
-  // user is looking at: omp's approval gate and its `ask` question render on
-  // the terminal while the tail stays on the in-flight call. So when the host
-  // can read the rendered screen (`readScreenText`), the orchestrator polls
-  // while `isOmpScreenPollable` holds for `thinking` / `tool_use` and promotes
-  // the active state → `awaiting_user`. `promote` only ever lifts (never
-  // lowers); the orchestrator self-demotes when the dialog clears, because the
-  // watcher's change gate drops the structurally-identical settle-back. Both
-  // halves of the policy live in `screen-scrape.ts` next to the detector.
-  screenScrape: {
-    tailLines: TAIL_REGION_LINES,
-    isPollable: isOmpScreenPollable,
-    promote: promoteOmpFromScreen,
-  },
+  // user is looking at: omp's approval gate, its `ask` question and its plan
+  // review render on the terminal while the tail stays on the in-flight call.
+  // omp says so itself in its Program Status reports (every dialog since
+  // 18.18.9).
+  programStatus: programStatusReading(OMP_STATUS_APP),
 };

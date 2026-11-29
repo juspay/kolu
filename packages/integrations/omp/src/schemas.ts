@@ -15,7 +15,7 @@ import {
   TaskProgressSchema,
 } from "anyagent";
 import { Schema } from "effect";
-import { ompSteerPane } from "./screen-scrape.ts";
+import { ompSteerPane } from "./steer-pane.ts";
 
 export type { TaskProgress } from "anyagent";
 export { TaskProgressSchema };
@@ -32,9 +32,10 @@ export const OmpInfoSchema = Schema.Struct({
    *    thinking, never a stale tool_use).
    *  - `waiting`: newest assistant message ended `stop` / `length` / `error`
    *    / `aborted` — the turn ended, the agent is idle at its prompt.
-   *  - `awaiting_user`: never derived from the transcript — the `screenScrape`
-   *    promotion lifts a pollable state when omp paints an approval or `ask`
-   *    dialog on the terminal. */
+   *  - `awaiting_user`: never derived from the transcript — omp reports its
+   *    own dialogs (OSC 7501, a `blocked` record), and the adapter's
+   *    `programStatus` reading lifts the transcript's state to this while the
+   *    report stands. */
   state: Schema.Literals(["thinking", "tool_use", "awaiting_user", "waiting"]),
   /** Session UUID from the transcript filename (`<timestamp>_<uuid>.jsonl`,
    *  read off the breadcrumb's session path). */

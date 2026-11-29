@@ -34,6 +34,7 @@ import {
   type AgentAdapter,
   type AgentTerminalState,
   matchesAgent,
+  programStatusReading,
 } from "anyagent";
 import type { Logger } from "kolu-shared";
 import type { ProcessSnapshot } from "kolu-io/types";
@@ -124,6 +125,13 @@ function sessionStoreFor(
   return { root: resolved.dir, layout: resolved.layout };
 }
 
+/** The `app` pi puts on its Program Status reports (OSC 7501, since 1.1.0):
+ *  `APP_NAME = piConfigName || "pi"` in `packages/coding-agent/src/config.ts`,
+ *  so a fork that renames itself reports under its own name and is not read.
+ *  pi reports only once kolu answers its support check;
+ *  `PI_PROGRAM_STATUS=1` reports anyway. */
+const PI_STATUS_APP = "pi";
+
 export const piAdapter: AgentAdapter<PiSession, PiInfo> = {
   kind: "pi",
 
@@ -172,4 +180,8 @@ export const piAdapter: AgentAdapter<PiSession, PiInfo> = {
       for (const store of knownStores.values()) watchStore(store);
     },
   },
+
+  // pi's permission gates and questions are TUI dialogs that never land in
+  // its transcript; pi reports them itself.
+  programStatus: programStatusReading(PI_STATUS_APP),
 };

@@ -2,7 +2,7 @@
 Feature: Oh My Pi status detection
   When the oh-my-pi coding agent (`omp`) is running in a terminal, the canvas
   tile chrome shows its current state (thinking, tool use, awaiting you —
-  the approval / `ask` dialog it paints on screen — and waiting), and how far
+  the approval / `ask` dialog it reports itself — and waiting), and how far
   through its todo list it is.
 
   Requires KOLU_OMP_DIR to point at a test-controlled directory and a fake
@@ -50,16 +50,16 @@ Feature: Oh My Pi status detection
     Then the tile chrome should show an Oh My Pi indicator with state "thinking"
     And there should be no page errors
 
-  Scenario: An approval dialog on screen promotes tool use to awaiting (screen scrape)
-    # The approval gate is omp's own dialog (`Allow tool: …`), painted while the
-    # tool call sits on disk — so the transcript reads `tool_use` throughout the
-    # wait. kolu recognizes the dialog's box title on the rendered screen and
-    # promotes to awaiting_user; when it clears, the dock drops back to the
-    # transcript's own state with no file change.
+  Scenario: An approval omp reports lifts tool use to awaiting, and its next report brings it back
+    # The approval gate is omp's own dialog (`Allow tool: …`), up while the tool
+    # call sits on disk — so the transcript reads `tool_use` throughout the
+    # wait. omp says it is blocked in a status report (OSC 7501); when it
+    # reports working again, the tile drops back to the transcript's own state
+    # with no file change.
     When an Oh My Pi session is mocked with state "tool_use"
     Then the tile chrome should show an Oh My Pi indicator with state "tool_use"
-    When Oh My Pi renders a tool approval prompt
+    When Oh My Pi reports that it is blocked on a tool approval
     Then the tile chrome should show an Oh My Pi indicator with state "awaiting_user"
-    When Oh My Pi clears its prompt from the screen
+    When Oh My Pi reports that it is working
     Then the tile chrome should follow the Oh My Pi state change to "tool_use" without nudging
     And there should be no page errors

@@ -6,7 +6,7 @@
  *   - `breadcrumb.ts`      — the tty → session breadcrumb (omp's own anchor)
  *   - `core.ts`            — leaf helpers (state fold, title slot,
  *                            breadcrumb-directory watcher)
- *   - `screen-scrape.ts`   — the awaiting-user dialog detector + promote policy
+ *   - `steer-pane.ts`      — reads omp's steering pane off the screen (`agent_say`)
  *   - `session-watcher.ts` — per-session transcript watch → OmpInfo stream
  *   - `todo.ts`            — the `todo` list's current snapshot → taskProgress
  *   - `branch.ts`          — omp's active branch (the leaf rule), shared by
@@ -57,10 +57,6 @@ export {
   normalizeOmpToolInput,
   parseOmpTranscript,
 } from "./transcript.ts";
-// The screen-scrape detector + promote policy stays INTERNAL (claude-code keeps
-// its own `screen.ts` private too): its only consumer is this package's
-// adapter, which imports the leaf directly. A public policy surface with no
-// consumer is surface a reader has to classify and maintain for nothing.
 
 // ── The plugin — the ONE contribution the registry (`kolu-agents`) folds. ──
 import type { AgentPlugin } from "anyagent";

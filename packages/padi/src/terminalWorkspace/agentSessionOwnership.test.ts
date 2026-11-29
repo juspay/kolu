@@ -236,7 +236,6 @@ function startTerminal(id: TerminalId, agentPid: number): Harness {
     REPO,
     id,
     signals,
-    undefined,
     (o) => emits.push(o),
     log,
     false,

@@ -902,6 +902,54 @@ describeDaemon("prepareShellInit PATH re-assert (real shells)", () => {
   });
 });
 
+describeDaemon("prepareShellInit prompt mark (real shells)", () => {
+  // The mark is what ends a dead agent's `blocked` report, so the proof is the
+  // wrapper's OWN prompt hooks — the PROMPT_COMMAND chain bash runs, the precmd
+  // hooks zsh runs — printing it, not the function alone.
+  const PROMPT_MARK = "\x1b]133;A\x1b\\";
+
+  async function promptOutput(
+    shell: "/bin/bash" | "/bin/zsh",
+  ): Promise<string | null> {
+    const fakeHome = mkdtempSync(join(tmpdir(), "kolu-shell-"));
+    const rcDir = mkdtempSync(join(tmpdir(), "kolu-rc-"));
+    try {
+      const init = prepareShellInit({
+        shell,
+        home: fakeHome,
+        terminalId: `test-mark-${process.pid}`,
+        rcDir,
+      });
+      materialise(rcDir, init);
+      if (shell === "/bin/zsh") {
+        const rcPath = join(init.env.ZDOTDIR as string, ".zshrc");
+        return await runZsh(
+          `source ${shQuote(rcPath)} >/dev/null 2>&1; for __h in $precmd_functions; do $__h; done`,
+        );
+      }
+      const rcPath = join(rcDir, init.initFiles[0]?.name as string);
+      return await runBash(
+        `source ${shQuote(rcPath)} >/dev/null 2>&1; eval "$PROMPT_COMMAND"`,
+      );
+    } finally {
+      rmSync(fakeHome, { recursive: true, force: true });
+      rmSync(rcDir, { recursive: true, force: true });
+    }
+  }
+
+  it("bash: every prompt prints OSC 133 A", async () => {
+    const out = await promptOutput("/bin/bash");
+    if (out === null) return;
+    expect(out).toContain(PROMPT_MARK);
+  });
+
+  it("zsh: every prompt prints OSC 133 A", async () => {
+    const out = await promptOutput("/bin/zsh");
+    if (out === null) return; // zsh unavailable — skip
+    expect(out).toContain(PROMPT_MARK);
+  });
+});
+
 describeDaemon("PATH_PREPEND_CASES — one oracle, both implementations", () => {
   // The rule "move the stamped dirs to the front, in order, each once" is
   // written twice, in two languages:

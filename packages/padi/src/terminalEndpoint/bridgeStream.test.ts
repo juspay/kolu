@@ -30,6 +30,7 @@ import {
 import {
   bridgeStream,
   onForegroundTapError,
+  onProgramStatusTapError,
   resubscribeStream,
 } from "./local.ts";
 
@@ -143,6 +144,29 @@ describe("onForegroundTapError — the production handler never publishes (STAYS
       gate.establish();
       expect(gate.admit(fleet)).toBe(false);
       onForegroundTapError(survivor, { publish: () => {} }, new Error("gone"));
+      expect(gate.admit(fleet)).toBe(true);
+    } finally {
+      setServingFleetGate(null);
+      gate.dispose();
+    }
+  });
+});
+
+describe("onProgramStatusTapError — a dead records tap never holds the terminal unread", () => {
+  it("a records tap that fails before its first frame releases the redeploy's attention gate for that terminal", () => {
+    // A detector that reads reports says its first pass only once it holds the
+    // first records frame. A tap that dies first would never deliver one, so
+    // the failure says it instead — or one blind survivor would hold every
+    // attention report on the host closed for good.
+    const gate = createFleetGate();
+    setServingFleetGate(gate);
+    try {
+      const survivor = "t1" as TerminalId;
+      const fleet = new Map([[survivor, {} as PadiTerminal]]);
+      gate.awaitFirstRead(survivor);
+      gate.establish();
+      expect(gate.admit(fleet)).toBe(false);
+      onProgramStatusTapError(survivor, new Error("gone"));
       expect(gate.admit(fleet)).toBe(true);
     } finally {
       setServingFleetGate(null);
