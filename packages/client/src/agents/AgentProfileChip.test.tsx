@@ -26,9 +26,12 @@ import { RESTART_ARM_MS } from "./restartGuard";
 
 const bag = vi.hoisted(() => ({ tips: [] as string[] }));
 
+// The chip decides its one-shot tip in its own effect's compute and shows it
+// from the arm, so the double answers both halves: due until it is raised.
 vi.mock("../settings/useTips", () => ({
   useTips: () => ({
-    showTipOnce: (tip: { id: string }) => {
+    tipDue: (tip: { id: string }) => !bag.tips.includes(tip.id),
+    raiseTip: (tip: { id: string }) => {
       bag.tips.push(tip.id);
     },
   }),

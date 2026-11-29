@@ -282,10 +282,11 @@ it("marks a tip seen when the banner's own wait runs out", () => {
   }
 });
 
-/** THE STARTUP TIP's wait is component SETUP, not a timer an effect's arm
- *  schedules: it is started once the triggers are wired and cleared when
- *  they go, and the show itself is the effect's act once both facts hold —
- *  the opening second has passed and there is a terminal to show it over. */
+/** THE STARTUP TIP's wait is the app's opening second AFTER the first
+ *  terminal — the banner belongs beside a workspace, and a workspace that
+ *  has only just appeared is the thing to show first. The wait is armed by
+ *  that terminal and cleared when the triggers go, and the show is the
+ *  effect's act once both facts hold. */
 it("shows the startup tip once the opening second and a terminal are both in", () => {
   vi.useFakeTimers();
   try {
@@ -308,6 +309,74 @@ it("shows the startup tip once the opening second and a terminal are both in", (
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("starts the opening second at the first terminal, not at app start", () => {
+  vi.useFakeTimers();
+  try {
+    state.arrive();
+    state.setStartupTips(true);
+    const [terminals, setTerminals] = createSignal<TerminalId[]>([]);
+    const handed = mountTips(terminals);
+
+    // Seconds pass over an empty workspace — a new install looking at the
+    // welcome card. Nothing has been shown over, so nothing is waited out.
+    vi.advanceTimersByTime(5000);
+    flush();
+    expect(handed).toEqual([]);
+
+    // The user opens their first terminal: the second starts HERE, so the
+    // tip does not land on top of the workspace as it appears.
+    setTerminals([TERMINAL]);
+    flush();
+    vi.advanceTimersByTime(999);
+    flush();
+    expect(handed, "still inside the opening second").toEqual([]);
+    expect(onScreen()).toBe(null);
+
+    vi.advanceTimersByTime(1);
+    flush();
+    expect(handed).toHaveLength(1);
+    expect(onScreen()).not.toBe(null);
+    expect(findings()).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+/** A TIP THAT IS REPLACED STAYS UNMARKED: it never had its turn on screen,
+ *  so the next trigger shows it. Only the let-go marks, and the replaced
+ *  tip never reaches one. */
+it("leaves a replaced tip unmarked, so its next trigger shows it", () => {
+  state.arrive();
+  const handed = mountTips();
+  const { showTipOnce } = useTips();
+  const replaced = mintTip();
+  const replacer = mintTip();
+
+  showTipOnce(replaced);
+  flush();
+  expect(onScreen()).toContain(replaced.text);
+
+  // A second tip arrives while the first is still on screen and takes the
+  // banner from it.
+  showTipOnce(replacer);
+  flush();
+  expect(onScreen()).toContain(replacer.text);
+  expect(handed).toEqual([replaced.id, replacer.id]);
+  expect(state.seenTips()).not.toContain(replaced.id);
+  handed.length = 0;
+
+  // The replacer has its turn and is marked; the replaced tip's next
+  // trigger shows it, because nothing ever marked it.
+  dismissTip();
+  flush();
+  expect(state.seenTips()).toContain(replacer.id);
+  showTipOnce(replaced);
+  flush();
+  expect(onScreen()).toContain(replaced.text);
+  expect(handed).toEqual(["none", replaced.id]);
+  expect(findings()).toEqual([]);
 });
 
 it("drops the startup wait when the triggers go", () => {

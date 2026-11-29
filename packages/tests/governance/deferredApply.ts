@@ -244,6 +244,12 @@ export const DEFERRAL_ALLOWLIST: readonly DeferralAllowance[] = [
     why: "the one frame in which the browser delivers the click that ends a drag. The guard disarms when that frame has passed — a microtask would come before that click, a timer would outlast it. Nothing reactive is written in the frame: the latch is a plain flag, and `onCleanup` disarms it with its owner.",
   },
   {
+    path: "packages/client/src/settings/useTips.ts",
+    deferral: "setTimeout",
+    body: "() => setOpeningSecondPassed(true)",
+    why: "the app's opening second over a new workspace (`STARTUP_TIP_DELAY_MS`). The startup tip waits out one second of wall-clock time after the FIRST TERMINAL appears, so the first thing a new workspace shows is the workspace; a duration the product states is not a value any compute can hold, and the arm that arms it writes nothing itself. It is armed once — the plain handle refuses a second arming — and `onCleanup` clears a pending one with the triggers, so a disposed root never fires into a gone view.",
+  },
+  {
     path: "packages/client/src/terminal/useSessionRestore.ts",
     deferral: "setTimeout",
     body: "() => { disarmDeadline(); plan.latch.expireRestoredActive(); toast.error( `Restore reported terminal ${answered} as active, but it never appeared on this host — seeding the view without it`, ); noteExpiration((n) => n + 1); }",

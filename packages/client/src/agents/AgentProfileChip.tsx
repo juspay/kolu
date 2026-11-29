@@ -18,9 +18,12 @@
  *  get, and what a restart does.
  *
  *  The first pill a user ever sees is the moment to say where the setting lives,
- *  so it raises the one-shot `agents` tip. */
+ *  so it raises the one-shot `agents` tip — decided in its own effect's compute
+ *  (`tipDue` beside the moment, which here is simply this pill being on screen),
+ *  so a pill that appears before the saved preferences do announces when they
+ *  land instead of losing its tip. */
 
-import { type Component, onSettled, Show } from "solid-js";
+import { type Component, createEffect, Show } from "solid-js";
 import type { TerminalAgents } from "@kolu/agent-distro/schema";
 import { CONTEXTUAL_TIPS } from "../settings/tips";
 import { useTips } from "../settings/useTips";
@@ -61,10 +64,14 @@ const AgentProfileChip: Component<{
   /** Present when the pill is stale AND restartable: the pill IS the restart. */
   restart?: ChipRestart;
 }> = (props) => {
-  const { showTipOnce } = useTips();
-  onSettled(() => {
-    showTipOnce(CONTEXTUAL_TIPS.agents);
-  });
+  const { tipDue, raiseTip } = useTips();
+  createEffect(
+    () => tipDue(CONTEXTUAL_TIPS.agents),
+    (due) => {
+      if (due) raiseTip(CONTEXTUAL_TIPS.agents);
+    },
+    { name: "agentsChipTip" },
+  );
   const stale = () =>
     props.staleness?.kind === "stale" ? props.staleness : undefined;
   let lastClick: MouseEvent | undefined;

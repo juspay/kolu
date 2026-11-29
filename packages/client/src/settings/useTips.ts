@@ -17,10 +17,26 @@
  *    writes the seen mark. A tip is seen when it has HAD the banner, and both
  *    of those are outside the reactive graph, so the mark can never feed back
  *    into the effect that decided to show it.
+ *
+ * WHY THE MARK IS NOT WRITTEN AT THE SHOW. It used to be: the show and the
+ * mark were one act, so a reload inside a tip's eight seconds never showed
+ * it again. That act can no longer exist. The surface decides in its
+ * compute, which READS the seen list, so a mark written from its arm is the
+ * effect writing its own source (`EFFECT_WRITES_OWN_SOURCE`), and a mark
+ * read there is a strict read; moving the write to a second effect over
+ * `activeTip` only relays the same cycle through two effects, which Solid
+ * reports as well. So the mark lands at the let-go, and the one behaviour
+ * that differs is a reload within the display window: that tip shows once
+ * more.
  */
 
 import type { TerminalId } from "kolu-common/surface";
-import { type Accessor, createEffect, createSignal, onSettled } from "solid-js";
+import {
+  type Accessor,
+  createEffect,
+  createSignal,
+  onCleanup,
+} from "solid-js";
 import { showsAmbientTips } from "../capabilities";
 import { preferences, preferencesArrived, updatePreferences } from "../wire";
 import { AMBIENT_TIPS, type Tip, type TipId } from "./tips";
@@ -41,11 +57,12 @@ const [activeTipSignal, setActiveTip] = createSignal<Tip | null>(null);
 /** Reactive accessor for the tip currently displayed by `<TipBanner />`. */
 export const activeTip: Accessor<Tip | null> = activeTipSignal;
 
-/** WHICH TIP HAS THE BANNER, as a plain fact — written by the acts below and
- *  by nothing else (never from a compute). It is what the startup trigger's
- *  arm asks "is a tip already showing": reading the signal there would be a
- *  strict read, and reading the signal that same arm writes would make the
- *  effect its own source. */
+/** WHICH TIP HAS THE BANNER — the banner's own imperative state, written by
+ *  the acts below (never from a compute) and read by those same acts:
+ *  {@link dismissTip} needs the tip it is letting go of, and the startup
+ *  trigger's arm needs "is a tip already showing". It is not a mirror of
+ *  {@link activeTip}: that signal is for READERS of the banner, this fact is
+ *  the banner's own, and the arm that asks it is the arm that writes it. */
 let bannerHolder: Tip | null = null;
 
 /** How long a tip stays on screen before the banner auto-dismisses it.
@@ -172,19 +189,30 @@ function peekAmbientTipText(): string {
  * Event-driven tips (pill click, theme button) stay at their call sites.
  */
 function initTipTriggers(deps: { terminalIds: Accessor<TerminalId[]> }) {
-  // THE STARTUP TIP waits for two facts, and neither is a deferral. The
-  // first is the app's own opening second — a wait this module SETS UP and
-  // tears down with the triggers, so a disposed root cancels it instead of
-  // firing into a gone view. The second is a terminal to show the tip over:
-  // the banner belongs beside a workspace, not over the empty state.
+  // THE STARTUP TIP waits for the app's opening second AFTER THE FIRST
+  // TERMINAL: the banner belongs beside a workspace, and a workspace that
+  // has only just appeared is the thing to show first, so the second is
+  // counted from the terminal that appeared, not from the app's own start
+  // (over an empty workspace there is nothing to show a tip over, and
+  // nothing to wait out). The wait is on wall-clock time, which the graph
+  // does not contain; it is armed once and cleared with the triggers, so a
+  // disposed root cancels it instead of firing into a gone view.
   const [openingSecondPassed, setOpeningSecondPassed] = createSignal(false);
-  onSettled(() => {
-    const timer = window.setTimeout(
-      () => setOpeningSecondPassed(true),
-      STARTUP_TIP_DELAY_MS,
-    );
-    return () => window.clearTimeout(timer);
+  let openingWait: number | null = null;
+  onCleanup(() => {
+    if (openingWait !== null) window.clearTimeout(openingWait);
   });
+  createEffect(
+    () => deps.terminalIds().length > 0,
+    (hasTerminal) => {
+      if (!hasTerminal || openingWait !== null) return;
+      openingWait = window.setTimeout(
+        () => setOpeningSecondPassed(true),
+        STARTUP_TIP_DELAY_MS,
+      );
+    },
+    { name: "startupTipOpeningSecond" },
+  );
   let startupFired = false;
   createEffect(
     // WHICH TIP, decided here: the setting, the surface and the unseen pool
