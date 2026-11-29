@@ -11,6 +11,8 @@
  *  seen) would wait with it. Timers do keep running, throttled, so a guard
  *  timer jumps to the target and ends the tween if the frames never arrive. */
 
+import { prefersReducedMotion } from "./reducedMotion";
+
 export interface Point {
   x: number;
   y: number;
@@ -35,14 +37,6 @@ const HIDDEN_TAB_GRACE_MS = 1_000;
 /** Symmetric ease-in-out quadratic. */
 function easeInOutQuad(t: number): number {
   return t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
-}
-
-/** Shared canvas motion gate — pan, land-in, finish-exhale all honor this. */
-export function prefersReducedMotion(): boolean {
-  if (typeof window === "undefined") return false;
-  return (
-    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true
-  );
 }
 
 export function animatePan(

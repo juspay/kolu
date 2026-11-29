@@ -10,8 +10,10 @@ vi.mock("../dnd", () => ({
   }),
 }));
 
-vi.mock("./viewport/animatedPan", () => ({
-  prefersReducedMotion: () => true,
+// A reduced-motion page: no entrance, no exhale, so the shells below are the
+// chrome alone.
+vi.mock("./viewport/reducedMotion", () => ({
+  reducedMotion: () => true,
 }));
 
 import { render } from "@solidjs/web";

@@ -25,7 +25,7 @@ import { toError } from "@kolu/surface/run-stream";
 import { Effect } from "effect";
 import { DEFAULT_WORK_CODE_VIEW, type WorkCodeView } from "kolu-common/works";
 import type { WorkId } from "kolu-work";
-import { type Accessor, createStore, untrack } from "solid-js";
+import { type Accessor, createEffect, createStore, untrack } from "solid-js";
 import { toast } from "solid-sonner";
 import { createSharedRoot } from "../createSharedRoot";
 import { type CodeLister, codeModeFor } from "../code-view/codeLister";
@@ -47,11 +47,14 @@ import { useWorkKeys } from "./useWorks";
  *  A WORK THAT GOES TAKES ITS VIEW WITH IT, here as on kolu-server. A work's
  *  id is its branch, so the same branch opened again later is the same id:
  *  without this, a declined work (or one off the finished list) would come
- *  back holding this browser's old view and history and write the old view
- *  back on the next click. Said once, in the store's own derive rather than
- *  an effect pruning it afterwards: every id the works mirror no longer
- *  holds is let go of — its write and its history — in the pass the works
- *  move, and the writes below stand across every derive pass.
+ *  back holding this browser's old view and write the old view back on the
+ *  next click. The view is let go of in the store's own derive, in the pass
+ *  the works move, and the writes below stand across every derive pass.
+ *
+ *  ITS HISTORY GOES TOO, but from the EFFECT below rather than from the
+ *  derive: `histories` is a plain map outside this store, and dropping an
+ *  entry is an act, not part of deriving what the store holds. A derive is
+ *  re-run whenever Solid needs the value — the act would run with it.
  *
  *  MEMBERSHIP ALONE ({@link useWorkKeys}): which works there are is the
  *  whole question here, so this reads no record and nothing it holds grows
@@ -59,18 +62,31 @@ import { useWorkKeys } from "./useWorks";
  *  work asks for it and app-lifetime from then on. */
 const views = createSharedRoot(() => {
   const keys = useWorkKeys();
-  return createStore<Record<WorkId, WorkCodeView>>(
+  const store = createStore<Record<WorkId, WorkCodeView>>(
     (draft) => {
       const live = new Set<string>(keys());
       for (const id of Object.keys(draft)) {
         if (live.has(id)) continue;
         delete draft[id as WorkId];
-        histories.forget(id as WorkId);
       }
     },
     {},
     { name: "workCodeViews" },
   );
+  // THE DEPARTURES, ONCE EACH. The compute is the membership; the function
+  // drops each departed work's back/forward stack and writes no reactive
+  // state — `histories` is a plain map, so nothing here is a source anybody
+  // reads.
+  let known = new Set<string>();
+  createEffect(
+    () => new Set<string>(keys()),
+    (live) => {
+      for (const id of known) if (!live.has(id)) histories.forget(id as WorkId);
+      known = live;
+    },
+    { name: "workCodeViews.forgetDeparted" },
+  );
+  return store;
 });
 
 /** ... and the ones kolu-server keeps: one subscription for the app. */

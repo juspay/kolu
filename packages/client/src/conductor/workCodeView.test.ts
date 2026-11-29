@@ -243,4 +243,46 @@ describe("a work's Code view in the browser", () => {
     ).toEqual([]);
     stop();
   });
+
+  /** A WORK THAT WAS ONLY BROWSED STILL TAKES ITS STACK WITH IT. Letting go
+   *  of a departed work's back/forward is an ACT, so it is the effect over
+   *  the membership that does it, not the store's derive: a work whose pane
+   *  never wrote a view has no entry in that store at all, so a derive
+   *  looping over the store's own keys never reaches it and its stack would
+   *  outlive it — and come back under the same branch id. A work still on
+   *  the list keeps its stack through the same move. */
+  it("lets go of a browsed-only work's stack, and keeps a standing work's", async () => {
+    const gone = "branch:local/%2Fsrv%2Fcode%2Fkestrel/gone" as WorkId;
+    const stays = "branch:local/%2Fsrv%2Fcode%2Fkestrel/stays" as WorkId;
+    h.setWorks([gone, stays]);
+    const goneState = stateFor(gone);
+    const staysState = stateFor(stays);
+    await settle();
+
+    // BROWSED ONLY: navigation moves the stack and writes no view, so
+    // neither work has an entry in the view store.
+    for (const [state, file] of [
+      [goneState, "one.md"],
+      [staysState, "two.md"],
+    ] as const) {
+      state.planNavigation({ mode: "browse", path: "a.md" })();
+      state.planNavigation({ mode: "browse", path: file })();
+    }
+    flush();
+    expect(goneState.canNavigateBack()).toBe(true);
+    expect(staysState.canNavigateBack()).toBe(true);
+    expect(goneState.selectedFile("browse"), "no view was written").toBeNull();
+
+    // One work leaves the list; the other does not move.
+    h.setWorks([stays]);
+    await settle();
+
+    expect(stateFor(gone).canNavigateBack(), "the departed stack").toBe(false);
+    expect(staysState.canNavigateBack(), "the standing stack").toBe(true);
+    expect(
+      takeSolidDiagnostics().map(
+        (event) => `[${event.severity}] ${event.code} ${event.message}`,
+      ),
+    ).toEqual([]);
+  });
 });

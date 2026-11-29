@@ -34,7 +34,7 @@ import {
 } from "./tileChrome";
 import { DEFAULT_TILE_H, DEFAULT_TILE_W } from "./tilePlacement";
 import { createHeldSeen, tileIsSeen } from "./tileSeen";
-import { prefersReducedMotion } from "./viewport/animatedPan";
+import { reducedMotion } from "./viewport/reducedMotion";
 import { tileTransformCSS } from "./viewport/coordinates";
 
 export type { TileTheme };
@@ -152,7 +152,7 @@ const CanvasTile: Component<{
   // animation's own spend survives the recompute for the same reason.
   const [landing, setLanding] = createSignal<boolean>((prev) => {
     const eligible =
-      !props.sleeping && props.mode === "tiled" && !prefersReducedMotion();
+      !props.sleeping && props.mode === "tiled" && !reducedMotion();
     return prev === undefined ? eligible : eligible && prev;
   });
   const onLandInAnim: JSX.EventHandlerUnion<HTMLDivElement, AnimationEvent> = (
@@ -245,8 +245,7 @@ const CanvasTile: Component<{
       const tier = aura();
       return {
         tier,
-        eligible:
-          showAura() && props.active !== true && !prefersReducedMotion(),
+        eligible: showAura() && props.active !== true && !reducedMotion(),
         entered: tier === "finished" && prev?.tier !== "finished",
       };
     },

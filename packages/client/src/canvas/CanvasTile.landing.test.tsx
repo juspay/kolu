@@ -31,9 +31,11 @@ vi.mock("../dnd", () => ({
 }));
 
 // Motion is OBSERVABLE here: a reduced-motion tile never arms the entrance at
-// all, so it has no cue to lose.
-vi.mock("./viewport/animatedPan", () => ({
-  prefersReducedMotion: () => false,
+// all, so it has no cue to lose. The gate is a media query the environment
+// cannot be asked to change, so it is pinned here;
+// `CanvasTile.motion.test.tsx` drives the live one.
+vi.mock("./viewport/reducedMotion", () => ({
+  reducedMotion: () => false,
 }));
 
 import { render } from "@solidjs/web";
