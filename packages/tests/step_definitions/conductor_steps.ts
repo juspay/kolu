@@ -5630,14 +5630,19 @@ Then(
   },
 );
 
-/** NO FORM WAS PUT TO ANYBODY. A question the Conductor decided for itself
- *  leaves no row to answer in the chat — the decision is on the work
- *  instead. */
+/** NO FORM WAS PUT TO ANYBODY for this question. A question the Conductor
+ *  decided for itself leaves no row to answer in the chat — the decision is
+ *  on the work instead. Named by its words, because the work's setup form,
+ *  answered earlier in the same chat, is still a question row there. */
 Then(
-  "the chat should show no question about a work",
-  async function (this: KoluWorld) {
+  "the chat should show no question {string} about a work",
+  async function (this: KoluWorld, words: string) {
     await showChat(this);
-    await waitForCount(this, `${TRANSCRIPT} [data-testid="work-question"]`, 0);
+    await waitForCount(
+      this,
+      `${TRANSCRIPT} [data-testid="work-question"]:has-text(${JSON.stringify(words)})`,
+      0,
+    );
   },
 );
 

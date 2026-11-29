@@ -21,9 +21,9 @@ Feature: Away — the Conductor decides what it can while you are gone
     Then the Away switch should be on
     And the conductor tab should be marked away
     When I send the conductor the prompt "ask what it can decide"
-    Then the chat should show no question about a work
+    Then the work's decisions should include "back off" decided while away
+    And the chat should show no question "What should the flaky check do?" about a work
     And the work should have no open question
-    And the work's decisions should include "back off" decided while away
     And the conductor status should say nothing is waiting on you
     And there should be no page errors
 
@@ -62,7 +62,7 @@ Feature: Away — the Conductor decides what it can while you are gone
     And the away summary should say "back off"
     And the away summary should say "The plan names no limit."
     And the away summary should say "Waiting on you"
-    And the away summary should say "Deploy trial"
+    And the away summary should say "Did the deploy trial pass on your device?"
     And there should be no page errors
 
   Scenario: The Conductor's own question is declined while Away is on

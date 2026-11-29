@@ -13810,6 +13810,42 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "307eff45cd37c49cb7e4330fb6d6e97fbe9b7830"
+    },
+    {
+      "revisionId": "revision-d21159c69093ac6ab732",
+      "scenarioKey": "scenario-9e9ccb99b9edf9bbaf04",
+      "feature": "features/conductor-away.feature",
+      "scenario": "A question the Conductor can decide is recorded, and nobody is asked",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "7db10a874ac5a2fbf2cf32f824ab7a00bb45531d0be32fc6f1dd09ec04b7bbdd",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "3341184d6be14f83375bc737ecd6741f1f5c6e54"
+    },
+    {
+      "revisionId": "revision-221403596e79a9ce0f99",
+      "scenarioKey": "scenario-92d1cd5c20f39b7f92f4",
+      "feature": "features/conductor-away.feature",
+      "scenario": "Turning Away off writes one summary of what happened",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "493bab71677f02e333807d57e02453fd06b72236c1e0cd3093bc77919a7e19ac",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "3341184d6be14f83375bc737ecd6741f1f5c6e54"
+    },
+    {
+      "revisionId": "revision-beb6d4dac00adad577ab",
+      "scenarioKey": "scenario-d541f59b5ea47d580adc",
+      "feature": "features/conductor-compaction.feature",
+      "scenario": "The message sent past the limit carries the rules, and only that one",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "936abded8a4a838ac2a7167d529cd128bf3ab479a8f588e51f8830fb07c296e4",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "3341184d6be14f83375bc737ecd6741f1f5c6e54"
     }
   ]
 }
