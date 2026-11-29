@@ -19,7 +19,7 @@
  */
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -614,6 +614,80 @@ describeDaemon("padi the process — dial acceptance", () => {
   }, 60000);
 
   /**
+   * The field incident, with a REAL padi and a REAL kaval: **a daemon that is
+   * slow is not a daemon that is dead.**
+   *
+   * On a heavily loaded machine the kaval stayed alive and kept answering — in
+   * 8–14 s. A probe abandoned at 5 s cannot tell that from silence, so padi
+   * counted three "wedged" probes and recycled the daemon, closing every
+   * terminal on the host. The reproduction is the same shape: let the kaval run
+   * 300 ms of every 15 s and require every RPC sent through padi to be
+   * ANSWERED, while padi's own supervision keeps probing.
+   *
+   * On the fixed build this cannot fail before three probes in a row are each
+   * silent for the whole coma deadline, so it is deterministic where it matters.
+   * The claim under test is that the gate still holds the SAME pid and padi's
+   * log never says `recycle kaval`.
+   */
+  it("does NOT recycle a kaval that answers late", async () => {
+    const stateRoot = makeStateRoot();
+    const p = await startPadi(stateRoot);
+    const kavalGate = join(dirname(p.kavalSocket), "kaval.pid");
+    await waitUntil(
+      () => gatePid(kavalGate) !== undefined,
+      15_000,
+      "kaval never came up under the padi",
+    );
+    const kavalPid = gatePid(kavalGate);
+    if (kavalPid === undefined) throw new Error("no kaval pid to slow down");
+
+    const conn = await connect(p.socketPath);
+    const { id } = await Effect.runPromise(
+      conn.client.padi.surface.lifecycle.create({
+        placement: TOPLEVEL_PLACEMENT,
+        cwd: makeStateRoot(),
+      }),
+    );
+
+    let slowDown = true;
+    const throttle = (async () => {
+      while (slowDown) {
+        process.kill(kavalPid, "SIGSTOP");
+        await sleep(14_700);
+        process.kill(kavalPid, "SIGCONT");
+        await sleep(300);
+      }
+    })();
+
+    try {
+      const deadline = Date.now() + 75_000;
+      while (Date.now() < deadline) {
+        // Every one of these must resolve: the terminal daemon was slow, never
+        // silent. A rejection here is the incident.
+        await Effect.runPromise(conn.client.padi.surface.screen.text({ id }));
+        await sleep(1_000);
+      }
+    } finally {
+      slowDown = false;
+      await throttle.catch(() => {});
+      try {
+        process.kill(kavalPid, "SIGCONT");
+      } catch {
+        // Already gone — which, on this test, would itself be the failure the
+        // assertions below report.
+      }
+      await conn.dispose();
+    }
+
+    expect(gatePid(kavalGate)).toBe(kavalPid);
+    const recycles = readdirSync(stateRoot)
+      .filter((name) => name.startsWith("padi.log"))
+      .map((name) => readFileSync(join(stateRoot, name), "utf8"))
+      .filter((text) => text.includes("recycle kaval"));
+    expect(recycles).toEqual([]);
+  }, 150_000);
+
+  /**
    * The juspay/kolu#2101 N1 field reproduction, with a REAL padi and a REAL
    * kaval: **a comatose kaval must not be survivable.**
    *
@@ -645,8 +719,9 @@ describeDaemon("padi the process — dial acceptance", () => {
     process.kill(comatose, "SIGSTOP");
     try {
       // The DERIVED bound, summed rather than picked:
-      //   ≈45 s  three consecutive probes at the 10 s inventory cadence, each
-      //          spending its full 5 s deadline against a peer that never answers;
+      //   ≈200 s three consecutive probes, each unanswered for the whole 60 s
+      //          coma deadline, plus the two 10 s gaps between them
+      //          (3 × 60 s + 2 × 10 s);
       //   ≤10 s  the bounded drain (`restartLocal`'s killAll deadline);
       //   ≤5 s   `reapHolder`'s ladder — the graceful leg is SKIPPED here, because
       //          a SIGSTOP'd process is provably not running a shutdown handler
@@ -655,7 +730,7 @@ describeDaemon("padi the process — dial acceptance", () => {
       //          that check this leg cost the full REAP_TERM_CEILING_MS (120 s)
       //          for nothing — the #2101 incident's actual price tag;
       //   ≈10 s  respawn + the fresh daemon's handshake.
-      // ≈70 s, so 120 s is that sum with headroom on a loaded box. The claim
+      // ≈225 s, so 300 s is that sum with headroom on a loaded box. The claim
       // under test is that repair happens AT ALL with no human — the thing that
       // was false before N1, at any window.
       await waitUntil(
@@ -663,7 +738,7 @@ describeDaemon("padi the process — dial acceptance", () => {
           const now = gatePid(kavalGate);
           return now !== undefined && now !== comatose;
         },
-        120_000,
+        300_000,
         "padi never repaired the comatose kaval — the #2101 field incident, reproduced",
       );
     } finally {
@@ -707,7 +782,7 @@ describeDaemon("padi the process — dial acceptance", () => {
       }
     }
     expect(probe.contractVersion).not.toBeNull();
-  }, 180_000);
+  }, 360_000);
 });
 
 describeDaemon(

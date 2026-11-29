@@ -182,3 +182,7 @@ export { kavalConvergencePolicy } from "./convergencePolicy.ts";
 // exact spawn once more, outside kaval, to read the environment its shell ends
 // up with (`padi/src/ptyHost/shellEnv.ts`), and writes those files the same way.
 export { removeInitFiles, writeInitFiles } from "./initFiles.ts";
+// The coma deadline BOTH of kolu's liveness arms use — the link's own silence
+// bound (`RPC_PING_TIMEOUT_MS`), imported here rather than minted per arm so the
+// two can never drift, and exported so padi's probe reads the same number.
+export { KAVAL_COMA_DEADLINE_MS } from "./selfLiveness.ts";

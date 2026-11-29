@@ -157,19 +157,20 @@ export const HOST_INVENTORY_SAMPLE_INTERVAL_MS = 10_000;
  *  next fires — the poll's non-overlap guard would coalesce them, but a cell that
  *  spends its life in the coalescing path is one that never samples on time.
  *
- *  Sitting AT the ceiling rather than under it is the deliberate half: the load
- *  this probe is measured against is the one that broke it. `terminal.list` scales
- *  with the live terminal count, the fused edge fires at kaval-connect — which IS
- *  peak, a post-takeover restore stampede — and the old 1500ms was a foreseeable
- *  casualty of exactly that (juspay/kolu#2101 G4: 24 terminals restoring, several
- *  agents resuming, one probe over 1500ms). A kaval that cannot answer three
- *  read-only verbs within HALF ITS POLL INTERVAL is not busy, it is wedged — and a
- *  wedged kaval SHOULD fail the scan loudly rather than be waited on forever.
+ *  This is a SAMPLING deadline, and only that: a miss costs one stale reading
+ *  and proves nothing about whether the daemon is alive. Sitting AT the ceiling
+ *  rather than under it is the deliberate half — the load this probe is measured
+ *  against is the one that broke it. `terminal.list` scales with the live
+ *  terminal count, the fused edge fires at kaval-connect — which IS peak, a
+ *  post-takeover restore stampede — and the old 1500ms was a foreseeable casualty
+ *  of exactly that (juspay/kolu#2101 G4: 24 terminals restoring, several agents
+ *  resuming, one probe over 1500ms).
  *
- *  What a timeout costs is now bounded by design: since #2101 G1 a failed poll read
+ *  What a timeout costs is bounded by design: since #2101 G1 a failed poll read
  *  — the T+0 seed included — is cell-local (logged, cadence held, retried next
  *  tick), so the worst case is one stale inventory tick, not a dead cell and a
- *  half-dead daemon. */
+ *  half-dead daemon. The liveness decisions (self-liveness, supervision) do not
+ *  ride this number; they wait for an answer up to their own coma deadline. */
 export const PROBE_TIMEOUT_MS = HOST_INVENTORY_SAMPLE_INTERVAL_MS / 2;
 
 /**

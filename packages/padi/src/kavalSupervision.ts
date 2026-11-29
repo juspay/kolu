@@ -48,20 +48,24 @@ export type KavalFailureClass =
 /**
  * The adjudicated budgets. Every number here is derived from the probe cadence
  * (`HOST_INVENTORY_SAMPLE_INTERVAL_MS` = 10 s) and the probe deadline
- * (`PROBE_TIMEOUT_MS` = half of it = 5 s), and each derivation is written on the
- * literal because the ledger cannot check a domain claim.
+ * (`KAVAL_COMA_DEADLINE_MS` = the link's own silence bound = 60 s), and each
+ * derivation is written on the literal because the ledger cannot check a domain
+ * claim.
  */
 export const KAVAL_SUPERVISION_SPEC: Record<
   KavalFailureClass,
   FailureClassSpec
 > = {
-  /** **3 ≈ 30 s of coma.** One wedged probe is not evidence: the deadline is
-   *  half the poll interval *deliberately sized against peak* — the load that
-   *  broke the old 1500 ms budget was 24 terminals restoring with several agents
-   *  resuming (#2101 G4) — so a single miss is a busy minute, and the transient
-   *  negative is pinned by test. Three CONSECUTIVE misses is a daemon that could
-   *  not answer three read-only verbs within 5 s, three times, across 30 s. That
-   *  is past any honest busy spike; the field coma lasted hours.
+  /** **3 ≈ 200 s of coma.** One wedged probe is not evidence: the deadline is
+   *  the link's own 60 s silence bound, and even that can be lost honestly — the
+   *  load that broke the old 1500 ms budget was 24 terminals restoring with
+   *  several agents resuming (#2101 G4), and a serving kaval has been measured
+   *  answering in 13.7 s — so a single miss is a busy minute, and the transient
+   *  negative is pinned by test. Three CONSECUTIVE misses is a daemon that gave
+   *  no answer to three read-only verbs, each for the whole 60 s deadline,
+   *  across three full probes and the two 10 s gaps between them: 3 × 60 s +
+   *  2 × 10 s ≈ 200 s of total silence. That is past any honest busy spike; the
+   *  field coma lasted hours.
    *
    *  `resets`: NONE. See `unreachable` below — the rule is stated once there. */
   wedged: { ceiling: 3, resets: [] },
@@ -91,13 +95,13 @@ export const KAVAL_SUPERVISION_SPEC: Record<
    *  prove a repair stuck.
    *
    *  Three is derived from what one costs: each repair is preceded by its own
-   *  fresh 3-probe streak (see `resets`), so exhausting this class means ≥ 90 s
-   *  of continuous coma across three complete capture→drain→SIGTERM→SIGKILL→
-   *  respawn→park ladders. If three consecutive fresh kaval processes cannot
-   *  answer a probe, the fault is not the daemon process and a fourth respawn is
-   *  a hot loop, not a repair. At that point the auto-arm stands down and the
-   *  card + one structured log are the honest surface — the "genuinely
-   *  unrepairable" case the button was always for.
+   *  fresh 3-probe streak (see `resets`), so exhausting this class means
+   *  ≥ 600 s — ten minutes — of continuous coma across three complete
+   *  capture→drain→SIGTERM→SIGKILL→respawn→park ladders. If three consecutive
+   *  fresh kaval processes cannot answer a probe, the fault is not the daemon
+   *  process and a fourth respawn is a hot loop, not a repair. At that point the
+   *  auto-arm stands down and the card + one structured log are the honest
+   *  surface — the "genuinely unrepairable" case the button was always for.
    *
    *  `resets`: `wedged` + `unreachable`. A repair replaces the process the
    *  evidence was about, so the next repair must be EARNED by a fresh streak
@@ -237,14 +241,16 @@ export function makeKavalSupervisor(
  * (`effect/src/internal/effect.ts`, `ClockImpl.sleepMillis`) with no unref, so
  * `Effect.sleep` / `Schedule.fixed` cannot express this timer without a bespoke
  * Clock service; and (2) this is a chained `setTimeout`, NOT `setInterval`, so a
- * slow probe (the wedged case takes the full 5 s deadline) can never overlap the
- * next one — the same idiom the screen-read sampler uses.
+ * slow probe (the wedged case takes the whole coma deadline) can never overlap
+ * the next one — the same idiom the screen-read sampler uses. A probe outliving
+ * the cadence by design is why the ledger's streak is counted in completed
+ * probes, not ticks.
  *
  * ## Why nothing here is an unbounded wait or retry
  *
  * The loop is a POLL, not a retry: it does the same bounded work forever at a
  * fixed cadence and never accumulates state outside the ledger. Every wait inside
- * it is already bounded — the probe by `PROBE_TIMEOUT_MS`, the drain by the
+ * it is already bounded — the probe by `KAVAL_COMA_DEADLINE_MS`, the drain by the
  * handshake deadline, the reap by `reapHolder`'s SIGTERM→SIGKILL ladder — and the
  * REPAIRS are bounded by the ledger's `unrepaired` ceiling, after which the arm
  * stands down until a probe succeeds. There is no path here that waits on an
@@ -267,6 +273,7 @@ export function startKavalSupervision(opts: {
     onRecovered: opts.onRecovered,
   });
   const everyMs = opts.pollMs ?? HOST_INVENTORY_SAMPLE_INTERVAL_MS;
+  const abort = new AbortController();
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -283,12 +290,16 @@ export function startKavalSupervision(opts: {
       // implementation in `kavalObservation.ts`, so the two arms cannot disagree
       // about what is standing at the rendezvous by drifting apart. (The scan's
       // poll cell absorbs the probe's defect channel a different way:
-      // cell-locally, one stale tick.)
+      // cell-locally, one stale tick.) The signal ends an in-flight probe when
+      // the loop is stopped, so a draining padi is never held open for the coma
+      // deadline by its own supervisor.
       const observation = await Effect.runPromise(
         observeHeldKaval(opts.stateRoot),
+        { signal: abort.signal },
       );
       await Effect.runPromise(supervisor.observe(observation));
     } catch (err) {
+      if (stopped) return;
       // `observe` handles its own repair failure, so reaching here means a DEFECT
       // — a bug in the supervision itself. Say so and keep the cadence: a
       // supervisor that stops watching because it threw once is the silence this
@@ -301,6 +312,7 @@ export function startKavalSupervision(opts: {
   schedule();
   return () => {
     stopped = true;
-    if (timer !== undefined) clearTimeout(timer);
+    clearTimeout(timer);
+    abort.abort();
   };
 }

@@ -95,14 +95,13 @@ export function restartLocalDaemon(): Effect.Effect<void, unknown> {
           // that that daemon ACCEPTS and never answers. Unbounded, this step waits
           // forever on a comatose peer and the recycle never reaches the reap
           // ladder that would have fixed it: the repair deadlocks on the fault.
-          // The deadline is the SAME baked constant the handshake read uses, and
-          // for the same reason — a kaval that has not answered one RPC in ten
-          // seconds is not busy, it is wedged — reused rather than re-derived.
+          // The deadline is the SAME baked constant the handshake read uses.
           // Losing the race abandons the WAIT, not the work: the underlying
           // promise settles whenever it settles, and it is moot either way
-          // because `reapHolder`'s SIGTERM→SIGKILL takes the PTYs next. Skipping
-          // the courtesy drain costs a less graceful shell teardown; waiting on it
-          // forever costs the entire repair.
+          // because `reapHolder`'s SIGTERM→SIGKILL takes the PTYs next. The race
+          // is won or lost inside a recycle that is ALREADY decided, so losing it
+          // only costs a less graceful shell teardown; waiting on it forever
+          // costs the entire repair.
           //
           // The deadline is a PROMISE race, not `Effect.timeout`: `killAllTerminals`
           // is a bare promise with no `AbortSignal`, so the effect wrapping it is

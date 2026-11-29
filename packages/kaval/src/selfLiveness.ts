@@ -56,10 +56,11 @@
  *
  * The loop is a poll, not a retry: fixed cadence, identical bounded work, no
  * accumulation outside the ledger. The dial and the read are both bounded by
- * {@link SELF_PROBE_DEADLINE_MS}, and the number of failures is bounded by the
+ * {@link KAVAL_COMA_DEADLINE_MS}, and the number of failures is bounded by the
  * ledger's ceiling, past which the daemon EXITS rather than keeps trying.
  */
 
+import { RPC_PING_TIMEOUT_MS } from "@kolu/surface/keepAlive";
 import type { Logger } from "@kolu/surface-daemon";
 import { makeFailureLedger } from "@kolu/surface/failure-ledger";
 import { unixSocketLink } from "@kolu/surface/links/unix-socket";
@@ -73,12 +74,15 @@ import { ptyHostClientOver } from "./ptyHostClient.ts";
  *  that a wedge is a sub-minute fact rather than a next-morning one. */
 export const SELF_PROBE_INTERVAL_MS = 10_000;
 
-/** How long one self-probe may take. Half the cadence, on the SAME derivation
- *  padi's `PROBE_TIMEOUT_MS` carries: a budget past half the interval would let
- *  one tick still be running when the next is due, and a daemon that cannot
- *  answer its own cheapest read-only verb through its own listener in five
- *  seconds is not busy — the work is a constant lookup, not a scan. */
-export const SELF_PROBE_DEADLINE_MS = SELF_PROBE_INTERVAL_MS / 2;
+/** How long one self-probe waits for an ANSWER before the silence counts toward
+ *  ending this daemon. DERIVED, not picked: it is the framework's own bound on
+ *  how long a supervisor's link to its daemon may be silent
+ *  (`RPC_PING_TIMEOUT_MS`), so supervision is never stricter than the link it
+ *  rides. A serving kaval has been measured answering in 13.7 s, and a probe
+ *  may outlive the 10 s cadence safely because the loop is a chained timer —
+ *  the next tick is scheduled from this one's completion, so no two probes
+ *  overlap and one slow answer is one slow probe, not three. */
+export const KAVAL_COMA_DEADLINE_MS = RPC_PING_TIMEOUT_MS;
 
 /** A tick this much past its due time means the WALL CLOCK jumped — the process
  *  was suspended — not that the event loop was busy. Two whole cadences: a
@@ -111,12 +115,13 @@ export function isResumeAfterSuspension(
  * are not a place to re-derive a number.
  *
  * **K = 3.** One failed self-probe is not evidence — a probe crossing its own
- * listener during a `killAll` storm or a GC pause can lose a 5 s race honestly.
- * Three CONSECUTIVE failures is ≥30 s in which the daemon could not answer its
- * own cheapest verb through its own socket, three times, with a fresh dial each
- * time. Nothing recoverable looks like that. It is also the same 3 padi's
- * supervision uses for the same fact observed from outside, so the two never
- * disagree about how much silence is a coma; the difference is only who acts.
+ * listener during a `killAll` storm or a GC pause can lose one race honestly.
+ * Three CONSECUTIVE probes, each unanswered for the whole coma deadline, is
+ * ≥3 minutes in which the daemon could not answer its own cheapest verb through
+ * its own socket, three times, with a fresh dial each time. Nothing recoverable
+ * looks like that. It is also the same 3 padi's supervision uses for the same
+ * fact observed from outside, so the two never disagree about how much silence
+ * is a coma; the difference is only who acts.
  */
 export const SELF_PROBE_CEILING = 3;
 
@@ -125,16 +130,17 @@ export const SELF_PROBE_CEILING = 3;
  *  the RPC dispatch and one handler. Bounded end to end; the link is disposed on
  *  every path (its `dispose()` is the only thing that frees the protocol fibers,
  *  so a leaked one per tick would be its own slow death). */
-function selfProbe(socketPath: string): Effect.Effect<void, unknown> {
+function selfProbe(
+  socketPath: string,
+  deadlineMs: number,
+): Effect.Effect<void, unknown> {
   const bounded = <A, E>(
     read: Effect.Effect<A, E>,
   ): Effect.Effect<A, E | Error> =>
     Effect.timeoutOrElse(read, {
-      duration: SELF_PROBE_DEADLINE_MS,
+      duration: deadlineMs,
       orElse: () =>
-        Effect.fail(
-          new Error(`self-probe timed out after ${SELF_PROBE_DEADLINE_MS}ms`),
-        ),
+        Effect.fail(new Error(`self-probe timed out after ${deadlineMs}ms`)),
     });
   return Effect.scoped(
     Effect.flatMap(
@@ -165,6 +171,9 @@ export interface KavalSelfLivenessOptions {
   /** Poll cadence override, in ms — a TEST seam (like `daemonMain`'s
    *  `anchorPollMs`); production omits it. */
   readonly pollMs?: number;
+  /** Per-probe deadline override, in ms — a TEST seam; production omits it and
+   *  uses {@link KAVAL_COMA_DEADLINE_MS}. */
+  readonly deadlineMs?: number;
 }
 
 /** Start the self-liveness loop. Returns a stop function (idempotent) — the
@@ -177,6 +186,8 @@ export function startKavalSelfLiveness(
     selfProbe: { ceiling: SELF_PROBE_CEILING },
   });
   const everyMs = opts.pollMs ?? SELF_PROBE_INTERVAL_MS;
+  const deadlineMs = opts.deadlineMs ?? KAVAL_COMA_DEADLINE_MS;
+  const abort = new AbortController();
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let dueAt = Date.now() + everyMs;
@@ -199,10 +210,11 @@ export function startKavalSelfLiveness(
       );
     }
     const failure = await Effect.runPromise(
-      Effect.match(selfProbe(opts.socketPath), {
+      Effect.match(selfProbe(opts.socketPath, deadlineMs), {
         onSuccess: () => undefined,
         onFailure: (err: unknown) => err ?? new Error("self-probe failed"),
       }),
+      { signal: abort.signal },
       // The dial rides `Effect.promise`, so a connect rejection is a DEFECT and
       // never reaches `onFailure`. A daemon that cannot dial its own listening
       // socket is exactly the fact this probe exists to find, so both channels
@@ -237,6 +249,9 @@ export function startKavalSelfLiveness(
   schedule();
   return () => {
     stopped = true;
-    if (timer !== undefined) clearTimeout(timer);
+    clearTimeout(timer);
+    // End an in-flight probe: a disarmed loop must never be held open for the
+    // coma deadline by its own timer.
+    abort.abort();
   };
 }
