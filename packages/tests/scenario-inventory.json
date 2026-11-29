@@ -14193,6 +14193,21 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "ea64c6ea4ed9d88810d5976b4af8ec9723a14439"
+    },
+    {
+      "revisionId": "revision-83afd996fa4c09f6d23a",
+      "scenarioKey": "scenario-b9ba4e0547586de5e32b",
+      "feature": "features/xyne.feature",
+      "scenario": "Tile chrome lights up with the Xyne badge",
+      "kind": "scenario",
+      "tags": [
+        "@flaky-2440",
+        "@xyne-mock"
+      ],
+      "bodyHash": "203bd06466d51116ccda73b913e79105fa04816ac89407f60df71a0c3f85fca1",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "d5e0bb7967ee44ff08ed903b0a6d9a117497df1b"
     }
   ]
 }

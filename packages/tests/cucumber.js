@@ -43,6 +43,33 @@ const tags =
 // only; the two coexist.
 const retry = parseInt(process.env.CUCUMBER_RETRY || "0", 10);
 
+// THE SOLID-DIAGNOSTICS LANE'S FIRST-ATTEMPT BAR. That lane
+// (`ci::e2e-solid-dev`, which is the only run that sets
+// `KOLU_E2E_SOLID_DEV=1`) exists to prove the app raises no Solid dev
+// diagnostic, and a retry is the one thing that can hide one: a scenario
+// whose pages raise a finding on attempt one and not on attempt two would
+// pass. Two gates close that, and this is the first — the lane retries
+// NOTHING but the scenarios tagged below. Cucumber's own `retryTagFilter`
+// is the mechanism: `retriesForPickle` gives the budget only to pickles the
+// expression matches and 0 to every other
+// (`@cucumber/cucumber` 12.8.1 `lib/runtime/helpers.js:78-95`). The second
+// gate is in `support/hooks.ts`: a verdict raised on ANY attempt fails the
+// scenario for good, so even a tolerated scenario cannot retry a diagnostic
+// away.
+//
+// `@flaky-2440` is the ONE tolerated scenario — "Tile chrome lights up with
+// the Xyne badge" in `features/xyne.feature` (juspay/kolu#2440): a functional
+// flake in the mocked Xyne session, not a diagnostic. Tagging is how it is
+// named — a line number would move.
+//
+// Cucumber rejects a filter with no budget ("a positive `retry` count must
+// be specified when setting `retryTagFilter`",
+// `lib/configuration/validate_configuration.js:16-18`), so it is emitted
+// only alongside one.
+const SOLID_DEV_RETRY_TAGS = "@flaky-2440";
+const retryTagFilter =
+  process.env.KOLU_E2E_SOLID_DEV === "1" ? SOLID_DEV_RETRY_TAGS : "";
+
 // Odu hands each borrowed CI slot one slice of the same scenario list, and
 // Cucumber owns the split: its native sharder (`--shard <index>/<total>`,
 // one-based) distributes pickles itself, so an expanded Scenario Outline
@@ -73,6 +100,7 @@ export const ui = {
   formatOptions: { snippetInterface: "async-await" },
   ...(parallel > 1 && { parallel }),
   ...(retry > 0 && { retry }),
+  ...(retry > 0 && retryTagFilter !== "" && { retryTagFilter }),
   ...(shard !== "" && { shard }),
 };
 

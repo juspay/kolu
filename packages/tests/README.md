@@ -79,12 +79,31 @@ cd packages/tests && REUSE_SERVER=1 HEADLESS=false nix develop ../..#default -c 
 |---|---|
 | `CUCUMBER_TAGS` | Replaces the default tag filter (`not @skip and not @recording`, plus `not @skip-darwin` on macOS). `CUCUMBER_TAGS='@skip'` runs only the skipped scenarios. |
 | `CUCUMBER_PARALLEL` | Worker count; unset means one worker. `just test` sizes it from the host's cores (one world per three cores, capped at 8 — 6 on darwin), `just test-quick` defaults to 4. |
-| `CUCUMBER_RETRY` | Scenario retry budget. Default 0, so a local run shows a real failure the first time; `ci::e2e` sets 1 on Linux and 2 on darwin. |
+| `CUCUMBER_RETRY` | Scenario retry budget. Default 0, so a local run shows a real failure the first time; `ci::e2e` sets 1 on Linux and 2 on darwin. In the Solid-diagnostics lane (`KOLU_E2E_SOLID_DEV=1`) the budget is narrowed by a `retryTagFilter` to the single `@flaky-2440` scenario — see below. |
 | `CUCUMBER_SHARD` | Cucumber's native one-based `<index>/<total>` scenario shard. `ci::e2e` derives it from odu's zero-based `ODU_SHARD_INDEX` and the `ODU_SHARD_TOTAL` it actually obtained, so each borrowed CI box runs one slice. `just test` and `just test-quick` leave it unset and run every scenario. |
 | `HEADLESS` | `false` opens a visible browser. |
 | `KOLU_SERVER` | The server under test: a binary path each worker spawns on a random port, or an `http://` URL of a server you are already running. `just test` points it at the nix-built binary, `just test-quick` at `scripts/kolu-source-wrapper.sh`. |
 | `KOLU_SERVER_NEXT_BUILD` | The build a scenario's deploy starts in place of `KOLU_SERVER` (`kolu is deployed under this page`): the same server with a different padi build id, so the new server's binder replaces padi as a real deploy's does. `just test` builds `.#koluBin-next-padi-build` (flake.nix `legacyPackages`: `koluBin` from the same source and commit string, with `padiBuildIdOverride`); `just test-quick` sets the source wrapper, which takes the padi build id and commit from the env the harness passes. A deploy fails when it is unset. |
-| `KOLU_E2E_SOLID_DEV` | `1` asserts this run is the Solid-diagnostics one (`ci::e2e-solid-dev`): BeforeAll fails unless the server serves `/solid-dev.json`, the manifest only the dev-mode client dist ships. The CHECK itself needs no flag — every worker asks any server for that manifest, and a server that has one has its pages' console matched against the `marker` and `warning` strings its own bundle was built from, failing the scenario on the first (`support/solidDevBuild.ts`). The lane points `KOLU_SERVER` at `.#koluBin-solid-dev` and `KOLU_SERVER_NEXT_BUILD` at `.#koluBin-solid-dev-next-padi-build`. Unset for every other run; any other value fails. |
+| `KOLU_E2E_SOLID_DEV` | `1` asserts this run is the Solid-diagnostics one (`ci::e2e-solid-dev`): BeforeAll fails unless the server serves `/solid-dev.json`, the manifest only the dev-mode client dist ships. The CHECK itself needs no flag — every worker asks any server for that manifest, and a server that has one has its pages' console matched against the `marker` and `warning` strings its own bundle was built from, failing the scenario on the first (`support/solidDevBuild.ts`). It also narrows the retry budget (`cucumber.js`, `retryTagFilter`). The lane points `KOLU_SERVER` at `.#koluBin-solid-dev` and `KOLU_SERVER_NEXT_BUILD` at `.#koluBin-solid-dev-next-padi-build`. Unset for every other run; any other value fails. |
+
+**The Solid-diagnostics lane passes on the FIRST attempt.** A retry is the one
+thing that can hide a diagnostic — the verdict is thrown from an `After` hook
+on a per-attempt World, so a scenario raising a finding on attempt one and not
+on attempt two would pass. Two gates close that, and
+`governance/devLaneRetry.test.ts` keeps both closed against the real suite:
+
+1. **The lane retries nothing but one named scenario.** With
+   `KOLU_E2E_SOLID_DEV=1`, `cucumber.js` emits `retryTagFilter: "@flaky-2440"`,
+   and Cucumber gives the budget only to pickles that match. The one tolerated
+   scenario is "Tile chrome lights up with the Xyne badge"
+   (`features/xyne.feature`, juspay/kolu#2440) — a functional flake in the
+   mocked session, not a diagnostic. The plain `ci::e2e` lane is unchanged: no
+   flag, no filter, so its budget still applies to every scenario.
+2. **A verdict raised on ANY attempt fails the scenario for good.**
+   `SolidVerdictLedger` (`support/solidDevBuild.ts`) remembers the first
+   failing attempt per pickle id for the life of the worker — every attempt of
+   one pickle runs in the same worker — so even the tolerated scenario cannot
+   retry a diagnostic away.
 
 **Where the Solid-diagnostics check does not reach.** It keys on `/solid-dev.json`, and only the nix-built dev-mode client dist ships that file. A Vite-dev run (`just test-quick`, the source wrapper) or a `REUSE_SERVER` run against your own dev server serves Solid's development runtime but no manifest, so the check stays off there. That narrowing is deliberate: the warning prefixes it matches console lines against come from the manifest, extracted from the very runtime the bundle was built from (`scripts/solid-dev-manifest.mjs`), and there is nothing to match them with otherwise. Unit and component tests fail on any diagnostic already; the nix-built lane (`ci::e2e-solid-dev`) covers the e2e paths.
 

@@ -70,6 +70,7 @@ import {
   solidDevCheckFor,
   solidDiagnosticVerdict,
   solidObserveInitScript,
+  SolidVerdictLedger,
   stampDiagnostic,
 } from "./solidDevBuild.ts";
 import { type KoluWorld, STEP_GUARD, STEP_TIMEOUT } from "./world.ts";
@@ -1715,28 +1716,36 @@ BeforeStep(function (this: KoluWorld, { pickle, pickleStep }) {
 // over (code, grade, location, owner path, node name) and what reached the
 // console, plus everything the pages threw, since a diagnostic that throws is
 // also a page error. EXACTLY ONE finding is advisory — an `EFFECT_RELAY_TEAR`
-// Solid grades `info` — printed and failing nothing, because that is Solid's
-// own word for "reported, not wrong" there (a DOM measurement's relay tear is
-// the standing example). Every other code fails whatever its grade: `info` is
-// not a blanket pass, since Solid grades a multi-effect
-// `EFFECT_WRITES_OWN_SOURCE` cycle `info` while telling you to derive it.
+// graded `info` whose relaying effect is on the shared measurement ledger
+// (`MEASUREMENT_RELAY_TEARS`, `kolu-common/solidDiagnostics`) — printed and
+// failing nothing, because a reading of layout, focus or time cannot become a
+// memo. Everything else fails whatever its grade: `info` is not a blanket
+// pass, and neither is an `info` relay tear, since a write deferred out of
+// its flush earns exactly that grade.
+//
+// AND IT SURVIVES THE RETRY. Each attempt gets a fresh World, so this hook
+// alone would let a scenario that raises a finding on attempt one and not on
+// attempt two pass. `SOLID_VERDICTS` is the worker-long memory that stops
+// that: a pickle that failed once fails every later attempt with the first
+// attempt's words. The other half of the bar is in `cucumber.js`, which gives
+// this lane a `retryTagFilter` so only one named scenario is retried at all.
+//
 // Defined BEFORE the main After hook because Cucumber runs After hooks in
 // reverse definition order, so this runs last — after the teardown and failure
 // artifacts, which a throw here must not skip. On a production server it has
 // nothing to look at: nothing collected it.
-After(function (this: KoluWorld) {
+const SOLID_VERDICTS = new SolidVerdictLedger();
+
+After(function (this: KoluWorld, { pickle }) {
   const verdict = solidDiagnosticVerdict({
     events: this.solidDiagnosticEvents,
     lines: this.solidDiagnostics,
     footers: this.solidDiagnosticFooters,
     pageErrors: this.errors,
   });
-  if (verdict === undefined) return;
-  if (!verdict.fails) {
-    console.info(`[worker:${workerId}] ${verdict.words}`);
-    return;
-  }
-  throw new Error(verdict.words);
+  const failure = SOLID_VERDICTS.judge(pickle.id, verdict);
+  if (failure !== undefined) throw new Error(failure);
+  if (verdict !== undefined) console.info(`[worker:${workerId}] ${verdict.words}`);
 });
 
 // Generous timeout: under KOLU_X11CAP this hook transcodes the raw grab (mp4 +

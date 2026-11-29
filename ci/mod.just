@@ -307,6 +307,16 @@ e2e: install nix
 # A deploy mid-scenario lands on the dev-mode client too
 # (`.#koluBin-solid-dev-next-padi-build`).
 #
+# IT PASSES ON THE FIRST ATTEMPT. `KOLU_E2E_SOLID_DEV=1` below does more than
+# assert the server: `packages/tests/cucumber.js` reads it and emits a
+# `retryTagFilter`, so the shared `CUCUMBER_RETRY` budget reaches ONLY the
+# `@flaky-2440` scenario (juspay/kolu#2440, a functional flake in the mocked
+# Xyne session). And a diagnostic raised on any attempt fails the scenario for
+# good — the verdict is carried across attempts by `SolidVerdictLedger`
+# (packages/tests/support/solidDevBuild.ts) — so even that scenario cannot
+# retry a finding away. `packages/tests/governance/devLaneRetry.test.ts` holds
+# both halves to the real suite.
+#
 # `[linux]` per this file's platform rule (:12-15): the brief scopes the lane to
 # x86_64-linux, and darwin's single host would otherwise run a second full,
 # unsharded e2e suite.
@@ -355,6 +365,12 @@ _e2e-suite:
     # attempts; the third absorbs that tail. Linux's filesystem watch is
     # reliable, so it stays at 1. Local `just test-quick` leaves it unset
     # (0 = off) so real failures surface on the first attempt.
+    #
+    # THE SOLID-DIAGNOSTICS LANE NARROWS THIS BUDGET TO ONE SCENARIO. It
+    # exports KOLU_E2E_SOLID_DEV=1 before calling this recipe, and
+    # `packages/tests/cucumber.js` answers that with a `retryTagFilter`, so
+    # only `@flaky-2440` is retried there and every other scenario has to pass
+    # on its first attempt. See the `e2e-solid-dev` comment above.
     # `--no-deps`: ci::install already installed the workspace; without it the
     # `test: install` dep re-runs `pnpm install` concurrently with the unit lane
     # and the two races corrupt the shared node_modules/.bin (vitest exit 126).

@@ -449,6 +449,62 @@ export function solidDiagnosticVerdict(found: {
   return { fails, words: parts.join("\n") };
 }
 
+/**
+ * A VERDICT OUTLIVES THE ATTEMPT THAT RAISED IT.
+ *
+ * Cucumber retries a scenario by running the same pickle again with a FRESH
+ * World (`@cucumber/cucumber` 12.8.1 `lib/runtime/test_case_runner.js:165-173`
+ * loops `runAttempt` and resets the progress data between turns), and the
+ * verdict above is thrown from an `After` hook on that world. So a scenario
+ * whose pages raise a diagnostic on attempt one and not on attempt two used
+ * to pass: the second world had nothing to report and the first world's
+ * finding was gone with it.
+ *
+ * This is the memory that survives. Every attempt of one pickle runs in the
+ * SAME worker process — that loop never crosses a worker — so a module-level
+ * map keyed by pickle id is exactly as long-lived as the retries are, and no
+ * wider: a pickle another worker runs has its own copy, and it judges only
+ * the pickle it was asked about.
+ *
+ * Pair it with the retry budget: `cucumber.js` gives the Solid-diagnostics
+ * lane a `retryTagFilter`, so only one named scenario is retried at all.
+ * This closes the remaining hole — that scenario cannot retry a diagnostic
+ * away either.
+ */
+export class SolidVerdictLedger {
+  /** Pickle id → the words of the FIRST attempt that failed, and which
+   *  attempt that was. The first is kept because it is the one whose
+   *  scenario, step and stack a reader can reproduce from. */
+  readonly #failed = new Map<string, { attempt: number; words: string }>();
+  /** Pickle id → how many attempts have been judged. */
+  readonly #attempts = new Map<string, number>();
+
+  /**
+   * Judge one attempt of `pickleId` and answer what it must fail with, or
+   * `undefined` when neither this attempt nor any before it raised a
+   * failing finding. A verdict that fails nothing — advisories alone — is
+   * not remembered and is the caller's to print.
+   */
+  judge(
+    pickleId: string,
+    verdict: SolidDiagnosticVerdict | undefined,
+  ): string | undefined {
+    const attempt = (this.#attempts.get(pickleId) ?? 0) + 1;
+    this.#attempts.set(pickleId, attempt);
+    if (verdict?.fails === true && !this.#failed.has(pickleId)) {
+      this.#failed.set(pickleId, { attempt, words: verdict.words });
+    }
+    const first = this.#failed.get(pickleId);
+    if (first === undefined) return undefined;
+    if (first.attempt === attempt) return first.words;
+    return (
+      `attempt ${first.attempt} of this scenario raised a Solid dev ` +
+      `diagnostic, so attempt ${attempt} fails with it: a retry cannot ` +
+      `clear a finding, only hide it.\n${first.words}`
+    );
+  }
+}
+
 /** WHAT A DEV-SERVER BOOT FAILS ON (`packages/tests/devSmoke.ts`), and what
  *  it merely reports, as one pure pair so both can be tested without a
  *  browser.
