@@ -21,6 +21,10 @@
  *   browser computes for an element with no animation. happy-dom computes the
  *   empty string, which a presence gate reads as an exit animation still
  *   running.
+ * - {@link installComputedTransitionDuration}: `transition-duration: 0s`, the
+ *   value a browser computes for an element no style sheet gives a transition.
+ *   happy-dom computes the empty string, which corvu's drawer reads as a
+ *   transition still running, so a closing drawer never unmounts.
  */
 
 import { vi } from "vitest";
@@ -220,6 +224,34 @@ export function installComputedAnimationName(): void {
         get(styles, key) {
           if (key === "animationName" && styles.animationName === "")
             return "none";
+          const value = Reflect.get(styles, key, styles) as unknown;
+          return typeof value === "function" ? value.bind(styles) : value;
+        },
+      }),
+  );
+}
+
+/** Answer `transition-duration` with its CSS initial value, `0s`, the way a
+ *  browser does for an element no style sheet gives a transition. happy-dom
+ *  computes it as the empty string, which `parseFloat` turns into `NaN` — and
+ *  corvu's drawer compares that duration to `0` to decide whether an open or a
+ *  close lands AT ONCE or waits for a `transitionend` that no engine will
+ *  fire, so a drawer whose content carries no transition (kolu's do not) never
+ *  finishes closing. Call it at module scope, before the code under test is
+ *  imported, as any `vi.stubGlobal` is. Stacks with
+ *  {@link installComputedAnimationName}: each wraps the reader installed
+ *  before it. */
+export function installComputedTransitionDuration(): void {
+  const real = window.getComputedStyle.bind(window);
+  vi.stubGlobal(
+    "getComputedStyle",
+    (element: Element, pseudoElement?: string | null) =>
+      // happy-dom's declaration refuses `defineProperty`, so the one empty
+      // value is answered through a reader that forwards everything else.
+      new Proxy(real(element, pseudoElement ?? undefined), {
+        get(styles, key) {
+          if (key === "transitionDuration" && styles.transitionDuration === "")
+            return "0s";
           const value = Reflect.get(styles, key, styles) as unknown;
           return typeof value === "function" ? value.bind(styles) : value;
         },

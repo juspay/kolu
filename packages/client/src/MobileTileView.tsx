@@ -36,13 +36,6 @@ const SWIPE_THRESHOLD = 60;
 /** Vertical drift cap — if the user moved more vertically than horizontally,
  *  treat the gesture as a scroll, not a swipe. */
 const VERTICAL_TOLERANCE_RATIO = 0.7;
-/** Corvu @0.2.4 defaults `snapPoints` to `[0, 1]`, but on the mouse-click
- *  open path it reads the signal before the default attaches and trips a
- *  reactive-ordering bug (#977). Passing the value explicitly sidesteps it;
- *  touch-driven opens hit a different code path and never trip the bug. Used by
- *  the dock drawer below (the chrome drawer moved to `MobilePullChrome`, which
- *  carries its own copy) — delete on the Corvu upgrade that fixes #977. */
-const CORVU_SNAP_WORKAROUND: [number, number] = [0, 1];
 
 const MobileTileView: Component<{
   /** Workspace-switcher-ordered ids — same source as the desktop dock, so
@@ -165,16 +158,14 @@ const MobileTileView: Component<{
         {props.bottomBar}
       </div>
 
-      {/* Dock (left swipe) drawer — terminal navigator.
-       *  Carries `CORVU_SNAP_WORKAROUND` for the same #977 reason as the chrome
-       *  drawer (now in `MobilePullChrome`). Suppressed under `hideDockDrawer`
-       *  (the compact layout's persistent rail replaces it). */}
+      {/* Dock (left swipe) drawer — terminal navigator. Suppressed under
+       *  `hideDockDrawer` (the compact layout's persistent rail replaces
+       *  it). */}
       <Show when={!props.hideDockDrawer}>
         <Drawer
           side="left"
           open={dockOpen()}
           onOpenChange={onDockOpenChange}
-          snapPoints={CORVU_SNAP_WORKAROUND}
           // See the chrome drawer above: restoreFocus={false} keeps Corvu from
           // re-summoning the keyboard, `onDockOpenChange` blurs the field to drop
           // a keyboard left lingering. Covers both dismiss paths — backdrop tap
