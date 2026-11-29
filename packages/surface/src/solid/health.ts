@@ -48,6 +48,7 @@ import {
   createSignal,
   getOwner,
   onCleanup,
+  type Owner,
   runWithOwner,
 } from "solid-js";
 import { joinChunks, sameMembers } from "./chunkedFold";
@@ -300,21 +301,34 @@ export function createSurfaceHealthRegistry(
   // this empty owner — and the fold never belongs to whichever indicator
   // happened to read first.
   //
-  // Parenting it is what makes the lazy build legal: `runWithOwner(null, () =>
-  // createRoot(…))` is REFUSED inside an effect's callback
+  // Opening it HERE, eagerly, is what makes the lazy build legal: `createRoot`
+  // with no owner is REFUSED inside an effect's callback
   // (`PRIMITIVE_IN_EFFECT_CALLBACK` — "parent it explicitly with
   // runWithOwner"), and a first `health()` read from one is ordinary (a gate's
-  // verb, a readout landing from an effect).
-  const foldHome =
-    getOwner() ??
-    createRoot(() => {
-      const owner = getOwner();
-      if (!owner)
-        throw new Error(
-          "createSurfaceHealthRegistry: createRoot produced no owner for the fold",
-        );
-      return owner;
-    });
+  // verb, a readout landing from an effect), so the home must already exist by
+  // then.
+  //
+  // A root this registry opened is also a root only this registry can end:
+  // `disposeFold` ends it, so nothing of this registry's outlives the client.
+  // The rebuild that disposer promises opens a fresh home with it — from a
+  // teardown-then-read path, which is imperative, never an effect's callback.
+  const creatingOwner = getOwner();
+  let dropFoldHome: (() => void) | undefined;
+  // Detached on purpose: the re-open below can run inside a reader's compute,
+  // and a home parented there would die with that reader.
+  const openFoldHome = (): Owner =>
+    runWithOwner(null, () =>
+      createRoot((dispose) => {
+        const owner = getOwner();
+        if (!owner)
+          throw new Error(
+            "createSurfaceHealthRegistry: createRoot produced no owner for the fold",
+          );
+        dropFoldHome = dispose;
+        return owner;
+      }),
+    ) as Owner;
+  let foldHome: Owner = creatingOwner ?? openFoldHome();
 
   const buildFold = (): Accessor<SurfaceHealth> =>
     runWithOwner(foldHome, () =>
@@ -371,17 +385,24 @@ export function createSurfaceHealthRegistry(
     ) as Accessor<SurfaceHealth>;
 
   const health: Accessor<SurfaceHealth> = () => {
+    // A read after `disposeFold` rebuilds, and an owner-less registry's home
+    // went with the fold, so it is re-opened here — the only path on which
+    // this runs is an imperative read after teardown.
+    if (!creatingOwner && !dropFoldHome) foldHome = openFoldHome();
     folded ??= buildFold();
     return folded();
   };
 
-  // Ends the fold's root. Idempotent, and it CLEARS the slot rather than
-  // latching a dead one: a read after disposal rebuilds, exactly as the first
-  // read did, over whatever is still enrolled (on the client teardown path,
-  // nothing).
+  // Ends the fold's root, and the home root this registry opened for it when
+  // it was built with no owner. Idempotent, and it CLEARS every slot rather
+  // than latching a dead one: a read after disposal rebuilds, exactly as the
+  // first read did, over whatever is still enrolled (on the client teardown
+  // path, nothing).
   const disposeFold = (): void => {
     dropFold?.();
     dropFold = undefined;
+    dropFoldHome?.();
+    dropFoldHome = undefined;
     folded = undefined;
   };
 

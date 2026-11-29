@@ -82,12 +82,16 @@ export const typedReply = (): TypedReply | null | undefined => source()?.();
  *  Registered from `onSettled` under the pane's owner rather than written
  *  from its body: this is module state another face reads, and the settle
  *  runs inside the same flush the body does, so nothing waits a frame for
- *  it. The cleanup it returns is what takes the reading away. */
+ *  it. The cleanup it returns is what takes the reading away — and only its
+ *  OWN, like the peek's typing source and the composer's menu fact: a pane
+ *  replaced by the next one settles its hand-in before the old one's cleanup
+ *  runs, and a blind clear would take the new pane's reading away. */
 export function provideTypedReply(
   read: Accessor<TypedReply | null | undefined>,
 ): void {
   onSettled(() => {
     setSource(() => read);
-    return () => setSource(undefined);
+    return () =>
+      setSource((current) => (current === read ? undefined : current));
   });
 }

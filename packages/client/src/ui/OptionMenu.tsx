@@ -18,6 +18,7 @@ import {
   createSignal,
   createUniqueId,
   For,
+  onCleanup,
   Show,
   untrack,
 } from "solid-js";
@@ -65,7 +66,7 @@ export const OptionMenu = <T extends string>(props: {
    *  interactive: the option is already the button. */
   renderOption?: (option: OptionMenuItem<T>) => JSX.Element;
 }) => {
-  const { panelRef, panelStyle } = useAnchoredPopover({
+  const { panelRef, releasePanel, panelStyle } = useAnchoredPopover({
     triggerRef: props.triggerRef,
     open: props.open,
     onDismiss: props.onDismiss,
@@ -143,6 +144,22 @@ export const OptionMenu = <T extends string>(props: {
    *  the element and the open fact, which Solid runs once the DOM is in
    *  place. Never a microtask. */
   const [panelEl, setPanelEl] = createSignal<HTMLElement>();
+  /** The panel's ref, AND its clear: the panel lives inside the `<Show>`, so
+   *  a closed menu has no panel at all, and BOTH holders — this signal and
+   *  the popover's — empty with it rather than keeping the detached subtree
+   *  for the life of the trigger. A ref callback may not register its own
+   *  cleanup (`CLEANUP_IN_FORBIDDEN_SCOPE` — "register it in the factory that
+   *  returns the ref"), so the factory runs under the `<Show>`'s own scope. */
+  const panelElRef = (): ((el: HTMLElement) => void) => {
+    onCleanup(() => {
+      setPanelEl(undefined);
+      releasePanel();
+    });
+    return (el) => {
+      panelRef(el);
+      setPanelEl(el);
+    };
+  };
   createEffect(
     () => ({ open: props.open(), panel: panelEl() }),
     ({ open, panel }) => {
@@ -157,10 +174,7 @@ export const OptionMenu = <T extends string>(props: {
     <Show when={props.open()}>
       <Portal>
         <div
-          ref={(el) => {
-            panelRef(el);
-            setPanelEl(el);
-          }}
+          ref={panelElRef()}
           data-testid={`${props.testIdPrefix}-menu`}
           class={[
             "fixed z-50 flex flex-col",

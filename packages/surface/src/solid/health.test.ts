@@ -186,3 +186,66 @@ describe("the fold's home owner", () => {
     expect(takeSolidDiagnostics()).toEqual([]);
   });
 });
+
+// THE HOME ROOT IS THE REGISTRY'S, AND IT ENDS. Built with no owner, the
+// registry opens the fold's home root itself; nothing else can end it, so
+// `disposeFold` does. Because it does, the rebuild that same disposer
+// promises has to open a FRESH home rather than parent the new fold to a dead
+// owner — and a fold under a dead owner answers once and then stops tracking.
+// So: build, dispose, rebuild, and drive the rebuilt fold through both of its
+// legs.
+describe("disposeFold and the home root", () => {
+  it("rebuilds a fold that still tracks after the home root is ended", () => {
+    expect(takeSolidDiagnostics()).toEqual([]);
+    const [live, setLive] = createSignal(true);
+    const [pending, setPending] = createSignal(true);
+    // No owner — `buildSurfaceClient` runs at module scope.
+    const reg = createSurfaceHealthRegistry(live);
+    reg.enroll("connection", { error: () => undefined, pending });
+
+    expect(reg.health()).toEqual({
+      live: true,
+      subs: [{ name: "connection", pending: true, error: undefined }],
+    });
+    reg.disposeFold();
+    // Idempotent: the second call ends nothing a second time.
+    reg.disposeFold();
+
+    // The rebuild — an imperative read, the only kind there is after a
+    // teardown — and a reader mounted on the rebuilt fold.
+    const seen: string[] = [];
+    const [tick, setTick] = createSignal(0);
+    const dispose = createRoot((disposeRoot) => {
+      createEffect(
+        () => {
+          tick();
+          const fact = reg.health();
+          return `${fact.live}/${fact.subs[0]?.pending}`;
+        },
+        (text) => {
+          seen.push(text);
+        },
+        { name: "healthReadAfterDispose" },
+      );
+      return disposeRoot;
+    });
+    flush();
+    setPending(false);
+    setTick(1);
+    flush();
+    setLive(false);
+    setTick(2);
+    flush();
+
+    // The rebuilt fold tracks membership and each leg, exactly as the first,
+    // and the reads are all in a compute: the drain is empty.
+    expect(seen).toEqual(["true/true", "true/false", "false/false"]);
+    expect(takeSolidDiagnostics()).toEqual([]);
+
+    dispose();
+    reg.disposeFold();
+    flush();
+    expect(takeSolidDiagnostics()).toEqual([]);
+  });
+});
+

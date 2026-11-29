@@ -101,3 +101,38 @@ it("focuses the panel built by a REOPEN, not the one that closed", () => {
   expect(second).not.toBe(first);
   expect(document.activeElement).toBe(second);
 });
+
+/** CLOSING LETS THE PANEL GO. The panel lives inside the `<Show>`, so a
+ *  closed menu has no panel on the page — and neither holder of it (the
+ *  menu's own signal, the popover's) may keep the detached subtree for the
+ *  life of the trigger. What that buys, observably, is that the NEXT opening
+ *  is driven entirely by its own element: it takes focus, and a mousedown
+ *  outside it dismisses while one inside it does not. */
+it("drops the panel on close and drives the reopened menu off the new one", () => {
+  const { open, setOpen } = mount("two");
+
+  setOpen(true);
+  flush();
+  expect(document.querySelector('[data-testid="pick-menu"]')).not.toBeNull();
+
+  setOpen(false);
+  flush();
+  expect(document.querySelector('[data-testid="pick-menu"]')).toBeNull();
+
+  setOpen(true);
+  flush();
+  const panel = document.querySelector<HTMLElement>('[data-testid="pick-menu"]');
+  expect(panel).not.toBeNull();
+  expect(document.activeElement).toBe(option("two"));
+
+  // Inside the live panel: not a dismissal.
+  option("two")?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  flush();
+  expect(open()).toBe(true);
+
+  // Outside it: dismissed.
+  document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  flush();
+  expect(open()).toBe(false);
+  expect(document.querySelector('[data-testid="pick-menu"]')).toBeNull();
+});

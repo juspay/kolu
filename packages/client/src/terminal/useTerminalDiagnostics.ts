@@ -80,10 +80,18 @@ const [store, setStore] = createStore<Record<TerminalId, StoredDiagnostics>>(
 
 /** THE RENDERER, HELD AS THE CALLER'S ACCESSOR rather than a stored value: the
  *  row memo below calls it, so the published field tracks the caller's signal
- *  directly and no flush sits between the two. A plain `Map` because nothing
- *  reads it except that memo, and membership moves with the store's own keys —
- *  set before the registration write, deleted after the entry is dropped. */
+ *  directly and no flush sits between the two. A plain `Map` because only that
+ *  memo reads it: an id is in it from the registration CALL (one settle before
+ *  the store's key) until the pane drops, and the drop is unconditional so a
+ *  pane that never reached its settle leaves nothing behind. */
 const renderers = new Map<TerminalId, Accessor<Renderer>>();
+
+/** The ids whose renderer accessor this register still holds — the membership
+ *  the rule above states, readable so it can be asserted. Not reactive: the
+ *  published list is `getDiagnostics`. */
+export function heldRendererIds(): readonly TerminalId[] {
+  return [...renderers.keys()];
+}
 
 /** Register per-terminal diagnostic tracking. `renderer` is an accessor
  *  so the caller's signal stays the single source of truth — any code
@@ -122,12 +130,16 @@ export function registerDiagnostics(
    *  consults before touching a leaf. */
   let listed = false;
   const drop = (): void => {
+    // The renderer accessor is handed over ABOVE the settle, so it leaves
+    // unconditionally: a pane disposed before its registration settles is
+    // never `listed`, and a guarded delete would leave its accessor — and
+    // the dead pane it closes over — in `renderers` forever.
+    renderers.delete(id);
     if (!listed) return;
     listed = false;
     setStore((s) => {
       delete s[id];
     });
-    renderers.delete(id);
   };
   // THE REGISTRATION RIDES THE CALLER'S OWNER. `registerDiagnostics` is called
   // from `Terminal.tsx`'s `onReady`, which the kit runs inside the pane's own

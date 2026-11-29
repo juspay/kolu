@@ -62,6 +62,8 @@ export type UseAnchoredPopoverOpts = {
 
 export type UseAnchoredPopover = {
   panelRef: (el: HTMLElement) => void;
+  /** Drop the panel when its element goes — see `releasePanel` below. */
+  releasePanel: () => void;
   panelStyle: () => JSX.CSSProperties;
 };
 
@@ -195,6 +197,11 @@ export function useAnchoredPopover(
   // Writes only: the measure and the position write are the effect's above.
   const panelRef = (el: HTMLElement) => setPanelEl(el);
 
+  /** The panel has gone (its `<Show>` closed): drop it, so a closed popover
+   *  holds no detached subtree and the dismiss test below has nothing stale
+   *  to ask. The caller owns the ref, so the caller owns this too. */
+  const releasePanel = (): void => setPanelEl(undefined);
+
   const panelStyle = (): JSX.CSSProperties => {
     const p = pos();
     // `pointer-events: auto` is mandatory, not cosmetic. Callers render the
@@ -213,5 +220,5 @@ export function useAnchoredPopover(
     return css;
   };
 
-  return { panelRef, panelStyle };
+  return { panelRef, releasePanel, panelStyle };
 }
