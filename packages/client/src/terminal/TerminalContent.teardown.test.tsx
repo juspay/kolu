@@ -42,7 +42,6 @@ vi.mock("./useSubPanel", () => ({
       refocusNonce: 0,
     }),
     setPanelSize: vi.fn(),
-    expandPanel: vi.fn(),
     expandAndFocusPanel: vi.fn(),
     collapsePanel: vi.fn(),
     collapsePanelChrome: vi.fn(),

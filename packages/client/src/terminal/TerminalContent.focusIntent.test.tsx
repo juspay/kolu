@@ -14,7 +14,6 @@ const h = vi.hoisted(() => ({
   /** Collapses and expands the sub pane through the record the controlled
    *  `sizes` are derived from — the only way the app itself moves it. */
   setCollapsed: (() => {}) as (on: boolean) => void,
-  expandPanel: vi.fn(),
   expandAndFocusPanel: vi.fn(),
   collapsePanel: vi.fn(),
   collapsePanelChrome: vi.fn(),
@@ -57,7 +56,6 @@ vi.mock("./useSubPanel", async () => {
         refocusNonce: 0,
       }),
       setPanelSize: vi.fn(),
-      expandPanel: h.expandPanel,
       expandAndFocusPanel: h.expandAndFocusPanel,
       collapsePanel: h.collapsePanel,
       collapsePanelChrome: h.collapsePanelChrome,
@@ -144,7 +142,6 @@ describe("TerminalContent panel expansion intent", () => {
     // consequence and must write nothing back.
     setCollapsed(true);
     setCollapsed(false);
-    expect(h.expandPanel).not.toHaveBeenCalled();
     expect(h.collapsePanel).not.toHaveBeenCalled();
     expect(h.expandAndFocusPanel).not.toHaveBeenCalled();
 
@@ -165,7 +162,6 @@ describe("TerminalContent panel expansion intent", () => {
     );
     setCollapsed(false);
 
-    expect(h.expandPanel).not.toHaveBeenCalled();
     expect(h.expandAndFocusPanel).not.toHaveBeenCalled();
 
     // The same for a capture lost mid-gesture.
@@ -176,7 +172,6 @@ describe("TerminalContent panel expansion intent", () => {
     );
     setCollapsed(false);
 
-    expect(h.expandPanel).not.toHaveBeenCalled();
     expect(h.expandAndFocusPanel).not.toHaveBeenCalled();
   });
 
@@ -188,7 +183,6 @@ describe("TerminalContent panel expansion intent", () => {
       new KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
     );
     setCollapsed(false);
-    expect(h.expandPanel).not.toHaveBeenCalled();
     expect(h.expandAndFocusPanel).not.toHaveBeenCalled();
 
     setCollapsed(true);
@@ -197,7 +191,6 @@ describe("TerminalContent panel expansion intent", () => {
     );
     handle().dispatchEvent(new FocusEvent("blur"));
     setCollapsed(false);
-    expect(h.expandPanel).not.toHaveBeenCalled();
     expect(h.expandAndFocusPanel).not.toHaveBeenCalled();
   });
 
