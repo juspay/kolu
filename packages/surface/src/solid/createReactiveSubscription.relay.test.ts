@@ -1,16 +1,16 @@
 /** AN INPUT CHANGE MUST NOT RELAY ITSELF THROUGH THE SUBSCRIPTION'S STATE.
  *
- *  `createReactiveSubscription`'s apply arm resets the published value, the
- *  error, `pending` and `complete` on every input change. A consumer is free to
- *  fold the subscription's own INPUT with what the subscription publishes — one
- *  computation reading both — and that consumer has already answered for the
- *  input change by the time the arm writes. That is Solid 2's
- *  `EFFECT_RELAY_TEAR`, and it reaches `warn` on the third input change.
+ *  `createReactiveSubscription` publishes each fact STAMPED with the input it
+ *  answers for, and derives the four faces against the standing input. So a new
+ *  input is blank, error-free and `pending` from the instant it is written:
+ *  there is no reset write, nothing for a reader to see a pass early, and
+ *  nothing for the input change to relay into a reader that folds the input.
  *
  *  Three input changes against a real `createReactiveSubscription`, with a
- *  standing reader folding the input, the value and `pending()`. Every round
- *  asserts the PUBLISHED STATE — the fold's text at the change and again at the
- *  new input's first frame — and an EMPTY diagnostics drain, `info` included. */
+ *  standing reader folding the input, the value and `pending()`. The reader
+ *  runs EXACTLY ONCE per change (and once per frame), never sees the new input
+ *  beside the prior input's value, and the diagnostics drain is EMPTY, `info`
+ *  included. */
 
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import {
@@ -90,7 +90,8 @@ it("resets on three input changes without relaying them into a reader that folds
     ] as const) {
       setInput(next);
       flush();
-      // The reset is published with the new input: no stale value, pending again.
+      // The new input answers for itself from the first pass: no stale value,
+      // pending again.
       expect(read()).toBe(`${next}|-|pending`);
 
       streamFor(next).push(frame);
@@ -98,26 +99,22 @@ it("resets on three input changes without relaying them into a reader that folds
       expect(read()).toBe(`${next}|${frame}|ready`);
     }
 
-    // EVERY pass a standing reader is shown, in order. The `<input>|<prior
-    // value>|ready` entry after each change is the pass the input change itself
-    // makes, BEFORE the settled reset drains later in the SAME flush — the
-    // sequence master publishes too (master writes the reset inline from the
-    // same input-keyed effect arm, which lands a pass later than the memo's own
-    // recompute just the same). The settle moves no frame; it removes the EFFECT
-    // ORIGIN that made the second recompute a relay tear.
+    // EVERY pass a standing reader is shown, in order: one per input change,
+    // one per frame, and no torn pass in between.
     expect(shown).toEqual([
       "A|-|pending",
       "A|a1|ready",
-      "B|a1|ready",
       "B|-|pending",
       "B|b1|ready",
-      "C|b1|ready",
       "C|-|pending",
       "C|c1|ready",
-      "D|c1|ready",
       "D|-|pending",
       "D|d1|ready",
     ]);
+    // No pass ever shows a new input beside the PRIOR input's value.
+    expect(
+      shown.filter((text) => /^(?:B\|a1|C\|b1|D\|c1)/.test(text)),
+    ).toEqual([]);
     expect(drained()).toEqual([]);
   } finally {
     for (const stream of streams.values()) stream.close();

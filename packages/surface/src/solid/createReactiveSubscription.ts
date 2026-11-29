@@ -10,20 +10,21 @@
  * Lifecycle: every input change tears the previous subscription down (the effect's
  * RETURNED cleanup, which Solid runs before the next effect run and on disposal),
  * which INTERRUPTS its fiber (the server tears down through the stream's own
- * finalizers), then opens a fresh one. The exposed `Subscription<T>` reads the
- * latest value any subscriber yielded; `pending()` is true between the input
- * change and the first new yield.
+ * finalizers), then opens a fresh one. Every fact is published STAMPED with the
+ * input it answers for and the exposed `Subscription<T>` derives its four faces
+ * against the standing input: the latest value that input's subscription
+ * yielded, and `pending()` true between the input change and the first new
+ * yield — with no reset write for a reader to see.
  */
 
 import type { Stream } from "effect";
 import {
   type Accessor,
   createEffect,
+  createMemo,
   createSignal,
   createStore,
   getOwner,
-  onSettled,
-  runWithOwner,
 } from "solid-js";
 import {
   createUpdatedTracker,
@@ -73,113 +74,104 @@ export function createReactiveSubscription<I, T>(
       acceptsSignal: false,
     });
   const [store, setStore] = createStore<{ v: T | undefined }>({ v: undefined });
-  const [error, setError] = createSignal<Error | undefined>();
-  const [pending, setPending] = createSignal(true);
-  const [complete, setComplete] = createSignal(false);
+
+  /** THE INPUT A PUBLISHED FACT ANSWERS FOR, as a SERIAL NUMBER: one per input
+   *  change, so it is an identity no two runs share — the stamp every fact
+   *  below carries, and the key the four faces are derived against. The
+   *  effect's compute is this memo rather than `inputFn` itself, so the stamp
+   *  the faces read is the very one the running fiber was opened with.
+   *
+   *  A NUMBER beside the input, not the memo's own object: what a frame stamps
+   *  a fact with must not be the compute's output value, or Solid reads the
+   *  stream handler's write as the effect copying its own compute into a signal
+   *  (`EFFECT_RELAY_TEAR`, the "derived state kept one flush late" arm). The
+   *  serial is minted by the memo and only ever compared. */
+  let serial = 0;
+  const stamp = createMemo(() => ({ i: inputFn(), seq: ++serial }));
+
+  const [framed, setFramed] = createSignal(-1);
+  const [failed, setFailed] = createSignal<{
+    readonly seq: number;
+    readonly error: Error;
+  } | null>(null);
+  const [ended, setEnded] = createSignal(-1);
 
   // The change-iff-fired half of the Dynamic — the ONE law shared with
   // `createSubscription` via `createUpdatedTracker`. A fresh input opens a fresh
-  // subscription, so the tracker is `reset()` with the rest of the state below —
-  // the new input's first frame is a value, not a change.
+  // subscription, so the tracker is `reset()` when the input changes — the new
+  // input's first frame is a value, not a change.
   const tracker = createUpdatedTracker<T>();
 
+  /** THE FOUR FACES, all derived against the standing input's stamp.
+   *
+   *  A fact belongs to the input it was read for: the value while the stamp
+   *  matches, nothing while it does not. So a new input publishes no value, no
+   *  error, `pending`, not complete from the instant it is written — the state
+   *  the prior reset arm used to write, now true without a write, so there is
+   *  no pass in which a reader folding this subscription's own INPUT with what
+   *  it publishes sees the new input beside the prior input's value, and no
+   *  arm relaying the input change into that reader.
+   *
+   *  `complete` is keyed the same way, for the reason the reset arm named: a
+   *  fresh input opens a fresh iterator, so the PRIOR typed end no longer
+   *  describes the current one. An idle input (`i === null`) opens nothing, so
+   *  no fact ever carries its stamp: it reads blank and `pending`, exactly as
+   *  the idle reset did. An input that returns to a value it held before gets a
+   *  FRESH stamp — one serial per change — so it re-opens and re-answers rather
+   *  than inheriting the earlier round's facts. */
+  const value = (): T | undefined =>
+    framed() === stamp().seq ? store.v : undefined;
+  const pending = (): boolean => {
+    const { seq } = stamp();
+    return framed() !== seq && failed()?.seq !== seq && ended() !== seq;
+  };
+  const error = (): Error | undefined => {
+    const failure = failed();
+    return failure !== null && failure.seq === stamp().seq
+      ? failure.error
+      : undefined;
+  };
+  const complete = (): boolean => ended() === stamp().seq;
+
   createEffect(
-    inputFn,
-    (input) => {
-      // Reset state on every input change; the prior iterator is being
-      // torn down so the previously-yielded value is no longer authoritative —
-      // including `complete`: a fresh input opens a fresh iterator, so the
-      // PRIOR typed end no longer describes the current one.
-      //
-      // SETTLED, not inline: a consumer is free to fold this subscription's own
-      // INPUT with what it publishes — one computation reading the selected file
-      // and `sub()`/`pending()` is the ordinary shape — and such a reader has
-      // already answered for the input change by the time this arm writes.
-      // Written inline, the arm relays the input into that reader
-      // (`EFFECT_RELAY_TEAR`, `warn` by the third change), and its first frame
-      // shows the NEW input beside the PRIOR input's value. From `onSettled` the
-      // reset lands in a later pass of the SAME flush, carrying no effect origin,
-      // so the published state once the flush ends is what it always was: no
-      // value, no error, pending, not complete.
-      //
-      // UNOWNED: under an owner — which an apply arm has — `onSettled` is a
-      // tracked effect created and run right there, so the write would carry
-      // this arm's own frame (the relay it is deferring) and this effect would
-      // grow a child per input change. With no owner it enqueues, which is the
-      // deferral. The callback writes signals and returns NOTHING (a returned
-      // value reads as a cleanup, which `onSettled` forbids unowned) — which is
-      // also why the FIBER is opened below rather than here: the subscription's
-      // teardown is this effect's own returned cleanup.
-      //
-      // The drain is NOT ordered against the fresh fiber: a `Stream` runs
-      // synchronously until its first suspension, so a failure at OPEN (and a
-      // frame an already-resolved source has ready) lands BEFORE the settle
-      // drains. So the reset is what it always meant — "the PRIOR input's facts
-      // are no longer authoritative" — and says nothing about a fact THIS run
-      // has already published: each leg is skipped when this run produced its
-      // replacement. The published state at the end of the flush is master's,
-      // case for case, including the failure that opens with the subscription.
-      //
-      // The CHANGE TRACKER is reset here, first, and inline: it is plain
-      // closure state (no signal, so nothing to relay), and the fresh fiber may
-      // deliver its first frame before the settle drains — that frame must meet
-      // an unseen tracker, or `updated`/`changed` would report the new input's
-      // first value as a change from the prior input's last one.
+    stamp,
+    ({ i: input, seq }) => {
+      // The CHANGE TRACKER is reset here, inline: it is plain closure state (no
+      // signal, so nothing to relay), and the fresh fiber may deliver its first
+      // frame in this same flush — that frame must meet an unseen tracker, or
+      // `updated`/`changed` would report the new input's first value as a change
+      // from the prior input's last one.
       tracker.reset();
-      const produced = { frame: false, ended: false, failed: false };
-      runWithOwner(null, () =>
-        onSettled(() => {
-          if (!produced.frame) {
-            setStore((s) => {
-              s.v = undefined;
-            });
-          }
-          if (!produced.failed) setError(undefined);
-          if (!produced.ended) setComplete(false);
-          if (!produced.frame && !produced.ended && !produced.failed)
-            setPending(true);
-        }),
-      );
       if (input === null) return;
 
       // The prior input's fiber was interrupted by the cleanup this effect RETURNED
       // on its previous run — Solid runs it BEFORE re-running the effect — so the two
-      // subscriptions never overlap and a stale frame can never land in the fresh
-      // state reset above.
+      // subscriptions never overlap and a stale frame can never land under the fresh
+      // input's stamp.
       return runStreamScoped<T>(factory(input), {
-        // The store write and the `pending` clear happen in one synchronous handler,
-        // so they share a flush (matching `createStreamLifecycle`): no consumer
-        // observes a frame applied while the view still reads pending.
+        // The store write and the stamp land in one synchronous handler, so they
+        // share a flush (matching `createStreamLifecycle`): no consumer observes a
+        // frame applied while the view still reads pending.
         onFrame: (item) => {
-          produced.frame = true;
           tracker.noteFrame(item);
           writeWrappedValue(setStore, item, options?.arrayKey);
-          setPending(false);
+          setFramed(seq);
           // No clear-on-frame branch for the ERROR: a failure is the fiber's EXIT,
           // so no frame can follow one on the same subscription (see
-          // `createSubscription`). Here the error clears when the INPUT changes —
-          // the state reset above — which is this primitive's own recovery point.
+          // `createSubscription`). Here a failure stops being published when the
+          // INPUT changes — it is stamped with the input it answered for — which
+          // is this primitive's own recovery point.
         },
         // Mirrors `createSubscription`'s typed-end handling: an interruption
         // (a superseding input, an unmount) reports nothing.
-        onEnd: () => {
-          produced.ended = true;
-          // Unconditional: `false` over `false` is a no-op under the signal's default
-          // equality, and a read-back here would see the pre-flush value anyway.
-          setPending(false);
-          setComplete(true);
-        },
-        onFailure: (err) => {
-          produced.failed = true;
-          setError(err);
-          setPending(false);
-        },
+        onEnd: () => setEnded(seq),
+        onFailure: (err) => setFailed({ seq, error: err }),
       });
     },
     { name: "reactiveSubscriptionInput" },
   );
 
-  const sub = Object.assign((() => store.v) as Accessor<T | undefined>, {
+  const sub = Object.assign(value as Accessor<T | undefined>, {
     error,
     pending,
     complete,
@@ -190,10 +182,11 @@ export function createReactiveSubscription<I, T>(
   // Route `onError` through the SAME EDGE effect every other subscription uses, by
   // CALLING it rather than by restating it: driving the callback off the `error()`
   // LEVEL is what keeps the two error channels from disagreeing — the property
-  // `client.health()` relies on. Whatever clears `error()` (here, an input change
-  // resetting the state) clears the callback's view with it, so a consumer wiring
-  // `onError → signal → render` cannot latch on a failure the signal has already
-  // dropped (the #1564 latch, the reactive path's copy of it).
+  // `client.health()` relies on. Whatever drops `error()` (here, an input change,
+  // which re-stamps the key the failure is matched against) drops the callback's
+  // view with it, so a consumer wiring `onError → signal → render` cannot latch on
+  // a failure the signal has already dropped (the #1564 latch, the reactive path's
+  // copy of it).
   if (options?.onError) wireSubscriptionError(sub, options.onError);
 
   return sub;

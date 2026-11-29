@@ -1060,7 +1060,7 @@ Returns a client with a bound accessor per member. It replaces the `source` /
 - A `deltas`-declaring collection's whole-collection `.use()` also carries [`.fold({ init, step })`](#fold-on-a-deltas-collection).
 - A cell's `authority` is `"server"` (the default: every push reconciles) or `"local"` (the local store wins after the first server yield).
 - An `inputFn` that returns `null` pauses a stream or an event.
-- An input change tears the subscription down and opens a fresh one: the accessor reads `undefined`, `error()` clears, `complete()` is `false` and `pending()` is `true` again. Those resets are published once the flush that carried the input change settles, so a computation that reads both the input and the subscription is never torn by them. A fact the fresh subscription has already published, such as a failure at open, stands and is not reset over.
+- An input change tears the subscription down and opens a fresh one: the accessor reads `undefined`, `error()` clears, `complete()` is `false` and `pending()` is `true` again. Every fact is published stamped with the input it answers for and the four faces are derived against the standing input, so the new input reads blank and pending from the pass it is written in — there is no reset write, and a computation that reads both the input and the subscription is never torn by one. A fact the fresh subscription publishes in that same flush, such as a failure at open, is the new input's own and stands.
 - A cell's `initial` is typed [`NoFn<T>`](#nofnt): a function there is Solid's derived-store spelling, not a value, so a cell whose value is a function cannot be seeded with one.
 
 #### Calling a procedure

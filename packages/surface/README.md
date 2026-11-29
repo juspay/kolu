@@ -33,11 +33,12 @@ Part of the kolu monorepo — `"@kolu/surface": "workspace:*"`. The SolidJS laye
 `.use()` views open their stream on the flush after they are created, so a
 value reads `undefined` (and `pending()` reads `true`) until the first frame.
 
-An accessor-input `.use()` resets its value, `error()`, `complete()` and
-`pending()` when its input changes, once that update settles. A failure the
-fresh subscription reports while it opens is not reset over: `error()` keeps
-it. The new input's first frame is a value, never an `updated`/`changed`
-change.
+An accessor-input `.use()` answers for the standing input alone: each fact it
+publishes is stamped with the input it was read for, so a new input reads
+`undefined`, no `error()`, not `complete()` and `pending()` from the pass the
+input changes in, with no reset write. A failure the fresh subscription
+reports while it opens is the new input's own: `error()` keeps it. The new
+input's first frame is a value, never an `updated`/`changed` change.
 
 ## Docs
 
