@@ -20,7 +20,8 @@ import {
   createMemo,
   createRoot,
   createStore,
-  runWithOwner,
+  getOwner,
+  onSettled,
 } from "solid-js";
 import { sameItems } from "../conductor/sameItems";
 import { foldEach } from "@kolu/surface/solid";
@@ -108,42 +109,77 @@ export function registerDiagnostics(
     };
   },
 ): () => void {
-  const registered: StoredDiagnostics = {
-    id,
-    term: term(),
-    wanted: wanted(),
-    scrollLock: scrollLockSnapshot(scrollLock),
-  };
+  if (!getOwner()) {
+    throw new Error(
+      `diagnostics: registerDiagnostics(${id}) must run inside the pane's ` +
+        "reactive owner — the registration rides it (the row is published " +
+        "when the pane settles and dropped when it is disposed).",
+    );
+  }
   renderers.set(id, renderer);
-  // DETACHED for the one synchronous write: `registerDiagnostics` is called
-  // from `Terminal.tsx`'s `onReady`, which the kit runs inside the pane's own
-  // owner — an OWNED scope, where a store setter is
-  // REACTIVE_WRITE_IN_OWNED_SCOPE and THROWS in a development build. A store
-  // setter has no `ownedWrite` to declare, so detaching the owner is the hatch.
-  // (`detachedRoot.ts` detaches too, but for an unrelated reason: the lifetime
-  // of what it creates, not the legality of a write.) It costs nothing: this
-  // registry is app-global state rather than the caller's reactive state, and
-  // nothing in here registers a cleanup.
-  runWithOwner(null, () =>
+  /** Whether this terminal's row is in the register right now — true from the
+   *  registration settle below until teardown, and the one thing {@link write}
+   *  consults before touching a leaf. */
+  let listed = false;
+  const drop = (): void => {
+    if (!listed) return;
+    listed = false;
     setStore((s) => {
+      delete s[id];
+    });
+    renderers.delete(id);
+  };
+  // THE REGISTRATION RIDES THE CALLER'S OWNER. `registerDiagnostics` is called
+  // from `Terminal.tsx`'s `onReady`, which the kit runs inside the pane's own
+  // owner — an owned scope, where a store setter is
+  // REACTIVE_WRITE_IN_OWNED_SCOPE. `onSettled` is the primitive for exactly
+  // this: its callback runs after the current activity settles, outside the
+  // owned scope, and the cleanup it returns runs when that owner is disposed.
+  // So a pane that never calls the disposer below still leaves the register —
+  // the row's lifetime IS the pane's, by construction rather than by the
+  // caller's discipline.
+  //
+  // The snapshot is read HERE rather than in the body because the settle is
+  // where it lands: a grid that moved between the call and the settle is the
+  // one the row should start on, and it is also what makes the dropped
+  // pre-registration frames below lossless.
+  onSettled(() => {
+    setStore((s) => {
+      const entry: StoredDiagnostics = {
+        id,
+        term: term(),
+        wanted: wanted(),
+        scrollLock: scrollLockSnapshot(scrollLock),
+      };
       const held = s[id];
-      if (held) Object.assign(held, registered);
-      else s[id] = registered;
-    }),
-  );
-  /** Write this terminal's registered entry in place. */
-  const write = (edit: (entry: StoredDiagnostics) => void): void =>
+      if (held) Object.assign(held, entry);
+      else s[id] = entry;
+    });
+    listed = true;
+    return drop;
+  });
+
+  /** Write this terminal's registered entry in place. Frames that land BEFORE
+   *  the registration settles are DROPPED, not an error: the registration
+   *  reads every source live, so the row opens on the newest values and there
+   *  is nothing those frames could add. After teardown there is likewise
+   *  nothing to write — a late frame from an accessor the pane still holds is
+   *  not a fault of this register. A listed terminal with no entry IS one:
+   *  that pair is only reachable through a write from outside this module. */
+  const write = (edit: (entry: StoredDiagnostics) => void): void => {
+    if (!listed) return;
     setStore((s) => {
       const entry = s[id];
       if (!entry) throw new Error(`diagnostics: ${id} is not registered`);
       edit(entry);
     });
+  };
 
-  // Own the effect root explicitly so the subscription is torn down with
-  // the terminal, not at the component's Solid owner (Terminal.tsx passes
-  // the accessor as a closure; if the component disposes first there'd
-  // be a stale read). A grid or snapshot is merged into the one it replaces,
-  // so a reader of one field is not woken by another's write.
+  // A root of its own so the subscriptions can also be ended EARLY, by the
+  // disposer below, without waiting for the pane's owner (which disposes this
+  // root too, as the parent of any root created under it). A grid or snapshot
+  // is merged into the one it replaces, so a reader of one field is not woken
+  // by another's write.
   const disposeRoot = createRoot((dispose) => {
     createEffect(term, (next) => {
       write((entry) => {
@@ -169,10 +205,7 @@ export function registerDiagnostics(
 
   return () => {
     disposeRoot();
-    setStore((s) => {
-      delete s[id];
-    });
-    renderers.delete(id);
+    drop();
   };
 }
 
