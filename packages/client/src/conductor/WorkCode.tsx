@@ -44,7 +44,11 @@ import {
   untrack,
 } from "solid-js";
 import CodeTab from "../code-view/CodeTab";
-import { buildCodeQueries, createCodeLeases } from "../code-view/codeQueries";
+import {
+  buildCodeQueries,
+  createCodeLeases,
+  createCodeListings,
+} from "../code-view/codeQueries";
 import type { CodeSubject } from "../code-view/codeSubject";
 import { codeOwner } from "../code-view/codeTabOpenController";
 import { codeArrangement } from "../code-view/codeSplit";
@@ -86,14 +90,19 @@ const Read: Component<{
   );
   const state = workCodeState(work, () => props.place.lister);
   const leases = createCodeLeases();
+  // This view's own listing landings: the queries run them as each browse
+  // listing answers, and the open controller takes a seat on them.
+  const listings = createCodeListings();
   const queries = {
     ...buildCodeQueries({
       subject,
       state,
       active: leases.shown,
       showsPick: leases.showsPick,
+      onListing: listings.notify,
     }),
     lease: leases.lease,
+    listings: listings.subscribe,
   };
   const door = createCodeDoor((mode) => ({
     host: subject().host,

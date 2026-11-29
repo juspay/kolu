@@ -79,7 +79,7 @@ import {
   FileDiffIcon,
   GitBranchIcon,
 } from "../ui/Icons";
-import { resolveRef } from "../ui/lineRef";
+import { type ResolvedRef, resolveRef } from "../ui/lineRef";
 import DocLink from "../ui/DocLink";
 import { makeTreeContextMenu } from "../ui/pierreAdapters";
 import {
@@ -105,11 +105,16 @@ import {
   diskInventory,
   mergeBrowseInventory,
 } from "./browseInventory";
-import type { CodeQueries, ScopedCodePaths } from "./codeQueries";
+import type {
+  CodeListingLanding,
+  CodeQueries,
+  ScopedCodePaths,
+} from "./codeQueries";
 import { readFreshCodePaths } from "./codeQueries";
 import { type CodeArrangement, createCodeSplit } from "./codeSplit";
 import { type CodeSubject, noTerminalToFetch } from "./codeSubject";
 import {
+  type CodeTabLandedInventory,
   type CodeTabOpenResolutionSource,
   type CodeTabScope,
   codeTabRepoSlotKey,
@@ -255,6 +260,7 @@ const CodeTab: Component<{
     diff,
     fileContent,
     lease,
+    listings,
   } = untrack(() => props.queries);
   // The shown pick rides on the same lease, through a thunk because
   // `shownFile` is derived further down: it is what pauses the file-content
@@ -927,10 +933,42 @@ const CodeTab: Component<{
 
   const treePaths = () => treeInventory().paths;
 
+  /** A LISTING THAT HAS JUST ANSWERED, as an inventory THIS view may land an
+   *  open off — or `null` when it is not one.
+   *
+   *  The landed listing's own paths, not the merged tree
+   *  (`treeInventory`): this is read from the query's completion, before the
+   *  flush, where every write Solid has taken is still staged — so the merge
+   *  would answer with the listing this one replaces. The other sources are
+   *  readable because the answer did not touch them, but there is nothing to
+   *  gain: an open the landed listing cannot resolve falls to the
+   *  authoritative fresh read, which is where it was headed anyway.
+   *
+   *  Only the listing the SHOWN view lists from, and only in browse: the
+   *  diff modes list changed files, a disk-listed root is listed by
+   *  `fs.listDirectory` alone, and the gitignored overlay is part of the
+   *  tree only while the toggle is on. The stamp is `stampOf`'s rule — a
+   *  listing answers for the repo it was read for, and no other. */
+  const landedInventory = (
+    landed: CodeListingLanding,
+  ): CodeTabLandedInventory<readonly string[]> | null => {
+    if (view() !== "browse") return null;
+    const listed =
+      landed.source === "disk"
+        ? readsFromDisk()
+        : !readsFromDisk() &&
+          (landed.source === "tracked" || showIgnoredFiles());
+    if (!listed) return null;
+    const current = currentScope();
+    return current === null || landed.answer.repoRoot !== current.repoRoot
+      ? null
+      : { scope: current, paths: landed.answer.paths };
+  };
+
   // The controller owns the volatile open lifecycle. This presenter exposes
   // current facts and atomic UI outcomes; it does not carry request/controller
   // slots or reconstruct supersession in promise callbacks.
-  createCodeTabOpenController({
+  createCodeTabOpenController<readonly string[], ResolvedRef>({
     snapshot: () => ({
       request: props.door.pending(),
       scope: currentScope(),
@@ -941,6 +979,13 @@ const CodeTab: Component<{
       lister: lister(),
     }),
     seat: props.door.seat,
+    // The listing's own landing, as this view reads it: a stream callback
+    // outside the graph, so what it reads there it reads `untrack`ed.
+    seatInventory: (landing) =>
+      listings((landed) => {
+        const inventory = untrack(() => landedInventory(landed));
+        if (inventory !== null) landing(inventory);
+      }),
     resolve: (request, paths) =>
       resolveRef({
         rawPath: request.ref.path,

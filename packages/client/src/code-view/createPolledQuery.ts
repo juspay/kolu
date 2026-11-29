@@ -139,6 +139,19 @@ export interface PolledQueryConfig<Input, PulseInput, Pulse, Result> {
    *  and `codeQueries`' browse file-content read ANDs in whether a shown view is
    *  showing that pick — see their headers for the why. */
   active?: Accessor<boolean>;
+  /** Run at the LANDING — on the read's own completion, with the answer it
+   *  landed, BEFORE the flush that publishes it. A consumer that must act in
+   *  the frame an answer arrives in (rather than one frame later, from an
+   *  effect that read it) belongs here: every write Solid takes is staged
+   *  until the flush, so inside this callback the answer is readable NOWHERE
+   *  else — which is why it is handed over.
+   *
+   *  The Code tab's open controller is the one caller: an open raised while
+   *  the listing was still pending is landed from here, so the inventory and
+   *  the selection it decides share one frame (`codeQueries.ts`'s listings →
+   *  `codeTabOpenController.ts`'s inventory seat). A failure is not an
+   *  answer and does not call it. */
+  onLanded?: (result: Result) => void;
 }
 
 export function createPolledQuery<Input, PulseInput, Pulse, Result>(
@@ -152,6 +165,7 @@ export function createPolledQuery<Input, PulseInput, Pulse, Result>(
     pulseInput,
     query,
     onError,
+    onLanded,
     swallowError,
     active = () => true,
   } = config;
@@ -397,6 +411,10 @@ export function createPolledQuery<Input, PulseInput, Pulse, Result>(
           setAnswer({ key: activeKey, v: result });
           setSettledKey(activeKey);
           if (errored() !== null) setErrored(null);
+          // And whoever must act in THIS frame acts here, with the answer in
+          // hand: the writes above are staged until the flush, so a landing
+          // read back from the graph would still be the previous one.
+          onLanded?.(result);
         },
         onError: (err) => surfaceError(activeKey, err),
         // Normal completion — the pulse ended on its own (a typed end, e.g. the

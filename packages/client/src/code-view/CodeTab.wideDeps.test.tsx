@@ -177,7 +177,7 @@ vi.mock("solid-sonner", () => ({
 }));
 
 import CodeTab from "./CodeTab";
-import { buildCodeQueries } from "./codeQueries";
+import { buildCodeQueries, createCodeListings } from "./codeQueries";
 import { setShowIgnoredFiles } from "./showIgnoredFiles";
 
 const ROOT = "/srv/code/kestrel/.worktrees/export";
@@ -290,13 +290,19 @@ const mount = (): void => {
   const host = document.createElement("div");
   document.body.append(host);
   dispose = render(() => {
+    const listings = createCodeListings();
     const built = buildCodeQueries({
       subject: () => subject,
       state: place,
       active: () => true,
       showsPick: () => false,
+      onListing: listings.notify,
     });
-    const queries: CodeQueries = { ...built, lease: () => {} };
+    const queries: CodeQueries = {
+      ...built,
+      lease: () => {},
+      listings: listings.subscribe,
+    };
     return (
       <Shown value={() => true}>
         <CodeTab

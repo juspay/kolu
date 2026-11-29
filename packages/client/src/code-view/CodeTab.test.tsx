@@ -123,6 +123,9 @@ const queries = (file: BrowseFileContent): CodeQueries => ({
   }),
   fileContent: settled(file),
   lease: () => {},
+  // Nothing in this file drives a listing landing; the seat is taken and
+  // never run.
+  listings: () => () => {},
 });
 
 const state = (mode: CodeTabView, browsing: string): CodeViewState => {

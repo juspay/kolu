@@ -69,6 +69,16 @@ export interface ScopedCodePaths {
   paths: readonly string[];
 }
 
+/** A LISTING THAT HAS JUST ANSWERED, as the read's own completion hands it
+ *  over: which of the browse listings it is, and what it read. The source
+ *  matters because the three answer different questions — the tracked file
+ *  list, the gitignored overlay, and the one level a disk-listed root shows
+ *  — and only the one the shown view actually lists can answer an open. */
+export interface CodeListingLanding {
+  source: "tracked" | "ignored" | "disk";
+  answer: ScopedCodePaths;
+}
+
 type CodeQuery<T> = Subscription<T>;
 
 /** The reads a Code view is handed. */
@@ -87,6 +97,19 @@ export interface CodeQueries {
     shown: Accessor<boolean>,
     shownPick: Accessor<string | null>,
   ) => void;
+  /** THE LISTINGS' OWN LANDINGS: run `listener` on the read's completion,
+   *  in the frame the answer is published in and BEFORE the flush, with
+   *  that answer in hand. A query set is shared by every view mounted over
+   *  it, so this is a subscription and not a seat; it returns the
+   *  unsubscribe.
+   *
+   *  What it exists for: an open raised while a listing was still pending
+   *  must land in the frame that listing arrives in, not one flush later
+   *  from an effect that read it (`codeTabOpenController.ts`'s inventory
+   *  seat). */
+  readonly listings: (
+    listener: (landing: CodeListingLanding) => void,
+  ) => () => void;
 }
 
 /** The visibility leases of ONE query set: each mounted view adds its own
@@ -129,18 +152,46 @@ export function createCodeLeases(): {
   };
 }
 
+/** THE LISTING LANDINGS OF ONE QUERY SET — a plain fan-out, NOT reactive
+ *  state: it is run from a read's own completion, before any flush, and a
+ *  signal written there would publish the thing its listeners exist to beat.
+ *  Every view mounted over the set subscribes; `notify` is what the queries
+ *  themselves call ({@link PolledQueryConfig.onLanded}). */
+export function createCodeListings(): {
+  readonly notify: (landing: CodeListingLanding) => void;
+  readonly subscribe: (
+    listener: (landing: CodeListingLanding) => void,
+  ) => () => void;
+} {
+  const listeners = new Set<(landing: CodeListingLanding) => void>();
+  return {
+    notify: (landing) => {
+      for (const listener of [...listeners]) listener(landing);
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
 /** Build one Code view's queries. `subject` names the host every read goes
  *  to and the root it reads; `state` names the mode and the selected file;
  *  `active` is when the set may read at all; `showsPick` answers whether a
  *  mounted, shown view is SHOWING a given browse pick — the leases' own
- *  {@link createCodeLeases.showsPick}, which gates the file-content read. */
+ *  {@link createCodeLeases.showsPick}, which gates the file-content read;
+ *  `onListing` is run by each browse listing on its own landing, the
+ *  {@link createCodeListings} fan-out this set's views subscribe to. */
 export function buildCodeQueries(input: {
   subject: Accessor<CodeSubject>;
   state: Pick<CodeViewState, "codeMode" | "selectedFile">;
   active: Accessor<boolean>;
   showsPick: (pick: string | null) => boolean;
-}): Omit<CodeQueries, "lease"> {
-  const { subject, state, showsPick } = input;
+  onListing: (landing: CodeListingLanding) => void;
+}): Omit<CodeQueries, "lease" | "listings"> {
+  const { subject, state, showsPick, onListing } = input;
   const host = (): HostKey => subject().host;
   const rpc = () => padiRpcOf(host());
   const streams = () => padiMap.entry(host()).streams;
@@ -257,6 +308,9 @@ export function buildCodeQueries(input: {
           ),
         ),
     onError: (err) => toast.error(`File list stream: ${err.message}`),
+    // THE LANDING, passed on in its own frame: a view with an open waiting
+    // on this listing answers it here (`CodeTab`'s inventory seat).
+    onLanded: (answer) => onListing({ source: "tracked", answer }),
   });
 
   // The root level of a folder git cannot list (a bare repository's folder),
@@ -282,6 +336,7 @@ export function buildCodeQueries(input: {
           ),
         ),
     onError: (err) => toast.error(`Folder listing: ${err.message}`),
+    onLanded: (answer) => onListing({ source: "disk", answer }),
   });
 
   // The gitignored overlay — a SEPARATE query, idle (null input) unless the
@@ -306,6 +361,7 @@ export function buildCodeQueries(input: {
           ),
         ),
     onError: (err) => toast.error(`Ignored file list: ${err.message}`),
+    onLanded: (answer) => onListing({ source: "ignored", answer }),
   });
 
   // The active file's diff — its input reads THIS set's own `activeStatus`

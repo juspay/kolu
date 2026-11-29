@@ -84,6 +84,15 @@ export interface CodeTabOpenSnapshot<Paths> {
   lister: CodeLister | null;
 }
 
+/** AN INVENTORY THAT HAS JUST ANSWERED, as its publisher hands it over —
+ *  the paths it read and the owner they belong to. There is no `pending`
+ *  leg: a landing IS the answer. */
+export interface CodeTabLandedInventory<Paths> {
+  /** Owner stamped on the landed listing, or null when it is unscoped. */
+  scope: CodeTabScope | null;
+  paths: Paths;
+}
+
 interface CodeTabOpenControllerOptions<Paths, Resolved> {
   snapshot: () => CodeTabOpenSnapshot<Paths>;
   /** THE DOOR'S LANDING SEAT (`codeDoor.ts`). The door runs what is seated
@@ -92,6 +101,26 @@ interface CodeTabOpenControllerOptions<Paths, Resolved> {
    *  frame — one frame for the request and its answer, not two. The view
    *  leaves the seat when it goes away. */
   seat: (landing: ((request: OpenInCodeTabRequest) => void) | null) => void;
+  /** THE INVENTORY'S OWN LANDING SEAT (`codeQueries.ts`'s listings). A
+   *  listing answers on its read's own completion — a stream callback,
+   *  outside the graph — and the publisher runs what is seated here from
+   *  that very stack, so an open raised while the listing was still pending
+   *  lands in the frame the listing itself lands in: one frame for the
+   *  inventory and for the selection it decides, not two.
+   *
+   *  The inventory is HANDED OVER rather than read back, and it must be:
+   *  Solid stages every write until the flush, so inside the publisher's
+   *  own frame the snapshot still reports the listing that was standing
+   *  BEFORE it answered. What the publisher just read is the only fresh
+   *  inventory there is in that frame. Everything else this landing needs —
+   *  the pending request, the shown scope — is unchanged by a listing
+   *  answering, so the snapshot is where it reads those.
+   *
+   *  Returns the unsubscribe; the view takes the seat once it has settled
+   *  and leaves it when it goes away. */
+  seatInventory: (
+    landing: (inventory: CodeTabLandedInventory<Paths>) => void,
+  ) => () => void;
   resolve: (request: OpenInCodeTabRequest, paths: Paths) => Resolved | null;
   /** Read the authoritative inventory for this request — a DESCRIPTION, so this
    *  controller cancels a superseded read by interrupting its fiber. It takes no
@@ -206,19 +235,18 @@ export function createCodeTabOpenController<Paths, Resolved>(
   /** THE ONE LANDING VERB, and it writes WHERE IT IS CALLED.
    *
    *  The latch above is synchronous, so a second resolution of the same
-   *  request is refused at once. Two callers reach this, and neither writes
+   *  request is refused at once. Three callers reach this, and none writes
    *  from inside a frame it could tear:
    *
    *  - {@link landFromInventory}, run by the door from the handler that
    *    raises the request (`options.seat`), so the pane's selection and the
    *    request that asked for it are written in ONE gesture's frame;
+   *  - {@link landLandedInventory}, run by the listing's publisher from the
+   *    stack its answer landed on (`options.seatInventory`), so an open the
+   *    inventory could not answer when it was raised is written in the
+   *    frame that inventory arrives in;
    *  - the fresh read's own fibre, which answers in a later task — a frame
-   *    of its own, because the answer itself is.
-   *
-   *  The remaining caller is the effect below, for a request whose inventory
-   *  was still pending when it was raised: that landing answers an inventory
-   *  that arrived later, and is a frame of its own for the same reason the
-   *  fresh read's is. */
+   *    of its own, because the answer itself is. */
   const complete = (request: OpenInCodeTabRequest, apply: () => void): void => {
     stopRefreshing();
     attempt = { kind: "complete", request };
@@ -231,11 +259,12 @@ export function createCodeTabOpenController<Paths, Resolved>(
    *  The snapshot is what the view holds BEFORE this gesture's writes: Solid
    *  stages a write until the flush, so the door's own four writes — the
    *  focused pane, the tab's mode, the panel's visibility and the request
-   *  itself — are not readable yet. None is needed: the request is the
-   *  argument, and the inventory a repo slot holds is not what a gesture
-   *  changes. A gesture that MOVES the view (another pane, another mode)
-   *  reads a scope that does not match the request's and lands from the
-   *  effect below instead, with the frame that costs.
+   *  itself — are not readable yet. None is needed: the request names the
+   *  place it is going (that is what those writes install), and the listing
+   *  a repo slot holds is not what a gesture changes.
+   *
+   *  A listing still pending holds nothing to answer from — that open is
+   *  landed by {@link landLandedInventory}, when the listing answers.
    *
    *  `untrack` because this runs on the CALLER's stack — a click handler,
    *  the front door's — where a tracked read would claim a dependency for
@@ -243,57 +272,76 @@ export function createCodeTabOpenController<Paths, Resolved>(
    *  this controller subscribes. */
   const landFromInventory = (request: OpenInCodeTabRequest): void => {
     const current = untrack(options.snapshot);
+    if (current.inventoryPending) return;
+    land(request, { scope: current.inventoryScope, paths: current.paths });
+  };
+
+  /** THE LATE INVENTORY'S LANDING, run by the inventory's own publisher
+   *  (`options.seatInventory`) with the listing it has just answered with.
+   *  The request was raised while that listing was pending, so the door's
+   *  landing above could not answer it; this is the frame that can, and it
+   *  is the inventory's own.
+   *
+   *  Read the other way round from the door's: there the request is the
+   *  argument and the inventory is read, here the inventory is the argument
+   *  and the request is read. Both read `untrack`ed, and for the same
+   *  reason — this runs on the publisher's stack, outside the graph, where
+   *  a tracked read would claim a dependency for whatever computation
+   *  happens to be on it. The snapshot's own inventory legs are not
+   *  consulted at all: they still describe the listing this answer
+   *  replaces. */
+  const landLandedInventory = (
+    inventory: CodeTabLandedInventory<Paths>,
+  ): void => {
+    const current = untrack(options.snapshot);
+    if (current.request === null) return;
+    land(current.request, inventory);
+  };
+
+  /** Answer this request off an inventory, whoever holds it: the request
+   *  must not already be answered (`attempt` is a plain field, so reading it
+   *  claims no dependency), and the inventory must be the one for the REPO
+   *  SLOT the request names.
+   *
+   *  The slot, not the whole scope: a listing is a fact about (host, repo,
+   *  mode) and about nothing else ({@link codeTabRepoSlotKey}), so the pane
+   *  it happened to be read beside does not decide whose open it may answer
+   *  — one repo shown in two panes has one listing. The shown scope is not
+   *  consulted at all, and must not be: the frame the front door raises in
+   *  is the frame it moves the view in, and every write there is staged
+   *  until the flush, so what the view answers with is the place being left.
+   *  A listing read for another repo, or for a mode whose inventory is a
+   *  different kind of thing, carries another slot and is refused here; the
+   *  effect below then reads the authoritative one.
+   *
+   *  The plan is taken HERE, where the caller may still read, and the write
+   *  it hands back runs in the same breath — a handler and a stream
+   *  callback are each a frame of their own. */
+  const land = (
+    request: OpenInCodeTabRequest,
+    inventory: CodeTabLandedInventory<Paths>,
+  ): void => {
+    if (attempt.kind === "complete" && attempt.request === request) return;
     if (
-      current.scope === null ||
-      !codeTabScopesEqual(current.scope, request.scope) ||
-      current.inventoryPending ||
-      current.inventoryScope === null ||
-      !codeTabScopesEqual(current.inventoryScope, request.scope)
+      inventory.scope === null ||
+      codeTabRepoSlotKey(inventory.scope) !==
+        codeTabRepoSlotKey(request.scope)
     )
       return;
-    const resolved = options.resolve(request, current.paths);
+    const resolved = options.resolve(request, inventory.paths);
     if (resolved === null) return;
-    // A handler is not an effect callback, so planning and writing here are
-    // one breath — the request and its answer land in the gesture's frame.
-    const land = options.planResolved(request, resolved, "inventory");
-    complete(request, land);
+    complete(request, options.planResolved(request, resolved, "inventory"));
   };
 
-  /** THE LATE INVENTORY'S LANDING, PLANNED IN THE COMPUTE — the request was
-   *  raised while the inventory was pending, so the door's own landing could
-   *  not answer it and the effect below is the first pass that can. Its
-   *  callback may read nothing, so the whole decision is taken here, in the
-   *  compute that already tracks the snapshot: the same guards the callback
-   *  applies, the resolve, and the view's plan. `null` is "nothing to land in
-   *  this pass".
-   *
-   *  `attempt` is a plain field, not reactive state: reading it here claims
-   *  no dependency, and the callback re-checks every guard before it writes. */
-  const planLateLanding = (
-    current: CodeTabOpenSnapshot<Paths>,
-  ): (() => void) | null => {
-    const request = current.request;
-    if (request === null) return null;
-    if (attempt.kind === "complete" && attempt.request === request) return null;
-    if (
-      current.scope === null ||
-      !codeTabScopesEqual(current.scope, request.scope) ||
-      current.inventoryPending ||
-      current.inventoryScope === null ||
-      !codeTabScopesEqual(current.inventoryScope, request.scope)
-    )
-      return null;
-    const resolved = options.resolve(request, current.paths);
-    return resolved === null
-      ? null
-      : options.planResolved(request, resolved, "inventory");
-  };
-
-  // The front door's seat is this controller's for exactly as long as it
-  // lives: taken once the view has settled, and vacated by the cleanup.
+  // Both seats are this controller's for exactly as long as it lives: taken
+  // once the view has settled, and vacated by the cleanup.
   onSettled(() => {
     options.seat(landFromInventory);
-    return () => options.seat(null);
+    const leaveInventory = options.seatInventory(landLandedInventory);
+    return () => {
+      options.seat(null);
+      leaveInventory();
+    };
   });
 
   const isCurrent = (
@@ -328,14 +376,8 @@ export function createCodeTabOpenController<Paths, Resolved>(
   };
 
   createEffect(
-    (): {
-      current: CodeTabOpenSnapshot<Paths>;
-      landLate: (() => void) | null;
-    } => {
-      const current = options.snapshot();
-      return { current, landLate: planLateLanding(current) };
-    },
-    ({ current, landLate }) => {
+    (): CodeTabOpenSnapshot<Paths> => options.snapshot(),
+    (current) => {
       const request = current.request;
 
       if (request === null) {
@@ -374,14 +416,9 @@ export function createCodeTabOpenController<Paths, Resolved>(
         retire();
       }
 
+      // Nothing to resolve against yet: the listing's own landing
+      // (`landLandedInventory`) is what answers this request when it comes.
       if (current.inventoryPending) return;
-
-      // THE LATE INVENTORY: planned in the compute above, because this
-      // callback may read nothing. A frame of its own, because the answer is.
-      if (landLate !== null) {
-        complete(request, landLate);
-        return;
-      }
 
       if (refreshingAttempt() !== null) return;
 

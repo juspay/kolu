@@ -175,6 +175,7 @@ function showMovingRoot(): {
     diff: idle(),
     fileContent: idle(),
     lease: () => {},
+    listings: () => () => {},
   };
   const door: CodeDoor = {
     pending: () => null,

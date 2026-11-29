@@ -120,6 +120,7 @@ describe("a Code view's query set", () => {
         state: { codeMode: () => "browse", selectedFile: () => null },
         active: () => true,
         showsPick: () => true,
+        onListing: () => {},
       });
       void q.localStatus.pending();
       void q.allPaths.pending();
@@ -177,6 +178,7 @@ describe("the browse file-content read follows the SHOWN pick", () => {
           },
           active: leases.shown,
           showsPick: leases.showsPick,
+          onListing: () => {},
         });
         leases.lease(() => true, shownPick);
         void q.fileContent.pending();

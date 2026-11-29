@@ -121,8 +121,12 @@ function createHarness(options?: {
   ) => Effect.Effect<Paths, unknown>;
 }) {
   const req = request("t1");
-  const [snapshot, setSnapshot] = createSignal<Snapshot>({
-    request: req,
+  // The request reaches a view the way every request does: raised on a
+  // door, which runs the controller's landing from the raise itself
+  // (`codeDoor.ts`). The raise is made below, once the view has settled and
+  // the seat is taken — which is the order the product has too.
+  const cell = codeDoorCell();
+  const [snapshot, setSnapshot] = createSignal<Omit<Snapshot, "request">>({
     scope: req.scope,
     inventoryScope: req.scope,
     paths: [],
@@ -131,6 +135,7 @@ function createHarness(options?: {
     lister: "git",
     ...options?.snapshot,
   });
+  const whole = (): Snapshot => ({ ...snapshot(), request: cell.pending() });
   const readFresh = vi.fn(options?.readFresh ?? asEffect(async () => []));
   // The landing is PLANNED: the controller asks for the write where it may
   // read, and runs it where it may not. The spy records the ask — which is
@@ -146,10 +151,23 @@ function createHarness(options?: {
   };
   const onNotFound = vi.fn();
   const onError = vi.fn();
+  /** The inventory's publisher, as this harness plays it: whatever is
+   *  seated here is run with the listing that has just answered. */
+  let inventoryLanding:
+    | ((inventory: { scope: CodeTabScope | null; paths: Paths }) => void)
+    | null = null;
   const dispose = createRoot((dispose) => {
     createCodeTabOpenController<Paths, string>({
-      snapshot,
-      seat: () => {},
+      snapshot: whole,
+      seat: (landing) => {
+        cell.seat(landing);
+      },
+      seatInventory: (landing) => {
+        inventoryLanding = landing;
+        return () => {
+          inventoryLanding = null;
+        };
+      },
       resolve: (_request, paths) =>
         paths.includes("new.ts") ? "new.ts" : null,
       readFresh,
@@ -159,14 +177,28 @@ function createHarness(options?: {
     });
     return dispose;
   });
+  flush();
+  cell.raise(req);
   return {
     req,
     readFresh,
     onResolved,
     onNotFound,
     onError,
-    patchSnapshot: (patch: Partial<Snapshot>) =>
+    patchSnapshot: (patch: Partial<Omit<Snapshot, "request">>) =>
       setSnapshot((current) => ({ ...current, ...patch })),
+    /** THE LISTING ANSWERS: published and landed from the one stack, the
+     *  shape `createPolledQuery` writes in. */
+    landInventory: (paths: Paths, scope: CodeTabScope | null = req.scope) => {
+      setSnapshot((current) => ({
+        ...current,
+        paths,
+        inventoryScope: scope,
+        inventoryPending: false,
+      }));
+      inventoryLanding?.({ scope, paths });
+      flush();
+    },
     dispose,
   };
 }
@@ -215,7 +247,8 @@ describe("createCodeTabOpenController", () => {
     expect(h.readFresh).not.toHaveBeenCalled();
     expect(h.onNotFound).not.toHaveBeenCalled();
 
-    h.patchSnapshot({ scope: h.req.scope, paths: ["new.ts"] });
+    h.patchSnapshot({ scope: h.req.scope });
+    h.landInventory(["new.ts"]);
     await tick();
     expect(h.onResolved).toHaveBeenCalledOnce();
     expect(h.onResolved).toHaveBeenCalledWith(h.req, "new.ts", "inventory");
@@ -230,10 +263,10 @@ describe("createCodeTabOpenController", () => {
     h.dispose();
   });
 
-  it("does not resolve retained paths stamped for another owner", async () => {
+  it("does not resolve retained paths read for another repo", async () => {
     const h = createHarness({
       snapshot: {
-        inventoryScope: scope("t2"),
+        inventoryScope: { ...scope("t2"), repoRoot: "/other-repo" },
         paths: ["new.ts"],
       },
       readFresh: asEffect(async () => []),
@@ -243,6 +276,21 @@ describe("createCodeTabOpenController", () => {
     expect(h.readFresh).toHaveBeenCalledOnce();
     expect(h.onResolved).not.toHaveBeenCalled();
     expect(h.onNotFound).toHaveBeenCalledOnce();
+    h.dispose();
+  });
+
+  it("resolves off a listing read beside another pane of the same repo", async () => {
+    // A listing is a fact about the repo slot (host, repo, mode), not about
+    // the pane that happened to be focused when it was read
+    // (`codeTabRepoSlotKey`) — which is what lets an open raised as focus
+    // moves between two panes of one repo land in the gesture's own frame,
+    // where the pane it is moving TO is not readable yet.
+    const h = createHarness({
+      snapshot: { inventoryScope: scope("t2"), paths: ["new.ts"] },
+    });
+    await tick();
+    expect(h.onResolved).toHaveBeenCalledWith(h.req, "new.ts", "inventory");
+    expect(h.readFresh).not.toHaveBeenCalled();
     h.dispose();
   });
 
@@ -314,6 +362,7 @@ describe("createCodeTabOpenController", () => {
           lister: "git",
         }),
         seat: () => {},
+        seatInventory: () => () => {},
         resolve: (_request, paths) =>
           paths.includes("new.ts") ? "new.ts" : null,
         readFresh: () => Deferred.await(gate),
@@ -361,6 +410,7 @@ describe("createCodeTabOpenController", () => {
           lister: "git",
         }),
         seat: () => {},
+        seatInventory: () => () => {},
         resolve: (_request, paths) =>
           paths.includes("new.ts") ? "new.ts" : null,
         readFresh: (_request, from) => {
@@ -400,10 +450,14 @@ describe("createCodeTabOpenController", () => {
     dispose();
   });
 
-  it("takes the front door's seat once settled and vacates it on disposal", () => {
+  it("takes both landing seats once settled and leaves them on disposal", () => {
     const req = request("t1");
-    // Every seat call in order: a function is "took", `null` is "vacated".
-    const seated: Array<"took" | "vacated"> = [];
+    // Every seat call in order: a function is "took", `null` is "vacated";
+    // the inventory's seat hands back its own leave instead of taking
+    // `null`, so it says so in its own words.
+    const seated: Array<
+      "took" | "vacated" | "took-inventory" | "left-inventory"
+    > = [];
     const dispose = createRoot((dispose) => {
       createCodeTabOpenController<readonly string[], string>({
         snapshot: (): CodeTabOpenSnapshot<readonly string[]> => ({
@@ -416,6 +470,10 @@ describe("createCodeTabOpenController", () => {
           lister: "git",
         }),
         seat: (lander) => seated.push(lander === null ? "vacated" : "took"),
+        seatInventory: () => {
+          seated.push("took-inventory");
+          return () => seated.push("left-inventory");
+        },
         resolve: () => null,
         readFresh: () => Effect.succeed([]),
         planResolved: () => () => {},
@@ -424,16 +482,21 @@ describe("createCodeTabOpenController", () => {
       });
       return dispose;
     });
-    // The seat belongs to a view that has settled: the controller's body has
+    // The seats belong to a view that has settled: the controller's body has
     // run, and nothing has been seated yet.
     expect(seated, "before the settle").toEqual([]);
     flush();
-    expect(seated, "after the settle").toEqual(["took"]);
+    expect(seated, "after the settle").toEqual(["took", "took-inventory"]);
 
-    // And the teardown vacates exactly once, after it was taken.
+    // And the teardown leaves both exactly once, after they were taken.
     dispose();
     flush();
-    expect(seated, "through the disposal").toEqual(["took", "vacated"]);
+    expect(seated, "through the disposal").toEqual([
+      "took",
+      "took-inventory",
+      "vacated",
+      "left-inventory",
+    ]);
     expect(takeSolidDiagnostics()).toEqual([]);
   });
 
@@ -455,6 +518,12 @@ describe("createCodeTabOpenController", () => {
         }),
         seat: (next) => {
           lander = next;
+        },
+        seatInventory: (next) => {
+          lander = next;
+          return () => {
+            lander = null;
+          };
         },
         resolve: () => null,
         readFresh: () => Effect.succeed([]),
@@ -504,7 +573,7 @@ describe("createCodeTabOpenController — the landing writes at the cause", () =
    *  victim, the shape of `CodeTab`'s `selectedRange`. The inventory already
    *  holds every file these opens ask for, which is what a repo slot the
    *  view has listed looks like. */
-  const pane = (tile: string) => {
+  const pane = (tile: string, options?: { inventoryPending?: boolean }) => {
     panel.activeId = tile;
     const rp = useRightPanel();
     rp.code.planSelectedFile("browse", "seed.ts")();
@@ -516,15 +585,47 @@ describe("createCodeTabOpenController — the landing writes at the cause", () =
       mode: "browse",
     };
     const cell = codeDoorCell();
+    /** What the repo slot's listing says once it has answered. */
+    const listed: Paths = ["seed.ts", ...PICKS];
+    // A pane whose listing has not answered yet holds NOTHING and says so —
+    // the state a Code view is in between mounting and its first
+    // `fs.listAll` landing, where the door's own landing cannot answer an
+    // open at all.
+    const pending = options?.inventoryPending === true;
+    const [inventoryPending, setInventoryPending] = createSignal(pending);
+    const [paths, setPaths] = createSignal<Paths>(pending ? [] : listed);
+    /** THE SEAT THE PUBLISHER RUNS: the controller's landing for the
+     *  inventory's own arrival, taken for as long as the view lives. */
+    let inventoryLanding:
+      | ((inventory: { scope: CodeTabScope | null; paths: Paths }) => void)
+      | null = null;
     const snapshot = (): Snapshot => ({
       request: cell.pending(),
       scope: paneScope,
       inventoryScope: paneScope,
-      paths: ["seed.ts", ...PICKS],
-      inventoryPending: false,
+      paths: paths(),
+      inventoryPending: inventoryPending(),
       includeIgnored: false,
       lister: "git",
     });
+    /** THE LISTING'S OWN LANDING, the shape `createPolledQuery` writes in:
+     *  the answer is published and the view's landing is run from the same
+     *  stack, before the flush — one frame for the inventory and for the
+     *  open it finally answers. */
+    const landInventory = () => {
+      setPaths(listed);
+      setInventoryPending(false);
+      inventoryLanding?.({ scope: paneScope, paths: listed });
+      flush();
+    };
+    /** THE SLOT RE-KEYS: a repo slot with no answer for its new key is blank
+     *  and pending from the instant the key is written
+     *  (`createPolledQuery`), which is the state an open can arrive in. */
+    const relist = () => {
+      setPaths([]);
+      setInventoryPending(true);
+      flush();
+    };
     /** THE GESTURE: a click on a file link in this pane, which raises the
      *  request on this pane's door (`openInCodeTab.ts`). */
     const open = (path: string) => {
@@ -544,16 +645,38 @@ describe("createCodeTabOpenController — the landing writes at the cause", () =
         () => {},
         { name: "paintShownFrame" },
       );
-    return { rp, snapshot, seat: cell.seat, open, watch };
+    return {
+      rp,
+      snapshot,
+      seat: cell.seat,
+      seatInventory: (
+        landing: (inventory: {
+          scope: CodeTabScope | null;
+          paths: Paths;
+        }) => void,
+      ) => {
+        inventoryLanding = landing;
+        return () => {
+          inventoryLanding = null;
+        };
+      },
+      open,
+      relist,
+      landInventory,
+      watch,
+    };
   };
 
   it("lands an inventory open in the gesture's own frame", () => {
-    const { rp, snapshot, seat, open, watch } = pane("open-at-cause-tile");
+    const { rp, snapshot, seat, seatInventory, open, watch } = pane(
+      "open-at-cause-tile",
+    );
     const dispose = createRoot((dispose) => {
       watch();
       createCodeTabOpenController<Paths, string>({
         snapshot,
         seat,
+        seatInventory,
         resolve: (request, paths) =>
           paths.includes(request.ref.path) ? request.ref.path : null,
         readFresh: asEffect(async () => []),
@@ -588,6 +711,58 @@ describe("createCodeTabOpenController — the landing writes at the cause", () =
     // ONE run of the real reader per open, and nothing for the judge to
     // say: no relay, no deferral.
     expect(frames).toEqual([1, 1, 1, 1, 1]);
+    expect(takeSolidDiagnostics()).toEqual([]);
+    dispose();
+  });
+
+  it("lands a late inventory in the listing's own frame", () => {
+    // THE LATE INVENTORY: the open is raised while the repo slot's listing
+    // is still pending, so the door's own landing cannot answer it — the
+    // listing's arrival is what can, and it is a write with a writer. Same
+    // five-open shape as the case above, same real panel writer and same
+    // victim, three times: re-key the slot (blank and pending), click, then
+    // let the listing answer.
+    const { rp, snapshot, seat, seatInventory, open, relist, landInventory, watch } =
+      pane("open-late-tile", { inventoryPending: true });
+    const dispose = createRoot((dispose) => {
+      watch();
+      createCodeTabOpenController<Paths, string>({
+        snapshot,
+        seat,
+        seatInventory,
+        resolve: (request, paths) =>
+          paths.includes(request.ref.path) ? request.ref.path : null,
+        readFresh: asEffect(async () => []),
+        planResolved: (_request, resolved) =>
+          rp.code.planSelectedFile("browse", resolved),
+        onNotFound: () => {},
+        onError: () => {},
+      });
+      return dispose;
+    });
+    flush();
+    expect(
+      takeSolidDiagnostics().map(
+        (e) => `[${e.severity}] ${e.code} ${e.message}`,
+      ),
+    ).toEqual([]);
+    const frames: number[] = [];
+
+    for (const path of PICKS.slice(0, 3)) {
+      relist();
+      open(path);
+      // Nothing can answer yet: the pane holds no listing at all.
+      expect(rp.code.selectedFile("browse")).not.toBe(path);
+      const seen = runs.get("shownFrame") ?? 0;
+      landInventory();
+      // The pane shows it on the listing's own frame.
+      expect(rp.code.selectedFile("browse")).toBe(path);
+      frames.push((runs.get("shownFrame") ?? 0) - seen);
+    }
+
+    // ONE run of the real reader for the landing, and nothing for the judge
+    // to say: the inventory and the selection it decides are one frame.
+    expect(frames).toEqual([1, 1, 1]);
     expect(takeSolidDiagnostics()).toEqual([]);
     dispose();
   });
@@ -648,12 +823,14 @@ describe("createCodeTabOpenController — the landing writes at the cause", () =
   // read, with the REAL panel writer behind the landing and the drain
   // asserted empty.
   it("lands a fresh read's answer with nothing read in the effect phase", async () => {
-    const { rp, snapshot, seat, open, watch } = pane("open-fresh-tile");
+    const { rp, snapshot, seat, seatInventory, open, watch } =
+      pane("open-fresh-tile");
     const dispose = createRoot((dispose) => {
       watch();
       createCodeTabOpenController<Paths, string>({
         snapshot,
         seat,
+        seatInventory,
         // The retained inventory never holds the asked-for path, so every
         // open goes to the fresh read.
         resolve: (request, paths) =>

@@ -203,6 +203,7 @@ it("hands the tree one gitStatus, expandPaths and lazyDirectories reference acro
     diff: settled<never>(undefined),
     fileContent: settled(TEXT),
     lease: () => {},
+    listings: () => () => {},
   };
   const place = state();
   dispose = render(
@@ -269,6 +270,7 @@ it("hands the tree the same frame when a pulse re-emits the SAME paths", () => {
     diff: settled<never>(undefined),
     fileContent: settled(TEXT),
     lease: () => {},
+    listings: () => () => {},
   };
   const place = state();
   dispose = render(
