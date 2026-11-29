@@ -684,13 +684,11 @@ describe("createPolledQuery", () => {
     // The faces are derived through `shownKey()`, which reads `active()` and the
     // standing input key — and an effect's apply arm runs on every re-run of its
     // compute, equal value or not. Wiring `onError` to `error()` therefore raised
-    // a fresh toast on every mode switch once a read had failed, forever — three
-    // calls for the one failure here (1 → 2 → 3 over two away-and-back switches:
-    // nothing LANDS in this fixture, so no key is answered for, the paused
-    // `shownKey()` matches no failure and only each resume re-raises). A landed-
-    // then-failed key pauses onto its own failure too, and makes it five. It is
-    // wired to the failure itself, so the callback moves only when a read fails
-    // or a landing retires it.
+    // a fresh toast on every mode switch once a read had failed, forever: the
+    // failure here stands for the key this query pauses on, so BOTH the pause
+    // and the resume of each away-and-back switch re-ran the face. It is wired
+    // to the failure itself, so the callback moves only when a read fails or a
+    // landing retires it.
     const seen: string[] = [];
     const errAfterSwitches = await new Promise<string | undefined>(
       (resolve) => {
@@ -727,5 +725,54 @@ describe("createPolledQuery", () => {
     );
     expect(seen).toEqual(["boom"]); // ONE call — three before the fix
     expect(errAfterSwitches).toBe("boom"); // the face still stands for the key
+  });
+
+  it("active pause gate: a key whose only answer FAILED keeps that failure while paused", async () => {
+    // The contract in the header: "one whose last answer FAILED re-shows that
+    // failure, settled, until the resumed pulse's first frame retires it".
+    // `shownKey()` consulted the held VALUE only, so a query that never landed
+    // anything — only a failure — fell to `null` on pause: the error panel
+    // blanked and `pending()` went back to true, a spinner over a read that
+    // had already answered. Master held the failure across the switch too.
+    const res = await new Promise<{
+      beforePause: { err: string | undefined; pending: boolean };
+      whilePaused: { err: string | undefined; pending: boolean };
+      onResume: { err: string | undefined; pending: boolean };
+    }>((resolve) => {
+      createRoot(async (dispose) => {
+        const [active, setActive] = createSignal(true);
+        const { live, pulseProc, pulse } = fakeStream();
+        const q = createPolledQuery({
+          input: () => ({ repoPath: "A" }),
+          live,
+          pulseProc,
+          pulseInput: (i) => ({ repoPath: i.repoPath }),
+          query: asEffect(async () => {
+            throw new Error("boom");
+          }),
+          active,
+        });
+        await settle();
+        pulse(); // the one read, and it fails
+        await settle();
+        const beforePause = { err: q.error()?.message, pending: q.pending() };
+
+        setActive(false);
+        await settle();
+        const whilePaused = { err: q.error()?.message, pending: q.pending() };
+
+        setActive(true);
+        await settle();
+        const onResume = { err: q.error()?.message, pending: q.pending() };
+
+        resolve({ beforePause, whilePaused, onResume });
+        dispose();
+      });
+    });
+    expect(res.beforePause).toEqual({ err: "boom", pending: false });
+    // FROZEN, like a landed value: the failure is still the answer to the key
+    // this query is paused on.
+    expect(res.whilePaused).toEqual({ err: "boom", pending: false });
+    expect(res.onResume).toEqual({ err: "boom", pending: false });
   });
 });

@@ -186,6 +186,13 @@ export function createPolledQuery<Input, PulseInput, Pulse, Result>(
     key: string;
     error: Error;
   } | null>(null);
+  // THE KEY THE LAST LANDING ANSWERED FOR, whichever channel carried it. Both
+  // a value and a failure are answers, and they are held in two signals whose
+  // stamps can differ (a landed key A, then a failed key B), so neither one on
+  // its own says which answer is the standing one. This does, and it is what
+  // the PAUSED faces read: a query whose only answer was a failure stays on
+  // that failure instead of falling back to blank-and-pending.
+  const [settledKey, setSettledKey] = createSignal<string | null>(null);
   // Mirrors `createSubscription`'s typed-end fact: holds the key whose PULSE
   // stream (the thing that would ever tell this query to requery again) ended
   // normally — never an abort (an input change / teardown). Without it, this
@@ -216,6 +223,7 @@ export function createPolledQuery<Input, PulseInput, Pulse, Result>(
     // Caller-classified benign transient (e.g. the viewed file was deleted).
     if (swallowError?.(err)) return;
     setErrored({ key, error: err });
+    setSettledKey(key);
   }
 
   // The requery-per-pulse-frame loop (subscribe pulse → requery → emit, with
@@ -249,12 +257,14 @@ export function createPolledQuery<Input, PulseInput, Pulse, Result>(
   );
 
   /** THE KEY THE FACES ANSWER FOR — the standing input's while this query is
-   *  the shown one, and the stamp the held answer already carries while it is
-   *  PAUSED. Pausing freezes what a background host publishes: its input can
-   *  still tick (it reads shared state), and a switch-BACK must find the held
-   *  value, not a blank the pause itself caused. */
+   *  the shown one, and the stamp of the LAST LANDING while it is PAUSED,
+   *  whether that landing was a value or a failure. Pausing freezes what a
+   *  background host publishes: its input can still tick (it reads shared
+   *  state), and a switch-BACK must find the answer it had — the held value,
+   *  or the failure that was the only answer this key ever got — not a blank
+   *  the pause itself caused. */
   const shownKey = (): string | null =>
-    active() ? inputState().key : (answer()?.key ?? null);
+    active() ? inputState().key : settledKey();
 
   /** THE FOUR FACES, all derived against that key.
    *
@@ -385,6 +395,7 @@ export function createPolledQuery<Input, PulseInput, Pulse, Result>(
           // update IN PLACE rather than a blank. A fresh answer retires the
           // failure that stood for this key.
           setAnswer({ key: activeKey, v: result });
+          setSettledKey(activeKey);
           if (errored() !== null) setErrored(null);
         },
         onError: (err) => surfaceError(activeKey, err),
