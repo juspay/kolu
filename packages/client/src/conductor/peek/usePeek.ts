@@ -1,6 +1,7 @@
 import type { TerminalId } from "kolu-common/surface";
 import type { WorkMember, WorkRole } from "kolu-work";
-import { type Accessor, createSignal, onSettled } from "solid-js";
+import { type Accessor, createSignal } from "solid-js";
+import { createHandUp } from "../../createHandUp";
 import { splitMemberRef } from "../memberRef";
 import { membersIn } from "../workReadings";
 
@@ -10,28 +11,14 @@ export interface PeekTarget {
   readonly id: TerminalId;
 }
 
-/** A window's typing derivation, BOXED: `createSignal`'s function form is a
- *  writable memo, so an accessor has to be carried as a value. */
-interface TypingSource {
-  readonly read: Accessor<boolean>;
-}
-
-/** No window is up, so nobody is typing in one. */
-const NOT_TYPING: TypingSource = { read: () => false };
-
 const [target, setTarget] = createSignal<PeekTarget | null>(null);
 /** THE OPEN WINDOW'S OWN TYPING DERIVATION, not a copy of its answer: the
- *  window hands `focused() && mayType()` up here for as long as it is up
+ *  window lends `focused() && mayType()` up here for as long as it is up
  *  ({@link usePeekTyping}), so a reader here is in the same flush as the
  *  window's own readers. Relaying the VALUE through an effect would paint the
  *  Esc hint and the dialog's Esc gate a flush behind the terminal that took
- *  the keyboard.
- *
- *  This is module state the dialog and the foot read, so the window does not
- *  write it from its body: the hand-up is an `onSettled` registration under
- *  the window's own owner, which lands inside the same flush and is taken
- *  back by the cleanup it returns. */
-const [typingSource, setTypingSource] = createSignal<TypingSource>(NOT_TYPING);
+ *  the keyboard. With no window up, nobody is typing in one. */
+const typing = createHandUp(false);
 
 export const peekTarget: Accessor<PeekTarget | null> = target;
 
@@ -40,25 +27,20 @@ export function openPeek(next: PeekTarget): void {
   setTarget(next);
 }
 
-/** Close the peek, dropping the typing lock with it. The Fit width choice is
+/** Close the peek, dropping the typing lock with it — taken back HERE and
+ *  not left to the window's own disposal, because the lock is read in the
+ *  frames the window is still being torn down in. The Fit width choice is
  *  NOT the window's: it is the one shared by every pane (`../fitWidth`). */
 export function closePeek(): void {
   setTarget(null);
-  setTypingSource(NOT_TYPING);
+  typing.withdraw();
 }
 
 /** Does the peek's terminal hold the keyboard? */
-export const peekTyping: Accessor<boolean> = () => typingSource().read();
+export const peekTyping = typing.read;
 
-/** Hand the window's typing derivation up for the length of the window. */
-export function usePeekTyping(source: Accessor<boolean>): void {
-  onSettled(() => {
-    const mine: TypingSource = { read: source };
-    setTypingSource(mine);
-    return () =>
-      setTypingSource((current) => (current === mine ? NOT_TYPING : current));
-  });
-}
+/** The window lends its typing derivation up for as long as it is up. */
+export const usePeekTyping = typing.offer;
 
 /** One tab of the peek: a member of the target's work. */
 export interface PeekTab {

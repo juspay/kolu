@@ -31,7 +31,7 @@ const ConductorLook: Component<{
   // view being read.
   useTips().announceTip(
     CONTEXTUAL_TIPS.conductorLook,
-    () => shown() && lookable(),
+    () => shown() && live(),
   );
 
   const status = createMemo(() => terminalStatus(standing()));

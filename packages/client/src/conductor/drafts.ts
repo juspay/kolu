@@ -8,7 +8,8 @@
  *  is the honest boundary for text the server was never told about. */
 
 import type { ConductorAttachment } from "kolu-common/conductor";
-import { createSignal, createStore, onSettled } from "solid-js";
+import { createSignal, createStore } from "solid-js";
+import { createHandUp } from "../createHandUp";
 import { armedMentionText } from "./mentions";
 import { forgetThumbnail } from "./thumbnails";
 
@@ -167,33 +168,19 @@ export function unsettleComposerAttachments(): void {
  *  composer cannot reach it. A fact both can read settles the order without
  *  either listening for the other.
  *
- *  THE COMPOSER HANDS UP ITS DERIVATION, not an answer copied out of it
- *  ({@link offerCompletionOpen}, as the peek window hands up its typing
- *  derivation in `peek/usePeek.ts`). Relaying the VALUE through an effect put
- *  this fact one flush behind the menu it is about, so an `Escape` arriving in
- *  the flush the menu opens in was judged against the menu being shut — the
- *  very race the shared fact exists to settle. The hand-up itself is an
- *  `onSettled` registration under the composer's own owner, not a write from
- *  its body: this is module state the pane reads, and the settle lands inside
- *  the same flush the body runs in.
+ *  THE COMPOSER LENDS ITS DERIVATION UP, not an answer copied out of it
+ *  ({@link createHandUp}). Relaying the VALUE through an effect put this fact
+ *  one flush behind the menu it is about, so an `Escape` arriving in the
+ *  flush the menu opens in was judged against the menu being shut — the very
+ *  race the shared fact exists to settle. With no composer there is no menu.
  */
-const SHUT = { read: () => false };
-const [completionSource, setCompletionSource] = createSignal<{
-  readonly read: () => boolean;
-}>(SHUT);
+const completion = createHandUp(false);
 
-export const completionOpen = (): boolean => completionSource().read();
+export const completionOpen = completion.read;
 
-/** Hand the composer's "is a menu open" derivation up for as long as the
- *  composer is mounted. With no composer there is no menu. */
-export function offerCompletionOpen(read: () => boolean): void {
-  onSettled(() => {
-    const mine = { read };
-    setCompletionSource(mine);
-    return () =>
-      setCompletionSource((current) => (current === mine ? SHUT : current));
-  });
-}
+/** The composer lends its "is a menu open" derivation up for as long as it
+ *  is mounted. */
+export const offerCompletionOpen = completion.offer;
 
 /** Drop a terminal's `@name` into the box — the tile action's landing. The
  *  words already there are kept: arming is an addition to what you were saying,
