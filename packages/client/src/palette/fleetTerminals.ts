@@ -26,6 +26,7 @@ import {
 } from "@kolu/padi-client/surface";
 import { unenrolledStreamCall } from "@kolu/surface/client";
 import {
+  copyKeys,
   createReactiveSubscription,
   joinRows,
   sameMembers,
@@ -341,19 +342,13 @@ const useFleetHosts = createSharedRoot(() => {
       // THE CENSUS AS A PLAIN VALUE, FOLDED ONCE FOR THE HOST. `rosterHolds`
       // WALKS the roster's id list, and that list is a subscription's STORE
       // array — so every reader of a standing paid its `length` leaf and an
-      // index leaf per terminal on the host, on the READER's own scope. A
-      // work with a few hundred members, or any fold asking a standing per
-      // row, was past Solid's 200-source `WIDE_SCOPE_DEPS` judge on that
-      // alone. The copy is a `mapArray` (two sources, flat, raw slots), and
-      // every standing below reads the copy — one source, any fleet size.
-      const censusIds = mapArray(
-        () => {
-          const now = roster.value();
-          return now !== undefined && rosterIsEstablished(now) ? now.ids : [];
-        },
-        (id) => id,
-        { name: "fleetCensusIds" },
-      );
+      // index leaf per terminal on the host, on the READER's own scope.
+      // `copyKeys` takes that walk once, here; every standing below reads the
+      // copy — one source, any fleet size.
+      const censusIds = copyKeys("fleetCensusIds", () => {
+        const now = roster.value();
+        return now !== undefined && rosterIsEstablished(now) ? now.ids : [];
+      });
       const census = createMemo(
         (): PadiRoster | undefined => {
           const now = roster.value();

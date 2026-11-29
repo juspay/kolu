@@ -19,8 +19,8 @@ import type { TerminalId } from "kolu-common/surface";
 import { createEffect, createRoot, createSignal, flush } from "solid-js";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  forgetHostIndex,
-  registerHostFacts,
+  dropHostLease,
+  leaseHost,
   liveAskingTotal,
   type HostMarks,
   hostFrame,
@@ -33,7 +33,7 @@ const A = "t-a" as TerminalId;
 
 beforeEach(() => {
   setHostMarked(HOST, false);
-  forgetHostIndex(HOST);
+  dropHostLease(HOST, "facts", "index");
 });
 
 /** Count how many times a reactive read of `fn` re-runs, driving `steps`
@@ -78,7 +78,8 @@ function fixture(initial: Partial<Omit<HostMarks, "unseenFinished">> = {}) {
   // Separate source signals, like the urgency and activity subscriptions.
   const [byClass, setByClass] = createSignal(frame().byClass);
   const [liveIds, setLiveIds] = createSignal(frame().liveIds);
-  registerHostFacts(HOST, () => ({
+  leaseHost(HOST, {
+    facts: () => ({
     get byClass() {
       return byClass();
     },
@@ -91,7 +92,8 @@ function fixture(initial: Partial<Omit<HostMarks, "unseenFinished">> = {}) {
     get reported() {
       return frame().reported;
     },
-  }));
+    }),
+  });
   setHostMarked(HOST, true);
   // Registration and the first marks write are staged; flush them so a reader
   // built next starts from a settled frame rather than counting the setup's

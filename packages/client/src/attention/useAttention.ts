@@ -127,12 +127,12 @@ import {
 import { attentionChannels } from "./channels";
 import { createConductorBell } from "./conductorAsks";
 import {
-  forgetHostUnseen,
+  dropHostLease,
   hostAskingIds,
   hostFrame,
   liveAskingTotal,
   markedHosts,
-  registerHostUnseen,
+  leaseHost,
 } from "./attentionMarks";
 import { registerAttentionJump } from "./attentionNav";
 import { isInFront } from "./attentionWatched";
@@ -528,13 +528,13 @@ export function useAttention(deps: AttentionDeps): {
     );
     // The quiet dot, leased to every surface that draws it — a READ of this
     // fold, never a copy of it.
-    registerHostUnseen(encHost, () => folded().unseen.size);
+    leaseHost(encHost, { unseen: () => folded().unseen.size });
     createEffect(folded, ({ observation }) => {
       if (observation === null) return;
       core.observe(encHost, observation);
     });
     onCleanup(() => {
-      forgetHostUnseen(encHost);
+      dropHostLease(encHost, "unseen");
       core.forgetHost(encHost);
     });
     return null;

@@ -48,6 +48,7 @@ import {
   onCleanup,
   onSettled,
 } from "solid-js";
+import { copyKeys } from "@kolu/surface/solid";
 import { createSharedRoot } from "../createSharedRoot";
 import { hostKeys, interpretClientError, padiMap } from "../wire";
 import {
@@ -57,9 +58,8 @@ import {
   urgencyListOf,
 } from "@kolu/padi-client/attention";
 import {
-  forgetHostIndex,
-  registerHostIndex,
-  registerHostFacts,
+  dropHostLease,
+  leaseHost,
   terminalAttention,
   terminalClass,
   setHostMarked,
@@ -121,37 +121,29 @@ export const useAttentionFacts = createSharedRoot(() => {
       // reads, so this mirror and any other consumer of the same surface
       // translate the wire identically.
       //
-      // Copied with `mapArray`, never a spread. `.use()` hands back a
+      // Copied through `copyKeys`, never a spread: `.use()` hands back a
       // `reconcile` proxy that mutates in place across ticks, so the copy is
-      // what makes a held reading hold still — and the SHAPE of the copy is
-      // what keeps this scope narrow: spreading a store array subscribes the
-      // scope to a leaf per id, so four classes plus the live set put this
-      // mirror past Solid's 200-source `WIDE_SCOPE_DEPS` judge at about 190
-      // terminals on one host. `mapArray` reads the array's container node and
-      // walks its raw slots untracked — a flat handful of sources at any fleet
-      // size — and hands back a plain array.
-      const copyOf = (klass: FrameClass): Accessor<TerminalId[]> =>
-        mapArray(
-          () => {
-            const value = urgency();
-            return value?.settled === true
-              ? urgencyListOf(value, klass)
-              : NO_IDS;
-          },
-          (id) => id,
-          { name: `attentionFacts.${klass}` },
-        );
+      // what makes a held reading hold still, and the copy's shape is what
+      // keeps this scope narrow — four class lists plus the live set, read
+      // per id, is the dependency width that helper's own header owns.
+      const copyOf = (klass: FrameClass): Accessor<readonly TerminalId[]> =>
+        copyKeys(`attentionFacts.${klass}`, () => {
+          const value = urgency();
+          return value?.settled === true ? urgencyListOf(value, klass) : NO_IDS;
+        });
       // Spelled out per class rather than folded over `FRAME_CLASSES`: the
       // record type makes a sixth class a compile error here instead of a
       // silently missing list.
-      const copies: Record<FrameClass, Accessor<TerminalId[]>> = {
+      const copies: Record<FrameClass, Accessor<readonly TerminalId[]>> = {
         asking: copyOf("asking"),
         working: copyOf("working"),
         linger: copyOf("linger"),
         finished: copyOf("finished"),
       };
       const byClass = createMemo(
-        (previous: Record<FrameClass, TerminalId[]> = emptyByClass()) =>
+        (
+          previous: Record<FrameClass, readonly TerminalId[]> = emptyByClass(),
+        ) =>
           settled()
             ? {
                 asking: copies.asking(),
@@ -162,14 +154,9 @@ export const useAttentionFacts = createSharedRoot(() => {
             : previous,
         { name: "attentionFacts.byClass" },
       );
-      // The live set is a store array too, so it is copied the same way and
-      // for the same two reasons.
-      const liveCopy = mapArray(
-        () => activity() ?? NO_IDS,
-        (id) => id,
-        {
-          name: "attentionFacts.liveCopy",
-        },
+      // The live set is a store array too, so it is copied the same way.
+      const liveCopy = copyKeys("attentionFacts.liveCopy", () =>
+        activity() ?? NO_IDS,
       );
       const liveIds = createMemo(
         (previous: readonly TerminalId[] = []): readonly TerminalId[] =>
@@ -183,7 +170,8 @@ export const useAttentionFacts = createSharedRoot(() => {
           activity.pending() ? previous : previous || settled(),
         { name: "attentionFacts.reported" },
       );
-      registerHostFacts(encHost, () => ({
+      leaseHost(encHost, {
+        facts: () => ({
         get reported() {
           return reported();
         },
@@ -196,19 +184,21 @@ export const useAttentionFacts = createSharedRoot(() => {
         get live() {
           return live();
         },
-      }));
+        }),
+        index: createAttentionIndex(byClass, liveIds),
+      });
       // Publish membership, independent of the live facts above. A store write
       // cannot happen in this mapper's own computation, so it lands in the
       // settled (imperative) phase of this host's owner.
       onSettled(() => {
         setHostMarked(encHost, true);
       });
-      registerHostIndex(encHost, createAttentionIndex(byClass, liveIds));
+
       // Host left the pool — drop its whole record, the index whose memos
       // are disposed with this owner, and what this browser saved about its
       // attention (a page reload does not run this). The ONE deleter.
       onCleanup(() => {
-        forgetHostIndex(encHost);
+        dropHostLease(encHost, "facts", "index");
         setHostMarked(encHost, false);
         forgetAttentionRecord(encHost);
       });

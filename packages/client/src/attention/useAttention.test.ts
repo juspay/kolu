@@ -75,7 +75,7 @@ vi.mock("../attentionNotify", () => ({
 }));
 
 import { fleetTerminalRef } from "kolu-mcp/fleetRef";
-import { hostMarks, registerHostFacts, setHostMarked } from "./attentionMarks";
+import { hostMarks, leaseHost, setHostMarked } from "./attentionMarks";
 import { holdConductorScreen } from "./conductorScreens";
 import { attentionRecordOf } from "./savedAttention";
 import { useAttention } from "./useAttention";
@@ -93,12 +93,14 @@ function drivenHost(encHost: string) {
     linger: TerminalId[];
     finished: TerminalId[];
   }>({ asking: [], working: [], linger: [], finished: [] });
-  registerHostFacts(encHost, () => ({
-    reported: true,
-    live: true,
-    liveIds: [],
-    byClass: frame(),
-  }));
+  leaseHost(encHost, {
+    facts: () => ({
+      reported: true,
+      live: true,
+      liveIds: [],
+      byClass: frame(),
+    }),
+  });
   setHostMarked(encHost, true);
   return {
     finish: (id: TerminalId) =>
@@ -391,12 +393,14 @@ it("a resumed first frame raises no mark before the preferences have arrived, no
   wire.alerts = alerts;
   // The host's facts and its membership are published OUTSIDE the owner: a
   // store write inside an owned scope is a Solid 2 error.
-  registerHostFacts("local", () => ({
-    reported: true,
-    live: true,
-    liveIds: [],
-    byClass: { asking: [], working: [], linger: [], finished: [A] },
-  }));
+  leaseHost("local", {
+    facts: () => ({
+      reported: true,
+      live: true,
+      liveIds: [],
+      byClass: { asking: [], working: [], linger: [], finished: [A] },
+    }),
+  });
   setHostMarked("local", true);
   const dispose = createRoot((disposeRoot) => {
     useAttention({

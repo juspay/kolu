@@ -94,7 +94,7 @@ vi.mock("../attentionNotify", () => ({
   },
 }));
 
-import { hostMarks, registerHostFacts, setHostMarked } from "./attentionMarks";
+import { hostMarks, leaseHost, setHostMarked } from "./attentionMarks";
 import { attentionRecordOf } from "./savedAttention";
 import { useAttention } from "./useAttention";
 
@@ -121,12 +121,14 @@ function drivenHost(encHost: string) {
     linger: TerminalId[];
     finished: TerminalId[];
   }>({ asking: [], working: [], linger: [], finished: [] });
-  registerHostFacts(encHost, () => ({
-    reported: true,
-    live: true,
-    liveIds: [],
-    byClass: frame(),
-  }));
+  leaseHost(encHost, {
+    facts: () => ({
+      reported: true,
+      live: true,
+      liveIds: [],
+      byClass: frame(),
+    }),
+  });
   setHostMarked(encHost, true);
   return {
     finish: (id: TerminalId) =>

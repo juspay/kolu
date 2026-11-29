@@ -96,51 +96,48 @@ export interface HostAttentionIndex {
   activeCount: () => number;
 }
 
-/** Per-host indexes, keyed the same way the marks store is. Populated by
- *  `useAttentionFacts`' per-host root (the one place with a reactive owner AND a
- *  disposal path) and dropped by that root's `onCleanup`, so the map cannot
- *  outlive the memos it holds. A host with no root yet simply has no entry, and
- *  every reader below falls back to the pure fold — the honest answer computed
- *  the slow way, never a wrong one. */
-const facts = new Map<string, () => Omit<HostMarks, "unseenFinished">>();
-export function registerHostFacts(
+/** EVERY PER-HOST LEASE, in one entry per host, keyed the same way the marks
+ *  store is. A lease is one reading a host's own owner publishes here so a
+ *  reader on any surface can take it without opening a second subscription:
+ *
+ *  - `facts` and `index` — `useAttentionFacts`' per-host root (the one place
+ *    with a reactive owner AND a disposal path), dropped by that root's
+ *    `onCleanup`, so nothing here outlives the memos it holds;
+ *  - `unseen` — the quiet dot, from `useAttention`'s per-host fold, which
+ *    derives it from that host's frames. A number mirrored into the store
+ *    instead would be a write the host chip reads beside the frame it was
+ *    folded from.
+ *
+ *  A host whose owner has not mounted yet simply holds no slot: the readers
+ *  below fall back to the pure fold (the honest answer computed the slow way,
+ *  never a wrong one) and to 0 unseen, which is what a host nothing has been
+ *  observed on means anyway. One owner per slot, so no two writers race. */
+interface HostLease {
+  facts?: () => Omit<HostMarks, "unseenFinished">;
+  index?: HostAttentionIndex;
+  unseen?: () => number;
+}
+
+const leases = new Map<string, HostLease>();
+
+/** Publish the slots an owner holds for `encHost`. */
+export function leaseHost(encHost: string, lease: HostLease): void {
+  const held = leases.get(encHost);
+  if (held) Object.assign(held, lease);
+  else leases.set(encHost, { ...lease });
+}
+
+/** Give `slots` back — the owner behind them is being disposed. The entry
+ *  goes when its last slot does, so repeated host add/remove cannot grow the
+ *  map. */
+export function dropHostLease(
   encHost: string,
-  read: () => Omit<HostMarks, "unseenFinished">,
+  ...slots: readonly (keyof HostLease)[]
 ): void {
-  facts.set(encHost, read);
-}
-
-/** Per-host UNSEEN-FINISHED accessors — the quiet dot, leased from
- *  `useAttention`'s per-host fold, which derives it from that host's frames.
- *  A number mirrored into the store instead would be a write the host chip
- *  reads beside the frame it was folded from. A host whose fold has not been
- *  built yet simply has no entry, and the read below answers 0 — which is what
- *  a host nothing has been observed on means anyway. */
-const unseenReads = new Map<string, () => number>();
-export function registerHostUnseen(encHost: string, read: () => number): void {
-  unseenReads.set(encHost, read);
-}
-
-/** Drop a host's unseen accessor — the fold behind it is about to be disposed
- *  with its owner. */
-export function forgetHostUnseen(encHost: string): void {
-  unseenReads.delete(encHost);
-}
-
-const indexes = new Map<string, HostAttentionIndex>();
-
-/** Publish a host's index. One root per host, so no two writers race a key. */
-export function registerHostIndex(
-  encHost: string,
-  index: HostAttentionIndex,
-): void {
-  indexes.set(encHost, index);
-}
-
-/** Drop a host's index — its memos are about to be disposed with the root. */
-export function forgetHostIndex(encHost: string): void {
-  indexes.delete(encHost);
-  facts.delete(encHost);
+  const held = leases.get(encHost);
+  if (held === undefined) return;
+  for (const slot of slots) delete held[slot];
+  if (Object.keys(held).length === 0) leases.delete(encHost);
 }
 
 /** The encoded keys of every host the store holds a record for — the membership
@@ -155,7 +152,7 @@ export function markedHosts(): readonly string[] {
  *  per-terminal metadata. */
 export function hostFrame(encHost: string): HostMarks {
   void marks[encHost]; // Membership arrival/removal invalidates an early reader.
-  const frame = facts.get(encHost)?.();
+  const frame = leases.get(encHost)?.facts?.();
   return frame
     ? {
         get byClass() {
@@ -194,7 +191,7 @@ export function hostAskingIds(encHost: string): readonly TerminalId[] {
  *  the host's record lands. */
 export function hostUnseenFinished(encHost: string): number {
   void marks[encHost];
-  return unseenReads.get(encHost)?.() ?? 0;
+  return leases.get(encHost)?.unseen?.() ?? 0;
 }
 
 /** All of a host's attention marks as reactive accessors in one call — the
@@ -219,7 +216,7 @@ export function hostMarks(encHost: string): {
     // tick. The index memoizes the identical fold; the fallback is that same
     // fold, so a host whose root has not mounted yet is slow, never wrong.
     active: () =>
-      indexes.get(encHost)?.activeCount() ??
+      leases.get(encHost)?.index?.activeCount() ??
       hostActiveIds(hostFrame(encHost)).length,
     asking: () => hostAsking(encHost),
     unseenFinished: () => hostUnseenFinished(encHost),
@@ -249,7 +246,7 @@ export function terminalAttention(
   // Two SEPARATE index legs, not one fused lookup: the pair a caller receives
   // is one value, but the two dependencies must stay apart so `terminalClass`
   // below can take the class leg alone without dragging `liveIds` in.
-  const index = indexes.get(encHost);
+  const index = leases.get(encHost)?.index;
   if (index) return { klass: index.classOf(id), live: index.isLive(id) };
   const frame = hostFrame(encHost);
   return {
@@ -272,7 +269,8 @@ export function terminalAttention(
  *  quietly acquire a dependency on the live set. */
 export function terminalClass(encHost: string, id: TerminalId): AttentionClass {
   return (
-    indexes.get(encHost)?.classOf(id) ?? frameClassOf(hostFrame(encHost), id)
+    leases.get(encHost)?.index?.classOf(id) ??
+    frameClassOf(hostFrame(encHost), id)
   );
 }
 
