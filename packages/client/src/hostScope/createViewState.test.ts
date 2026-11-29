@@ -828,7 +828,7 @@ describe("what a landing writes, and when", () => {
     reports.length = 0;
     useVisitRecency().clearHost(LOCAL_HOST);
     flush();
-    takeSolidDiagnostics();
+    expect(findings()).toEqual([]);
   });
 
   it("wakes this host's MRU once per landing", () => {
@@ -851,7 +851,7 @@ describe("what a landing writes, and when", () => {
       return { dispose, view };
     });
     flush();
-    takeSolidDiagnostics();
+    expect(findings()).toEqual([]);
 
     const perLanding: number[] = [];
     for (const id of [A, B, C]) {

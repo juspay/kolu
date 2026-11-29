@@ -136,7 +136,7 @@ it("budgets WebGL over 50 tiles of a 250-terminal host with no wide scope", asyn
     clock: { toLocal: (at: number) => at },
     ...(mirror.entry as object),
   });
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   const built = createRoot((disposeRoot) => {
     dispose = disposeRoot;
     const fleet = fleetScope();

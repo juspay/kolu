@@ -106,7 +106,7 @@ it("records three switches in one reader run each", () => {
   });
   flush();
   // The boot host's own seeding is not this case's subject.
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   runs.length = 0;
 
   // Each switch, and the host it must leave highlighted — the way back, so

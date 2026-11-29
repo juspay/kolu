@@ -122,7 +122,9 @@ afterEach(() => {
 beforeEach(() => {
   setDaemonTick(undefined);
   flush();
-  takeSolidDiagnostics();
+  expect(
+    takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+  ).toEqual([]);
 });
 
 describe("the host chip's kaval presence under a churning daemon status", () => {
@@ -135,7 +137,9 @@ describe("the host chip's kaval presence under a churning daemon status", () => 
     );
     disposers.push(dispose, () => container.remove());
     flush();
-    takeSolidDiagnostics();
+    expect(
+      takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+    ).toEqual([]);
 
     for (let at = 0; at <= 4; at += 1) {
       setDaemonTick(warmingTick(at));

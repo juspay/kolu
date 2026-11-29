@@ -126,7 +126,7 @@ it("watches 250 tiles' saved splits with no wide scope", async () => {
     clock: { toLocal: (at: number) => at },
     ...(mirror.entry as object),
   });
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   createRoot((disposeRoot) => {
     dispose = disposeRoot;
     held.scope = fleetScope().scope;

@@ -148,7 +148,7 @@ const drive = async (): Promise<Harness> => {
     clock: { toLocal: (at: number) => at },
     ...(mirror.entry as object),
   });
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   const built = createRoot((disposeRoot) => {
     dispose = disposeRoot;
     held.scope = fleetScope().scope;

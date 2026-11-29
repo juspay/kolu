@@ -97,7 +97,7 @@ async function fleet(
 ) {
   const mirror = hostWireMirror();
   held.entry = () => mirror.entry;
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   const built = createRoot((disposeRoot) => {
     dispose = disposeRoot;
     const wire = createHostWire(HOST);
@@ -142,7 +142,7 @@ it("publishes a 250-terminal host's tile census with no wide memo", async () => 
 
 it("drops a parked row and a record still in flight from the census", async () => {
   const { wire, mirror } = await fleet({ inFlight: "t8" as TerminalId });
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
 
   mirror.pushRecord("t4" as TerminalId, recordAt(4, { state: "parked" }));
   await settle();

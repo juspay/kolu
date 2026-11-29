@@ -161,7 +161,7 @@ afterEach(() => {
 });
 
 it("fits a 250-host pool with no wide memo", () => {
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   root = document.createElement("div");
   document.body.append(root);
   dispose = render(() => <HostSelectorStrip />, root);

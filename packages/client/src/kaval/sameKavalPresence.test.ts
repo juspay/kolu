@@ -118,7 +118,9 @@ const harness = () => {
   flush();
   // The mount's own frame is not what this pins; clear it so each publish below is
   // graded on its own.
-  takeSolidDiagnostics();
+  expect(
+    takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+  ).toEqual([]);
   return {
     published,
     dispose,
@@ -138,7 +140,9 @@ beforeEach(() => {
   // starts from the same `unknown` presence rather than the previous test's arm.
   setDaemonTick(undefined);
   flush();
-  takeSolidDiagnostics();
+  expect(
+    takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+  ).toEqual([]);
 });
 
 describe("activeKavalPresence under a churning daemon status", () => {

@@ -182,7 +182,7 @@ const drive = async (): Promise<Harness> => {
   let landedOn: TerminalId | null | undefined;
   let view: HostViewState | undefined;
   let latch: HostRestoreLatch | undefined;
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   createRoot((disposeRoot) => {
     dispose = disposeRoot;
     const fleet = fleetScope();

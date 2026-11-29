@@ -152,7 +152,7 @@ describe("createSessionRestore — the restore window", () => {
       return d;
     });
     flush();
-    takeSolidDiagnostics();
+    expect(findings()).toEqual([]);
     return { latch, setKeys, seen, pick: () => seen.at(-1) ?? null, dispose };
   }
 

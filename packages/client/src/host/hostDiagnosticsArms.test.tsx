@@ -161,7 +161,7 @@ async function panel(servesAt: number) {
   const mirror = hostWireMirror();
   held.entry = () => mirror.entry;
   forwards.list = [forward(PORT)];
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   const [open] = createSignal(true);
   root = document.createElement("div");
   document.body.append(root);

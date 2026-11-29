@@ -71,11 +71,11 @@ afterEach(() => {
   for (const dispose of open) dispose();
   open = [];
   flush();
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
 });
 
 it("drops a pane's row when the owner that registered it is disposed", () => {
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
 
   for (const name of ["pane-a", "pane-b", "pane-c"] as const) {
     const id = name as TerminalId;
@@ -102,7 +102,7 @@ it("drops a pane's row when the owner that registered it is disposed", () => {
 });
 
 it("still unregisters through the returned disposer, idempotently", () => {
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
 
   const id = "pane-disposer" as TerminalId;
   const [renderer] = createSignal<Renderer>("webgl");

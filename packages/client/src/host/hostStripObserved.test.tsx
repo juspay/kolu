@@ -144,7 +144,7 @@ const overflowTrigger = (): Element | null =>
   root?.querySelector('[data-testid="host-overflow-trigger"]') ?? null;
 
 it("measures its own row and seats every host that fits", () => {
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   root = document.createElement("div");
   document.body.append(root);
   dispose = render(() => <HostSelectorStrip />, root);

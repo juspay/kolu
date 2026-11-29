@@ -49,7 +49,7 @@ afterEach(() => {
 });
 
 it("appends a terminal's third and fourth printed port without replacing its row", () => {
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   const prints = ids.map((id) => printingTerminal(id));
   for (const [n, print] of prints.entries()) print(3000 + n);
   runScans();

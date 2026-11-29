@@ -52,11 +52,11 @@ afterEach(() => {
   dispose?.();
   dispose = undefined;
   flush();
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
 });
 
 it("publishes a terminal's renderer across three flips with the dialog shut", () => {
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
 
   const setRenderer = createRoot((disposeRoot) => {
     dispose = disposeRoot;

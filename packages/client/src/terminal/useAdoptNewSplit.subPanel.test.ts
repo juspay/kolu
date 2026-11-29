@@ -252,7 +252,9 @@ it("adopts three arriving splits with one reader run each", async () => {
   expect(budgets.at(-1)).toEqual([P]);
   // Everything up to the first arrival is this fixture's setup, not its
   // subject.
-  takeSolidDiagnostics();
+  expect(
+    takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+  ).toEqual([]);
 
   for (const sub of SUBS) {
     // The user shuts the split panel — the tab strip's own shut button, a
@@ -261,7 +263,9 @@ it("adopts three arriving splits with one reader run each", async () => {
     subPanel.collapsePanelChrome(P);
     await settled();
     expect(subPanel.savedSplit(P).collapsed).toBe(true);
-    takeSolidDiagnostics();
+    expect(
+      takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+    ).toEqual([]);
     const runsBefore = budgets.length;
 
     // THE ARRIVAL: one write of the census, from `kolu create --parent`,

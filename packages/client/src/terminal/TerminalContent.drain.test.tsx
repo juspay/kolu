@@ -158,7 +158,6 @@ afterEach(() => {
   useSplitPanelState().forget(MAIN);
   vi.unstubAllGlobals();
   vi.clearAllMocks();
-  takeSolidDiagnostics();
 });
 
 function mountContent(): void {
