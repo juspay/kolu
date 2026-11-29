@@ -227,7 +227,7 @@ test("the total form and a braced `function` literal pass `onSettled`", () => {
   );
 });
 
-test("names the total rule and its throw in the failure", () => {
+test("names the total rule, its throw, and Solid's repair in the failure", () => {
   assert.throws(
     () =>
       validateEffectCleanupHits([
@@ -242,7 +242,17 @@ test("names the total rule and its throw in the failure", () => {
     (error: Error) => {
       assert.match(error.message, /SETTLED_CLEANUP_UNOWNED/);
       assert.match(error.message, /codeTabOpenController\.ts:224/);
-      assert.match(error.message, /onSettled\(\(\) => \{ apply\(\); \}\)/);
+      // The repair is Solid's, not a better-spelled deferral: a settle that
+      // carries a write out of an apply arm is repaired upstream, and a
+      // settle that is real setup says so with an explicit cleanup.
+      assert.match(error.message, /DERIVE the value/);
+      assert.match(error.message, /WRITE IT WHERE THE CAUSE IS WRITTEN/);
+      assert.match(error.message, /MEASURE IT INLINE/);
+      assert.match(error.message, /EFFECT_RELAY_TEAR/);
+      assert.match(
+        error.message,
+        /onSettled\(\(\) => \{ subscribe\(\); return unsubscribe; \}\)/,
+      );
       return true;
     },
   );

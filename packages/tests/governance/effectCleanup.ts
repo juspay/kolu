@@ -51,8 +51,12 @@
  * position a callback that is not an inline function literal is itself the
  * hit: `onSettled(apply)` passes `apply`'s return value straight to that
  * check, and no lexical scan can follow the name to see what it answers. The
- * total form is `onSettled(() => { apply(); })`, which answers with nothing
- * whatever `apply` returns.
+ * total form is an inline literal whose own cleanup is explicit —
+ * `onSettled(() => { subscribe(); return unsubscribe; })`, Solid's canonical
+ * setup-and-teardown. Wrapping the name in a literal that answers with
+ * nothing settles THIS rule, but it is not the repair when the settle is
+ * there to carry a write out of an effect's apply arm: that write is still a
+ * frame late, and the `deferredApply` scan bans it at the arm.
  *
  * **`async` is a hit whatever the body.** `createEffect(dep, async (v) => {
  * … })` and `onSettled(async () => { … })` answer with a Promise, braces or
@@ -427,7 +431,15 @@ export function validateEffectCleanupHits(
         "drain's cleanup check, and an unowned settle throws " +
         "`SETTLED_CLEANUP_UNOWNED` from the flush it was draining:\n" +
         `${reference}\n` +
-        "Wrap it in a literal that answers with nothing: `onSettled(() => { apply(); })`.",
+        "If the settle is a one-shot carrying a write out of an effect's apply " +
+        "arm, no literal repairs it — the write is still a frame late and the " +
+        "graph still torn: DERIVE the value, WRITE IT WHERE THE CAUSE IS WRITTEN " +
+        "(the handler, setter or stream callback), or MEASURE IT INLINE in the " +
+        "apply arm (`reactivity-diagnostics/SKILL.md`, § `EFFECT_RELAY_TEAR`, " +
+        "§ `EFFECT_WRITES_OWN_SOURCE`; the `deferredApply` scan bans that shape " +
+        "outright). If it is genuine setup and teardown, give it an inline " +
+        "literal whose cleanup is explicit: " +
+        "`onSettled(() => { subscribe(); return unsubscribe; })`.",
     );
   throw new Error(parts.join("\n\n"));
 }

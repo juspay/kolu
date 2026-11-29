@@ -20,10 +20,18 @@ import {
 import { findCaseCollisions, validateCaseCollisions } from "./caseCollisions";
 import { checkClosureWalksAgree } from "./closureWalk";
 import {
+  collectDeferredApplyHits,
+  validateDeferredApplyHits,
+} from "./deferredApply";
+import {
   collectEffectCleanupHits,
   validateEffectCleanupHits,
 } from "./effectCleanup";
 import { collectEffectPins, validateEffectPins } from "./effectPin";
+import {
+  collectElementTargetHits,
+  validateElementTargetHits,
+} from "./elementTargets";
 import {
   assertAppendOnly,
   census,
@@ -223,6 +231,24 @@ validateEffectCleanupHits(collectEffectCleanupHits(repoRoot));
 // primitive under one owner folds into a single nameless bucket. The dev lane
 // found 5 549 events in one such row.
 validatePrimitiveNameHits(collectPrimitiveNameHits(repoRoot));
+
+// The deferred-apply ban — the repair half of the same Solid 2 story. An
+// `onSettled`, a microtask or a timer inside an effect's apply arm moves the
+// write past the frame the diagnostic named, which empties the drain and
+// leaves the graph as torn as it was; `runWithOwner(null, …)` around a write
+// buys the unowned scope the write guard cannot fire in. Sixteen deferred
+// writes and nine scheduled callbacks shipped here before this scan. A wait on
+// something outside the graph — a duration, a frame — is named in the scan's
+// own ledger instead.
+validateDeferredApplyHits(collectDeferredApplyHits(repoRoot));
+
+// The element-target ban — the bug the owner hit. `createResizeObserver`,
+// `createElementSize` and `createEventListener` read their target in an
+// effect's compute at creation, which in Solid 2 runs before the returned JSX
+// assigns any `ref`, so an arrow over a plain `let` reads `undefined` once and
+// never looks again: nothing observed, nothing attached, nothing thrown. The
+// target is a signal, a store read or an `Accessor`.
+validateElementTargetHits(collectElementTargetHits(repoRoot));
 
 // The `Schema.optional` tolerance allowlist (B3) — the third scan of the same
 // family. `optionalKey` is the migration's law; the four fields that break it
