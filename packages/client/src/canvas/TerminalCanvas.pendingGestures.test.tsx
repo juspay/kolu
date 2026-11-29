@@ -280,6 +280,59 @@ it("counts only committed writes as this client's own", () => {
   expect(canvas.layout()).toEqual(PREVIEWED);
 });
 
+/** PREVIEW FRAMES SENT AFTER A COMMIT STAY OFF THE TRAIL TOO.
+ *
+ *  The trail is not "every layout this tile ever held since its last commit":
+ *  a frame drawn after an earlier write went out never went out itself, so it
+ *  can no more echo than one drawn before. A second drag over an override
+ *  whose echo has not landed yet is the case — its frames ride on top of a
+ *  committed value, and counting them would make a stranger standing where
+ *  that drag passed read as our own write catching up. */
+it("counts a committed write as its own with later frames riding on it", () => {
+  const canvas = mountCanvas();
+  const derived = canvas.layout() as TileLayout;
+
+  // Drag one, released: this value is on the wire and can echo.
+  canvas.ports().commit(40, 20);
+  flush();
+  const COMMITTED: TileLayout = {
+    ...derived,
+    x: derived.x + 40,
+    y: derived.y + 20,
+  };
+  expect(canvas.layout()).toEqual(COMMITTED);
+
+  // Drag two, minted on that still-unechoed override: ten frames, then a drop
+  // elsewhere. Only the drop goes on the wire.
+  const second = canvas.ports();
+  for (let i = 1; i <= 10; i++) second.preview(i, i);
+  second.commit(80, 60);
+  flush();
+  const DROPPED: TileLayout = {
+    ...COMMITTED,
+    x: COMMITTED.x + 80,
+    y: COMMITTED.y + 60,
+  };
+  expect(canvas.layout()).toEqual(DROPPED);
+
+  // The FIRST drag's value echoes, long superseded: an earlier write of ours
+  // catching up, so the standing override keeps the tile where it was dropped.
+  canvas.setSaved(COMMITTED);
+  flush();
+  expect(canvas.layout()).toEqual(DROPPED);
+
+  // A saved value equal to a frame drawn AFTER that commit is foreign all the
+  // same, and releases the override.
+  const FRAMED: TileLayout = {
+    ...COMMITTED,
+    x: COMMITTED.x + 5,
+    y: COMMITTED.y + 5,
+  };
+  canvas.setSaved(FRAMED);
+  flush();
+  expect(canvas.layout()).toEqual(FRAMED);
+});
+
 /** THE DERIVED DEFAULT IS PUBLISHED TO THE SINGLETON, AND FORGOTTEN.
  *
  *  A gesture raised OUTSIDE the canvas component (`useCanvasArrange`'s reset)
