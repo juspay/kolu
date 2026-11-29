@@ -86,4 +86,43 @@ describe("stderrLogger", () => {
     const line = captureLine(() => stderrLogger().info({ when }, "x"));
     expect(line.when).toBe("1970-01-01T00:00:00.000Z");
   });
+
+  // A class instance is not a plain object, and handing one back unwalked is
+  // exactly how a self-reference reaches `JSON.stringify` and throws. Each of
+  // the three positions a value can sit in is covered.
+  class Node {
+    name = "node";
+    self: Node | undefined;
+  }
+
+  const selfReferring = (): Node => {
+    const node = new Node();
+    node.self = node;
+    return node;
+  };
+
+  it("survives a self-referring class instance in a field", () => {
+    const line = captureLine(() =>
+      stderrLogger().info({ node: selfReferring() }, "x"),
+    );
+    const written = line.node as { name?: string; self?: unknown };
+    expect(written.name).toBe("node");
+    expect(written.self).toBe("[Circular]");
+  });
+
+  it("survives a self-referring class instance as an error's own property", () => {
+    const err = new Error("e") as Error & { node?: Node };
+    err.node = selfReferring();
+    const line = captureLine(() => stderrLogger().error({ err }, "x"));
+    const written = line.err as { message?: string; node?: { self?: unknown } };
+    expect(written.message).toBe("e");
+    expect(written.node?.self).toBe("[Circular]");
+  });
+
+  it("survives a self-referring class instance as an error's cause", () => {
+    const err = new Error("e", { cause: selfReferring() });
+    const line = captureLine(() => stderrLogger().error({ err }, "x"));
+    const written = line.err as { cause?: { self?: unknown } };
+    expect(written.cause?.self).toBe("[Circular]");
+  });
 });

@@ -14,8 +14,10 @@ const CIRCULAR = "[Circular]";
  *  - An object that refers back to one already on this path becomes
  *    {@link CIRCULAR}, so a looping `cause` chain or an own property pointing at
  *    its error logs one line instead of overflowing the stack.
- *  - Arrays and plain objects are walked; anything else (a `Date`, a Map) is
- *    left for `JSON.stringify` and its own `toJSON`. */
+ *  - Every object that carries no `toJSON` function is walked, class instances
+ *    included. Only a value with its OWN serialization (a `Date`, a `Buffer`)
+ *    is left for `JSON.stringify` — handing a class instance back unwalked is
+ *    exactly how a self-reference reaches `JSON.stringify` and throws. */
 function toJsonSafe(value: unknown, path: Set<object>): unknown {
   if (typeof value !== "object" || value === null) return value;
   if (path.has(value)) return CIRCULAR;
@@ -34,17 +36,15 @@ function toJsonSafe(value: unknown, path: Set<object>): unknown {
     path.delete(value);
     return fields;
   }
+  // The one opt-out, and it is the value's own: `toJSON` means the value owns
+  // its wire shape, and walking its properties would contradict it.
+  if ("toJSON" in value && typeof value.toJSON === "function") return value;
   if (Array.isArray(value)) {
     path.add(value);
     const items = value.map((item) => toJsonSafe(item, path));
     path.delete(value);
     return items;
   }
-  // Only PLAIN objects are walked. A value with its own serialization (a Date)
-  // or an opaqueness of its own (a Map, a stream) keeps whatever JSON.stringify
-  // makes of it.
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) return value;
   path.add(value);
   const fields: Record<string, unknown> = {};
   for (const [key, own] of Object.entries(value)) {
