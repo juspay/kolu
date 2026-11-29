@@ -69,11 +69,22 @@ nix_shell := if env('IN_NIX_SHELL', '') != '' { '' } else { 'nix develop --accep
 #
 # The remaining edges intentionally trade critical-path length for lower peak
 # contention.
+#
+# ONE `default` PER PLATFORM, because a Linux-only node cannot be named on
+# Darwin: `just` resolves an enabled recipe's dependencies when it parses the
+# file, so a `[macos]` default listing the `[linux]` `e2e-solid-dev` fails
+# every Darwin command with "unknown dependency" before any recipe runs. The
+# Darwin list is the Linux one minus its Linux-only nodes; odu reads the same
+# DAG either way (the Linux default on the coordinator, pruned by `os`).
 [linux]
-[macos]
 [parallel]
 [metadata("ci")]
 default: nix agent-flake-nix agent-bake agent-models agent-published website-nix website-pnpm-hash-fresh surface-examples-nix solid-browser-example-nix odu-nix home-manager e2e e2e-solid-dev e2e-governance dev-smoke smoke fmt biome unit daemon upgrade-window surface-example-build surface-app-example-build pnpm-hash-fresh
+
+[macos]
+[parallel]
+[metadata("ci")]
+default: nix agent-flake-nix agent-bake agent-models agent-published website-nix website-pnpm-hash-fresh surface-examples-nix solid-browser-example-nix odu-nix home-manager e2e e2e-governance dev-smoke smoke fmt biome unit daemon upgrade-window surface-example-build surface-app-example-build pnpm-hash-fresh
 
 # Single per-platform `pnpm install`. The runner fans every recipe out into
 # its own process and starts them all in parallel as soon as setup completes,
