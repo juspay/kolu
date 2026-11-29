@@ -73,6 +73,7 @@ import {
   createMemo,
   createSignal,
   createStore,
+  flush,
   For,
   Show,
 } from "solid-js";
@@ -291,7 +292,9 @@ const HostChip: Component<{
           // No `class` here: the shell owns every element's one class
           // expression now (`HostChipShell`), and a bag that carried one would
           // be the second authority #2351 removed.
-          onClick: () => selectHostTab(props.host),
+          // The switch and its landing are one statement: the tab row is an
+          // event boundary, where `flush` runs.
+          onClick: () => flush(() => selectHostTab(props.host)),
           title: `${name()} — ${glance().title}${activeSuffix()}`,
         }}
         status={
@@ -357,7 +360,9 @@ const HostSwitcherRow: Component<{
   const statusDot = () => chipStatusDot(host, state(), kaval());
   const marks = hostMarks(props.hostKey);
   const pickHost = () => {
-    selectHostTab(host);
+    // A pick is a click — land the switch here, so the sheet that closes next
+    // is closed over the host this row chose.
+    flush(() => selectHostTab(host));
     props.onPicked();
   };
 

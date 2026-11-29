@@ -268,6 +268,12 @@ export function useDeepLinks(): void {
    *  instead of racing the settle effect for the `activeId` write (see
    *  `deepLinkFocusIntent`). */
   function routeToTerminal(route: TerminalRoute): void {
+    // NOT `flush(() => selectHostTab(…))`, the form every event boundary uses:
+    // a flush here would commit the host switch BETWEEN it and the arm below,
+    // and the settle effect — which gates on "the active host IS the route's
+    // host" — would then run against the half-updated state this function
+    // exists to avoid. Nothing here resolves the active host's scope, so there
+    // is nothing to land: the gate waits for the switch instead.
     selectHostTab(decodeHostKey(route.host));
     setDeepLinkFocusIntent(route.terminalId);
     armedRoute = route;
@@ -355,6 +361,8 @@ export function useDeepLinks(): void {
         routeToWork(work);
         showWork(work, ask);
       })
+      // A bare switch: a host link changes the tab and nothing in this command
+      // reads the new host's scope afterwards, so there is no landing to make.
       .with({ kind: "host" }, ({ host }) => selectHostTab(decodeHostKey(host)))
       // terminal · code · inspector all target a terminal — one handler.
       .with(

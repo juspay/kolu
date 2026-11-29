@@ -68,6 +68,7 @@ import {
   type Accessor,
   createEffect,
   createMemo,
+  flush,
   mapArray,
   onCleanup,
   untrack,
@@ -597,21 +598,19 @@ export function useAttention(deps: AttentionDeps): {
   // The SINGLE notification-click router: switch to the originating host's tab
   // first (a notification outlives the active-host selection, and the person
   // may be reading the Conductor), then focus. Both the current `terminal`
-  // shape and any stale `host` shape route the same way. The switch is LANDED
-  // between the two, so the focus resolves the host the notification came from
-  // rather than the one on screen — an OS notification click is an imperative
-  // boundary, so the flush is legal here.
+  // shape and any stale `host` shape route the same way. The switch is made
+  // through `flush`'s callback form, so the focus that follows resolves the
+  // host the notification came from rather than the one on screen — an OS
+  // notification click is an imperative boundary, so the flush is legal here.
   onCleanup(
     notify.onClick((data) =>
       match(data)
         .with({ kind: "terminal" }, ({ host, terminalId }) => {
-          selectHostTab(decodeHostKey(host));
-          landHostSwitch();
+          flush(() => selectHostTab(decodeHostKey(host)));
           deps.activate(terminalId);
         })
         .with({ kind: "host" }, ({ host, id }) => {
-          selectHostTab(decodeHostKey(host));
-          landHostSwitch();
+          flush(() => selectHostTab(decodeHostKey(host)));
           deps.activate(id);
         })
         .with({ kind: "conductor" }, () => {
