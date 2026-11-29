@@ -220,7 +220,7 @@ export const DEFERRAL_ALLOWLIST: readonly DeferralAllowance[] = [
   {
     path: "packages/client/src/canvas/tileSeen.ts",
     deferral: "setTimeout",
-    body: "() => { timer = undefined; released = true; setLetGo(true); }",
+    body: "() => { timer = undefined; setLetGo(true); }",
     why: "the grace period itself (`SEEN_HOLD_MS`). The let-go is caused by the passage of time, not by the compute that armed it: a tile seen again inside the window cancels the timer, and the primitive's `onCleanup` cancels a pending one with its owner.",
   },
   {
