@@ -44,7 +44,7 @@
  * touched was a source of its own: a repository's 2,000-path listing made
  * `CodeTab`'s `treeInventory` a 2,001-source memo and a branch's few hundred
  * changed files made `treeGitStatus` a four-figure one, both of which Solid's
- * development build judges `WIDE_SCOPE_DEPS` past 200 — and nothing downstream
+ * development build judges `WIDE_SCOPE_DEPS` — and nothing downstream
  * ever read a leaf, since every consumer rebuilds a whole list from the whole
  * answer. As a value it is ONE source at any size. What the store did buy is
  * kept by `framesEqual` (`@kolu/surface/solid`, the comparator the framework's

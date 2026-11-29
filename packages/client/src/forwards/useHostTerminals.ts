@@ -71,7 +71,8 @@ export function useHostTerminals(): HostTerminals {
    *  memo each — a single memo that walked the panes and read each one's
    *  record carried four sources a pane (the slot leaf, the projected record,
    *  `state` and `ports`), which Solid's development build judges
-   *  `WIDE_SCOPE_DEPS` past 200 sources at about 50 panes. */
+   *  `WIDE_SCOPE_DEPS` (`dev/skills/kolu-client/SKILL.md` owns the
+   *  threshold). */
   const panes = createMemo<readonly PaneSlot[]>(
     () =>
       store
@@ -106,7 +107,7 @@ export function useHostTerminals(): HostTerminals {
    *  scope: `PortRow`'s `<Show when={props.serving}>` memo and `tilePorts` read
    *  every candidate through {@link knownPorts}, and the record's `ports` proxy
    *  would charge those scopes a store leaf per pane for the `status` and
-   *  another for the `list` — past the 200-source judge at about 40 panes. The
+   *  another for the `list` — past that same judge. The
    *  copy keeps the known/unknown two-way, so a pane whose first scan has not
    *  landed still contributes nothing rather than asserting it serves nothing.
    *

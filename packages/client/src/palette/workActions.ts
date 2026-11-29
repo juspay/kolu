@@ -17,8 +17,8 @@
  *
  *  EACH ROW READS THE SHARED SNAPSHOT, not the mirror's live record and not
  *  one of its own: `workSubtitle` walks the work's decisions and events,
- *  which off the store proxy is a source per event — past the 200-source
- *  judge at about 150 of them on ONE work, and these rows are live whether
+ *  which off the store proxy is a source per event — past the same judge on
+ *  ONE long-running work, and these rows are live whether
  *  or not the palette is open. `useWorkRecords` holds ONE record
  *  (`../conductor/workRecord.ts`) per work for the whole app, which is one
  *  dependency here however long the timeline is. A record minted per row

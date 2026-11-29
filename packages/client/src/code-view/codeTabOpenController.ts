@@ -253,49 +253,42 @@ export function createCodeTabOpenController<Paths, Resolved>(
     apply();
   };
 
-  /** Can this request be answered off the inventory the view ALREADY holds?
-   *  Then answer it here, in the handler that raised it.
+  /** ANSWER THE PENDING OPEN, from whichever half its caller brings.
+   *
+   *  The door brings the REQUEST it has just raised and the view's own
+   *  inventory answers it; the inventory's publisher
+   *  (`options.seatInventory`) brings the LISTING it has just answered with
+   *  and the standing request is read. Whichever half is absent comes off
+   *  the snapshot — and when that half is the inventory, a listing still
+   *  pending holds nothing to answer from, so that open waits for the
+   *  publisher's call instead.
    *
    *  The snapshot is what the view holds BEFORE this gesture's writes: Solid
    *  stages a write until the flush, so the door's own four writes — the
    *  focused pane, the tab's mode, the panel's visibility and the request
    *  itself — are not readable yet. None is needed: the request names the
    *  place it is going (that is what those writes install), and the listing
-   *  a repo slot holds is not what a gesture changes.
+   *  a repo slot holds is not what a gesture changes. The snapshot's
+   *  inventory legs are likewise not consulted when the publisher brings
+   *  one: they still describe the listing that answer replaces.
    *
-   *  A listing still pending holds nothing to answer from — that open is
-   *  landed by {@link landLandedInventory}, when the listing answers.
-   *
-   *  `untrack` because this runs on the CALLER's stack — a click handler,
-   *  the front door's — where a tracked read would claim a dependency for
-   *  whatever computation happens to be on it. The effect below is where
+   *  `untrack` because this runs on the CALLER's stack — a click handler's
+   *  or a stream callback's — where a tracked read would claim a dependency
+   *  for whatever computation happens to be on it. The effect below is where
    *  this controller subscribes. */
-  const landFromInventory = (request: OpenInCodeTabRequest): void => {
+  const landPending = (from: {
+    request?: OpenInCodeTabRequest;
+    inventory?: CodeTabLandedInventory<Paths>;
+  }): void => {
     const current = untrack(options.snapshot);
+    const request = from.request ?? current.request;
+    if (request === null) return;
+    if (from.inventory !== undefined) {
+      land(request, from.inventory);
+      return;
+    }
     if (current.inventoryPending) return;
     land(request, { scope: current.inventoryScope, paths: current.paths });
-  };
-
-  /** THE LATE INVENTORY'S LANDING, run by the inventory's own publisher
-   *  (`options.seatInventory`) with the listing it has just answered with.
-   *  The request was raised while that listing was pending, so the door's
-   *  landing above could not answer it; this is the frame that can, and it
-   *  is the inventory's own.
-   *
-   *  Read the other way round from the door's: there the request is the
-   *  argument and the inventory is read, here the inventory is the argument
-   *  and the request is read. Both read `untrack`ed, and for the same
-   *  reason — this runs on the publisher's stack, outside the graph, where
-   *  a tracked read would claim a dependency for whatever computation
-   *  happens to be on it. The snapshot's own inventory legs are not
-   *  consulted at all: they still describe the listing this answer
-   *  replaces. */
-  const landLandedInventory = (
-    inventory: CodeTabLandedInventory<Paths>,
-  ): void => {
-    const current = untrack(options.snapshot);
-    if (current.request === null) return;
-    land(current.request, inventory);
   };
 
   /** Answer this request off an inventory, whoever holds it: the request
@@ -335,8 +328,10 @@ export function createCodeTabOpenController<Paths, Resolved>(
   // Both seats are this controller's for exactly as long as it lives: taken
   // once the view has settled, and vacated by the cleanup.
   onSettled(() => {
-    options.seat(landFromInventory);
-    const leaveInventory = options.seatInventory(landLandedInventory);
+    options.seat((request) => landPending({ request }));
+    const leaveInventory = options.seatInventory((inventory) =>
+      landPending({ inventory }),
+    );
     return () => {
       options.seat(null);
       leaveInventory();

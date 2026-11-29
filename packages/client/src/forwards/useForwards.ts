@@ -33,7 +33,8 @@ const NO_FORWARDS: Forwards = [];
  *  The cell's value is a store ARRAY: walking it in user code costs its
  *  `length` leaf, an index leaf per door and whatever the walk reads off each
  *  row — three sources a door, which Solid's development build judges
- *  `WIDE_SCOPE_DEPS` past 200 sources at about 65 doors, on the per-host
+ *  `WIDE_SCOPE_DEPS` (`dev/skills/kolu-client/SKILL.md` owns the threshold),
+ *  on the per-host
  *  slice AND on the door-port set. {@link foldEach} puts each door's reading
  *  on its own row memo and leaves every join at `1 + ⌈N / 128⌉`.
  *
@@ -43,11 +44,9 @@ const NO_FORWARDS: Forwards = [];
  *  raw item would never be told one moved. The row carries the store's own
  *  proxy through, so a keyed `<For>` downstream keeps following it. */
 const forwards = createRoot(() => {
-  // An app-lifetime subscription, for the same reason `useDaemonInventory`'s
-  // is: a bare module-const `.use()` is the cache's ownerless path, torn down
-  // a microtask after load with no owner holding its listener count above
-  // zero — so the cell's first real frame lands on nobody and the list
-  // renders empty forever.
+  // An app-lifetime subscription — the ownerless-`.use()` hazard `appCell`
+  // (`../detachedRoot.ts`) owns. This root holds a body as well, so it opens
+  // its own rather than calling that helper.
   const sub = app.cells.forwards.use();
   /** Every live forward, oldest first. Module-local: every surface wants the
    *  per-host slice below, and a whole-fleet reader on the outside would be a

@@ -7,7 +7,8 @@
  * `knownPorts`. Handed the projection record's own `ports` PROXY, that read
  * charges the consuming scope a store leaf for the `status` and another for the
  * `list` of every pane on the host, which puts those scopes past Solid's
- * 200-source `WIDE_SCOPE_DEPS` judge at about 40 panes. Copied out ONCE, where
+ * `WIDE_SCOPE_DEPS` judge (`dev/skills/kolu-client/SKILL.md` owns the
+ * threshold). Copied out ONCE, where
  * the pane's own row memo already tracks it, the consumer reads plain values and
  * costs nothing per pane.
  *

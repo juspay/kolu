@@ -90,7 +90,7 @@ function positionsOf(
 // leaf: a reader that walked the served array — `boundHostScan`'s "is any padi
 // active?", the Kaval dialog's legacy-address check, the dialogs' own `<For>`s —
 // took a source per daemon on ITS scope, and a machine running many daemons put
-// that scope past Solid's 200-source `WIDE_SCOPE_DEPS` judge. One row memo per
+// that scope past Solid's `WIDE_SCOPE_DEPS` judge. One row memo per
 // daemon, joined a chunk at a time ({@link foldEach}), so every reader below is
 // one source for any number of daemons — and a row whose fields did not move
 // keeps its identity, which the replaced-every-frame proxies never could.

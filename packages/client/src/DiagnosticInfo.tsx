@@ -105,9 +105,9 @@ const DiagnosticInfoContent: Component<{ activeId: TerminalId | null }> = (
    *  from. A row reads the pane's metadata slot and its projection, the
    *  attention value, and the dozen leaves the pip binder and the diagnostic
    *  fold narrow on — twelve to fifteen sources per pane, which on ONE memo
-   *  passed Solid's 200-source `WIDE_SCOPE_DEPS` judge at about FOURTEEN
-   *  panes: the lowest N anywhere in the client. Folded a row at a time, each
-   *  pane's reads are that pane's row alone. */
+   *  passed Solid's `WIDE_SCOPE_DEPS` judge at the smallest N anywhere in the
+   *  client (`dev/skills/kolu-client/SKILL.md` owns the threshold). Folded a
+   *  row at a time, each pane's reads are that pane's row alone. */
   const attentionRows = foldEach(
     "diagnostics.attentionRows",
     store.terminalIds,

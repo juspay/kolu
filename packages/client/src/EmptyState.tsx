@@ -59,7 +59,8 @@ interface RepoGroup {
  *  time. The saved session is a cell frame — a `createStore` — so each of
  *  these is that record's own store leaf, and a single memo walking the list
  *  took about six sources per saved terminal: a session of a few dozen was
- *  already past Solid's 200-source `WIDE_SCOPE_DEPS` judge. Grouping reads
+ *  already past Solid's `WIDE_SCOPE_DEPS` judge
+ *  (`dev/skills/kolu-client/SKILL.md` owns the threshold). Grouping reads
  *  these PLAIN rows instead; the record rides along for the card's own per-row
  *  bindings, which are each their own scope. */
 interface SavedRow {

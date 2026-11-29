@@ -38,3 +38,20 @@ const appRoot: Owner = createRoot(() => {
 
 export const detachedRoot = <T>(fn: (dispose: () => void) => T): T =>
   runWithOwner(appRoot, () => createRoot(fn)) as T;
+
+/** A SUBSCRIPTION THAT LIVES AS LONG AS THE PAGE — `app.cells.x.use()` and
+ *  its kind, opened under the app's own root.
+ *
+ *  A bare module-const `.use()` takes the keyed-subscription cache's
+ *  OWNERLESS path: with no ambient owner to hold its listener count above
+ *  zero it acquires and releases the shared slot in the same tick, so the
+ *  subscription is torn down a microtask after load — before the cell's
+ *  first real (network) value can land, leaving every reader on the
+ *  honest-unknown default forever. Opened here, there is an owner, and it is
+ *  the app's.
+ *
+ *  EAGER, and it must stay eager: this is called at module load, so the
+ *  first frame is asked for as the module is evaluated. `createSharedRoot` is
+ *  lazy by design — swapping it in here would move that first ask to the
+ *  first reader, which is a different program. */
+export const appCell = <T>(open: () => T): T => detachedRoot(() => open());

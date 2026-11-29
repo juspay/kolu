@@ -33,6 +33,7 @@ import { Effect } from "effect";
 import type { AgentDistroListing, AgentDistroPrefs } from "kolu-common/surface";
 import { createEffect, createMemo, createRoot, mapArray } from "solid-js";
 import { toast } from "solid-sonner";
+import { appCell } from "../detachedRoot";
 import { hostDisplayName } from "../host/hostChipTone";
 import { runAction } from "../runAction";
 import { useServerIdentity } from "../useServerIdentity";
@@ -67,16 +68,14 @@ export function agentsWhere(host: HostKey): string {
   return hostDisplayName(host, serverIdentity.hostname());
 }
 
-// App-lifetime, owned subscriptions — the `useForwards` reason: a bare module
-// `.use()` is torn down a microtask after load and its first frame lands on nobody.
-const listingSub = createRoot(() => app.cells.agentDistroListing.use());
+const listingSub = appCell(() => app.cells.agentDistroListing.use());
 
 /** The package listing, or `undefined` until its first frame. */
 export function agentDistroListing(): AgentDistroListing | undefined {
   return listingSub.value();
 }
 
-const profilesSub = createRoot(() => app.cells.agentProfiles.use());
+const profilesSub = appCell(() => app.cells.agentProfiles.use());
 
 /** Whether each profile of the setting builds, as kolu-server last answered —
  *  `undefined` until its first frame. */

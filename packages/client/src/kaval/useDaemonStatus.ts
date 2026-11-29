@@ -33,6 +33,7 @@ import type {
 import { createEffect, createMemo, createRoot, untrack } from "solid-js";
 import { toast } from "solid-sonner";
 import { createSharedRoot } from "../createSharedRoot";
+import { appCell } from "../detachedRoot";
 import { activeScope } from "../hostScope/hostScopes";
 import { persistedPref } from "../persistedPref";
 import type { LogLine } from "@kolu/solid-logtail";
@@ -261,16 +262,10 @@ export const localDaemonStatus = createRoot(() =>
 // padi/server-side gap, out of this fix's file scope). See the classification table in
 // `PadiInfoDialog.tsx`.
 //
-// THE LIVE-SUBSCRIPTION FIX: a bare module-const `.use()` is the base client's
-// `createKeyedSubscriptionCache` "ownerless" path — it acquires-then-releases the shared
-// slot in the SAME tick (no ambient Solid owner to hold a listener), so the underlying
-// subscription tears down a microtask later, before the first real (network) value can
-// land. Every reader then sees a permanently-`undefined` value FOREVER — the exact "padi
-// status unknown" symptom (`PadiInfoDialog`'s status pill derives from the presence fold
-// off this `padiLink`, so a never-arriving link leaves it permanently "unknown"). Wrapped
-// in an app-lifetime `createRoot` (the `sub`/hostInventory idiom
-// above) so the subscription survives for the session.
-const padiLinkSub = createRoot(() => app.cells.padiLink.use());
+// App-lifetime (`appCell`): a bare module-const `.use()` would leave every reader on a
+// permanently-`undefined` value — the exact "padi status unknown" symptom, since
+// `PadiInfoDialog`'s status pill derives from the presence fold off this `padiLink`.
+const padiLinkSub = appCell(() => app.cells.padiLink.use());
 
 /** kolu-server's live binding-to-padi state, or `undefined` before the first server
  *  yield. DISPLAY-ONLY now (the Identity Rail's Padi chip, `padiPresentation.ts`'s

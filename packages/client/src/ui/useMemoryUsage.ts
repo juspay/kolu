@@ -17,7 +17,7 @@
  */
 
 import type { ProcessRss } from "kolu-common/surface";
-import { createRoot } from "solid-js";
+import { appCell } from "../detachedRoot";
 import {
   daemonChannelLive,
   daemonTransportLive,
@@ -27,24 +27,16 @@ import { getClockNow } from "../time/clock";
 import { activeHost, app, padiMap } from "../wire";
 import { readJsHeapUsedBytes } from "./memory";
 
-// THE LIVE-SUBSCRIPTION FIX: `app.cells.X.use(...)` routes through the base client's
-// ref-counted `createKeyedSubscriptionCache` (`@kolu/surface/solid/keyedSubscriptionCache`).
-// Calling `.use()` at MODULE scope with no ambient Solid owner is the "ownerless" path that
-// cache documents: it acquires the shared slot and releases it in the SAME tick, netting
-// the listener count to zero, so the underlying subscription is torn down a microtask
-// later — long before the first real (network) value can land. Every consumer then reads
-// a permanently-`undefined` value (the honest-unknown default), the exact "memory
-// unavailable" symptom. Wrapping in an app-lifetime `createRoot` (the same idiom
-// `useDaemonStatus.ts`'s `sub`/`useHostInventory.ts`'s `sub` already use) keeps a live
-// listener for the app's whole life, so the shared slot never tears down.
+// App-lifetime (`appCell`): bare, every consumer would read a permanently-`undefined`
+// value — the exact "memory unavailable" symptom.
 
 // kolu-server's OWN RSS — host-independent (one koluSurface cell, one process).
-const sub = createRoot(() => app.cells.processMemory.use());
+const sub = appCell(() => app.cells.processMemory.use());
 
 // The ACTIVE host's own padi/kaval RSS pair — `padiSurface.processMemory`, rides
 // `useEntry(activeHost)` so it re-keys on a host switch (a DISTINCT standing
 // subscription from `sub` above: two different cells, two different surfaces).
-const hostSub = createRoot(() =>
+const hostSub = appCell(() =>
   padiMap.useEntry(activeHost).cells.processMemory.use(),
 );
 

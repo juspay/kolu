@@ -109,7 +109,7 @@ export function createFleetHostRows(opts: {
   );
   // The rows are joined a CHUNK at a time: reading every row memo on one scope
   // put a source per terminal on it, so a host with a few hundred panes was
-  // past Solid's 200-source `WIDE_SCOPE_DEPS` judge. The `mapArray` above is a
+  // past Solid's `WIDE_SCOPE_DEPS` judge. The `mapArray` above is a
   // flat two sources at any fleet size (it reads the key array's container and
   // walks its raw slots untracked), so the per-key memo is the affordable half
   // already — {@link joinRows} is what makes the published list affordable too.

@@ -12,8 +12,9 @@
  * `useProcessUptime.ts`, `useDaemonInventory.ts`, `useDaemonStatus.ts`'s `padiLinkSub`
  * were all bare module-const `.use()` calls with no owning root).
  *
- * The fix is an app-lifetime `createRoot(() => X.cells.Y.use(...))` wrapper (the idiom
- * `useDaemonStatus.ts`'s `sub` / `useHostInventory.ts`'s `sub` already used correctly).
+ * The fix is `appCell(() => X.cells.Y.use(...))` (`detachedRoot.ts`), which opens the
+ * app's own root around the call — or an explicit app-lifetime `createRoot` for a site
+ * that opens a root with a body of its own (`useForwards.ts`).
  * This is a GREP-BASED scan (not a full static analyzer — a plain text heuristic is
  * enough to catch the class, per the fix's own charter), so a FUTURE hook that opens a
  * new standing `.use()` at module scope without an owning `createRoot` fails this test
@@ -61,9 +62,9 @@ function findUnownedStandingSubscriptions(): string[] {
       const windowEnd = Math.min(start + STATEMENT_WINDOW, nextConst);
       const stmt = text.slice(start, windowEnd);
       if (!STANDING_USE_RE.test(stmt)) continue; // not a standing-subscription const
-      // owned — fine. `createSharedRoot(` is the named form of the same app-lifetime
-      // `createRoot` (see `createSharedRoot.ts`), so it owns just as well.
-      if (/create(Shared)?Root\(/.test(stmt)) continue;
+      // owned — fine. `appCell(` is the named form of the app-lifetime root, and
+      // `createSharedRoot(` opens one lazily; both own as well as `createRoot` does.
+      if (/create(Shared)?Root\(|appCell\(/.test(stmt)) continue;
       const line = text.slice(0, start).split("\n").length;
       violations.push(`${file.replace(`${SRC_ROOT}/`, "")}:${line}`);
     }
