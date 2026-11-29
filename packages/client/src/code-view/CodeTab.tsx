@@ -67,7 +67,6 @@ import { CommentView, createCommentView } from "../comments/commentView";
 import { triggerDownload } from "../download";
 import { runActionPromise } from "../runAction";
 import { useColorScheme } from "../settings/useColorScheme";
-import { trueWord } from "../ui/attrWord";
 import { filterChipAccent } from "../ui/filterChip";
 import {
   mergeGitStatusEntries,
@@ -196,7 +195,7 @@ const ToolbarIconButton: Component<{
     // activity-window and ☾ chips — so a change to what "actively filtering"
     // looks like is one edit, not three that drift apart.
     class={[
-      "grid h-5 w-5 group-data-[touch=true]/toolbar:h-7 group-data-[touch=true]/toolbar:w-7 shrink-0 place-items-center rounded transition-colors hover:bg-surface-2/60 disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent",
+      "grid h-5 w-5 group-data-touch/toolbar:h-7 group-data-touch/toolbar:w-7 shrink-0 place-items-center rounded transition-colors hover:bg-surface-2/60 disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent",
       filterChipAccent(props.pressed === true),
     ]}
   >
@@ -1318,8 +1317,8 @@ const CodeTab: Component<{
            *  given (a phone's drawer, a picked work on a phone). */}
           <div
             data-testid="code-tab-toolbar"
-            data-touch={trueWord(isTouch())}
-            class="group/toolbar flex items-center h-7 data-[touch=true]:h-10 px-1.5 bg-surface-1/30 border-b border-edge shrink-0 gap-2 overflow-x-auto scrollbar-none"
+            data-touch={isTouch()}
+            class="group/toolbar flex items-center h-7 data-touch:h-10 px-1.5 bg-surface-1/30 border-b border-edge shrink-0 gap-2 overflow-x-auto scrollbar-none"
           >
             <div class="flex items-center gap-0.5 shrink-0">
               <NavButton

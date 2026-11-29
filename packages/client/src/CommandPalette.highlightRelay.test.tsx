@@ -58,7 +58,7 @@ vi.mock("./palette/PaletteRow", () => ({
     <button
       type="button"
       role="option"
-      data-selected={props.selected ? "true" : undefined}
+      data-selected={props.selected}
       onClick={() => props.onSelect()}
     >
       {props.cmd.name}
@@ -82,7 +82,7 @@ const rowNames = (): string[] =>
     (el) => el.textContent ?? "",
   );
 const selectedRow = (): string | null =>
-  document.querySelector<HTMLElement>('[role="option"][data-selected="true"]')
+  document.querySelector<HTMLElement>('[role="option"][data-selected]')
     ?.textContent ?? null;
 const input = (): HTMLInputElement => {
   const el = document.querySelector("input");
