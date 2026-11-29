@@ -47,8 +47,8 @@ it("moves its published default when the question is re-pointed", () => {
       ask,
       () => FIELD,
       () => [
-        { value: "full", chosen: "picked" as const },
-        { value: `for-${ask()}`, chosen: "picked" as const },
+        { value: "full", note: "" },
+        { value: `for-${ask()}`, note: "" },
       ],
       () => picked(`for-${ask()}`),
     );
