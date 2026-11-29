@@ -73,7 +73,11 @@ vi.mock("./PeekTerminal", () => ({
   // `terminal.focus()`), and the focus listeners `onReady` installs.
   default: (props: {
     onFocus: (focused: boolean) => void;
-    onHandle: (handle: { focus: () => void; blur: () => void }) => void;
+    onHandle: (handle: {
+      focus: () => void;
+      blur: () => void;
+      held: () => boolean;
+    }) => void;
   }) => {
     const textarea = (
       <textarea data-testid="peek-screen-textarea" />
@@ -83,6 +87,7 @@ vi.mock("./PeekTerminal", () => ({
     props.onHandle({
       focus: () => textarea.focus(),
       blur: () => textarea.blur(),
+      held: () => false,
     });
     return <div data-testid="peek-screen">{textarea}</div>;
   },

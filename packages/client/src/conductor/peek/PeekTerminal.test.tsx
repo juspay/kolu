@@ -140,7 +140,6 @@ const mount = () => {
           onGrid={() => {}}
           onCell={() => {}}
           onPhase={() => {}}
-          onHeld={() => {}}
           onFocus={() => {}}
           onHandle={() => {}}
           testId="peek-screen"

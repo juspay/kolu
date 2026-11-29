@@ -112,9 +112,10 @@ const PeekWindow: Component<{ target: PeekTarget }> = (props) => {
   const [phase, setPhase] = createSignal<"reading" | "live" | "reconnecting">(
     "reading",
   );
-  const [held, setHeld] = createSignal(false);
   const [focused, setFocused] = createSignal(false);
-  /** The screen's keyboard door, handed up by `PeekTerminal`'s `onReady`.
+  /** The screen's keyboard door AND its scroll-lock reading, handed up by
+   *  `PeekTerminal`'s `onReady` — the status line reads the lock through it
+   *  rather than being told about it.
    *  `ownedWrite`: this is the window's OWN internal signal, and `onReady`
    *  runs under this component's owner (the kit re-enters it with
    *  `runWithOwner` once the font has loaded,
@@ -375,7 +376,7 @@ const PeekWindow: Component<{ target: PeekTarget }> = (props) => {
         driver={driver()}
         grid={grid()}
         phase={phase()}
-        held={held()}
+        held={handle()?.held() ?? false}
         onPointerDown={blurTerminal}
       />
       <div
@@ -425,7 +426,6 @@ const PeekWindow: Component<{ target: PeekTarget }> = (props) => {
                   if (drawnFont === DEFAULT_FONT_SIZE) setBaseCell(c);
                 }}
                 onPhase={setPhase}
-                onHeld={setHeld}
                 onFocus={setFocused}
                 onHandle={takeHandle}
                 testId="peek-screen"

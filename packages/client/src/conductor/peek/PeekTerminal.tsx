@@ -18,6 +18,7 @@ import { DEFAULT_SCROLLBACK } from "kolu-common/config";
 import type { TerminalId } from "kolu-common/surface";
 import { fleetTerminalRef } from "kolu-mcp/fleetRef";
 import {
+  type Accessor,
   type Component,
   createEffect,
   createSignal,
@@ -36,10 +37,15 @@ import { personInputAt } from "../personInput";
 import { applyPeekFrame, peekAttachInput, type PeekScreen } from "./peekAttach";
 import type { PeekCell, PeekPad } from "./peekSize";
 
-/** The keyboard door the window's own bars use to take Esc back from the terminal. */
+/** The keyboard door the window's own bars use to take Esc back from the
+ *  terminal, and the screen's own scroll-lock READING — lent, not copied.
+ *  The lock is the kit's signal; a view that wants to know whether this
+ *  screen is held reads it here, the way the peek window lends its typing
+ *  derivation to `usePeekTyping`. */
 export interface PeekTerminalHandle {
   focus(): void;
   blur(): void;
+  held: Accessor<boolean>;
 }
 
 const PeekTerminal: Component<{
@@ -63,7 +69,6 @@ const PeekTerminal: Component<{
    *  (`baseCellPeers.test.tsx`), and no cycle is spellable. */
   onCell: (cell: PeekCell, pad: PeekPad, drawnFont: number | undefined) => void;
   onPhase: (phase: "reading" | "live" | "reconnecting") => void;
-  onHeld: (held: boolean) => void;
   onFocus: (focused: boolean) => void;
   onHandle: (handle: PeekTerminalHandle) => void;
   /** The screen's test id: `peek-screen` in the peek, `live-screen` in a
@@ -120,6 +125,7 @@ const PeekTerminal: Component<{
     props.onHandle({
       focus: () => h.terminal.focus(),
       blur: () => h.terminal.blur(),
+      held: () => h.scrollLock.isLocked(),
     });
     h.terminal.attachCustomKeyEventHandler(
       (e) => !(e.key === "Escape" && !props.mayType()),
@@ -129,24 +135,6 @@ const PeekTerminal: Component<{
       makeEventListener(textarea, "focus", () => props.onFocus(true));
       makeEventListener(textarea, "blur", () => props.onFocus(false));
     }
-    createEffect(
-      () => ({
-        held: h.scrollLock.isLocked(),
-        // READ ONCE, not depended on: a callback prop is the door this fact
-        // leaves through, never a reason to report it again.
-        report: untrack(() => props.onHeld),
-      }),
-      // BRACES, NOT A CONCISE BODY: what an effect callback returns is its
-      // CLEANUP, and Solid 2 refuses anything that is not a function or
-      // `undefined` — it throws out of the effect, which escalates to
-      // REACTIVITY_HALTED and stops the whole view updating. Both callers
-      // hand down a signal setter (`TerminalPeek.tsx`, `LivePane.tsx`), and a
-      // Solid 2 setter answers with the value it set — so `=> report(held)`
-      // returns a boolean here, every time the lock changes.
-      ({ held, report }) => {
-        report(held);
-      },
-    );
 
     let lastWidth = Number.NaN;
     let lastHeight = Number.NaN;

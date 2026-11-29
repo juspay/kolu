@@ -35,6 +35,7 @@ import type { TerminalId } from "kolu-common/surface";
 import { render } from "@solidjs/web";
 import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { Shown } from "../../ui/shown";
 
 const ID = "11111111-1111-4111-8111-111111111111" as TerminalId;
@@ -43,12 +44,19 @@ const ID = "11111111-1111-4111-8111-111111111111" as TerminalId;
 interface Core {
   write(data: string, done?: () => void): void;
   scrollLines(lines: number): void;
+  scrollToBottom(): void;
   readonly buffer: { active: { baseY: number; viewportY: number } };
 }
-/** What the test reads of the scroll lock. */
+/** What the test reads of, and drives on, the scroll lock. */
 interface Lock {
   isLocked(): boolean;
+  armUserScrollIntent(source: "wheel"): void;
 }
+
+const findings = (): ReadonlyArray<string> =>
+  takeSolidDiagnostics().map(
+    (event) => `[${event.severity ?? "none"}] ${event.code} ${event.message}`,
+  );
 
 const seam = vi.hoisted(() => ({
   PROC: { name: "terminalAttach" },
@@ -320,7 +328,8 @@ const openLookWithScrollback = async (when: "before mount" | "after mount") => {
 };
 
 /** The Look window's own word for whether the reader holds the screen — what
- *  `onHeld` reports, drawn, and exactly what the e2e watch reads. */
+ *  the status line reads off the screen's handle, drawn, and exactly what the
+ *  e2e watch reads. */
 const liveWord = () => {
   const el = document.querySelector('[data-testid="peek-live"]');
   return { phase: el?.getAttribute("data-phase"), words: el?.textContent };
@@ -374,8 +383,8 @@ describe("the Look window's wheel", () => {
     }).toEqual({
       locked: true,
       scrolledBack: true,
-      // THE HEAD'S OWN WORD: `onHeld` reported true, and this is what the
-      // reader — and the e2e watch — sees of it.
+      // THE HEAD'S OWN WORD: the screen's handle says it is held, and this
+      // is what the reader — and the e2e watch — sees of it.
       live: { phase: "held", words: "new output below" },
     });
 
@@ -427,5 +436,64 @@ describe("the Look window's wheel", () => {
       scrolledBack: true,
       live: { phase: "held", words: "new output below" },
     });
+  });
+
+  /** THE HEAD READS THE LOCK OFF THE SCREEN'S HANDLE. The screen lends its
+   *  scroll-lock accessor the way the window lends its typing derivation
+   *  (`usePeekTyping`); nothing copies the fact into a second signal, so the
+   *  word the head shows is one pass of its own reader per move of the lock.
+   *
+   *  The reader is counted through the DOM the head writes: every write of
+   *  `data-phase` is one pass, so a copy that lands a pass behind the move
+   *  shows up as two. */
+  it("says the lock in one pass of the head's reader, each time it moves", async () => {
+    const { term, lock, screen } = await openLookWithScrollback("after mount");
+    expect(liveWord()).toEqual({ phase: "live", words: "live" });
+    takeSolidDiagnostics();
+
+    // The records are COLLECTED IN THE CALLBACK, not taken at the end: the
+    // observer's queue is drained into it on a microtask, and the scroll this
+    // test drives takes real time.
+    let writes = 0;
+    const watcher = new MutationObserver((records) => {
+      writes += records.length;
+    });
+    watcher.observe(document.body, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-phase"],
+    });
+    const passes = (): number => {
+      writes += watcher.takeRecords().length;
+      const seen = writes;
+      writes = 0;
+      return seen;
+    };
+
+    for (const round of [1, 2, 3]) {
+      // The reader holds the screen.
+      wheelBack(screen, term);
+      await wait(20);
+      flush();
+      expect(passes(), `round ${round}: the head's reader, holding`).toBe(1);
+      expect(liveWord(), `round ${round}: held`).toEqual({
+        phase: "held",
+        words: "new output below",
+      });
+      expect(findings(), `round ${round}: holding`).toEqual([]);
+
+      // ... and lets it go again by coming back to the bottom.
+      lock.armUserScrollIntent("wheel");
+      term.scrollToBottom();
+      await wait(20);
+      flush();
+      expect(passes(), `round ${round}: the head's reader, letting go`).toBe(1);
+      expect(liveWord(), `round ${round}: live again`).toEqual({
+        phase: "live",
+        words: "live",
+      });
+      expect(findings(), `round ${round}: letting go`).toEqual([]);
+    }
+    watcher.disconnect();
   });
 });

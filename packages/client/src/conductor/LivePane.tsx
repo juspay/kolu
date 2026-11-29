@@ -110,8 +110,9 @@ const LivePane: Component<{
   const [baseCell, setBaseCell] = createSignal<PeekCell | null>(null);
   const [pad, setPad] = createSignal<PeekPad | null>(null);
   const [phase, setPhase] = createSignal<ScreenPhase>("reading");
-  const [held, setHeld] = createSignal(false);
-  /** The screen's keyboard door, handed up by `PeekTerminal`'s `onReady`.
+  /** The screen's keyboard door AND its scroll-lock reading, handed up by
+   *  `PeekTerminal`'s `onReady` — the status line reads the lock through it
+   *  rather than being told about it.
    *  `ownedWrite`: this is the pane's OWN internal signal, and `onReady` runs
    *  under the pane's owner (the kit re-enters it with `runWithOwner` once the
    *  font has loaded, `xterm-kit/solid/xtermLifecycle.ts`) — so the one write
@@ -320,7 +321,7 @@ const LivePane: Component<{
         driver={driver()}
         grid={grid()}
         phase={phase()}
-        held={held()}
+        held={handle()?.held() ?? false}
         resize={{ offered: resizeOffered(), onPress: resizeToFit }}
       />
       <div
@@ -370,7 +371,6 @@ const LivePane: Component<{
                   if (drawnFont === DEFAULT_FONT_SIZE) setBaseCell(c);
                 }}
                 onPhase={setPhase}
-                onHeld={setHeld}
                 onFocus={() => {}}
                 onHandle={setHandle}
                 testId="live-screen"

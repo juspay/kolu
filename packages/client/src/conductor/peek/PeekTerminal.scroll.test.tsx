@@ -15,6 +15,8 @@ import type * as XtermKit from "@kolu/xterm-kit/solid";
 import type { Terminal as BrowserTerminal } from "@xterm/xterm";
 import type { HostKey } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
+// TYPE ONLY, so it is erased and the mocks below still build the module.
+import type { PeekTerminalHandle } from "./PeekTerminal";
 import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Shown } from "../../ui/shown";
@@ -40,8 +42,8 @@ const seam = vi.hoisted(() => ({
   term: undefined as Core | undefined,
   lock: undefined as Lock | undefined,
   scrollLockEnabled: true,
-  /** Every `onHeld` the screen reported, in order. */
-  held: [] as boolean[],
+  /** The screen's handle, which LENDS its scroll-lock reading. */
+  handle: undefined as PeekTerminalHandle | undefined,
   /** Hand the attach stream another frame, as the wire does. */
   send: undefined as ((frame: unknown) => void) | undefined,
 }));
@@ -180,11 +182,10 @@ const mount = (mayType: boolean) => {
           onGrid={() => {}}
           onCell={() => {}}
           onPhase={() => {}}
-          onHeld={(held) => {
-            seam.held.push(held);
-          }}
           onFocus={() => {}}
-          onHandle={() => {}}
+          onHandle={(h) => {
+            seam.handle = h;
+          }}
           testId="live-screen"
         />
       </Shown>
@@ -219,7 +220,7 @@ afterEach(() => {
   seam.term = undefined;
   seam.lock = undefined;
   seam.scrollLockEnabled = true;
-  seam.held = [];
+  seam.handle = undefined;
   seam.send = undefined;
 });
 
@@ -243,7 +244,7 @@ describe("scrolling back in a Conductor screen", () => {
       locked: lock.isLocked(),
       // THE HEAD'S OWN WORD: `new output below` is what tells the reader the
       // screen is theirs to hold, and the e2e watch reads exactly this.
-      held: seam.held.at(-1),
+      held: seam.handle?.held(),
     }).toEqual({
       attaches: 1,
       resetsSinceScroll: 0,
@@ -276,7 +277,7 @@ describe("scrolling back in a Conductor screen", () => {
       resetsSinceScroll: seam.resets - resetsBefore,
       rowsBack: term.buffer.active.baseY - term.buffer.active.viewportY,
       locked: lock.isLocked(),
-      held: seam.held.at(-1),
+      held: seam.handle?.held(),
     }).toEqual({
       attaches: attachesBefore,
       resetsSinceScroll: 0,

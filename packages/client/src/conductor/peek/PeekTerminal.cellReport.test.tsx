@@ -128,7 +128,6 @@ const mount = (): void => {
             seam.reports.push({ cell, pad, drawnFont })
           }
           onPhase={() => {}}
-          onHeld={() => {}}
           onFocus={() => {}}
           onHandle={() => {}}
           testId="peek-screen"
