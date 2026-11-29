@@ -25,7 +25,7 @@ import { pollFor } from "../support/poll.ts";
 import {
   checkStatus,
   expectStatusCheckAnswered,
-  reportVerbs,
+  statusReports,
 } from "../support/programStatus.ts";
 import { redeployUnderThisPage } from "../support/redeploy.ts";
 import {
@@ -435,19 +435,15 @@ After(() => {
  *  wait on it (dev/skills/e2e-testing). */
 const HEARD_HALVES = ["claude-stand-in", "-heard"] as const;
 const CLAUDE_HEARD_MARKER = HEARD_HALVES.join("");
-/** What the stand-in prints once its status check is answered, or is not. */
-const CHECK_OK = ["claude", "e2e", "check", "ok"].join("-");
-const CHECK_FAILED = ["claude", "e2e", "check", "failed"].join("-");
 
 /** The status reports the stand-in can send, by the name a scenario types
  *  (`report <name>`). Bodies in the shape Claude Code's own record writer
  *  builds: `state=…`, `app=claude-code`, then `kind=…` when blocked. */
-const CLAUDE_REPORTS = {
+const CLAUDE_REPORTS = statusReports({
   "blocked-question": "state=blocked:app=claude-code:kind=question",
   "blocked-permission": "state=blocked:app=claude-code:kind=permission",
   working: "state=working:app=claude-code",
-} as const;
-type ClaudeReport = keyof typeof CLAUDE_REPORTS;
+});
 
 /**
  * The fake `claude` process's payload — a bash copy that behaves like Claude
@@ -495,8 +491,8 @@ function claudeMockPayload(opts: {
     String.raw`printf "%s %s\n" "$h" "$ccline"`,
   ].join("; ");
   const cases = [
-    `check) ${checkStatus(CHECK_OK, CHECK_FAILED).join("; ")} ;;`,
-    ...reportVerbs(CLAUDE_REPORTS),
+    `check) ${checkStatus("claude").join("; ")} ;;`,
+    ...CLAUDE_REPORTS.verbs,
     "quit) break ;;",
     `*) ${onPrompt} ;;`,
   ].join(" ");
@@ -759,18 +755,6 @@ function nudgeSessionsDir() {
   nudgeDir(getSessionsDir());
 }
 
-/** Tell the resident stand-in to send one of its status reports, as a line
- *  on its own stdin: the stand-in holds the foreground for the scenario's
- *  whole life, so the agent prints its own report, which is also how the real
- *  one does it. */
-async function sendClaudeReport(
-  page: KoluWorld["page"],
-  name: ClaudeReport,
-): Promise<void> {
-  await page.keyboard.type(`report ${name}`);
-  await page.keyboard.press("Enter");
-}
-
 When(
   "a newer stale previous-session JSONL exists in the same project dir",
   async function (this: KoluWorld) {
@@ -838,12 +822,7 @@ When(
   async function (this: KoluWorld) {
     await this.page.keyboard.type("check");
     await this.page.keyboard.press("Enter");
-    await expectStatusCheckAnswered(
-      this.page,
-      CHECK_OK,
-      CHECK_FAILED,
-      "the fake claude",
-    );
+    await expectStatusCheckAnswered(this.page, "claude");
   },
 );
 
@@ -853,7 +832,7 @@ When(
 When(
   "the Claude Code process reports that it is blocked on a question",
   async function (this: KoluWorld) {
-    await sendClaudeReport(this.page, "blocked-question");
+    await CLAUDE_REPORTS.send(this.page, "blocked-question");
   },
 );
 
@@ -862,14 +841,14 @@ When(
 When(
   "the Claude Code process reports that it is blocked on a permission",
   async function (this: KoluWorld) {
-    await sendClaudeReport(this.page, "blocked-permission");
+    await CLAUDE_REPORTS.send(this.page, "blocked-permission");
   },
 );
 
 When(
   "the Claude Code process reports that it is working",
   async function (this: KoluWorld) {
-    await sendClaudeReport(this.page, "working");
+    await CLAUDE_REPORTS.send(this.page, "working");
   },
 );
 

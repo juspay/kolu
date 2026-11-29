@@ -27,7 +27,7 @@ import {
   OMP_GONE_MARKER,
   OMP_HEARD_MARKER,
   OMP_UP_MARKER,
-  type OMP_REPORTS,
+  OMP_REPORTS,
   type OmpFixture,
   ompMockPayload,
   ompTranscriptPath,
@@ -259,27 +259,18 @@ When(
   },
 );
 
-/** Tell the resident fake to send one of its status reports. */
-async function sendOmpReport(
-  world: KoluWorld,
-  name: keyof typeof OMP_REPORTS,
-): Promise<void> {
-  await world.page.keyboard.type(`report ${name}`);
-  await world.page.keyboard.press("Enter");
-}
-
 /** omp's tool-approval dialog is up: omp reports it is blocked on a
  *  permission. */
 When(
   "Oh My Pi reports that it is blocked on a tool approval",
   async function (this: KoluWorld) {
-    await sendOmpReport(this, "blocked-permission");
+    await OMP_REPORTS.send(this.page, "blocked-permission");
   },
 );
 
 /** The dialog is answered and the tool runs: omp reports it is working. */
 When("Oh My Pi reports that it is working", async function (this: KoluWorld) {
-  await sendOmpReport(this, "working");
+  await OMP_REPORTS.send(this.page, "working");
 });
 
 async function observeOmpIndicator(world: KoluWorld): Promise<{

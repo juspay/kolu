@@ -51,9 +51,6 @@ import { type KoluWorld, POLL_TIMEOUT } from "../support/world.ts";
 
 /** Built at runtime so no typed line can carry it. */
 const UP_MARKER = ["agy", "e2e", "up"].join("-");
-/** What the fake prints once its status check is answered, or is not. */
-const CHECK_OK = ["agy", "e2e", "check", "ok"].join("-");
-const CHECK_FAILED = ["agy", "e2e", "check", "failed"].join("-");
 
 function antigravityDir(): string {
   const dir = process.env.KOLU_ANTIGRAVITY_DIR;
@@ -260,7 +257,7 @@ When(
       state as AgentLifecycleState,
     );
     await startFakeAgy(this, [
-      ...checkStatus(CHECK_OK, CHECK_FAILED),
+      ...checkStatus("agy"),
       ...startNew(fixture),
       fakeAgy.waitFor(goFile("blocked")),
       report("state=blocked:kind=permission:app=antigravity"),
@@ -273,7 +270,7 @@ When(
 Then(
   "the Antigravity process should have its status check answered",
   async function (this: KoluWorld) {
-    await expectStatusCheckAnswered(this.page, CHECK_OK, CHECK_FAILED, "agy");
+    await expectStatusCheckAnswered(this.page, "agy");
   },
 );
 

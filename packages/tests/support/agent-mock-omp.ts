@@ -26,7 +26,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentLifecycleState } from "./agent-lifecycle.ts";
-import { reportVerbs } from "./programStatus.ts";
+import { statusReports } from "./programStatus.ts";
 
 const SESSION_ID = "01a0a0e3-1843-701b-bfde-c9c816e3e92f";
 const TITLE_SLOT_BYTES = 256;
@@ -356,11 +356,11 @@ export const OMP_GONE_MARKER = "omp-stand-in-is-gone";
  *  (`report <name>`). Bodies in the shape omp's own `run-status.ts` writes
  *  (`state=…:kind=…:app=omp:msg=…`); the message is invented. omp sends them
  *  without asking the terminal first. */
-export const OMP_REPORTS = {
+export const OMP_REPORTS = statusReports({
   "blocked-permission":
     "state=blocked:kind=permission:app=omp:msg=QXBwcm92ZSB0aGUgY29tbWFuZD8=",
   working: "state=working:app=omp",
-} as const;
+});
 
 /** The fake `omp` process's program, which callers write to a file and run as
  *  `<bin> <file>`: write the breadcrumb the way omp writes it (from its OWN
@@ -421,7 +421,7 @@ export function ompMockPayload(opts: {
   ].join("; ");
   const boot = opts.bootPaintUntil;
   const cases = [
-    ...reportVerbs(OMP_REPORTS),
+    ...OMP_REPORTS.verbs,
     `fill-scrollback) for i in {1..300}; do printf "omp-line %s\\n" "$i"; done ;;`,
     ...(boot === undefined ? [] : [`settle) touch "${boot}" ;;`]),
     "quit) break ;;",

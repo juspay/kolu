@@ -24,7 +24,7 @@ import { pollFor } from "../support/poll.ts";
 import {
   checkStatus,
   expectStatusCheckAnswered,
-  reportVerbs,
+  statusReports,
 } from "../support/programStatus.ts";
 import { type KoluWorld, POLL_TIMEOUT } from "../support/world.ts";
 
@@ -35,19 +35,14 @@ let mockFixture: PiFixture | null = null;
 /** Where a reporting stand-in's program file lives — not the session dir. */
 let scratch: string | null = null;
 
-/** What the reporting stand-in prints once its status check is answered, or
- *  is not. Built at runtime so no typed line can carry it. */
-const CHECK_OK = ["pi", "e2e", "check", "ok"].join("-");
-const CHECK_FAILED = ["pi", "e2e", "check", "failed"].join("-");
-
 /** The status reports the reporting stand-in can send, by the name a scenario
  *  types (`report <name>`). Bodies in the shape pi's own reporter writes
  *  (`{ ...status, app: "pi" }`); the message is invented. */
-const PI_REPORTS = {
+const PI_REPORTS = statusReports({
   "blocked-permission":
     "state=blocked:app=pi:kind=permission:msg=QWxsb3cgYmFzaD8=",
   working: "state=working:app=pi",
-} as const;
+});
 
 function cleanup() {
   if (mockCwd && fs.existsSync(mockCwd)) {
@@ -180,8 +175,8 @@ When(
       program,
       [
         String.raw`printf "\033]0;pi\007"`,
-        ...checkStatus(CHECK_OK, CHECK_FAILED),
-        `while IFS= read -r picmd; do case "$picmd" in ${reportVerbs(PI_REPORTS).join(" ")} quit) break ;; esac; done`,
+        ...checkStatus("pi"),
+        `while IFS= read -r picmd; do case "$picmd" in ${PI_REPORTS.verbs.join(" ")} quit) break ;; esac; done`,
         ":",
       ].join("\n"),
     );
@@ -194,35 +189,21 @@ When(
 Then(
   "the Pi process should have its status check answered",
   async function (this: KoluWorld) {
-    await expectStatusCheckAnswered(
-      this.page,
-      CHECK_OK,
-      CHECK_FAILED,
-      "the fake pi",
-    );
+    await expectStatusCheckAnswered(this.page, "pi");
   },
 );
-
-/** Tell the reporting stand-in to send one of its status reports. */
-async function sendPiReport(
-  world: KoluWorld,
-  name: keyof typeof PI_REPORTS,
-): Promise<void> {
-  await world.page.keyboard.type(`report ${name}`);
-  await world.page.keyboard.press("Enter");
-}
 
 When(
   "the running Pi process reports that it is blocked on the user",
   async function (this: KoluWorld) {
-    await sendPiReport(this, "blocked-permission");
+    await PI_REPORTS.send(this.page, "blocked-permission");
   },
 );
 
 When(
   "the running Pi process reports that it is working",
   async function (this: KoluWorld) {
-    await sendPiReport(this, "working");
+    await PI_REPORTS.send(this.page, "working");
   },
 );
 
