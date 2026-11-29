@@ -268,7 +268,8 @@ export function useDeepLinks(): void {
    *  instead of racing the settle effect for the `activeId` write (see
    *  `deepLinkFocusIntent`). */
   function routeToTerminal(route: TerminalRoute): void {
-    // NOT `flush(() => selectHostTab(…))`, the form the click handlers use.
+    // NOT `flush(() => selectHostTab(…))`, the form the attention click and
+    // `useOpenTile` use.
     // Nothing after this switch reads the arriving host's scope, so there is
     // no landing to make. And a flush here would be wrong: it would commit
     // the switch BEFORE the deep-link focus intent below is written, and the

@@ -48,7 +48,16 @@
  * (`reactivity-diagnostics/SKILL.md` § `FLUSH_IN_ACTION`), and inside an
  * effect's callback it is a warned no-op (§ `FLUSH_IN_EFFECT_CALLBACK`), so a
  * switch caused from an effect acts on the settle instead, the way
- * `useDeepLinks` gates on "the active host IS the route's host". */
+ * `useDeepLinks` gates on "the active host IS the route's host".
+ *
+ * WHERE THE CALLBACK FORM IS USED — only the three handlers that read the
+ * arriving host's scope in the same step: the attention click
+ * (`attention/useAttention.ts`, both arms, which focus the terminal the
+ * notification names), `conductor/useOpenTile.ts` (which opens a tile on the
+ * host it just switched to), and `palette/fleetActions.ts` (`switchHost`,
+ * then `activate`). A pick that only switches — the tab row, the host sheet's
+ * rows, the mobile row — takes the bare verb: closing a sheet afterwards is a
+ * second WRITE, not a read, and unflushed both land in the one update. */
 
 import { type HostKey, hostKeysEqual } from "kolu-common/hostKey";
 import { exitConductorMode } from "../conductor/useConductorMode";
