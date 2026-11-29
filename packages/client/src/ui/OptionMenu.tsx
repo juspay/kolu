@@ -15,12 +15,12 @@
 
 import {
   createEffect,
-  createSignal,
   createUniqueId,
   For,
   Show,
   untrack,
 } from "solid-js";
+
 import { Portal, type JSX } from "@solidjs/web";
 import { refWithRelease } from "./refWithRelease";
 import { surface } from "./Surface";
@@ -66,7 +66,7 @@ export const OptionMenu = <T extends string>(props: {
    *  interactive: the option is already the button. */
   renderOption?: (option: OptionMenuItem<T>) => JSX.Element;
 }) => {
-  const { panelRef, releasePanel, panelStyle } = useAnchoredPopover({
+  const { panelRef, releasePanel, panel, panelStyle } = useAnchoredPopover({
     triggerRef: props.triggerRef,
     open: props.open,
     onDismiss: props.onDismiss,
@@ -139,18 +139,15 @@ export const OptionMenu = <T extends string>(props: {
   // in the JSX below.
   const widthClass = () =>
     props.truncate ? "min-w-[180px] max-w-[min(420px,90vw)]" : "min-w-[180px]";
-  /** The panel element, as a signal: a ref runs BEFORE its element is
-   *  attached, so the focus below cannot happen there — it is an effect over
-   *  the element and the open fact, which Solid runs once the DOM is in
-   *  place. Never a microtask. */
-  const [panelEl, setPanelEl] = createSignal<HTMLElement>();
-  /** The panel's ref, AND its clear: the panel lives inside the `<Show>`, so
-   *  a closed menu has no panel at all, and BOTH holders — this signal and
-   *  the popover's — empty with it rather than keeping the detached subtree
-   *  for the life of the trigger. `refWithRelease` is called in the JSX
-   *  below, so the owner that takes the element back is the `<Show>`'s own. */
+  /** THE PANEL ELEMENT comes from the popover hook, which already holds it:
+   *  a ref runs BEFORE its element is attached, so the focus below cannot
+   *  happen there — it is an effect over the element and the open fact,
+   *  which Solid runs once the DOM is in place. Never a microtask.
+   *
+   *  `refWithRelease` is called in the JSX below, so the owner that takes
+   *  the element back when the `<Show>` closes is the `<Show>`'s own. */
   createEffect(
-    () => ({ open: props.open(), panel: panelEl() }),
+    () => ({ open: props.open(), panel: panel() }),
     ({ open, panel }) => {
       if (!open || panel === undefined) return;
       (
@@ -163,16 +160,7 @@ export const OptionMenu = <T extends string>(props: {
     <Show when={props.open()}>
       <Portal>
         <div
-          ref={refWithRelease<HTMLElement>(
-            (el) => {
-              panelRef(el);
-              setPanelEl(el);
-            },
-            () => {
-              setPanelEl(undefined);
-              releasePanel();
-            },
-          )}
+          ref={refWithRelease<HTMLElement>(panelRef, releasePanel)}
           data-testid={`${props.testIdPrefix}-menu`}
           class={[
             "fixed z-50 flex flex-col",

@@ -333,22 +333,22 @@ export function useAttention(deps: AttentionDeps): {
    *  HOST'S FRAME. Which pane has focus, which host is on screen, who drives
    *  what and whether alerts are on must not re-fold a frame that has not
    *  moved. Whether the window has focus is a DOM question, not a reactive
-   *  one, and is still asked at the instant of the fold. */
+   *  one, and is still asked at the instant of the fold.
+   *
+   *  `folded` carries the two readings the DOT is folded against, taken by
+   *  the caller where they must be TRACKED, so they are read once per frame
+   *  rather than once here and once there. */
   const readAttentionView = (
     encHost: string,
     ids: readonly TerminalId[],
+    folded: { active: boolean; driven: ReadonlySet<string> },
   ): AttentionView =>
     untrack(() => {
+      const { active, driven } = folded;
       const host = decodeHostKey(encHost);
-      const active = isActiveHost(host);
       const canvasShown = !conductorMode();
       const focusedId = deps.focusedId();
       const showing = new Set(conductorScreensShowing());
-      // The refs the Conductor drives, as STRINGS taken here: the fold's
-      // apply arm reads nothing reactive, and a membership is a snapshot of
-      // the projection's entry rather than the entry itself, so nothing in
-      // this walk can be a strict read of a store.
-      const driven = new Set(drivenRefs(membership()));
       const alerts = alertsEnabled();
       // The rich copy, for the active host's candidates only (a background
       // host has none — see `AttentionDeps`). `activeSubject` is a
@@ -516,10 +516,11 @@ export function useAttention(deps: AttentionDeps): {
             // The view the ringing is decided with — read HERE, in the compute
             // phase, for every terminal the frame could deliver (the two
             // classes the engine fires on).
-            view: readAttentionView(encHost, [
-              ...byClass.asking,
-              ...byClass.finished,
-            ]),
+            view: readAttentionView(
+              encHost,
+              [...byClass.asking, ...byClass.finished],
+              { active, driven },
+            ),
           },
         };
       },
@@ -717,11 +718,10 @@ export function useAttention(deps: AttentionDeps): {
     const asking = state !== undefined && agentBucket(state) === "awaiting";
     // A command reads freely; it takes the same view every fold does, for the
     // one terminal it picked, and raises through the same path.
-    readAttentionView(encodeHostKey(activeHost()), [pick]).deliver(
-      pick,
-      asking,
-      true,
-    );
+    readAttentionView(encodeHostKey(activeHost()), [pick], {
+      active: true,
+      driven: new Set(drivenRefs(membership())),
+    }).deliver(pick, asking, true);
   };
   window.__koluSimulateAlert = simulateAlert;
 

@@ -189,10 +189,9 @@ function showTipOnce(tip: Tip) {
  *  pick: this surface's unseen ambient tips, or all of them once every one
  *  has been seen. Empty before the saved preferences arrive. */
 function ambientCandidates(): readonly Tip[] {
-  if (!showsAmbientTips()) return [];
-  if (!preferencesArrived()) return [];
-  const unseen = ambientPool.filter((t) => !seen().has(t.id));
-  return unseen.length > 0 ? unseen : ambientPool;
+  const unseen = ambientPool.filter(tipDue);
+  if (unseen.length > 0) return unseen;
+  return showsAmbientTips() && preferencesArrived() ? ambientPool : [];
 }
 
 /** THE ROLL — the impure half, for an arm or an untracked caller. Keeping it

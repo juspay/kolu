@@ -334,13 +334,13 @@ export function useRightPanel() {
       | Partial<RightPanelPerTerminalState>
       | ((s: RightPanelDraft) => void),
     rpc: ReturnType<typeof padiRpcOf>,
-    /** Whether this browser already holds an entry for `id`, when the CALLER
-     *  read that in its own tracked phase. An EFFECT-PHASE caller must pass
-     *  it: the draft lookup below is a store read, and a store read in an
-     *  effect's callback is `STRICT_READ_UNTRACKED`. `undefined` means
-     *  "consult the draft", which a tracked caller does for free and which is
-     *  what composes two writes made in one tick. */
-    heldAlready?: boolean,
+    /** `false` when the caller has already read that this browser holds NO
+     *  entry for `id` — the one fact the draft lookup below would otherwise
+     *  go and ask for, which a planning caller must bring with it (that
+     *  lookup is a store read, and a store read from an effect's callback is
+     *  `STRICT_READ_UNTRACKED`). Omitted, the draft answers, which is what
+     *  composes two writes made in one tick. */
+    entryHeld?: boolean,
   ): void {
     // Assigned by the mutator below, which the store setter runs synchronously.
     let written!: RightPanelPerTerminalState;
@@ -352,7 +352,7 @@ export function useRightPanel() {
     // says so: the repair is to move that caller's write to its handler or
     // effect phase, which is why nothing here hides the report.
     setPerTerminal((all) => {
-      const held = heldAlready === false ? undefined : all[id];
+      const held = entryHeld === false ? undefined : all[id];
       const state = held ?? plainRecord(base);
       if (typeof update === "function") update(state);
       else Object.assign(state, update);
@@ -438,6 +438,81 @@ export function useRightPanel() {
 
   function seedHistory(id: TerminalId): void {
     planSeedHistory(id)();
+  }
+
+  /** PLAN A REVEAL — the panel shown by whatever mechanism the current layout
+   *  uses: open the bottom-drawer host on the touch layouts, uncollapse the
+   *  desktop Resizable otherwise. Producers (e.g. `openInCodeTab`) call this
+   *  to express intent ("show the panel") without owning the touch-vs-desktop
+   *  fork; the two visibility volatilities (session-local `drawerOpen`,
+   *  persisted `collapsed`) stay separate and are resolved here in one place.
+   *
+   *  TWO PHASES, so one body serves both kinds of caller: the layout fork, the
+   *  pane's tile and that tile's posture are read WHEN THE PLAN IS MADE — in
+   *  the caller's own tracked phase — and what comes back is the write alone,
+   *  which an effect's callback may run (it reads nothing).
+   *
+   *  `of` NAMES the pane the reveal is FOR — its containing tile owns the
+   *  desktop posture. A caller that has just moved focus to that pane MUST
+   *  name it: a focus write is staged, so the active tile read here would
+   *  still be the one the user was on, and the reveal would uncollapse THAT
+   *  tile's panel instead. Named by nobody, it is the active tile — the
+   *  chrome gestures, which move no focus of their own. A planning caller
+   *  always names it: a plan is made before the focus write it travels with
+   *  lands, so there is no "the active tile" to fall back on. */
+  function planReveal(of?: TerminalId): () => void {
+    if (!isDesktop()) return () => setDrawerOpen(true);
+    const tileId =
+      of === undefined ? store.activeId() : store.containingTile(of);
+    if (tileId === null || !stateOf(tileId).collapsed) return () => {};
+    const rpc = padiRpcOf(activeHost());
+    // COPIED OUT, not the proxy: the actor must read no store leaf.
+    const base = plainRecord(stateOf(tileId));
+    return () => writeFrom(tileId, base, { collapsed: false }, rpc);
+  }
+
+  /** PLAN AN INSPECTOR SWITCH for a pane. `codeMode` is preserved so toggling
+   *  back to Code restores the user's last sub-mode.
+   *
+   *  `of` NAMES the pane, exactly as {@link planReveal} does and for the same
+   *  reason: a caller that has just landed focus on it must name it, since a
+   *  focus write is staged and the focused pane read here would still be the
+   *  one the user came from — the Inspector would then open on THAT pane.
+   *  Named by nobody, it is the focused pane (the panel's own tab bar, which
+   *  moves no focus). The merge base and the host are read here too, so the
+   *  write alone rides what comes back. */
+  function planShowInspector(of?: TerminalId): () => void {
+    const id = of ?? store.focusedTerminalId();
+    if (id === null) return () => {};
+    const rpc = padiRpcOf(activeHost());
+    const base = plainRecord(stateOf(id));
+    return () => writeFrom(id, base, { activeTab: "inspector" }, rpc);
+  }
+
+  /** PLAN "set PANE `terminalId`'s Code tab at `mode`" — switch that pane to
+   *  Code, set the requested sub-mode. Does NOT touch visibility (collapsed
+   *  pref or drawer-open signal); `openInCodeTab` pairs it with a reveal, and
+   *  keeping visibility out of this verb is what lets one persisted bit live
+   *  on the desktop side without touch-layout gestures polluting it.
+   *
+   *  The pane is NAMED, not read off focus: the one caller moves focus TO that
+   *  pane in the same breath, and a focus write is staged — reading the
+   *  focused pane here would answer with the pane the user was on and change
+   *  ITS tab instead.
+   *
+   *  Short-circuits when the tab+mode is already current — every diff→browse
+   *  and browse→browse open would otherwise round-trip an idempotent write to
+   *  the server. That read, the merge base and the host all happen here. */
+  function planOpenCodeAt(
+    terminalId: TerminalId,
+    mode: CodeTabView,
+  ): () => void {
+    const cur = stateOf(terminalId);
+    if (cur.activeTab === "code" && cur.codeMode === mode) return () => {};
+    const rpc = padiRpcOf(activeHost());
+    const base = plainRecord(cur);
+    return () =>
+      writeFrom(terminalId, base, { activeTab: "code", codeMode: mode }, rpc);
   }
 
   /** The focused pane's stack as the LIVE focus names it — the rendered
@@ -591,43 +666,13 @@ export function useRightPanel() {
      *  persisted. */
     drawerOpen,
     setDrawerOpen,
-    /** Reveal the panel by whatever mechanism the current layout uses — open
-     *  the bottom-drawer host on the touch layouts, uncollapse the desktop
-     *  Resizable otherwise. Producers (e.g. `openInCodeTab`) call this to
-     *  express intent ("show the panel") without owning the touch-vs-desktop
-     *  fork; the two visibility volatilities (session-local `drawerOpen`,
-     *  persisted `collapsed`) stay separate and are resolved here in one place.
-     *
-     *  `of` NAMES the pane the reveal is FOR — its containing tile owns the
-     *  desktop posture. A caller that has just moved focus to that pane MUST
-     *  name it: a focus write is staged, so the active tile read here would
-     *  still be the one the user was on, and the reveal would uncollapse THAT
-     *  tile's panel instead. Named by nobody, it is the active tile — the
-     *  chrome gestures, which move no focus of their own. */
-    reveal: (of?: TerminalId) => {
-      if (!isDesktop()) {
-        setDrawerOpen(true);
-        return;
-      }
-      const tileId =
-        of === undefined ? store.activeId() : store.containingTile(of);
-      if (tileId !== null && stateOf(tileId).collapsed)
-        setCollapsed(tileId, false);
-    },
-    /** {@link reveal} for a caller inside a Solid effect, whose callback may
-     *  read nothing: the layout fork, the pane's tile and that tile's posture
-     *  are read HERE, and what comes back is the write alone. The pane is
-     *  always NAMED — a plan is made before the focus write it travels with
-     *  lands, so there is no "the active tile" to fall back on. */
-    planReveal: (of: TerminalId): (() => void) => {
-      if (!isDesktop()) return () => setDrawerOpen(true);
-      const tileId = store.containingTile(of);
-      if (tileId === null || !stateOf(tileId).collapsed) return () => {};
-      const rpc = padiRpcOf(activeHost());
-      // COPIED OUT, not the proxy: the actor must read no store leaf.
-      const base = plainRecord(stateOf(tileId));
-      return () => writeFrom(tileId, base, { collapsed: false }, rpc);
-    },
+    /** Reveal the panel — see {@link planReveal}, whose one body this runs at
+     *  once for a caller already in its own tracked phase (a gesture, a
+     *  command). */
+    reveal: (of?: TerminalId) => planReveal(of)(),
+    /** Reader half of {@link reveal}, for a caller inside a Solid effect
+     *  whose callback may read nothing. */
+    planReveal,
 
     // ── Per-pane task state ──────────────────────────────────────────
     /** DU view of the FOCUSED PANE's active tab — `{ kind: "inspector" }` or
@@ -645,26 +690,13 @@ export function useRightPanel() {
      *  a "browse" selection as "local" while Inspector is active and trigger a
      *  spurious reset on the round-trip back. */
     code,
-    /** Switch a pane to Inspector. `codeMode` is preserved so toggling back to
-     *  Code restores the user's last sub-mode.
-     *
-     *  `of` NAMES the pane, exactly as `reveal` does, and for the same reason: a
-     *  caller that has just landed focus on it must name it, since a focus write
-     *  is staged and the focused pane read here would still be the one the user
-     *  came from — the Inspector would then open on THAT pane. Named by nobody,
-     *  it is the focused pane (the panel's own tab bar, which moves no focus). */
-    showInspector: (of?: TerminalId) => {
-      if (of === undefined) mutatePane({ activeTab: "inspector" });
-      else mutatePanel(of, { activeTab: "inspector" }, activePadiRpc);
-    },
-    /** {@link showInspector} for a caller inside a Solid effect: the merge
-     *  base and the host are read HERE, and the write alone rides what comes
-     *  back. The pane is always NAMED, as it is for the tracked verb. */
-    planShowInspector: (of: TerminalId): (() => void) => {
-      const rpc = padiRpcOf(activeHost());
-      const base = plainRecord(stateOf(of));
-      return () => writeFrom(of, base, { activeTab: "inspector" }, rpc);
-    },
+    /** Switch a pane to Inspector — see {@link planShowInspector}, whose one
+     *  body this runs at once for a caller already in its own tracked
+     *  phase. */
+    showInspector: (of?: TerminalId) => planShowInspector(of)(),
+    /** Reader half of {@link showInspector}, for a caller inside a Solid
+     *  effect. */
+    planShowInspector,
     /** Switch the focused pane to the Code tab. When `mode` is omitted, the
      *  persisted `codeMode` is used — this is the round-trip case
      *  (Inspector→Code restores the last view). Pass `mode` explicitly to
@@ -674,43 +706,14 @@ export function useRightPanel() {
         activeTab: "code",
         ...(mode !== undefined && { codeMode: mode }),
       }),
-    /** Atomic "set PANE `terminalId`'s Code tab at `mode`" — switch that pane to
-     *  Code, set the requested sub-mode. Does NOT touch visibility (collapsed
-     *  pref or drawer-open signal); `openInCodeTab` pairs it with `reveal`, and
-     *  keeping visibility out of this function is what lets one persisted bit
-     *  live on the desktop side without touch-layout gestures polluting it.
-     *
-     *  The pane is NAMED, not read off focus: the one caller moves focus TO that
-     *  pane in the same breath, and a focus write is staged — reading the
-     *  focused pane here would answer with the pane the user was on and change
-     *  ITS tab instead.
-     *
-     *  Short-circuits when the tab+mode is already current — every
-     *  diff→browse and browse→browse `openCodeAt` would otherwise
-     *  round-trip an idempotent write to the server. */
-    openCodeAt: (terminalId: TerminalId, mode: CodeTabView) => {
-      const cur = stateOf(terminalId);
-      if (cur.activeTab === "code" && cur.codeMode === mode) return;
-      mutatePanel(
-        terminalId,
-        { activeTab: "code", codeMode: mode },
-        activePadiRpc,
-      );
-    },
-    /** {@link openCodeAt} for a caller inside a Solid effect: the pane's
-     *  current tab and mode (the short-circuit), the merge base and the host
-     *  are read HERE; the write alone rides what comes back. */
-    planOpenCodeAt: (
-      terminalId: TerminalId,
-      mode: CodeTabView,
-    ): (() => void) => {
-      const cur = stateOf(terminalId);
-      if (cur.activeTab === "code" && cur.codeMode === mode) return () => {};
-      const rpc = padiRpcOf(activeHost());
-      const base = plainRecord(cur);
-      return () =>
-        writeFrom(terminalId, base, { activeTab: "code", codeMode: mode }, rpc);
-    },
+    /** Atomic "set PANE `terminalId`'s Code tab at `mode`" — see
+     *  {@link planOpenCodeAt}, whose one body this runs at once for a caller
+     *  already in its own tracked phase. */
+    openCodeAt: (terminalId: TerminalId, mode: CodeTabView) =>
+      planOpenCodeAt(terminalId, mode)(),
+    /** Reader half of {@link openCodeAt}, for a caller inside a Solid
+     *  effect. */
+    planOpenCodeAt,
 
     // ── Handing panel state to a terminal that has just appeared ─────
     //
@@ -750,9 +753,9 @@ export function useRightPanel() {
       const seed = { collapsed: stateOf(fromTile).collapsed };
       // COPIED OUT, and the entry's presence read HERE: the actor must read
       // no store leaf of its own.
-      const heldAlready = perTerminal[id] !== undefined;
+      const entryHeld = perTerminal[id] !== undefined;
       const base = plainRecord(stateOf(id));
-      return () => writeFrom(id, base, seed, rpc, heldAlready);
+      return () => writeFrom(id, base, seed, rpc, entryHeld);
     },
 
     /** Hand `id` the active tab of the terminal it came from — the pane a

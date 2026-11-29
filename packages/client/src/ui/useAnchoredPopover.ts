@@ -64,6 +64,10 @@ export type UseAnchoredPopover = {
   panelRef: (el: HTMLElement) => void;
   /** Drop the panel when its element goes — see `releasePanel` below. */
   releasePanel: () => void;
+  /** THE PANEL ELEMENT, as the hook already holds it — a caller that needs
+   *  it (to put focus inside, say) reads this rather than keeping a second
+   *  holder its ref has to write in step. */
+  panel: () => HTMLElement | undefined;
   panelStyle: () => JSX.CSSProperties;
 };
 
@@ -199,7 +203,11 @@ export function useAnchoredPopover(
 
   /** The panel has gone (its `<Show>` closed): drop it, so a closed popover
    *  holds no detached subtree and the dismiss test below has nothing stale
-   *  to ask. The caller owns the ref, so the caller owns this too. */
+   *  to ask. The caller owns the ref, so the caller owns this too — and it
+   *  must stay the caller's: `refWithRelease` belongs at the JSX site, whose
+   *  owner is the `<Show>`. Moved inside the hook, the release would run on
+   *  the COMPONENT's teardown instead of the close, and a closed popover
+   *  would hold the detached subtree for the life of its trigger. */
   const releasePanel = (): void => setPanelEl(undefined);
 
   const panelStyle = (): JSX.CSSProperties => {
@@ -220,5 +228,5 @@ export function useAnchoredPopover(
     return css;
   };
 
-  return { panelRef, releasePanel, panelStyle };
+  return { panelRef, releasePanel, panel: panelEl, panelStyle };
 }
