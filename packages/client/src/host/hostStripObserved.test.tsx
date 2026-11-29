@@ -20,6 +20,7 @@
 
 import { encodeHostKey, type HostKey } from "kolu-common/hostKey";
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
+import { installResizeObserver } from "@kolu/solid-test-setup/fakes";
 import { testMembershipId } from "@kolu/surface-map/testing";
 import { createSignal, flush } from "solid-js";
 import { render } from "@solidjs/web";
@@ -98,40 +99,7 @@ vi.mock("./selectHostTab", () => ({
 }));
 vi.mock("../runAction", () => ({ runAction: () => {} }));
 
-/** The platform observer, recorded. Every live instance keeps the elements it
- *  was handed, so a test can ask "was the row ever observed?" and can deliver
- *  a size to exactly the elements the product registered. */
-type FakeEntry = {
-  target: Element;
-  contentRect: { width: number; height: number };
-};
-class FakeResizeObserver {
-  static readonly live: FakeResizeObserver[] = [];
-  readonly targets = new Set<Element>();
-  constructor(private readonly callback: (entries: FakeEntry[]) => void) {
-    FakeResizeObserver.live.push(this);
-  }
-  observe(el: Element): void {
-    this.targets.add(el);
-  }
-  unobserve(el: Element): void {
-    this.targets.delete(el);
-  }
-  disconnect(): void {
-    this.targets.clear();
-  }
-  /** Deliver one size per currently observed element, as the browser would. */
-  deliver(sizeOf: (el: Element) => number | undefined): void {
-    const entries: FakeEntry[] = [];
-    for (const target of this.targets) {
-      const width = sizeOf(target);
-      if (width === undefined) continue;
-      entries.push({ target, contentRect: { width, height: 32 } });
-    }
-    if (entries.length > 0) this.callback(entries);
-  }
-}
-vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+const world = installResizeObserver();
 
 const { default: HostSelectorStrip } = await import("./HostSelectorStrip");
 
@@ -149,27 +117,19 @@ afterEach(() => {
   root?.remove();
   root = undefined;
   setActiveHostSignal(hosts[0] as HostKey);
-  FakeResizeObserver.live.length = 0;
+  world.sizes.clear();
 });
-
-const observedEverywhere = (): Set<Element> => {
-  const all = new Set<Element>();
-  for (const ro of FakeResizeObserver.live)
-    for (const el of ro.targets) all.add(el);
-  return all;
-};
 
 /** Report the row's own width and every measuring twin's chip width, through
  *  whichever observers the product actually registered. */
 function deliver(rowWidth: number): void {
-  for (const ro of FakeResizeObserver.live)
-    ro.deliver((el) =>
-      el instanceof HTMLElement && el.dataset.hostKey !== undefined
-        ? CHIP_WIDTH
-        : el.getAttribute("data-testid") === "host-selector-strip"
-          ? rowWidth
-          : undefined,
-    );
+  for (const el of world.observed()) {
+    if (el instanceof HTMLElement && el.dataset.hostKey !== undefined)
+      world.setSize(el, { width: CHIP_WIDTH, height: 32 });
+    else if (el.getAttribute("data-testid") === "host-selector-strip")
+      world.setSize(el, { width: rowWidth, height: 32 });
+  }
+  world.deliver();
   flush();
 }
 
@@ -194,7 +154,7 @@ it("measures its own row and seats every host that fits", () => {
   expect(strip).not.toBeNull();
   // The whole bug in one assertion: the row the budget is measured from has
   // to reach a real observer.
-  expect(observedEverywhere().has(strip as Element)).toBe(true);
+  expect(world.isObserved(strip as Element)).toBe(true);
 
   deliver(WIDE_ROW);
   expect(seated()).toEqual(keys);

@@ -757,11 +757,16 @@ const HostSelectorStrip: Component = () => {
   createResizeObserver(containerEl, (rect) => setContainerWidth(rect.width));
 
   const [chipWidths, setChipWidths] = createStore<Record<string, number>>({});
-  const [measureRefs, setMeasureRefs] = createStore<
-    Record<string, HTMLDivElement>
-  >({});
+  // The twins the observer holds are ONE list in ONE signal, not a store
+  // keyed by host: `createResizeObserver` reads its target inside an effect's
+  // compute, so a store read per host made that effect's source count the
+  // pool's size — past Solid's 200-source `WIDE_SCOPE_DEPS` judge at a few
+  // hundred hosts. Each twin joins and leaves the list from its own ref.
+  const [measureEls, setMeasureEls] = createSignal<readonly HTMLDivElement[]>(
+    [],
+  );
   createResizeObserver(
-    () => Object.values(measureRefs),
+    () => [...measureEls()],
     (rect, el) => {
       const key = el.dataset.hostKey;
       if (key)
@@ -935,18 +940,20 @@ const HostSelectorStrip: Component = () => {
         <For each={hostKeys()}>
           {(host) => {
             const key = encodeHostKey(host);
-            // This twin's slot in the width table is its own: the item's
-            // render owner hands it back when the twin goes, so a departed
+            // This twin joins the observed list on its ref and leaves it when
+            // the item's render owner hands the element back, so a departed
             // host leaves no element for the measuring observer to hold.
+            let twin: HTMLDivElement | undefined;
             const measureRef = refWithRelease<HTMLDivElement>(
-              (el) =>
-                setMeasureRefs((refs) => {
-                  refs[key] = el;
-                }),
-              () =>
-                setMeasureRefs((refs) => {
-                  delete refs[key];
-                }),
+              (el) => {
+                twin = el;
+                setMeasureEls((els) => [...els, el]);
+              },
+              () => {
+                const gone = twin;
+                twin = undefined;
+                setMeasureEls((els) => els.filter((el) => el !== gone));
+              },
             );
             return (
               <div ref={measureRef} data-host-key={key} class="shrink-0">

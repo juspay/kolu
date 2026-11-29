@@ -7,9 +7,11 @@
  *  hundred deep put it past Solid's 200-source `WIDE_SCOPE_DEPS` judge, and
  *  every `ResizeObserver` report re-ran the whole fit.
  *
- *  THE STORE IS THE PRODUCT'S OWN: the strip is mounted and its real
+ *  THE STORE AND THE OBSERVER ARE THE PRODUCT'S OWN: the strip is mounted
+ *  over the shared recording `ResizeObserver` fake and its real
  *  `createResizeObserver` registrations are driven, so the widths arrive the
- *  way the browser delivers them — a write per chip into the real store.
+ *  way the browser delivers them — the element is observed first, its size
+ *  after — and a write per chip lands in the real store.
  *
  *  The chips are measured UNEVENLY (a widening run), so the greedy prefix fit
  *  has a real decision to make and a test that merely counted seats could not
@@ -17,6 +19,7 @@
 
 import { encodeHostKey, type HostKey } from "kolu-common/hostKey";
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
+import { installResizeObserver } from "@kolu/solid-test-setup/fakes";
 import { testMembershipId } from "@kolu/surface-map/testing";
 import { createSignal, flush } from "solid-js";
 import { render } from "@solidjs/web";
@@ -57,20 +60,7 @@ vi.mock("../wire", () => ({
   },
   updatePreferences: () => {},
 }));
-
-type Observed = {
-  target: () => HTMLElement | undefined | HTMLElement[];
-  report: (rect: { width: number; height: number }, el: HTMLElement) => void;
-};
-const observed = vi.hoisted(() => [] as Observed[]);
-vi.mock("@solid-primitives/resize-observer", () => ({
-  createResizeObserver: (
-    target: Observed["target"],
-    report: Observed["report"],
-  ) => {
-    observed.push({ target, report });
-  },
-}));
+const world = installResizeObserver();
 
 vi.mock("./isActiveHost", () => ({
   useActiveHostSelector: () => (key: string) =>
@@ -123,28 +113,23 @@ const diagnostics = (): string[] =>
   );
 
 /** happy-dom reports a zero layout box for every element, so the strip is
- *  handed real measurements: the row's own width, and each measuring twin's
- *  own chip width by its host key. `widen` re-reports ONE chip wider — the
- *  realistic change (a host's title arrives and its chip grows). */
+ *  handed real measurements through the fake: the row's own width, and each
+ *  measuring twin's own chip width by its host key. `widen` re-reports ONE
+ *  chip wider — the realistic change (a host's title arrives and its chip
+ *  grows). Every element the product's own `createResizeObserver` registered
+ *  gets a size, then one delivery, as a browser's frame does. */
 function measure(widen?: { key: string; width: number }): void {
-  for (const { target, report } of observed) {
-    const resolved = target();
-    const els = Array.isArray(resolved) ? resolved : resolved ? [resolved] : [];
-    for (const el of els) {
-      const key = el.dataset.hostKey;
-      if (key === undefined) {
-        report({ width: ROW_WIDTH, height: 32 }, el);
-        continue;
-      }
-      report(
-        {
-          width: widen?.key === key ? widen.width : widthAt(keys.indexOf(key)),
-          height: 32,
-        },
-        el,
-      );
-    }
+  for (const el of world.observed()) {
+    const key = el instanceof HTMLElement ? el.dataset.hostKey : undefined;
+    const width =
+      key === undefined
+        ? ROW_WIDTH
+        : widen?.key === key
+          ? widen.width
+          : widthAt(keys.indexOf(key));
+    world.setSize(el, { width, height: 32 });
   }
+  world.deliver();
   flush();
 }
 
@@ -172,7 +157,7 @@ afterEach(() => {
   root?.remove();
   root = undefined;
   setActiveHostSignal(hosts[0] as HostKey);
-  observed.length = 0;
+  world.sizes.clear();
 });
 
 it("fits a 250-host pool with no wide memo", () => {

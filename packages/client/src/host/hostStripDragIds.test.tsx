@@ -9,11 +9,14 @@
  *  which `@kolu/solid-test-setup` fails a test on, and every sortable chip
  *  under `SortableProvider` re-derives its slot for nothing.
  *
- *  The real strip is mounted; only the services around it (the wire, the
- *  attention store, the daemon chains, tips) are replaced with inert surfaces,
- *  the way `BootStalledCanvas.test.tsx` replaces `../wire`. */
+ *  The real strip is mounted over the shared recording `ResizeObserver`
+ *  fake, so its own `createResizeObserver` does the registering; only the
+ *  services around it (the wire, the attention store, the daemon chains,
+ *  tips) are replaced with inert surfaces, the way `BootStalledCanvas.test.tsx`
+ *  replaces `../wire`. */
 
 import { encodeHostKey, type HostKey } from "kolu-common/hostKey";
+import { installResizeObserver } from "@kolu/solid-test-setup/fakes";
 import { testMembershipId } from "@kolu/surface-map/testing";
 import { createSignal, flush } from "solid-js";
 import { render } from "@solidjs/web";
@@ -39,19 +42,7 @@ vi.mock("../wire", () => ({
   },
   updatePreferences: () => {},
 }));
-type Observed = {
-  target: () => HTMLElement | undefined | HTMLElement[];
-  report: (rect: { width: number; height: number }, el: HTMLElement) => void;
-};
-const observed = vi.hoisted(() => [] as Observed[]);
-vi.mock("@solid-primitives/resize-observer", () => ({
-  createResizeObserver: (
-    target: Observed["target"],
-    report: Observed["report"],
-  ) => {
-    observed.push({ target, report });
-  },
-}));
+const world = installResizeObserver();
 
 /** happy-dom reports a zero layout box for every element, which would push
  *  every chip but the active one into overflow — and a host switch would then
@@ -59,13 +50,13 @@ vi.mock("@solid-primitives/resize-observer", () => ({
  *  row, and a uniform chip width, which is `hostOverflow.ts`'s own invariant (a
  *  chip's measured width never depends on whether it is active). */
 function measure(): void {
-  for (const { target, report } of observed) {
-    const resolved = target();
-    const els = Array.isArray(resolved) ? resolved : resolved ? [resolved] : [];
-    // A measuring twin carries the host key; the strip's own box does not.
-    for (const el of els)
-      report({ width: el.dataset.hostKey ? 96 : 600, height: 32 }, el);
-  }
+  // A measuring twin carries the host key; the strip's own box does not.
+  for (const el of world.observed())
+    world.setSize(el, {
+      width: el instanceof HTMLElement && el.dataset.hostKey ? 96 : 600,
+      height: 32,
+    });
+  world.deliver();
   flush();
 }
 vi.mock("./isActiveHost", () => ({
@@ -118,7 +109,7 @@ afterEach(() => {
   root?.remove();
   root = undefined;
   setActiveHostSignal(LOCAL);
-  observed.length = 0;
+  world.sizes.clear();
 });
 
 it("keeps the sortable host list still across four host switches", () => {
