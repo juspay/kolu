@@ -91,8 +91,14 @@
  * import (`import { createMemo as memo }`) is.
  */
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import path from "node:path";
+import {
+  argumentSpans,
+  callOpenParen,
+  collectHits,
+  importedLocals,
+  lineOf,
+  oneLine,
+} from "./scanText";
 import { blankComments, blankNonCode } from "./runEdges";
 
 /** The primitives this ban covers, and the 0-based index of the argument that
@@ -119,14 +125,6 @@ const OPTIONS_INDEX: ReadonlyMap<string, number | "store"> = new Map<
  *  `@solidjs/signals` directly. */
 const SOLID_MODULE = /^(?:solid-js(?:\/store)?|@solidjs\/signals)$/;
 
-/** `import { a, b as c } from "solid-js"` — the clause and the specifier. */
-const IMPORT_CLAUSE =
-  /import\s*(?:type\s+)?\{([^{}]*)\}\s*from\s*["']([^"']+)["']/g;
-
-/** `const { createMemo } = await import("solid-js")` — the dynamic spelling. */
-const DYNAMIC_IMPORT =
-  /\{([^{}]*)\}\s*=\s*(?:await\s+)?import\(\s*["']([^"']+)["']\s*\)/g;
-
 export interface PrimitiveNameHit {
   /** Repo-relative path, POSIX separators. Empty from the source-only scan. */
   readonly path: string;
@@ -136,86 +134,6 @@ export interface PrimitiveNameHit {
   readonly call: string;
   /** The call's head, trimmed and collapsed onto one line. */
   readonly text: string;
-}
-
-const lineOf = (code: string, index: number): number =>
-  code.slice(0, index).split("\n").length;
-
-const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
-
-/** Local name → the Solid primitive it stands for, for every Solid import in
- *  `code`. `import { createMemo as memo }` binds `memo` to `createMemo`. */
-function solidLocals(code: string): Map<string, string> {
-  const locals = new Map<string, string>();
-  const take = (clause: string, specifier: string): void => {
-    if (!SOLID_MODULE.test(specifier)) return;
-    for (const part of clause.split(",")) {
-      const [imported, local] = part.split(" as ").map((s) => s.trim());
-      const exported = (imported ?? "").replace(/^type\s+/, "").trim();
-      if (!OPTIONS_INDEX.has(exported)) continue;
-      locals.set(
-        local !== undefined && local !== "" ? local : exported,
-        exported,
-      );
-    }
-  };
-  for (const match of code.matchAll(IMPORT_CLAUSE))
-    take(match[1] ?? "", match[2] ?? "");
-  for (const match of code.matchAll(DYNAMIC_IMPORT))
-    take(match[1] ?? "", match[2] ?? "");
-  return locals;
-}
-
-/** The top-level, comma-separated arguments of the call opening at `open`, as
- *  `[start, end)` spans into `code`. `null` when the bracket never closes. */
-function argumentSpans(
-  code: string,
-  open: number,
-): readonly (readonly [number, number])[] | null {
-  const spans: (readonly [number, number])[] = [];
-  let depth = 0;
-  let start = open + 1;
-  for (let i = open; i < code.length; i += 1) {
-    const ch = code[i] ?? "";
-    if (ch === "(" || ch === "[" || ch === "{") depth += 1;
-    else if (ch === ")" || ch === "]" || ch === "}") {
-      depth -= 1;
-      if (depth === 0) {
-        if (code.slice(start, i).trim() !== "") spans.push([start, i]);
-        return spans;
-      }
-    } else if (ch === "," && depth === 1) {
-      spans.push([start, i]);
-      start = i + 1;
-    }
-  }
-  return null;
-}
-
-/** The index of the `(` that calls the name ending at `after`, or `null` when
- *  the name is not called there. An explicit type-argument list
- *  (`createSignal<number>(…)`) is stepped over; a statement boundary abandons
- *  the search, so a bare `a < b` cannot be taken for a call. */
-function callOpenParen(code: string, after: number): number | null {
-  let i = after;
-  while (/\s/.test(code[i] ?? "")) i += 1;
-  if (code[i] === "<") {
-    let depth = 0;
-    for (; i < code.length; i += 1) {
-      const ch = code[i] ?? "";
-      if (ch === "<") depth += 1;
-      else if (ch === ">" && code[i - 1] !== "=") {
-        depth -= 1;
-        if (depth === 0) {
-          i += 1;
-          break;
-        }
-      } else if (ch === ";" || ch === "{" || ch === "}") return null;
-    }
-    if (depth !== 0) return null;
-    while (/\s/.test(code[i] ?? "")) i += 1;
-  }
-  return code[i] === "(" ? i : null;
 }
 
 /** A `const`/`let`/`var` declarator whose initialiser starts right where the
@@ -291,7 +209,11 @@ export function findPrimitiveNameHits(source: string): PrimitiveNameHit[] {
   const code = blankNonCode(source);
   // The import clause is read from the view that KEPT string literals: the
   // module specifier is the question, and both views share offsets.
-  const locals = solidLocals(blankComments(source));
+  const locals = importedLocals(
+    blankComments(source),
+    (exported, specifier) =>
+      SOLID_MODULE.test(specifier) && OPTIONS_INDEX.has(exported),
+  );
   if (locals.size === 0) return [];
   const hits: PrimitiveNameHit[] = [];
   for (const [local, exported] of locals) {
@@ -317,38 +239,13 @@ export function findPrimitiveNameHits(source: string): PrimitiveNameHit[] {
   return hits.sort((a, b) => a.line - b.line);
 }
 
-/** Directories with nothing to police — the same shortlist the sibling scans
- *  use. */
-const SKIPPED = new Set(["node_modules", "dist", ".astro"]);
-
-/** `foo.test.ts`, `foo.test.tsx`, `foo.test-d.ts` — see the header's scope
- *  claim. */
-const TEST_FILE = /\.test(?:-d)?\.tsx?$/;
-
-function walk(dir: string, out: string[]): void {
-  for (const entry of readdirSync(dir)) {
-    if (SKIPPED.has(entry)) continue;
-    const full = path.join(dir, entry);
-    if (statSync(full).isDirectory()) walk(full, out);
-    else if (/\.(ts|tsx)$/.test(entry) && !TEST_FILE.test(entry))
-      out.push(full);
-  }
-}
-
-/** Scan every TypeScript file under `packages/` and `website/`. */
+/** Scan every TypeScript file under `packages/` and `website/`, minus the test
+ *  files the header's scope claim excludes. */
 export function collectPrimitiveNameHits(repoRoot: string): PrimitiveNameHit[] {
-  const files: string[] = [];
-  for (const root of ["packages", "website"]) {
-    const dir = path.join(repoRoot, root);
-    if (statSync(dir).isDirectory()) walk(dir, files);
-  }
-  const out: PrimitiveNameHit[] = [];
-  for (const full of files.sort()) {
-    const file = path.relative(repoRoot, full).split(path.sep).join("/");
-    for (const hit of findPrimitiveNameHits(readFileSync(full, "utf8")))
-      out.push({ ...hit, path: file });
-  }
-  return out;
+  return collectHits(repoRoot, findPrimitiveNameHits, {
+    roots: ["packages", "website"],
+    skipTests: true,
+  });
 }
 
 /** Throw unless every declarator-less primitive carries a name. */

@@ -60,8 +60,14 @@
  * scans.
  */
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import path from "node:path";
+import {
+  argumentSpans,
+  callOpenParen,
+  collectHits,
+  importedLocals,
+  lineOf,
+  oneLine,
+} from "./scanText";
 import { blankComments, blankNonCode } from "./runEdges";
 
 /** Name → the module it must come from. A local function of the same name is
@@ -81,14 +87,6 @@ const REACTIVE_PRIMITIVES: ReadonlySet<string> = new Set([
   "createEventListener",
 ]);
 
-/** `import { a, b as c } from "…"` — the clause and the specifier. */
-const IMPORT_CLAUSE =
-  /import\s*(?:type\s+)?\{([^{}]*)\}\s*from\s*["']([^"']+)["']/g;
-
-/** `const { createElementSize } = await import("…")` — the dynamic spelling. */
-const DYNAMIC_IMPORT =
-  /\{([^{}]*)\}\s*=\s*(?:await\s+)?import\(\s*["']([^"']+)["']\s*\)/g;
-
 /** Why a target offends: `accessor-over-let`, a function target that reads a
  *  plain mutable binding; `mutable-target`, a plain mutable binding handed to
  *  a primitive that reads its target reactively. */
@@ -107,85 +105,6 @@ export interface ElementTargetHit {
   readonly text: string;
   /** Which rule it broke. */
   readonly reason: ElementTargetReason;
-}
-
-const lineOf = (code: string, index: number): number =>
-  code.slice(0, index).split("\n").length;
-
-const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
-
-/** Local name → the primitive it stands for, for every import in `code` that
- *  comes from the primitive's own module. */
-function primitiveLocals(code: string): Map<string, string> {
-  const locals = new Map<string, string>();
-  const take = (clause: string, specifier: string): void => {
-    for (const part of clause.split(",")) {
-      const [imported, local] = part.split(" as ").map((s) => s.trim());
-      const exported = (imported ?? "").replace(/^type\s+/, "").trim();
-      if (TARGET_PRIMITIVES.get(exported) !== specifier) continue;
-      locals.set(
-        local !== undefined && local !== "" ? local : exported,
-        exported,
-      );
-    }
-  };
-  for (const match of code.matchAll(IMPORT_CLAUSE))
-    take(match[1] ?? "", match[2] ?? "");
-  for (const match of code.matchAll(DYNAMIC_IMPORT))
-    take(match[1] ?? "", match[2] ?? "");
-  return locals;
-}
-
-/** The top-level, comma-separated arguments of the call opening at `open`, as
- *  `[start, end)` spans into `code`. `null` when the bracket never closes. */
-function argumentSpans(
-  code: string,
-  open: number,
-): readonly (readonly [number, number])[] | null {
-  const spans: (readonly [number, number])[] = [];
-  let depth = 0;
-  let start = open + 1;
-  for (let i = open; i < code.length; i += 1) {
-    const ch = code[i] ?? "";
-    if (ch === "(" || ch === "[" || ch === "{") depth += 1;
-    else if (ch === ")" || ch === "]" || ch === "}") {
-      depth -= 1;
-      if (depth === 0) {
-        if (code.slice(start, i).trim() !== "") spans.push([start, i]);
-        return spans;
-      }
-    } else if (ch === "," && depth === 1) {
-      spans.push([start, i]);
-      start = i + 1;
-    }
-  }
-  return null;
-}
-
-/** The index of the `(` that calls the name ending at `after`, or `null` when
- *  the name is not called there. An explicit type-argument list is stepped
- *  over; a statement boundary abandons the search, so a bare `a < b` cannot be
- *  taken for a call. */
-function callOpenParen(code: string, after: number): number | null {
-  let i = after;
-  while (/\s/.test(code[i] ?? "")) i += 1;
-  if (code[i] === "<") {
-    let depth = 0;
-    for (; i < code.length; i += 1) {
-      const ch = code[i] ?? "";
-      if (ch === "<") depth += 1;
-      else if (ch === ">" && code[i - 1] !== "=") {
-        depth -= 1;
-        if (depth === 0) {
-          i += 1;
-          break;
-        }
-      } else if (ch === ";" || ch === "{" || ch === "}") return null;
-    }
-    if (depth !== 0) return null;
-    while (/\s/.test(code[i] ?? "")) i += 1;
-  }
-  return code[i] === "(" ? i : null;
 }
 
 /** Every name declared `let` or `var` in `code`. A declaration list without
@@ -270,7 +189,10 @@ function readNames(expression: string): string[] {
 export function findElementTargetHits(source: string): ElementTargetHit[] {
   const code = blankNonCode(source);
   const text = blankComments(source);
-  const locals = primitiveLocals(text);
+  const locals = importedLocals(
+    text,
+    (exported, specifier) => TARGET_PRIMITIVES.get(exported) === specifier,
+  );
   if (locals.size === 0) return [];
   const mutable = mutableBindings(code);
   if (mutable.size === 0) return [];
@@ -308,33 +230,11 @@ export function findElementTargetHits(source: string): ElementTargetHit[] {
   return hits.sort((a, b) => a.line - b.line);
 }
 
-/** Directories with nothing to police — the same shortlist the sibling scans
- *  use. */
-const SKIPPED = new Set(["node_modules", "dist", ".astro"]);
-
-function walk(dir: string, out: string[]): void {
-  for (const entry of readdirSync(dir)) {
-    if (SKIPPED.has(entry)) continue;
-    const full = path.join(dir, entry);
-    if (statSync(full).isDirectory()) walk(full, out);
-    else if (/\.(ts|tsx)$/.test(entry)) out.push(full);
-  }
-}
-
 /** Scan every TypeScript file under `packages/` and `website/`. */
 export function collectElementTargetHits(repoRoot: string): ElementTargetHit[] {
-  const files: string[] = [];
-  for (const root of ["packages", "website"]) {
-    const dir = path.join(repoRoot, root);
-    if (statSync(dir).isDirectory()) walk(dir, files);
-  }
-  const out: ElementTargetHit[] = [];
-  for (const full of files.sort()) {
-    const file = path.relative(repoRoot, full).split(path.sep).join("/");
-    for (const hit of findElementTargetHits(readFileSync(full, "utf8")))
-      out.push({ ...hit, path: file });
-  }
-  return out;
+  return collectHits(repoRoot, findElementTargetHits, {
+    roots: ["packages", "website"],
+  });
 }
 
 /** Throw unless every measured or listened-to element is a signal, a store

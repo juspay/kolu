@@ -91,8 +91,14 @@
  * have to be right.
  */
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import path from "node:path";
+import {
+  argumentSpans,
+  callOpenParen,
+  collectHits,
+  importedLocals,
+  lineOf,
+  oneLine,
+} from "./scanText";
 import { blankComments, blankNonCode } from "./runEdges";
 
 /** The effect factories whose second argument is the apply arm. */
@@ -124,14 +130,6 @@ const TRACKED: ReadonlySet<string> = new Set([
 /** The modules whose exports are Solid's own. `solid-js` re-exports the
  *  signals package, and a few files reach for it directly. */
 const SOLID_MODULE = /^(?:solid-js|@solidjs\/signals)$/;
-
-/** `import { a, b as c } from "solid-js"` — the clause and the specifier. */
-const IMPORT_CLAUSE =
-  /import\s*(?:type\s+)?\{([^{}]*)\}\s*from\s*["']([^"']+)["']/g;
-
-/** `const { onSettled } = await import("solid-js")` — the dynamic spelling. */
-const DYNAMIC_IMPORT =
-  /\{([^{}]*)\}\s*=\s*(?:await\s+)?import\(\s*["']([^"']+)["']\s*\)/g;
 
 /** Why a site offends: `deferred`, a scheduling call inside an apply arm;
  *  `detached`, a `runWithOwner(null, …)` that does not build a root. */
@@ -275,87 +273,6 @@ export const DEFERRAL_ALLOWLIST: readonly DeferralAllowance[] = [
   },
 ];
 
-const lineOf = (code: string, index: number): number =>
-  code.slice(0, index).split("\n").length;
-
-const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
-
-/** Local name → the Solid export it stands for, for every Solid import in
- *  `code`. `import { createEffect as fx }` binds `fx` to `createEffect`. */
-function solidLocals(code: string): Map<string, string> {
-  const locals = new Map<string, string>();
-  const take = (clause: string, specifier: string): void => {
-    if (!SOLID_MODULE.test(specifier)) return;
-    for (const part of clause.split(",")) {
-      const [imported, local] = part.split(" as ").map((s) => s.trim());
-      const exported = (imported ?? "").replace(/^type\s+/, "").trim();
-      if (!TRACKED.has(exported)) continue;
-      locals.set(
-        local !== undefined && local !== "" ? local : exported,
-        exported,
-      );
-    }
-  };
-  for (const match of code.matchAll(IMPORT_CLAUSE))
-    take(match[1] ?? "", match[2] ?? "");
-  for (const match of code.matchAll(DYNAMIC_IMPORT))
-    take(match[1] ?? "", match[2] ?? "");
-  return locals;
-}
-
-/** The top-level, comma-separated members of the bracketed group opening at
- *  `open` — a call's arguments, or an object literal's properties — as
- *  `[start, end)` spans into `code`. `null` when the bracket never closes. */
-function argumentSpans(
-  code: string,
-  open: number,
-): readonly (readonly [number, number])[] | null {
-  const spans: (readonly [number, number])[] = [];
-  let depth = 0;
-  let start = open + 1;
-  for (let i = open; i < code.length; i += 1) {
-    const ch = code[i] ?? "";
-    if (ch === "(" || ch === "[" || ch === "{") depth += 1;
-    else if (ch === ")" || ch === "]" || ch === "}") {
-      depth -= 1;
-      if (depth === 0) {
-        if (code.slice(start, i).trim() !== "") spans.push([start, i]);
-        return spans;
-      }
-    } else if (ch === "," && depth === 1) {
-      spans.push([start, i]);
-      start = i + 1;
-    }
-  }
-  return null;
-}
-
-/** The index of the `(` that calls the name ending at `after`, or `null` when
- *  the name is not called there. An explicit type-argument list
- *  (`createEffect<number>(…)`) is stepped over; a statement boundary abandons
- *  the search, so a bare `a < b` cannot be taken for a call. */
-function callOpenParen(code: string, after: number): number | null {
-  let i = after;
-  while (/\s/.test(code[i] ?? "")) i += 1;
-  if (code[i] === "<") {
-    let depth = 0;
-    for (; i < code.length; i += 1) {
-      const ch = code[i] ?? "";
-      if (ch === "<") depth += 1;
-      else if (ch === ">" && code[i - 1] !== "=") {
-        depth -= 1;
-        if (depth === 0) {
-          i += 1;
-          break;
-        }
-      } else if (ch === ";" || ch === "{" || ch === "}") return null;
-    }
-    if (depth !== 0) return null;
-    while (/\s/.test(code[i] ?? "")) i += 1;
-  }
-  return code[i] === "(" ? i : null;
-}
-
 /** Every call of `local` in `code` that is a call, as
  *  `[name index, first argument span]`. The optional `window.` /
  *  `globalThis.` / `self.` prefix is part of the match, so the global
@@ -437,7 +354,11 @@ function buildsRoot(callback: string, createRoot: string): boolean {
 export function findDeferredApplyHits(source: string): DeferredApplyHit[] {
   const code = blankNonCode(source);
   const text = blankComments(source);
-  const locals = solidLocals(text);
+  const locals = importedLocals(
+    text,
+    (exported, specifier) =>
+      SOLID_MODULE.test(specifier) && TRACKED.has(exported),
+  );
   const hits: DeferredApplyHit[] = [];
 
   const deferrals = new Map<string, string>();
@@ -526,19 +447,6 @@ export function findDeferredApplyHits(source: string): DeferredApplyHit[] {
   return hits.sort((a, b) => a.line - b.line);
 }
 
-/** Directories with nothing to police — the same shortlist the sibling scans
- *  use. */
-const SKIPPED = new Set(["node_modules", "dist", ".astro"]);
-
-function walk(dir: string, out: string[]): void {
-  for (const entry of readdirSync(dir)) {
-    if (SKIPPED.has(entry)) continue;
-    const full = path.join(dir, entry);
-    if (statSync(full).isDirectory()) walk(full, out);
-    else if (/\.(ts|tsx)$/.test(entry)) out.push(full);
-  }
-}
-
 /** Whether the ledger carries a standing judgement for this file, this kind
  *  of deferral AND this exact body. It can speak for a `runWithOwner` too,
  *  the mechanism being one, and today it says nothing about one: detaching
@@ -557,20 +465,9 @@ export function isAllowedDeferral(hit: DeferredApplyHit): boolean {
  *  tests and testlibs alike. A test that defers the write it is checking
  *  proves the deferral, not the repair. */
 export function collectDeferredApplyHits(repoRoot: string): DeferredApplyHit[] {
-  const files: string[] = [];
-  for (const root of ["packages", "website"]) {
-    const dir = path.join(repoRoot, root);
-    if (statSync(dir).isDirectory()) walk(dir, files);
-  }
-  const out: DeferredApplyHit[] = [];
-  for (const full of files.sort()) {
-    const file = path.relative(repoRoot, full).split(path.sep).join("/");
-    for (const hit of findDeferredApplyHits(readFileSync(full, "utf8"))) {
-      const placed = { ...hit, path: file };
-      if (!isAllowedDeferral(placed)) out.push(placed);
-    }
-  }
-  return out;
+  return collectHits(repoRoot, findDeferredApplyHits, {
+    roots: ["packages", "website"],
+  }).filter((hit) => !isAllowedDeferral(hit));
 }
 
 /** Throw unless every apply arm does its own work and every detached owner
