@@ -24,8 +24,6 @@ import {
   createSignal,
   omit,
   onCleanup,
-  onSettled,
-  runWithOwner,
 } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { BIRTH_GRID } from "../birthGrid";
@@ -222,7 +220,24 @@ export const Xterm: Component<
   // The kit's own props are read off `props`; everything else is the host
   // div's attribute bag.
   const rest = omit(props, ...OWN_KEYS);
+  // THE MOUNT ELEMENT, kept twice over because the two readers want it in two
+  // different shapes, and one writer — the `ref` below — sets both.
+  //
+  // `containerRef` is the REACTIVE one: `createResizeObserver` reads its target
+  // in an effect compute at creation, so a target that is a plain `let` is read
+  // whenever that creation happens to run and never again. A signal makes the
+  // target a source, so the observer follows the element however late it lands.
+  //
+  // `container` is the same element as a PLAIN reference, for the readers that
+  // run inside an effect's apply arm (the measurement): a signal read there is
+  // `STRICT_READ_UNTRACKED` — it is exactly the "reads a plain ref" half of a
+  // measuring effect.
+  const [containerRef, setContainerRef] = createSignal<HTMLDivElement>();
   let container!: HTMLDivElement;
+  const mountContainer = (el: HTMLDivElement) => {
+    container = el;
+    setContainerRef(el);
+  };
   let fitRaf = 0;
 
   // The renderer fact, bound by the KIT on its own div (`data-renderer`) rather
@@ -309,8 +324,8 @@ export const Xterm: Component<
     // The OWNER's gate, read first: a box its layout has not decided is a
     // stand-in, and a measurement of it is a size this pane would go on to
     // state. See {@link XtermOwnProps.boxDecided}. Every caller hands the gate
-    // in — the box-decided effect its compute's value, the others the prop
-    // read at the moment they fit — because an effect callback is a
+    // in — the box-decided effect the fact its own memo derived, the others
+    // the prop read at the moment they fit — because an effect callback is a
     // strict-read window where the prop must not be read.
     if (!decided) return null;
     if (container.clientWidth <= 0 || container.clientHeight <= 0) return null;
@@ -318,10 +333,10 @@ export const Xterm: Component<
     return (box && gridForBox(box)) || null;
   };
 
-  /** {@link measureFit}, published straight away — the rAF path and the initial
-   *  in-scope fit, neither of which runs from an effect's apply arm. The
-   *  decided-box effect publishes its own reading from `onSettled` instead; see
-   *  its call site. */
+  /** {@link measureFit}, published straight away. THE ONE WRITER of
+   *  `wantedGrid` from a measurement: the rAF path, the initial in-scope fit
+   *  and the decided-box effect all land here, so a reading reaches the
+   *  consumer by one path with one timing whichever of the three took it. */
   const applyFit = (decided: boolean) => {
     const next = measureFit(decided);
     if (next) setWantedGrid(next);
@@ -495,7 +510,7 @@ export const Xterm: Component<
       // No `props.visible` gate: `applyFit` already declines an unmeasurable box
       // (a detached or zero-size host cannot fit), so a second, weaker predicate
       // for the same question could only ever disagree with the real one.
-      createResizeObserver(() => container, refit);
+      createResizeObserver(containerRef, refit);
 
       const handle: XtermHandle = {
         terminal: term,
@@ -574,37 +589,28 @@ export const Xterm: Component<
   // can ever hold is that reading. A debounced re-fit would instead leave a
   // frame in which the gate is open and the measurement is still the stand-in's
   // — exactly the window this gate exists to close.
+  //
+  // A MEASURING effect, in the shape Solid grades `info`: the decision is
+  // derived upstream (the memo below, which advances only when the box is
+  // decided), the apply arm takes no value, reads the plain `container` ref
+  // and writes the reading inline through `applyFit` — the same one writer the
+  // rAF path uses. A consumer whose own gate reads the posture and
+  // `wantedGrid()` together does re-run for the measurement, and Solid says
+  // so: one `info` `EFFECT_RELAY_TEAR` naming `xtermFitDecidedBox`, the cost of
+  // measuring. It is reported and listed, never deferred away — a layout read
+  // cannot be a memo, and a settle would only strip the origin Solid names it
+  // by while the consumer ran exactly as often.
+  const decidedFits = createMemo<number>(
+    (taken = 0) => (props.boxDecided ? taken + 1 : taken),
+    { name: "xtermDecidedFits" },
+  );
   createEffect(
-    () => props.boxDecided,
-    (decided) => {
-      if (!decided || !core) return;
+    decidedFits,
+    () => {
       cancelAnimationFrame(fitRaf);
-      // MEASURED now, in this update — that is the gate's promise, and it is a
-      // layout read, not a graph read, so it cannot be a memo.
-      const next = measureFit(decided);
-      if (!next) return;
-      // PUBLISHED from a settle, not inline: the same owner fact that decided
-      // this box also tells the consumer's gate whether the pane is shown, so
-      // that gate has already run in this flush — an inline write relays into
-      // it and the first frame pairs the new posture with the stale grid.
-      // `onSettled` lands the write in a later pass of the SAME flush (no extra
-      // frame) with no effect origin, so the posture and the measurement reach
-      // the consumer together.
-      //
-      // UNOWNED, and said so explicitly: an apply arm has no owner of its own
-      // (`getOwner()` is `null` there — the queue drains effect callbacks
-      // outside any owner), so this keeps the settle unowned however this
-      // component is mounted. Under an owner `onSettled` is instead a tracked
-      // effect created and run right there, carrying that scope's frame (the
-      // relay) and growing a child per box change. The callback is a block
-      // that writes one signal and answers with nothing: an unowned settle has
-      // no lifecycle to attach a cleanup to, and a returned value throws
-      // `SETTLED_CLEANUP_UNOWNED` from the drain.
-      runWithOwner(null, () =>
-        onSettled(() => {
-          setWantedGrid(next);
-        }),
-      );
+      // `true` is the memo's own shape, not a value carried in from the
+      // compute: the count advances on no box other than a decided one.
+      applyFit(true);
     },
     { defer: true, name: "xtermFitDecidedBox" },
   );
@@ -617,9 +623,12 @@ export const Xterm: Component<
   // moved here to leave. On its own source it applies once, in the flush the
   // WebGL attach/detach effect's write lands in.
   createEffect(
-    () => webglFacts()?.hasWebgl() ?? false,
-    (has) => {
-      container.dataset.renderer = has ? "webgl" : "dom";
+    () => ({
+      el: containerRef(),
+      has: webglFacts()?.hasWebgl() ?? false,
+    }),
+    ({ el, has }) => {
+      if (el) el.dataset.renderer = has ? "webgl" : "dom";
     },
     { name: "xtermRendererAttr" },
   );
@@ -656,7 +665,7 @@ export const Xterm: Component<
   // `style` may quietly override.
   return (
     <div
-      ref={container}
+      ref={mountContainer}
       {...rest}
       style={{
         display: "flex",

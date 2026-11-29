@@ -15,6 +15,7 @@
  * test PRINTS the name of the relayed write Solid reports.
  */
 
+import { installDocumentFonts } from "@kolu/solid-test-setup/fakes";
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { type JSX, render } from "@solidjs/web";
 import { createSignal, flush } from "solid-js";
@@ -70,12 +71,9 @@ HTMLCanvasElement.prototype.getContext = ((type: string) =>
 };
 
 // happy-dom ships no `document.fonts`, and the lifecycle awaits the terminal
-// face before constructing. One loader that resolves is the whole of what the
-// kit needs from it here.
-Object.defineProperty(document, "fonts", {
-  configurable: true,
-  value: { load: () => Promise.resolve([]) },
-});
+// face before constructing. The shared platform fake
+// (`@kolu/solid-test-setup/fakes`) is the one loader every kit test uses.
+installDocumentFonts();
 
 /** One macrotask turn. */
 function tick(): Promise<void> {

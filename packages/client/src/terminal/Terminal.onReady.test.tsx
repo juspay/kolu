@@ -39,6 +39,10 @@
 
 import type { ITheme } from "@xterm/xterm";
 import type { TerminalId } from "kolu-common/surface";
+import {
+  installDocumentFonts,
+  installResizeObserver,
+} from "@kolu/solid-test-setup/fakes";
 import { render } from "@solidjs/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "solid-sonner";
@@ -91,10 +95,7 @@ beforeEach(() => {
   });
   // happy-dom has no font loading API; the lifecycle awaits it before it
   // constructs the terminal, which is the whole reason it needs an owner back.
-  Object.defineProperty(document, "fonts", {
-    configurable: true,
-    value: { load: () => Promise.resolve([]) },
-  });
+  installDocumentFonts();
   // xterm's width cache takes a 2d context unconditionally and throws on a
   // null one; happy-dom paints nothing, so every `getContext("2d")` it offers
   // — on a canvas element and on its `OffscreenCanvas` alike — is null. The
@@ -118,14 +119,9 @@ beforeEach(() => {
       }
     },
   );
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
-  );
+  // The kit observes its mount box; the shared recording observer is the one
+  // this repo's tests use, and nothing here drives it.
+  installResizeObserver();
 });
 
 afterEach(() => {

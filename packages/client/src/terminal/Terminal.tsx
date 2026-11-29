@@ -1318,19 +1318,24 @@ const Terminal: Component<{
   // pane's `focused`, so the nonce is what repairs it before the browser's
   // non-deterministic focus-after-removal lands (the linux flake this fixes).
   createEffect(
-    () => [props.focused, props.refocusNonce] as const,
-    () => {
+    // All three facts the refocus needs come from the COMPUTE: the trigger
+    // pair, whether this pane is on screen, and the pointer kind. An effect
+    // callback may read none of them, and a microtask that re-read them would
+    // be reading reactive state outside the window rather than taking it in.
+    () => ({
+      focused: props.focused,
+      nonce: props.refocusNonce,
+      visible: props.visible,
+      touch: isTouch(),
+    }),
+    ({ focused, visible, touch }) => {
+      if (!focused || !visible) return;
       // A dock/canvas click writes selection from its click handler, before
-      // the browser has necessarily finished its own focus default. Focusing
-      // synchronously here lets that final default put focus back on the row.
-      // Re-check after the event turn and apply the already-written fact to
-      // the DOM; no selection write occurs on this path. The microtask runs
-      // outside the effect window, so these are ordinary live reads.
-      queueMicrotask(() => {
-        if (props.focused && props.visible) {
-          focusOnSelection(isTouch());
-        }
-      });
+      // the browser has necessarily finished its own focus default. The one
+      // thing left to the microtask is the DOM act: it lands after that
+      // default, so the browser's own focus-after-removal cannot overwrite
+      // this pane's claim.
+      queueMicrotask(() => focusOnSelection(touch));
     },
     { defer: true, name: "refocusOnNonce" },
   );

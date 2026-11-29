@@ -1,28 +1,40 @@
 /**
- * THE DECIDED-BOX MEASUREMENT REACHES ITS CONSUMER WITHOUT A TORN FRAME.
+ * THE DECIDED-BOX MEASUREMENT, AND WHAT IT COSTS ITS CONSUMER.
  *
  * `xtermFitDecidedBox` measures the moment the owner says the box is decided —
- * synchronously, in that same update, which is the promise the gate exists for.
- * Its measurement leaves through `wantedGrid`, and the product's consumer
- * (`Terminal.tsx`'s `observeShownPane`) is an effect over exactly that signal,
- * so an inline write from the fit effect's apply arm relays into a consumer
- * effect that has already run for the same box change — the dev lane's §4 #5
- * advisory, two sightings from `warn`.
+ * synchronously, in that same update, which is the promise the gate exists
+ * for. Its reading leaves through `wantedGrid`, and the product's consumer
+ * (`Terminal.tsx`'s `observeShownPane`) is an effect that reads that signal
+ * BESIDE the same posture fact the fit effect runs on. That coupling makes a
+ * measurement a relay, and for a measuring effect — decision derived upstream,
+ * apply arm taking no value, a plain ref read, the write inline — Solid grades
+ * the report `info`: the cost of measuring.
  *
- * This is the product's own shape: the kit measures on the decided box, a
- * consumer effect reads `wantedGrid`, and the box is decided three times. The
- * assertion is that the whole drained diagnostic list is EMPTY — a tear fails at
- * its FIRST sighting here, not at the third the dev lane needs — and that the
- * consumer still sees the measurement.
+ * This test COUNTS the consumer's runs over five posture changes and takes the
+ * whole drain, advisories included:
  *
- * The happy-dom scaffolding (canvas stand-in, font loader) is
- * `Xterm.spread.test.tsx`'s, for the same reason: the kit's reactive wiring is
- * what runs for real here, not what xterm paints.
+ *  - the first decided box: ONE consumer run — the fit lands before the
+ *    consumer's compute in that flush — and nothing said;
+ *  - the box going undecided: one run, nothing said;
+ *  - every decided box after the first: TWO runs, the first of them pairing
+ *    the new posture with the previous box's grid, and Solid reports that
+ *    once: an `info` `EFFECT_RELAY_TEAR` naming `xtermFitDecidedBox`. The
+ *    repeats are the same two runs and say nothing more.
+ *
+ * A deferral (`onSettled` from the apply arm) leaves every one of those counts
+ * exactly as it is and only strips the origin Solid names the relay by — so
+ * the counts are the pin, and the single advisory is the report the ledger
+ * carries rather than something to hide.
+ *
+ * The platform happy-dom does not have is the shared fake's
+ * (`@kolu/solid-test-setup/fakes`): the font loader, and a recording
+ * `ResizeObserver` with a layout table the kit's own no-box gate reads.
  */
 
+import { installDocumentFonts, installResizeObserver } from "@kolu/solid-test-setup/fakes";
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { type JSX, render } from "@solidjs/web";
-import { createEffect, createSignal, flush } from "solid-js";
+import { createEffect, createSignal, flush, OBSERVE } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import { type GridBox, gridForBox, type TerminalGrid } from "./grid";
 import { Xterm, type XtermHandle } from "./Xterm";
@@ -38,17 +50,12 @@ vi.mock("@xterm/addon-webgl", () => ({
 
 /** happy-dom has no layout: `getComputedStyle` reports no width, so the real
  *  `measureGridBox` returns `null` and `wantedGrid` could never move — there
- *  would be no measurement to relay, and the pin below would pass vacuously.
- *  The BOX is the browser's to provide; the kit's own arithmetic
+ *  would be no measurement to relay, and the counts below would be met
+ *  vacuously. The BOX is the browser's to provide; the kit's own arithmetic
  *  (`gridForBox`), its equality gate and its reactive wiring all run for real
- *  against it, which is what this test is about. The box changes per decided
- *  flip, the way a real re-layout does. */
+ *  against it. The box changes per decided flip, the way a re-layout does. */
 const box = vi.hoisted(() => {
   const size = { width: 800 };
-  // Read by the mock below AND by the assertion, which asks the kit's own
-  // `gridForBox` what THIS box's grid is rather than restating the
-  // arithmetic: the published measurement must be the one made for the box as
-  // it stands, not an earlier one carried forward by the settle.
   const read = (): GridBox => ({
     parentWidth: size.width,
     parentHeight: 600,
@@ -63,6 +70,9 @@ const box = vi.hoisted(() => {
   return { size, read };
 });
 vi.mock("./measureBox", () => ({ measureGridBox: () => box.read() }));
+
+const world = installResizeObserver();
+installDocumentFonts();
 
 let dispose: (() => void) | undefined;
 let host: HTMLElement | undefined;
@@ -91,19 +101,21 @@ HTMLCanvasElement.prototype.getContext = ((type: string) =>
     return type === "2d" ? canvasContext2d : null;
   }
 };
-Object.defineProperty(document, "fonts", {
-  configurable: true,
-  value: { load: () => Promise.resolve([]) },
+
+/** Every compute re-run, keyed by the computation's name — the counting seam
+ *  `CommandPalette.equalWrite.test.tsx` uses. */
+const runs = new Map<string, number>();
+if (OBSERVE === undefined)
+  throw new Error("this file needs Solid's development build");
+OBSERVE.records.subscribe("rerun", (event) => {
+  runs.set(event.nodeName, (runs.get(event.nodeName) ?? 0) + 1);
 });
-// The fit's own no-box gate reads `clientWidth`/`clientHeight`, which happy-dom
-// reports as 0 for every element — the same missing layout the box stub above
-// stands in for, at the one gate that reads it directly.
-for (const prop of ["clientWidth", "clientHeight"]) {
-  Object.defineProperty(HTMLElement.prototype, prop, {
-    configurable: true,
-    get: () => 600,
-  });
-}
+const ranFor = (name: string): number => runs.get(name) ?? 0;
+
+const findings = (): ReadonlyArray<string> =>
+  takeSolidDiagnostics().map(
+    (event) => `[${event.severity ?? "none"}] ${event.code} ${event.message}`,
+  );
 
 /** One macrotask turn. */
 function tick(): Promise<void> {
@@ -121,12 +133,11 @@ async function mount(view: () => JSX.Element): Promise<void> {
   flush();
 }
 
-it("hands the decided box's measurement to its consumer with no tear", async () => {
-  // ONE root, as the product has it: a tile's posture decides BOTH whether this
-  // pane's box is the one its layout decided and whether the pane is visible —
-  // and the consumer's gate reads the visibility beside the measurement. That
-  // coupling is what makes the fit effect's write a RELAY: the consumer has
-  // already run for this posture when the measurement lands.
+it("measures the decided box in the open: the consumer runs twice, once reported", async () => {
+  // ONE root, as the product has it: a tile's posture decides BOTH whether
+  // this pane's box is the one its layout decided and whether the pane is
+  // visible — and the consumer's gate reads the visibility beside the
+  // measurement. That coupling is what makes the fit a relay.
   const [posture, setPosture] = createSignal(false);
   /** What the consumer's gate saw, in order. */
   const seen: { shown: boolean; wanted: TerminalGrid | null }[] = [];
@@ -146,8 +157,8 @@ it("hands the decided box's measurement to its consumer with no tear", async () 
       onTap={() => false}
       onReady={(handle: XtermHandle) => {
         // The consumer's gate, in the product's shape (`Terminal.tsx`'s
-        // `observeShownPane`): the facts travel from the COMPUTE as values, and
-        // "shown" is the measurement AND the visibility together.
+        // `observeShownPane`): the facts travel from the COMPUTE as values,
+        // and "shown" is the measurement AND the visibility together.
         createEffect(
           () => ({
             shown: handle.wantedGrid() !== null && posture(),
@@ -156,35 +167,65 @@ it("hands the decided box's measurement to its consumer with no tear", async () 
           (facts) => {
             seen.push(facts);
           },
+          { name: "fitDecidedConsumer" },
         );
       }}
     />
   ));
+  // The kit's mount div, laid out through the shared fake — the kit's no-box
+  // gate reads `clientWidth`/`clientHeight` off this element.
+  const container = host?.firstElementChild;
+  if (!container) throw new Error("the kit's mount element never rendered");
+  world.setSize(container, { width: 800, height: 600 });
+  // The observer holds the mount element: the signal-backed ref reached the
+  // primitive, which is what makes a later re-layout a re-fit.
+  expect(world.isObserved(container)).toBe(true);
   // The mount's own frame is not what this pins.
   takeSolidDiagnostics();
 
-  // The posture moves three times, past the escalation threshold, each on a
-  // genuinely different box (a re-layout the gate then measures).
-  for (const [turn, next] of [true, false, true].entries()) {
-    box.size.width = 800 + (turn + 1) * 80;
+  const drive = (next: boolean, width: number) => {
+    const before = ranFor("fitDecidedConsumer");
+    box.size.width = width;
     setPosture(next);
     flush();
-  }
+    return ranFor("fitDecidedConsumer") - before;
+  };
 
-  expect(takeSolidDiagnostics()).toEqual([]);
-  // The pin only means something if the door actually MOVED: a measurement that
-  // stays null writes nothing and so can never relay. At least one real grid,
-  // and the gate ends up shown with it.
+  // THE FIRST DECIDED BOX: the measurement reaches the consumer's compute
+  // before it runs, so one posture change is one run and there is nothing to
+  // report.
+  expect(drive(true, 880)).toBe(1);
+  expect(findings()).toEqual([]);
+
+  // UNDECIDED: no box to measure, so nothing is published and the consumer
+  // runs once, for the posture alone.
+  expect(drive(false, 960)).toBe(1);
+  expect(findings()).toEqual([]);
+
+  // DECIDED AGAIN, on a wider box: the consumer runs twice — the new posture
+  // with the previous grid, then the grid this box measures — and Solid
+  // reports that relay exactly once, as the measurement it is.
+  expect(drive(true, 1040)).toBe(2);
+  const reported = findings();
+  expect(reported).toHaveLength(1);
+  expect(reported[0]).toMatch(/^\[info\] EFFECT_RELAY_TEAR /);
+  expect(reported[0]).toContain("xtermFitDecidedBox");
+  // The torn pass is a FACT, not a frame to hide: it carries the posture with
+  // the box's previous grid.
+  expect(seen.at(-2)).toEqual({ shown: true, wanted: seen.at(-3)?.wanted });
+
+  // THE REPEATS: the same two runs per decided box, and nothing more said.
+  expect(drive(false, 1120)).toBe(1);
+  expect(drive(true, 1200)).toBe(2);
+  expect(findings()).toEqual([]);
+
+  // AND THE VALUE THE PUBLICATION CARRIES: what the consumer holds at the end
+  // is the grid for the box as it stands NOW, with the pane shown.
+  expect(seen.at(-1)?.shown).toBe(true);
+  expect(seen.at(-1)?.wanted).toEqual(gridForBox(box.read()));
   const grids = seen
     .map((facts) => facts.wanted)
     .filter((grid): grid is TerminalGrid => grid !== null);
   expect(grids).not.toEqual([]);
-  expect(seen.at(-1)?.shown).toBe(true);
-  // AND THE VALUE THE PUBLICATION CARRIES, not just that one arrived: what the
-  // consumer holds at the end is the grid for the box as it stands NOW. A
-  // settle that published the measurement it was created with — the first
-  // decided box, 160 CSS px narrower — leaves the pane laid out for a box it
-  // no longer has.
-  expect(seen.at(-1)?.wanted).toEqual(gridForBox(box.read()));
   expect(grids[0]).not.toEqual(grids.at(-1));
 });
