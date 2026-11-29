@@ -208,7 +208,7 @@ it("hands the keyboard over three times with no reader left torn", () => {
   expect(foot()).toContain("Read-only while the Conductor drives it");
   // Everything up to the first hand-over is this fixture's setup, not its
   // subject.
-  takeSolidDiagnostics();
+  expect(findings()).toEqual([]);
   const drains: string[][] = [];
   const footRuns: number[] = [];
   let seen = runs.get("p.children") ?? 0;

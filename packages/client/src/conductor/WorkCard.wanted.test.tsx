@@ -111,7 +111,7 @@ describe("a route that asks for a work's card", () => {
       root,
     );
     flush();
-    takeSolidDiagnostics();
+    expect(findings()).toEqual([]);
 
     showWork(ID);
     flush();

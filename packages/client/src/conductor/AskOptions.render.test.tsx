@@ -71,7 +71,7 @@ describe("the chips of one question", () => {
     flush();
     const before = chips(el);
     expect(before.map((one) => one.dataset.value)).toEqual([...VALUES]);
-    takeSolidDiagnostics();
+    expect(findings()).toEqual([]);
 
     // The press that selects an option must not take the button with it.
     before[0]?.click();

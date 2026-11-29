@@ -206,7 +206,9 @@ it("takes the keyboard three times with no reader left torn", () => {
   expect(statusLine()).toContain("Conductor is driving · read-only");
   // Everything up to the first hand-over is this fixture's setup, not its
   // subject.
-  takeSolidDiagnostics();
+  expect(
+    takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+  ).toEqual([]);
 
   for (let round = 0; round < 3; round += 1) {
     // THE TAKE-OVER: one write of the driver.

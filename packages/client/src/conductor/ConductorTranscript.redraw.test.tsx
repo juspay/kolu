@@ -190,7 +190,7 @@ describe("a file opened from the prose", () => {
     );
     expect(link?.textContent).toBe(PATH);
     // The mount's own frame is not the subject.
-    takeSolidDiagnostics();
+    expect(findings()).toEqual([]);
     let seen = followRuns();
     const moves: number[] = [];
 
@@ -235,7 +235,7 @@ describe("a file opened from the prose", () => {
     // The mount put the reader at the end: this conversation has no
     // remembered place, and no place IS following.
     expect(scroller.scrollTop).toBe(COLUMN - VIEWPORT);
-    takeSolidDiagnostics();
+    expect(findings()).toEqual([]);
     const before = followRuns();
 
     for (let round = 0; round < 3; round += 1) {

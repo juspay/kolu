@@ -151,7 +151,9 @@ describe("a transcript while a reply streams", () => {
     expect(details).not.toBeNull();
 
     // The mount's own frame is not the subject.
-    takeSolidDiagnostics();
+    expect(
+      takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+    ).toEqual([]);
 
     for (const chunk of ["writ", "writi", "writin", "writing"]) {
       // A CHUNK: the reducer replaces the streaming row's object and leaves

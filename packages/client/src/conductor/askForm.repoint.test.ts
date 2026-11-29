@@ -35,11 +35,11 @@ afterEach(() => {
   dispose?.();
   dispose = undefined;
   flush();
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
 });
 
 it("moves its published default when the question is re-pointed", () => {
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   const [ask, setAsk] = createSignal("ask-one");
   const chips = createRoot((disposeRoot) => {
     dispose = disposeRoot;
@@ -75,7 +75,7 @@ it("moves its published default when the question is re-pointed", () => {
 });
 
 it("takes its default away with the question", () => {
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   const [ask] = createSignal("ask-gone");
   const disposeRoot = createRoot((d) => {
     seededChips(

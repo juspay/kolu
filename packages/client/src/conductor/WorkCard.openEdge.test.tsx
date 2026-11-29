@@ -304,7 +304,7 @@ describe("a work picked, pressed on and unpicked, round after round", () => {
       const names = stageNames(el);
       unpickWork();
       flush();
-      takeSolidDiagnostics();
+      expect(findings()).toEqual([]);
       return names;
     })();
     // The map has boxes to press, and one of them is not the stage the work
@@ -344,7 +344,7 @@ describe("a work picked, pressed on and unpicked, round after round", () => {
   it("forgets the whole timeline on an unpick, round after round", async () => {
     const el = mount(card);
     await serve(staged());
-    takeSolidDiagnostics();
+    expect(findings()).toEqual([]);
 
     for (const round of [1, 2, 3]) {
       pickWork(ID);
@@ -382,7 +382,7 @@ describe("a work picked, pressed on and unpicked, round after round", () => {
     const other = stageNames(el).find((name) => name !== followed) ?? "";
     pressStage(el, other);
     expect(shownStage(el), "the first press moves what is shown").toBe(other);
-    takeSolidDiagnostics();
+    expect(findings()).toEqual([]);
 
     const pressedRuns = ranFor("workCardPressed");
     const wholeRuns = ranFor("workCardWhole");

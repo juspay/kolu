@@ -211,7 +211,7 @@ it("hands the keyboard back three times with no reader left torn", () => {
   flush();
   // Everything up to the first hand-back is this fixture's setup, not its
   // subject: the window opens on a terminal that is already yours.
-  takeSolidDiagnostics();
+  expect(findings()).toEqual([]);
   const drains: string[][] = [];
   const footRuns: number[] = [];
   let seen = runs.get("p.children") ?? 0;

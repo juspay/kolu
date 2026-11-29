@@ -211,7 +211,9 @@ describe("a work's Code view in the browser", () => {
       return dispose;
     });
     flush();
-    takeSolidDiagnostics();
+    expect(
+      takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+    ).toEqual([]);
     expect(seen, "what the view shows now").toEqual(["notes.md"]);
 
     // CHANGE 1 — another work joins: this one's view is untouched, and

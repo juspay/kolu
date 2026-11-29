@@ -149,7 +149,7 @@ describe("a card whose work is renamed", () => {
     flush();
     const before = boxes(el);
     expect(before.length).toBeGreaterThan(0);
-    takeSolidDiagnostics();
+    expect(findings()).toEqual([]);
 
     // Five, not four: the diagnostic names a memo at four equal publishes.
     for (let read = 1; read <= 5; read += 1) {

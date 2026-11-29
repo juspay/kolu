@@ -78,7 +78,7 @@ describe("the phone's two tabs", () => {
     const badge = el.querySelector('[data-testid="conductor-phone-tab-badge"]');
     expect(tabs).toHaveLength(2);
     expect(badge?.textContent).toBe("1");
-    takeSolidDiagnostics();
+    expect(findings()).toEqual([]);
 
     // Five, not four: the diagnostic names a memo at four equal publishes.
     for (let read = 1; read <= 5; read += 1) {

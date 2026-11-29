@@ -95,7 +95,7 @@ it("marks the card in the frame it scrolls in, and writes nothing after it", () 
     root,
   );
   flush();
-  takeSolidDiagnostics();
+  expect(findings()).toEqual([]);
 
   const card = document.querySelector<HTMLElement>('[data-testid="work-card"]');
   if (!card) throw new Error("no card");

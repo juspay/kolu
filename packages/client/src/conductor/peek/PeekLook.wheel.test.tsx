@@ -458,7 +458,7 @@ describe("the Look window's wheel", () => {
   it("says the lock in one pass of the head's reader, each time it moves", async () => {
     const { term, lock, screen } = await openLookWithScrollback("after mount");
     expect(liveWord()).toEqual({ phase: "live", words: "live" });
-    takeSolidDiagnostics();
+    expect(findings()).toEqual([]);
 
     // The records are COLLECTED IN THE CALLBACK, not taken at the end: the
     // observer's queue is drained into it on a microtask, and the scroll this

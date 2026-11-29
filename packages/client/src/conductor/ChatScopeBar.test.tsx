@@ -106,7 +106,7 @@ describe("the bar over a chat pointed at one work", () => {
     const bar = el.querySelector('[data-testid="chat-scope-bar"]');
     const chip = el.querySelector('[data-testid="chip"]');
     expect(bar?.textContent).toContain("1 of 3");
-    takeSolidDiagnostics();
+    expect(findings()).toEqual([]);
 
     // Five, not four: the diagnostic names a memo at four equal publishes.
     for (let fold = 1; fold <= 5; fold += 1) {

@@ -229,7 +229,7 @@ const mount = (ui: () => JSX.Element): HTMLElement => {
 
 it("reads a 250-member work's lines over the real mirror with no wide scope", async () => {
   await fleet();
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
 
   const lines = createRoot((dispose) => {
     disposers.push(dispose);
@@ -259,7 +259,7 @@ it("reads a 250-member work's lines over the real mirror with no wide scope", as
 
 it("draws the picked card of a 250-member work with no wide scope", async () => {
   await fleet();
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   pickWork(ID);
 
   const el = mount(() => <WorkCard id={ID} work={WORK} shape="picked" />);
@@ -295,7 +295,7 @@ it("draws the card of a work whose 250 terminals are all asleep", async () => {
     mirror.pushRecord(idAt(n), recordAt(n, "sleeping"));
   await settle();
   flush();
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   pickWork(ID);
 
   const el = mount(() => <WorkCard id={ID} work={WORK} shape="picked" />);

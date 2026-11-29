@@ -225,7 +225,9 @@ describe("the transcript's follow rule", () => {
     const scroller = mount();
     scrollTo(scroller, 300);
     // The mount's own frame is not the subject.
-    takeSolidDiagnostics();
+    expect(
+      takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+    ).toEqual([]);
 
     append();
     append();
