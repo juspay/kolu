@@ -164,7 +164,7 @@ export const LogTail: Component<LogTailProps> = (props) => {
         }}
         // `pr-12` reserves the corner the button occupies, so the first visible
         // row's own text never runs underneath it on a long line.
-        class={`${LOG_TAIL_SURFACE} w-full pr-12 ${props.class ?? ""}`}
+        class={[LOG_TAIL_SURFACE, "w-full pr-12", props.class]}
       >
         <For each={props.lines} keyed={false}>
           {(entry) => <div class={LOG_TAIL_LINE}>{entry().line}</div>}

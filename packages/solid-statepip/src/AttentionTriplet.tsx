@@ -159,7 +159,7 @@ export const AttentionTriplet: Component<{
   return (
     <Show when={active() > 0 || props.asking > 0 || unseen() > 0}>
       <span
-        class={`inline-flex shrink-0 items-center gap-1${props.class ? ` ${props.class}` : ""}`}
+        class={["inline-flex shrink-0 items-center gap-1", props.class]}
         data-testid="attention-triplet"
       >
         <Show when={active() > 0}>

@@ -284,7 +284,11 @@ export const DockRow: Component<DockRowProps> = (props) => {
         // label is a directory, not a branch) — which is the dock's quiet
         // secondary ink, NOT an inherited default. Inheriting gave the nested
         // row the app's heaviest text and made it shout over its parent.
-        class={`col-start-2 ${s().textLabel} ${props.labelColor === undefined ? "text-fg-2" : ""}`}
+        class={[
+          "col-start-2",
+          s().textLabel,
+          { "text-fg-2": props.labelColor === undefined },
+        ]}
         color={props.labelColor}
       />
       {/* Recency — hidden while active; width reserved. On a blocked row it
