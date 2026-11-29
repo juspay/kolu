@@ -176,12 +176,14 @@ const STORAGE_KEY = "kolu-visit-recency";
  *  had just read the terminal census wrote the very list that census's readers
  *  fold with it, and every one of them ran twice for one change.
  *
- *  `hostScopes` lends the live hosts' folds here, once, at module scope — a
- *  plain function pointer, not a signal, because the lender is built inside a
- *  keyed root and a write there would be a write in a compute. {@link visits}
- *  reads it, so the folds are tracked like any other source. A graph with no
- *  host scopes in it (a unit test of the palette's ranking) answers the
- *  written trail alone. */
+ *  `hostScopes` lends the live hosts' folds here once, at module scope: a
+ *  plain function pointer because the lend happens at import, before any
+ *  graph exists. What it points AT is reactive — the folds and the registry
+ *  holding them are both tracked facts ({@link ../hostScope/hostScopes}'s
+ *  `landingFolds`), so a reader of {@link visits} depends on which hosts are
+ *  joined as well as on what each one folded: a scope born after that reader
+ *  last ran wakes it. A graph with no host scopes in it (a unit test of the
+ *  palette's ranking) answers the written trail alone. */
 let lentLandings: () => readonly VisitEntry[] = () => [];
 export function lendDerivedLandings(source: () => readonly VisitEntry[]): void {
   lentLandings = source;
@@ -256,11 +258,11 @@ export const useVisitRecency = createSharedRoot((): VisitRecencyApi => {
     onInvalid: defaultInvalidWarning(STORAGE_KEY, []),
   });
   /** The one trail, merged AT THE READ rather than cached in a memo of its
-   *  own: a host scope is born lazily, so a memo that had already answered
-   *  before that birth would hold a trail the new fold is not even a
-   *  dependency of. Read here, every reader tracks the written half and
-   *  whatever folds are joined when IT runs — and the merge is a fold over
-   *  at most {@link VISIT_MRU_CAP} entries. */
+   *  own: the merge is a fold over at most {@link VISIT_MRU_CAP} entries, and
+   *  a node of its own would buy nothing but a second place for the trail to
+   *  live. Every reader tracks the written half, the registry of joined folds
+   *  and each fold in it, so a host scope born later wakes the readers that
+   *  already ran. */
   const visits = (): VisitEntry[] => mergeVisits(written(), lentLandings());
 
   // THE WHOLE TRAIL IS WHAT THE NEXT BOOT READS, so the merged list is what

@@ -32,7 +32,7 @@
 
 import { type ScopedByEntry, scopedByEntry } from "@kolu/surface-map/client";
 import { encodeHostKey, type HostKey } from "kolu-common/hostKey";
-import { type Accessor, onCleanup } from "solid-js";
+import { type Accessor, createSignal, onSettled } from "solid-js";
 import { createSharedRoot } from "../createSharedRoot";
 import { lendDerivedLandings, type VisitEntry } from "../terminal/visitRecency";
 import { groundedActiveHost, padiMap } from "../wire";
@@ -58,9 +58,19 @@ export interface HostScope {
 }
 
 /** Every LIVE host scope's folded landings, by encoded host — the registry
- *  the join below reads. Written in `build`, emptied on that owner's
- *  disposal. */
-const landingFolds = new Map<string, Accessor<readonly VisitEntry[]>>();
+ *  the join below reads. STATE, not a plain map: the trail's readers (the
+ *  persistence effect at `visitRecency`, and every palette/⌃⇥ read) must be
+ *  TOLD when a host's fold joins or leaves, and a map mutated behind their
+ *  backs tells a reader that already ran nothing at all — a second host's
+ *  landings then never reach the disk, and the next boot ranks its tiles as
+ *  if that host had never been opened.
+ *
+ *  Copy-on-write, so the join below answers a new list only when membership
+ *  actually moves (a pool is a handful of hosts). Written from the scope's
+ *  own `onSettled`, cleared by the cleanup that callback returns. */
+const [landingFolds, setLandingFolds] = createSignal<
+  ReadonlyMap<string, Accessor<readonly VisitEntry[]>>
+>(new Map());
 
 const scopes: () => ScopedByEntry<HostKey, HostScope> = createSharedRoot(() =>
   scopedByEntry(
@@ -96,11 +106,22 @@ const scopes: () => ScopedByEntry<HostKey, HostScope> = createSharedRoot(() =>
         wire.listIsCensus,
       );
       // Join this host's folded landings to the registry the trail's derived
-      // half is read from, for as long as this owner lives. A PLAIN map: a
-      // signal written from inside a keyed root's build is a write in a
-      // compute, which Solid refuses outright.
-      landingFolds.set(encodeHostKey(host), view.derivedLandings);
-      onCleanup(() => landingFolds.delete(encodeHostKey(host)));
+      // half is read from, for as long as this owner lives. Registered from
+      // `onSettled`, NOT here in the build: `build` runs inside the keyed
+      // root's compute, where writing reactive state is
+      // REACTIVE_WRITE_IN_OWNED_SCOPE. The callback's RETURN is its cleanup,
+      // which runs on this owner's disposal — the host leaving the pool
+      // (`codeQueries`'s lease registry is the same pair).
+      onSettled(() => {
+        const key = encodeHostKey(host);
+        setLandingFolds((prev) => new Map(prev).set(key, view.derivedLandings));
+        return () =>
+          setLandingFolds((prev) => {
+            const next = new Map(prev);
+            next.delete(key);
+            return next;
+          });
+      });
       return {
         view,
         prefs: createHostPrefs(host),
@@ -139,10 +160,12 @@ export function hostScopeOf(host: HostKey): HostScope | undefined {
 // boot exactly as a click does, with nothing written from an effect to say
 // so.
 //
-// A plain join over the registry, with no node of its own: whoever reads the
-// trail tracks the folds joined WHEN IT RUNS, so a scope born after some
-// earlier read is not a dependency anybody is missing. A memo here would
-// cache the list from before that birth, and the edge that would invalidate
-// it is the scopes index — the keyed root this registry is written from,
-// which reading here would re-enter.
-lendDerivedLandings(() => [...landingFolds.values()].flatMap((fold) => fold()));
+// A JOIN WITH NO NODE OF ITS OWN, over a registry that is itself a tracked
+// fact: whoever reads the trail tracks both the registry and the folds in
+// it, so a scope born after that reader last ran wakes it. A memo here would
+// cache the list, and the edge that invalidates it is the scopes index — the
+// keyed root this registry is written from, which reading here would
+// re-enter.
+lendDerivedLandings(() =>
+  [...landingFolds().values()].flatMap((fold) => fold()),
+);

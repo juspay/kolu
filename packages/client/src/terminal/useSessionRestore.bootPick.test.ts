@@ -309,15 +309,16 @@ describe("the first active tile on a cold boot", () => {
     expect(planSetActiveSilently).not.toHaveBeenCalled();
 
     // The activation's SIDE effect that is not derivable happens ONCE: the
-    // host hears which tile is active. No VISIT is recorded — a landing the
-    // derivation made has no gesture behind it, and the answer every reader
-    // wants in this flush is the derived MRU, which leads with the pick. The
-    // trail's own storage may exist and be EMPTY; what must not appear in it
-    // is a stamp.
+    // host hears which tile is active. No GESTURE is recorded — a landing the
+    // derivation made has none behind it — so nothing reads the clock: what
+    // reaches the trail's storage is the FOLD, ranked one past the written
+    // ceiling (an empty trail, so 1), which is how the next boot ranks this
+    // pick exactly as it would rank a click. A `Date.now()` stamp here would
+    // be a write dressed as a landing.
     expect(spy.setActive.mock.calls).toEqual([[B]]);
     expect(
       JSON.parse(localStorage.getItem("kolu-visit-recency") ?? "[]"),
-    ).toEqual([]);
+    ).toEqual([{ hostKey: "local", terminalId: B, visitedAt: 1 }]);
     expect(activeScope()?.view.mruOrder()).toEqual([B, A]);
 
     dispose();
