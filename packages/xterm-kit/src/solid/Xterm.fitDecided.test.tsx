@@ -31,7 +31,10 @@
  * `ResizeObserver` with a layout table the kit's own no-box gate reads.
  */
 
-import { installDocumentFonts, installResizeObserver } from "@kolu/solid-test-setup/fakes";
+import {
+  installDocumentFonts,
+  installResizeObserver,
+} from "@kolu/solid-test-setup/fakes";
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { type JSX, render } from "@solidjs/web";
 import { createEffect, createSignal, flush, OBSERVE } from "solid-js";

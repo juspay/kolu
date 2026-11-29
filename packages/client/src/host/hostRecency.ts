@@ -22,12 +22,7 @@
  *  would let one tab's switch decide the other tab's toggle target. */
 
 import { isEncodedHostKey } from "kolu-common/hostKey";
-import {
-  type Accessor,
-  createMemo,
-  createRoot,
-  onCleanup,
-} from "solid-js";
+import { type Accessor, createMemo, createRoot, onCleanup } from "solid-js";
 import {
   defaultInvalidWarning,
   isSaneStamp,

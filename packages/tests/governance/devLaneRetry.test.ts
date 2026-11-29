@@ -155,7 +155,10 @@ test("no retry budget means no filter either", async () => {
 // away either.
 test("a verdict raised on attempt 1 fails attempt 2", () => {
   const ledger = new SolidVerdictLedger();
-  const raised = { fails: true, words: "Solid dev diagnostics (1):\n  [warn] …" };
+  const raised = {
+    fails: true,
+    words: "Solid dev diagnostics (1):\n  [warn] …",
+  };
 
   assert.equal(ledger.judge("pickle-a", raised), raised.words);
   const second = ledger.judge("pickle-a", undefined);

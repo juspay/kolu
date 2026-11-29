@@ -26,7 +26,7 @@
 
 import type { TerminalId } from "kolu-common/surface";
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
-import { createRoot, createSignal, flush, getOwner } from "solid-js";
+import { createRoot, flush, getOwner } from "solid-js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const TERMINALS = [

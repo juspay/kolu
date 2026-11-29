@@ -85,9 +85,7 @@ const at = (uri: string, port: number) => ({
 /** Every port a card has been drawn for, in order. */
 const drawn = (): string[] =>
   [
-    ...document.querySelectorAll<HTMLElement>(
-      "[data-testid=printed-url-card]",
-    ),
+    ...document.querySelectorAll<HTMLElement>("[data-testid=printed-url-card]"),
   ].map((el) => el.getAttribute("data-port") ?? "");
 
 it("draws the card for a loopback URL and refuses anything else", () => {

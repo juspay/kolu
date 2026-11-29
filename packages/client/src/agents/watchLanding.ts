@@ -17,7 +17,11 @@
  */
 
 import type { AgentDistroStatus } from "@kolu/agent-distro/schema";
-import { type LandedFacts, landedFacts, updateLanded } from "@kolu/agent-distro/status";
+import {
+  type LandedFacts,
+  landedFacts,
+  updateLanded,
+} from "@kolu/agent-distro/status";
 import { type Accessor, createMemo } from "solid-js";
 
 /** The frame just read, and the set of the last landing seen so far. */

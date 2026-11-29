@@ -83,22 +83,23 @@ Then(
   },
 );
 
-Then("there should be no host overflow trigger", async function (
-  this: KoluWorld,
-) {
-  // `waitFor({ state: "detached" })` rather than a bare count: the first
-  // frame renders against guessed chip widths and a not-yet-measured row,
-  // so a trigger may exist for a frame or two before the observers deliver.
-  // What this pins is the SETTLED row — at 1920px both chips fit, so the
-  // trigger must be gone and stay gone.
-  await this.page
-    .locator('[data-testid="host-overflow-trigger"]')
-    .waitFor({ state: "detached", timeout: POLL_TIMEOUT });
-  const triggers = await this.page
-    .locator('[data-testid="host-overflow-trigger"]')
-    .count();
-  assert.equal(triggers, 0);
-});
+Then(
+  "there should be no host overflow trigger",
+  async function (this: KoluWorld) {
+    // `waitFor({ state: "detached" })` rather than a bare count: the first
+    // frame renders against guessed chip widths and a not-yet-measured row,
+    // so a trigger may exist for a frame or two before the observers deliver.
+    // What this pins is the SETTLED row — at 1920px both chips fit, so the
+    // trigger must be gone and stay gone.
+    await this.page
+      .locator('[data-testid="host-overflow-trigger"]')
+      .waitFor({ state: "detached", timeout: POLL_TIMEOUT });
+    const triggers = await this.page
+      .locator('[data-testid="host-overflow-trigger"]')
+      .count();
+    assert.equal(triggers, 0);
+  },
+);
 
 /** Pool membership is a SERVER fact persisted in the conf store
  *  (`server/src/hostPersistence.ts`), and the per-scenario `Before` hook

@@ -165,13 +165,22 @@ test("does NOT flag the ban NAMED in prose or quoted in a message", () => {
 
 test("`runWithOwner(null, () => createRoot(…))` is the one allowed detach", () => {
   // `detachedRoot.ts:17`, and the block-bodied spelling of the same thing.
-  assert.deepEqual(hits(withImport("runWithOwner(null, () => createRoot(fn));")), []);
   assert.deepEqual(
-    hits(withImport("runWithOwner(null, () => { return createRoot(build); });")),
+    hits(withImport("runWithOwner(null, () => createRoot(fn));")),
     [],
   );
   assert.deepEqual(
-    hits(withImport("runWithOwner(null, () => createRoot<Fold>((d) => build(d)));")),
+    hits(
+      withImport("runWithOwner(null, () => { return createRoot(build); });"),
+    ),
+    [],
+  );
+  assert.deepEqual(
+    hits(
+      withImport(
+        "runWithOwner(null, () => createRoot<Fold>((d) => build(d)));",
+      ),
+    ),
     [],
   );
 });
@@ -203,23 +212,23 @@ test("a CAPTURED owner is not a position", () => {
 test("names the repair — derive, write at the cause, measure inline — in the failure", () => {
   assert.throws(
     () =>
-    validateDeferredApplyHits([
-      {
-        path: "packages/client/src/host/hostRecency.ts",
-        line: 167,
-        effect: "hostTrail",
-        deferral: "onSettled",
-        body: "() => { setMru(promote); }",
-        reason: "deferred",
-      },
-      {
-        path: "packages/client/src/host/hostRecency.ts",
-        line: 166,
-        effect: "",
-        deferral: "runWithOwner",
-        body: "() => onSettled(() => { setMru(promote); })",
-        reason: "detached",
-      },
+      validateDeferredApplyHits([
+        {
+          path: "packages/client/src/host/hostRecency.ts",
+          line: 167,
+          effect: "hostTrail",
+          deferral: "onSettled",
+          body: "() => { setMru(promote); }",
+          reason: "deferred",
+        },
+        {
+          path: "packages/client/src/host/hostRecency.ts",
+          line: 166,
+          effect: "",
+          deferral: "runWithOwner",
+          body: "() => onSettled(() => { setMru(promote); })",
+          reason: "detached",
+        },
       ]),
     (error: Error) => {
       assert.match(error.message, /hostRecency\.ts:167/);
@@ -237,7 +246,8 @@ test("names the repair — derive, write at the cause, measure inline — in the
 
 test("the ledger speaks for one file, one deferral — and a microtask row pins its body", () => {
   const terminal = DEFERRAL_ALLOWLIST.find(
-    (row) => row.deferral === "queueMicrotask" && row.path.endsWith("Terminal.tsx"),
+    (row) =>
+      row.deferral === "queueMicrotask" && row.path.endsWith("Terminal.tsx"),
   );
   assert.equal(terminal?.body, "() => focusOnSelection(touch)");
   const hit = {

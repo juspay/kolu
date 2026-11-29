@@ -100,9 +100,7 @@ it("opens on the intent as it stands, in one pass of its own reader", () => {
   setOpen(true);
   flush();
   expect(previewWrites(), "the preview, for the opening").toBe(1);
-  expect(textarea()?.value, "the box opens on the intent").toBe(
-    "first intent",
-  );
+  expect(textarea()?.value, "the box opens on the intent").toBe("first intent");
   expect(preview(), "and so does the preview under it").toBe("first intent");
   expect(findings(), "the opening").toEqual([]);
 

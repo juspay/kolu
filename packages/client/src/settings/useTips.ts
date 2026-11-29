@@ -20,12 +20,7 @@
  */
 
 import type { TerminalId } from "kolu-common/surface";
-import {
-  type Accessor,
-  createEffect,
-  createSignal,
-  onSettled,
-} from "solid-js";
+import { type Accessor, createEffect, createSignal, onSettled } from "solid-js";
 import { showsAmbientTips } from "../capabilities";
 import { preferences, preferencesArrived, updatePreferences } from "../wire";
 import { AMBIENT_TIPS, type Tip, type TipId } from "./tips";

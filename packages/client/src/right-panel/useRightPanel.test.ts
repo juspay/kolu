@@ -882,9 +882,9 @@ describe("useRightPanel — panel writes are not detached", () => {
       dispose();
     });
     expect(String(thrown)).toContain("REACTIVE_WRITE_IN_OWNED_SCOPE");
-    expect(
-      takeSolidDiagnostics().map((event) => event.code),
-    ).toEqual(["REACTIVE_WRITE_IN_OWNED_SCOPE"]);
+    expect(takeSolidDiagnostics().map((event) => event.code)).toEqual([
+      "REACTIVE_WRITE_IN_OWNED_SCOPE",
+    ]);
   });
 
   it("stays silent for the three phases the panel is written from", () => {
@@ -959,8 +959,6 @@ describe("useRightPanel — the focused-place mirror", () => {
     });
     h.focusedId = a;
     flush();
-    const seeded = shownRuns;
-
     const deltas: string[] = [];
     for (const [id, file] of [
       [b, "b.ts"],

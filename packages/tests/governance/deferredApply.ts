@@ -376,7 +376,11 @@ function buildsRoot(callback: string, createRoot: string): boolean {
   body = body.slice(arrow + 2).trim();
   if (body.startsWith("{")) {
     if (!body.endsWith("}")) return false;
-    body = body.slice(1, -1).trim().replace(/^return\b/, "").trim();
+    body = body
+      .slice(1, -1)
+      .trim()
+      .replace(/^return\b/, "")
+      .trim();
   }
   body = body.replace(/;$/, "").trim();
   if (!body.startsWith(createRoot)) return false;
@@ -454,7 +458,9 @@ export function findDeferredApplyHits(source: string): DeferredApplyHit[] {
     }
   }
 
-  const detach = [...locals].find(([, exported]) => exported === "runWithOwner");
+  const detach = [...locals].find(
+    ([, exported]) => exported === "runWithOwner",
+  );
   if (detach !== undefined) {
     const createRoot =
       [...locals].find(([, exported]) => exported === "createRoot")?.[0] ??
@@ -472,7 +478,9 @@ export function findDeferredApplyHits(source: string): DeferredApplyHit[] {
       const ownerText = code.slice(owner[0], owner[1]).trim();
       if (ownerText !== "null" && ownerText !== "undefined") continue;
       const body =
-        callback === undefined ? "" : oneLine(text.slice(callback[0], callback[1]));
+        callback === undefined
+          ? ""
+          : oneLine(text.slice(callback[0], callback[1]));
       if (buildsRoot(body, createRoot)) continue;
       hits.push({
         path: "",

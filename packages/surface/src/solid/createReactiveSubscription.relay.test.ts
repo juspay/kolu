@@ -112,9 +112,9 @@ it("resets on three input changes without relaying them into a reader that folds
       "D|d1|ready",
     ]);
     // No pass ever shows a new input beside the PRIOR input's value.
-    expect(
-      shown.filter((text) => /^(?:B\|a1|C\|b1|D\|c1)/.test(text)),
-    ).toEqual([]);
+    expect(shown.filter((text) => /^(?:B\|a1|C\|b1|D\|c1)/.test(text))).toEqual(
+      [],
+    );
     expect(drained()).toEqual([]);
   } finally {
     for (const stream of streams.values()) stream.close();

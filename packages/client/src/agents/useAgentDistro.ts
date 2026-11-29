@@ -35,7 +35,6 @@ import {
   createEffect,
   createMemo,
   createRoot,
-  createSignal,
   mapArray,
 } from "solid-js";
 import { toast } from "solid-sonner";

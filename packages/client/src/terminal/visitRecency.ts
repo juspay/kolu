@@ -183,9 +183,7 @@ const STORAGE_KEY = "kolu-visit-recency";
  *  host scopes in it (a unit test of the palette's ranking) answers the
  *  written trail alone. */
 let lentLandings: () => readonly VisitEntry[] = () => [];
-export function lendDerivedLandings(
-  source: () => readonly VisitEntry[],
-): void {
+export function lendDerivedLandings(source: () => readonly VisitEntry[]): void {
   lentLandings = source;
 }
 

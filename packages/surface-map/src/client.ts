@@ -787,8 +787,7 @@ export function connectSurfaceMap<
       );
     return { owner, dispose: disposeRoot };
   });
-  const build = <R>(fn: () => R): R =>
-    runWithOwner(clientRoot.owner, fn) as R;
+  const build = <R>(fn: () => R): R => runWithOwner(clientRoot.owner, fn) as R;
 
   // The membership collection's WIRE shape is ALWAYS string-keyed (`map.entriesSpec`,
   // define.ts) — `rawEntries` is that raw bound collection. The map's OWN `K` may be a

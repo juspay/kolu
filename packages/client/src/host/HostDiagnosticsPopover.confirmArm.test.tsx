@@ -115,9 +115,7 @@ afterEach(() => {
 const step = (): "first" | "confirm" | "none" => {
   if (document.querySelector('[data-testid="host-diagnostics-remove"]'))
     return "first";
-  if (
-    document.querySelector('[data-testid="host-diagnostics-remove-confirm"]')
-  )
+  if (document.querySelector('[data-testid="host-diagnostics-remove-confirm"]'))
     return "confirm";
   return "none";
 };

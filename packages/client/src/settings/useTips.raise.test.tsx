@@ -132,9 +132,10 @@ function mountTips(terminalIds: () => TerminalId[] = () => []): string[] {
 /** A surface that announces a moment, in the shape every one of them has:
  *  the moment AND the tip's own "is it still due" in the compute, the show
  *  in the arm. */
-function announcer(
-  tip: Tip,
-): { moment: (on: boolean) => void; dispose: () => void } {
+function announcer(tip: Tip): {
+  moment: (on: boolean) => void;
+  dispose: () => void;
+} {
   const { tipDue, raiseTip } = useTips();
   const [moment, setMoment] = createSignal(false);
   const disposeRoot = createRoot((d) => {

@@ -1,11 +1,7 @@
 import type { CodeTabView } from "@kolu/padi-client/surface";
 import { Effect, type Fiber } from "effect";
 import { encodeHostKey, type HostKey } from "kolu-common/hostKey";
-import {
-  createEffect,
-  onCleanup,
-  untrack,
-} from "solid-js";
+import { createEffect, onCleanup, untrack } from "solid-js";
 import { match } from "ts-pattern";
 import { runAction } from "../runAction";
 import type { LineRef } from "../ui/lineRef";

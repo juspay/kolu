@@ -44,11 +44,7 @@ vi.mock("./useRightPanel", () => ({
 import { paneCodeOwner } from "./hostCodeTab";
 import { codeOwner } from "../code-view/codeTabOpenController";
 import { createCodeDoor } from "../code-view/codeDoor";
-import {
-  openInCodeTab,
-  pendingOpen,
-  planOpenInCodeTab,
-} from "./openInCodeTab";
+import { openInCodeTab, pendingOpen, planOpenInCodeTab } from "./openInCodeTab";
 
 describe("openInCodeTab", () => {
   beforeEach(() => {

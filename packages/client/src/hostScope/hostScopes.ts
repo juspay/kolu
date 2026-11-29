@@ -32,12 +32,9 @@
 
 import { type ScopedByEntry, scopedByEntry } from "@kolu/surface-map/client";
 import { encodeHostKey, type HostKey } from "kolu-common/hostKey";
-import { type Accessor, createMemo, onCleanup } from "solid-js";
+import { type Accessor, onCleanup } from "solid-js";
 import { createSharedRoot } from "../createSharedRoot";
-import {
-  lendDerivedLandings,
-  type VisitEntry,
-} from "../terminal/visitRecency";
+import { lendDerivedLandings, type VisitEntry } from "../terminal/visitRecency";
 import { groundedActiveHost, padiMap } from "../wire";
 import { createBootPick } from "./createBootPick";
 import { createCamera, type HostCamera } from "./createCamera";
@@ -85,18 +82,18 @@ const scopes: () => ScopedByEntry<HostKey, HostScope> = createSharedRoot(() =>
       // the wrong one for the rest of the session.
       const restore = createSessionRestore(wire.terminalKeys);
       const view = createViewState(
-          host,
-          wire.placementOf,
-          createBootPick(wire, restore),
-          wire.tileIds,
-          wire.terminalKeys,
-          // ONE authority fact for one list, read off this host's own wire.
-          // The removal reconcile suppresses its eviction writes while the
-          // list is not a census (`useActiveReconcile`, through
-          // `listIsAuthoritative`); the focus derivation's auto-switch gates
-          // on the same fact, so a supervised recycle's drain cannot clamp
-          // the selection to an explicit `null` behind the reconcile's back.
-          wire.listIsCensus,
+        host,
+        wire.placementOf,
+        createBootPick(wire, restore),
+        wire.tileIds,
+        wire.terminalKeys,
+        // ONE authority fact for one list, read off this host's own wire.
+        // The removal reconcile suppresses its eviction writes while the
+        // list is not a census (`useActiveReconcile`, through
+        // `listIsAuthoritative`); the focus derivation's auto-switch gates
+        // on the same fact, so a supervised recycle's drain cannot clamp
+        // the selection to an explicit `null` behind the reconcile's back.
+        wire.listIsCensus,
       );
       // Join this host's folded landings to the registry the trail's derived
       // half is read from, for as long as this owner lives. A PLAIN map: a
@@ -148,6 +145,4 @@ export function hostScopeOf(host: HostKey): HostScope | undefined {
 // cache the list from before that birth, and the edge that would invalidate
 // it is the scopes index — the keyed root this registry is written from,
 // which reading here would re-enter.
-lendDerivedLandings(() =>
-  [...landingFolds.values()].flatMap((fold) => fold()),
-);
+lendDerivedLandings(() => [...landingFolds.values()].flatMap((fold) => fold()));

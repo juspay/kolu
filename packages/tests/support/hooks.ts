@@ -1745,7 +1745,8 @@ After(function (this: KoluWorld, { pickle }) {
   });
   const failure = SOLID_VERDICTS.judge(pickle.id, verdict);
   if (failure !== undefined) throw new Error(failure);
-  if (verdict !== undefined) console.info(`[worker:${workerId}] ${verdict.words}`);
+  if (verdict !== undefined)
+    console.info(`[worker:${workerId}] ${verdict.words}`);
 });
 
 // Generous timeout: under KOLU_X11CAP this hook transcodes the raw grab (mp4 +

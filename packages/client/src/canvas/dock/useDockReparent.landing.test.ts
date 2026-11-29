@@ -134,8 +134,7 @@ bag.ports = {
     },
   },
   crud: {
-    reparent: (_id: TerminalId, _parentId: TerminalId) =>
-      Promise.resolve(true),
+    reparent: (_id: TerminalId, _parentId: TerminalId) => Promise.resolve(true),
     promoteToTopLevel: (
       _id: TerminalId,
       _fromTile: TerminalId,

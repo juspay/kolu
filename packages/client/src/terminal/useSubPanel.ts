@@ -166,7 +166,11 @@ const paneChromeStore = createSharedRoot(() => {
       if (live.get(tileId) !== null) continue;
       const first = panes[0];
       if (first === undefined) continue;
-      draft[tileId] = { ...newPaneChrome(), activeSubTab: first, panes: [...panes] };
+      draft[tileId] = {
+        ...newPaneChrome(),
+        activeSubTab: first,
+        panes: [...panes],
+      };
     }
   }, {});
 });

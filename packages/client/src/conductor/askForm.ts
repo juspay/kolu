@@ -33,12 +33,7 @@
 
 import { Option } from "effect";
 import type { Recalled } from "kolu-work";
-import {
-  type Accessor,
-  createMemo,
-  createSignal,
-  onSettled,
-} from "solid-js";
+import { type Accessor, createMemo, createSignal, onSettled } from "solid-js";
 import { type AskOption, defaultFirst } from "./AskOptions";
 import { askDraftEntry, dropAskFields, setAskDraft } from "./drafts";
 

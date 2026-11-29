@@ -34,9 +34,7 @@ afterEach(() => {
 });
 
 const pressed = (): string | undefined =>
-  [
-    ...document.querySelectorAll<HTMLElement>("[data-testid^=fileview-toggle-]"),
-  ]
+  [...document.querySelectorAll<HTMLElement>("[data-testid^=fileview-toggle-]")]
     .find((el) => el.getAttribute("aria-pressed") === "true")
     ?.getAttribute("data-testid")
     ?.replace("fileview-toggle-", "");

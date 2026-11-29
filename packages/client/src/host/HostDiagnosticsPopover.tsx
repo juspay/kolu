@@ -23,12 +23,7 @@ import type {
   TerminalId,
   TerminalPorts,
 } from "kolu-common/surface";
-import {
-  type Component,
-  createMemo,
-  createSignal,
-  Show,
-} from "solid-js";
+import { type Component, createMemo, createSignal, Show } from "solid-js";
 import { Portal } from "@solidjs/web";
 import { toast } from "solid-sonner";
 import { hostMarks } from "../attention/attentionMarks";

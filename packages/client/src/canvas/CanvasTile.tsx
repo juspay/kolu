@@ -12,13 +12,7 @@
  *    disabled. The maximize signal lives in `TerminalCanvas`, exposed here
  *    so chrome reflects state and double-click toggles it. */
 
-import {
-  type Component,
-  createMemo,
-  createSignal,
-  For,
-  Show,
-} from "solid-js";
+import { type Component, createMemo, createSignal, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { match } from "ts-pattern";
 import { createDraggable } from "../dnd";

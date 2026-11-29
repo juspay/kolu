@@ -289,7 +289,11 @@ export function createViewState(
         const panes = untrack(() =>
           descendantsByRoot(listed, parentEdgeFromPlacement(placementOf)),
         ).get(tile);
-        return { live, listed, focus: { id: panes?.[0] ?? tile, tileHint: tile } };
+        return {
+          live,
+          listed,
+          focus: { id: panes?.[0] ?? tile, tileHint: tile },
+        };
       }
       // A DEPARTURE, OR NOTHING. The arm answers one question — the focused
       // tile was here and is gone — so that tile must be one the PREVIOUS

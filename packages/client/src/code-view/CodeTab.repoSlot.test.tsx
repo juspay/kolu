@@ -177,10 +177,10 @@ function showMovingRoot(): {
     lease: () => {},
   };
   const door: CodeDoor = {
-  pending: () => null,
-  open: () => {},
-  seat: () => {},
-};
+    pending: () => null,
+    open: () => {},
+    seat: () => {},
+  };
   const host = document.createElement("div");
   document.body.append(host);
   dispose = render(

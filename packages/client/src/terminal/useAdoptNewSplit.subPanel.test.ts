@@ -254,7 +254,7 @@ it("adopts three arriving splits with one reader run each", async () => {
   // subject.
   takeSolidDiagnostics();
 
-  for (const [at, sub] of SUBS.entries()) {
+  for (const sub of SUBS) {
     // The user shuts the split panel — the tab strip's own shut button, a
     // gesture, so it shows at once and is saved — giving the next arrival a
     // panel to open, exactly as the first one had.
