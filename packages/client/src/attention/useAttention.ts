@@ -82,6 +82,7 @@ import { hostLabel } from "../host/hostChipTone";
 import { selectHostTab } from "../host/selectHostTab";
 import {
   conductorAsks,
+  useConductorAway,
   useConductorBadge,
   useConductorFacts,
 } from "../conductor/useConductorFacts";
@@ -267,6 +268,7 @@ export function useAttention(deps: AttentionDeps): {
     },
   });
   const memoryNeed = useMemoryNeed();
+  const away = useConductorAway();
   createEffect(
     () => {
       const asks = conductorAsks();
@@ -280,7 +282,13 @@ export function useAttention(deps: AttentionDeps): {
           ...asks,
           works: new Set(works),
           needs: needs(),
-          memory: memoryNeed(),
+          // A MEMORY PROPOSAL DOES NOT RING WHILE THE HUMAN IS AWAY. It still
+          // waits for them — nothing is remembered without their press — but
+          // a chime is for getting somebody's attention, and they said they
+          // are not there. `null`, not `undefined`: this reading says nothing
+          // is waiting, so the proposal rings once when they are back rather
+          // than becoming a fresh baseline nobody ever hears.
+          memory: away() === null ? memoryNeed() : null,
           reply,
         },
         // The view facts a ring would use, read HERE because the delivery runs

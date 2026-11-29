@@ -66,7 +66,7 @@ import type {
   GitDiffInputSchema,
   GitStatusInputSchema,
 } from "kolu-git/schemas";
-import { WAITER_OF } from "kolu-work";
+import { saidWords, WAITER_OF } from "kolu-work";
 import {
   EMPTY_FLEET_URGENCY,
   type FleetHost,
@@ -311,6 +311,17 @@ function worksRows(hosts: FleetHosts, works: FleetWorks): FleetWorksView {
         since: work.standing.since,
       },
       openQuestions: work.openQuestions,
+      // WHAT HAS BEEN DECIDED, in words: the answer as said (or `declined`),
+      // and where it came from, so `away` reads as the Conductor's own.
+      settledQuestions: work.settledQuestions.map((one) => ({
+        header: one.label,
+        answer:
+          one.answer.kind === "answered"
+            ? saidWords(one.answer.said)
+            : "declined",
+        from: one.from,
+        at: one.at,
+      })),
       members: work.members.map((member) =>
         memberWithHost(hosts, fleet, member, splitFleetTerminalRef),
       ),

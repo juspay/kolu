@@ -19,6 +19,7 @@ import {
   endWork,
   givenAnswersOf,
   handBack,
+  handOverOnGreen,
   hostOf,
   harnessForModel,
   InvalidWorkStore,
@@ -153,6 +154,7 @@ const aboutWork = (
   options,
   multiple: false,
   file: { kind: "none" },
+  whenAway: { kind: "hold", why: "only-you" },
 });
 
 const ALL_SETUP: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
@@ -746,6 +748,32 @@ describe("kolu's own setup questions — the harness and the model", () => {
         ),
       ).value,
     ).toBe("anthropic/claude-fable-5-2");
+  });
+
+  it("never offers kolu's own hand-over back as the person's last answer", () => {
+    // A person chose `merge`; then the Conductor decided something while
+    // they were away, and kolu turned on-green to `hand-over` beside it.
+    // The next form still offers what THEY chose.
+    const merged = answerAsk(
+      askQuestions(opened(), { ask: "ask-1", questions: SETUP, at: T(1) }),
+      {
+        ask: "ask-1",
+        at: T(2),
+        from: "card",
+        reply: { kind: "answered", values: new Map([["q-green", ["merge"]]]) },
+      },
+    );
+    const handedOver = handOverOnGreen(merged, {
+      id: "q-away:on-green",
+      ask: "away:on-green:q-away",
+      at: T(3),
+    });
+    expect(setupValue(handedOver, "on-green")).toEqual(
+      Option.some("hand-over"),
+    );
+    expect(
+      memoryOf([handedOver], KEY.host).last("on-green", Option.none()),
+    ).toEqual(Option.some({ value: "merge", chosen: "picked" }));
   });
 });
 

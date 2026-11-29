@@ -795,6 +795,9 @@ describe("the conductor's rungs", () => {
       model: "claude-sonnet-4",
       fleet: [FLEET_REF],
       taught: false,
+      // A record saved before Away existed reads as "here": the field has a
+      // decoding default, and no rung writes it.
+      away: null,
     });
     // A file that never had a watch list has no works, and the key is THERE:
     // the shape is complete however old the file was.
@@ -940,6 +943,7 @@ describe("the conductor's rungs", () => {
       model: null,
       fleet: [FLEET_REF],
       taught: false,
+      away: null,
     });
     // ...and the watch list left it too, as works: the group its two
     // terminals were drawn as became a watch keyed by its first, and a watch

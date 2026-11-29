@@ -31,6 +31,7 @@ vi.mock("./kaval/useDaemonStatus", () => ({
 }));
 vi.mock("./conductor/useConductorFacts", () => ({
   useConductorBadge: () => ({ waiting: () => 0 }),
+  useConductorAway: () => () => null,
 }));
 vi.mock("./conductor/useConductorMode", () => ({
   conductorMode: () => false,

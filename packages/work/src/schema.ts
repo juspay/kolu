@@ -580,7 +580,9 @@ export type EventOf<K extends EventKind> = Extract<WorkEvent, { kind: K }>;
 /** Where an answer came from: the work's card, the chat, the READER a file is
  *  read in (or that reader popped out into a window of its own), the request
  *  itself (a setup answer the human's message already gave, recorded without
- *  asking), or carried over from the file kolu kept before it stored work.
+ *  asking), carried over from the file kolu kept before it stored work, or
+ *  `away`: the Conductor decided it itself while the human was away, and
+ *  nobody was asked.
  *
  *  The reader and the pop-out are two faces rather than one because they are
  *  two places a person can be: the question pinned above a plan inside kolu,
@@ -597,9 +599,38 @@ export const ANSWER_FROM = [
   ...ANSWERED_FROM_FACE,
   "request",
   "carried-over",
+  "away",
 ] as const;
 export const AnswerFromSchema = Schema.Literals(ANSWER_FROM);
 export type AnswerFrom = typeof AnswerFromSchema.Type;
+
+/** WHY A QUESTION ABOUT A WORK IS THE HUMAN'S while they are away — the
+ *  closed list, in the order the Conductor is taught it. Everything outside
+ *  it is the Conductor's to decide:
+ *
+ *  - `destructive` — the step cannot be undone from the work's own branch
+ *    and pull request;
+ *  - `merge` — it merges or closes a pull request other than as `onGreen`
+ *    says;
+ *  - `outward` — it is seen outside the work's branch and pull request;
+ *  - `spend` — it costs more than the setup and the waterfall allow (and
+ *    what a decision past {@link AWAY_DECISIONS_PER_WORK} becomes);
+ *  - `only-you` — it needs a person;
+ *  - `request` — it changes what the human asked for. */
+export const AWAY_HOLDS = [
+  "destructive",
+  "merge",
+  "outward",
+  "spend",
+  "only-you",
+  "request",
+] as const;
+export const AwayHoldSchema = Schema.Literals(AWAY_HOLDS);
+export type AwayHold = typeof AwayHoldSchema.Type;
+
+/** HOW MANY DECISIONS THE CONDUCTOR MAKES ON ONE WORK in one Away period.
+ *  The next one is held for the human as `spend`. */
+export const AWAY_DECISIONS_PER_WORK = 8;
 
 /** Words a person typed, as the record keeps them: trimmed, and never none —
  *  a box left empty is not an answer. */
@@ -607,6 +638,18 @@ export const TypedSchema = Schema.String.check(
   Schema.isTrimmed(),
   Schema.isMinLength(1),
 );
+
+/** ... ON ONE LINE: the one rule a reason the Conductor decides by adds to
+ *  typed words. `work_ask`'s input applies it after its own description
+ *  (a filter takes the annotation before it with it), and the record
+ *  refuses a reason that breaks it (`./record.ts`'s `whenAwayFaults`). */
+export const AWAY_REASON_ONE_LINE = Schema.makeFilter((text: string) =>
+  /[\r\n]/.test(text) ? "a reason is one line" : undefined,
+);
+
+/** WHY THE CONDUCTOR DECIDES A QUESTION ITSELF while the human is away, as
+ *  it must be said: typed words ({@link TypedSchema}) on one line. */
+export const AwayReasonSchema = TypedSchema.check(AWAY_REASON_ONE_LINE);
 
 /** WHAT A PERSON SAID to a question about the work: options they picked,
  *  words they typed, or both — and never neither, because "answered with

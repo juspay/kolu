@@ -86,6 +86,7 @@ const ask = (work: Work, id: string, minute: number): Work =>
         options: ["Approve", "Change something"],
         multiple: false,
         file: { kind: "none" },
+        whenAway: { kind: "hold", why: "only-you" },
       },
     ],
     at: at(minute),

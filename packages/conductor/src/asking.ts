@@ -30,10 +30,12 @@ import type {
   ConductorWorkAskStanding,
 } from "kolu-common/conductor";
 import {
+  type AboutWorkQuestion,
   answerAsk,
   type AnsweredFromFace,
   type AskReply,
   askQuestions,
+  askWhileAway,
   dropQuestions,
   hasOpenAsk,
   isPut,
@@ -41,6 +43,7 @@ import {
   type Work,
   type WorkId,
   unneededSetupQuestions,
+  type WorkAsked,
 } from "kolu-work";
 import { askNews, askStanding, stillOpen } from "./askNews.ts";
 import type { AnsweredNews } from "./wakeText.ts";
@@ -110,6 +113,17 @@ export const askFields = (
     }
   });
 
+/** THE MESSAGE a set of questions about a work is said under in the chat:
+ *  one question IS the message — a heading repeating the only question under
+ *  it is a row that says everything twice — and several go under the work. */
+export const askMessage = (
+  title: string,
+  questions: ReadonlyArray<AboutWorkQuestion>,
+): string =>
+  questions.length === 1
+    ? (questions[0]?.question ?? title)
+    : `About «${title}»`;
+
 /** WHAT A REPLY DID TO AN ASK — the sum every face and the Conductor itself
  *  branch on.
  *
@@ -139,6 +153,18 @@ export interface Asking {
     message: string,
     questions: ReadonlyArray<Question>,
   ) => { readonly ask: string; readonly asked: boolean };
+  /** Put questions about a work WHILE THE HUMAN IS AWAY since `since` —
+   *  `kolu-work`'s one door ({@link askWhileAway}), over the open work the
+   *  caller found. A decided question is recorded as the Conductor's own and
+   *  SAID NOWHERE: no row in the chat, no news, nothing rings. The held ones
+   *  are one ordinary ask, said in the chat as any question is. The caller
+   *  has checked every `whenAway`. */
+  readonly putAway: (
+    id: string,
+    work: Work,
+    questions: ReadonlyArray<AboutWorkQuestion>,
+    since: string,
+  ) => WorkAsked;
   /** The human's reply to one ask, from wherever they gave it — a DECLINE
    *  settles the whole of it, an ANSWER settles the questions it gives a
    *  value for and leaves the rest asked. Answers {@link Answered}. What the
@@ -204,6 +230,22 @@ export const asking = (deps: AskingDeps): Asking => {
           return { ask, asked };
         },
       });
+    },
+
+    putAway: (id, work, questions, since) => {
+      const ask = `ask:${crypto.randomUUID()}`;
+      const done = askWhileAway(work, { ask, questions, since, at: nowIso() });
+      // WRITTEN BEFORE ANYTHING CAN ANSWER IT, as `put` is.
+      deps.store.save(id, done.work);
+      if (done.held.length > 0)
+        deps.said(
+          ask,
+          id,
+          askMessage(work.title, done.held),
+          askFields(done.held),
+        );
+      deps.store.changed();
+      return done.asked;
     },
 
     answer: ({ id, work, ask, from, reply }) => {

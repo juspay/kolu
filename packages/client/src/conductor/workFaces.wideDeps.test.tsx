@@ -215,6 +215,7 @@ const askOf = (ask: number, i: number): Question => ({
   options: ["yes", "no"],
   multiple: false,
   file: { kind: "none" },
+  whenAway: { kind: "hold", why: "only-you" },
 });
 
 const MODE_QUESTION: Question = {

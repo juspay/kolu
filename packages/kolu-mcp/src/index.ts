@@ -85,7 +85,6 @@ export {
 export type {
   FleetFinishedWorkRow,
   FleetWatchJoin,
-  FleetWorkAsked,
   FleetWorkIntent,
   FleetWorkMemberRow,
   FleetWorkOpened,

@@ -13728,6 +13728,126 @@
       "firstSeenSha": "bfeb45d29d79efa92b728f54f42b6bc79d7311a1"
     },
     {
+      "revisionId": "revision-fc876167ddb8473cce43",
+      "scenarioKey": "scenario-811dc2dc1c8ef224c225",
+      "feature": "features/conductor-away.feature",
+      "scenario": "A decision made while away hands the pull request over, and the card says kolu set it",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "5e81ad5021421dc23abe41325fcadc03842e29d066c194d742e84a70a27055b2",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "307eff45cd37c49cb7e4330fb6d6e97fbe9b7830"
+    },
+    {
+      "revisionId": "revision-f7bcfbb4abeaa7e8ca1d",
+      "scenarioKey": "scenario-2f2bd342e57d749e4d1e",
+      "feature": "features/conductor-away.feature",
+      "scenario": "A question that needs a person is held, and still counts on the tab",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "5edea6331041f515700955ae5f5dfc1b13bd22ecaec3b2b442a1650497e376f1",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "307eff45cd37c49cb7e4330fb6d6e97fbe9b7830"
+    },
+    {
+      "revisionId": "revision-598dd5477d638de8da86",
+      "scenarioKey": "scenario-9e9ccb99b9edf9bbaf04",
+      "feature": "features/conductor-away.feature",
+      "scenario": "A question the Conductor can decide is recorded, and nobody is asked",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "5b00b536f46d493dcff8400e0467bfc163d4cdfccdfebde8774daece84e7ae20",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "307eff45cd37c49cb7e4330fb6d6e97fbe9b7830"
+    },
+    {
+      "revisionId": "revision-c306e6734e23f9d5525d",
+      "scenarioKey": "scenario-aff68136f5b1f266d27e",
+      "feature": "features/conductor-away.feature",
+      "scenario": "Away outlives a reload and the server it was set on",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "97ce5ad434d7bd43ad7698d7c7139ab253bd7395d35e03ba51ff87c37ba38c89",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "307eff45cd37c49cb7e4330fb6d6e97fbe9b7830"
+    },
+    {
+      "revisionId": "revision-e35fc2b487ba7eaa0525",
+      "scenarioKey": "scenario-e7c8b2d98ee8a9c191f5",
+      "feature": "features/conductor-away.feature",
+      "scenario": "The Conductor's own question is declined while Away is on",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "b55eca5023279c3d78fd5bc57f6822d43fea17beba95a6a429be8a3aeec004bd",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "307eff45cd37c49cb7e4330fb6d6e97fbe9b7830"
+    },
+    {
+      "revisionId": "revision-7e7bd902b413fcb22c32",
+      "scenarioKey": "scenario-4932df839d2b00864e6a",
+      "feature": "features/conductor-away.feature",
+      "scenario": "The switch is in the header on a phone, and the row still fits",
+      "kind": "scenario",
+      "tags": ["@mobile"],
+      "bodyHash": "f163cb1a1347b07721ce2cb27dcd1a954952274c8b01b859c41bbaf939c96795",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "307eff45cd37c49cb7e4330fb6d6e97fbe9b7830"
+    },
+    {
+      "revisionId": "revision-b0ec800e4443f2025a6e",
+      "scenarioKey": "scenario-92d1cd5c20f39b7f92f4",
+      "feature": "features/conductor-away.feature",
+      "scenario": "Turning Away off writes one summary of what happened",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "e070e3ca77a07bc57a8ddc420b0252dab599a79ce36b02561f25004682f2fdb2",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "307eff45cd37c49cb7e4330fb6d6e97fbe9b7830"
+    },
+    {
+      "revisionId": "revision-d21159c69093ac6ab732",
+      "scenarioKey": "scenario-9e9ccb99b9edf9bbaf04",
+      "feature": "features/conductor-away.feature",
+      "scenario": "A question the Conductor can decide is recorded, and nobody is asked",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "7db10a874ac5a2fbf2cf32f824ab7a00bb45531d0be32fc6f1dd09ec04b7bbdd",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "3341184d6be14f83375bc737ecd6741f1f5c6e54"
+    },
+    {
+      "revisionId": "revision-221403596e79a9ce0f99",
+      "scenarioKey": "scenario-92d1cd5c20f39b7f92f4",
+      "feature": "features/conductor-away.feature",
+      "scenario": "Turning Away off writes one summary of what happened",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "493bab71677f02e333807d57e02453fd06b72236c1e0cd3093bc77919a7e19ac",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "3341184d6be14f83375bc737ecd6741f1f5c6e54"
+    },
+    {
+      "revisionId": "revision-beb6d4dac00adad577ab",
+      "scenarioKey": "scenario-d541f59b5ea47d580adc",
+      "feature": "features/conductor-compaction.feature",
+      "scenario": "The message sent past the limit carries the rules, and only that one",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "936abded8a4a838ac2a7167d529cd128bf3ab479a8f588e51f8830fb07c296e4",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "3341184d6be14f83375bc737ecd6741f1f5c6e54"
+    },
+    {
       "revisionId": "revision-ff60d6fba3b3d1b4eb3c",
       "scenarioKey": "scenario-bd1239f02ce8773dbcd2",
       "feature": "features/deep-links.feature",
@@ -13737,7 +13857,7 @@
       "bodyHash": "f214645bbecabfa880ba05ee864a358847b1ae654c1833268150b3c8d28b445f",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "86f5ccf59021b2a24fbdd7d36f86c494a75b4d67"
+      "firstSeenSha": "378292294bdd453a1faa0fde371681b304ec6056"
     },
     {
       "revisionId": "revision-5b7fd1f78f7068f9e678",
@@ -13749,7 +13869,7 @@
       "bodyHash": "87252730c7572b293e7afa87c1b916fc480be29136e836adc429c299da8af9ea",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "86f5ccf59021b2a24fbdd7d36f86c494a75b4d67"
+      "firstSeenSha": "378292294bdd453a1faa0fde371681b304ec6056"
     },
     {
       "revisionId": "revision-83afd996fa4c09f6d23a",
@@ -13761,7 +13881,7 @@
       "bodyHash": "203bd06466d51116ccda73b913e79105fa04816ac89407f60df71a0c3f85fca1",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "86f5ccf59021b2a24fbdd7d36f86c494a75b4d67"
+      "firstSeenSha": "378292294bdd453a1faa0fde371681b304ec6056"
     }
   ]
 }

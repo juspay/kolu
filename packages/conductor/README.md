@@ -61,6 +61,8 @@ thing that does it.
 | `workFiles.ts` | the port kolu-server implements over padi |
 | `persisted.ts` | the six records a restart reads (works, members, memory, where each work's Code view was left, the conversation's own record, the transcript), decoded through `kolu-work`'s `parseStore` so a store that breaks an invariant fails with the sentence naming it, and the re-validation that refuses a file with holes in it. The conversation's own record carries `taught` — whether the standing prompt has already gone out in the session it names — because the agent's memory of it outlives the subprocess holding it, and a restart that assumed nothing taught a chat in progress again |
 | `memoryStore.ts` · `memoryBlock.ts` | the memory's single writer (propose, approve, decline, save, remove, import, restore) and the `# [kolu] What you remember` block the standing prompt ends with |
+| `awayBlock.ts` | pure: the `# [kolu] Away` block the standing prompt carries between the rules and the memory — the human is here, or away since when — ALWAYS present, so the Conductor never reads "here" out of a missing block, and read at the moment the rules go out |
+| `awayDigest.ts` | pure: the one notice kolu writes when Away goes off — how long they were away (a duration: the server does not know the browser's time zone), a `Decided` line per decision the Conductor made since (`kolu-work`'s `ownDecisionsSince`), a `Waiting on you` line per `needsYou` item, and the declined own questions and waiting memory proposals; one line even when nothing happened |
 | `workCodeViewStore.ts` | where each work's Code view was left (its mode and the file open in each mode), keyed by `WorkId`: an equal write is dropped, a view lives exactly as long as its work (the work store says when one may be made and when one goes), and a restore writes at once |
 | `kolu.ts` | WHAT A TOOL CALL MEANS TO KOLU: the reading a card is drawn from (one per tool the fleet face serves, each gated on `isTerminalId`), the fold of a call's two frames, and the `Fleet` — the terminals this conversation has created or typed into, in first-touch order. `conductor.ts` hands the reader to `@kolu/acp-harness` as its `readCall` and computes the fleet out of what it reads |
 | `aboutBlock.ts` | the `[kolu] about …` lines a message carries above the words, composed here and handed to the harness as the body a person's message is sent under |
@@ -156,6 +158,22 @@ appending what it observes.
   over), and the bell, the OS badge, the tab's count and the palette read it;
   `openAsks` is what the conversation adds to it, the questions that belong to
   no work and so have no card.
+- **Away is the conversation's, not a work's.** `setAway(on)` flips
+  `ConductorState.away` — `null`, or `{ since, turnedAway }` — idempotent,
+  never through the agent, so it works while the conversation is down or
+  busy. It is saved as `away` on the conversation's own record
+  (`persisted.ts`, a decoding default of `null`, so no rung) and restored
+  whatever directory the session resumes in, because it is about the person.
+  A flip re-teaches the way a memory change does (`teachAgain`, or
+  `taught = false` with no harness up), so `./awayBlock.ts` rides the next
+  message. While it is on, every elicitation the harness reports — the
+  Conductor's own question tool, a permission request — is answered `null`
+  once, and left out of the published `openAsks` while kolu is declining it.
+  It is counted on `away.turnedAway` and said in the chat only when the
+  answer comes back `true`; one already gone (`false`) is neither, and one
+  that fails is said in the chat with its reason and published open again.
+  `askAboutWork` answers `kolu-work`'s `WorkAsked`. Turning Away off writes
+  `./awayDigest.ts`'s notice.
 - **A message says what it is ABOUT.** `prompt` takes `ConductorMention`s, each
   a terminal (`host/id`, its name, cwd and intent) or a piece of work (the
   `WorkId` it is filed under and the title it had when the message went), and

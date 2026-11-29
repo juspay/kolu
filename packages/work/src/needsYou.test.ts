@@ -142,6 +142,7 @@ describe("what needs the human", () => {
           options: ["Yes, after a dry run", "No, leave it to me"],
           multiple: false,
           file: { kind: "none" },
+          whenAway: { kind: "hold", why: "outward" },
         },
       ],
       at: at(30),

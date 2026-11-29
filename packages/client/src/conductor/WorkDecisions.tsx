@@ -92,6 +92,19 @@ const WorkDecisions: Component<{ work: Work }> = (props) => {
               )}
             </For>
           </p>
+          {/* WHAT KOLU SET ITSELF says so, and why, visibly: a person who
+              answered `merge` must not find `hand over` on this line with
+              nothing saying they did not choose it. */}
+          <For each={setup().flatMap((part) => Option.toArray(part.setByKolu))}>
+            {(why) => (
+              <p
+                data-testid="work-setup-set-by-kolu"
+                class="m-0 mt-1 text-[0.62rem] text-fg-3"
+              >
+                {why}
+              </p>
+            )}
+          </For>
         </section>
       </Show>
 
@@ -123,6 +136,19 @@ const WorkDecisions: Component<{ work: Work }> = (props) => {
                     <span class="min-w-0 flex-1 truncate text-fg">
                       — {row.answer}
                     </span>
+                    {/* A DECISION NOBODY WAS ASKED wears a tag of its own on
+                        the row, not only in its detail: a person scanning
+                        the card must be able to tell at a glance which of
+                        these they made and which the Conductor made for
+                        them. */}
+                    <Show when={Option.getOrUndefined(row.from) === "away"}>
+                      <span
+                        data-testid="work-decision-away"
+                        class="shrink-0 rounded-sm border border-edge px-1 text-[0.58rem] text-fg-3"
+                      >
+                        decided while away
+                      </span>
+                    </Show>
                   </button>
                   <Show when={opened().has(row.id)}>
                     <div

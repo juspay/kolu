@@ -20,7 +20,7 @@
  * own that disagrees with that map.
  */
 
-import { Array as Arr, Option } from "effect";
+import { Array as Arr, Option, Schema } from "effect";
 import {
   holdStep,
   isCheckEvent,
@@ -33,12 +33,15 @@ import {
   ABOUT_WORK,
   type AnsweredFromFace,
   type AnswerFrom,
+  AwayReasonSchema,
+  type AwayHold,
   type Asked,
   aboutMember,
   type Decision,
   type EventKind,
   type Header,
   isOnGreen,
+  ON_GREEN,
   isWorkMode,
   type KeptFile,
   type KoluChoiceKey,
@@ -284,11 +287,29 @@ export type Given<V extends string> =
   | { readonly kind: "ask" }
   | { readonly kind: "given"; readonly value: V };
 
+/** WHAT SHOULD HAPPEN TO A QUESTION ABOUT THE WORK WHILE THE HUMAN IS AWAY —
+ *  what the asker would DECIDE, from the question's own options, and why in
+ *  one line; or which {@link AwayHold} makes it the human's to HOLD for them.
+ *
+ *  Every question about the work carries one, whether or not the human is
+ *  away, so the asker asks one way. It is never stored: while they are here
+ *  it is read and dropped, and while they are away a decision becomes a
+ *  settled answer `from: "away"` ({@link decideOwn}) and a held question an
+ *  ordinary one. */
+export type WhenAway =
+  | {
+      readonly kind: "decide";
+      readonly picked: Arr.NonEmptyReadonlyArray<string>;
+      readonly because: string;
+    }
+  | { readonly kind: "hold"; readonly why: AwayHold };
+
 /** One question as it is put, by what it is about. A setup question may
  *  carry what the request already {@link Given | gave}; a question kolu draws
  *  the options for carries none, and its given value was checked against
  *  kolu's own options before it got here. A question about the work is
- *  always asked. */
+ *  always asked — unless the human is away and its {@link WhenAway} decides
+ *  it. */
 export type Question = { readonly id: string; readonly question: string } & (
   | {
       /** The two setup questions kolu offers words for. The options are
@@ -310,8 +331,12 @@ export type Question = { readonly id: string; readonly question: string } & (
       readonly options: ReadonlyArray<string>;
       readonly multiple: boolean;
       readonly file: QuestionFile;
+      readonly whenAway: WhenAway;
     }
 );
+
+/** A question about the work, as it is put. */
+export type AboutWorkQuestion = Extract<Question, { readonly topic: "work" }>;
 
 /** Whether a question is put to the human, rather than answered by the
  *  request. */
@@ -357,6 +382,120 @@ export const askQuestions = (
         ask: asked.ask,
       })
     : asking;
+};
+
+/** WHY A {@link WhenAway} CANNOT BE RECORDED — a pick the question does not
+ *  offer, more than one pick on a question that takes one, or a reason that
+ *  is not one trimmed, non-empty line. A held question has none. */
+export type WhenAwayFault =
+  | {
+      readonly kind: "not-an-option";
+      readonly question: string;
+      readonly picked: string;
+    }
+  | { readonly kind: "one-pick"; readonly question: string }
+  | { readonly kind: "no-reason"; readonly question: string };
+
+/** Whether a reason is one the record can keep ({@link AwayReasonSchema}). */
+const isAwayReason = Schema.is(AwayReasonSchema);
+
+/** Every fault in these questions' {@link WhenAway} — checked whether or not
+ *  the human is away, so a call that would be refused while they are away
+ *  is refused while they are here too. */
+export const whenAwayFaults = (
+  questions: ReadonlyArray<AboutWorkQuestion>,
+): ReadonlyArray<WhenAwayFault> =>
+  questions.flatMap((one): ReadonlyArray<WhenAwayFault> => {
+    const when = one.whenAway;
+    if (when.kind === "hold") return [];
+    const faults: WhenAwayFault[] = when.picked
+      .filter((picked) => !one.options.includes(picked))
+      .map((picked) => ({
+        kind: "not-an-option",
+        question: one.question,
+        picked,
+      }));
+    if (!one.multiple && when.picked.length > 1)
+      faults.push({ kind: "one-pick", question: one.question });
+    if (!isAwayReason(when.because))
+      faults.push({ kind: "no-reason", question: one.question });
+    return faults;
+  });
+
+/** THE CONDUCTOR DECIDED A QUESTION ABOUT THE WORK ITSELF, the human being
+ *  away — written down SETTLED under an ask of its own, with the pick and the
+ *  reason, and closed on the timeline by the agent. Nobody was asked, so no
+ *  `question` event opens it; its own ask means its `answered` event closes
+ *  nothing anybody is still being asked. The caller has checked the pick
+ *  ({@link whenAwayFaults}). */
+export const decideOwn = (
+  work: Work,
+  decided: {
+    readonly question: AboutWorkQuestion;
+    readonly ask: string;
+    readonly at: string;
+    readonly picked: Arr.NonEmptyReadonlyArray<string>;
+    readonly because: string;
+  },
+): Work => {
+  const { question: one, ask, at } = decided;
+  const settled: Settled = {
+    kind: "settled",
+    id: one.id,
+    ask,
+    at,
+    question: one.question,
+    topic: "work",
+    header: one.header,
+    options: [...one.options],
+    multiple: one.multiple,
+    file: one.file,
+    answer: {
+      how: "answered",
+      at,
+      from: "away",
+      said: {
+        kind: "picked-and-typed",
+        picked: decided.picked,
+        text: decided.because,
+      },
+    },
+  };
+  return append(
+    { ...work, decisions: [...work.decisions, settled] },
+    { at, by: "agent", kind: "answered", about: ABOUT_WORK, ask },
+  );
+};
+
+/** ... AND THE WORK'S PULL REQUEST IS HANDED OVER ON GREEN: a settled
+ *  `on-green` decision, `hand-over`, `from: "away"`, under an ask of its own
+ *  and closed by kolu. The newest answer to a setup key wins, so every
+ *  reader of what to do on green reads this one — until the human answers
+ *  it again. */
+export const handOverOnGreen = (
+  work: Work,
+  handed: {
+    readonly id: string;
+    readonly ask: string;
+    readonly at: string;
+  },
+): Work => {
+  const { id, ask, at } = handed;
+  const settled: Settled = {
+    kind: "settled",
+    id,
+    ask,
+    at,
+    question: "What to do when the PR is green",
+    topic: "setup",
+    key: "on-green",
+    options: [...ON_GREEN],
+    answer: { how: "answered", at, from: "away", value: "hand-over" },
+  };
+  return append(
+    { ...work, decisions: [...work.decisions, settled] },
+    { at, by: "kolu", kind: "answered", about: ABOUT_WORK, ask },
+  );
 };
 
 /** What a face sent for ONE question — values judged by the question's own

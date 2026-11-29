@@ -123,6 +123,7 @@ last one with that harness first.
 | `folds.ts` | `waitingOn`, `standing` (a sum: a question with its `ask` and its words, a merge with the `GreenPr` it waits on — number, head and link — when the timeline knows one, CI, the agents, or done), `timeSpent`, `stages` (a `Stages` sum: `unset` none yet, `none` for a mode that declares none, `staged` the six cells with every event filed, `where` the work is or ended and the `trail` of `Visit`s, each cell a `StageState` sum, each place a `Filed`: a stage, the setup or a `Doubt` — `DOUBTS` the one list of them, `DOUBT_STAGES` their two stages — with `canBe` its stages), `visitMs` (a visit's time), `doubtsOf` (each doubt the trail visited, with its time), `movedTimes`/`visitedTimes` (the map's loop counts and a stage's visits, each a `Count`: `exactly`, or `at-least` where a doubt may hide more), `took`, `lifetime`, `inProgress`/`finished` over `WorkRow`, `capFinished` — each taking a `Policy` (`handOver`, and how the work is `run`: `unset`, or `set` with whether it is driven and the stages its mode declares) rather than reading the setup itself |
 | `needsYou.ts` | WHAT NEEDS THE HUMAN, `standing` and `WAITER_OF` read as a list: `needsYou` over the rows, `needsYouOf` for one, the `NeedsYou` item (its work and title, the `question` or `merge` arm, `since`, the `wanted` words and the item's `key` — the work, the reason and the ask or the green commit, so a merge answer flickering on one commit is ONE item), and `wantedWords`, the one phrase every face says |
 | `waterfall.ts` | the WORDS and every rule over them: `MODE_RUNS` (what each mode runs, needs and drives, and the stages it HAS), `runOf` (a watch key runs the watch row whatever its decisions say), `rolesOf`, `setupKeyOf`, `roleOfKey`, `roleRank`, the one setup reading (`setupStanding`, `setupValue`, `modeOf`/`onGreenOf`/`setupOf`/`roleSetupOf`, `keysToAsk`, `openSetupQuestions`, `startBlockers`), `missingSetup` + `foreignSetupWords`, the kolu-choice rules (`harnessForModel`, `askedAnswersOf`/`givenAnswersOf`/`savedAnswersOf`, `modelHarnessesOf`, `modelNotOffered`, `unofferedAnswers`, `koluKeysOf`, `unofferedWhy`/`unofferedWords`, `setupAnswersOf` + `setupMemoryOf`), `driverOf`, `membershipOf`, `policyOf`, where a work's files live (`WATERFALL_DIR`, `waterfallFileName`), and a flat list of them read as a tree, the same for a live listing and a kept copy (`waterfallLevel`, `childFolderOf`, `compareWaterfallPaths`, `waterfallBytes`) |
+| `away.ts` | THE ONE DOOR WHILE THE HUMAN IS AWAY: `askWhileAway(work, { ask, questions, since, at })` over questions the caller has checked (`whenAwayFaults`, refused before anything is recorded) — each question whose `whenAway` says `decide` goes through `record.ts`'s `decideOwn` (settled, `from: "away"`, the pick and the reason as one `picked-and-typed` said, one `answered` event by the agent) under an ask of its OWN, so an event that closes a decision never closes a question still open, and the rest are asked as one ordinary ask; the bound `AWAY_DECISIONS_PER_WORK` is counted with `ownDecisionsSince`, a question past it held as `spend` (`bound`); and the first own decision on a work whose `onGreenOf` reads `merge` appends `handOverOnGreen` — the read of `waterfall.ts` that keeps this out of `record.ts`. It answers `AwayPut`: the work it became, the questions it held, and the call's `WorkAsked` |
 | `refusal.ts` | why a call about a work is refused — `WORK_REFUSALS` and the `WorkRefusal` every face `instanceof`s |
 
 **Six rules JSON cannot state, in one constructor.** Everything else is the
@@ -143,6 +144,27 @@ branch work kept under a key git never named to the key of `root`: stamped
 or kept under its old key as `held` when another work holds it — and ended
 `stopped by kolu` only when both are open, because one branch runs as one
 card. Every other work is the same value it was.
+
+**What the human is away for is read, not stored.** The work arm of
+`Question` carries `whenAway` (`record.ts`), a sum of `{ decide, because }`
+and `{ hold }`, whether or not the human is away, so the asker asks ONE way;
+`whenAwayFaults` judges it the same either way (a pick the question does not
+offer, two picks without `multiple`, a reason that is not `AwayReasonSchema`
+— typed words on one line, `AWAY_REASON_ONE_LINE` the rule `work_ask`'s input
+checks with too). `hold`'s reasons are `AWAY_HOLDS` (`schema.ts`), the closed list the
+Conductor is taught — `destructive`, `merge`, `outward`, `spend`,
+`only-you`, `request` — and nothing outside it is the human's. The field
+itself is never written down: the whole stored trace of an own decision is
+`"away"` in `ANSWER_FROM`, which is why no field here had to become optional
+(`noNull.test.ts`), and `ownDecisionsSince(work, since)` (`readings.ts`)
+reads them back — what the bound counts and what the summary lists. What a
+call came to is `WorkAsked` (`away.ts`), the
+answer every face takes. `setupAnswersOf` reads only what a PERSON chose, so
+kolu's own hand-over is never offered back as their last answer. The readings
+every face names a question with are here too: `questionLabel` (its header,
+or the question), `saidWords` (what was said, in one phrase) and
+`settledQuestions` (every settled question about the work with where its
+answer came from, oldest first — what the `works` resource carries).
 
 **The mechanism does not read the vocabulary.** `schema.ts`, `record.ts`,
 `folds.ts` and `readings.ts` import nothing from `waterfall.ts`; the rules that

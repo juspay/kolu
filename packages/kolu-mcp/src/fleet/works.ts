@@ -44,6 +44,10 @@ import { type BespokeTool, ToolFailure } from "@kolu/surface-mcp/tools";
 import { agentBucket } from "@kolu/terminal-vocab/agentProjection";
 import { Effect, Option, Schema } from "effect";
 import {
+  AWAY_DECISIONS_PER_WORK,
+  AWAY_HOLDS,
+  AWAY_REASON_ONE_LINE,
+  AwayHoldSchema,
   type Driver,
   type Given,
   type Header,
@@ -56,6 +60,10 @@ import {
   type SetupReading,
   type Standing,
   type WaterfallRole,
+  TypedSchema,
+  type WhenAway,
+  type WorkAsked,
+  type SettledQuestion,
   type WorkMode,
   WorkModeSchema,
   type Outcome,
@@ -128,6 +136,11 @@ export interface FleetWorkRow {
   readonly standing: Standing;
   readonly members: ReadonlyArray<FleetWorkMemberRow>;
   readonly openQuestions: ReadonlyArray<string>;
+  /** EVERY QUESTION ABOUT IT THAT IS SETTLED, oldest answer first —
+   *  `kolu-work`'s {@link SettledQuestion}: what was decided and by whom,
+   *  so the Conductor reads back after a restart or a compaction what the
+   *  human answered and what it decided itself while they were away. */
+  readonly settledQuestions: ReadonlyArray<SettledQuestion>;
 }
 
 /** A finished work, as the resource still names it: enough to say what
@@ -176,11 +189,6 @@ export interface FleetWorkOpened {
   readonly created: boolean;
   /** ... and `true` when it had ended and this call brought it back. */
   readonly reopened: boolean;
-}
-
-/** A question put, and nothing more: the ask it was put as. */
-export interface FleetWorkAsked {
-  readonly ask: string;
 }
 
 /** The Conductor's pieces of work, as the fleet face reaches them.
@@ -238,11 +246,14 @@ export interface FleetWorks {
     readonly model: string;
     readonly launch: AgentModelLaunch;
   }>;
-  /** Ask the human something about a work — and answer at once, with the ask
-   *  it was put as. The answer comes back as a wake. The questions arrive in
-   *  the record's own arms: the tool's optional JSON fields are turned into
-   *  them at the edge ({@link workAskTool}), so nothing below this door has to
-   *  decide what a missing header means. */
+  /** Ask the human something about a work — and answer at once with what
+   *  that came to, `kolu-work`'s own reading of it ({@link WorkAsked}): what
+   *  was asked, and, while the human is away, what was decided and what was
+   *  held. An answer comes back as a wake. The questions arrive in the
+   *  record's own arms: the tool's optional JSON fields are turned into them
+   *  at the edge ({@link workAskTool}), so nothing below this door has to
+   *  decide what a missing header means. Refused, with nothing recorded, for
+   *  a `whenAway` that decides something the question does not offer. */
   ask(
     work: string,
     questions: ReadonlyArray<{
@@ -251,8 +262,9 @@ export interface FleetWorks {
       readonly options: ReadonlyArray<string>;
       readonly multiple: boolean;
       readonly file: QuestionFile;
+      readonly whenAway: WhenAway;
     }>,
-  ): FleetWorkAsked;
+  ): WorkAsked;
   /** A terminal joins a work in a role, saying how it got there. Idempotent:
    *  a terminal already in that work keeps the role it was given first. */
   join(ref: string, work: string, role: WorkRole, joined: FleetWatchJoin): void;
@@ -462,6 +474,43 @@ const WorkOpenArgsSchema = Schema.Struct({
 });
 type WorkOpenArgs = typeof WorkOpenArgsSchema.Type;
 
+/** `whenAway`, as the tool's JSON says it: `{ decide, because }` or
+ *  `{ hold }`. Two arms, each refusing the other's keys (refused, not
+ *  ignored, as {@link KoluChoiceSetupSchema} refuses `options`), so a
+ *  question with both is refused by the decoder and the sum is in the type.
+ *  The reason is typed words on one line (`kolu-work`'s {@link TypedSchema}
+ *  and {@link AWAY_REASON_ONE_LINE}). */
+const WhenAwayArgSchema = Schema.Union([
+  Schema.Struct({
+    decide: Schema.NonEmptyArray(Schema.String).annotate({
+      description:
+        "What you would pick while the human is away: one of this question's own `options` (several only with `multiple`). Give `because` with it.",
+    }),
+    because: TypedSchema.annotate({
+      description:
+        "Why you would pick it, in one line. Shown on the work's card beside your decision.",
+    }).check(AWAY_REASON_ONE_LINE),
+    hold: Schema.optionalKey(Schema.Never),
+  }),
+  Schema.Struct({
+    hold: AwayHoldSchema.annotate({
+      description: `Why only the human can decide this, one of: ${AWAY_HOLDS.join(", ")}. Held questions wait for them.`,
+    }),
+    decide: Schema.optionalKey(Schema.Never),
+    because: Schema.optionalKey(Schema.Never),
+  }),
+]).annotate({
+  description:
+    "What happens to this question if the human is away: `{ decide, because }` — what you would pick and why — or `{ hold }` — which reason makes it theirs. Exactly one of the two. Required on every question, whether they are away or not.",
+});
+type WhenAwayArg = typeof WhenAwayArgSchema.Type;
+
+/** The tool's `whenAway`, as `kolu-work`'s sum. */
+const whenAwayOf = (arg: WhenAwayArg): WhenAway =>
+  arg.hold === undefined
+    ? { kind: "decide", picked: arg.decide, because: arg.because }
+    : { kind: "hold", why: arg.hold };
+
 const WorkAskArgsSchema = Schema.Struct({
   work: Schema.String.annotate({
     description: "The piece of work this question is about, by its id.",
@@ -488,6 +537,7 @@ const WorkAskArgsSchema = Schema.Struct({
             "The file the human must READ to answer this — the plan, for a plan approval — relative to the work's worktree, exactly as the work's own file events spell it (`.waterfall/plan.md`). Every face that draws the question then offers a button that opens it in the reader. Leave it out for a question about no file.",
         }),
       ),
+      whenAway: WhenAwayArgSchema,
     }),
   ).check(Schema.isMinLength(1)),
 });
@@ -642,6 +692,23 @@ function foundState(
  *  as a turn kolu starts. */
 const ASKED_SAID =
   "Asked. The question is in front of the human now and NOTHING is waiting on them: say what you asked, END YOUR TURN, and kolu will wake you with their answer — who answered, from where, and what they said. Never poll the `works` resource for it, and never ask the same question again because no answer came back: it is already on the card, and asking twice puts two forms in front of them.";
+
+/** What `work_ask` says, while the human is away, about the questions it
+ *  recorded as the Conductor's own decisions — nobody was asked, so the turn
+ *  goes on. */
+const DECIDED_SAID =
+  "Nobody was asked: the human is away, so each question under `decided` is recorded as YOUR decision, with your reason, on the work's card. Act on it in this turn — there is no answer to wait for.";
+
+/** ... about a work whose `onGreen` it turned to `hand-over`. */
+const HANDED_OVER_SAID =
+  "This work now hands over on green: kolu changed its `onGreen` to `hand-over`, because you decided something on it while the human is away. Read it in `works`.";
+
+/** ... about the questions it held for the human. */
+const HELD_SAID =
+  "Held for the human, who is away: each question under `held` is in front of them as a form. Do not wait for it, do not decide it another way, and do not ask it again. Carry on with everything that does not depend on it, and note what is blocked with `work_note`.";
+
+/** ... about a question held because the bound was reached. */
+const BOUND_SAID = `A question marked \`bound\` was held as \`spend\` whatever its \`whenAway\` said: this work already holds ${AWAY_DECISIONS_PER_WORK} of your decisions since the human left.`;
 
 /** Why the key `work_open` names was refused — beyond the host and terminal
  *  refusals `hosts.ts` raises, which pass through verbatim. */
@@ -950,16 +1017,19 @@ export function workAskTool(works: FleetWorks): BespokeTool {
     mutates: true,
     title: "Ask the human about a piece of work",
     description:
-      "Ask the human one or more questions ABOUT a piece of work — approving a plan, a tradeoff nobody told you how to make, what to do about a failing check. They see one form; each question is stored as a DECISION on that work and shows on its card, so it survives this conversation and a restart. THIS CALL ANSWERS AT ONCE, with the ask's id: the question does not hold your turn open, and you must not wait for it — say what you asked and end the turn. kolu wakes you when they answer, saying who answered, from where (the card, the chat, the reader) and what; a question they decline, or one whose work ends under it, reaches you the same way. A question they LEAVE BLANK is not answered and stays in front of them, in the same form — so one ask may wake you twice, with what they filled in each time. They may answer from the card, the chat or the reader a file is open in — any of them settles the one question. Every question needs a `header` of two or three words — the card draws the decision as `header — answer`, one line — and options (the human also gets a box to type their own answer). Give `file` when the question is about something they must READ before answering — the plan, for a plan approval — and every face offers them a button that opens it. Keep your reasoning about the choice in your PROSE, never in the question text: a question that argues its own answer is drawn back to the human as a wall of words. A question about NO work is your own question tool's, not this: it belongs to the conversation alone.",
+      "Ask the human one or more questions ABOUT a piece of work — approving a plan, a tradeoff nobody told you how to make, what to do about a failing check. They see one form; each question is stored as a DECISION on that work and shows on its card, so it survives this conversation and a restart. THIS CALL ANSWERS AT ONCE, with the ask's id: the question does not hold your turn open, and you must not wait for it — say what you asked and end the turn. kolu wakes you when they answer, saying who answered, from where (the card, the chat, the reader) and what; a question they decline, or one whose work ends under it, reaches you the same way. A question they LEAVE BLANK is not answered and stays in front of them, in the same form — so one ask may wake you twice, with what they filled in each time. They may answer from the card, the chat or the reader a file is open in — any of them settles the one question. Every question needs a `header` of two or three words — the card draws the decision as `header — answer`, one line — and options (the human also gets a box to type their own answer). Give `file` when the question is about something they must READ before answering — the plan, for a plan approval — and every face offers them a button that opens it. Keep your reasoning about the choice in your PROSE, never in the question text: a question that argues its own answer is drawn back to the human as a wall of words. " +
+      `EVERY QUESTION CARRIES \`whenAway\`, whether the human is away or not: \`{ decide, because }\` — what you would pick, from the question's own \`options\` (several only with \`multiple\`), and why in one line — or \`{ hold }\` — the reason only they can decide it (${AWAY_HOLDS.join(", ")}). A \`decide\` that is not among the options is refused and nothing is recorded. While they are HERE every question is asked as above and \`whenAway\` is not kept. While they are AWAY, three answers: a \`decide\` is recorded at once as YOUR decision and nobody is asked — it comes back under \`decided\`, and you act on it in the same turn; a \`hold\` is asked as above and comes back under \`held\` — never wait for it, decide it another way or ask it again; and once a work holds ${AWAY_DECISIONS_PER_WORK} of your decisions since they left, the next \`decide\` is held as \`spend\`. Once you decide anything on a work whose \`onGreen\` is \`merge\`, kolu turns it to \`hand-over\`. ` +
+      "A question about NO work is not this tool's: it belongs to the conversation alone.",
     handler: (args, _bundle, _signal) => {
       const { work, questions } = args as WorkAskArgs;
       return Effect.try({
-        try: () => ({
+        try: () => {
           // THE EDGE: the tool's JSON leaves out what it was not told, and
           // the record takes an arm for each — the header a face draws the
           // decision under, the file a person must read, whether more than
-          // one option may be picked. Converted once, here.
-          ...works.ask(
+          // one option may be picked, and what happens while the human is
+          // away. Converted once, here.
+          const asked = works.ask(
             work,
             questions.map((one) => ({
               header: { kind: "header", text: one.header } satisfies Header,
@@ -969,10 +1039,27 @@ export function workAskTool(works: FleetWorks): BespokeTool {
               file: (one.file === undefined
                 ? { kind: "none" }
                 : { kind: "file", path: one.file }) satisfies QuestionFile,
+              whenAway: whenAwayOf(one.whenAway),
             })),
-          ),
-          said: ASKED_SAID,
-        }),
+          );
+          if (asked.kind === "here")
+            return { ask: asked.ask, said: ASKED_SAID };
+          const said = [
+            asked.decided.length > 0 ? [DECIDED_SAID] : [],
+            asked.handedOver ? [HANDED_OVER_SAID] : [],
+            asked.held.length > 0 ? [HELD_SAID] : [],
+            asked.held.some((one) => one.bound) ? [BOUND_SAID] : [],
+          ].flat();
+          return {
+            ...Option.match(asked.ask, {
+              onNone: () => ({}),
+              onSome: (ask) => ({ ask }),
+            }),
+            decided: asked.decided,
+            held: asked.held,
+            said: said.join(" "),
+          };
+        },
         catch: (err: unknown) => refusalFailure(err, work),
       });
     },

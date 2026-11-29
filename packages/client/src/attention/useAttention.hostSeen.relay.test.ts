@@ -68,6 +68,7 @@ vi.mock("../conductor/useConductorFacts", () => ({
   conductorAsks: () => undefined,
   useConductorFacts: () => () => undefined,
   useConductorBadge: () => ({ waiting: () => 0 }),
+  useConductorAway: () => () => null,
 }));
 vi.mock("../conductor/useWorks", () => ({
   useMembership: () => () => new Map(),

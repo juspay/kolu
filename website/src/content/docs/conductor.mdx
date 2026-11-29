@@ -130,7 +130,7 @@ The works take the wide side of the Conductor, and the conversation is a panel o
 
 ## Read the conversation
 
-The header shows who the agent is signed in as, the **model**, the [context used](/conductor-memory) (as `148k/1M`), **?** for the help, and the **⋯** menu. Click the model to change it, its reasoning effort or its permission mode.
+The header shows who the agent is signed in as, the **model**, the [context used](/conductor-memory) (as `148k/1M`), the [**Away**](/conductor-away) switch, **?** for the help, and the **⋯** menu. Click the model to change it, its reasoning effort or its permission mode.
 
 | ⋯ menu item | What it does |
 | --- | --- |
@@ -163,6 +163,10 @@ A question from the Conductor, or a permission its agent needs, appears as a for
 The Conductor tab's badge counts what needs you: each piece of work waiting on an answer of yours or on you to merge its green pull request, plus any question asked outside a work. It is violet and absent at zero.
 
 kolu chimes as each appears, and notifies when you are elsewhere; a reply to a message you typed rings once you have left. [What the Conductor rings for](/notifications#what-the-conductor-rings-for) has the rules.
+
+## While you are away
+
+Turn **Away** on in the header before you leave. The Conductor then decides what it may decide, records each decision on the work with its reason, and holds the rest for you. [While you are away](/conductor-away) has what it decides, what it holds, and what you see when you turn it off.
 
 ## Attach a file
 
@@ -208,7 +212,7 @@ A **waterfall** takes a change from request to merged PR. Ask for one, or ask th
 
 kolu, not the Conductor, offers the harness and the model, and starts each agent on exactly what you chose: see [the setup form](/conductor-setup).
 
-The Conductor never implements anything itself, never starts an agent or opens a PR without your approval, and never closes an implementor before its PR is merged or closed. Its standing instructions and memory open every new session's transcript, and come again after a restart and around each [compaction](/conductor-memory).
+The Conductor never implements anything itself, never starts an agent or opens a PR without your approval, and never closes an implementor before its PR is merged or closed. Its standing instructions and memory open every new session's transcript, and come again after a restart, around each [compaction](/conductor-memory), and whenever you turn [Away](/conductor-away) on or off.
 
 ## After a restart
 

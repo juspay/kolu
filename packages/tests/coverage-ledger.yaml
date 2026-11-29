@@ -4804,7 +4804,7 @@ retirements:
     defectSurface: [conductor, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-f6065d0745e47ba33814]
+    survivorRevisionIds: [revision-beb6d4dac00adad577ab]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-compaction.feature
       symbol: "Scenario: The message sent past the limit carries the rules, and only that one"
@@ -5513,3 +5513,42 @@ retirements:
       file: packages/tests/features/attention-alerts.feature
       symbol: "Scenario: An agent asking you before kolu restarts is still asking after it comes back, and rings nothing"
       test: Same journey and every assertion; the permission prompt now arrives as Claude Code's own status report, which the terminal daemon keeps across the restart, instead of a dialog painted on screen.
+  - id: revise-f6065d0745e47ba33814
+    revisionId: revision-f6065d0745e47ba33814
+    action: revised
+    status: landed
+    promise: The message sent past the limit carries the rules, and only that one
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-beb6d4dac00adad577ab]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-compaction.feature
+      symbol: "Scenario: The message sent past the limit carries the rules, and only that one"
+      test: Every step of this revision is still asserted on the same journey. The survivor expects the carried blocks to name the Away block between the rules and the memory, because whether the human is away now rides with the rules, and still expects the next message to carry nothing.
+  - id: revise-598dd5477d638de8da86
+    revisionId: revision-598dd5477d638de8da86
+    action: revised
+    status: landed
+    promise: A question the Conductor can decide is recorded, and nobody is asked
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-d21159c69093ac6ab732]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-away.feature
+      symbol: "Scenario: A question the Conductor can decide is recorded, and nobody is asked"
+      test: Every step of this revision is still asserted on the same journey. The survivor checks for no form by the decided question's own words, after the decision is on the card, because the work's setup form answered earlier is still a question row in the same chat.
+  - id: revise-b0ec800e4443f2025a6e
+    revisionId: revision-b0ec800e4443f2025a6e
+    action: revised
+    status: landed
+    promise: Turning Away off writes one summary of what happened
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-221403596e79a9ce0f99]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-away.feature
+      symbol: "Scenario: Turning Away off writes one summary of what happened"
+      test: Every step of this revision is still asserted on the same journey. The survivor expects the held question in the summary by the words it was asked in, which is how every wait on the human is named, rather than by its short header.

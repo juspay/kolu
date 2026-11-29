@@ -22,7 +22,10 @@ import MobileHostRow from "./host/MobileHostRow";
 import { ACTIONS } from "./input/actions";
 import { formatKeybind } from "./input/keyboard";
 import { daemonTransportLive, serverDot } from "./kaval/useDaemonStatus";
-import { useConductorBadge } from "./conductor/useConductorFacts";
+import {
+  useConductorAway,
+  useConductorBadge,
+} from "./conductor/useConductorFacts";
 import {
   enterConductorMode,
   conductorMode,
@@ -48,6 +51,9 @@ const MobileChromeSheet: Component<{
   const pwa = useSurfaceApp();
   // The conversation's one badge — the same derivation the desktop tab wears.
   const badge = useConductorBadge();
+  // ... and the same ONE away derivation: the entry is marked wherever the
+  // conversation is drawn.
+  const away = useConductorAway();
   // The trigger as a SIGNAL, passed to the popover as a READ: a bare
   // identifier prop is a snapshot taken at creation, so a plain `let` hands
   // the popover `undefined` whenever the button is built later.
@@ -89,6 +95,7 @@ const MobileChromeSheet: Component<{
         <button
           type="button"
           data-testid="conductor-tab"
+          data-away={away() !== null}
           data-active={conductorMode() ? "" : undefined}
           aria-current={conductorMode() ? "page" : undefined}
           class={[
@@ -107,9 +114,11 @@ const MobileChromeSheet: Component<{
           aria-label={ACTIONS.toggleConductor.label}
         >
           {/* The mark carries the accent at rest here too — one destination,
-              one hue, whichever layout you reach it from. */}
+              one hue, whichever layout you reach it from; and hollow while
+              the human is away, off the same shared derivation the desktop
+              tab reads. */}
           <span aria-hidden="true" class={{ "text-accent": !conductorMode() }}>
-            ◆
+            {away() === null ? "◆" : "◇"}
           </span>
           <span>Conductor</span>
           {/* THE SAME ONE BADGE the desktop tab wears, from the same memo:

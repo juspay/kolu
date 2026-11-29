@@ -826,6 +826,16 @@ export const ConductorCompactsAtSchema = Schema.Union([
 ]);
 export type ConductorCompactsAt = typeof ConductorCompactsAtSchema.Type;
 
+/** THE HUMAN IS AWAY — since when (ISO), and how many of the Conductor's own
+ *  questions and permission requests kolu has declined since. While Away is
+ *  on, the Conductor decides the questions about a work it can, holds the
+ *  rest for the human, and kolu declines its own question tool at once. */
+export const ConductorAwaySchema = Schema.Struct({
+  since: Schema.String,
+  turnedAway: Schema.Int,
+});
+export type ConductorAway = typeof ConductorAwaySchema.Type;
+
 export const ConductorStateSchema = Schema.Struct({
   install: ConductorInstallSchema,
   phase: Phase,
@@ -915,6 +925,11 @@ export const ConductorStateSchema = Schema.Struct({
    *  "N waiting" is this list's length. The works themselves are the `works`
    *  cell's: a work outlives the conversation that opened it. */
   held: Schema.Array(Schema.String),
+  /** WHETHER THE HUMAN IS AWAY — `null` while they are here. Authored by
+   *  this server (the `conductor.setAway` switch), saved with the
+   *  conversation's record and kept across a restart and `New session`:
+   *  it is about the person, not about which conversation is running. */
+  away: Schema.NullOr(ConductorAwaySchema),
 });
 export type ConductorState = typeof ConductorStateSchema.Type;
 
@@ -942,6 +957,7 @@ export const DEFAULT_CONDUCTOR_STATE: ConductorState = {
   steers: false,
   busySince: null,
   held: [],
+  away: null,
 };
 
 // ── Procedure I/O ─────────────────────────────────────────────────────────
@@ -1143,6 +1159,12 @@ export const ConductorTerminalInputSchema = Schema.Struct({
  *  `conductor.reopenWork`. */
 export const ConductorWorkInputSchema = Schema.Struct({
   work: Schema.String,
+});
+
+/** The Away switch, as the person turned it — the input of
+ *  `conductor.setAway`. */
+export const ConductorSetAwayInputSchema = Schema.Struct({
+  on: Schema.Boolean,
 });
 
 /** THE TWO THINGS KOLU CAN DO ABOUT A RECORD IT CANNOT READ, as one input.

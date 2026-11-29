@@ -47,7 +47,7 @@ import { type Component, Show } from "solid-js";
 import { ACTIONS } from "../input/actions";
 import { formatKeybind } from "../input/keyboard";
 import Tip from "../ui/Tip";
-import { useConductorBadge } from "./useConductorFacts";
+import { useConductorAway, useConductorBadge } from "./useConductorFacts";
 import { enterConductorMode, conductorMode } from "./useConductorMode";
 
 const ConductorTab: Component = () => {
@@ -55,13 +55,21 @@ const ConductorTab: Component = () => {
   // two memos over primitives, so this tab re-renders when the count of work
   // or the ask moves and not when a row lands or a terminal somewhere ticks.
   const badge = useConductorBadge();
+  // AWAY IS VISIBLE FROM A HOST TAB. A mode that changes who answers a
+  // question must be readable without entering the conversation, so the mark
+  // goes hollow and the tip says so — off the one shared derivation, the
+  // same one the phone's entry reads.
+  const away = useConductorAway();
   return (
     <Tip
-      label={`Conductor (${formatKeybind(ACTIONS.toggleConductor.keybind)})`}
+      label={`Conductor (${formatKeybind(ACTIONS.toggleConductor.keybind)})${
+        away() === null ? "" : " · away: it decides what it can for you"
+      }`}
     >
       <button
         type="button"
         data-testid="conductor-tab"
+        data-away={away() !== null}
         data-active={conductorMode() ? "" : undefined}
         data-asking={badge.waiting() > 0 && !conductorMode() ? "" : undefined}
         aria-current={conductorMode() ? "page" : undefined}
@@ -81,7 +89,7 @@ const ConductorTab: Component = () => {
             conductor's own colour, and on the lit tab it is the foreground the
             shared `.host-tab-active` sets — one mark, never two colour sources
             to disagree about which state it is in. */}
-        <span aria-hidden="true">◆</span>
+        <span aria-hidden="true">{away() === null ? "◆" : "◇"}</span>
         Conductor
         <Show when={badge.waiting() > 0}>
           <span

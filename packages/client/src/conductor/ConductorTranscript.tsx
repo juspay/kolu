@@ -666,7 +666,10 @@ function TranscriptRow(props: {
           </Match>
           <Match when={props.row.kind === "notice" && props.row}>
             {(row) => (
-              <p class="font-mono text-[0.68rem] text-fg-3">
+              // A NOTICE MAY BE SEVERAL LINES — the summary kolu writes when
+              // Away goes off is one row with a line per decision — so its
+              // `\n` break here rather than collapsing into one paragraph.
+              <p class="whitespace-pre-line font-mono text-[0.68rem] text-fg-3">
                 {row().text}
                 {/* The count is the whole point of folding the run: ONE row, and
                   it still says how many times the thing happened. */}
