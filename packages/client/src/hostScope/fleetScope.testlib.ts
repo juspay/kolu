@@ -55,7 +55,7 @@ export interface FleetScope {
   /** What `activeScope()` must answer. */
   readonly scope: unknown;
   /** This host's REAL view state — the member a suite drives focus through
-   *  (`writeFocus`, `noteSeededActivation`) and reads the derived facts off. */
+   *  (`writeFocus`, `clearUnread`) and reads the derived facts off. */
   readonly view: HostViewState;
   /** This host's REAL sticky preferences, as `createHostPrefs` builds them. */
   readonly prefs: HostPrefs;
@@ -78,14 +78,7 @@ export function fleetScope(): FleetScope {
   // The latch before the pick, and the pick before the view: the order
   // `hostScopes.ts` builds them in, and the order their dependencies demand.
   const restore = createSessionRestore(wire.terminalKeys);
-  const view = createViewState(
-    LOCAL_HOST,
-    wire.placementOf,
-    createBootPick(wire, restore),
-    wire.tileIds,
-    wire.terminalKeys,
-    wire.listIsCensus,
-  );
+  const view = createViewState(LOCAL_HOST, wire, createBootPick(wire, restore));
   const prefs = createHostPrefs(LOCAL_HOST);
   const visits = useVisitRecency();
   const attention = attentionRecordOf(encodeHostKey(LOCAL_HOST));

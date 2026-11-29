@@ -14,7 +14,6 @@ import {
   type Component,
   createContext,
   createMemo,
-  untrack,
   useContext,
 } from "solid-js";
 import type { JSX } from "@solidjs/web";
@@ -29,6 +28,7 @@ import {
   createDroppable,
   type DraggableHandle,
 } from "./draggable";
+import { pinnedId } from "./pinnedId";
 
 type SortableList = {
   ids: Accessor<readonly string[]>;
@@ -80,34 +80,16 @@ export type SortableHandle = {
 
 /** `id` is an ACCESSOR, read inside this hook's own derivations (the preview
  *  slot below), so a caller hands the item's id straight through without
- *  reading it in its component body. The dnd-kit registration cannot follow
- *  it — a registered draggable keeps the id it was created with for this
- *  owner's lifetime — so the id is sampled once and every later read is
- *  checked against it: a sortable whose id changed would be registered under
- *  the old id while its preview slot followed the new one, silently. Every
- *  caller renders one sortable per keyed list item, so an instance IS its id. */
+ *  reading it in its component body. The registration cannot follow it, so
+ *  the id is pinned — see {@link pinnedId}. */
 export function createSortable(id: Accessor<string>): SortableHandle {
   const scope = useDragDropScope();
   // `SortableContext` has no default: a sortable outside a list throws
   // (`ContextNotFoundError`).
   const list = useContext(SortableContext);
-  const registered = untrack(id);
+  const { registered, read: itemId } = pinnedId(id, "createSortable");
   const draggable = createDraggable(registered);
   const droppable = createDroppable(registered);
-  /** This item's id, refused if it is no longer the one registered. */
-  const itemId = (): string => {
-    const now = id();
-    if (now !== registered) {
-      throw new Error(
-        `createSortable was given a changing id (${registered} -> ${now}) — ` +
-          "the dnd-kit draggable and droppable keep the id they were " +
-          "registered with for this owner's lifetime, so the drag would move " +
-          "one item while the preview shifted another. Render one sortable " +
-          "per id, under a keyed loop.",
-      );
-    }
-    return now;
-  };
   // The offset from this item's own start rect to the rect of the slot the
   // preview order puts it in.
   const slotOffset = (): DragTransform => {

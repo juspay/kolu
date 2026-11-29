@@ -35,6 +35,7 @@ import { nonEmpty } from "nonempty";
 import { createMemo, createStore } from "solid-js";
 import { createSharedRoot } from "../createSharedRoot";
 import { activeScope } from "../hostScope/hostScopes";
+import { eager } from "../plan";
 import { type SplitPanelState, useSplitPanelState } from "./splitPanelState";
 import { descendantsByRoot, type ParentEdge } from "./terminalTree";
 
@@ -83,8 +84,8 @@ const NOTHING_TO_WRITE = (): void => {};
 
 /** One live terminal's parent edge, COPIED off its record — the census this
  *  chrome is kept in step with. A row per id rather than a walk on the
- *  derivation's own scope: a record read costs two store nodes before any
- *  field, which Solid judges `WIDE_SCOPE_DEPS` at about 28 tiles. */
+ *  derivation's own scope: a record read costs store nodes before any field,
+ *  and a host's pane list has no cap (`WIDE_SCOPE_DEPS`). */
 interface PaneEdge {
   readonly id: TerminalId;
   readonly parentId: TerminalId | null;
@@ -254,13 +255,7 @@ export function useSubPanel() {
     };
   }
 
-  function writePaneFocus(
-    parentId: TerminalId,
-    id: TerminalId,
-    remember = true,
-  ): void {
-    planPaneFocus(parentId, id, remember)();
-  }
+  const writePaneFocus = eager(planPaneFocus);
 
   /** WHICH PANE A LANDING ON THIS TILE LANDS ON: its remembered sub tab when it
    *  has one and the split is open, else the tile's own main pane. The read half
@@ -303,9 +298,7 @@ export function useSubPanel() {
     next: Partial<SplitPanelState>,
   ): (() => void) =>
     split.planWrite(parentId, { ...split.state(parentId), ...next });
-  const saveSplit = (parentId: TerminalId, next: Partial<SplitPanelState>) => {
-    planSaveSplit(parentId, next)();
-  };
+  const saveSplit = eager(planSaveSplit);
 
   function planClearFocus(): () => void {
     const view = activeScope()?.view;
@@ -390,9 +383,7 @@ export function useSubPanel() {
     /** Focus a top-level tile's remembered pane. Both rememberedPane and the
      *  remembered tab are verb-only chrome: this verb resolves them immediately
      *  and writes the same one per-host focus fact as every other transition. */
-    focusVisiblePane(parentId: TerminalId) {
-      planFocusVisiblePane(parentId)();
-    },
+    focusVisiblePane: eager(planFocusVisiblePane),
     /** Reader half of {@link planFocusVisiblePane}'s verb above, for a caller
      *  inside an effect: run it in the compute, run what it returns in the
      *  effect. */
@@ -403,9 +394,7 @@ export function useSubPanel() {
 
     /** Clear selection through the same narrow focus boundary. No pane chrome
      *  exists to update when there is no focused terminal. */
-    clearFocus() {
-      planClearFocus()();
-    },
+    clearFocus: eager(planClearFocus),
     /** Reader half of `clearFocus` — the active scope is the read. */
     planClearFocus,
 
@@ -430,14 +419,10 @@ export function useSubPanel() {
     },
 
     /** Collapse with no focus move — the tab strip's own shut button. */
-    collapsePanelChrome(parentId: TerminalId) {
-      planCollapsePanelChrome(parentId)();
-    },
+    collapsePanelChrome: eager(planCollapsePanelChrome),
     planCollapsePanelChrome,
 
-    collapsePanel(parentId: TerminalId) {
-      planCollapsePanel(parentId)();
-    },
+    collapsePanel: eager(planCollapsePanel),
     planCollapsePanel,
 
     /** Chrome-only remembered-tab update for the dock's drag re-home, which
@@ -452,22 +437,16 @@ export function useSubPanel() {
     },
 
     /** Explicit tab choice: update remembered chrome and focus exactly once. */
-    selectSubTab(parentId: TerminalId, subId: TerminalId | null) {
-      planSelectSubTab(parentId, subId)();
-    },
+    selectSubTab: eager(planSelectSubTab),
     planSelectSubTab,
 
     /** Split landing: reveal the chosen tab without focus side effects, then
      *  commit the one focus fact exactly once. */
-    focusSubTab(parentId: TerminalId, subId: TerminalId) {
-      planFocusSubTab(parentId, subId)();
-    },
+    focusSubTab: eager(planFocusSubTab),
     planFocusSubTab,
 
     /** Pane DOM focus may commit only a pane already made visible by chrome. */
-    focusMainPane(parentId: TerminalId) {
-      planFocusMainPane(parentId)();
-    },
+    focusMainPane: eager(planFocusMainPane),
     planFocusMainPane,
 
     focusVisibleSubPane(parentId: TerminalId, subId: TerminalId) {

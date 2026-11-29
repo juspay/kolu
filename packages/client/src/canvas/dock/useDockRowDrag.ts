@@ -19,8 +19,13 @@
 import { activeArm } from "@kolu/padi-client/surface";
 import type { TerminalMetadata } from "@kolu/padi-client/surface";
 import type { TerminalId } from "kolu-common/surface";
-import { type Accessor, createEffect, createMemo, untrack } from "solid-js";
-import { createDraggable, createDroppable, useDragDropScope } from "../../dnd";
+import { type Accessor, createEffect, createMemo } from "solid-js";
+import {
+  createDraggable,
+  createDroppable,
+  pinnedId,
+  useDragDropScope,
+} from "../../dnd";
 import type { ParentEdge } from "../../terminal/terminalTree";
 import { useTerminalStore } from "../../terminal/useTerminalStore";
 import {
@@ -92,23 +97,18 @@ export function useDockDropVerdict(
 /** One desktop dock row's drag sockets.
  *
  *  `id` is an ACCESSOR, read inside this hook's own derivations: the hover
- *  verdict and the live gate below follow it, so a caller hands the row's id
- *  straight through without reading it in its component body. The one read
- *  that cannot follow is the dnd-kit registration — a registered draggable
- *  keeps the id it was created with for this owner's lifetime. So the id is
- *  sampled once and every later read is checked against it: a caller whose id
- *  changes under one instance would be registered with dnd-kit under the old
- *  id while the verdict and the live gate followed the new one, and nothing
- *  would say so. Every caller today renders from a keyed `<For>`, so an
- *  instance IS its terminal. */
+ *  verdict follows it, so a caller hands the row's id straight through
+ *  without reading it in its component body. The registration cannot follow
+ *  it, so the id is pinned — see {@link pinnedId}. */
 export function useDockRowDrag(id: Accessor<TerminalId>): DockRowDrag {
   const store = useTerminalStore();
-  const registered = untrack(id);
+  const { registered, read: rowId } = pinnedId(id, "useDockRowDrag");
   const dragId = rowDragId(registered);
   const { isLive } = dockDropContext(store);
-  // The live gate read off the id this hook REGISTERED with, which is what the
-  // draggable below is wired from: the flag and the handle belong to that one
-  // registration, while the getters that speak for the row go through `rowId`.
+  // The live gate read off the id this hook REGISTERED with, which is what
+  // the draggable below is wired from: the flag, the grip and the handle all
+  // belong to that one registration, while the hover verdict — which follows
+  // the row as the pointer moves — goes through `rowId`.
   const live = createMemo(() => isLive(registered));
   // A sleeping row cannot be dragged, said once and explicitly: a press that
   // reaches this draggable starts nothing while it is disabled. The grip is the
@@ -126,20 +126,7 @@ export function useDockRowDrag(id: Accessor<TerminalId>): DockRowDrag {
       if (!nowLive) draggable.releaseHandle();
     },
   );
-  /** The row's id, refused if it is no longer the one registered. */
-  const rowId = (): TerminalId => {
-    const now = id();
-    if (now !== registered) {
-      throw new Error(
-        `useDockRowDrag was given a changing id (${registered} -> ${now}) — ` +
-          "the dnd-kit draggable and droppable keep the id they were " +
-          "registered with for this owner's lifetime, so the drag would act " +
-          "for one row while the verdict spoke for another. Render one hook " +
-          "per id, under a keyed loop.",
-      );
-    }
-    return now;
-  };
+
   const drop = useDockDropVerdict(
     () => ({ kind: "row", id: rowId() }),
     droppable.isActiveDroppable,
@@ -158,7 +145,13 @@ export function useDockRowDrag(id: Accessor<TerminalId>): DockRowDrag {
       droppable.ref(el);
     },
     get handle() {
-      return isLive(rowId()) ? draggable.handleRef : undefined;
+      // The pin is checked here, the read the row makes on every render:
+      // `drop` only asks while a drag rests on this row, so without this a
+      // caller whose id moved could go a whole session unrefused. Liveness
+      // itself comes off the registration (`live`), which is what the
+      // draggable is wired from.
+      rowId();
+      return live() ? draggable.handleRef : undefined;
     },
     get drop() {
       return drop();

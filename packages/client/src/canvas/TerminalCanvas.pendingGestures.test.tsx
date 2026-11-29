@@ -46,7 +46,6 @@ vi.mock("../tile/useTileStore", () => ({
     }),
     isActiveTile: () => false,
     activeId: () => null,
-    planActivateVisiblePane: () => () => {},
   }),
 }));
 vi.mock("../terminal/useTerminalStore", () => ({
@@ -116,7 +115,7 @@ vi.mock("./CanvasTile", () => ({
 }));
 
 import TerminalCanvas from "./TerminalCanvas";
-import { authoredTrailLength, usePendingLayouts } from "./usePendingLayouts";
+import { usePendingLayouts } from "./usePendingLayouts";
 
 const TILE = "tile-1";
 
@@ -141,7 +140,6 @@ function mountCanvas() {
       <TerminalCanvas
         tileIds={[TILE]}
         getLayout={() => saved()}
-        onLayoutChange={(_id, layout) => written.push(layout)}
         planLayoutChange={() => (layout) => written.push(layout)}
         onSelect={() => {}}
         onClose={() => {}}
@@ -258,22 +256,28 @@ it("keeps following the pointer when another client moves the tile mid-drag", ()
   expect(canvas.layout()).toEqual(OTHER);
 });
 
-it("leaves the authored trail at the number of committed writes", () => {
+it("counts only committed writes as this client's own", () => {
   const canvas = mountCanvas();
+  const derived = canvas.layout() as TileLayout;
   const drag = canvas.ports();
-  // The base alone: the derived default the gesture was minted against.
+  // Fifty preview frames and one commit: only the committed value ever went
+  // on the wire, so only it can echo.
   for (let i = 1; i <= 50; i++) drag.preview(i, i);
-  flush();
-  expect(authoredTrailLength(TILE)).toBe(1);
-
-  // One commit — the only value that went on the wire.
   drag.commit(50, 50);
   flush();
-  expect(authoredTrailLength(TILE)).toBe(2);
 
-  for (let i = 1; i <= 50; i++) drag.preview(i, i);
+  // A saved value equal to a frame that was only ever PREVIEWED is therefore
+  // foreign — another client standing where our pointer happened to pass —
+  // and releases the override instead of reading as an earlier write of ours
+  // catching up.
+  const PREVIEWED: TileLayout = {
+    ...derived,
+    x: derived.x + 10,
+    y: derived.y + 10,
+  };
+  canvas.setSaved(PREVIEWED);
   flush();
-  expect(authoredTrailLength(TILE)).toBe(2);
+  expect(canvas.layout()).toEqual(PREVIEWED);
 });
 
 /** THE DERIVED DEFAULT IS PUBLISHED TO THE SINGLETON, AND FORGOTTEN.

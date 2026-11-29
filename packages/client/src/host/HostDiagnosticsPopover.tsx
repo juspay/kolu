@@ -196,8 +196,8 @@ export const HostDiagnosticsPopover: Component<{
    *  A row costs three sources — the index leaf on the store-proxy key list,
    *  that key's own memo, and its `store.v` — so the two readings below each
    *  carried three per terminal when they walked the list themselves, and a
-   *  host with a couple of hundred panes put both past Solid's 200-source
-   *  `WIDE_SCOPE_DEPS` judge for as long as the panel was open. One fold, two
+   *  host with many panes put both past the wide-scope judge
+   *  (`WIDE_SCOPE_DEPS`) for as long as the panel was open. One fold, two
    *  one-source readers.
    *
    *  Every listed key gets a row, armed or not: the arm index below wants only

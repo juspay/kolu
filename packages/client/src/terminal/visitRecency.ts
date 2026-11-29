@@ -26,8 +26,8 @@
  *  - ⌘K Recent ranks by max(visitedAt, serverActivityAt)
  *  - Ctrl+Tab cycles the active host's slice of this same list
  *
- *  Persistence is device-local (`localStorage` via {@link persistedPref});
- *  visits never leave the browser. */
+ *  Persistence is device-local (`localStorage`); visits never leave the
+ *  browser. */
 
 import {
   isEncodedHostKey,
@@ -39,14 +39,14 @@ import {
   TerminalIdSchema,
   type TerminalId,
 } from "@kolu/terminal-vocab/terminalId";
-import { type Accessor, createEffect, untrack } from "solid-js";
+import { type Accessor, createEffect, createSignal, untrack } from "solid-js";
 import { createSharedRoot } from "../createSharedRoot";
 import {
   defaultInvalidWarning,
   isSaneStamp,
   monotonicStamp,
   parseTolerantList,
-  persistedPref,
+  readWithFallback,
 } from "../persistedPref";
 
 /** Hard cap on the MRU — enough trail for Recent + Ctrl+Tab, bounded storage. */
@@ -176,17 +176,54 @@ const STORAGE_KEY = "kolu-visit-recency";
  *  had just read the terminal census wrote the very list that census's readers
  *  fold with it, and every one of them ran twice for one change.
  *
- *  `hostScopes` lends the live hosts' folds here once, at module scope: a
- *  plain function pointer because the lend happens at import, before any
- *  graph exists. What it points AT is reactive — the folds and the registry
- *  holding them are both tracked facts ({@link ../hostScope/hostScopes}'s
- *  `landingFolds`), so a reader of {@link visits} depends on which hosts are
- *  joined as well as on what each one folded: a scope born after that reader
- *  last ran wakes it. A graph with no host scopes in it (a unit test of the
- *  palette's ranking) answers the written trail alone. */
-let lentLandings: () => readonly VisitEntry[] = () => [];
-export function lendDerivedLandings(source: () => readonly VisitEntry[]): void {
-  lentLandings = source;
+ *  Every live host scope joins its own fold here, keyed by encoded host.
+ *  STATE, not a plain map: the trail's readers (the persistence effect below,
+ *  and every palette/⌃⇥ read) must be TOLD when a host's fold joins or
+ *  leaves, and a map mutated behind their backs tells a reader that already
+ *  ran nothing at all — a second host's landings would then never reach the
+ *  disk, and the next boot would rank its tiles as if that host had never
+ *  been opened. Copy-on-write, so the join answers a new list only when
+ *  membership actually moves (a pool is a handful of hosts).
+ *
+ *  A reader of {@link VisitRecencyApi.visits} therefore depends on which
+ *  hosts are joined as well as on what each one folded: a scope born after
+ *  that reader last ran wakes it. A graph with no host scopes in it (a unit
+ *  test of the palette's ranking) answers the written trail alone. */
+const [landingFolds, setLandingFolds] = createSignal<
+  ReadonlyMap<string, Accessor<readonly VisitEntry[]>>
+>(new Map());
+
+/** Join a host's folded landings to the trail for as long as the caller's
+ *  owner lives; the returned cleanup drops it again. Register it from
+ *  `onSettled` — writing this registry from a keyed root's build is
+ *  `REACTIVE_WRITE_IN_OWNED_SCOPE`, and the callback's RETURN is the
+ *  cleanup that owner disposal runs. */
+export function joinDerivedLandings(
+  hostKey: string,
+  fold: Accessor<readonly VisitEntry[]>,
+): () => void {
+  setLandingFolds((prev) => new Map(prev).set(hostKey, fold));
+  return () =>
+    setLandingFolds((prev) => {
+      const next = new Map(prev);
+      next.delete(hostKey);
+      return next;
+    });
+}
+
+
+/** The written half as the last session left it on disk. A corrupt or absent
+ *  value floors to an empty trail, with the same warning every pref gives. */
+function hydrateVisits(): VisitEntry[] {
+  if (typeof window === "undefined") return [];
+  const raw = window.localStorage.getItem(STORAGE_KEY);
+  if (raw === null) return [];
+  return readWithFallback(
+    raw,
+    parseVisitList,
+    [],
+    defaultInvalidWarning(STORAGE_KEY, []),
+  );
 }
 
 /** The written trail and the derived landings as ONE list: one entry per
@@ -250,27 +287,30 @@ export type VisitRecencyApi = {
 
 /** App-lifetime visit store. */
 export const useVisitRecency = createSharedRoot((): VisitRecencyApi => {
-  const [written, setWritten] = persistedPref<VisitEntry[]>({
-    name: STORAGE_KEY,
-    fallback: [],
-    parse: parseVisitList,
-    serialize: (v) => JSON.stringify(v),
-    onInvalid: defaultInvalidWarning(STORAGE_KEY, []),
-  });
+  // ONE AUTHOR FOR THE KEY. The whole trail is what the next boot reads, so
+  // the MERGED list is what goes to storage — hydrated here by hand rather
+  // than through `persistedPref`, because a pref would persist the written
+  // half to the same key on its own storage effect and the two writers would
+  // then be ordered only by which effect was created first.
+  const [written, setWritten] = createSignal<VisitEntry[]>(hydrateVisits());
   /** The one trail, merged AT THE READ rather than cached in a memo of its
    *  own: the merge is a fold over at most {@link VISIT_MRU_CAP} entries, and
    *  a node of its own would buy nothing but a second place for the trail to
-   *  live. Every reader tracks the written half, the registry of joined folds
-   *  and each fold in it, so a host scope born later wakes the readers that
-   *  already ran. */
-  const visits = (): VisitEntry[] => mergeVisits(written(), lentLandings());
+   *  live. The join over the registry has no node of its own for the same
+   *  reason, and for one more: the edge that would invalidate such a memo is
+   *  the scopes index — the keyed root the registry is written from, which
+   *  reading there would re-enter. Every reader tracks the written half, the
+   *  registry of joined folds and each fold in it, so a host scope born later
+   *  wakes the readers that already ran. */
+  const visits = (): VisitEntry[] =>
+    mergeVisits(
+      written(),
+      [...landingFolds().values()].flatMap((fold) => fold()),
+    );
 
-  // THE WHOLE TRAIL IS WHAT THE NEXT BOOT READS, so the merged list is what
-  // goes to storage — the pref above persists only the written half. An
-  // effect, and one that writes NO reactive state: `localStorage` is not a
+  // An effect, and one that writes NO reactive state: `localStorage` is not a
   // node in the graph, so a landing the fold recorded reaches the disk with
-  // nothing re-running for it. Created after the pref's own storage effect,
-  // so for a flush that moves both it is this value that lands.
+  // nothing re-running for it.
   createEffect(visits, (entries) => {
     if (typeof window === "undefined") return;
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));

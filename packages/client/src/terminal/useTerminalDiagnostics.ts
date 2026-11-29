@@ -246,8 +246,8 @@ function sameDiagnostics(
  *  `Object.values(store)` handed back the store's own records, so a consumer
  *  that read a field off each of them — the Diagnostic dialog's dump, and the
  *  terminal count in its own render effect — took the container plus a leaf
- *  per field per terminal on ITS scope: eight to twelve per pane, past Solid's
- *  200-source `WIDE_SCOPE_DEPS` judge at about twenty terminals. The cost
+ *  per field per terminal on ITS scope, which goes wide on an ordinary fleet
+ *  (`WIDE_SCOPE_DEPS`). The cost
  *  belongs here, where it can be paid once and split: `Object.keys` of a store
  *  is the container node ALONE (one source at any size), each terminal gets a
  *  row memo holding its own leaves, and the rows are joined a chunk at a time.

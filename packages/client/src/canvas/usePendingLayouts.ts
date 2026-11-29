@@ -12,8 +12,8 @@
  *    of the still-saved pre-arrange ones — the metadata round-trip
  *    hasn't completed yet.
  *
- *  AN OVERRIDE CARRIES WHAT THIS CLIENT AUTHORED. The store entry is just
- *  `{ layout }`; beside it, keyed by the same id, runs the tile's AUTHORED
+ *  AN OVERRIDE CARRIES WHAT THIS CLIENT AUTHORED. The store holds the standing
+ *  LAYOUT alone; beside it, keyed by the same id, runs the tile's AUTHORED
  *  TRAIL: every value this client has COMMITTED for the tile — the base the
  *  first gesture was minted against, then each committed gesture a later one
  *  superseded. Only values that go on the wire (drag-end, resize commit,
@@ -44,15 +44,20 @@ import type { TerminalId } from "kolu-common/surface";
 import { createStore, reconcile, untrack } from "solid-js";
 import { layoutsEqual, type TileLayout } from "./TileLayout";
 
-/** A local geometry intent. What it is judged against — the authored trail,
- *  and whether this layout is a preview frame or a commit — is side data
+/** A local geometry intent, and the WAKE its own box carries: a commit that
+ *  moves no coordinate (a drag released where it started, a preview frame
+ *  promoted to a commit) changes the tile's standing TRAIL, which the layout
+ *  readers must re-ask about — and a fresh box is what tells them. Writing
+ *  the layout's leaves straight into the store instead loses exactly that
+ *  edge (and a four-leaf container is what the store's spread-copy judge
+ *  would then flag). What it is judged against — the authored trail, and
+ *  whether this layout is a preview frame or a commit — is side data
  *  (`authoredTrails`), not part of the entry: that flag is gesture state,
  *  nothing renders from it, and it belongs with the trail, which is already
  *  non-reactive and keyed by the same ids. See the note above. */
 interface PendingEntry {
   readonly layout: TileLayout;
 }
-
 /** Layout equality that admits "no layout", so a base of `undefined` matches a
  *  saved value that hasn't arrived yet. */
 function sameLayout(
@@ -86,12 +91,6 @@ interface AuthoredTrail {
 }
 const authoredTrails = new Map<string, AuthoredTrail>();
 
-/** Test seam — how long a tile's authored trail is. Previews must leave it at
- *  the number of COMMITTED writes. Not part of the hook's surface; nothing in
- *  the app reads it. */
-export function authoredTrailLength(id: string): number {
-  return authoredTrails.get(id)?.values.length ?? 0;
-}
 
 // One-shot create-time geometry slot — a distinct lifecycle from the
 // keyed `pending` store above. `pending` is keyed by tile id (which

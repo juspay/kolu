@@ -16,6 +16,7 @@ import { createMemo, createProjection } from "solid-js";
 import { createSharedRoot } from "../createSharedRoot";
 import { foldEach } from "@kolu/surface/solid";
 import { terminalListSub } from "../hostScope/activeWire";
+import { eager } from "../plan";
 import { useViewState } from "../useViewState";
 import { useSubPanel } from "./useSubPanel";
 import { useTerminalMetadata } from "./useTerminalMetadata";
@@ -59,7 +60,7 @@ export const useTerminalStore = createSharedRoot(() => {
    *  joined list is `1 + ⌈N / 128⌉` sources rather than the two store leaves
    *  per tile a single fold would carry: `getMetadata` is a slot leaf plus the
    *  projected record, which put any scope that asked "which tiles are alive"
-   *  past Solid's 200-source `WIDE_SCOPE_DEPS` judge at about 66 tiles.
+   *  past the wide-scope judge on an ordinary host (`WIDE_SCOPE_DEPS`).
    *
    *  Published, because "is this tile alive" has two readers — the WebGL budget
    *  below and the dock's rehome tip — and a second fold of the same question
@@ -219,9 +220,7 @@ export const useTerminalStore = createSharedRoot(() => {
     return subPanel.planFocusVisiblePane(id);
   }
 
-  function setActiveSilently(id: TerminalId | null): void {
-    planSetActiveSilently(id)();
-  }
+  const setActiveSilently = eager(planSetActiveSilently);
 
   /** Select a top-level tile and ask the canvas to center it. */
   function planActivate(id: TerminalId | null): () => void {
@@ -233,9 +232,7 @@ export const useTerminalStore = createSharedRoot(() => {
     };
   }
 
-  function activate(id: TerminalId | null): void {
-    planActivate(id)();
-  }
+  const activate = eager(planActivate);
 
   /** Explicitly land on a top-level terminal's main pane and center its tile.
    *  The tile registry can name a newly-created tile before metadata arrives, so
@@ -251,9 +248,7 @@ export const useTerminalStore = createSharedRoot(() => {
     };
   }
 
-  function focusMainTerminal(id: TerminalId): void {
-    planFocusMainTerminal(id)();
-  }
+  const focusMainTerminal = eager(planFocusMainTerminal);
 
   /** Land on any terminal without asking a canvas to pan. A top-level landing
    *  focuses its main pane; a split landing first makes that split the visible
@@ -296,9 +291,7 @@ export const useTerminalStore = createSharedRoot(() => {
     };
   }
 
-  function focusTerminal(id: TerminalId): void {
-    planFocusTerminal(id)();
-  }
+  const focusTerminal = eager(planFocusTerminal);
 
   return {
     // Live terminal list from server (Subscription<TerminalInfo[]>).

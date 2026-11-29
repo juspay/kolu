@@ -170,8 +170,8 @@ export function useTerminalMetadata(deps: {
   // THE ONE COPY of the collection's key array, and it is a `mapArray`: the
   // list a per-key collection serves is a store PROXY, so iterating it in user
   // code costs `length` plus an index leaf per terminal, on whichever scope
-  // does the iterating — 197 panes to `WIDE_SCOPE_DEPS`, on every consumer
-  // that re-derived its own copy. `mapArray` reads the container and walks the
+  // does the iterating — wide on a busy host (`WIDE_SCOPE_DEPS`), on every
+  // consumer that re-derived its own copy. `mapArray` reads the container and walks the
   // backing raw, which is two sources flat; from here down every `keys()` fold
   // is reading a plain array and costs one.
   const keys = mapArray(
@@ -322,9 +322,9 @@ export function useTerminalMetadata(deps: {
    *  the states distinct so `resolveCanvasMode` owns the choice.
    *
    *  Read ONE RECORD AT A TIME. Counting the fleet on one scope subscribes
-   *  that scope to every listed record, which Solid's development build
-   *  judges `WIDE_SCOPE_DEPS` past 200 sources — about 70 panes here, since a
-   *  record read costs two nodes before any field. So each id's phase is its
+   *  that scope to every listed record — store nodes per record before any
+   *  field, on a list with no cap (`WIDE_SCOPE_DEPS`). So each id's phase is
+   *  its
    *  own row memo ({@link foldEach}), the rows are joined in chunks, and the
    *  three counts are a fold over the JOINED list: one source, for any fleet.
    *  The per-row subscription is the same fine-grained one — no polling, no
@@ -559,9 +559,9 @@ export function useTerminalMetadata(deps: {
    *  the canvas tab strip covers, not the one-hop parent edge).
    *
    *  Per id, because `git` and `cwd` are store leaves: projecting the fleet on
-   *  one scope subscribes it to every tile's git fact, which Solid's
-   *  development build judges `WIDE_SCOPE_DEPS` past 200 sources — about 30
-   *  tiles. A row holds its own record's leaves; what the table below reads is
+   *  one scope subscribes it to every tile's git fact, which goes wide on an
+   *  unbounded tile list (`WIDE_SCOPE_DEPS`). A row holds its own record's
+   *  leaves; what the table below reads is
    *  the joined list of PLAIN strings, so the collision pass that needs every
    *  tile at once costs one source. */
   const displayEntries = foldEach(

@@ -52,7 +52,6 @@ vi.mock("../tile/useTileStore", () => ({
     activeId: () => ACTIVE_TILE,
     activate: () => {},
     tileIds: () => tiles.ids(),
-    planActivateVisiblePane: () => () => {},
   }),
 }));
 vi.mock("../terminal/useTerminalStore", () => ({
@@ -188,7 +187,6 @@ it("names the centring effect in its own finding", () => {
         getLayout={(id: string) =>
           id === ACTIVE_TILE ? wholeBoard() : layouts.get(id)?.()
         }
-        onLayoutChange={() => {}}
         planLayoutChange={() => () => {}}
         onSelect={() => {}}
         onClose={() => {}}

@@ -292,7 +292,7 @@ export function tsRank(ts: number | null): number {
  *  {@link prunePaneRows}, {@link rankTileRow} — and it is where the
  *  classification rules are stated and pinned. A REACTIVE caller must not use
  *  it: reading every tile's record and every pane's on one scope is what put
- *  the dock's memo past Solid's 200-source judge at about 29 tiles.
+ *  the dock's memo past the wide-scope judge (`WIDE_SCOPE_DEPS`).
  *  `useDockOrder` folds the primitives per tile and per pane instead. */
 export function rankDockRows(
   ids: readonly TerminalId[],

@@ -67,7 +67,7 @@ export const savedSessionSub: Subscription<SavedSession | null> = windowedSub(
  *
  *  IDS, not `{ id }` rows: the mapper of a windowed sub runs in the scope of
  *  whoever reads it, so a mapper that ITERATED the keys store proxy charged every
- *  consumer an index leaf per terminal — `WIDE_SCOPE_DEPS` at about 197 panes, on
+ *  consumer an index leaf per terminal — wide on a busy host (`WIDE_SCOPE_DEPS`), on
  *  each of them. Handing the proxy array through costs one source, and the ONE
  *  consumer that needs a plain array copies it with `mapArray` (two sources, flat). */
 export const terminalListSub: Subscription<readonly TerminalId[]> = windowedSub(

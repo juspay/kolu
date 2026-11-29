@@ -265,18 +265,20 @@ function mount(initial: Row[], watch: readonly TerminalId[]) {
   const dispose = createRoot((disposeRoot) => {
     const view = createViewState(
       LOCAL_HOST,
-      (id) => {
-        const parent = parentOf(id);
-        return parent === undefined
-          ? { kind: "missing" }
-          : parent === null
-            ? { kind: "top-level" }
-            : { kind: "split", parentId: parent };
+      {
+        placementOf: (id) => {
+          const parent = parentOf(id);
+          return parent === undefined
+            ? { kind: "missing" }
+            : parent === null
+              ? { kind: "top-level" }
+              : { kind: "split", parentId: parent };
+        },
+        tileIds: () => ids().filter((id) => parentOf(id) === null),
+        terminalKeys: ids,
+        listIsCensus: () => true,
       },
       () => null,
-      () => ids().filter((id) => parentOf(id) === null),
-      ids,
-      () => true,
     );
     h.view = view;
 

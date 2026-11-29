@@ -15,9 +15,9 @@
  *  surface that reads every terminal on the host. Ranked on one scope, a row
  *  cost five to seven store sources (the metadata slot and its projected
  *  record, the staleness clock, the attention class, the pane tree), which put
- *  the memo past Solid's 200-source `WIDE_SCOPE_DEPS` judge at about 29 tiles —
- *  and a tile that built its whole `subRows` sequence was wide on its OWN row
- *  at about 28 panes. So there is a row memo per TILE, a row memo per PANE
+ *  the memo past the wide-scope judge (`WIDE_SCOPE_DEPS`) — and a tile that
+ *  built its whole `subRows` sequence was wide on its OWN row. So there is a
+ *  row memo per TILE, a row memo per PANE
  *  inside it, and the joins ({@link joinRows}) that make each level one source
  *  to the level above. */
 

@@ -4,7 +4,7 @@
  *  Switch to B, then back to A. On switch-back the tile list re-keys to A's ids
  *  BEFORE A's per-terminal metadata (carrying `canvasLayout`) re-arrives — so for
  *  a beat A's tiles have no resolved layout AND no metadata record. The old
- *  effect stamped a DEFAULT layout on them and persisted it (`onLayoutChange`),
+ *  effect stamped a DEFAULT layout on them and persisted it,
  *  destroying the saved split. The fix: DEFER a no-layout tile whose metadata
  *  record hasn't arrived — it can't be told apart from a returning tile whose
  *  saved layout is still loading. */

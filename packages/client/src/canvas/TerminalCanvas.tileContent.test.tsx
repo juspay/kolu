@@ -23,7 +23,6 @@ vi.mock("../tile/useTileStore", () => ({
     contentOf: (id: string) => content.of(id),
     isActiveTile: () => false,
     activeId: () => null,
-    planActivateVisiblePane: () => () => {},
   }),
 }));
 vi.mock("../terminal/useTerminalStore", () => ({
@@ -117,7 +116,6 @@ it("follows the terminal its tile holds when the content changes", () => {
       <TerminalCanvas
         tileIds={[TILE]}
         getLayout={() => ({ x: 0, y: 0, w: 300, h: 200 })}
-        onLayoutChange={() => {}}
         planLayoutChange={() => () => {}}
         onSelect={() => {}}
         onClose={() => {}}
@@ -155,7 +153,6 @@ it("churning the tile set leaves a tile's content dispatch alone", () => {
       <TerminalCanvas
         tileIds={[TILE]}
         getLayout={() => ({ x: 0, y: 0, w: 300, h: 200 })}
-        onLayoutChange={() => {}}
         planLayoutChange={() => () => {}}
         onSelect={() => {}}
         onClose={() => {}}

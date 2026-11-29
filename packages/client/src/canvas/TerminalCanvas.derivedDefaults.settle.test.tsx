@@ -316,7 +316,6 @@ it("places and reports new tiles, waking a tile's reader once each", async () =>
       <TerminalCanvas
         tileIds={tileStore.tileIds()}
         getLayout={(id) => tileStore.getLayout(id)}
-        onLayoutChange={(id, layout) => tileStore.setLayout(id, layout)}
         // THE REAL WRITER — the registry's two-phase layout seam, through to
         // `persistCanvasLayout` and the RPC. No spy stands in for it.
         planLayoutChange={tileStore.planSetLayout}

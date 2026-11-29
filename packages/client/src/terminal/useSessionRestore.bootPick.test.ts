@@ -515,7 +515,7 @@ function evictionPorts(
       activeScope()?.view.takeAutoSwitch(from),
     noteAutoSwitch: (id: TerminalId) => {
       panned.push(id);
-      activeScope()?.view.noteAutoSwitch(id);
+      activeScope()?.view.clearUnread(id);
     },
     planActivate: (id: TerminalId | null) => () => {
       panned.push(id);

@@ -31,7 +31,6 @@ vi.mock("../tile/useTileStore", () => ({
     }),
     isActiveTile: () => false,
     activeId: () => null,
-    planActivateVisiblePane: () => () => {},
   }),
 }));
 vi.mock("../terminal/useTerminalStore", () => ({
@@ -123,7 +122,6 @@ it("re-places a tile from the current camera once its own layout has gone", () =
       <TerminalCanvas
         tileIds={[TILE]}
         getLayout={() => saved()}
-        onLayoutChange={() => {}}
         planLayoutChange={() => () => {}}
         onSelect={() => {}}
         onClose={() => {}}
@@ -197,7 +195,6 @@ it("writes the re-placed layout when a tile's own layout is withdrawn", () => {
       <TerminalCanvas
         tileIds={[TILE]}
         getLayout={() => saved()}
-        onLayoutChange={() => {}}
         planLayoutChange={() => (layout) => written.push(layout)}
         onSelect={() => {}}
         onClose={() => {}}

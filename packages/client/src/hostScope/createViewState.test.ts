@@ -41,6 +41,7 @@ import {
   defaultSelectionIndex,
   filterAndRankPaletteItems,
 } from "../palette/rootIndex";
+import type { HostCensus } from "./createHostWire";
 import type { LivePlacement } from "../terminal/focusedTerminal";
 import {
   useVisitRecency,
@@ -61,6 +62,20 @@ const F = "66666666-6666-4666-8666-666666666666" as TerminalId;
 /** The ordinary case: the host's list IS a census, so the derivation owns the
  *  auto-switch. The supervised-drain case below flips it. */
 const AUTHORITATIVE = () => true;
+
+const TOP_LEVEL = (): LivePlacement => ({ kind: "top-level" });
+
+/** The census a case hands the view: its tiles, and whatever else it varies.
+ *  The key list defaults to the tile list (a host with no splits) and every
+ *  record to a top-level placement. */
+function censusOf(
+  tileIds: () => readonly TerminalId[],
+  terminalKeys: () => readonly TerminalId[] | undefined = tileIds,
+  placementOf: (id: TerminalId) => LivePlacement = TOP_LEVEL,
+  listIsCensus: () => boolean = AUTHORITATIVE,
+): HostCensus {
+  return { tileIds, terminalKeys, placementOf, listIsCensus };
+}
 
 /** Load the page: a fresh module graph, this host's view state in it, the
  *  host's attention record the engine raises marks on, and the visit trail
@@ -85,25 +100,18 @@ async function loadPage(
   const { createRoot, createSignal, flush } = await import("solid-js");
   const { createViewState } = await import("./createViewState");
   const { attentionRecordOf } = await import("../attention/savedAttention");
-  const { useVisitRecency, lendDerivedLandings } = await import(
+  const { useVisitRecency, joinDerivedLandings } = await import(
     "../terminal/visitRecency"
   );
   const [tiles, setTiles] = createSignal<readonly TerminalId[]>(
     opts.tiles ?? [],
   );
   const view = createRoot(() =>
-    createViewState(
-      LOCAL_HOST,
-      () => ({ kind: "top-level" }),
-      () => opts.pick ?? null,
-      tiles,
-      tiles,
-      AUTHORITATIVE,
-    ),
+    createViewState(LOCAL_HOST, censusOf(tiles), () => opts.pick ?? null),
   );
   // What `hostScopes` does for a scope it builds: join this host's folded
   // landings to the one cross-host trail.
-  lendDerivedLandings(view.derivedLandings);
+  joinDerivedLandings(encodeHostKey(LOCAL_HOST), view.derivedLandings);
   return {
     view,
     marks: attentionRecordOf(encodeHostKey(LOCAL_HOST)),
@@ -165,14 +173,7 @@ describe("a host's view-state derivations", () => {
     });
     let seen: TerminalId | null = null;
     const held = createRoot((dispose) => {
-      const view = createViewState(
-        LOCAL_HOST,
-        () => ({ kind: "top-level" }),
-        pick,
-        () => [A],
-        () => [A],
-        AUTHORITATIVE,
-      );
+      const view = createViewState(LOCAL_HOST, censusOf(() => [A]), pick);
       createEffect(view.focusedTerminalId, (id) => {
         seen = id;
       });
@@ -194,11 +195,8 @@ describe("a host's view-state derivations", () => {
     const held = createRoot((dispose) => {
       const view = createViewState(
         LOCAL_HOST,
-        () => ({ kind: "top-level" }),
+        censusOf(() => [A, B, C]),
         () => B,
-        () => [A, B, C],
-        () => [A, B, C],
-        AUTHORITATIVE,
       );
       return { dispose, view, visits: useVisitRecency() };
     });
@@ -221,14 +219,7 @@ describe("a host's view-state derivations", () => {
     const other = { kind: "remote", target: "box-1" } as const;
     let seen: TerminalId[] = [];
     const held = createRoot((dispose) => {
-      const view = createViewState(
-        LOCAL_HOST,
-        () => ({ kind: "top-level" }),
-        () => null,
-        () => [A],
-        () => [A],
-        AUTHORITATIVE,
-      );
+      const view = createViewState(LOCAL_HOST, censusOf(() => [A]), () => null);
       createEffect(view.mruOrder, (ids) => {
         seen = ids;
       });
@@ -263,14 +254,7 @@ describe("a host's view-state derivations", () => {
     });
     let seen = 0;
     const held = createRoot((dispose) => {
-      const view = createViewState(
-        LOCAL_HOST,
-        () => ({ kind: "top-level" }),
-        () => null,
-        census,
-        census,
-        AUTHORITATIVE,
-      );
+      const view = createViewState(LOCAL_HOST, censusOf(census), () => null);
       // The placement pass, in miniature: the census in the compute, the
       // landing in the apply arm.
       createEffect(census, (live) => {
@@ -304,14 +288,7 @@ describe("a host's view-state derivations", () => {
     const [census, setCensus] = createSignal<TerminalId[]>([A, B, C]);
     const held = createRoot((dispose) => ({
       dispose,
-      view: createViewState(
-        LOCAL_HOST,
-        () => ({ kind: "top-level" }),
-        () => null,
-        census,
-        census,
-        AUTHORITATIVE,
-      ),
+      view: createViewState(LOCAL_HOST, censusOf(census), () => null),
     }));
     held.view.writeFocus({ id: B, tileHint: B });
     flush();
@@ -352,18 +329,20 @@ describe("a host's view-state derivations", () => {
       dispose,
       view: createViewState(
         LOCAL_HOST,
-        // B is a split of tile A; a drained record reads `missing`, exactly as
-        // the retained collection answers mid-recycle.
-        (id): LivePlacement =>
-          !records.has(id)
-            ? { kind: "missing" }
-            : id === A
-              ? { kind: "top-level" }
-              : { kind: "split", parentId: A },
+        censusOf(
+          census,
+          census,
+          // B is a split of tile A; a drained record reads `missing`, exactly
+          // as the retained collection answers mid-recycle.
+          (id): LivePlacement =>
+            !records.has(id)
+              ? { kind: "missing" }
+              : id === A
+                ? { kind: "top-level" }
+                : { kind: "split", parentId: A },
+          authoritative,
+        ),
         () => null,
-        census,
-        census,
-        authoritative,
       ),
     }));
     // The user is on the split.
@@ -418,12 +397,10 @@ describe("a host's view-state derivations", () => {
       dispose,
       view: createViewState(
         LOCAL_HOST,
-        (id): LivePlacement =>
+        censusOf(tiles, keys, (id) =>
           records.has(id) ? { kind: "top-level" } : { kind: "missing" },
+        ),
         () => null,
-        tiles,
-        keys,
-        authoritative,
       ),
     }));
     // The FIRST create, on an empty host: the landing, then the key, then the
@@ -500,14 +477,7 @@ describe("a host's view-state derivations", () => {
     const [census, setCensus] = createSignal<TerminalId[]>([A, B]);
     const held = createRoot((dispose) => ({
       dispose,
-      view: createViewState(
-        LOCAL_HOST,
-        () => ({ kind: "top-level" }),
-        () => null,
-        census,
-        census,
-        AUTHORITATIVE,
-      ),
+      view: createViewState(LOCAL_HOST, censusOf(census), () => null),
       visits: useVisitRecency(),
     }));
     held.view.writeFocus({ id: B, tileHint: B });
@@ -543,12 +513,10 @@ describe("a host's view-state derivations", () => {
       dispose,
       view: createViewState(
         LOCAL_HOST,
-        (id): LivePlacement =>
+        censusOf(census, census, (id) =>
           live.has(id) ? { kind: "top-level" } : { kind: "missing" },
+        ),
         () => null,
-        census,
-        census,
-        AUTHORITATIVE,
       ),
       visits: useVisitRecency(),
     }));
@@ -603,13 +571,14 @@ describe("a host's view-state derivations", () => {
       dispose,
       view: createViewState(
         LOCAL_HOST,
-        // No record has arrived for anything.
-        () => ({ kind: "missing" }),
+        // No record has arrived for anything, so the tile census is empty and
+        // the key list has said nothing.
+        censusOf(
+          () => [],
+          () => undefined,
+          () => ({ kind: "missing" }),
+        ),
         () => null,
-        // …so the tile census is empty, and the key list has said nothing.
-        () => [],
-        () => undefined,
-        AUTHORITATIVE,
       ),
     }));
     held.view.writeFocus({ id: C, tileHint: C });
@@ -638,11 +607,12 @@ describe("a host's view-state derivations", () => {
       dispose,
       view: createViewState(
         LOCAL_HOST,
-        () => ({ kind: "missing" }),
+        censusOf(
+          () => [],
+          keys,
+          () => ({ kind: "missing" }),
+        ),
         () => null,
-        () => [],
-        keys,
-        AUTHORITATIVE,
       ),
     }));
     // A is killed: the host stops listing it.
@@ -676,7 +646,7 @@ describe("the trail the next boot reads", () => {
     Date.now = () => now;
     try {
       const page = await loadPage({ pick: A, tiles: [A, B, C] });
-      page.view.noteSeededActivation(A);
+      page.view.clearUnread(A);
       page.flush();
       // C exits is not what moves it here: the user clicks C, then C goes and
       // the derivation hands the slot to B — two landings and one gesture,
@@ -686,7 +656,7 @@ describe("the trail the next boot reads", () => {
       page.setTiles([A, B]);
       page.flush();
       expect(page.view.takeAutoSwitch(C)).toBe(B);
-      page.view.noteAutoSwitch(B);
+      page.view.clearUnread(B);
       page.flush();
       page.view.writeFocus({ id: A, tileHint: A });
       page.flush();
@@ -708,7 +678,7 @@ describe("the trail the next boot reads", () => {
     // A cold boot lands on A — an activation, so the fold stamps it, and the
     // trail carries it with no imperative write behind it.
     const page = await loadPage({ pick: A, tiles: [A, B, C] });
-    page.view.noteSeededActivation(A);
+    page.view.clearUnread(A);
     page.flush();
     expect(page.view.activeId()).toBe(A);
     expect(page.view.mruOrder()).toEqual([A, B, C]);
@@ -725,7 +695,7 @@ describe("the trail the next boot reads", () => {
     page.setTiles([A, B]);
     page.flush();
     expect(page.view.takeAutoSwitch(C)).toBe(B);
-    page.view.noteAutoSwitch(B);
+    page.view.clearUnread(B);
     page.flush();
     expect(page.view.activeId()).toBe(B);
     expect(page.view.mruOrder()).toEqual([B, A]);
@@ -736,14 +706,14 @@ describe("the trail the next boot reads", () => {
     // PAGE ONE. A cold boot lands on A; the user clicks C; C exits and the
     // derivation hands the slot to B; then the user clicks A.
     const page = await loadPage({ pick: A, tiles: [A, B, C] });
-    page.view.noteSeededActivation(A);
+    page.view.clearUnread(A);
     page.flush();
     page.view.writeFocus({ id: C, tileHint: C });
     page.flush();
     page.setTiles([A, B]);
     page.flush();
     expect(page.view.takeAutoSwitch(C)).toBe(B);
-    page.view.noteAutoSwitch(B);
+    page.view.clearUnread(B);
     page.flush();
     page.view.writeFocus({ id: A, tileHint: A });
     page.flush();
@@ -835,14 +805,7 @@ describe("what a landing writes, and when", () => {
     const [census] = createSignal<TerminalId[]>([A, B, C]);
     let order: TerminalId[] = [];
     const held = createRoot((dispose) => {
-      const view = createViewState(
-        LOCAL_HOST,
-        () => ({ kind: "top-level" }),
-        () => null,
-        census,
-        census,
-        AUTHORITATIVE,
-      );
+      const view = createViewState(LOCAL_HOST, censusOf(census), () => null);
       // The real reader, pulling the real memo — the shape the palette's
       // bands, Ctrl+Tab and the WebGL budget all read this host's MRU in.
       createEffect(view.mruOrder, (ids) => {
@@ -874,13 +837,10 @@ describe("what a landing writes, and when", () => {
       dispose,
       view: createViewState(
         LOCAL_HOST,
-        () => ({ kind: "top-level" }),
+        censusOf(census),
         // This host's boot pick: a landing the derivation makes, with no
         // caller to remember to report it.
         () => A,
-        census,
-        census,
-        AUTHORITATIVE,
       ),
     }));
     flush();

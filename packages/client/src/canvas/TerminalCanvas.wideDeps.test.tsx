@@ -70,7 +70,6 @@ vi.mock("../tile/useTileStore", () => ({
     }),
     isActiveTile: () => false,
     activeId: () => null,
-    planActivateVisiblePane: () => () => {},
   }),
 }));
 vi.mock("../terminal/useTerminalStore", () => ({
@@ -225,7 +224,6 @@ it("places 250 tiles, deferring the one whose record is in flight", async () => 
           (held.meta(id) as { canvasLayout?: TileLayout } | undefined)
             ?.canvasLayout
         }
-        onLayoutChange={() => {}}
         planLayoutChange={() => () => {}}
         onSelect={() => {}}
         onClose={() => {}}

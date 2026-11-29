@@ -308,10 +308,10 @@ export const useSplitPanelState = createSharedRoot((): SplitPanelStore => {
    *  must subscribe to every live record's compared leaves.
    *
    *  Doing that on the RULE's own scope costs an index leaf, the per-key
-   *  lookup, the record and its nested leaves per tile — seven sources,
-   *  which Solid's development build judges `WIDE_SCOPE_DEPS` past 200, about
-   *  28 tiles. One row memo per terminal holds those seven; the rule reads
-   *  the joined list, and looks each entry's record up in it.
+   *  lookup, the record and its nested leaves per tile — several sources per
+   *  tile, on a list with no cap (`WIDE_SCOPE_DEPS`). One row memo per
+   *  terminal holds those; the rule reads the joined list, and looks each
+   *  entry's record up in it.
    *
    *  The leaves, not the record object: the `terminals` collection is served
    *  per key and merged leaf by leaf, so a `subPanel` written elsewhere (a

@@ -36,7 +36,6 @@ import {
   createEffect,
   onCleanup,
   Show,
-  untrack,
 } from "solid-js";
 import { DEFAULT_FONT_SIZE, getThemeByName } from "terminal-themes";
 import MobileKeyBar from "../MobileKeyBar";
@@ -51,19 +50,11 @@ import { inputAllowedAt } from "./personInput";
 import { fitWidth, setFitWidth } from "./fitWidth";
 import { createPaneSize, paneGrid } from "./paneSize";
 import { createResizeOffer, plainGrid } from "./resizeOffer";
-import PeekTerminal, { type PeekTerminalHandle } from "./peek/PeekTerminal";
-import {
-  type PeekCell,
-  type PeekPad,
-  fitFontSize,
-  peekNatural,
-  peekPans,
-} from "./peek/peekSize";
-import {
-  type ScreenPhase,
-  TerminalControls,
-  TerminalStatusLine,
-} from "./peek/TerminalHead";
+import PeekTerminal from "./peek/PeekTerminal";
+import { fitFontSize, peekNatural, peekPans } from "./peek/peekSize";
+import { createScreenReport } from "./peek/createScreenReport";
+import { createHandOverFocus } from "./peek/handOverFocus";
+import { TerminalControls, TerminalStatusLine } from "./peek/TerminalHead";
 import { peekTarget } from "./peek/usePeek";
 import { inspectMember } from "./workListing";
 import { hasLiveArm, liveArm, terminalStatus } from "./terminalStatus";
@@ -72,12 +63,6 @@ import { useOpenTile } from "./useOpenTile";
 import { useMembership } from "./useWorks";
 import WorkLock from "./WorkLock";
 import { ROLE_WORD } from "./workReadings";
-
-/** The terminal a pane's size belongs to, and that size. */
-interface HeldGrid {
-  readonly of: string;
-  readonly grid: TerminalGrid | null;
-}
 
 const LivePane: Component<{
   host: string;
@@ -101,66 +86,21 @@ const LivePane: Component<{
   const driver = () => membership().get(ref())?.driver ?? "nobody";
   const mayType = () => inputAllowedAt(ref());
 
-  /** THE SIZE THE PANE SHOWS, opened on the size the terminal has NOW and
-   *  moved by the screen's own reports from then on.
-   *
-   *  DERIVED FROM THE TERMINAL IT IS POINTED AT, not read once: the seed is
-   *  taken again if this pane is ever handed another terminal, and the
-   *  record's own size moving under an open pane is not a reason to take the
-   *  screen's reported size away (the run that finds the same terminal
-   *  answers with what it already holds). */
-  const [held, setHeld] = createSignal<HeldGrid>((prev) => {
-    const of = fleetTerminalRef(props.host, props.id);
-    if (prev?.of === of) return prev;
-    return { of, grid: liveArm(standing())?.grid ?? null };
-  });
-  const grid = (): TerminalGrid | null => held().grid;
-  const setGrid = (next: TerminalGrid): void => {
-    setHeld({ of: fleetTerminalRef(props.host, props.id), grid: next });
-  };
-  const [cell, setCell] = createSignal<PeekCell | null>(null);
-  /** THE CELL ONE CHARACTER TAKES AT THE BASE FONT — a measurement KEPT past
-   *  the dispatch it arrived in, and the only such capture the pane holds.
-   *  It is keyed to the screen that produced it by this component: a pane is
-   *  this terminal's for its whole life (`WorkLive.tsx` draws one per member
-   *  ref), so there is no second screen whose measurement could land here. */
-  const [baseCell, setBaseCell] = createSignal<PeekCell | null>(null);
-  const [pad, setPad] = createSignal<PeekPad | null>(null);
-  const [phase, setPhase] = createSignal<ScreenPhase>("reading");
-  /** The screen's keyboard door AND its scroll-lock reading, handed up by
-   *  `PeekTerminal`'s `onReady` — the status line reads the lock through it
-   *  rather than being told about it.
-   *  `ownedWrite`: this is the pane's OWN internal signal, and `onReady` runs
-   *  under the pane's owner (the kit re-enters it with `runWithOwner` once the
-   *  font has loaded, `xterm-kit/solid/xtermLifecycle.ts`) — so the one write
-   *  it ever takes is, by construction, a write in an owned scope. */
-  const [handle, setHandle] = createSignal<PeekTerminalHandle | undefined>(
-    undefined,
-    { ownedWrite: true },
-  );
+  /** WHAT THE SCREEN REPORTS, HELD ({@link createScreenReport}) — the size
+   *  this pane shows, its measurements, its phase and its keyboard door. The
+   *  size is seeded from the terminal the pane is pointed at, and seeded
+   *  again if the pane is ever handed another. */
+  const report = createScreenReport({ ref, standing });
+  const { grid, cell, pad, baseCell } = report;
 
-  /** TAKEN OVER, THE KEYBOARD GOES TO IT — the moment the terminal becomes
-   *  the person's, wherever Take over was pressed. Not while the peek is up:
-   *  the peek is in front of the pane, and it puts the keys in its own
-   *  screen. */
-  createEffect(
-    () => ({
-      driver: driver(),
-      // READ ONCE, not depended on: the keyboard follows the DRIVER
-      // changing — a peek opening, or the screen's handle arriving, is not a
-      // reason to take the keys.
-      peeking: untrack(() => peekTarget() !== null),
-      handle: untrack(handle),
-    }),
-    (now, before) => {
-      if (
-        now.driver === "you" &&
-        before?.driver === "conductor" &&
-        !now.peeking
-      )
-        now.handle?.focus();
-    },
-  );
+  /** TAKEN OVER, THE KEYBOARD GOES TO IT. Not while the peek is up: the peek
+   *  is in front of the pane, and it puts the keys in its own screen. */
+  createHandOverFocus({
+    name: "livePaneDriverKeyboard",
+    driver,
+    focus: () => report.screen()?.focus(),
+    suppress: () => peekTarget() !== null,
+  });
 
   const [body, setBody] = createSignal<HTMLDivElement>();
   const bodySize = createElementSize(body);
@@ -341,8 +281,8 @@ const LivePane: Component<{
         terminal={ref()}
         driver={driver()}
         grid={grid()}
-        phase={phase()}
-        held={handle()?.held() ?? false}
+        phase={report.phase()}
+        held={report.handle()?.held() ?? false}
         resize={{ offered: resizeOffered(), onPress: resizeToFit }}
       />
       <div
@@ -382,18 +322,11 @@ const LivePane: Component<{
                 id={props.id}
                 fontSize={fontSize()}
                 mayType={mayType}
-                onGrid={setGrid}
-                onCell={(c, p, drawnFont) => {
-                  setCell(c);
-                  setPad(p);
-                  // THE FONT THIS CELL WAS DRAWN AT, as the screen states
-                  // it: the base cell is the one measured at the base font,
-                  // and nothing here reads the pane's own staged state.
-                  if (drawnFont === DEFAULT_FONT_SIZE) setBaseCell(c);
-                }}
-                onPhase={setPhase}
+                onGrid={report.onGrid}
+                onCell={report.onCell}
+                onPhase={report.onPhase}
                 onFocus={() => {}}
-                onHandle={setHandle}
+                onHandle={report.onHandle}
                 testId="live-screen"
               />
             </div>

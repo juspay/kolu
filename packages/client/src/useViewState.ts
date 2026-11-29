@@ -100,10 +100,10 @@ export function useViewState() {
    *  COMPUTE resolves the scope, and the actor performs the covered seed's one
    *  side effect — the unread mark. The visit is folded from the focus fact and
    *  the host's active-terminal report is derived from it, so neither is here
-   *  (`hostScope/createViewState.noteSeededActivation`). */
+   *  (`hostScope/createViewState.clearUnread`). */
   const planNoteSeededActivation = (id: TerminalId): (() => void) => {
     const scope = view();
-    return () => scope?.noteSeededActivation(id);
+    return () => scope?.clearUnread(id);
   };
 
   /** The ACTIVE host's derived auto-switch for the eviction of `from`, taken
@@ -119,7 +119,7 @@ export function useViewState() {
    *  effect to host membership. The scope the eviction is about is the one
    *  standing when it is performed. */
   const noteAutoSwitch = (id: TerminalId): void => {
-    untrack(view)?.noteAutoSwitch(id);
+    untrack(view)?.clearUnread(id);
     requestCenterActive(id);
   };
   return {

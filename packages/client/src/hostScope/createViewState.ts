@@ -54,6 +54,7 @@ import {
   type LivePlacement,
 } from "../terminal/focusedTerminal";
 import { descendantsByRoot } from "../terminal/terminalTree";
+import type { HostCensus } from "./createHostWire";
 import { sameMembers } from "@kolu/surface/solid";
 import { pickAutoSwitchTarget } from "../terminal/autoSwitchTarget";
 import {
@@ -90,6 +91,12 @@ export interface HostViewState {
    *  attention record, which the attention engine raises and clears marks on;
    *  this view state clears one when you focus its terminal. */
   isUnread: (id: TerminalId) => boolean;
+  /** End this terminal's mark. The attention record is this scope's, and a
+   *  landing the DERIVATION made — a boot pick, an auto-switch's survivor —
+   *  leaves exactly this one thing for its taker to do: the focus fact is the
+   *  derivation's, the trail is {@link HostViewState.derivedLandings}' fold,
+   *  and the host's active-terminal report is derived from the active tile. */
+  clearUnread: (id: TerminalId) => void;
   // ── Per-host VIEW POSTURE (W7 TIER A) ────────────────────────────────
   /** Fullscreen-one-tile posture for THIS host. Persisted per host
    *  (`kolu-canvasMaximized:<host>`) so it survives reload — the pre-W7 behavior,
@@ -106,12 +113,6 @@ export interface HostViewState {
    *  hydration seed asks before it writes — a pick the derivation shows is one
    *  it must not relay into this signal (see {@link createBootPick}). */
   seedCovers: (tileId: TerminalId) => boolean;
-  /** The activation SIDE EFFECT left for a seed the derivation covers: the
-   *  unread mark. The focus fact is the derivation's, the trail for a landing
-   *  it made is {@link HostViewState.mruOrder}'s own fold, and the host's
-   *  active-terminal report is derived from the active tile — so looking at
-   *  the terminal ending its mark is all that is left to say. */
-  noteSeededActivation: (tileId: TerminalId) => void;
   /** The tile the focus DERIVATION moved to when the census dropped `from` —
    *  the tile whose departure produced that answer — taken once. `undefined`
    *  when this host's derivation moved nothing FOR THAT DEPARTURE, which is
@@ -121,12 +122,9 @@ export interface HostViewState {
    *  the next close of this host's active tile, which then lost its pan and
    *  its unread clear to an answer about another tile. */
   takeAutoSwitch: (from: TerminalId) => TerminalId | null | undefined;
-  /** That switch's imperative half: the unread mark. The trail is the derived
-   *  MRU's own fold and the report is derived from the active tile. */
-  noteAutoSwitch: (tileId: TerminalId) => void;
   /** The landings this host's DERIVATION made, stamped — the trail's derived
    *  half, folded from the focus fact and merged into the one cross-host
-   *  trail by `useVisitRecency` (see `lendDerivedLandings`). A gesture's
+   *  trail by `useVisitRecency` (see `joinDerivedLandings`). A gesture's
    *  visit is written at its handler; this is everything else that became the
    *  active tile: the boot pick, and an auto-switch's survivor. */
   derivedLandings: Accessor<readonly VisitEntry[]>;
@@ -181,26 +179,22 @@ type AutoSwitch = {
 
 export function createViewState(
   host: HostKey,
-  placementOf: (id: TerminalId) => LivePlacement,
+  /** This host's census, as its own wire publishes it — the four facts the
+   *  selection is a function of, documented at {@link HostCensus}. */
+  census: HostCensus,
   /** This host's DERIVED first active tile (`createBootPick`) — the answer the
    *  focus fact falls back to while nothing has overridden it. */
   seededPick: Accessor<TerminalId | null>,
-  /** This host's live top-level tiles in census order (`HostWire.tileIds`) —
-   *  the membership {@link HostViewState.mruOrder} narrows the visit trail to. */
-  tileIds: Accessor<readonly TerminalId[]>,
-  /** This host's KEY LIST as the registry stream answers it
-   *  (`HostWire.terminalKeys`), `undefined` until it has answered —
-   *  the liveness test {@link deadVisitIds} prunes the trail by. */
-  keys: Accessor<readonly TerminalId[] | undefined>,
-  /** Whether that census is AUTHORITATIVE — the client is the lifecycle
-   *  authority (`listIsAuthoritative`). While it is false the list is the
-   *  server's doing: a supervised recycle publishes `restarting` and then
-   *  drains the list, and restore undoes it. The removal reconcile already
-   *  suppresses its writes on this one fact; the auto-switch derivation below
-   *  gates on it too, so the two authorities over one fact cannot hold
-   *  opposite policies. */
-  authoritative: Accessor<boolean>,
 ): HostViewState {
+  // The census, named for what each fact is USED as below: the key list is
+  // the liveness test the visit prune reads, and "the list is a census" is
+  // the authority the auto-switch gates on.
+  const {
+    placementOf,
+    tileIds,
+    terminalKeys: keys,
+    listIsCensus: authoritative,
+  } = census;
   // THE FOCUS FACT IS A DERIVATION, NOT A SEEDED SIGNAL. What is written here is
   // the user's OVERRIDE — every activation path (canvas, dock, palette, Ctrl+Tab,
   // a restore's answered tile) — over the boot pick the census already implies.
@@ -554,13 +548,23 @@ export function createViewState(
   }
 
   /** The tile the focus derivation moved to when the census dropped `from` —
-   *  taken ONCE, because its imperative half must happen once, and only by
-   *  the eviction of the tile the answer is about. A derivation recomputes
-   *  with no readers, so this box is filled for every retained host scope and
-   *  for a drain whose eviction never ran; an unstamped answer was then taken
-   *  by the next unrelated close, which lost its own pan and visit to it. A
-   *  mismatch leaves the box alone: the departure it names may still arrive,
-   *  and the derivation's other arms clear it on the next census move. */
+   *  taken ONCE, because its imperative half (the survivor's unread mark,
+   *  through {@link HostViewState.clearUnread}, and the canvas pan) must
+   *  happen once, and only by the eviction of the tile the answer is about.
+   *  A derivation recomputes with no readers, so this box is filled for every
+   *  retained host scope and for a drain whose eviction never ran; an
+   *  unstamped answer was then taken by the next unrelated close, which lost
+   *  its own pan and visit to it. A mismatch leaves the box alone: the
+   *  departure it names may still arrive, and the derivation's other arms
+   *  clear it on the next census move.
+   *
+   *  The switch's TRAIL is not here: `mruOrder` leads with the active tile in
+   *  the flush the census moved, and `useVisitRecency` merges that fold into
+   *  the list it persists, so the next boot ranks the tile exactly as it
+   *  ranks a click. Writing a visit for it instead put the trail's own
+   *  readers through a second run against the census the taker's compute had
+   *  just read. The host's report is derived from the active tile the
+   *  derivation already moved, so it is not here either. */
   function takeAutoSwitch(from: TerminalId): TerminalId | null | undefined {
     const taken = pendingAutoSwitch;
     if (taken === undefined || taken.from !== from) return undefined;
@@ -568,32 +572,7 @@ export function createViewState(
     return taken.target;
   }
 
-  /** That switch's imperative half, which is now just the unread mark: a tile
-   *  the derivation hands the slot to IS the active tile, and the TRAIL for a
-   *  landing the derivation made is the fold above — `mruOrder` leads with
-   *  the active tile in the flush the census moved, and `useVisitRecency`
-   *  merges that fold into the list it persists, so the NEXT boot ranks the
-   *  tile exactly as it ranks a click. Writing a visit for it instead put the
-   *  trail's own readers (this fold, the palette's two biggest memos, the
-   *  WebGL budget) through a second run against the census the taker's
-   *  compute had just read, and the taker is an effect's apply arm on every
-   *  path but a close gesture. What the fold does not carry is a CLOCK
-   *  reading — its rank is one past the written ceiling — so a gesture made
-   *  afterwards still outranks the landing. The host's report is derived from
-   *  the active tile the derivation already moved, so it is not here either. */
-  function noteAutoSwitch(tileId: TerminalId): void {
-    attention.clearUnread(tileId);
-  }
 
-  /** The same for the boot pick the derivation covers: the mark, and nothing
-   *  else. The pick is a function of this host's census and the server's own
-   *  active-terminal marker — which the report above keeps current — and the
-   *  landing it makes rides the trail with every other fold, so the next boot
-   *  re-derives the same tile and ranks it the same way with nothing written
-   *  here. */
-  function noteSeededActivation(tileId: TerminalId): void {
-    attention.clearUnread(tileId);
-  }
 
   function reset(): void {
     // This factory owns ONLY reset-on-close-all state — the selection facts
@@ -623,13 +602,12 @@ export function createViewState(
     mruOrder,
     writeFocus,
     isUnread: attention.isUnread,
+    clearUnread: attention.clearUnread,
     canvasMaximized,
     setCanvasMaximized,
     reset,
     seedCovers,
-    noteSeededActivation,
     takeAutoSwitch,
-    noteAutoSwitch,
     derivedLandings,
   };
 }

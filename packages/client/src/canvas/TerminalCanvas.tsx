@@ -5,7 +5,7 @@
  *  The canvas is domain-agnostic — it manages tile positioning, drag, resize,
  *  pan, and zoom. What renders inside each tile (title bar content, body) is
  *  injected via render props by the caller. Positions are read via `getLayout`
- *  and changes are reported via `onLayoutChange` — the caller owns the
+ *  and changes are reported via `planLayoutChange` — the caller owns the
  *  source of truth (today: server metadata via subscription).
  *
  *  Drag runs in the canvas's own drag scope (`dnd/`, on dnd-kit) for
@@ -86,13 +86,11 @@ const TerminalCanvas: Component<{
    *  captures that bound result; the minimap doesn't know or care
    *  about the arrange policy. */
   onAutoArrange?: () => void;
-  /** Report a layout change (drag commit, resize commit) from a handler. */
-  onLayoutChange: (id: TileId, layout: TileLayout) => void;
-  /** The same write in two phases, for the DEFAULT-placement assignment the
-   *  placement effect makes: the compute asks a tile for its layout writer
-   *  (the sink's own reads happen there) and the effect calls the writer with
-   *  the layout it just computed. An effect callback is a strict-read window,
-   *  so the one-shot `onLayoutChange` cannot be used from it. */
+  /** Report a layout change (drag commit, resize commit, the DEFAULT-placement
+   *  assignment the placement effect makes) in two phases: ask a tile for its
+   *  layout writer — the sink's own reads happen there — then call the writer
+   *  with the layout. A handler may do both in one line; the placement effect
+   *  cannot, because an effect callback is a strict-read window. */
   planLayoutChange: (id: TileId) => (layout: TileLayout) => void;
   onSelect: (id: TileId) => void;
   onClose: (id: TileId) => void;
@@ -199,9 +197,15 @@ const TerminalCanvas: Component<{
 
   /** Effective layout for a tile: a standing pending override, else the saved
    *  layout, else the default this canvas DERIVED for it (`defaultPlacements`
-   *  below) while its first `onLayoutChange` is still out. */
+   *  below) while its first layout write is still out. ONE statement of that
+   *  precedence, owned by `usePendingLayouts` — the derived defaults are lent
+   *  to it from this body, so a gesture raised outside the canvas resolves a
+   *  tile to the same box. */
   function layoutOf(id: string): TileLayout | undefined {
-    return resolvedLayout(id) ?? defaultPlacements().get(id as TileId);
+    return pendingLayouts.resolveShownLayout(
+      id as TileId,
+      props.getLayout(id as TileId),
+    );
   }
 
   // Per-host camera center-on-active on host switch. The decision (seed a
@@ -234,8 +238,8 @@ const TerminalCanvas: Component<{
   // saved layout is still in flight. That case is the host-switch split-loss bug —
   // on switch-back `terminalListSub` re-keys to the host's tiles FASTER than their
   // per-terminal `canvasLayout` metadata re-arrives, so for a beat the tiles have
-  // no layout and no record; the old code stamped defaults and `onLayoutChange`
-  // PERSISTED them, destroying the saved split (first-visit dodged it because the
+  // no layout and no record; the old code stamped defaults and PERSISTED them,
+  // destroying the saved split (first-visit dodged it because the
   // snapshot carried the layout). Deferring until the record lands lets a returning
   // tile resolve its saved layout untouched.
   //
@@ -253,8 +257,8 @@ const TerminalCanvas: Component<{
    *  standing gesture over it).
    *
    *  Read straight off the board, each of those folds subscribed to every
-   *  tile — one record and one layout per tile — which Solid's development
-   *  build judges `WIDE_SCOPE_DEPS` past 200 sources, and a canvas is
+   *  tile — one record and one layout per tile — which goes wide
+   *  (`WIDE_SCOPE_DEPS`), and a canvas is
    *  unbounded in tiles. Through {@link foldEach} each tile is tracked on its
    *  OWN row memo, and the three readings below cost one source each.
    *
@@ -290,7 +294,7 @@ const TerminalCanvas: Component<{
     { name: "allRecordsSettled" },
   );
   // The ECHO edge. A tile this canvas default-placed leaves the map when its
-  // own layout lands (the `onLayoutChange` write, then the server's echo), and
+  // own layout lands (the layout write, then the server's echo), and
   // that only happens if placement WAKES on it. Counting the tiles with no
   // layout of their own is the narrowest edge that does: it ticks when a tile
   // gains or loses a layout — never when an already-placed tile's layout VALUE
@@ -386,7 +390,7 @@ const TerminalCanvas: Component<{
     };
   }
 
-  // Which derived defaults have been reported through `onLayoutChange`. A
+  // Which derived defaults have been reported through `planLayoutChange`. A
   // plain set, not state: it answers "has this tile's first write gone out",
   // which nothing renders, and the derived default stands either way until the
   // echo replaces it. Dead ids are dropped with their pending entries above.
@@ -461,7 +465,7 @@ const TerminalCanvas: Component<{
     // drag's transform has reset to 0 but getLayout still returns the
     // pre-drag position.
     setPendingLayout(id, next);
-    props.onLayoutChange(id, next);
+    props.planLayoutChange(id)(next);
   }
 
   /** Start resizing a tile from the given edge or corner. The gesture is
@@ -480,7 +484,7 @@ const TerminalCanvas: Component<{
     setPending: previewPendingLayout,
     commit: (id, layout) => {
       setPendingLayout(id, layout);
-      props.onLayoutChange(id as TileId, layout);
+      props.planLayoutChange(id as TileId)(layout);
     },
   };
   function startResize(
@@ -787,7 +791,7 @@ const TerminalCanvas: Component<{
                           y: viewport.snapToGrid(origin.y + dy),
                         };
                         setPendingLayout(id, next);
-                        props.onLayoutChange(id, next);
+                        props.planLayoutChange(id)(next);
                       },
                     };
                   }}

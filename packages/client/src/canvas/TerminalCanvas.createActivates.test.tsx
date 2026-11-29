@@ -338,7 +338,6 @@ it("lands the selection on a terminal created beside an existing tile", async ()
       <TerminalCanvas
         tileIds={tileStore.tileIds()}
         getLayout={(id) => tileStore.getLayout(id)}
-        onLayoutChange={(id, layout) => tileStore.setLayout(id, layout)}
         // THE REAL WRITER — the registry's two-phase layout seam.
         planLayoutChange={tileStore.planSetLayout}
         onSelect={(id) => tileStore.activate(id)}

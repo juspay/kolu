@@ -730,7 +730,7 @@ function viewPorts(
     takeAutoSwitch: view.takeAutoSwitch,
     noteAutoSwitch: (id: TerminalId) => {
       panned.push(id);
-      view.noteAutoSwitch(id);
+      view.clearUnread(id);
     },
     planActivate: (id: TerminalId | null) => () => {
       panned.push(id);
@@ -756,14 +756,16 @@ describe("the derived auto-switch's one-shot", () => {
       dispose,
       view: createViewState(
         LOCAL_HOST,
-        () => ({ kind: "top-level" }),
+        {
+          placementOf: () => ({ kind: "top-level" }),
+          tileIds: census,
+          terminalKeys: census,
+          // A census, as far as this host knows: the arming below is the
+          // unviewed-host shape, not a supervised drain (which the derivation
+          // now gates out).
+          listIsCensus: () => true,
+        },
         () => null,
-        census,
-        census,
-        // A census, as far as this host knows: the arming below is the
-        // unviewed-host shape, not a supervised drain (which the derivation
-        // now gates out).
-        () => true,
       ),
     }));
     held.view.writeFocus({ id: c, tileHint: c });

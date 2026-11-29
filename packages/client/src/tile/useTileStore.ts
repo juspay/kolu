@@ -131,7 +131,6 @@ export const useTileStore = createSharedRoot(() => {
     activate,
     /** Tile-level/system landing with no explicit pane target. */
     activateVisiblePane: store.activate,
-    planActivateVisiblePane: store.planActivate,
     setActiveSilently: store.setActiveSilently,
   };
 });

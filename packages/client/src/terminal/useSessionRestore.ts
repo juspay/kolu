@@ -93,8 +93,8 @@ export function useSessionRestore(deps: { store: TerminalStore }) {
 
   /** EVERY LISTED TERMINAL'S COMPOSED RECORD, one row per id. Hydration reads
    *  `parentId` and `subPanel` off the record for every terminal in the list,
-   *  and a record read costs two store nodes before any field — `WIDE_SCOPE_DEPS`
-   *  at about 100 panes on the effect's own compute. A row holds its id's
+   *  and a record read costs store nodes before any field, so the effect's
+   *  own compute went wide (`WIDE_SCOPE_DEPS`). A row holds its id's
    *  record; the compute reads the joined list and compares its LENGTH against
    *  the list's, which is the same "every record has arrived" gate the loop was.
    *  A row reads `undefined` for a PARKED (restore-card) record as well as a
@@ -381,7 +381,7 @@ export function useSessionRestore(deps: { store: TerminalStore }) {
     // no effect relaying the metadata census into the signal the app shell, the
     // canvas and the command palette all read. What stays is the ONE side
     // effect of that activation which is not derivable: the unread mark
-    // (`createViewState.noteSeededActivation`). The host's active-terminal
+    // (`createViewState.clearUnread`). The host's active-terminal
     // report is an effect over the active tile the derivation already moved,
     // and the VISIT is not written here either — a landing the derivation
     // made is FOLDED from the focus fact (`createViewState.derivedLandings`)

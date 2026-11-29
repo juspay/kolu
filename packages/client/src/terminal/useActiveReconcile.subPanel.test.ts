@@ -137,16 +137,18 @@ function mount(initial: {
   const dispose = createRoot((disposeRoot) => {
     const view = createViewState(
       LOCAL_HOST,
-      (id) =>
-        parents()[id] === undefined
-          ? { kind: "missing" }
-          : parents()[id] === null
-            ? { kind: "top-level" }
-            : { kind: "split", parentId: parents()[id] as TerminalId },
+      {
+        placementOf: (id) =>
+          parents()[id] === undefined
+            ? { kind: "missing" }
+            : parents()[id] === null
+              ? { kind: "top-level" }
+              : { kind: "split", parentId: parents()[id] as TerminalId },
+        tileIds: () => ids().filter((id) => parents()[id] === null),
+        terminalKeys: ids,
+        listIsCensus: () => true,
+      },
       () => null,
-      () => ids().filter((id) => parents()[id] === null),
-      ids,
-      () => true,
     );
     h.view = view;
     // THE VICTIM, as the tile renders it: which split is on screen is the
@@ -183,7 +185,7 @@ function mount(initial: {
           {
             activeId: view.activeId,
             takeAutoSwitch: view.takeAutoSwitch,
-            noteAutoSwitch: view.noteAutoSwitch,
+            noteAutoSwitch: view.clearUnread,
             planActivate: (next) => () => {
               view.writeFocus(
                 next === null ? null : { id: next, tileHint: next },

@@ -10,8 +10,8 @@
  *  It takes the LIVE TILE LIST rather than a metadata reader, which is the
  *  whole reason it is its own function. `.filter` does not short-circuit, so a
  *  reader asking each row's record subscribed the tip's effect to two store
- *  leaves per row of every card it had to look at — past Solid's 200-source
- *  `WIDE_SCOPE_DEPS` judge at about 67 rows. The store folds that question once
+ *  leaves per row of every card it had to look at, which goes wide on a busy
+ *  host (`WIDE_SCOPE_DEPS`). The store folds that question once
  *  (`useTerminalStore.liveTileIds`); this is a plain set membership over the
  *  answer. */
 

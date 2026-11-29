@@ -46,11 +46,11 @@ export interface ParentEdgeRow {
  *  the `equals` gate (host switch OR membership/parentId change) are owned here
  *  so the two siblings share one construction, not two byte-identical copies.
  *
- *  The edges are read ONE TERMINAL AT A TIME ({@link foldEach}): an edge costs
- *  two store nodes, so a snapshot that read the fleet itself was subscribed to
- *  500 sources at 250 panes — `WIDE_SCOPE_DEPS`, which Solid's development
- *  build raises past 200. What this memo reads is the joined list, plus the
- *  host key. */
+ *  The edges are read ONE TERMINAL AT A TIME ({@link foldEach}): an edge
+ *  costs store nodes per terminal, so a snapshot that read the fleet itself
+ *  went wide (`WIDE_SCOPE_DEPS`; `dev/skills/kolu-client/SKILL.md` owns the
+ *  threshold) on a host with many panes. What this memo reads is the joined
+ *  list, plus the host key. */
 export function createHostScopedParentSnapshot<V extends TerminalId | null>(
   /** The snapshot's name in dev diagnostics. Its rows are `<name>.edge.row`. */
   name: string,

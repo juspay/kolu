@@ -81,7 +81,6 @@ vi.mock("../tile/useTileStore", () => ({
     contentOf: (id: string) => ({ kind: "terminal", terminalId: id }),
     isActiveTile: (id: string) => id === tiles.active(),
     activeId: () => tiles.active(),
-    planActivateVisiblePane: () => () => {},
   }),
 }));
 vi.mock("../hostScope/activeWire", () => {
@@ -155,7 +154,6 @@ it("settles a host switch onto a new tile in one resolver pass", () => {
       <TerminalCanvas
         tileIds={tileIds()}
         getLayout={(id) => saved.get(id)}
-        onLayoutChange={() => {}}
         planLayoutChange={() => () => {}}
         onSelect={() => {}}
         onClose={() => {}}

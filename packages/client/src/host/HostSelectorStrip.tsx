@@ -761,8 +761,8 @@ const HostSelectorStrip: Component = () => {
   // The twins the observer holds are ONE list in ONE signal, not a store
   // keyed by host: `createResizeObserver` reads its target inside an effect's
   // compute, so a store read per host made that effect's source count the
-  // pool's size — past Solid's 200-source `WIDE_SCOPE_DEPS` judge at a few
-  // hundred hosts. Each twin joins and leaves the list from its own ref.
+  // pool's size — wide for a large pool (`WIDE_SCOPE_DEPS`). Each twin joins
+  // and leaves the list from its own ref.
   const [measureEls, setMeasureEls] = createSignal<readonly HTMLDivElement[]>(
     [],
   );
@@ -779,8 +779,8 @@ const HostSelectorStrip: Component = () => {
 
   // ONE ROW PER HOST, joined a chunk at a time. Each chip's measured width is
   // its own store leaf, so a single memo mapping the pool took a source per
-  // host — a pool a couple of hundred deep put this scope past Solid's
-  // 200-source `WIDE_SCOPE_DEPS` judge, and every measurement tick re-ran the
+  // host — a deep pool put this scope past the wide-scope judge
+  // (`WIDE_SCOPE_DEPS`), and every measurement tick re-ran the
   // whole fit. A row re-runs for its own chip alone.
   const chipFits = foldEach(
     "hostStrip.chipFits",
@@ -944,17 +944,9 @@ const HostSelectorStrip: Component = () => {
             // This twin joins the observed list on its ref and leaves it when
             // the item's render owner hands the element back, so a departed
             // host leaves no element for the measuring observer to hold.
-            let twin: HTMLDivElement | undefined;
             const measureRef = refWithRelease<HTMLDivElement>(
-              (el) => {
-                twin = el;
-                setMeasureEls((els) => [...els, el]);
-              },
-              () => {
-                const gone = twin;
-                twin = undefined;
-                setMeasureEls((els) => els.filter((el) => el !== gone));
-              },
+              (el) => setMeasureEls((els) => [...els, el]),
+              (el) => setMeasureEls((els) => els.filter((x) => x !== el)),
             );
             return (
               <div ref={measureRef} data-host-key={key} class="shrink-0">

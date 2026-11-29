@@ -717,7 +717,6 @@ const App: Component = () => {
                           <TerminalCanvas
                             tileIds={tileStore.tileIds()}
                             getLayout={tileStore.getLayout}
-                            onLayoutChange={tileStore.setLayout}
                             planLayoutChange={tileStore.planSetLayout}
                             onAutoArrange={arrange.handleCanvasAutoArrange}
                             onSelect={tileStore.setActiveSilently}

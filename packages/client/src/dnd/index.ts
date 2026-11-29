@@ -25,6 +25,7 @@ export {
   transformCss,
   transformStyle,
 } from "./draggable";
+export { type PinnedId, pinnedId } from "./pinnedId";
 export {
   createSortable,
   type SortableHandle,

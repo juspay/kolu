@@ -55,7 +55,6 @@ vi.mock("../tile/useTileStore", () => ({
     activeId: () => activeTile(),
     activate: () => {},
     tileIds: () => tiles.ids(),
-    planActivateVisiblePane: () => () => {},
   }),
 }));
 vi.mock("../terminal/useTerminalStore", () => ({
@@ -170,7 +169,6 @@ it("mounts the desktop canvas with no location-less strict read", () => {
       <TerminalCanvas
         tileIds={[TILE]}
         getLayout={() => tileLayout()}
-        onLayoutChange={() => {}}
         planLayoutChange={() => () => {}}
         onSelect={() => {}}
         onClose={() => {}}

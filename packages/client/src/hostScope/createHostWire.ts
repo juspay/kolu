@@ -84,9 +84,11 @@ const NO_IDS: readonly TerminalId[] = [];
  *  boundary (TS2883). */
 type PadiEntry = ReturnType<typeof padiMap.entry>;
 
-/** One host's retained wire subscriptions. Its members are read through
- *  `activeScope().wire` by the exported facades and the metadata/daemon readers. */
-export interface HostWire {
+/** WHAT ONE HOST'S CENSUS PUBLISHES — the four facts the host's selection is
+ *  a function of (`createViewState` takes exactly this), folded once here and
+ *  read by everyone. They rev together: a new census fact is a field here,
+ *  not another parameter threaded through the view. */
+export interface HostCensus {
   /** The host's KEY LIST as the stream answers it — every id the registry
    *  holds, tiles, splits and parked rows alike, and `undefined` until it has
    *  answered at all.
@@ -96,24 +98,15 @@ export interface HostWire {
    *  does not, so "the host no longer has this id" is answerable here a
    *  daemon round trip before the composed records land. `createViewState`'s
    *  visit prune reads it for exactly that reason. */
-  terminalKeys: Subscription<TerminalId[]>;
-  terminals: ReturnType<PadiEntry["collections"]["terminals"]["use"]>;
-  session: ReturnType<PadiEntry["cells"]["session"]["use"]>;
-  /** WHETHER THIS HOST'S TERMINAL LIST IS A CENSUS — padi's own `roster`
-   *  standing (`padiSurface` 7.4). Retained beside the list it qualifies,
-   *  because every reader that concludes an ABSENCE from `terminalKeys` needs
-   *  both in the same breath (`listIsAuthoritative`, the fleet standing). */
-  roster: ReturnType<PadiEntry["cells"]["roster"]["use"]>;
-  /** The READING of that pair — whether this host's list can be trusted as a
-   *  COMPLETE census right now. The one authority fact the removal reconcile
-   *  suppresses its eviction writes on and the focus derivation gates its
-   *  auto-switch on, so a supervised recycle's drain cannot be read as a
-   *  departure by one of them and not the other. `listIsAuthoritative`
-   *  (`kaval/useDaemonStatus`) is this for the ACTIVE host, conjoined with
-   *  the link-liveness leg. */
+  terminalKeys: Accessor<readonly TerminalId[] | undefined>;
+  /** Whether this host's list can be trusted as a COMPLETE census right now —
+   *  the reading of padi's own `roster` standing (`padiSurface` 7.4). The one
+   *  authority fact the removal reconcile suppresses its eviction writes on
+   *  and the focus derivation gates its auto-switch on, so a supervised
+   *  recycle's drain cannot be read as a departure by one of them and not the
+   *  other. `listIsAuthoritative` (`kaval/useDaemonStatus`) is this for the
+   *  ACTIVE host, conjoined with the link-liveness leg. */
   listIsCensus: Accessor<boolean>;
-  activityFeed: ReturnType<PadiEntry["cells"]["activityFeed"]["use"]>;
-  daemonStatus: ReturnType<PadiEntry["collections"]["daemonStatus"]["use"]>;
   /** Pure placement lookup over this host's retained terminal collection. */
   placementOf: (id: TerminalId) => LivePlacement;
   /** This host's live TOP-LEVEL tiles, in the server's census order.
@@ -124,15 +117,31 @@ export interface HostWire {
    *  which tiles it has never seen" is a function of this census. Parked
    *  registry rows are restore-card entries, not tiles, so they are dropped
    *  exactly as `createBootPick` drops them. */
+  tileIds: Accessor<readonly TerminalId[]>;
+}
+
+/** One host's retained wire subscriptions. Its members are read through
+ *  `activeScope().wire` by the exported facades and the metadata/daemon readers. */
+export interface HostWire extends HostCensus {
+  terminalKeys: Subscription<TerminalId[]>;
   tileIds: Accessor<TerminalId[]>;
+  terminals: ReturnType<PadiEntry["collections"]["terminals"]["use"]>;
+  session: ReturnType<PadiEntry["cells"]["session"]["use"]>;
+  /** WHETHER THIS HOST'S TERMINAL LIST IS A CENSUS — padi's own `roster`
+   *  standing (`padiSurface` 7.4). Retained beside the list it qualifies,
+   *  because every reader that concludes an ABSENCE from `terminalKeys` needs
+   *  both in the same breath (`listIsAuthoritative`, the fleet standing). */
+  roster: ReturnType<PadiEntry["cells"]["roster"]["use"]>;
+  activityFeed: ReturnType<PadiEntry["cells"]["activityFeed"]["use"]>;
+  daemonStatus: ReturnType<PadiEntry["collections"]["daemonStatus"]["use"]>;
   /** The PARENT EDGE of every record this host has delivered — `null` for a
    *  top-level tile — in the server's census order, and absent for an id
    *  whose record has not arrived or is parked.
    *
-   *  Published beside {@link tileIds} because the boot pick needs the same
-   *  edge to resolve a deep link's target tile and to know that the census is
-   *  COMPLETE (`size` against the key list), and re-walking the records there
-   *  would put every one of them on that memo. */
+   *  Published beside {@link HostCensus.tileIds} because the boot pick needs
+   *  the same edge to resolve a deep link's target tile and to know that the
+   *  census is COMPLETE (`size` against the key list), and re-walking the
+   *  records there would put every one of them on that memo. */
   tileParents: Accessor<ReadonlyMap<TerminalId, TerminalId | null>>;
 }
 
