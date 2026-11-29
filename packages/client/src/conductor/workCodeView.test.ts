@@ -7,7 +7,7 @@ import { Effect } from "effect";
 import { ConductorRefused } from "kolu-common/conductorErrors";
 import type { WorkCodeView } from "kolu-common/works";
 import type { WorkId } from "kolu-work";
-import { createRoot, flush } from "solid-js";
+import { createEffect, createRoot, flush } from "solid-js";
 import type { CodeViewState } from "../code-view/codeViewState";
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -187,5 +187,56 @@ describe("a work's Code view in the browser", () => {
     const again = stateFor(work);
     expect(again.selectedFile("browse")).toBeNull();
     expect(again.canNavigateBack()).toBe(false);
+  });
+
+  /** THE VIEW IS KEPT IN STEP WITH THE WORKS, IN THE STORE'S OWN DERIVE.
+   *  The reader counted is the real one — the selection the Code view
+   *  draws — over three moves of the works list. */
+  it("wakes the view's reader once per move of the works list", async () => {
+    const work = "branch:local/%2Fsrv%2Fcode%2Fkestrel/one" as WorkId;
+    h.setWorks([work]);
+    const state = stateFor(work);
+    await settle();
+    state.setSelectedFile("browse", "notes.md");
+    flush();
+
+    const seen: Array<string | null> = [];
+    const stop = createRoot((dispose) => {
+      createEffect(
+        () => state.selectedFile("browse"),
+        (file) => {
+          seen.push(file);
+        },
+      );
+      return dispose;
+    });
+    flush();
+    takeSolidDiagnostics();
+    expect(seen, "what the view shows now").toEqual(["notes.md"]);
+
+    // CHANGE 1 — another work joins: this one's view is untouched, and
+    // nothing wakes for it.
+    h.setWorks([work, "branch:local/%2Fsrv%2Fcode%2Fkestrel/two" as WorkId]);
+    await settle();
+    expect(seen, "a work joining is not this work's business").toEqual([
+      "notes.md",
+    ]);
+
+    // CHANGE 2 — this work goes: its view goes with it, in one pass.
+    h.setWorks([]);
+    await settle();
+    expect(seen, "the view went with the work").toEqual(["notes.md", null]);
+
+    // CHANGE 3 — the same branch is opened again: a fresh view, no wake.
+    h.setWorks([work]);
+    await settle();
+    expect(seen, "nothing came back").toEqual(["notes.md", null]);
+    expect(
+      takeSolidDiagnostics().map(
+        (event) => `[${event.severity ?? "none"}] ${event.code}`,
+      ),
+      "three moves of the works list",
+    ).toEqual([]);
+    stop();
   });
 });

@@ -40,8 +40,33 @@ import { runAction } from "../runAction";
 import { app } from "../wire";
 import { useWorkKeys } from "./useWorks";
 
-/** The views this browser has written, by work — the layer read first. */
-const [written, setWritten] = createStore<Record<WorkId, WorkCodeView>>({});
+/** The views this browser has written, by work — the layer read first, and
+ *  a DERIVATION of which works there are.
+ *
+ *  A WORK THAT GOES TAKES ITS VIEW WITH IT, here as on kolu-server. A work's
+ *  id is its branch, so the same branch opened again later is the same id:
+ *  without this, a declined work (or one off the finished list) would come
+ *  back holding this browser's old view and history and write the old view
+ *  back on the next click. Said once, in the store's own derive rather than
+ *  an effect pruning it afterwards: every id the works mirror no longer
+ *  holds is let go of — its write and its history — in the pass the works
+ *  move, and the writes below stand across every derive pass.
+ *
+ *  MEMBERSHIP ALONE ({@link useWorkKeys}): which works there are is the
+ *  whole question here, so this reads no record and nothing it holds grows
+ *  with the fleet. In a shared root, so it is built when the first view of a
+ *  work asks for it and app-lifetime from then on. */
+const views = createSharedRoot(() => {
+  const keys = useWorkKeys();
+  return createStore<Record<WorkId, WorkCodeView>>((draft) => {
+    const live = new Set<string>(keys());
+    for (const id of Object.keys(draft)) {
+      if (live.has(id)) continue;
+      delete draft[id as WorkId];
+      histories.forget(id as WorkId);
+    }
+  }, {});
+});
 
 /** ... and the ones kolu-server keeps: one subscription for the app. */
 const served = createSharedRoot(() => app.collections.workCodeViews.use());
@@ -49,38 +74,10 @@ const served = createSharedRoot(() => app.collections.workCodeViews.use());
 /** Back/forward per work, with the root it was recorded under. */
 const histories = createCodeHistories<WorkId>();
 
-/** A WORK THAT GOES TAKES ITS VIEW WITH IT, here as on kolu-server. A work's
- *  id is its branch, so the same branch opened again later is the same id:
- *  without this, a declined work (or one off the finished list) would come
- *  back holding this browser's old view and history and write the old view
- *  back on the next click. Said once: every id the works mirror held and no
- *  longer holds is let go of — its write and its history. Started by the
- *  first view of a work, and app-lifetime from then on.
- *
- *  MEMBERSHIP ALONE ({@link useWorkKeys}): which works there are is the whole
- *  question here, so this reads no record and nothing it holds grows with
- *  the fleet. */
-const forgetGoneWorks = createSharedRoot(() => {
-  const keys = useWorkKeys();
-  createEffect(
-    () => new Set(keys()),
-    (now, before) => {
-      if (before === undefined) return;
-      for (const id of before) {
-        if (now.has(id)) continue;
-        setWritten((all) => {
-          delete all[id];
-        });
-        histories.forget(id);
-      }
-    },
-  );
-});
-
 /** The view as it stands: this browser's write, else the one kolu keeps,
  *  else where a fresh pane stands. */
 function viewOf(work: WorkId): WorkCodeView {
-  return written[work] ?? served().byKey(work)?.() ?? DEFAULT_WORK_CODE_VIEW;
+  return views()[0][work] ?? served().byKey(work)?.() ?? DEFAULT_WORK_CODE_VIEW;
 }
 
 /** A held record AS A DRAFT: the decoded view type is readonly, and the store
@@ -109,7 +106,7 @@ function write(
   next: WorkCodeView,
   mutate: (draft: WorkCodeDraft) => void,
 ): void {
-  setWritten((all) => {
+  views()[1]((all) => {
     const held = all[work];
     if (held) mutate(held as WorkCodeDraft);
     else all[work] = next;
@@ -171,7 +168,6 @@ export function workCodeState(
   work: WorkId,
   lister: Accessor<CodeLister | null>,
 ): CodeViewState {
-  forgetGoneWorks();
   // READ ONCE: the record the writers start from. Every one after it arrives
   // through the effect below or through a write of this face's own.
   let standing = untrack(() => plainView(work));
