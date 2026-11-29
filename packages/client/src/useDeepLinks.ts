@@ -29,7 +29,7 @@ import { makeEventListener } from "@solid-primitives/event-listener";
 import { decodeHostKey, encodeHostKey } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
 import type { WorkId } from "kolu-work";
-import { createEffect, createSignal, onSettled } from "solid-js";
+import { createEffect, createSignal, onSettled, untrack } from "solid-js";
 import { toast } from "solid-sonner";
 import { match } from "ts-pattern";
 import { showWork } from "./conductor/workListing";
@@ -447,7 +447,19 @@ export function useDeepLinks(): void {
       // The sensor answered: no repo. A verdict, not a wait — say so now.
       if (route.kind === "code" && facts.gitKind === "none")
         return { kind: "noRepo" };
-      return { kind: "enact", apply: planEnact(route, facts) };
+      // THE PLAN IS A SAMPLE, not a subscription — the repo's own rule for a
+      // plan taken inside a compute (`codeViewState.ts:131-135` states it,
+      // `useAdoptNewSplit.ts:128` does it). The landing reads where the focus
+      // stands and whether this tile has chrome (`useSubPanel.planPaneFocus`)
+      // and then WRITES both: the focus, and — when the focus already stands
+      // on the target — the refocus count, which creates that very chrome
+      // entry. Tracked, this effect subscribes to its own writes and runs
+      // twice for one link (`EFFECT_WRITES_OWN_SOURCE`). The link is enacted
+      // ONCE, when its target is known to exist; where the focus stood at that
+      // moment is a reading, not a reason to enact again. The gating reads
+      // above stay TRACKED — membership, the census and the record are what
+      // this gate waits on.
+      return { kind: "enact", apply: untrack(() => planEnact(route, facts)) };
     },
     (verdict) => {
       match(verdict)
