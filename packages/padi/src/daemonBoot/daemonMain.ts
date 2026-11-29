@@ -572,7 +572,7 @@ function bootLocalEndpoint(params: {
         // that has had its chance) and rides the same process-lifetime signal.
         const stopSupervision = startKavalSupervision({
           stateRoot: params.stateRoot,
-          log: params.log,
+          log: padiLog,
           onRecovered: () =>
             setAutoRecovered(encodeHostLocation(LOCAL_LOCATION)),
         });
