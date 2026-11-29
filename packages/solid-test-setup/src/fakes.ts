@@ -9,7 +9,11 @@
  * - {@link installResizeObserver}: a recording `ResizeObserver`, plus a layout
  *   table. A test asks which elements were observed, sets an element's size,
  *   and delivers the sizes to the observers holding that element — the order a
- *   browser has: the element is observed first, its size arrives after.
+ *   browser has: the element is observed first, its size arrives after. An
+ *   element carries TWO boxes, as a real one does: the content box every
+ *   `contentRect` reports, and the border box `borderBoxSize`,
+ *   `getBoundingClientRect` and `offsetWidth` report. Code that measures a
+ *   padded element through the wrong box is then wrong here too.
  * - {@link installDocumentFonts}: `document.fonts`, whose `load` resolves at
  *   once. happy-dom has none, and the terminal kit awaits a face before it
  *   constructs.
@@ -21,10 +25,20 @@
 
 import { vi } from "vitest";
 
-/** A laid-out size, as `getBoundingClientRect` and `contentRect` report it. */
+/** A laid-out size: the content box, and the border box around it when
+ *  padding or a border makes the element bigger than its content.
+ *
+ *  `width`/`height` are the CONTENT box — `contentRect` and `contentBoxSize`.
+ *  `borderWidth`/`borderHeight` are the BORDER box — `borderBoxSize`,
+ *  `getBoundingClientRect`, `offsetWidth`/`offsetHeight` — and default to the
+ *  content box, which is what an element with no padding and no border
+ *  measures. The padding box between them is not modelled: `clientWidth` and
+ *  `clientHeight` answer the content box. */
 export interface LayoutSize {
   width: number;
   height: number;
+  borderWidth?: number;
+  borderHeight?: number;
 }
 
 type Entry = {
@@ -44,7 +58,10 @@ class RecordingResizeObserver {
   ) {
     world.live.add(this);
   }
-  observe(el: Element): void {
+  /** The `box` option is accepted and ignored, as the platform allows: it
+   *  picks which box's change NOTIFIES, and every entry carries all of them
+   *  either way. A test that delivers decides when a frame lands. */
+  observe(el: Element, _options?: ResizeObserverOptions): void {
     this.targets.add(el);
   }
   unobserve(el: Element): void {
@@ -72,8 +89,12 @@ class RecordingResizeObserver {
   }
 }
 
-function entryFor(target: Element, { width, height }: LayoutSize): Entry {
-  const box = [{ inlineSize: width, blockSize: height }];
+function entryFor(
+  target: Element,
+  { width, height, borderWidth, borderHeight }: LayoutSize,
+): Entry {
+  const border = borderWidth ?? width;
+  const borderBlock = borderHeight ?? height;
   return {
     target,
     contentRect: {
@@ -87,9 +108,27 @@ function entryFor(target: Element, { width, height }: LayoutSize): Entry {
       bottom: height,
       toJSON: () => ({}),
     },
-    borderBoxSize: box,
-    contentBoxSize: box,
-    devicePixelContentBoxSize: box,
+    borderBoxSize: [{ inlineSize: border, blockSize: borderBlock }],
+    contentBoxSize: [{ inlineSize: width, blockSize: height }],
+    devicePixelContentBoxSize: [{ inlineSize: width, blockSize: height }],
+  };
+}
+
+/** The rect `getBoundingClientRect` answers: the BORDER box, as a browser's
+ *  does. */
+function borderRect(size: LayoutSize): DOMRectReadOnly {
+  const width = size.borderWidth ?? size.width;
+  const height = size.borderHeight ?? size.height;
+  return {
+    x: 0,
+    y: 0,
+    top: 0,
+    left: 0,
+    width,
+    height,
+    right: width,
+    bottom: height,
+    toJSON: () => ({}),
   };
 }
 
@@ -103,8 +142,10 @@ export interface ResizeWorld {
   isObserved(el: Element): boolean;
   /** Every element any live observer holds. */
   observed(): Set<Element>;
-  /** Lay `el` out at `size`: its `getBoundingClientRect`, `clientWidth` and
-   *  `clientHeight` answer it from now on. Delivers nothing by itself. */
+  /** Lay `el` out at `size`: its `getBoundingClientRect`, `offsetWidth` and
+   *  `offsetHeight` answer the border box, its `clientWidth` and
+   *  `clientHeight` the content box, and the observers holding it report
+   *  both boxes. Delivers nothing by itself. */
   setSize(el: Element, size: LayoutSize): void;
   /** Deliver the current sizes to every observer holding a laid-out element
    *  (or only `els`, when given) — one callback per observer, as a browser
@@ -128,11 +169,11 @@ export function installResizeObserver(): ResizeWorld {
     setSize: (el, size) => {
       world.sizes.set(el, size);
       const { width, height } = size;
+      const border = borderRect(size);
       Object.defineProperties(el, {
-        getBoundingClientRect: {
-          configurable: true,
-          value: () => entryFor(el, size).contentRect,
-        },
+        getBoundingClientRect: { configurable: true, value: () => border },
+        offsetWidth: { configurable: true, get: () => border.width },
+        offsetHeight: { configurable: true, get: () => border.height },
         clientWidth: { configurable: true, get: () => width },
         clientHeight: { configurable: true, get: () => height },
       });

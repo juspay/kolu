@@ -85,6 +85,20 @@ const CHIP_BUTTON = `${CHIP} cursor-pointer bg-accent [:root:not(.dark)_&]:bg-[c
 /** The space between two chips, px. */
 const CHIP_GAP = 6;
 
+/** A chip is measured BY ITS BORDER BOX: `CHIP` carries `px-[10px]`, and the
+ *  row it has to fit in holds the whole box, padding and all. The observer's
+ *  own `rect` argument is `contentRect`, 20px short of what a chip occupies —
+ *  enough to seat a chip that then overflows the `shrink-0` row. */
+const BORDER_BOX: ResizeObserverOptions = { box: "border-box" };
+/** The observed element's border-box width, from the entry every
+ *  `ResizeObserver` carries whichever box it watches. */
+function borderWidth(entry: ResizeObserverEntry): number {
+  const [size] = entry.borderBoxSize;
+  if (size === undefined)
+    throw new Error("TileTip: a resize entry with no border box");
+  return size.inlineSize;
+}
+
 /** The bar's open and folded motion: 220ms, ease-out, off under reduced
  *  motion. */
 const POP =
@@ -312,19 +326,24 @@ const ChipRow: Component<{
   const [twins, setTwins] = createSignal<readonly HTMLElement[]>([]);
   createResizeObserver(
     () => [...twins()],
-    (rect, el) => {
+    (_rect, el, entry) => {
       const label = el.dataset.chipLabel;
       if (label !== undefined)
         setChipWidths((widths) => {
-          widths[label] = rect.width;
+          widths[label] = borderWidth(entry);
         });
     },
+    BORDER_BOX,
   );
   /** The `+N` twin, measured on its own: its width is what the fit reserves
    *  once the chips stop fitting, and it changes with the number it shows. */
   const [plusTwin, setPlusTwin] = createSignal<HTMLElement>();
   const [plusWidth, setPlusWidth] = createSignal<number>();
-  createResizeObserver(plusTwin, (rect) => setPlusWidth(rect.width));
+  createResizeObserver(
+    plusTwin,
+    (_rect, _el, entry) => setPlusWidth(borderWidth(entry)),
+    BORDER_BOX,
+  );
 
   const [moreEl, setMoreEl] = createSignal<HTMLButtonElement>();
   const [menuOpen, setMenuOpen] = createSignal(false);

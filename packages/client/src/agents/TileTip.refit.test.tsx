@@ -140,19 +140,29 @@ const AGENTS = {
 let dispose: (() => void) | undefined;
 let host: HTMLDivElement;
 
-/** Every chip twin measures the same; the `+N` twin is narrower. */
+/** Every chip twin's CONTENT measures the same; the `+N` twin is narrower. */
 const CHIP_WIDTH = 60;
 const PLUS_WIDTH = 40;
 
 /** Lay the row out at `rowWidth` and every twin at its own width, then
- *  deliver — the order a browser has: observed first, sized after. */
-function deliver(rowWidth: number): void {
+ *  deliver — the order a browser has: observed first, sized after.
+ *
+ *  `padding` is what a chip's `px-[10px]` adds around its text: the twins'
+ *  border boxes are that much wider than their content boxes, and the row a
+ *  chip has to fit in holds the border box. */
+function deliver(rowWidth: number, padding = 0): void {
+  const padded = (width: number) => ({
+    width,
+    height: 24,
+    borderWidth: width + padding,
+    borderHeight: 24 + padding,
+  });
   for (const el of world.observed()) {
     if (el instanceof HTMLElement && el.dataset.chipLabel !== undefined)
-      world.setSize(el, { width: CHIP_WIDTH, height: 24 });
+      world.setSize(el, padded(CHIP_WIDTH));
     else if (el.getAttribute("data-testid") === "tile-tip-chips")
       world.setSize(el, { width: rowWidth, height: 24 });
-    else world.setSize(el, { width: PLUS_WIDTH, height: 24 });
+    else world.setSize(el, padded(PLUS_WIDTH));
   }
   world.deliver();
   flush();
@@ -259,5 +269,34 @@ it("answers each CHANGED chip list with its own fit, never the last one's", () =
   deliver(200);
   expect(chips()).toEqual(["claude", "codex"]);
   expect(more()?.textContent).toBe("+2");
+  expect(diagnostics()).toEqual([]);
+});
+
+it("seats chips by the box they occupy, padding and all", () => {
+  mount();
+  // A chip's `px-[10px]` makes its border box 20px wider than its text: an
+  // 80px chip whose content measures 60, beside a `+N` of 60 over 40.
+  //
+  // 200px of row holds ONE chip beside the `+N`: 80 + 6 + 60 = 146, where a
+  // second takes 80 + 6 + 80 + 6 + 60 = 232. Measured by the content box the
+  // same row looks to hold two (60 + 6 + 60 + 6 + 40 = 172), and the row is
+  // `shrink-0`, so the chip that does not fit overflows the tip.
+  deliver(200, 20);
+
+  expect(chips()).toEqual(["claude"]);
+  expect(more()?.textContent).toBe("+4");
+  expect(diagnostics()).toEqual([]);
+
+  // Wide enough for every border box: 5×80 + 4×6 = 424.
+  deliver(430, 20);
+  expect(chips()).toEqual(HARNESSES);
+  expect(more()).toBeNull();
+  expect(diagnostics()).toEqual([]);
+
+  // 420 is 4px short of that, so the last chip folds: 4×80 + 3×6 = 338, and
+  // 338 + 6 + 60 = 404 fits.
+  deliver(420, 20);
+  expect(chips()).toEqual(["claude", "codex", "opencode", "pi"]);
+  expect(more()?.textContent).toBe("+1");
   expect(diagnostics()).toEqual([]);
 });

@@ -74,7 +74,15 @@ It has four entries:
   recording `ResizeObserver` on the global and returns a world that answers
   which elements are observed, lays an element out at a size, and delivers
   that size to the observers holding it — observed first, sized after, as a
-  browser orders it. `installDocumentFonts()` gives the document a `fonts`
+  browser orders it. A laid-out element carries TWO boxes, as a real one
+  does: `setSize(el, { width, height })` is the CONTENT box (`contentRect`,
+  `contentBoxSize`, `clientWidth`), and the optional `borderWidth` /
+  `borderHeight` are the BORDER box around it (`borderBoxSize`,
+  `getBoundingClientRect`, `offsetWidth`), defaulting to the content box. A
+  padded element measured through the wrong box is then as wrong here as in
+  the browser. The observe-time `box` option is accepted and ignored, as the
+  platform allows: it picks which box NOTIFIES, and every entry carries all
+  of them. `installDocumentFonts()` gives the document a `fonts`
   whose `load` resolves at once. A test fakes the platform here and never
   replaces `createResizeObserver`, `createElementSize` or another primitive
   with a double: the real primitive reads its target at creation, and only a
