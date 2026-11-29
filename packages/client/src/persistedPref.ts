@@ -111,10 +111,14 @@ function defaultSerialize<T>(value: T): string {
  *  not change what it reads.
  *
  *  WHY THIS STEPS AROUND THE LIBRARY instead of fixing it there: the check is
- *  the library's defect, reported upstream as
- *  solidjs-community/solid-primitives#1149, and no released version removes
- *  it (every release through 5.0.1 carries it). Delete this, and pass the
- *  library's own `storageSync`, on the release that fixes #1149.
+ *  the library's defect, and it lives in `makePersisted`'s own sync handler
+ *  (upstream `packages/storage/src/persisted.ts:277` on `main`), not in
+ *  `storageSync` — so it applies to every sync API, and the library's
+ *  `storageSync` still loses these events. Reported as
+ *  solidjs-community/solid-primitives#1149, closed upstream as already fixed
+ *  and answered there with that line; every release through 5.0.1 carries it.
+ *  Delete this, and pass the library's own `storageSync`, on the release that
+ *  removes the check.
  *
  *  The subscribe half returns its unsubscribe, which `makePersisted` calls from
  *  the disposer it hands back (see {@link persistedPref}). */
