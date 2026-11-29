@@ -94,7 +94,7 @@ describe("a work's Code view in the browser", () => {
     const state = stateFor("w-moves" as WorkId);
     h.shown = () => state.selectedFile("browse");
 
-    state.setSelectedFile("browse", "notes.md");
+    state.planSelectedFile("browse", "notes.md")();
     // A store write is not on screen until the frame it lands in — the frame
     // a person's click is drawn in.
     flush();
@@ -125,9 +125,9 @@ describe("a work's Code view in the browser", () => {
     // census — are shared across this file.
     const state = stateFor("w-leaf" as WorkId);
 
-    state.setSelectedFile("local", "x.ts");
+    state.planSelectedFile("local", "x.ts")();
     flush();
-    state.setSelectedFile("browse", "y.ts");
+    state.planSelectedFile("browse", "y.ts")();
     flush();
 
     await settle();
@@ -141,8 +141,8 @@ describe("a work's Code view in the browser", () => {
     h.refuse = true;
     const state = stateFor("w-refused" as WorkId);
 
-    state.setSelectedFile("browse", "a.md");
-    state.setSelectedFile("browse", "b.md");
+    state.planSelectedFile("browse", "a.md")();
+    state.planSelectedFile("browse", "b.md")();
     await settle();
 
     // The view still says what the person picked.
@@ -173,9 +173,9 @@ describe("a work's Code view in the browser", () => {
     h.setWorks([work]);
     const state = stateFor(work);
     await settle();
-    state.setSelectedFile("browse", "notes.md");
-    state.recordNavigation({ mode: "browse", path: "a.md" });
-    state.recordNavigation({ mode: "browse", path: "notes.md" });
+    state.planSelectedFile("browse", "notes.md")();
+    state.planNavigation({ mode: "browse", path: "a.md" })();
+    state.planNavigation({ mode: "browse", path: "notes.md" })();
     flush();
     expect(state.canNavigateBack()).toBe(true);
 
@@ -197,7 +197,7 @@ describe("a work's Code view in the browser", () => {
     h.setWorks([work]);
     const state = stateFor(work);
     await settle();
-    state.setSelectedFile("browse", "notes.md");
+    state.planSelectedFile("browse", "notes.md")();
     flush();
 
     const seen: Array<string | null> = [];

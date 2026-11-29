@@ -118,6 +118,7 @@ import {
 } from "./codeTabOpenController";
 import {
   codeTabShownSelection,
+  type CodeTabSelectOptions,
   createCodeTabSelect,
 } from "./codeTabSelectionReconcile";
 import type { BrowserLocation, CodeViewState } from "./codeViewState";
@@ -443,16 +444,23 @@ const CodeTab: Component<{
   const selectedPath = (): string | null => props.state.selectedFile(view());
   // The single selection funnel, grounded in the standing inventory frame:
   // see `createCodeTabSelect`. `treeInventory` is declared below, so it is
-  // reached through a thunk.
-  const select = createCodeTabSelect({
+  // reached through a thunk. It PLANS — every read the write needs happens
+  // when the plan is taken — and `select` is the gesture form: plan and run
+  // in one breath, which is what a click is.
+  const planSelect = createCodeTabSelect({
     view,
     inventory: () => {
       const { paths, pending } = treeInventory();
       return { paths, pending };
     },
-    setSelectedFile: (mode, path) => props.state.setSelectedFile(mode, path),
-    recordNavigation: (loc) => props.state.recordNavigation(loc),
+    planSelectedFile: (mode, path) => props.state.planSelectedFile(mode, path),
+    planNavigation: (loc) => props.state.planNavigation(loc),
   });
+  const select = (
+    mode: CodeTabView,
+    path: string | null,
+    opts?: CodeTabSelectOptions,
+  ): void => planSelect(mode, path, opts)();
   const repoSlotKey = createMemo(() => codeTabRepoSlotKey(currentScope()));
 
   // This view's own comment draft and its composer (`createCommentView`),
@@ -724,11 +732,17 @@ const CodeTab: Component<{
     );
   };
 
-  const finishOpenRequest = (
+  /** THE LANDING, PLANNED. The open controller hands its answer over from
+   *  three phases — the handler that raised the request, its own effect's
+   *  COMPUTE, and the fresh read's fibre — and only the writes below may run
+   *  in the effect phase. So everything that READS (the grounding frame, and
+   *  the place the selection is written to) happens HERE, when the plan is
+   *  taken, and what comes back writes and reads nothing. */
+  const planOpenLanding = (
     req: OpenInCodeTabRequest,
     resolved: Exclude<ReturnType<typeof resolveRef>, null>,
     source: CodeTabOpenResolutionSource,
-  ): void => {
+  ): (() => void) => {
     if (resolved.kind === "directory") {
       // A folder ref reveals (expands + scrolls to) the directory in the
       // tree without changing the shown file — selection stays put, and
@@ -742,11 +756,12 @@ const CodeTab: Component<{
       // row to reveal, so the request would be silently consumed with
       // nothing on screen. Clear the search first: the projection falls
       // back to the full tree, the target row exists, and the reveal lands.
-      setSearchQuery("");
-      setRevealDir({ path: resolved.path });
-      setFreshSelection(null);
-      setHandled({ request: req, resolvedPath: null });
-      return;
+      return () => {
+        setSearchQuery("");
+        setRevealDir({ path: resolved.path });
+        setFreshSelection(null);
+        setHandled({ request: req, resolvedPath: null });
+      };
     }
     const rel = resolved.path;
     // Record the front-door open in history *with* its line ref, so a
@@ -759,19 +774,22 @@ const CodeTab: Component<{
     // this ref is safe; only a later USER re-click of the same file reaches
     // `handleSelect`, whose `record` guard keeps it from clobbering the ref.
     // The writes share one microtask flush, so downstream readers see them
-    // together — and that is why the fresh read's proof is handed to `select`
-    // directly: the pin minted on the line above is not yet readable, and the
-    // grounded write would judge a just-proved path against a retained
-    // inventory that has not published it.
-    setFreshSelection(source === "fresh" ? { request: req, path: rel } : null);
-    select(req.scope.mode, rel, {
+    // together — and that is why the fresh read's proof is declared to the
+    // plan directly: the pin the write below mints is not readable by the
+    // grounding, which would otherwise judge a just-proved path against a
+    // retained inventory that has not published it.
+    const seat = planSelect(req.scope.mode, rel, {
       proven: source === "fresh",
       ref:
         req.ref.startLine !== null && req.ref.endLine !== null
           ? { startLine: req.ref.startLine, endLine: req.ref.endLine }
           : undefined,
     });
-    setHandled({ request: req, resolvedPath: rel });
+    return () => {
+      setFreshSelection(source === "fresh" ? { request: req, path: rel } : null);
+      seat();
+      setHandled({ request: req, resolvedPath: rel });
+    };
   };
 
   // Highlight range derives from the consume-once record: if the
@@ -945,7 +963,7 @@ const CodeTab: Component<{
             from.lister,
             from.includeIgnored,
           ),
-    onResolved: finishOpenRequest,
+    planResolved: planOpenLanding,
     onNotFound: (request) => {
       toast.error(`File reference not found: ${request.ref.path}`);
       setFreshSelection(null);

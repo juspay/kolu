@@ -267,14 +267,14 @@ describe("the Code tab's selection funnel", () => {
     const [pending, setPending] = createSignal(init.pending ?? false);
     const seated: Array<{ mode: CodeTabView; path: string | null }> = [];
     const recorded: Array<{ mode: CodeTabView; path: string | null }> = [];
-    const select = createCodeTabSelect({
+    const planSelect = createCodeTabSelect({
       view: () => "browse",
       inventory: () => ({ paths: paths(), pending: pending() }),
-      setSelectedFile: (mode, path) => seated.push({ mode, path }),
-      recordNavigation: (loc) =>
+      planSelectedFile: (mode, path) => () => seated.push({ mode, path }),
+      planNavigation: (loc) => () =>
         recorded.push({ mode: loc.mode, path: loc.path }),
     });
-    return { select, seated, recorded, setPending };
+    return { planSelect, seated, recorded, setPending };
   }
 
   it("clears a selection written to a missing path, with no inventory frame", () => {
@@ -283,11 +283,11 @@ describe("the Code tab's selection funnel", () => {
     // A back/forward step inside one mode, onto a file the settled inventory
     // has already dropped. Nothing moves the inventory, so the reconcile never
     // decides: the write itself must seat null.
-    h.select("browse", "gone.txt", { record: false });
+    h.planSelect("browse", "gone.txt", { record: false })();
     expect(h.seated).toEqual([{ mode: "browse", path: null }]);
 
     // A file the inventory does list is seated as asked, and recorded.
-    h.select("browse", "notes.txt");
+    h.planSelect("browse", "notes.txt")();
     expect(h.seated.at(-1)).toEqual({ mode: "browse", path: "notes.txt" });
     expect(h.recorded).toEqual([{ mode: "browse", path: "notes.txt" }]);
   });
@@ -298,14 +298,14 @@ describe("the Code tab's selection funnel", () => {
     // The fresh read proved the file before the retained tree published it;
     // the pin minted alongside this write is not readable yet, so the proof
     // rides on the write.
-    h.select("browse", "fresh.txt", { proven: true });
+    h.planSelect("browse", "fresh.txt", { proven: true })();
     expect(h.seated.at(-1)).toEqual({ mode: "browse", path: "fresh.txt" });
 
     // An unsettled inventory condemns nothing (the write reads the frame
     // standing at it, so let the new one land first).
     h.setPending(true);
     flush();
-    h.select("browse", "gone.txt");
+    h.planSelect("browse", "gone.txt")();
     expect(h.seated.at(-1)).toEqual({ mode: "browse", path: "gone.txt" });
   });
 
@@ -314,7 +314,7 @@ describe("the Code tab's selection funnel", () => {
 
     // The tree menu's cross-mode jump writes before the switch, against an
     // inventory that is not that mode's.
-    h.select("local", "gone.txt");
+    h.planSelect("local", "gone.txt")();
     expect(h.seated).toEqual([{ mode: "local", path: "gone.txt" }]);
   });
 });

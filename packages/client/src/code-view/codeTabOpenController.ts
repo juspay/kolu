@@ -107,11 +107,17 @@ interface CodeTabOpenControllerOptions<Paths, Resolved> {
     request: OpenInCodeTabRequest,
     from: CodeTabOpenSnapshot<Paths>,
   ) => Effect.Effect<Paths, unknown>;
-  onResolved: (
+  /** PLAN this request's landing: everything the view must READ to land it
+   *  (the grounding frame, the place the selection is written to) happens
+   *  when this is called, and what comes back is the write. Called from the
+   *  handler that raises the request, from this controller's effect COMPUTE
+   *  for a late inventory, and on the fresh read's own fibre — three phases,
+   *  one of which may not read reactive state at all. */
+  planResolved: (
     request: OpenInCodeTabRequest,
     resolved: Resolved,
     source: CodeTabOpenResolutionSource,
-  ) => void;
+  ) => () => void;
   onNotFound: (request: OpenInCodeTabRequest) => void;
   onError: (request: OpenInCodeTabRequest, error: Error) => void;
 }
@@ -247,7 +253,40 @@ export function createCodeTabOpenController<Paths, Resolved>(
       return;
     const resolved = options.resolve(request, current.paths);
     if (resolved === null) return;
-    complete(request, () => options.onResolved(request, resolved, "inventory"));
+    // A handler is not an effect callback, so planning and writing here are
+    // one breath — the request and its answer land in the gesture's frame.
+    const land = options.planResolved(request, resolved, "inventory");
+    complete(request, land);
+  };
+
+  /** THE LATE INVENTORY'S LANDING, PLANNED IN THE COMPUTE — the request was
+   *  raised while the inventory was pending, so the door's own landing could
+   *  not answer it and the effect below is the first pass that can. Its
+   *  callback may read nothing, so the whole decision is taken here, in the
+   *  compute that already tracks the snapshot: the same guards the callback
+   *  applies, the resolve, and the view's plan. `null` is "nothing to land in
+   *  this pass".
+   *
+   *  `attempt` is a plain field, not reactive state: reading it here claims
+   *  no dependency, and the callback re-checks every guard before it writes. */
+  const planLateLanding = (
+    current: CodeTabOpenSnapshot<Paths>,
+  ): (() => void) | null => {
+    const request = current.request;
+    if (request === null) return null;
+    if (attempt.kind === "complete" && attempt.request === request) return null;
+    if (
+      current.scope === null ||
+      !codeTabScopesEqual(current.scope, request.scope) ||
+      current.inventoryPending ||
+      current.inventoryScope === null ||
+      !codeTabScopesEqual(current.inventoryScope, request.scope)
+    )
+      return null;
+    const resolved = options.resolve(request, current.paths);
+    return resolved === null
+      ? null
+      : options.planResolved(request, resolved, "inventory");
   };
 
   options.seat(landFromInventory);
@@ -285,8 +324,14 @@ export function createCodeTabOpenController<Paths, Resolved>(
   };
 
   createEffect(
-    options.snapshot,
-    (current) => {
+    (): {
+      current: CodeTabOpenSnapshot<Paths>;
+      landLate: (() => void) | null;
+    } => {
+      const current = options.snapshot();
+      return { current, landLate: planLateLanding(current) };
+    },
+    ({ current, landLate }) => {
       const request = current.request;
 
       if (request === null) {
@@ -327,20 +372,11 @@ export function createCodeTabOpenController<Paths, Resolved>(
 
       if (current.inventoryPending) return;
 
-      // THE LATE INVENTORY: the request was raised while this was pending,
-      // so the door's landing could not answer it and this is the first
-      // pass that can. A frame of its own, because the answer is.
-      if (
-        current.inventoryScope !== null &&
-        codeTabScopesEqual(current.inventoryScope, request.scope)
-      ) {
-        const resolved = options.resolve(request, current.paths);
-        if (resolved !== null) {
-          complete(request, () =>
-            options.onResolved(request, resolved, "inventory"),
-          );
-          return;
-        }
+      // THE LATE INVENTORY: planned in the compute above, because this
+      // callback may read nothing. A frame of its own, because the answer is.
+      if (landLate !== null) {
+        complete(request, landLate);
+        return;
       }
 
       if (refreshingAttempt() !== null) return;
@@ -370,9 +406,8 @@ export function createCodeTabOpenController<Paths, Resolved>(
               complete(request, () => options.onNotFound(request));
               return;
             }
-            complete(request, () =>
-              options.onResolved(request, freshResolved, "fresh"),
-            );
+            const land = options.planResolved(request, freshResolved, "fresh");
+            complete(request, land);
           }),
           Effect.catch((raw) =>
             Effect.succeed(() => {

@@ -352,12 +352,12 @@ describe("useRightPanel — the panel follows the focused pane", () => {
     h.activeId = tile;
     h.focusedId = split;
     const rp = useRightPanel();
-    rp.code.setSelectedFile("browse", "split-only.ts");
+    rp.code.planSelectedFile("browse", "split-only.ts")();
     flush();
     expect(rp.code.selectedFile("browse")).toBe("split-only.ts");
     h.focusedId = undefined;
     expect(rp.code.selectedFile("browse")).toBeNull();
-    rp.code.setSelectedFile("browse", "main-only.ts");
+    rp.code.planSelectedFile("browse", "main-only.ts")();
     flush();
     expect(rp.code.selectedFile("browse")).toBe("main-only.ts");
     h.focusedId = split;
@@ -378,7 +378,7 @@ describe("useRightPanel — the panel follows the focused pane", () => {
     // Seed the LOCAL entry first: until this write there is none, and the
     // mirror carries the plain `freshPerTerminalState()` seed — the proxy only
     // arrives once `perTerminal[tile]` exists.
-    rp.code.setSelectedFile("browse", "seed.ts");
+    rp.code.planSelectedFile("browse", "seed.ts")();
     flush();
     // THE FLUSHES RUN OUTSIDE THE ROOT, as the app's do: an effect callback
     // run by a `flush()` called from inside an owned scope inherits that
@@ -397,12 +397,13 @@ describe("useRightPanel — the panel follows the focused pane", () => {
     expect(browseFile()).toBe("seed.ts");
     flush();
     seeded = browseRuns;
-    // The real caller's phase: a write from an effect's apply arm.
+    // The real caller's phase: the plan taken in an effect's compute, the
+    // write run in its callback.
     const disposeArm = createRoot((disposeRoot) => {
       createEffect(
-        () => undefined,
-        () => {
-          rp.code.setSelectedFile("local", "from-the-arm.ts");
+        () => rp.code.planSelectedFile("local", "from-the-arm.ts"),
+        (write) => {
+          write();
         },
         { name: "rightPanelArmSelection" },
       );
@@ -447,8 +448,8 @@ describe("useRightPanel — the panel follows the focused pane", () => {
     // The OTHER mode's standing pick, so a write that replaced the whole map
     // would have someone to wake — and a gesture pick in the mode under test,
     // which is the view's own first writer.
-    rp.code.setSelectedFile("local", "ledger.rs");
-    rp.code.setSelectedFile("browse", "seed.ts");
+    rp.code.planSelectedFile("local", "ledger.rs")();
+    rp.code.planSelectedFile("browse", "seed.ts")();
     flush();
     const applied: string[] = [];
     let localRuns = 0;
@@ -484,12 +485,13 @@ describe("useRightPanel — the panel follows the focused pane", () => {
       flush();
       seededLocalRuns = localRuns;
 
-      // The real caller's phase: the open controller RESOLVES a ref and lands
-      // the selection from its effect's apply arm.
+      // The real caller's phase: the open controller RESOLVES a ref and
+      // PLANS the selection in its effect's compute, landing it in the
+      // callback.
       createEffect(
-        pick,
-        (p) => {
-          rp.code.setSelectedFile("browse", `src/${p}`);
+        () => rp.code.planSelectedFile("browse", `src/${pick()}`),
+        (write) => {
+          write();
         },
         { name: "rightPanelArmSelectionWrites" },
       );
@@ -523,11 +525,11 @@ describe("useRightPanel — the panel follows the focused pane", () => {
     const tile = "fp-drop-tile" as TerminalId;
     h.activeId = tile;
     const rp = useRightPanel();
-    rp.code.setSelectedFile("browse", "a.ts");
+    rp.code.planSelectedFile("browse", "a.ts")();
     flush();
-    rp.code.setSelectedFile("local", "b.ts");
+    rp.code.planSelectedFile("local", "b.ts")();
     flush();
-    rp.code.setSelectedFile("browse", null);
+    rp.code.planSelectedFile("browse", null)();
     flush();
     expect(rp.code.selectedFile("browse")).toBeNull();
     expect(rp.code.selectedFile("local")).toBe("b.ts");
@@ -537,13 +539,13 @@ describe("useRightPanel — the panel follows the focused pane", () => {
         selectedFileByMode: { local: "b.ts" },
       }),
     );
-    rp.code.setSelectedFile("local", null);
+    rp.code.planSelectedFile("local", null)();
     flush();
     expect(rp.code.selectedFile("local")).toBeNull();
     expect(h.decoded).toEqual({});
     // An already-absent selection is not a write at all.
     h.setRightPanel.mockClear();
-    rp.code.setSelectedFile("local", null);
+    rp.code.planSelectedFile("local", null)();
     flush();
     expect(h.setRightPanel).not.toHaveBeenCalled();
   });
@@ -554,15 +556,15 @@ describe("useRightPanel — the panel follows the focused pane", () => {
     h.activeId = tile;
     const rp = useRightPanel();
     h.focusedId = undefined;
-    rp.code.recordNavigation({ mode: "browse", path: "main.txt" });
+    rp.code.planNavigation({ mode: "browse", path: "main.txt" })();
     flush();
-    rp.code.recordNavigation({ mode: "browse", path: "main2.txt" });
+    rp.code.planNavigation({ mode: "browse", path: "main2.txt" })();
     flush();
     expect(rp.code.canNavigateBack()).toBe(true);
     // The split has its OWN stack — empty.
     h.focusedId = split;
     expect(rp.code.canNavigateBack()).toBe(false);
-    rp.code.recordNavigation({ mode: "browse", path: "split.txt" });
+    rp.code.planNavigation({ mode: "browse", path: "split.txt" })();
     flush();
     expect(rp.code.navigateBack()).toBeNull(); // a single-entry stack
     flush();
@@ -693,7 +695,7 @@ describe("useRightPanel — syncRepo scopes history per repo, per terminal", () 
     h.activeId = id;
     const rp = useRightPanel();
     for (const path of paths) {
-      rp.code.recordNavigation({ mode: "browse", path });
+      rp.code.planNavigation({ mode: "browse", path })();
       flush();
     }
   }
@@ -897,13 +899,14 @@ describe("useRightPanel — panel writes are not detached", () => {
     // 2. An Effect continuation — a create that has already awaited the wire.
     rp.adoptTileCollapsed(null)("open-write-arrival" as TerminalId);
     flush();
-    // 3. An effect's own callback, the Code view's phase.
+    // 3. An effect, which takes the plan in its COMPUTE and runs the write in
+    //    its callback — the Code view's phase.
     const [pick, setPick] = createSignal("one.ts");
     const dispose = createRoot((d) => {
       createEffect(
-        pick,
-        (p) => {
-          rp.code.setSelectedFile("browse", p);
+        () => rp.code.planSelectedFile("browse", pick()),
+        (write) => {
+          write();
         },
         { name: "openWritePhaseSelection" },
       );
@@ -948,10 +951,10 @@ describe("useRightPanel — the focused-place mirror", () => {
       });
       createEffect(shown, () => {}, { name: "readShownFile" });
       createEffect(
-        pick,
-        (p) => {
-          rp.code.setSelectedFile("browse", p);
-          landed.push(p);
+        () => ({ at: pick(), write: rp.code.planSelectedFile("browse", pick()) }),
+        ({ at, write }) => {
+          write();
+          landed.push(at);
         },
         { name: "mirrorArmSelection" },
       );

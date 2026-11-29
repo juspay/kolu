@@ -57,9 +57,8 @@ import {
 import { toError } from "@kolu/surface/run-stream";
 import { Effect } from "effect";
 import type { TerminalId } from "kolu-common/surface";
-import { createEffect, createSignal, createStore } from "solid-js";
+import { createSignal, createStore, untrack } from "solid-js";
 import { toast } from "solid-sonner";
-import { createSharedRoot } from "../createSharedRoot";
 import { runAction } from "../runAction";
 import { useTerminalStore } from "../terminal/useTerminalStore";
 import { useTileStore } from "../tile/useTileStore";
@@ -76,6 +75,7 @@ import {
   type CodeViewState,
   codeHistoryVerbs,
   createCodeHistories,
+  NO_WRITE,
   type SelectedFiles,
   selectionWith,
 } from "../code-view/codeViewState";
@@ -157,8 +157,10 @@ function freshPerTerminalState(): RightPanelPerTerminalState {
  *  shows until the next reload and a foreign write is not adopted. That is
  *  this module's long-standing behaviour and is untouched here.
  *
- *  EVERY read here is reactive, so this is a TRACKED-PHASE function: callers in
- *  the effect phase take their facts from {@link focusedPlace} instead. */
+ *  EVERY read here is reactive, so this is a TRACKED-PHASE function: a caller
+ *  that needs the record in the effect phase reads it in its own compute and
+ *  hands the write down as a plan ({@link useRightPanel}'s `code`,
+ *  `planSeedHistory`, `planAdoptTileCollapsed`). */
 function stateOf(id: TerminalId | null): RightPanelPerTerminalState {
   if (id === null) return freshPerTerminalState();
   return (
@@ -200,94 +202,6 @@ type RightPanelDraft = Omit<
     -readonly [M in keyof SelectedFiles]: SelectedFiles[M];
   };
 };
-
-/** The focused pane and the record it carries. */
-type PanePlace = {
-  readonly id: TerminalId | null;
-  readonly state: RightPanelPerTerminalState;
-};
-
-interface PlaceMirror {
-  /** The focused pane and its record, as plain values. */
-  readonly now: () => PanePlace;
-  /** Fold a write this module just made into the mirror. */
-  readonly noteWrite: (
-    id: TerminalId,
-    state: RightPanelPerTerminalState,
-  ) => void;
-}
-
-/** THE FOCUSED PANE'S PLACE AS PLAIN VALUES — what the WRITE-ONLY verbs of
- *  `CodeViewState` consult instead of the store.
- *
- *  `setSelectedFile` and `recordNavigation` are called from the Code view's
- *  EFFECT PHASE, where reading a signal, a store property or a memo is
- *  STRICT_READ_UNTRACKED. Those callers are still there: the open controller's
- *  effect lands a resolved ref through `finishOpenRequest` / `onResolved`
- *  (`code-view/CodeTab.tsx`), which calls the view's one `select(…)` funnel.
- *  (The inventory-membership clear is gone — the shown file is derived now —
- *  but it was never the only one.) Both verbs need the same two facts — which
- *  pane is focused, and what its record says — so ONE mirror serves both, and
- *  the write path below takes its merge base from the caller rather than
- *  reading it.
- *
- *  Kept in step from two sides: one app-lifetime computation that does the
- *  reactive reads (a focus move, a restored record, a write made elsewhere all
- *  land in it), and {@link PlaceMirror.noteWrite}, which folds in this module's
- *  own writes as they are made — a store write is staged, so the computation
- *  alone would not let two writes in one tick compose.
- *
- *  The copy is taken in the COMPUTE, which runs eagerly at creation and again
- *  in each propagation pass — so the mirror is current before ANY effect
- *  callback of that pass reads it, and before the handler that raised the pass
- *  returns. Assigning a plain field is not a reactive write, and the compute
- *  does nothing else: no signal, no store, no I/O. The effect phase has
- *  nothing left to do, which is why it is empty rather than the keeper.
- *
- *  MEASURED, not preference. Moving the copy into the effect's own callback
- *  (the shape `conductor/workCodeView.ts` uses, where the mirror is only ever
- *  read a flush later) costs the Code view its landing-at-the-cause property:
- *  `code-view/codeTabOpenController.test.ts`'s "lands an inventory open in the
- *  gesture's own frame" then counts TWO runs of the pane's reader per open
- *  instead of one, because the verb called from the raising handler reads a
- *  place the callback has not assigned yet. A memo is not available either:
- *  `now()` is called from the Code view's effect phase, where reading one is
- *  STRICT_READ_UNTRACKED — which is the whole reason this mirror exists.
- *
- *  It is a copy of the VALUES ({@link plainRecord}), not of the reference:
- *  `stateOf` answers with the live store object, so mirroring it would hand
- *  the write-only verbs a proxy to read leaves off. Copying here makes this
- *  compute track the focused record's leaves, which is precisely the keeper's
- *  job — a leaf written anywhere (this browser, a session restore, another
- *  face) re-runs it and the mirror is current again.
- *
- *  The initial value is the STATIC default, never `freshPerTerminalState()`:
- *  it is only ever read if something consults the mirror before the compute has
- *  run at all, and `collapsed` — the one field that seed reads a preference for
- *  — is a TILE fact no write-only verb consults. */
-const focusedPlace = createSharedRoot((): PlaceMirror => {
-  const store = useTerminalStore();
-  let place: PanePlace = { id: null, state: DEFAULT_RIGHT_PANEL_PER_TERMINAL };
-  createEffect(
-    (): void => {
-      const id = store.focusedTerminalId();
-      place = {
-        id,
-        state:
-          id === null
-            ? DEFAULT_RIGHT_PANEL_PER_TERMINAL
-            : plainRecord(stateOf(id)),
-      };
-    },
-    () => {},
-  );
-  return {
-    now: () => place,
-    noteWrite: (id, state) => {
-      if (id === place.id) place = { id, state };
-    },
-  };
-});
 
 /** Echo a terminal's panel record to the server, for session restore.
  *
@@ -356,14 +270,6 @@ export function useRightPanel() {
    *  otherwise the ChromeBar reserves panel-width it never fills (a "ghost"
    *  gap) and the toggle reads as open with nothing behind it. */
   const hasTerminals = () => tileStore.tileCount() > 0;
-
-  /** The focused pane's place, as plain values — the mirror the write-only
-   *  verbs read (see {@link focusedPlace}). Touched HERE, in the one function
-   *  every consumer of the panel calls, so the computation that keeps it is
-   *  standing from the app's first use of the panel rather than from whichever
-   *  write happens to reach it first. */
-  const place = focusedPlace();
-
   /** The desktop panel's collapsed bit — the TILE's, so moving focus between
    *  panes of one tile never opens/closes the panel or shifts layout. The
    *  posture lives on the tile's own `TerminalMetadata.rightPanel` record (the
@@ -453,7 +359,6 @@ export function useRightPanel() {
       if (!held) all[id] = state;
       written = plainRecord(state);
     });
-    place.noteWrite(id, written);
     reportToServer(id, written, rpc);
   }
 
@@ -547,13 +452,11 @@ export function useRightPanel() {
    *  interface. Each verb reads and writes the pane that has focus — main or
    *  any split — so focus moving between panes moves the whole place with it.
    *
-   *  Two phases, two sources for "which pane": the RENDERED reads
-   *  (`codeMode`, `selectedFile`, the two enablement accessors) go through the
-   *  store, so they re-answer the moment focus moves; the WRITE-ONLY verbs
-   *  (`setSelectedFile`, `recordNavigation`, and the two navigate verbs that
-   *  share their lookup) go through the {@link focusedPlace} mirror, because the
-   *  Code view calls them from its effect phase where a store read would be
-   *  STRICT_READ_UNTRACKED. */
+   *  ONE SOURCE FOR "WHICH PANE": the store, read where the plan is taken.
+   *  The two write verbs are PLANNED ({@link CodeViewState}) precisely so that
+   *  this read happens in the caller's own phase — a click, or the open
+   *  controller's effect COMPUTE — rather than in an effect's callback, where
+   *  it would be STRICT_READ_UNTRACKED. */
   const code: CodeViewState = {
     codeMode: paneCodeMode,
     setCodeMode: (mode) => mutatePane({ codeMode: mode }),
@@ -568,47 +471,49 @@ export function useRightPanel() {
     // cross-mode jump writes `browse` while `local` is shown, re-running the
     // Local view's file query for nothing).
     //
-    // WRITE-ONLY, and now true at every depth: the mirror hands over a copy of
-    // the record's VALUES ({@link plainRecord}), so reading `selectedFileByMode`
-    // and its leaves here touches no store property. No focused pane is no
+    // THE WHOLE DECISION IS THE PLAN'S: the pane, its record as plain VALUES
+    // ({@link plainRecord}), and what the selection becomes. What is left to
+    // run is one store write, which reads nothing. No focused pane is no
     // target, exactly as `mutatePane` drops a write on an empty workspace.
-    setSelectedFile: (mode, path) => {
-      const { id, state } = place.now();
-      if (id === null) return;
-      const next = selectionWith(state.selectedFileByMode, mode, path);
-      if (next === "unchanged") return;
-      writeFrom(
-        id,
-        state,
-        (s) => {
-          if (next === undefined) {
-            // The last selection went away. ABSENCE — not a present
-            // `undefined` — is the only spelling of "no selection", on the
-            // wire and here.
-            delete s.selectedFileByMode;
-          } else if (s.selectedFileByMode === undefined) {
-            s.selectedFileByMode = { ...next };
-          } else if (path === null) {
-            delete s.selectedFileByMode[mode];
-          } else {
-            s.selectedFileByMode[mode] = path;
-          }
-        },
-        activePadiRpc,
-      );
-    },
+    //
+    // SAMPLED, not tracked: a plan is a point-in-time decision, and the
+    // caller taking it is often the computation whose callback writes this
+    // very record — tracking the read there would make that effect a reader
+    // of its own write (EFFECT_WRITES_OWN_SOURCE). The RENDERED reads above
+    // are the subscriptions; this one is a sample.
+    planSelectedFile: (mode, path) =>
+      untrack(() => {
+        const id = store.focusedTerminalId();
+        if (id === null) return NO_WRITE;
+        const state = plainRecord(stateOf(id));
+        const next = selectionWith(state.selectedFileByMode, mode, path);
+        if (next === "unchanged") return NO_WRITE;
+        return () =>
+          writeFrom(
+            id,
+            state,
+            (s) => {
+              if (next === undefined) {
+                // The last selection went away. ABSENCE — not a present
+                // `undefined` — is the only spelling of "no selection", on
+                // the wire and here.
+                delete s.selectedFileByMode;
+              } else if (s.selectedFileByMode === undefined) {
+                s.selectedFileByMode = { ...next };
+              } else if (path === null) {
+                delete s.selectedFileByMode[mode];
+              } else {
+                s.selectedFileByMode[mode] = path;
+              }
+            },
+            activePadiRpc,
+          );
+      }),
     // ── Navigation history (back / forward), one stack per pane ──────
-    // Keyed by the mirror's plain id: `recordNavigation` lands in the effect
-    // phase beside the selection it records (`CodeTab`'s one `select` funnel),
-    // so this lookup must read nothing reactive either.
-    ...codeHistoryVerbs(() => {
-      const { id } = place.now();
-      return id === null ? null : histories.browserFor(id);
-    }),
-    // …and the two the toolbar RENDERS, back on the live focus: keyed by the
-    // mirror they would answer about the previous pane until something else
-    // invalidated the button, leaving back/forward enabled on a pane with no
-    // history to walk.
+    // On the live focus, like the selection beside it: the stack is looked up
+    // where the plan is taken (`CodeTab`'s one `select` funnel plans both
+    // halves together), and what the effect phase runs is the record alone.
+    ...codeHistoryVerbs(liveBrowser),
     canNavigateBack: () => liveBrowser()?.canBack() ?? false,
     canNavigateForward: () => liveBrowser()?.canForward() ?? false,
   };

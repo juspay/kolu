@@ -11,8 +11,9 @@ import {
 import { describe, expect, it, vi } from "vitest";
 
 // The REAL right-panel selection writer is the landing this controller's
-// `onResolved` reaches in the product (`CodeTab`'s `finishOpenRequest` →
-// `select`), and the write is the subject here — so it is driven, not spied.
+// `planResolved` reaches in the product (`CodeTab`'s `planOpenLanding` →
+// the selection funnel's plan), and the write is the subject here — so it is
+// driven, not spied.
 // It needs the three singletons the panel reads: the wire's per-terminal
 // report, the focused terminal, and the tile count.
 const panel = vi.hoisted(() => ({
@@ -60,6 +61,7 @@ import { codeDoorCell } from "./codeDoor";
 import {
   codeOwner,
   codeTabSelectionInventoryVerdict,
+  type CodeTabOpenResolutionSource,
   type CodeTabOpenSnapshot,
   type CodeTabScope,
   createCodeTabOpenController,
@@ -130,7 +132,18 @@ function createHarness(options?: {
     ...options?.snapshot,
   });
   const readFresh = vi.fn(options?.readFresh ?? asEffect(async () => []));
+  // The landing is PLANNED: the controller asks for the write where it may
+  // read, and runs it where it may not. The spy records the ask — which is
+  // the landing, since the plan is taken for exactly the request it lands.
   const onResolved = vi.fn();
+  const planResolved = (
+    request: OpenInCodeTabRequest,
+    resolved: string,
+    source: CodeTabOpenResolutionSource,
+  ): (() => void) => {
+    onResolved(request, resolved, source);
+    return () => {};
+  };
   const onNotFound = vi.fn();
   const onError = vi.fn();
   const dispose = createRoot((dispose) => {
@@ -140,7 +153,7 @@ function createHarness(options?: {
       resolve: (_request, paths) =>
         paths.includes("new.ts") ? "new.ts" : null,
       readFresh,
-      onResolved,
+      planResolved,
       onNotFound,
       onError,
     });
@@ -304,7 +317,10 @@ describe("createCodeTabOpenController", () => {
         resolve: (_request, paths) =>
           paths.includes("new.ts") ? "new.ts" : null,
         readFresh: () => Deferred.await(gate),
-        onResolved,
+        planResolved: (request, resolved, source) => {
+          onResolved(request, resolved, source);
+          return () => {};
+        },
         onNotFound: vi.fn(),
         onError: vi.fn(),
       });
@@ -357,7 +373,10 @@ describe("createCodeTabOpenController", () => {
           });
           return Deferred.await(gate);
         },
-        onResolved,
+        planResolved: (request, resolved, source) => {
+          onResolved(request, resolved, source);
+          return () => {};
+        },
         onNotFound: vi.fn(),
         onError: vi.fn(),
       });
@@ -415,7 +434,7 @@ describe("createCodeTabOpenController — the landing writes at the cause", () =
   const pane = (tile: string) => {
     panel.activeId = tile;
     const rp = useRightPanel();
-    rp.code.setSelectedFile("browse", "seed.ts");
+    rp.code.planSelectedFile("browse", "seed.ts")();
     flush();
     const paneScope: CodeTabScope = {
       host: { kind: "local" },
@@ -465,11 +484,11 @@ describe("createCodeTabOpenController — the landing writes at the cause", () =
         resolve: (request, paths) =>
           paths.includes(request.ref.path) ? request.ref.path : null,
         readFresh: asEffect(async () => []),
-        // The product's landing: `CodeTab`'s `finishOpenRequest` → `select` →
-        // the right panel's per-key selection write.
-        onResolved: (_request, resolved) => {
-          rp.code.setSelectedFile("browse", resolved);
-        },
+        // The product's landing: `CodeTab`'s `planOpenLanding` → the funnel's
+        // plan → the right panel's per-key selection write. Every read is
+        // made here, where the controller asks; the write is what comes back.
+        planResolved: (_request, resolved) =>
+          rp.code.planSelectedFile("browse", resolved),
         onNotFound: () => {},
         onError: () => {},
       });
@@ -498,8 +517,8 @@ describe("createCodeTabOpenController — the landing writes at the cause", () =
 
   it("tears when the same landing is written from an effect's arm", () => {
     // THE CONTROL, so the case above cannot become a sleeping detector: the
-    // same five opens and the same victim, with the landing written from an
-    // effect's apply arm instead of at the cause.
+    // same five opens and the same victim, with the landing PLANNED and
+    // written inside one effect's apply arm instead of at the cause.
     const { rp, snapshot, open, watch } = pane("open-inline-tile");
     const dispose = createRoot((dispose) => {
       watch();
@@ -508,7 +527,7 @@ describe("createCodeTabOpenController — the landing writes at the cause", () =
         (current) => {
           const path = current.request?.ref.path;
           if (path !== undefined && current.paths.includes(path))
-            rp.code.setSelectedFile("browse", path);
+            rp.code.planSelectedFile("browse", path)();
         },
         { name: "inlinedLanding" },
       );
@@ -533,6 +552,45 @@ describe("createCodeTabOpenController — the landing writes at the cause", () =
       (event) => event.code === "EFFECT_RELAY_TEAR",
     );
     expect(tears.length).toBeGreaterThan(0);
+    dispose();
+  });
+
+  // THE THIRD PHASE: the fresh read's own fibre. A read that answers without
+  // suspending lands on the stack that forked it — inside the effect phase —
+  // so the landing it runs may read nothing reactive either. The plan is
+  // taken there, by the fibre, which is what this drives: three opens the
+  // retained inventory cannot answer, each resolved by a synchronous fresh
+  // read, with the REAL panel writer behind the landing and the drain
+  // asserted empty.
+  it("lands a fresh read's answer with nothing read in the effect phase", async () => {
+    const { rp, snapshot, seat, open, watch } = pane("open-fresh-tile");
+    const dispose = createRoot((dispose) => {
+      watch();
+      createCodeTabOpenController<Paths, string>({
+        snapshot,
+        seat,
+        // The retained inventory never holds the asked-for path, so every
+        // open goes to the fresh read.
+        resolve: (request, paths) =>
+          paths.includes(request.ref.path) ? request.ref.path : null,
+        readFresh: asEffect(async (request) => [request.ref.path]),
+        planResolved: (_request, resolved) =>
+          rp.code.planSelectedFile("browse", resolved),
+        onNotFound: () => {},
+        onError: () => {},
+      });
+      return dispose;
+    });
+    flush();
+    takeSolidDiagnostics();
+
+    for (const path of ["fresh-1.ts", "fresh-2.ts", "fresh-3.ts"]) {
+      open(path);
+      await tick();
+      flush();
+      expect(rp.code.selectedFile("browse")).toBe(path);
+      expect(takeSolidDiagnostics()).toEqual([]);
+    }
     dispose();
   });
 });

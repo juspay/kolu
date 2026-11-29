@@ -25,7 +25,7 @@ import { toError } from "@kolu/surface/run-stream";
 import { Effect } from "effect";
 import { DEFAULT_WORK_CODE_VIEW, type WorkCodeView } from "kolu-common/works";
 import type { WorkId } from "kolu-work";
-import { type Accessor, createEffect, createStore, untrack } from "solid-js";
+import { type Accessor, createStore, untrack } from "solid-js";
 import { toast } from "solid-sonner";
 import { createSharedRoot } from "../createSharedRoot";
 import { type CodeLister, codeModeFor } from "../code-view/codeLister";
@@ -34,6 +34,7 @@ import {
   type SelectedFiles,
   codeHistoryVerbs,
   createCodeHistories,
+  NO_WRITE,
   selectionWith,
 } from "../code-view/codeViewState";
 import { runAction } from "../runAction";
@@ -58,14 +59,18 @@ import { useWorkKeys } from "./useWorks";
  *  work asks for it and app-lifetime from then on. */
 const views = createSharedRoot(() => {
   const keys = useWorkKeys();
-  return createStore<Record<WorkId, WorkCodeView>>((draft) => {
-    const live = new Set<string>(keys());
-    for (const id of Object.keys(draft)) {
-      if (live.has(id)) continue;
-      delete draft[id as WorkId];
-      histories.forget(id as WorkId);
-    }
-  }, {});
+  return createStore<Record<WorkId, WorkCodeView>>(
+    (draft) => {
+      const live = new Set<string>(keys());
+      for (const id of Object.keys(draft)) {
+        if (live.has(id)) continue;
+        delete draft[id as WorkId];
+        histories.forget(id as WorkId);
+      }
+    },
+    {},
+    { name: "workCodeViews" },
+  );
 });
 
 /** ... and the ones kolu-server keeps: one subscription for the app. */
@@ -154,68 +159,61 @@ function plainView(work: WorkId): WorkCodeView {
 /** A WORK'S CODE VIEW STATE — the interface the view reads, for `work`.
  *  `lister` is who lists the work's root, for the one browse-only rule.
  *
- *  THE WRITERS READ NOTHING. `setSelectedFile` and `setCodeMode` are called
- *  from the Code tab's EFFECT PHASE as well as from clicks (a view clears a
- *  selection its tree no longer holds, and lands a front-door open, there),
- *  where no reactive state may be read — so the record they build the next
- *  one from is kept in a plain field here instead of read back out of the
- *  store. It is seeded once, kept by the effect below (this browser's own
- *  write, a frame from kolu-server, another face's write), and advanced by
- *  each write as it goes: a store write is not visible to a read until the
- *  next flush, so two writes in one frame would otherwise both build on the
- *  same old record. */
+ *  THE WRITE IS PLANNED, NOT MIRRORED. A selection is reached from a click
+ *  and from the open controller's landing, and the record the next write is
+ *  built from used to be kept in a plain field here so that landing — which
+ *  runs in an effect's callback — would not raise STRICT_READ_UNTRACKED.
+ *  That hid the finding. The record is read HERE, where the plan is taken
+ *  (a handler, or the controller's effect COMPUTE), and what comes back is
+ *  the write alone. Two writes in one frame still compose: each plan reads
+ *  the store's own draft, which carries the earlier write of that frame. */
 export function workCodeState(
   work: WorkId,
   lister: Accessor<CodeLister | null>,
 ): CodeViewState {
-  // READ ONCE: the record the writers start from. Every one after it arrives
-  // through the effect below or through a write of this face's own.
-  let standing = untrack(() => plainView(work));
-  createEffect(
-    () => plainView(work),
-    (now) => {
-      standing = now;
-    },
-  );
-  const record = (
-    next: WorkCodeView,
-    mutate: (d: WorkCodeDraft) => void,
-  ): void => {
-    standing = next;
-    write(work, next, mutate);
-  };
   return {
     codeMode: () => codeModeFor(lister(), viewOf(work).codeMode),
     setCodeMode: (mode) => {
+      const standing = plainView(work);
       if (standing.codeMode === mode) return;
-      record({ ...standing, codeMode: mode }, (s) => {
+      write(work, { ...standing, codeMode: mode }, (s) => {
         s.codeMode = mode;
       });
     },
     selectedFile: (mode) => viewOf(work).selectedFileByMode?.[mode] ?? null,
-    setSelectedFile: (mode, path) => {
+    // SAMPLED: a plan is a point-in-time decision, and the caller taking it
+    // is often the computation whose callback writes this very record —
+    // tracking the read there would make that effect a reader of its own
+    // write (EFFECT_WRITES_OWN_SOURCE).
+    planSelectedFile: (mode, path) => {
+      const standing = untrack(() => plainView(work));
       const next = selectionWith(standing.selectedFileByMode, mode, path);
-      if (next === "unchanged") return;
-      record(
-        {
-          codeMode: standing.codeMode,
-          ...(next !== undefined && { selectedFileByMode: next }),
-        },
-        (s) => {
-          if (next === undefined) {
-            // The last selection went away. ABSENCE — not a present
-            // `undefined` — is the only spelling of "no selection".
-            delete s.selectedFileByMode;
-          } else if (s.selectedFileByMode === undefined) {
-            s.selectedFileByMode = { ...next };
-          } else if (path === null) {
-            delete s.selectedFileByMode[mode];
-          } else {
-            s.selectedFileByMode[mode] = path;
-          }
-        },
-      );
+      if (next === "unchanged") return NO_WRITE;
+      return () =>
+        write(
+          work,
+          {
+            codeMode: standing.codeMode,
+            ...(next !== undefined && { selectedFileByMode: next }),
+          },
+          (s) => {
+            if (next === undefined) {
+              // The last selection went away. ABSENCE — not a present
+              // `undefined` — is the only spelling of "no selection".
+              delete s.selectedFileByMode;
+            } else if (s.selectedFileByMode === undefined) {
+              s.selectedFileByMode = { ...next };
+            } else if (path === null) {
+              delete s.selectedFileByMode[mode];
+            } else {
+              s.selectedFileByMode[mode] = path;
+            }
+          },
+        );
     },
+    // The stack is this work's own and is not keyed on anything reactive, so
+    // its plan reads nothing — the shape is shared with the Right panel's,
+    // where it is.
     ...codeHistoryVerbs(() => histories.browserFor(work)),
     canNavigateBack: () => histories.browserFor(work).canBack(),
     canNavigateForward: () => histories.browserFor(work).canForward(),

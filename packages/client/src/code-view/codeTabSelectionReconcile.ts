@@ -12,14 +12,16 @@ interface CodeTabNavigation {
   ref?: { startLine: number; endLine: number };
 }
 
-/** What the selection funnel reads, and the two writes it owns. */
+/** What the selection funnel reads, and the two writes it owns — each as a
+ *  PLAN: the place's own reads happen when the plan is taken, and what comes
+ *  back is the write ({@link CodeViewState}). */
 export interface CodeTabSelectIo {
   /** The shown mode — the one whose inventory a write is judged against. */
   view: Accessor<CodeTabView>;
   /** The retained tree inventory AND its readiness, minted together. */
   inventory: Accessor<{ paths: readonly string[]; pending: boolean }>;
-  setSelectedFile: (mode: CodeTabView, path: string | null) => void;
-  recordNavigation: (loc: CodeTabNavigation) => void;
+  planSelectedFile: (mode: CodeTabView, path: string | null) => () => void;
+  planNavigation: (loc: CodeTabNavigation) => () => void;
 }
 
 /** How a selection is written. */
@@ -33,46 +35,58 @@ export interface CodeTabSelectOptions {
   proven?: boolean;
 }
 
-/** The single selection funnel: set the shown file AND record it in history.
- *  Recording can never drift from selection because they are one call —
- *  routing every selection-mutation site through here replaces the convention
- *  of placing a paired `recordNavigation` next to each write. Recording is
- *  skipped when `record === false` (mechanical clears, history replay) or when
+/** The single selection funnel, PLANNED: decide the shown file AND its
+ *  history entry now, hand back the one write that lands both. Recording can
+ *  never drift from selection because they are one plan — routing every
+ *  selection-mutation site through here replaces the convention of placing a
+ *  paired record next to each write. Recording is skipped when
+ *  `record === false` (mechanical clears, history replay) or when
  *  `path === null` (clearing the slot is not a navigation).
  *
- *  THE WRITE IS GROUNDED. The derivation below decides what is SHOWN; this
- *  guard decides what is STORED, so a write landing on a file the settled
- *  inventory has already dropped — a same-mode back/forward step onto it —
- *  does not seat a dead path in the slot (and in the record the next session
- *  restores). Judging the written path here, against the frame standing at
- *  the write and through the same verdict, seats `null` instead. History
- *  still records what was asked for, as it did when the selection was seated
- *  and then cleared a frame later. The one path the inventory may rightly not
- *  list yet is one a direct read just proved, which the caller declares with
- *  `proven` — the writes that mint the pin and seat the selection share a
- *  flush, so the pin itself is not readable here.
+ *  A PLAN, because the open controller lands its answer from an effect's
+ *  callback: every read this funnel and its home need happens where the plan
+ *  is taken — a click, or that effect's COMPUTE — and the callback runs the
+ *  write alone. A click plans and runs in one breath.
+ *
+ *  THE WRITE IS GROUNDED. The derivation elsewhere decides what is SHOWN;
+ *  this guard decides what is STORED, so a write landing on a file the
+ *  settled inventory has already dropped — a same-mode back/forward step onto
+ *  it — does not seat a dead path in the slot (and in the record the next
+ *  session restores). Judging the written path here, against the frame
+ *  standing when the plan is taken and through the same verdict, seats `null`
+ *  instead. History still records what was asked for. The one path the
+ *  inventory may rightly not list yet is one a direct read just proved, which
+ *  the caller declares with `proven` — the writes that mint the pin and seat
+ *  the selection share a flush, so the pin itself is not readable here.
  *
  *  Only a write to the SHOWN mode is grounded: another mode's slot is seeded
  *  against an inventory that is not its own (the tree menu's cross-mode jump
  *  writes before `setView`), and that slot is judged by the derivation on the
  *  first frame the switch publishes.
  *
- *  The inputs are read `untrack`ed: this funnel runs from gestures and from
- *  effect bodies, and reading the inventory must never enrol a caller in it. */
+ *  The grounding inputs are read `untrack`ed: a plan is a point-in-time
+ *  sample, and reading the inventory must never enrol the computation that
+ *  happens to be taking the plan — the open controller's own compute, which
+ *  already tracks the inventory through its snapshot and writes the very
+ *  selection this funnel lands. */
 export function createCodeTabSelect(
   io: CodeTabSelectIo,
 ): (
   mode: CodeTabView,
   path: string | null,
   opts?: CodeTabSelectOptions,
-) => void {
+) => () => void {
   return (mode, path, opts) => {
-    io.setSelectedFile(
+    const seat = io.planSelectedFile(
       mode,
       untrack(() => groundCodeTabSelection(io, mode, path, opts)),
     );
-    if (opts?.record === false || path === null) return;
-    io.recordNavigation({ mode, path, ref: opts?.ref });
+    if (opts?.record === false || path === null) return seat;
+    const record = io.planNavigation({ mode, path, ref: opts?.ref });
+    return () => {
+      seat();
+      record();
+    };
   };
 }
 
