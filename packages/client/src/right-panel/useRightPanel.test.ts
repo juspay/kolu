@@ -85,14 +85,14 @@ vi.mock("../wire", () => ({
 // live padi) must surface, not silently revert on reload — see `reportToServer`.
 vi.mock("solid-sonner", () => ({ toast: { error: h.toastError } }));
 
-// The two focus facts are SIGNALS, not plain fields: the panel mirrors the
-// focused pane into a plain field through a standing computation
-// (`focusedPlace`), which is what its write-only verbs (`setSelectedFile`,
-// `recordNavigation`) consult instead of reading the store from the effect
-// phase — and a plain field would never notify that computation. `h.activeId =
-// x` / `h.focusedId = x` stay the way a test says "focus is there now": the
-// setters write the signal and `flush()` it, so the mirror has caught up by the
-// next line exactly as it did when these were fields.
+// The two focus facts are SIGNALS, not plain fields: the panel's write verbs
+// are PLANS (`planSelectedFile`, `planNavigation`) that sample the focused
+// pane and its record where the plan is taken, and the faces beside them
+// (`selectedFile`, `canNavigateBack`) track it — a plain field would notify
+// no reader at all. `h.activeId = x` / `h.focusedId = x` stay the way a test
+// says "focus is there now": the setters write the signal and `flush()` it,
+// so every reader has caught up by the next line exactly as it did when
+// these were fields.
 vi.mock("../terminal/useTerminalStore", async () => {
   // Imported HERE, not at the top: a `vi.mock` factory is hoisted above every
   // static import in this file, so a top-level binding is in its TDZ when this
@@ -364,19 +364,20 @@ describe("useRightPanel — the panel follows the focused pane", () => {
     expect(rp.code.selectedFile("browse")).toBe("split-only.ts");
   });
 
-  // The two halves of ONE defect: the mirror the write-only verbs consult used
-  // to hold the store's own record, and the write replaced the whole selection
-  // map. `setSelectedFile` lands in the Code view's EFFECT PHASE (the open
-  // controller's `onResolved`), so the first half is a Solid dev diagnostic
+  // The two halves of ONE defect: the write-only verb these plans replaced
+  // read the store's own record, and the write replaced the whole selection
+  // map. A selection lands in the Code view's EFFECT PHASE (the open
+  // controller's landing), so the first half is a Solid dev diagnostic
   // (`STRICT_READ_UNTRACKED`, which `@kolu/solid-test-setup` fails the test
   // on), and the second is cost a reader can count: a write to one mode woke
-  // the readers of the other modes' leaves.
+  // the readers of the other modes' leaves. The plan is what closes both —
+  // every read is the caller's, and the write it hands back touches one leaf.
   it("a selection written from an effect's apply arm reads no store leaf, and wakes only its own mode", () => {
     const tile = "fp-arm-tile" as TerminalId;
     h.activeId = tile;
     const rp = useRightPanel();
     // Seed the LOCAL entry first: until this write there is none, and the
-    // mirror carries the plain `freshPerTerminalState()` seed — the proxy only
+    // plan samples the plain `freshPerTerminalState()` seed — the proxy only
     // arrives once `perTerminal[tile]` exists.
     rp.code.planSelectedFile("browse", "seed.ts")();
     flush();
@@ -437,10 +438,11 @@ describe("useRightPanel — the panel follows the focused pane", () => {
   // THE PROPERTY, through the real writer. Codetab-B asserted one panel
   // application per selection write over its OWN root (a hand-driven
   // `perTerminal.selectedFileByMode` store), which says nothing about this
-  // module's writer: the write here goes through the place mirror, `writeFrom`
-  // and a detached store setter, from the phase the open controller calls it in
-  // (`CodeTab`'s `finishOpenRequest` / `onResolved`). Five writes deep, because
-  // a relay tear only escalates to `warn` on the third sighting.
+  // module's writer: the write here is the one `planSelectedFile` hands
+  // back, through `writeFrom` into the per-terminal record, run from the
+  // phase the open controller lands in (`CodeTab`'s `planOpenLanding`).
+  // Five writes deep, because a relay tear only escalates to `warn` on the
+  // third sighting.
   it("one panel application per selection write made from an effect's apply arm", () => {
     const tile = "fp-panel-tile" as TerminalId;
     h.activeId = tile;
@@ -922,18 +924,18 @@ describe("useRightPanel — panel writes are not detached", () => {
   });
 });
 
-// THE MIRROR'S KEEPER. `focusedPlace` hands the write-only verbs the focused
-// pane and its record as plain values, because those verbs are called from the
-// Code view's effect phase where a store read is STRICT_READ_UNTRACKED. The
-// copy is taken in the keeper's COMPUTE, so what this pins is the property
-// that placement buys: a verb called from an effect's callback lands on the
-// pane focus names in THAT flush, three moves running, with exactly one run of
-// the panel's own reader per change.
-describe("useRightPanel — the focused-place mirror", () => {
+// WHERE THE PLAN SAMPLES THE PLACE. `planSelectedFile` takes the focused
+// pane and its record as plain values WHERE IT IS CALLED, because the write
+// it hands back is run from the Code view's effect phase, where a store read
+// is STRICT_READ_UNTRACKED. So what this pins is the property that sampling
+// buys: a plan taken in an effect's COMPUTE lands on the pane focus names in
+// THAT flush, three moves running, with exactly one run of the panel's own
+// reader per change.
+describe("useRightPanel — the place a selection plan samples", () => {
   it("lands an effect-phase write on the pane focus names in that flush", () => {
-    const a = "mirror-pane-a" as TerminalId;
-    const b = "mirror-pane-b" as TerminalId;
-    const c = "mirror-pane-c" as TerminalId;
+    const a = "plan-pane-a" as TerminalId;
+    const b = "plan-pane-b" as TerminalId;
+    const c = "plan-pane-c" as TerminalId;
     h.activeId = a;
     const rp = useRightPanel();
 
@@ -959,7 +961,7 @@ describe("useRightPanel — the focused-place mirror", () => {
           write();
           landed.push(at);
         },
-        { name: "mirrorArmSelection" },
+        { name: "planArmSelection" },
       );
       return d;
     });
