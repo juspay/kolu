@@ -154,11 +154,9 @@ export function useTerminals() {
     restorePhase: () => activeScope()?.restore.phase ?? "pending",
     ports: {
       planExpandPanel: subPanel.planExpandPanel,
-      activeSubTab: (parentId) => subPanel.paneChrome(parentId).activeSubTab,
-      setActiveSubTab: subPanel.setActiveSubTab,
       // The funnel knows the split's own parent, which is the source it has;
-      // the right panel's own curried shape is the plan/act split.
-      seedSplitTab: rightPanel.seedSplitTab,
+      // both ids are in hand in the compute, which is where the seed reads.
+      seedSplitTab: rightPanel.planSeedSplitTab,
     },
   });
 

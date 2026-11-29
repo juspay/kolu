@@ -81,48 +81,36 @@ const planPort =
   () =>
     spy(...args);
 
-/** Spy ports for `planEviction`. `activeId` / `focusedTerminalId` /
- *  `activeSubTab` are supplied per-test; the mutating seams are spies. The
- *  census is NOT a port — it always arrives as the required `RemovalGraph`. */
+/** Spy ports for `planEviction`. `activeId` is supplied per-test; the
+ *  mutating seams are spies. The census is NOT a port — it always arrives as
+ *  the required `RemovalGraph`. There is no tab, nonce or focus seam: the tab
+ *  strip, the DOM-focus impulse and the focus fact are derived from the
+ *  census by the modules that own them (`useSubPanel`'s chrome store,
+ *  `createViewState`'s override), and are covered against the real ones in
+ *  `useActiveReconcile.subPanel.test.ts`. */
 function makePorts(over: {
   activeId?: () => TerminalId | null;
-  focusedTerminalId?: () => TerminalId | null;
   takeAutoSwitch?: (from: TerminalId) => TerminalId | null | undefined;
-  activeSubTab?: (parentId: TerminalId) => TerminalId | null;
 }) {
   const calls = {
     planPromoteToTopLevel: planSpy<[id: TerminalId, fromTile: TerminalId]>(),
     rehomeUnder: vi.fn<(id: TerminalId, parent: TerminalId) => void>(),
     planActivate: planSpy<[id: TerminalId | null]>(),
     noteAutoSwitch: vi.fn<(id: TerminalId) => void>(),
-    planCollapsePanel: planSpy<[id: TerminalId]>(),
-    planCollapsePanelChrome: planSpy<[id: TerminalId]>(),
-    setActiveSubTab:
-      vi.fn<(parentId: TerminalId, subId: TerminalId | null) => void>(),
-    planSelectSubTab:
-      planSpy<[parentId: TerminalId, subId: TerminalId | null]>(),
-    requestRefocus: vi.fn<(id: TerminalId) => void>(),
+    planShutPanelOnDeparture: planSpy<[id: TerminalId]>(),
     removePanel: vi.fn<(id: TerminalId) => void>(),
     removeRightPanel: vi.fn<(id: TerminalId) => void>(),
     removeSearch: vi.fn<(id: TerminalId) => void>(),
   };
   const ports: TerminalEvictionPorts = {
     activeId: over.activeId ?? (() => null),
-    focusedTerminalId: over.focusedTerminalId ?? (() => null),
     planActivate: planPort(calls.planActivate),
     takeAutoSwitch: over.takeAutoSwitch ?? (() => undefined),
     noteAutoSwitch: calls.noteAutoSwitch,
     planPromoteToTopLevel: planPort(calls.planPromoteToTopLevel),
     rehomeUnder: calls.rehomeUnder,
     subPanel: {
-      planCollapsePanel: planPort(calls.planCollapsePanel),
-      planCollapsePanelChrome: planPort(calls.planCollapsePanelChrome),
-      paneChrome: (id: TerminalId) => ({
-        activeSubTab: (over.activeSubTab ?? (() => null))(id),
-      }),
-      setActiveSubTab: calls.setActiveSubTab,
-      planSelectSubTab: planPort(calls.planSelectSubTab),
-      requestRefocus: calls.requestRefocus,
+      planShutPanelOnDeparture: planPort(calls.planShutPanelOnDeparture),
       removePanel: calls.removePanel,
     },
     removeRightPanel: calls.removeRightPanel,
@@ -215,10 +203,8 @@ describe("planEviction — top-level branch", () => {
 });
 
 describe("planEviction — sub-terminal branch", () => {
-  it("collapses, clears the tab, and focuses the parent when the focused last sub departs", () => {
-    const { ports, calls } = makePorts({
-      focusedTerminalId: () => T("S"),
-    });
+  it("shuts the tile's saved split when its last sub departs", () => {
+    const { ports, calls } = makePorts({});
     planEviction(
       ports,
       T("S"),
@@ -227,19 +213,18 @@ describe("planEviction — sub-terminal branch", () => {
       new Set([T("S")]),
       graph({ P: null, S: "P" }),
     )();
-    expect(calls.planCollapsePanel).toHaveBeenCalledWith(T("P"));
-    // The active tab is cleared so it can't dangle at the departed sub — the
-    // invariant "activeSubTab is null or a live sub" that lets adopt/restore
-    // trust a plain null-check.
-    expect(calls.setActiveSubTab).toHaveBeenCalledWith(T("P"), null);
-    expect(calls.planCollapsePanelChrome).not.toHaveBeenCalled();
+    // The record's shut is all that is left here: the tab the strip shows
+    // and the focus that follows it are the census's own derivations.
+    expect(calls.planShutPanelOnDeparture).toHaveBeenCalledExactlyOnceWith(
+      T("P"),
+    );
     expect(calls.planPromoteToTopLevel).not.toHaveBeenCalled();
   });
 
   it("sheds a departing SPLIT's own panel state", () => {
     // A split owns a tab, a code mode, per-mode selections and a back/forward
     // stack now, so it must shed them on the way out exactly as a tile does.
-    const { ports, calls } = makePorts({ focusedTerminalId: () => T("S") });
+    const { ports, calls } = makePorts({});
     planEviction(
       ports,
       T("S"),
@@ -254,7 +239,7 @@ describe("planEviction — sub-terminal branch", () => {
   it("sheds a departing split's panel state even when NO live ancestor survives", () => {
     // R ← M ← G, and R and M depart with G: the `dest === null` early return must
     // not skip the departing split's panel cleanup.
-    const { ports, calls } = makePorts({ focusedTerminalId: () => T("OTHER") });
+    const { ports, calls } = makePorts({});
     planEviction(
       ports,
       T("G"),
@@ -266,33 +251,8 @@ describe("planEviction — sub-terminal branch", () => {
     expect(calls.removeRightPanel).toHaveBeenCalledExactlyOnceWith(T("G"));
   });
 
-  it("keeps a background tile's focus untouched when its last sub departs", () => {
-    const { ports, calls } = makePorts({
-      focusedTerminalId: () => T("OTHER"),
-    });
-
-    planEviction(
-      ports,
-      T("S"),
-      T("P"),
-      [],
-      new Set([T("S")]),
-      graph({ P: null, S: "P" }),
-    )();
-
-    expect(calls.planCollapsePanelChrome).toHaveBeenCalledExactlyOnceWith(
-      T("P"),
-    );
-    expect(calls.planCollapsePanel).not.toHaveBeenCalled();
-    expect(calls.setActiveSubTab).toHaveBeenCalledWith(T("P"), null);
-    expect(calls.requestRefocus).not.toHaveBeenCalled();
-  });
-
-  it("switches the active sub-tab to a sibling and refocuses", () => {
-    const { ports, calls } = makePorts({
-      activeSubTab: () => T("S1"),
-      focusedTerminalId: () => T("S1"),
-    });
+  it("leaves the tile's saved split alone while panes remain", () => {
+    const { ports, calls } = makePorts({});
     planEviction(
       ports,
       T("S1"),
@@ -301,61 +261,12 @@ describe("planEviction — sub-terminal branch", () => {
       new Set([T("S1")]),
       graph({ P: null, S1: "P", S2: "P" }),
     )();
-    expect(calls.planSelectSubTab).toHaveBeenCalledWith(T("P"), T("S2"));
-    expect(calls.requestRefocus).toHaveBeenCalledWith(T("P"));
-    expect(calls.planCollapsePanel).not.toHaveBeenCalled();
-  });
-
-  it("keeps main-pane focus while repairing a departed active sub tab", () => {
-    const { ports, calls } = makePorts({
-      activeSubTab: () => T("S1"),
-      focusedTerminalId: () => T("P"),
-    });
-    planEviction(
-      ports,
-      T("S1"),
-      T("P"),
-      [],
-      new Set([T("S1")]),
-      graph({ P: null, S1: "P", S2: "P" }),
-    )();
-    expect(calls.setActiveSubTab).toHaveBeenCalledExactlyOnceWith(
-      T("P"),
-      T("S2"),
-    );
-    expect(calls.planSelectSubTab).not.toHaveBeenCalled();
-    expect(calls.requestRefocus).toHaveBeenCalledExactlyOnceWith(T("P"));
-  });
-
-  it("repairs a tab dangling at a pane that departed WITH its own parent", () => {
-    // R ← M ← G, and R ← S. Close M and G in one frame; R's active tab was G.
-    // The pre-fix rule asked only "is the active tab the id being evicted?" (M)
-    // and missed G, leaving the strip pointing at a terminal that is gone —
-    // exactly the dangling state the invariant forbids.
-    const { ports, calls } = makePorts({
-      activeSubTab: () => T("G"),
-      focusedTerminalId: () => T("OTHER"),
-    });
-    planEviction(
-      ports,
-      T("M"),
-      T("R"),
-      [],
-      new Set([T("M"), T("G")]),
-      graph({ R: null, M: "R", G: "M", S: "R" }),
-    )();
-    expect(calls.setActiveSubTab).toHaveBeenCalledExactlyOnceWith(
-      T("R"),
-      T("S"),
-    );
+    expect(calls.planShutPanelOnDeparture).not.toHaveBeenCalled();
   });
 
   it("re-homes a middle terminal's children to the root (does not kill them)", () => {
-    // R ← M ← G; close M. G must become a child of R, chrome repaired on R.
-    const { ports, calls } = makePorts({
-      activeSubTab: () => T("M"),
-      focusedTerminalId: () => T("M"),
-    });
+    // R ← M ← G; close M. G must become a child of R.
+    const { ports, calls } = makePorts({});
     // Pre-removal graph (list-driven snapshot still has M←G after M left live keys).
     planEviction(
       ports,
@@ -366,16 +277,13 @@ describe("planEviction — sub-terminal branch", () => {
       graph({ R: null, M: "R", G: "M" }),
     )();
     expect(calls.rehomeUnder).toHaveBeenCalledExactlyOnceWith(T("G"), T("R"));
-    // Flat remaining under R after M leaves: G (and the departed M filtered out).
-    expect(calls.planSelectSubTab).toHaveBeenCalledWith(T("R"), T("G"));
+    expect(calls.planShutPanelOnDeparture).not.toHaveBeenCalled();
     expect(calls.planPromoteToTopLevel).not.toHaveBeenCalled();
   });
 
   it("promotes grandchildren when the whole ancestor chain departs in one frame", () => {
     // R and M leave together; G survives → promote G, no chrome under dead R.
-    const { ports, calls } = makePorts({
-      focusedTerminalId: () => T("M"),
-    });
+    const { ports, calls } = makePorts({});
     planEviction(
       ports,
       T("M"),
@@ -389,16 +297,12 @@ describe("planEviction — sub-terminal branch", () => {
       T("R"),
     );
     expect(calls.rehomeUnder).not.toHaveBeenCalled();
-    expect(calls.planCollapsePanel).not.toHaveBeenCalled();
-    expect(calls.planSelectSubTab).not.toHaveBeenCalled();
+    expect(calls.planShutPanelOnDeparture).not.toHaveBeenCalled();
   });
 
   it("re-homes under the root even when a middle parent survives", () => {
-    // R ← P ← M ← G; only M closes. G rehomes to R (not P); chrome on R.
-    const { ports, calls } = makePorts({
-      activeSubTab: () => T("M"),
-      focusedTerminalId: () => T("M"),
-    });
+    // R ← P ← M ← G; only M closes. G rehomes to R (not P).
+    const { ports, calls } = makePorts({});
     planEviction(
       ports,
       T("M"),
@@ -408,11 +312,6 @@ describe("planEviction — sub-terminal branch", () => {
       graph({ R: null, P: "R", M: "P", G: "M" }),
     )();
     expect(calls.rehomeUnder).toHaveBeenCalledExactlyOnceWith(T("G"), T("R"));
-    // Active tab was M; replacement is first remaining flat pane under R (P or G).
-    expect(calls.planSelectSubTab).toHaveBeenCalledWith(
-      T("R"),
-      expect.stringMatching(/^(P|G)$/),
-    );
     expect(calls.planPromoteToTopLevel).not.toHaveBeenCalled();
   });
 });
@@ -509,8 +408,6 @@ function setupReconcile(init: {
     const parentOf = (id: TerminalId) => parents()[id] ?? null;
     const { ports, calls } = makePorts({
       activeId: () => state.active,
-      focusedTerminalId: () => state.focused,
-      activeSubTab: (pid) => state.activeSubTab[pid] ?? null,
     });
     // The spy records (and now applies) the activation when its WRITE runs.
     calls.planActivate.mockImplementation((id) => {
@@ -603,7 +500,7 @@ describe("useActiveReconcile — FULL cleanup driven off the list", () => {
     h.dispose();
   });
 
-  it("(b) natural SUB exit switches the parent's sub-panel via the captured parentId", async () => {
+  it("(b) a natural SUB exit leaves its tile's panel open and promotes nothing", async () => {
     const h = setupReconcile({
       rawIds: [T("P"), T("S1"), T("S2")],
       parents: { P: null, S1: T("P"), S2: T("P") },
@@ -613,11 +510,13 @@ describe("useActiveReconcile — FULL cleanup driven off the list", () => {
     await tick();
 
     // S1's PTY exits — the sub leaves the list; its parentId is gone from
-    // metadata but was captured in the pre-removal snapshot.
+    // metadata but was captured in the pre-removal snapshot. Which pane the
+    // strip hands itself to is the chrome store's derivation over that same
+    // list (the real one is driven in `useActiveReconcile.subPanel.test.ts`);
+    // what this path still owes while a pane remains is nothing at all.
     h.setRawIds([T("P"), T("S2")]);
 
-    expect(h.calls.planSelectSubTab).toHaveBeenCalledWith(T("P"), T("S2"));
-    expect(h.calls.requestRefocus).toHaveBeenCalledWith(T("P"));
+    expect(h.calls.planShutPanelOnDeparture).not.toHaveBeenCalled();
     expect(h.calls.planPromoteToTopLevel).not.toHaveBeenCalled();
     h.dispose();
   });
@@ -828,7 +727,6 @@ function viewPorts(
 ): TerminalEvictionPorts {
   return {
     activeId: view.activeId,
-    focusedTerminalId: view.focusedTerminalId,
     takeAutoSwitch: view.takeAutoSwitch,
     noteAutoSwitch: (id: TerminalId) => {
       panned.push(id);
@@ -841,12 +739,7 @@ function viewPorts(
     planPromoteToTopLevel: () => () => {},
     rehomeUnder: () => {},
     subPanel: {
-      planCollapsePanel: () => () => {},
-      planCollapsePanelChrome: () => () => {},
-      paneChrome: () => ({ activeSubTab: null }),
-      setActiveSubTab: () => {},
-      planSelectSubTab: () => () => {},
-      requestRefocus: () => {},
+      planShutPanelOnDeparture: () => () => {},
       removePanel: () => {},
     },
     removeRightPanel: () => {},
@@ -901,12 +794,15 @@ describe("the derived auto-switch's one-shot", () => {
     )();
     flush();
 
-    // Both halves of the close survive: the pan to the survivor and the host's
-    // report of it, which is what a reload's restore pick reads back. Taking
-    // the stale arming instead aimed both at B — the tile that just went — and
-    // skipped the activation, leaving the host naming a dead terminal.
+    // Both halves of the close survive: the pan to the survivor and the
+    // host's report of it, which is what a reload's restore pick reads back.
+    // Taking the stale arming instead aimed both at B — the tile that just
+    // went — and skipped the activation, leaving the host naming a dead
+    // terminal. The report also carries the DERIVATION's own landing on B,
+    // ahead of this close: the host is told about every tile that takes the
+    // selection (`createViewState`'s `reportActiveTerminal`).
     expect(panned).toEqual([a]);
-    expect(reported).toEqual([a]);
+    expect(reported).toEqual([b, a]);
     expect(held.view.activeId()).toBe(a);
     held.dispose();
   });

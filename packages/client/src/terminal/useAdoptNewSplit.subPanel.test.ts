@@ -1,15 +1,16 @@
-/** THE SPLIT-ARRIVAL ADOPTION OVER THE REAL SUB-PANEL. The other adoption
- *  suite drives the hook through spy ports, and a spy is exactly what hides
- *  this: the adoption's writes ARE the subject here. `planExpandPanel` and
- *  `setActiveSubTab` are written from the arrival mirror's APPLY ARM, whose
- *  compute has just folded the terminal census — so a reader that folds that
- *  same census with a tile's panel state (the WebGL tile budget,
- *  `useTerminalStore.ts`, through `tileWebglCost`) re-ran inside the effect's
- *  frame against the list the arm was answering. Solid grades that
- *  `EFFECT_RELAY_TEAR`, advisory at the first sighting and `warn` at the
- *  third — and three splits arriving in one session is an ordinary thing. This
- *  file fails on the FIRST sighting rather than waiting for the escalation,
- *  and it takes all three anyway. */
+/** THE SPLIT-ARRIVAL ADOPTION OVER THE REAL SUB-PANEL, COUNTING THE READER.
+ *
+ *  The other adoption suite drives the hook through spy ports, and a spy is
+ *  exactly what hides this: the adoption's writes ARE the subject here. The
+ *  tile's `activeSubTab` and its `collapsed` were written from the arrival
+ *  mirror's APPLY ARM, whose compute had just folded the terminal census — so
+ *  a reader that folds that same census with a tile's panel state (the WebGL
+ *  tile budget, `useTerminalStore.ts`, through `tileWebglCost`) ran TWICE for
+ *  one arrival, the first time against the panel state the arrival had not
+ *  reached yet. The tab is a derivation now (`useSubPanel`'s chrome store over
+ *  the census) and the tile's saved split is persisted with no optimistic
+ *  entry, so this file counts the reader's runs — one per arrival — and takes
+ *  the whole drain, `info` included. */
 
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { Effect } from "effect";
@@ -26,25 +27,36 @@ import { expect, it, vi } from "vitest";
 import type { HostViewState } from "../hostScope/createViewState";
 
 /** The host scope the real `useSubPanel` reads through: this file's own view
- *  state, built from `createViewState` in the test's root. */
+ *  state, and this file's own census — the list the pane chrome is kept in
+ *  step with, and the records a saved split is read off. The real
+ *  `activeScope` is an accessor over a reactive map, so it registers its
+ *  reads whatever it answers; this one is always present for the same reason,
+ *  since a double that appears only later would hide the derivation's first
+ *  run. */
 const h = vi.hoisted(() => ({
   view: undefined as HostViewState | undefined,
   /** The pane the right panel treats as focused — the tile, until a seeded
    *  split is inspected. */
   focused: null as string | null,
+  keys: (() => []) as () => TerminalId[],
+  record: ((_id: string) => undefined) as (
+    id: string,
+  ) => { parentId: TerminalId | null; subPanel?: unknown } | undefined,
+  /** The server's `chrome.setSubPanel`, as this fixture's daemon takes it. */
+  saveSubPanel: ((_id: string, _state: unknown) => {}) as (
+    id: string,
+    state: { collapsed: boolean; panelSize: number },
+  ) => void,
 }));
 
 vi.mock("../hostScope/hostScopes", () => ({
-  activeScope: () =>
-    h.view === undefined
-      ? undefined
-      : {
-          view: h.view,
-          // No terminal records here: every tile's saved split reads its one
-          // default. The keys stream is still present, as every host wire has
-          // one — the split settle rule subscribes to it.
-          wire: { terminals: undefined, terminalKeys: () => [] },
-        },
+  activeScope: () => ({
+    view: h.view,
+    wire: {
+      terminalKeys: () => h.keys(),
+      terminals: { byKey: (id: string) => () => h.record(id) },
+    },
+  }),
 }));
 
 vi.mock("../wire", () => ({
@@ -56,7 +68,19 @@ vi.mock("../wire", () => ({
   }),
   activePadiRpc: {
     chrome: {
-      setSubPanel: () => Effect.void,
+      // THE ROUND TRIP, as the daemon makes it: the call lands on the record,
+      // and the record is what the tile reads back.
+      setSubPanel: (arg: {
+        id: string;
+        collapsed: boolean;
+        panelSize: number;
+      }) =>
+        Effect.sync(() =>
+          h.saveSubPanel(arg.id, {
+            collapsed: arg.collapsed,
+            panelSize: arg.panelSize,
+          }),
+        ),
       setRightPanel: () => Effect.void,
     },
   },
@@ -105,9 +129,18 @@ const SUBS = [
 interface Row {
   id: TerminalId;
   parentId: TerminalId | null;
+  subPanel?: { collapsed: boolean; panelSize: number };
 }
 
-it("adopts three arriving splits with no reader left torn", () => {
+/** Let the `setSubPanel` call's continuation run, then settle the graph. */
+const settled = async (): Promise<void> => {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  flush();
+};
+
+it("adopts three arriving splits with one reader run each", async () => {
   localStorage.clear();
   // THE ROOT, under the product's own store name: the surface subscription's
   // store (`surface/src/solid/createSubscription.ts`), whose records carry
@@ -116,10 +149,31 @@ it("adopts three arriving splits with no reader left torn", () => {
     { rows: [{ id: P, parentId: null }] },
     { name: "createSubscription.store" },
   );
+  const rowOf = (id: string): Row | undefined =>
+    census.rows.find((r) => r.id === id);
   const parentOf = (id: TerminalId): TerminalId | null | undefined =>
-    census.rows.find((r) => r.id === id)?.parentId;
+    rowOf(id)?.parentId;
   const ids = (): TerminalId[] => census.rows.map((r) => r.id);
 
+  h.keys = ids;
+  h.record = rowOf;
+  h.saveSubPanel = (id, state) => {
+    // A ROUND TRIP, so the record moves on its own turn rather than inside
+    // the caller's frame — a server that answered synchronously would make
+    // this fixture, not the code, the thing being judged. Leaf by leaf, as
+    // the collection merges a frame into the record standing at a key.
+    queueMicrotask(() =>
+      setCensus((draft) => {
+        const row = draft.rows.find((r) => r.id === id);
+        if (!row) return;
+        if (row.subPanel === undefined) row.subPanel = { ...state };
+        else {
+          row.subPanel.collapsed = state.collapsed;
+          row.subPanel.panelSize = state.panelSize;
+        }
+      }),
+    );
+  };
   const subPanel = useSubPanel();
   const rightPanel = useRightPanel();
   h.focused = P;
@@ -145,12 +199,15 @@ it("adopts three arriving splits with no reader left torn", () => {
 
     // THE VICTIM, as `useTerminalStore` builds it: the top-level census
     // (`parentId`) folded with each tile's panel state — `collapsed` and
-    // `activeSubTab`, both of which the adoption writes — through the
-    // product's own cost model.
+    // `activeSubTab`, both of which an arrival moves — through the product's
+    // own cost model. Its RUNS are what this file counts, not the frames its
+    // answer happened to change: a reader that recomputes twice for one
+    // arrival has already seen the inconsistent pair, whether or not the
+    // budget came out the same.
     const webglTileBudget = createMemo(
       () => {
         const tiles = ids().filter((id) => parentOf(id) === null);
-        return admitWebglTiles(
+        const admitted = admitWebglTiles(
           tiles,
           (id) =>
             tileWebglCost({
@@ -159,6 +216,8 @@ it("adopts three arriving splits with no reader left torn", () => {
             }),
           WEBGL_CONTEXT_CAP,
         );
+        budgets.push([...admitted]);
+        return admitted;
       },
       {
         name: "webglTileBudget",
@@ -168,9 +227,7 @@ it("adopts three arriving splits with no reader left torn", () => {
     );
     createEffect(
       () => webglTileBudget(),
-      (budget) => {
-        budgets.push([...budget]);
-      },
+      () => {},
       { name: "inBudget" },
     );
 
@@ -180,12 +237,10 @@ it("adopts three arriving splits with no reader left torn", () => {
       activeHostKey: () => "local",
       restorePhase: () => "seeded",
       ports: {
-        // THE REAL WRITERS: the panel's own verbs and the right panel's own
+        // THE REAL WRITERS: the panel's own verb and the right panel's own
         // seed, not spies.
         planExpandPanel: subPanel.planExpandPanel,
-        activeSubTab: (parentId) => subPanel.paneChrome(parentId).activeSubTab,
-        setActiveSubTab: subPanel.setActiveSubTab,
-        seedSplitTab: rightPanel.seedSplitTab,
+        seedSplitTab: rightPanel.planSeedSplitTab,
       },
     });
     return dispose;
@@ -199,12 +254,15 @@ it("adopts three arriving splits with no reader left torn", () => {
   // subject.
   takeSolidDiagnostics();
 
-  for (const sub of SUBS) {
-    // The user shuts the split panel — the tab strip's own shut button — so
-    // the next arrival has a panel to open, exactly as the first one did.
+  for (const [at, sub] of SUBS.entries()) {
+    // The user shuts the split panel — the tab strip's own shut button, a
+    // gesture, so it shows at once and is saved — giving the next arrival a
+    // panel to open, exactly as the first one had.
     subPanel.collapsePanelChrome(P);
-    flush();
+    await settled();
     expect(subPanel.savedSplit(P).collapsed).toBe(true);
+    takeSolidDiagnostics();
+    const runsBefore = budgets.length;
 
     // THE ARRIVAL: one write of the census, from `kolu create --parent`,
     // another client or MCP `lifecycle_create {child-of}`.
@@ -213,12 +271,20 @@ it("adopts three arriving splits with no reader left torn", () => {
     });
     flush();
 
-    // THE STATE THE ADOPTION LEAVES: the tile's panel is open again, the
-    // first arrival holds the strip (an arrival never yanks the view off a
-    // split you are already working in), and the newcomer carries the tile's
-    // panel tab.
-    expect(subPanel.savedSplit(P).collapsed).toBe(false);
+    // ONE READER RUN FOR THE ARRIVAL — the tile's tab is derived from the
+    // census, so the budget never saw the new pane beside the old strip.
+    expect(budgets.length - runsBefore).toBe(1);
     expect(subPanel.paneChrome(P).activeSubTab).toBe(SUBS[0]);
+    // RED AT THE FIRST SIGHTING: an advisory relay tear is a finding here,
+    // and `info` is a grade, not an exemption.
+    expect(takeSolidDiagnostics()).toEqual([]);
+
+    // The tile's panel re-opens off the record the arrival's own write
+    // produced — the server's news answered by the server's record.
+    await settled();
+    expect(subPanel.savedSplit(P).collapsed).toBe(false);
+    expect(takeSolidDiagnostics()).toEqual([]);
+    // The newcomer carries the tile's panel tab.
     h.focused = sub;
     expect(rightPanel.activeTab().kind).toBe("inspector");
     h.focused = P;
@@ -227,9 +293,6 @@ it("adopts three arriving splits with no reader left torn", () => {
   // The tile holds its WebGL context throughout: an expanded tile with an
   // active split is one admitted tile, never a frame of neither.
   expect(budgets.at(-1)).toEqual([P]);
-  // RED AT THE FIRST SIGHTING: an advisory relay tear is a finding here, and
-  // `info` is a grade, not an exemption.
-  expect(takeSolidDiagnostics()).toEqual([]);
 
   h.view = undefined;
   h.focused = null;

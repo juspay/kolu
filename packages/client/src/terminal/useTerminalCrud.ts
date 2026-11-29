@@ -151,26 +151,21 @@ export const useTerminalCrud = createSharedRoot(() => {
    *  pre-removal graph, the dock captured the tile at drop time — and it must
    *  still hold that tile's panel record, since the READ happens here.
    *
-   *  That read is why this comes in TWO phases and why the second one is
-   *  deferred. `rightPanel.adoptTileCollapsed(fromTile)` consults the LEAVING
-   *  tile's posture, so that half is the plan's — taken before any of this
-   *  eviction's writes, which is the "before the write" timing this function
-   *  has always promised. Its APPLIER reads too (the child's own panel state),
-   *  and the list-driven caller is a Solid effect, whose callback may not
-   *  read — so the apply rides `onSettled`, which is not a strict-read window.
-   *  The `setParent` RPC still goes out on this stack: a settle tick is far
-   *  inside the round trip, so the posture is in place long before the
-   *  metadata echo repaints the promoted tile. */
+   *  That read is why this comes in TWO phases. BOTH reads are the plan's —
+   *  the LEAVING tile's posture and the arriving split's own panel record,
+   *  which the write merges onto — so the actor writes and reads nothing,
+   *  which is what an effect's callback requires. Taken here they are also
+   *  the "before the write" timing this function has always promised; the
+   *  `setParent` RPC goes out on the actor's stack, so the posture is in
+   *  place long before the metadata echo repaints the promoted tile. */
   function planPromoteToTopLevel(
     subId: TerminalId,
     fromTile: TerminalId,
     settled?: (applied: boolean) => void,
   ): () => void {
-    const adopt = rightPanel.adoptTileCollapsed(fromTile);
+    const adopt = rightPanel.planAdoptTileCollapsed(fromTile, subId);
     return () => {
-      onSettled(() => {
-        adopt(subId);
-      });
+      adopt();
       setParent(subId, null, settled);
     };
   }
@@ -185,7 +180,6 @@ export const useTerminalCrud = createSharedRoot(() => {
 
   const evictionPorts: TerminalEvictionPorts = {
     activeId: store.activeId,
-    focusedTerminalId: store.focusedTerminalId,
     takeAutoSwitch: store.takeAutoSwitch,
     noteAutoSwitch: store.noteAutoSwitch,
     planActivate: store.planActivate,

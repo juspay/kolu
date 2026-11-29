@@ -18,8 +18,10 @@ vi.mock("../hostScope/hostScopes", () => ({
       writeFocus: h.writeFocus,
     },
     // No terminals collection in these tests: every tile's record is absent,
-    // so the split state reads its one default (`splitPanelState.ts`).
-    wire: { terminals: undefined },
+    // so the split state reads its one default (`splitPanelState.ts`). The
+    // keys stream is still there, as every host wire has one — the split
+    // settle rule and the pane chrome both fold it.
+    wire: { terminals: undefined, terminalKeys: () => [] },
   }),
 }));
 

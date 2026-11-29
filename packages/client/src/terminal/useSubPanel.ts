@@ -2,6 +2,26 @@
  *  returns to, and the DOM-focus nonce. Singleton module, browser-only by
  *  construction: none of it is persisted, and none of it decides a pane's box.
  *
+ *  IT IS KEPT IN STEP WITH THE CENSUS BY A DERIVATION, not by a reconcile that
+ *  writes it. `activeSubTab` names a LIVE pane of its tile or nothing, and a
+ *  tile that leaves the list leaves no chrome behind — both answers are a
+ *  function of the terminal list, so the store below is the derived form
+ *  (`createStore(fn, seed)`): the census moves, this re-derives in the SAME
+ *  flush, and every reader that folds the census with a tile's tab (the WebGL
+ *  budget, a pane's "am I shown?", the tab strip) sees one consistent frame.
+ *  Written from a departure/arrival effect instead, each of those readers ran
+ *  twice for one census move, the first time against the tab of a pane that
+ *  had already gone — Solid's `EFFECT_RELAY_TEAR`. The user's own choices
+ *  (select a tab, land on a pane, the refocus impulse) are ordinary imperative
+ *  writes and survive every derive pass, which is what the derived form is
+ *  for.
+ *
+ *  THE CENSUS IS READ OFF THE ACTIVE HOST'S COLLECTION, not through
+ *  `useTerminalStore`: that store reads THIS module (the WebGL budget asks a
+ *  tile's tab), so depending on it here would close an import cycle —
+ *  `splitPanelState.ts` reads the same collection for the same reason, and
+ *  this is a second READ of one fact rather than a second copy of it.
+ *
  *  What is NOT here any more is the split's SAVED state (collapsed, divider
  *  position). That lives on the terminal's record and is read through
  *  `splitPanelState.ts` — see its header for why a second copy of it was a
@@ -9,11 +29,18 @@
  *  because collapsing a split is one gesture that moves both facts; they just
  *  no longer own half of it. */
 
+import { foldEach } from "@kolu/surface/solid";
 import type { TerminalId } from "kolu-common/surface";
 import { nonEmpty } from "nonempty";
-import { createStore } from "solid-js";
+import { createMemo, createStore } from "solid-js";
+import { createSharedRoot } from "../createSharedRoot";
 import { activeScope } from "../hostScope/hostScopes";
 import { type SplitPanelState, useSplitPanelState } from "./splitPanelState";
+import {
+  descendantsByRoot,
+  type ParentEdge,
+  sameIdOrder,
+} from "./terminalTree";
 
 interface PaneChrome {
   activeSubTab: TerminalId | null;
@@ -24,14 +51,33 @@ interface PaneChrome {
   /** Bumped to force the focus-target terminal to re-grab keyboard focus when
    *  the reactive `focused` state can't (it didn't change). Closing a sub-tab
    *  via its close button moves focus to that button; after the tab is removed
-   *  the browser's focus-after-removal is non-deterministic, so we re-assert. */
+   *  the browser's focus-after-removal is non-deterministic, so we re-assert.
+   *
+   *  A COUNT, derived: the census dropping a pane of this tile is one impulse,
+   *  counted by the derivation below in the flush the pane left — plus the
+   *  gestures that re-state an already-focused pane, which count their own. */
   refocusNonce: number;
+  /** The tile's live panes as the last derive pass saw them — the
+   *  derivation's own memory, which is why it rides the state rather than a
+   *  closure beside it. `activeSubTab` is repaired against this list and the
+   *  nonce counts the panes that left it. */
+  panes: TerminalId[];
 }
 
 const DEFAULT_PANE_CHROME: Readonly<PaneChrome> = Object.freeze({
   activeSubTab: null,
   rememberedPane: "main",
   refocusNonce: 0,
+  panes: Object.freeze([]) as unknown as TerminalId[],
+});
+
+/** A tile's chrome at its defaults — a FRESH object every time, so no two
+ *  tiles share the frozen prototype's pane list. */
+const newPaneChrome = (): PaneChrome => ({
+  activeSubTab: null,
+  rememberedPane: "main",
+  refocusNonce: 0,
+  panes: [],
 });
 
 /** The actor a `plan…` verb hands back when its reads decided there is
@@ -39,36 +85,121 @@ const DEFAULT_PANE_CHROME: Readonly<PaneChrome> = Object.freeze({
  *  no-op rather than a fresh closure per plan. */
 const NOTHING_TO_WRITE = (): void => {};
 
-const [state, setState] = createStore<Record<TerminalId, PaneChrome>>({});
-
-function ensureState(parentId: TerminalId): PaneChrome {
-  const existing = state[parentId];
-  if (existing) return existing;
-  const seeded: PaneChrome = { ...DEFAULT_PANE_CHROME };
-  setState((all) => {
-    all[parentId] = seeded;
-  });
-  return seeded;
+/** One live terminal's parent edge, COPIED off its record — the census this
+ *  chrome is kept in step with. A row per id rather than a walk on the
+ *  derivation's own scope: a record read costs two store nodes before any
+ *  field, which Solid judges `WIDE_SCOPE_DEPS` at about 28 tiles. */
+interface PaneEdge {
+  readonly id: TerminalId;
+  readonly parentId: TerminalId | null;
 }
 
-/** Write one tile's pane chrome in place, seeding it from the defaults first
- *  when the tile has none yet. */
-function editChrome(
-  parentId: TerminalId,
-  write: (panel: PaneChrome) => void,
-): void {
-  setState((all) => {
-    const held = all[parentId];
-    const panel = held ?? { ...DEFAULT_PANE_CHROME };
-    write(panel);
-    if (!held) all[parentId] = panel;
-  });
-}
+/** The pane-chrome store and the census it folds, built once for the app.
+ *  Shared-root rather than module scope because the derived form IS a
+ *  computation: it needs an owner to hold its subscriptions. */
+const paneChromeStore = createSharedRoot(() => {
+  /** `undefined` until this host's key stream has spoken — distinct from a
+   *  host with no terminals, which is a real (and empty) census. */
+  const liveKeys = createMemo(() => activeScope()?.wire.terminalKeys());
+  const edges = foldEach(
+    "subPanel.census",
+    () => liveKeys() ?? [],
+    (id): PaneEdge => {
+      const record = activeScope()?.wire.terminals?.byKey(id)?.();
+      return {
+        id,
+        parentId:
+          record && "parentId" in record ? (record.parentId ?? null) : null,
+      };
+    },
+    (a, b) => a.id === b.id && a.parentId === b.parentId,
+  );
+  return createStore<Record<TerminalId, PaneChrome>>((draft) => {
+    // The host-removal race, and a host that has not spoken: neither is a
+    // departure, so neither moves any tile's chrome.
+    if (activeScope() === undefined) return;
+    if (liveKeys() === undefined) return;
+    const rows = edges();
+    const live = new Map(rows.map((row) => [row.id, row.parentId]));
+    const parentOf: ParentEdge = (id) =>
+      live.has(id) ? live.get(id) : undefined;
+    const byRoot = descendantsByRoot([...live.keys()], parentOf);
+    for (const id of Object.keys(draft) as TerminalId[]) {
+      const held = draft[id];
+      if (held === undefined) continue;
+      // ANOTHER HOST'S TILE. This census is the ACTIVE host's and the chrome
+      // is keyed by a globally-unique id, so an id this list does not carry
+      // is not this derivation's to answer for — a host switch must not wipe
+      // the chrome you come back to. A DEPARTED tile's chrome is dropped by
+      // the eviction's own `removePanel`, which knows a departure happened.
+      if (!live.has(id)) continue;
+      // Listed, but no longer a tile: a dock re-home made it someone's split,
+      // and a split owns no tab strip.
+      if (live.get(id) !== null) {
+        delete draft[id];
+        continue;
+      }
+      const panes = byRoot.get(id) ?? [];
+      // The DOM-focus impulse: a pane of this tile left while panes remain.
+      // Closing through a tab's button leaves focus on the button no matter
+      // which pane owns the focus fact, and each pane's consumer is gated on
+      // its own `focused` prop, so the count is unconditional.
+      if (panes.length > 0 && held.panes.some((was) => !live.has(was)))
+        held.refocusNonce += 1;
+      if (!sameIdOrder(held.panes, panes))
+        held.panes.splice(0, held.panes.length, ...panes);
+      // `activeSubTab` names a live pane of this tile, or nothing. A tab that
+      // is gone hands the strip to the first remaining pane; a tile that has
+      // panes and no tab takes the first one (the arrival's don't-steal rule:
+      // only a tile with NO active split adopts one).
+      const active = held.activeSubTab;
+      if (panes.length === 0) {
+        if (active !== null) held.activeSubTab = null;
+      } else if (active === null || !panes.includes(active)) {
+        held.activeSubTab = panes[0] ?? null;
+      }
+    }
+    // A tile whose panes arrived before any chrome did — an externally-created
+    // split on a tile nobody has touched — starts with that pane shown.
+    for (const [tileId, panes] of byRoot) {
+      if (draft[tileId] !== undefined) continue;
+      if (live.get(tileId) !== null) continue;
+      const first = panes[0];
+      if (first === undefined) continue;
+      draft[tileId] = { ...newPaneChrome(), activeSubTab: first, panes: [...panes] };
+    }
+  }, {});
+});
 
 export function useSubPanel() {
+  const [state, setState] = paneChromeStore();
   const split = useSplitPanelState();
   const focusedTerminalId = (): TerminalId | null =>
     activeScope()?.view.focusedTerminalId() ?? null;
+
+  function ensureState(parentId: TerminalId): PaneChrome {
+    const existing = state[parentId];
+    if (existing) return existing;
+    const seeded = newPaneChrome();
+    setState((all) => {
+      all[parentId] = seeded;
+    });
+    return seeded;
+  }
+
+  /** Write one tile's pane chrome in place, seeding it from the defaults
+   *  first when the tile has none yet. */
+  function editChrome(
+    parentId: TerminalId,
+    write: (panel: PaneChrome) => void,
+  ): void {
+    setState((all) => {
+      const held = all[parentId];
+      const panel = held ?? newPaneChrome();
+      write(panel);
+      if (!held) all[parentId] = panel;
+    });
+  }
 
   /** THE READER HALF of the raw fact write, deliberately trapped inside this
    *  panel boundary. Every exported caller below first establishes or checks
@@ -189,11 +320,21 @@ export function useSubPanel() {
     };
   }
 
-  /** Reader half of `expandPanel` — the tile's current saved split is the
-   *  read, so a split ARRIVING on the metadata stream (an effect) can open
-   *  the tile. */
+  /** Reader half of `expandPanel` — a split ARRIVED on the list and the tile
+   *  opens to show it. PERSISTED WITHOUT AN OPTIMISTIC ENTRY: the arrival is
+   *  the server's own news, so the record's echo is one delta behind it, and
+   *  an entry armed here would relay the census the arrival effect just read
+   *  into a fact that census's readers fold (`splitPanelState.planPersist`). */
   const planExpandPanel = (parentId: TerminalId): (() => void) =>
-    planSaveSplit(parentId, { collapsed: false });
+    split.planPersist(parentId, {
+      ...split.state(parentId),
+      collapsed: false,
+    });
+
+  /** The mirror for a DEPARTURE: the tile's last pane left, so its panel has
+   *  nothing to show. Persist-only for the same reason the arrival is. */
+  const planShutPanelOnDeparture = (parentId: TerminalId): (() => void) =>
+    split.planPersist(parentId, { ...split.state(parentId), collapsed: true });
 
   const planCollapsePanelChrome = (parentId: TerminalId): (() => void) =>
     planSaveSplit(parentId, { collapsed: true });
@@ -284,6 +425,9 @@ export function useSubPanel() {
     },
     planExpandPanel,
 
+    /** The eviction's shut — the tile's last pane departed. */
+    planShutPanelOnDeparture,
+
     /** User-driven expansion: open the split and focus its visible active
      *  split. External split adoption uses the chrome-only `expandPanel` so an
      *  arrival never steals focus. */
@@ -303,14 +447,11 @@ export function useSubPanel() {
     },
     planCollapsePanel,
 
-    /** Chrome-only remembered-tab update for hydration, adoption, and landing
-     *  orchestration. Explicit user selection uses `selectSubTab`. Writes
-     *  only, so it reads nothing an effect callback's strict-read window
-     *  forbids — but a caller in an effect's APPLY ARM still settles it: both
-     *  mirrors (`useActiveReconcile`'s departure repair and
-     *  `useAdoptNewSplit`'s arrival) write it from an `onSettled` carrying
-     *  their whole write phase, because this leaf is folded with the terminal
-     *  census their compute just read. */
+    /** Chrome-only remembered-tab update for the dock's drag re-home, which
+     *  moves a pane between tiles OPTIMISTICALLY — before the census says so,
+     *  which is the one case the derivation above cannot answer yet. Explicit
+     *  user selection uses `selectSubTab`; a departure or an arrival writes
+     *  nothing, because the derivation already has. */
     setActiveSubTab(parentId: TerminalId, subId: TerminalId | null) {
       editChrome(parentId, (p) => {
         p.activeSubTab = subId;
@@ -404,11 +545,14 @@ export type TabStripRepairPorts = {
   ) => () => void;
 };
 
-/** What the EVICTION reconcile drives beyond a repair: the DOM-focus nonce (a
- *  close button took the focus) and the outright drop of a departed tile's
- *  panel state. */
-export type EvictionSubPanelPorts = TabStripRepairPorts & {
-  requestRefocus: (parentId: TerminalId) => void;
+/** What the EVICTION reconcile still drives, now that a tile's tab strip and
+ *  its DOM-focus impulse are derived from the census: the record's shut for a
+ *  tile whose last pane departed, and the drop of a departed tile's own
+ *  chrome — which the derivation deliberately does not do, because the census
+ *  it folds is the ACTIVE host's and an id missing from it is as likely to be
+ *  another host's tile as a departed one. */
+export type EvictionSubPanelPorts = {
+  planShutPanelOnDeparture: (parentId: TerminalId) => () => void;
   removePanel: (parentId: TerminalId) => void;
 };
 

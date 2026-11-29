@@ -204,6 +204,11 @@ export interface SplitPanelStore {
    *  and hands back the writes; `useSubPanel`'s own `plan…` verbs are built on
    *  it. A write of the value already shown plans NOTHING. */
   readonly planWrite: (id: TerminalId, next: SplitPanelState) => () => void;
+  /** Persist a split WITHOUT an optimistic entry — what a census change (a
+   *  split arriving, a tile's last split departing) owes the record. Reader
+   *  half like {@link planWrite}; a write of the value already shown plans
+   *  NOTHING. */
+  readonly planPersist: (id: TerminalId, next: SplitPanelState) => () => void;
   /** Drop a departed tile's in-flight entry. */
   readonly forget: (id: TerminalId) => void;
 }
@@ -348,19 +353,42 @@ export const useSplitPanelState = createSharedRoot((): SplitPanelStore => {
     };
   };
 
+  /** Drop a tile's in-flight entry — a departed tile, or a census write that
+   *  supersedes what it claimed. */
+  const forget = (id: TerminalId): void => {
+    setPending((prev: Record<TerminalId, SplitPending> = {}) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  };
+
+  /** Persist a split state with NO optimistic entry — the write a CENSUS
+   *  change owes. An entry in front of the record is what a GESTURE needs: it
+   *  must show before the server has agreed. An arrival or a departure is
+   *  already the server's own news and its echo is one delta behind the news
+   *  that caused it, so arming an entry for it would only relay the census
+   *  the caller's effect just read into this browser-only state — which every
+   *  reader that folds a tile's split with that same census (the WebGL
+   *  budget) then saw a frame late. Nothing is owed, so nothing settles — and
+   *  any entry standing in front of the record goes, because it claims a
+   *  value this write has just replaced. */
+  const planPersist = (id: TerminalId, next: SplitPanelState): (() => void) => {
+    if (sameSplitPanelState(state(id), next)) return () => {};
+    return () => {
+      forget(id);
+      persistSplitPanel(id, next, () => {});
+    };
+  };
+
   return {
     state,
     write: (id, next) => {
       planWrite(id, next)();
     },
     planWrite,
-    forget: (id) => {
-      setPending((prev: Record<TerminalId, SplitPending> = {}) => {
-        if (!(id in prev)) return prev;
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-    },
+    planPersist,
+    forget,
   };
 });

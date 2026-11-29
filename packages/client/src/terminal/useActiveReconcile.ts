@@ -20,29 +20,22 @@
  *  CLAIMS the id, and the reconcile skips (draining) a claimed id. */
 
 import type { TerminalId } from "kolu-common/surface";
-import {
-  type Accessor,
-  createEffect,
-  onSettled,
-  runWithOwner,
-  untrack,
-} from "solid-js";
+import { type Accessor, createEffect, untrack } from "solid-js";
 import { pickAutoSwitchTarget } from "./autoSwitchTarget";
 import { createHostScopedParentSnapshot } from "./parentSnapshot";
 import { containingTileOf, type ParentEdge } from "./terminalTree";
-import { type EvictionSubPanelPorts, planTileTabsRepair } from "./useSubPanel";
+import type { EvictionSubPanelPorts } from "./useSubPanel";
 
 /** The side-effecting seams {@link planEviction} drives — the store, the
  *  sub-panel, the right-panel, the find-bar, and the promote/rehome RPCs.
  *  Bundled so the cleanup body is a pure function of (ports, id, parentId,
  *  order): unit-testable with plain spies, and wired ONCE in useTerminalCrud.
  *
- *  The reading seams (`activeId`, `focusedTerminalId`, every `plan…`) are
- *  called in the PLAN phase and the writing ones in the actor, because the
- *  list-driven caller is a Solid effect, whose callback may not read. */
+ *  The reading seams (`activeId`, every `plan…`) are called in the PLAN phase
+ *  and the writing ones in the actor, because the list-driven caller is a
+ *  Solid effect, whose callback may not read. */
 export interface TerminalEvictionPorts {
   activeId: () => TerminalId | null;
-  focusedTerminalId: () => TerminalId | null;
   /** The tile the focus DERIVATION moved to because this frame's census
    *  dropped THIS id, taken once — `undefined` when it moved nothing for this
    *  departure. Keyed on the evicted id because the derivation also runs for
@@ -171,9 +164,15 @@ export function planEviction(
         writes.push(ports.planPromoteToTopLevel(child, chainTop));
       else writes.push(() => ports.rehomeUnder(child, landing));
     }
-    // Chrome repair only when a live root still owns the panel.
+    // Chrome repair only when a live root still owns the panel. The strip's
+    // own facts are DERIVED from the census and written by nobody here: the
+    // tile's `activeSubTab` and its DOM-focus impulse are kept in step by
+    // `useSubPanel`'s chrome store, and the focus fact by
+    // `createViewState`'s override — both in the flush the pane left, which
+    // is a frame earlier than this arm and leaves no reader torn. What is
+    // left is the tile's SAVED split, which lives on the record: a tile whose
+    // last pane departed shuts its panel.
     if (landing === null) return run;
-    const wasFocused = ports.focusedTerminalId() === id;
     const remaining = census.filter(
       (x) =>
         !departing.has(x) &&
@@ -181,16 +180,8 @@ export function planEviction(
         x !== landing &&
         containingTileOf(x, edge) === landing,
     );
-    writes.push(
-      planTileTabsRepair(ports.subPanel, landing, remaining, wasFocused),
-    );
-    if (remaining.length > 0) {
-      // Closing through a tab's button moves DOM focus onto the button no matter
-      // which pane owns the focus fact. Bump unconditionally: each pane's nonce
-      // consumer is self-gated by its `focused` prop, so background panes ignore
-      // it while the still-focused pane repairs DOM focus after removal.
-      writes.push(() => ports.subPanel.requestRefocus(landing));
-    }
+    if (remaining.length === 0)
+      writes.push(ports.subPanel.planShutPanelOnDeparture(landing));
     return run;
   }
 
@@ -445,28 +436,15 @@ export function useActiveReconcile(deps: {
       };
     },
     (pass) => {
-      if (pass.evictions.length === 0) return;
-      // SETTLED, AS ONE UNIT. These writes are the eviction's whole write
-      // phase — the tab-strip repair's `activeSubTab`, the focus override, the
-      // refocus nonce — and this arm's compute has just read the terminal
-      // census. Written inline, every reader that folds that same census (the
-      // right panel's subject off the focus override, a pane's reveal fit off
-      // `activeSubTab`) re-runs inside this effect's frame against the list
-      // the compute was answering: the judged `EFFECT_RELAY_TEAR`, `warn` from
-      // its third sighting. An owner-less `onSettled` lands them in a later
-      // pass of the SAME flush, so the frame is their own and no frame is
-      // lost. ONE unit, not one per write: the repair and the refocus nonce
-      // are one answer, and the nonce's consumer is gated on the pane the
-      // repair selects — settling them apart would let it fire at a pane that
-      // is not shown yet. Unowned so the one-shot enqueues instead of becoming
-      // a child effect of this arm (which would carry this very frame); the
-      // writes create no children and register no cleanup, which `onSettled`
-      // forbids.
-      runWithOwner(null, () =>
-        onSettled(() => {
-          for (const evict of pass.evictions) evict();
-        }),
-      );
+      // INLINE, AND NOT A RELAY. What is left of the eviction's write phase
+      // is the promote/rehome RPCs, the departed id's own per-terminal state
+      // (its panel chrome, its right-panel record, its find bar — all keyed
+      // by an id nothing reads any more), the tile's saved split on the
+      // server, and the auto-switch's imperative half. The facts this arm's
+      // own compute read — the tab strip, the DOM-focus impulse, the focus
+      // override — are derived from that census by the modules that own
+      // them, so no reader of it runs behind this frame.
+      for (const evict of pass.evictions) evict();
     },
   );
 }

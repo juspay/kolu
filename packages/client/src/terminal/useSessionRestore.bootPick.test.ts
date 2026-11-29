@@ -312,12 +312,15 @@ describe("the first active tile on a cold boot", () => {
     expect(planSetActiveSilently).not.toHaveBeenCalled();
 
     // The activation's SIDE effect that is not derivable happens ONCE: the
-    // host hears which tile is active. The TRAIL is not written at all — a
-    // landing the derivation made has no gesture behind it, and the answer
-    // every reader wants in this flush is the derived MRU, which leads with
-    // the pick.
+    // host hears which tile is active. No VISIT is recorded — a landing the
+    // derivation made has no gesture behind it, and the answer every reader
+    // wants in this flush is the derived MRU, which leads with the pick. The
+    // trail's own storage may exist and be EMPTY; what must not appear in it
+    // is a stamp.
     expect(spy.setActive.mock.calls).toEqual([[B]]);
-    expect(localStorage.getItem("kolu-visit-recency")).toBeNull();
+    expect(
+      JSON.parse(localStorage.getItem("kolu-visit-recency") ?? "[]"),
+    ).toEqual([]);
     expect(activeScope()?.view.mruOrder()).toEqual([B, A]);
 
     dispose();
@@ -510,7 +513,6 @@ function evictionPorts(
 ): TerminalEvictionPorts {
   return {
     activeId: () => store.activeId(),
-    focusedTerminalId: () => store.focusedTerminalId(),
     takeAutoSwitch: (from: TerminalId) =>
       activeScope()?.view.takeAutoSwitch(from),
     noteAutoSwitch: (id: TerminalId) => {
@@ -528,12 +530,7 @@ function evictionPorts(
     planPromoteToTopLevel: () => () => {},
     rehomeUnder: () => {},
     subPanel: {
-      planCollapsePanel: () => () => {},
-      planCollapsePanelChrome: () => () => {},
-      paneChrome: () => ({ activeSubTab: null }),
-      setActiveSubTab: () => {},
-      planSelectSubTab: () => () => {},
-      requestRefocus: () => {},
+      planShutPanelOnDeparture: () => () => {},
       removePanel: () => {},
     },
     removeRightPanel: () => {},

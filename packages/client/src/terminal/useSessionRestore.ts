@@ -316,27 +316,15 @@ export function useSessionRestore(deps: { store: TerminalStore }) {
       // returns the idle plan.
       if (plan.latch.phase === "seeded") return;
       plan.latch.markSeeded();
-      // SETTLED, AS ONE UNIT. The seed's writes are a RELAY of the census this
-      // compute just read: the tab strips it seeds (`state.<tile>`) and the
-      // landing's focus fact (`createViewState.override`) are folded with that
-      // same census by the WebGL tile budget, the focus derivation and the
-      // chrome bar's panel-open condition — which, written from this arm, all
-      // re-run inside this effect's frame against the list the compute was
-      // answering: the judged `EFFECT_RELAY_TEAR`, advisory once and `warn`
-      // from its third sighting, and three restores in one session is an
-      // ordinary thing to do. An owner-less `onSettled` lands them in a later
-      // pass of the SAME flush, so no frame is lost. ONE unit, because the tab
-      // seeding and the landing are one answer to one restore and no reader
-      // that folds both may see half of it. The latch is marked HERE, not in
-      // the callback: a second plan built before this one settles must not
-      // re-seed. Unowned so the one-shot enqueues instead of becoming a child
-      // effect of this arm (which would carry this very frame); the writes
-      // create no children and register no cleanup, which `onSettled` forbids.
-      runWithOwner(null, () => {
-        onSettled(() => {
-          step.seed();
-        });
-      });
+      // THE SEED'S REACTIVE WRITES ARE GONE FROM HERE. Each tile's strip is
+      // kept in step with the census by `useSubPanel`'s derived chrome store,
+      // and the boot pick is the focus fact's own derivation
+      // (`hostScope/createBootPick`), so what this performs is the
+      // activation's imperative half and the panel's private navigation
+      // stacks — neither of which any reader of the census folds, so nothing
+      // re-runs behind this arm and no frame is torn. The latch is marked
+      // first: a second plan built before this one runs must not re-seed.
+      step.seed();
     },
   );
 
@@ -359,21 +347,11 @@ export function useSessionRestore(deps: { store: TerminalStore }) {
       return e.m.parentId ?? null;
     };
 
-    // Initialize sub-panel active tabs on ROOT tiles — flat descendants, not
-    // true one-hop (a remembered grandchild is a valid tab of R, not only of M).
-    // The SAME grouping the live store's pane index uses, from the module that
-    // owns it: hydration must seed exactly the tabs the canvas will then paint.
-    const byRoot = descendantsByRoot(
-      entries.map(({ t }) => t.id),
-      parentEdge,
-    );
-    const tabs: { rootId: TerminalId; subId: TerminalId | null }[] = [];
-    for (const [rootId, subIds] of byRoot) {
-      const activeSubTab = subPanel.paneChrome(rootId).activeSubTab;
-      if (!activeSubTab || !subIds.includes(activeSubTab)) {
-        tabs.push({ rootId, subId: subIds[0] ?? null });
-      }
-    }
+    // THE TAB STRIPS ARE NOT SEEDED HERE. A tile's `activeSubTab` is a
+    // function of the census — `useSubPanel`'s chrome store derives it, in
+    // the flush the panes arrive — so hydration writing it would only relay
+    // the list this compute just read into a fact the WebGL budget and every
+    // pane's "am I shown?" fold with that same list.
 
     // Prefer the server-persisted active terminal; fall back to first in order.
     // `store.activeId()` starts as null after refresh (lost makePersisted in
@@ -428,27 +406,19 @@ export function useSessionRestore(deps: { store: TerminalStore }) {
       subPanel.visiblePaneOf(picked) === picked
         ? store.planNoteSeededActivation(picked)
         : store.planSetActiveSilently(picked);
+    // Canvas layouts live on metadata — no client-side seeding needed, and
+    // since the split's saved state (collapsed + divider) moved onto the
+    // record too (`splitPanelState.ts`), neither does that: a tile reads both
+    // off the record, so there is no window in which it holds something else.
+    // The right panel's per-terminal record is read the same way; what is
+    // seeded here is only its in-memory NAVIGATION history, which no record
+    // carries — and its one READ (the terminal's saved place) is taken HERE,
+    // in this compute, so the actor below writes and reads nothing.
+    const histories = entries
+      .filter(({ m }) => m.rightPanel)
+      .map(({ t }) => rightPanel.planSeedHistory(t.id));
     return () => {
-      // Canvas layouts live on metadata — no client-side seeding needed, and
-      // since the split's saved state (collapsed + divider) moved onto the
-      // record too (`splitPanelState.ts`), neither does that: a tile reads both
-      // off the record, so there is no window in which it holds something else.
-      // The right panel's per-terminal record is read the same way; what is
-      // seeded here is only its in-memory NAVIGATION history, which no record
-      // carries.
-      //
-      // From `onSettled`, because `seedHistory` READS the panel's own
-      // per-terminal state and this runs in an effect callback, which is a
-      // strict-read window (`onSettled` is not). Nothing here is ordered
-      // against it: the history is the panel's private navigation stack.
-      onSettled(() => {
-        for (const { t, m } of entries) {
-          if (m.rightPanel) rightPanel.seedHistory(t.id);
-        }
-      });
-      for (const { rootId, subId } of tabs) {
-        subPanel.setActiveSubTab(rootId, subId);
-      }
+      for (const seed of histories) seed();
       land();
     };
   }

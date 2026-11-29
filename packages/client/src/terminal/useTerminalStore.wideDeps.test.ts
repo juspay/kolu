@@ -102,6 +102,11 @@ const recordOf = (
     lastActivityAt,
     cwd: "/w/one",
     git: { kind: "none" },
+    // SHUT, as the record says: an open tile's tab strip is derived from the
+    // census (`useSubPanel`), so a tile left open here would hold a second
+    // WebGL context for the pane it shows — and this case's subject is the
+    // WIDTH of the fold, not the cost model.
+    subPanel: { collapsed: true, panelSize: 0.3 },
   }) as unknown as PadiTerminal;
 
 /** The tile you switch to — outside the working set, and awake. */

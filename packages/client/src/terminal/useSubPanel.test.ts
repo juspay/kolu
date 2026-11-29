@@ -337,6 +337,9 @@ describe("useSubPanel focus verbs", () => {
       activeSubTab: null,
       rememberedPane: "main",
       refocusNonce: 0,
+      // The derivation's own memory of the tile's panes — empty for a tile
+      // the census has never shown it.
+      panes: [],
     });
     expect(h.writeFocus).not.toHaveBeenCalled();
     expect(h.setSubPanel).not.toHaveBeenCalled();

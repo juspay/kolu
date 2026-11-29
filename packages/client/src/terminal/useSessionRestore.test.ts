@@ -993,10 +993,14 @@ describe("useSessionRestore — an in-session restore RE-SEEDS the view (viewSee
   // latch, so a restored parent's active sub-tab is never set and its split comes
   // back HIDDEN. This drives the real sequence — live load (latch) → drain (empty,
   // restore card) → restore click (reset) → restored terminals arrive — and asserts
-  // the restored parent's sub-tab IS seeded on the second hydration.
-  // Red-when-reverted: without the reset, the second `setActiveSubTab(P, S)` never
-  // fires.
+  // the restored parent IS hydrated a second time. The tab strip itself is no
+  // longer hydration's to write — a tile's shown pane is derived from the
+  // census (`useSubPanel`) — so what this reads is the other half of the
+  // seed: the landing on the restored tile.
+  // Red-when-reverted: without the reset, the second hydration never runs and
+  // the restored parent is never landed on again.
   function reactiveStore() {
+    const landed: (string | null)[] = [];
     const [list, setList] = createSignal<TerminalId[] | undefined>(undefined);
     const [meta, setMeta] = createSignal<Record<string, TerminalMetadata>>({});
     let active: string | null = null;
@@ -1007,21 +1011,22 @@ describe("useSessionRestore — an in-session restore RE-SEEDS the view (viewSee
       getMetadata: (id: TerminalId) => meta()[id],
       setActiveSilently: (id: string | null) => {
         active = id;
+        landed.push(id);
       },
       planSetActiveSilently: (id: string | null) => () => {
         active = id;
+        landed.push(id);
       },
       activeId: () => active,
       seedCovers: () => false,
     } as unknown as TerminalStore;
-    return { store, setList, setMeta };
+    return { store, setList, setMeta, landed };
   }
 
   const splitMeta = (parentId?: string): TerminalMetadata =>
     ({ state: "active", parentId }) as unknown as TerminalMetadata;
 
-  it("re-runs hydrateFromTerminals for the restored terminals (fresh parent gets its sub-tab)", async () => {
-    subPanelSpy.setActiveSubTab.mockClear();
+  it("re-runs hydrateFromTerminals for the restored terminals (the fresh parent is landed on again)", async () => {
     h.sessionPending = false;
     h.pushSavedSession({
       terminals: [],
@@ -1034,7 +1039,7 @@ describe("useSessionRestore — an in-session restore RE-SEEDS the view (viewSee
       createRoot((dispose) => {
         void (async () => {
           try {
-            const { store, setList, setMeta } = reactiveStore();
+            const { store, setList, setMeta, landed } = reactiveStore();
             // The hook is built INSIDE the owner; every delivery below happens
             // after an await, out of the root's synchronous scope — a write
             // made there is a write in an owned scope.
@@ -1045,10 +1050,7 @@ describe("useSessionRestore — an in-session restore RE-SEEDS the view (viewSee
             setMeta({ P0: splitMeta(), S0: splitMeta("P0") });
             setList(["P0", "S0"] as TerminalId[]);
             await new Promise((r) => setTimeout(r, 0));
-            expect(subPanelSpy.setActiveSubTab).toHaveBeenCalledWith(
-              "P0" as TerminalId,
-              "S0" as TerminalId,
-            );
+            expect(landed).toEqual(["P0"]);
 
             // 2) The recycle drains the canvas → the re-fetch effect populates the
             // restore card's saved session (terminalIds is now empty).
@@ -1057,7 +1059,7 @@ describe("useSessionRestore — an in-session restore RE-SEEDS the view (viewSee
             await new Promise((r) => setTimeout(r, 0));
             expect(session.savedSession()).toEqual(h.savedSession);
 
-            subPanelSpy.setActiveSubTab.mockClear();
+            landed.length = 0;
 
             // 3) The user clicks Restore — `handleRestoreSession` resets the latch.
             await Effect.runPromise(session.handleRestoreSession({}));
@@ -1070,10 +1072,7 @@ describe("useSessionRestore — an in-session restore RE-SEEDS the view (viewSee
             setList(["P0", "S0"] as TerminalId[]);
             await new Promise((r) => setTimeout(r, 0));
 
-            expect(subPanelSpy.setActiveSubTab).toHaveBeenCalledWith(
-              "P0" as TerminalId,
-              "S0" as TerminalId,
-            );
+            expect(landed).toEqual(["P0"]);
 
             dispose();
             resolve();

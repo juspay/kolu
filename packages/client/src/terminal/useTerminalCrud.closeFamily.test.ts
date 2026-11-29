@@ -114,10 +114,10 @@ vi.mock("./useSubPanel", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./useSubPanel")>();
   return {
     ...actual,
-    // The REAL `planTileTabsRepair` stays — it is the eviction cleanup under
-    // test's own path; only the singleton it drives is stubbed.
+    // Only the singleton the eviction drives is stubbed.
     useSubPanel: () =>
       ({
+        planShutPanelOnDeparture: vi.fn(() => () => {}),
         planCollapsePanel: vi.fn(() => () => {}),
         planCollapsePanelChrome: vi.fn(() => () => {}),
         peekSubPanel: () => ({

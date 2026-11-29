@@ -25,9 +25,10 @@ export type LivePlacement =
   | { kind: "top-level" }
   | { kind: "split"; parentId: TerminalId };
 
-/** Parent-edge adapter over a placement lookup — the walk used by
- *  `activeTileOf` so nested splits resolve to the root canvas tile. */
-function parentEdgeFromPlacement(
+/** Parent-edge adapter over a placement lookup — the walk `activeTileOf` uses
+ *  so nested splits resolve to the root canvas tile, and the one the host view
+ *  state groups a tile's panes by. */
+export function parentEdgeFromPlacement(
   placementOf: (id: TerminalId) => LivePlacement,
 ): ParentEdge {
   return (id) => {
