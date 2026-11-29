@@ -31,7 +31,7 @@ import type {
   GitDiffOutput,
   GitStatusOutput,
 } from "kolu-git/schemas";
-import { type Accessor, createEffect, createSignal } from "solid-js";
+import { type Accessor, createSignal, onSettled } from "solid-js";
 import { toast } from "solid-sonner";
 import {
   FILE_GONE,
@@ -107,22 +107,20 @@ export function createCodeLeases(): {
   >([]);
   return {
     // Called from a view's COMPONENT BODY, where writing a signal is
-    // REACTIVE_WRITE_IN_OWNED_SCOPE. So the lease is added in the EFFECT
-    // phase and dropped by the cleanup that effect returns, which runs on the
-    // leasing view's disposal — the lifetime the body-level `onCleanup` used
-    // to give it. The compute is a constant, so the effect runs exactly once
-    // per mounted view; the only change is that the set reports itself shown
+    // REACTIVE_WRITE_IN_OWNED_SCOPE. So the lease is added once the mounting
+    // frame has settled and dropped by the cleanup that `onSettled` returns,
+    // which runs on the leasing view's disposal — the lifetime the body-level
+    // `onCleanup` used to give it, and the canonical "do this once and clean
+    // it up on dispose" primitive (`CHEATSHEET.md` § Effects). The only
+    // change from the body-level pair is that the set reports itself shown
     // from the mounting flush on, rather than from the middle of the body.
     lease: (shown, shownPick) => {
       const lease = { shown, shownPick };
-      createEffect(
-        () => lease,
-        (value) => {
-          setLeases((previous) => [...previous, value]);
-          return () =>
-            setLeases((previous) => previous.filter((v) => v !== value));
-        },
-      );
+      onSettled(() => {
+        setLeases((previous) => [...previous, lease]);
+        return () =>
+          setLeases((previous) => previous.filter((v) => v !== lease));
+      });
     },
     shown: () => leases().some((lease) => lease.shown()),
     showsPick: (pick) =>
