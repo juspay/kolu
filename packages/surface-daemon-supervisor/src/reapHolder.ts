@@ -101,6 +101,8 @@ export interface ReapHolderOptions {
   killCeilingMs?: number;
   /** Liveness poll spacing, forwarded to {@link waitForPidGone}. */
   intervalMs?: number;
+  /** Called right before each signal is sent — for the caller's log. */
+  onSignal?: (signal: "SIGTERM" | "SIGKILL") => void;
 }
 
 /** Send `signal` to `pid`, tolerating the process having already exited between
@@ -145,7 +147,10 @@ export function reapHolder(
     // so the graceful window is skipped and SIGKILL — which IS delivered to a
     // stopped process — takes it now.
     if (!stopped) {
-      yield* Effect.sync(() => signalIgnoringRace(pid, "SIGTERM"));
+      yield* Effect.sync(() => {
+        opts.onSignal?.("SIGTERM");
+        signalIgnoringRace(pid, "SIGTERM");
+      });
       if (
         yield* waitForPidGone(pid, {
           timeoutMs: opts.termCeilingMs ?? REAP_TERM_CEILING_MS,
@@ -161,7 +166,10 @@ export function reapHolder(
     // skipped, on BOTH outcomes, so the endpoint's survivor message and the
     // takeover's observation line read the same fact.
     const skipped = stopped ? { reason: "stopped" as const } : {};
-    yield* Effect.sync(() => signalIgnoringRace(pid, "SIGKILL"));
+    yield* Effect.sync(() => {
+      opts.onSignal?.("SIGKILL");
+      signalIgnoringRace(pid, "SIGKILL");
+    });
     if (
       yield* waitForPidGone(pid, {
         timeoutMs: opts.killCeilingMs ?? REAP_KILL_CEILING_MS,

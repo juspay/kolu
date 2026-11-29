@@ -787,7 +787,7 @@ export function createEndpoint<
           spec.log.warn(
             {
               hostId: spec.hostId,
-              pid: recorded.pid,
+              holderPid: recorded.pid,
               socketPath: rv.socketPath,
               socketState: state,
             },
@@ -838,55 +838,92 @@ export function createEndpoint<
     ConvergenceProbe<Cap> | null,
     Error
   > =>
-    spec.probe(primaryRv.socketPath).pipe(
-      Effect.catch((err) => {
-        if (!isUnspeakableProtocolError(err) || isUnspeakablePeerError(err)) {
-          return Effect.fail(err);
-        }
-        return liveServingHolderProbe(primaryRv).pipe(
-          // An unreadable gate or an indeterminate socket probe is not a NO — it
-          // is "we could not ask". Either way we have not proven the peer is
-          // ours, so the transport fact is reported as the probe failure it is.
-          // Logged rather than swallowed: the gate read's own error would
-          // otherwise vanish behind the transport fact.
-          Effect.catch((gateErr) => {
+    Effect.suspend(() => {
+      const startedAt = Date.now();
+      return spec.probe(primaryRv.socketPath).pipe(
+        // The convergence probe was a black box: no line said it ran, how long
+        // it waited, or what it concluded. `not-listening` is the honest
+        // "nothing there" reading; a rejection is the other arm.
+        Effect.tap((probe) =>
+          Effect.sync(() => {
+            spec.log.info(
+              {
+                hostId: spec.hostId,
+                socketPath: primaryRv.socketPath,
+                probe: "convergence",
+                outcome: probe === null ? "not-listening" : "answered",
+                tookMs: Date.now() - startedAt,
+              },
+              "convergence probe",
+            );
+          }),
+        ),
+        Effect.tapError((err) =>
+          Effect.sync(() => {
             spec.log.warn(
               {
                 hostId: spec.hostId,
                 socketPath: primaryRv.socketPath,
-                trigger: err.evidence.trigger,
-                err: String(gateErr),
+                probe: "convergence",
+                outcome: isUnspeakableProtocolError(err)
+                  ? `unspeakable (${err.evidence.trigger})`
+                  : "failed",
+                tookMs: Date.now() - startedAt,
+                err: String(err),
               },
-              "a peer proved unspeakable, but its gate could not be read — reporting a probe failure, never a convergence verdict",
+              "convergence probe failed",
             );
-            return Effect.fail(err);
           }),
-          Effect.flatMap((holder) => {
-            if (holder === undefined) {
+        ),
+        Effect.catch((err) => {
+          if (!isUnspeakableProtocolError(err) || isUnspeakablePeerError(err)) {
+            return Effect.fail(err);
+          }
+          return liveServingHolderProbe(primaryRv).pipe(
+            // An unreadable gate or an indeterminate socket probe is not a NO — it
+            // is "we could not ask". Either way we have not proven the peer is
+            // ours, so the transport fact is reported as the probe failure it is.
+            // Logged rather than swallowed: the gate read's own error would
+            // otherwise vanish behind the transport fact.
+            Effect.catch((gateErr) => {
               spec.log.warn(
                 {
                   hostId: spec.hostId,
                   socketPath: primaryRv.socketPath,
-                  gatePath: primaryRv.gatePath,
                   trigger: err.evidence.trigger,
+                  err: String(gateErr),
                 },
-                "a peer proved unspeakable at our rendezvous, but no gate of ours names a verified holder — refusing to treat a stranger as our daemon",
+                "a peer proved unspeakable, but its gate could not be read — reporting a probe failure, never a convergence verdict",
               );
               return Effect.fail(err);
-            }
-            return Effect.fail(
-              new UnspeakablePeerError({
-                socketPath: primaryRv.socketPath,
-                gatePath: primaryRv.gatePath,
-                pid: holder,
-                evidence: err.evidence,
-                cause: err,
-              }),
-            );
-          }),
-        );
-      }),
-    );
+            }),
+            Effect.flatMap((holder) => {
+              if (holder === undefined) {
+                spec.log.warn(
+                  {
+                    hostId: spec.hostId,
+                    socketPath: primaryRv.socketPath,
+                    gatePath: primaryRv.gatePath,
+                    trigger: err.evidence.trigger,
+                  },
+                  "a peer proved unspeakable at our rendezvous, but no gate of ours names a verified holder — refusing to treat a stranger as our daemon",
+                );
+                return Effect.fail(err);
+              }
+              return Effect.fail(
+                new UnspeakablePeerError({
+                  socketPath: primaryRv.socketPath,
+                  gatePath: primaryRv.gatePath,
+                  pid: holder,
+                  evidence: err.evidence,
+                  cause: err,
+                }),
+              );
+            }),
+          );
+        }),
+      );
+    });
 
   // Stop a proven-live gate holder and do not return until the OS says it is
   // gone — the two-deadline reap (SIGTERM → wait → SIGKILL → wait) that
@@ -908,11 +945,26 @@ export function createEndpoint<
     why: string,
   ): Effect.Effect<Extract<ReapOutcome, { kind: "reaped" }>, Error> =>
     Effect.gen(function* () {
+      // `holderPid`, not `pid`: the logger already stamps its OWN `pid`
+      // (`process.pid`) on every line, so a field named `pid` here wrote the
+      // key twice and a pretty-printed line read the writer, not the daemon.
+      // `byPid` names the writer explicitly.
       spec.log.info(
-        { hostId: spec.hostId, pid: holder },
+        { hostId: spec.hostId, holderPid: holder, byPid: process.pid },
         `stopping live daemon — ${why}`,
       );
-      const reap = yield* reapHolder(holder, spec.readProcessState).pipe(
+      const reap = yield* reapHolder(holder, spec.readProcessState, {
+        onSignal: (signal) =>
+          spec.log.info(
+            {
+              hostId: spec.hostId,
+              holderPid: holder,
+              byPid: process.pid,
+              signal,
+            },
+            `sending ${signal} to the daemon`,
+          ),
+      }).pipe(
         // The endpoint contract is "failures report `dead` before they
         // propagate", and the reap's error channel — a state read that could not
         // be COMPLETED — is exactly that class of failure (R3-5), never a silent
@@ -934,6 +986,18 @@ export function createEndpoint<
           ),
         );
       }
+      // The outcome the incident's journal never had: WHICH signal ended it and
+      // how long the whole ladder waited.
+      spec.log.info(
+        {
+          hostId: spec.hostId,
+          holderPid: holder,
+          endedBy: reap.endedBy,
+          waitedMs: reap.waitedMs,
+          ...(reap.reason === undefined ? {} : { reapReason: reap.reason }),
+        },
+        `daemon stopped by ${reap.endedBy} after ${reap.waitedMs}ms`,
+      );
       return reap;
     });
 
@@ -1338,7 +1402,7 @@ export function createEndpoint<
             {
               hostId: spec.hostId,
               socketPath: rv.socketPath,
-              pid: reportedPid,
+              holderPid: reportedPid,
             },
             "gate-less squatter became compatible between identify and kill — re-deciding",
           );
@@ -1349,7 +1413,7 @@ export function createEndpoint<
             {
               hostId: spec.hostId,
               socketPath: rv.socketPath,
-              pid: reportedPid,
+              holderPid: reportedPid,
             },
             "gate-less squatter changed between identify and kill — re-deciding against the fresh snapshot",
           );
@@ -1367,7 +1431,7 @@ export function createEndpoint<
             {
               hostId: spec.hostId,
               socketPath: rv.socketPath,
-              pid: reportedPid,
+              holderPid: reportedPid,
             },
             "gate-less squatter moved after its fresh handshake — re-deciding",
           );
@@ -1378,7 +1442,7 @@ export function createEndpoint<
           {
             hostId: spec.hostId,
             socketPath: rv.socketPath,
-            pid: reportedPid,
+            holderPid: reportedPid,
             daemonVersion: reverify.err.daemonVersion,
             requiredVersion: reverify.err.requiredVersion,
           },
@@ -1568,7 +1632,7 @@ export function createEndpoint<
           hostId: spec.hostId,
           socketPath: peer.socketPath,
           gatePath: peer.gatePath,
-          pid: peer.pid,
+          holderPid: peer.pid,
           trigger: peer.evidence.trigger,
           endedBy: reap.endedBy,
           waitedMs: reap.waitedMs,
@@ -1728,7 +1792,7 @@ export function createEndpoint<
         spec.log.info(
           {
             hostId: spec.hostId,
-            pid: holder,
+            holderPid: holder,
             startedAt: outcome.conn.startedAt,
             socketPath: rv.socketPath,
             via,
@@ -1758,7 +1822,7 @@ export function createEndpoint<
       spec.log.error(
         {
           hostId: spec.hostId,
-          pid: holder,
+          holderPid: holder,
           attempts: adoptConnectAttempts,
           err: String(outcome.err),
         },
@@ -1797,14 +1861,14 @@ export function createEndpoint<
         Effect.gen(function* () {
           if (policy === "recycle") {
             spec.log.warn(
-              { hostId: spec.hostId, pid: holder },
+              { hostId: spec.hostId, holderPid: holder },
               "live daemon survivor is a contract skew — recycling it",
             );
             yield* recycle(holder);
             return { kind: "spawned-fresh" };
           }
           spec.log.error(
-            { hostId: spec.hostId, pid: holder },
+            { hostId: spec.hostId, holderPid: holder },
             "live padi survivor is a contract skew — REFUSING (never killing a " +
               "running padi); leaving it up and reporting incompatible. Upgrade " +
               "the binder or drain the daemon via its control core to converge.",

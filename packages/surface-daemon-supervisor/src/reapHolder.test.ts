@@ -134,6 +134,46 @@ describeDaemon("reapHolder", () => {
     expect(isHolderLive(pid)).toBe(false);
   }, 20_000);
 
+  it("reports each signal it sends, in order — the kill line an operator greps", async () => {
+    // The sender is the only side that can say WHO stopped a daemon and with
+    // WHAT: a Node process cannot see the sender of a signal it receives.
+    const graceful = await sleeper(false);
+    const sent: string[] = [];
+    await Effect.runPromise(
+      reapHolder(graceful.pid, running, {
+        termCeilingMs: 5_000,
+        killCeilingMs: 2_000,
+        intervalMs: 10,
+        onSignal: (signal) => sent.push(signal),
+      }),
+    );
+    expect(sent).toEqual(["SIGTERM"]);
+
+    const stubborn = await sleeper(true);
+    const escalated: string[] = [];
+    await Effect.runPromise(
+      reapHolder(stubborn.pid, running, {
+        termCeilingMs: 300,
+        killCeilingMs: 2_000,
+        intervalMs: 10,
+        onSignal: (signal) => escalated.push(signal),
+      }),
+    );
+    expect(escalated).toEqual(["SIGTERM", "SIGKILL"]);
+
+    // A stopped holder never gets the graceful leg, so it never gets a SIGTERM.
+    const frozen = await sleeper(false);
+    const killed: string[] = [];
+    await Effect.runPromise(
+      reapHolder(frozen.pid, stopped, {
+        killCeilingMs: 2_000,
+        intervalMs: 10,
+        onSignal: (signal) => killed.push(signal),
+      }),
+    );
+    expect(killed).toEqual(["SIGKILL"]);
+  }, 30_000);
+
   it("REAL reader: a SIGSTOP'd sleeper reads as stopped — the T arm, end to end", async () => {
     // The fold's STOPPED shape is an osfacts wire fact (`STAT <pid> T …`), and
     // the only other place it is exercised is padi's comatose test. If the shape
