@@ -21,6 +21,7 @@ import {
 } from "kolu-common/conductor";
 import { type Accessor, createMemo } from "solid-js";
 import { createSharedRoot } from "../createSharedRoot";
+import { sameFields } from "../sameItems";
 import { app } from "../wire";
 import { useMemoryNeed } from "./memory/useMemory";
 import { useNeedsYou } from "./useWorks";
@@ -58,12 +59,17 @@ export const useConductorFacts = createSharedRoot<Accessor<ConductorState>>(
  *  drawn.
  *
  *  A memo over the cell's own field, so a tab wakes when the switch flips and
- *  not when a row lands. */
+ *  not when a row lands — gated on what the record SAYS: the cell is decoded
+ *  afresh for every frame, so its `away` is a new object each time even when
+ *  neither field moved. */
 export const useConductorAway = createSharedRoot<
   Accessor<ConductorAway | null>
 >(() => {
   const facts = useConductorFacts();
-  return createMemo(() => facts().away, { name: "conductorAway" });
+  return createMemo(() => facts().away, {
+    name: "conductorAway",
+    equals: sameFields,
+  });
 });
 
 /** The open questions' ids, as the cell gives them — the conversation's own
