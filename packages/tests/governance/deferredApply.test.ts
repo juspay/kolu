@@ -244,7 +244,7 @@ test("names the repair — derive, write at the cause, measure inline — in the
   );
 });
 
-test("the ledger speaks for one file, one deferral — and a microtask row pins its body", () => {
+test("the ledger speaks for one file, one deferral, one body", () => {
   const terminal = DEFERRAL_ALLOWLIST.find(
     (row) =>
       row.deferral === "queueMicrotask" && row.path.endsWith("Terminal.tsx"),
@@ -277,14 +277,34 @@ test("the ledger speaks for one file, one deferral — and a microtask row pins 
   assert.equal(isAllowedDeferral({ ...hit, deferral: "onSettled" }), false);
 });
 
-test("every ledgered microtask pins a body, and every row says what it waits on", () => {
+test("a SECOND deferral of a blessed kind, in a blessed file, is a hit", () => {
+  // The row below blesses this file's grace-period timer by its body. A
+  // neighbouring timer dropped into the same file is a different judgement,
+  // and nobody has made it.
+  const blessed = DEFERRAL_ALLOWLIST.find(
+    (row) =>
+      row.deferral === "setTimeout" && row.path.endsWith("canvas/tileSeen.ts"),
+  );
+  assert.ok(blessed, "the tileSeen row is the fixture's premise");
+  const hit = {
+    path: "packages/client/src/canvas/tileSeen.ts",
+    line: 212,
+    effect: "secondThought",
+    deferral: "setTimeout",
+    body: "() => setReady(true)",
+    reason: "deferred",
+  } as const;
+  assert.equal(isAllowedDeferral(hit), false);
+  assert.equal(isAllowedDeferral({ ...hit, body: blessed.body }), true);
+});
+
+test("every ledgered row pins a body and says what it waits on", () => {
   for (const row of DEFERRAL_ALLOWLIST) {
     assert.ok(row.why.length > 40, `${row.path} ${row.deferral}: no reason`);
-    if (row.deferral === "queueMicrotask")
-      assert.ok(
-        row.body !== undefined,
-        `${row.path}: a microtask row must pin its body`,
-      );
+    assert.ok(
+      row.body.length > 0,
+      `${row.path} ${row.deferral}: a row must pin its body`,
+    );
   }
 });
 

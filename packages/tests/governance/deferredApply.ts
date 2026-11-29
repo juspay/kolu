@@ -58,28 +58,28 @@
  * measurement reads something the graph does not contain. Those cannot be
  * derived away, so they are not defects; what they owe is the same thing the
  * review asks of the M effects (item 6): to be NAMED, with what the wait is
- * on. The ledger is that list, and a file's deferral is a hit until a row
- * says what it waits for. Among its rows is the one the review itself
+ * on. The ledger is that list, and a deferral is a hit until a row says what
+ * it waits for. Among its rows is the one the review itself
  * granted: `Terminal.tsx`'s refocus takes all four reactive facts in its
  * compute and leaves "only the DOM `focus()` in the microtask" — the ban is
  * on a deferral "used to move a reactive read or write out of an effect's
  * second function", and that one moves neither.
  *
- * A row is a STANDING JUDGEMENT about a file and a kind of deferral, not a
- * count of today's call sites. A count would go red when a neighbouring
- * repair removes a timer — the rule unbroken, the gate failing — and the
- * judgement a reviewer actually made ("this file's `setTimeout` is the
- * product's own wait") does not change with the number of places it is
- * written. A `queueMicrotask` row is the exception and PINS ITS BODY: a
- * microtask waits on nothing real, so unlike a duration or a frame it has no
- * wait to name, and the only thing that can make one legal is what it does.
- * Edit that body and the row stops speaking for it. A deferral in a file
- * with no row, or of a kind the row does not cover, fails; so does every
- * `runWithOwner(null, …)`, which has one sanctioned shape and no row.
+ * A row is a STANDING JUDGEMENT about ONE CALL SITE: its file, its kind of
+ * deferral and, PINNED, the exact body it defers. A row that named only the
+ * file and the kind would keep speaking after the body it was written about
+ * was rewritten into the very defect this scan exists for, and would license
+ * every later timer or frame a neighbour drops into the same file — the
+ * judgement a reviewer made is about what THIS callback does and waits on,
+ * and nothing else. Edit the body and the row stops speaking for it; add a
+ * second timer beside it and the gate asks for its own sentence. A deferral
+ * in a file with no row, of a kind no row covers, or with a body no row
+ * quotes, fails; so does every `runWithOwner(null, …)`, which has one
+ * sanctioned shape and no row.
  *
- * **Residual risk.** A second `setTimeout` added to a file whose row already
- * blesses `setTimeout` is not read again — the ledger trades that for a gate
- * that fails only when the rule is broken. An apply arm passed as a named
+ * **Residual risk.** A body is matched as text, one-lined, so reformatting a
+ * blessed callback — or renaming anything inside it — costs the row an edit
+ * the reviewer must re-make. An apply arm passed as a named
  * reference (`createEffect(dep, applyIt)`) is not inspected, the same hole
  * the effect-cleanup scan documents — the body is somewhere else. A deferral
  * reached through a helper of the repo's own (`defer(() => write())`) is a
@@ -154,18 +154,18 @@ export interface DeferredApplyHit {
   readonly reason: DeferredApplyReason;
 }
 
-/** One file's standing judgement: a deferral of THIS kind, in THIS file, is a
- *  wait on something outside the graph. The ledger is deliberately not a
- *  count — see the header. */
+/** One call site's standing judgement: THIS deferred body, of THIS kind, in
+ *  THIS file, is a wait on something outside the graph. One row speaks for
+ *  one body — see the header. */
 export interface DeferralAllowance {
   readonly path: string;
   readonly deferral: string;
-  /** The exact deferred body this row speaks for, one-lined. REQUIRED of a
-   *  `queueMicrotask` row: a microtask waits on nothing real, so the only
-   *  thing that can make one legal is what it does. A timer or a frame
-   *  states its wait in `why` instead, and the body is then the product's
-   *  own business. */
-  readonly body?: string;
+  /** The exact deferred body this row speaks for, one-lined. REQUIRED of
+   *  every row: the judgement a reviewer made is about what this callback
+   *  does, and a row that named only the file and the kind would go on
+   *  speaking for the next timer somebody adds beside it. Edit the body and
+   *  the row stops speaking for it. */
+  readonly body: string;
   /** What the wait is on, and why it cannot be derived. */
   readonly why: string;
 }
@@ -186,51 +186,85 @@ export const DEFERRAL_ALLOWLIST: readonly DeferralAllowance[] = [
   {
     path: "packages/client/src/comments/highlightOverlay.ts",
     deferral: "requestAnimationFrame",
+    body: '() => { const fresh = match ? rangeFromOffsets(root, match.start, match.end) : null; if (fresh) { const startContainer = fresh.startContainer; const el = startContainer.nodeType === Node.ELEMENT_NODE ? (startContainer as Element) : startContainer.parentElement; el?.scrollIntoView({ block: "center", behavior: "smooth" }); } scroll.clear(); }',
     why: "the virtualizer's layout. The jump re-resolves its Range after Pierre's virtualizer has settled into the new file; scrolling on the render tick lands on a stale node. The arm hands back the cleanup that cancels the frame, and the request is released by the act that serves it — a frame that never runs leaves it standing for whoever serves it next.",
   },
   {
     path: "packages/client/src/CommandPalette.tsx",
     deferral: "requestAnimationFrame",
-    why: "the browser's own focus default, and corvu's focus trap, both of which land a frame after the open. The palette claims the input after them or not at all, and the frame does nothing else: it reads a plain element reference and calls `focus()` / `select()`. The arm hands back the cleanup that cancels it.",
+    body: '() => { frame = undefined; const el = inputRef(); if (!el) return; if (leaf.kind === "value") el.select(); else el.focus(); }',
+    why: "the browser's own focus default, and corvu's focus trap, both of which land a frame after the open. A resolved deep link is the sole focus owner, and it claims the input after them or not at all. The frame does nothing else: it reads the input ref signal and calls `select()` or `focus()` on the element, writing no reactive state. The arm hands back the cleanup that cancels it.",
+  },
+  {
+    path: "packages/client/src/CommandPalette.tsx",
+    deferral: "requestAnimationFrame",
+    body: "() => { frame = requestAnimationFrame(() => { frame = undefined; inputRef()?.focus(); }); }",
+    why: "the same two landings, one frame further out: corvu's trap takes the input at every open edge, so the root list's own claim waits out both the browser default and the trap before it lands. The outer frame only arms the inner one and keeps the handle, so a palette torn down inside the window takes its claim with it.",
+  },
+  {
+    path: "packages/client/src/CommandPalette.tsx",
+    deferral: "requestAnimationFrame",
+    body: "() => { frame = undefined; inputRef()?.focus(); }",
+    why: "the inner half of that same double frame — the act itself, once corvu's trap has had its edge. It reads the input ref signal and calls `focus()` on the element, and writes no reactive state; the handle it clears is the one the arm's cleanup cancels.",
   },
   {
     path: "packages/client/src/canvas/TerminalCanvas.tsx",
     deferral: "requestAnimationFrame",
-    why: "the canvas's layout. The camera pans once the tiles have been laid out at their new size: `centerOnTile` is measured against the viewport's OWN size, which does not exist before the frame, so what the frame writes is not the compute's value relayed. Both arms hand back the cleanup that cancels the frame.",
+    body: "() => viewport.centerOnTile(layout)",
+    why: "the canvas's layout. The camera pans to a newly requested tile once the tiles have been laid out at their new size: `centerOnTile` is measured against the viewport's OWN size, which does not exist before the frame, so what the frame writes is not the compute's value relayed. The arm hands back the cleanup that cancels the frame.",
+  },
+  {
+    path: "packages/client/src/canvas/TerminalCanvas.tsx",
+    deferral: "requestAnimationFrame",
+    body: '() => { if (target.kind === "tile") viewport.centerOnTile(target.layout); else viewport.panTo(target.x, target.y); }',
+    why: "the same layout, at first mount: the restored tile or the bounding box of the restored canvas is panned to only once the canvas has laid out at its new size, because both pans are measured against the viewport's own size. The arm hands back the cleanup that cancels the frame.",
   },
   {
     path: "packages/client/src/canvas/tileSeen.ts",
     deferral: "setTimeout",
+    body: "() => { timer = undefined; released = true; setLetGo(true); }",
     why: "the grace period itself (`SEEN_HOLD_MS`). The let-go is caused by the passage of time, not by the compute that armed it: a tile seen again inside the window cancels the timer, and the primitive's `onCleanup` cancels a pending one with its owner.",
   },
   {
     path: "packages/client/src/conductor/WorkCard.tsx",
     deferral: "requestAnimationFrame",
+    body: '() => { frame = undefined; const question = want.ask === null ? undefined : askBoxes.get(want.ask); (question ?? card).scrollIntoView({ block: "nearest" }); if (card.hasAttribute("data-flash")) { card.removeAttribute("data-flash"); void card.offsetWidth; } card.setAttribute("data-flash", ""); }',
     why: "the frame that lays the card out — a card the listing has just opened has no box to scroll to until then. What the frame does is DOM end to end: it measures the box to scroll to and sets the `data-flash` attribute the stylesheet animates once (`index.css`), so no reactive state is written there and the ring ends with the animation rather than with a timer.",
   },
   {
     path: "packages/client/src/conductor/WorkColumn.tsx",
     deferral: "setTimeout",
+    body: "unpickWork",
     why: "the membership bound (`MEMBERSHIP_BOUND_MS`): a picked work that is still absent when the wait runs out is let go. The wait is the claim, and the arm hands back the cleanup that clears it, so a work that comes back inside the bound is never let go.",
   },
   {
     path: "packages/client/src/host/dragClickGuard.ts",
     deferral: "requestAnimationFrame",
+    body: "() => { frame = undefined; armed = false; }",
     why: "the one frame in which the browser delivers the click that ends a drag. The guard disarms when that frame has passed — a microtask would come before that click, a timer would outlast it. Nothing reactive is written in the frame: the latch is a plain flag, and `onCleanup` disarms it with its owner.",
   },
   {
     path: "packages/client/src/terminal/useSessionRestore.ts",
     deferral: "setTimeout",
+    body: "() => { disarmDeadline(); plan.latch.expireRestoredActive(); toast.error( `Restore reported terminal ${answered} as active, but it never appeared on this host — seeding the view without it`, ); noteExpiration((n) => n + 1); }",
     why: "the restore deadline (`ANSWERED_TILE_DEADLINE_MS`). A stale answer that never arrives is turned into a conservative seed and a loud report when the bound runs out; an answer that does arrive disarms it, as does `onCleanup`.",
   },
   {
     path: "packages/client/src/useDeepLinks.ts",
     deferral: "setTimeout",
-    why: "the same membership bound: a deep link whose work or route never lands is given up on, loudly, at a stated time.",
+    body: '() => { if (answeredWork === link) return; answeredWork = link; toast.error( "That piece of work isn\'t in kolu — it may have finished and been let go.", ); }',
+    why: "the membership bound: a deep link whose work never lands is given up on, loudly, at a stated time. The question is answered AT expiry — a work that arrived inside the bound marks the link answered and the timer returns silently — and the arm hands back the cleanup that clears it.",
+  },
+  {
+    path: "packages/client/src/useDeepLinks.ts",
+    deferral: "setTimeout",
+    body: '() => { if (armedRoute !== route) return; disarmResolved(); const target = store.getMetadata(route.terminalId); if (target && codeRouteAwaitingRepo(route, target.git.kind)) { toast.error( "Couldn\'t open that file — that terminal\'s git repository never resolved.", ); } else if (!listIsAuthoritative()) { toast.error( `Couldn\'t open that link — that host\'s daemon isn\'t running.`, ); } else { toast.error("Couldn\'t reach the host for that link in time."); } }',
+    why: "the same bound for a route: a deep link whose host or git sensor never settles is given up on at a stated time, with the message chosen from what is true WHEN THE WAIT RUNS OUT rather than when it started. A route that resolves inside the bound disarms the timer, as does the arm's cleanup.",
   },
   {
     path: "packages/surface/src/solid/gracedDown.ts",
     deferral: "setTimeout",
+    body: "() => { timer = undefined; if (source()) setShown(true); }",
     why: "the grace window this primitive exists to impose: the rise is shown only if the source is still down when the window ends, which is a fact about elapsed time and nothing else. A falling edge cancels the pending window, and `onCleanup` cancels it with the owner.",
   },
 ];
@@ -499,17 +533,17 @@ function walk(dir: string, out: string[]): void {
   }
 }
 
-/** Whether the ledger carries a standing judgement for this file and this
- *  kind of deferral — and, where the row pins a body, for this body. It can
- *  speak for a `runWithOwner` too, the mechanism being one, and today it says
- *  nothing about one: detaching has a sanctioned shape, and a site that wants
- *  another owes a reviewer's sentence here. */
+/** Whether the ledger carries a standing judgement for this file, this kind
+ *  of deferral AND this exact body. It can speak for a `runWithOwner` too,
+ *  the mechanism being one, and today it says nothing about one: detaching
+ *  has a sanctioned shape, and a site that wants another owes a reviewer's
+ *  sentence here. */
 export function isAllowedDeferral(hit: DeferredApplyHit): boolean {
   return DEFERRAL_ALLOWLIST.some(
     (allowed) =>
       allowed.path === hit.path &&
       allowed.deferral === hit.deferral &&
-      (allowed.body === undefined || allowed.body === hit.body),
+      allowed.body === hit.body,
   );
 }
 

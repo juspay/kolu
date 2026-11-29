@@ -1,8 +1,10 @@
 Feature: Desktop host chip row
   The desktop `HostSelectorStrip` measures its own row with a
   `ResizeObserver` and seats as many host chips as fit, folding the rest
-  into a trailing "⋯ +N" overflow trigger. On a 1920px desktop viewport two
-  chips fit with room to spare, so BOTH must sit in
+  into a trailing "⋯ +N" overflow trigger. The scenario sets the desktop
+  width itself — 1920x1080 — rather than inheriting the harness default, so
+  what the row is measured against is stated here: at that width two chips
+  fit with room to spare, so BOTH must sit in
   `[data-testid="host-chip-row"]` and no overflow trigger may exist.
 
   This is the end-to-end guard for the measurement itself. With one host the
@@ -30,7 +32,8 @@ Feature: Desktop host chip row
 
   @guest-host
   Scenario: Two pool hosts both seat as chips at desktop width
-    When an unreachable guest host joins the pool
+    When I resize the viewport to 1920x1080
+    And an unreachable guest host joins the pool
     Then the host chip row should seat the local host and the guest host
     And there should be no host overflow trigger
     And there should be no page errors

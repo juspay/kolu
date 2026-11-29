@@ -5552,3 +5552,16 @@ retirements:
       file: packages/tests/features/conductor-away.feature
       symbol: "Scenario: Turning Away off writes one summary of what happened"
       test: Every step of this revision is still asserted on the same journey. The survivor expects the held question in the summary by the words it was asked in, which is how every wait on the human is named, rather than by its short header.
+  - id: revise-host-strip-desktop-viewport
+    revisionId: revision-5b7fd1f78f7068f9e678
+    action: revised
+    status: landed
+    promise: Two pool hosts both seat as chips at desktop width
+    defectSurface: [hosts, layout]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-50ff9ac63318e70c7e76]
+    sameCodePathEvidence:
+      file: packages/tests/features/host-strip.feature
+      symbol: "Scenario: Two pool hosts both seat as chips at desktop width"
+      test: Same scenario, same assertions on the same journey. One arrange step is added ahead of them — the viewport is resized to 1920x1080 — so the desktop width the chip row is measured against is set by the scenario rather than inherited from the harness default the prose named.
