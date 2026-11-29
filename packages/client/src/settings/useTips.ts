@@ -9,8 +9,9 @@ import type { TerminalId } from "kolu-common/surface";
 import {
   type Accessor,
   createEffect,
-  createMemo,
   createSignal,
+  onSettled,
+  untrack,
 } from "solid-js";
 import { showsAmbientTips } from "../capabilities";
 import { preferences, preferencesArrived, updatePreferences } from "../wire";
@@ -46,6 +47,10 @@ let bannerHolder: Tip | null = null;
 const TIP_DURATION_MS = 8000;
 let autoDismissTimer: number | null = null;
 
+/** The app's opening second: a startup tip waits it out before taking the
+ *  banner, so the first thing a new workspace shows is the workspace. */
+const STARTUP_TIP_DELAY_MS = 1000;
+
 function cancelAutoDismiss() {
   if (autoDismissTimer !== null) {
     window.clearTimeout(autoDismissTimer);
@@ -71,13 +76,10 @@ export const dismissTip = () => {
   setActiveTip(null);
 };
 
-function seen(): Set<TipId> {
-  return new Set(preferences().seenTips);
-}
-
 /** THE POLICY A RAISE CONSULTS, as PLAIN FACTS: whether this surface shows
- *  tips at all, and which tips this browser has already seen. Null until the
- *  saved preferences arrive — "once, ever" has no answer before them.
+ *  tips at all, whether a startup tip is wanted, and which tips this browser
+ *  has already seen. Null until the saved preferences arrive — "once, ever"
+ *  has no answer before them.
  *
  *  Plain, not read off the signals, because of where a raise happens. The
  *  common caller is the second function of an effect watching for the moment
@@ -88,7 +90,11 @@ function seen(): Set<TipId> {
  *  the compute of the ONE effect that owns them ({@link initTipTriggers})
  *  and every raise reads the plain copy — the same split `bannerHolder`
  *  makes for "which tip has the banner". */
-let policy: { shows: boolean; seen: Set<TipId> } | null = null;
+let policy: {
+  shows: boolean;
+  startupTips: boolean;
+  seen: Set<TipId>;
+} | null = null;
 
 /** Mark tip `id` seen — in the policy this browser answers from, and in the
  *  saved preferences behind it. Before those arrive there is no list to
@@ -138,12 +144,15 @@ function showTipOnce(tip: Tip) {
   present(tip);
 }
 
-/** Internal pure peek — picks a tip without marking it seen. Before the saved
- *  preferences arrive it has nothing to pick from (callers wait or peek again). */
+/** Internal pure peek — picks a tip without marking it seen. Reads the plain
+ *  policy, as every act here does: a peek can be taken from the palette's
+ *  JSX, from a timer, or from an effect's second function, and the module
+ *  answers all three the same way. Before the saved preferences arrive it
+ *  has nothing to pick from (callers wait or peek again). */
 function pickAmbientTip(): Tip | null {
-  if (!showsAmbientTips()) return null;
-  if (!preferencesArrived()) return null;
-  const unseen = ambientPool.filter((t) => !seen().has(t.id));
+  const now = policy;
+  if (now === null || !now.shows) return null;
+  const unseen = ambientPool.filter((t) => !now.seen.has(t.id));
   const pool = unseen.length > 0 ? unseen : ambientPool;
   return pool[Math.floor(Math.random() * pool.length)] ?? null;
 }
@@ -172,7 +181,7 @@ function showStartupTip() {
     return;
   }
   if (bannerHolder !== null) return;
-  if (preferences().startupTips) showAmbientTip();
+  if (policy.startupTips) showAmbientTip();
 }
 
 /**
@@ -180,41 +189,61 @@ function showStartupTip() {
  * Event-driven tips (pill click, theme button) stay at their call sites.
  */
 function initTipTriggers(deps: { terminalIds: Accessor<TerminalId[]> }) {
-  // THE SEEN LIST AS IT STOOD WHEN THE PREFERENCES ARRIVED — the seed of
-  // this browser's own record, latched: once it has an answer the body
-  // returns it without reading the cell again, so the marks a raise writes
-  // into that same cell never feed back into anything below (Solid's own
-  // shape for the seed of local editable state).
-  const seenAtArrival = createMemo<readonly TipId[] | null>(
-    (prev) => prev ?? (preferencesArrived() ? preferences().seenTips : null),
-    { name: "tipsSeenAtArrival" },
-  );
   // THE POLICY, TAKEN IN THIS COMPUTE and seated as the plain facts a raise
   // consults from anywhere (see `policy`) — and with it, the tips raised
   // before the saved preferences arrived, run in the flush they arrive in.
   // A queued tip is a command consulting the preferences it waited for,
   // exactly as a click-raised tip does.
+  //
+  // The ARRIVAL and the startup setting are TRACKED, so a saved frame and a
+  // settings toggle both move the policy. The SEEN LIST is a deliberate
+  // one-time snapshot: it is the seed of this browser's own record (Solid's
+  // shape for the seed of local editable state), and tracking it would put
+  // this effect downstream of the marks a raise writes — releasing a queued
+  // tip marks it, so the release would relay its own cause.
   createEffect(
-    () => ({ shows: showsAmbientTips(), seed: seenAtArrival() }),
-    ({ shows, seed }) => {
-      if (seed === null) return;
-      policy = { shows, seen: policy?.seen ?? new Set(seed) };
+    () => {
+      const shows = showsAmbientTips();
+      if (!preferencesArrived()) return null;
+      return {
+        shows,
+        startupTips: preferences().startupTips,
+        seed: untrack(() => [...preferences().seenTips]),
+      };
+    },
+    (taken) => {
+      if (taken === null) return;
+      policy = {
+        shows: taken.shows,
+        startupTips: taken.startupTips,
+        seen: policy?.seen ?? new Set(taken.seed),
+      };
       for (const fn of awaitingPreferences.splice(0)) fn();
     },
     { name: "tipPolicy" },
   );
-  // Startup tip — once, 1s after first terminal appears
+  // THE STARTUP TIP waits for two facts, and neither is a deferral. The
+  // first is the app's own opening second — a wait this module SETS UP and
+  // tears down with the triggers, so a disposed root cancels it instead of
+  // firing into a gone view. The second is a terminal to show the tip over:
+  // the banner belongs beside a workspace, not over the empty state.
+  const [openingSecondPassed, setOpeningSecondPassed] = createSignal(false);
+  onSettled(() => {
+    const timer = window.setTimeout(
+      () => setOpeningSecondPassed(true),
+      STARTUP_TIP_DELAY_MS,
+    );
+    return () => window.clearTimeout(timer);
+  });
   let startupFired = false;
   createEffect(
-    () => deps.terminalIds().length > 0,
-    (anyTerminals) => {
-      if (startupFired || !anyTerminals) return;
+    () => openingSecondPassed() && deps.terminalIds().length > 0,
+    (due) => {
+      if (startupFired || !due) return;
       startupFired = true;
-      // Fire-and-forget: the effect re-runs when terminalIds changes, and a
-      // returned cleanup would cancel the pending timeout before it fires.
-      // startupFired already guards against re-entry, so no cleanup is wanted.
-      window.setTimeout(showStartupTip, 1000);
+      showStartupTip();
     },
+    { name: "startupTip" },
   );
 }
 
