@@ -466,6 +466,9 @@ export function createScrollLock(
   function attachToTerminal(term: Terminal): void {
     termRef = term;
     const scrollDisposable = term.onScroll(() => untrack(() => onScroll(term)));
+    // `onCleanup`, not `onSettled`: called from the lifecycle's `onReady` after
+    // the font await, and a registration deferred to the next settle is exactly
+    // the #591 leak (the handler and `termRef` outliving the component).
     onCleanup(() => {
       scrollDisposable.dispose();
       termRef = null;

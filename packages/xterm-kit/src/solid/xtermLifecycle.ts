@@ -85,8 +85,9 @@ export function createXtermLifecycle(
   let terminal: XTerm | null = null;
   let disposed = false;
 
-  // SYNCHRONOUS — registered before the async body, so a dispose during the font
-  // await (an <Show> tile swap) still fires. `term.dispose()` disposes every
+  // SYNCHRONOUS `onCleanup`, not `onSettled` — registered before the async body,
+  // so a dispose during the font await (an <Show> tile swap) still fires.
+  // `term.dispose()` disposes every
   // addon loaded below; the addons are otherwise reachable only through the
   // handle the consumer holds (and nulls in its own cleanup), so this owns no
   // separate addon slots. WebGL unload (attachWebGL's own onCleanup, registered

@@ -116,6 +116,9 @@ export function attachWebGL(
   );
   // Initial load, now that the terminal is open.
   if (should()) load();
+  // `onCleanup`, not `onSettled`: this runs from the lifecycle's `onReady`, after
+  // the font await, where a dispose can land before the next settle — a GPU
+  // context whose release was still queued would outlive the terminal.
   onCleanup(unload);
 
   return {
