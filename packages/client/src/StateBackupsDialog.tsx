@@ -35,6 +35,7 @@ import { toError } from "@kolu/surface/run-stream";
 import { Effect } from "effect";
 import type { HostKey } from "kolu-common/hostKey";
 import {
+  affects,
   type Component,
   createDeferred,
   createMemo,
@@ -280,10 +281,11 @@ const StateBackupsDialog: Component = () => {
             }
             // A restore writes a snapshot of the state it replaced, so the
             // list this dialog is showing is out of date the moment it lands:
-            // re-ask. No `affects` beside it — the re-ask is made AT the
-            // restore's end, so there is no window before it in which the
-            // rows must already read as pending; `isPending` over the list
-            // covers the re-ask itself.
+            // re-ask, DECLARED. A bare `refresh()` re-asks the same question
+            // quietly — the rule is `affects(x); refresh(x)` for a reload that
+            // must read as pending (`CHEATSHEET.md` § Async) — and the rows
+            // dim on `isPending(listed)` below while the new listing is read.
+            affects(listed);
             void refresh(listed);
           }),
         ),
