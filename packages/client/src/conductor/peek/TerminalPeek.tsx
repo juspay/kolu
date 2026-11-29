@@ -9,7 +9,6 @@ import {
   For,
   onSettled,
   Show,
-  untrack,
 } from "solid-js";
 import { DEFAULT_FONT_SIZE, getThemeByName } from "terminal-themes";
 import type { TerminalGrid } from "@kolu/xterm-kit/solid";
@@ -77,6 +76,12 @@ const TerminalPeek: Component = () => {
   );
 };
 
+/** The terminal a window's size belongs to, and that size. */
+interface HeldGrid {
+  readonly of: string;
+  readonly grid: TerminalGrid | null;
+}
+
 const PeekWindow: Component<{ target: PeekTarget }> = (props) => {
   const name = useMemberName();
   const ref = fleetTerminalRef(props.target.host, props.target.id);
@@ -94,12 +99,23 @@ const PeekWindow: Component<{ target: PeekTarget }> = (props) => {
   const status = createMemo(() => terminalStatus(standing()));
   const lookable = createLookable(standing);
   const openTileAt = useOpenTile();
-  const openingGrid = untrack(() => liveArm(standing())?.grid ?? null);
-  const [grid, setGrid] = createSignal<TerminalGrid | null>(
-    // READ ONCE: the window opens on the size the terminal has now, and
-    // every size after this one arrives through `onGrid`.
-    openingGrid,
-  );
+  /** THE SIZE THE WINDOW SHOWS, opened on the size the terminal has NOW and
+   *  moved by the screen's own reports from then on.
+   *
+   *  DERIVED FROM THE TERMINAL IT IS POINTED AT, not read once: the keyed
+   *  `<Show>` above already rebuilds this window for another terminal, so
+   *  the seed is taken again either way — and saying it here means the rule
+   *  does not rest on that `<Show>` staying keyed. The run that finds the
+   *  same terminal answers with the size the screen last reported. */
+  const [held, setHeld] = createSignal<HeldGrid>((prev) => {
+    const of = ref;
+    if (prev?.of === of) return prev;
+    return { of, grid: liveArm(standing())?.grid ?? null };
+  });
+  const grid = (): TerminalGrid | null => held().grid;
+  const setGrid = (next: TerminalGrid): void => {
+    setHeld({ of: ref, grid: next });
+  };
   const [cell, setCell] = createSignal<PeekCell | null>(null);
   /** THE CELL ONE CHARACTER TAKES AT THE BASE FONT — a measurement KEPT past
    *  the dispatch it arrived in, and the only such capture the window holds.

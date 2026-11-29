@@ -72,8 +72,14 @@ vi.mock("./PeekTerminal", async () => {
     },
   };
 });
+/** The standing of a terminal OTHER than {@link ID} — filled by the
+ *  re-point case, so the two terminals a window can be pointed at stand
+ *  apart. */
+const others = new Map<string, FleetTerminalStanding>();
+
 vi.mock("../../palette/fleetTerminals", () => ({
-  fleetTerminalStanding: () => standing(),
+  fleetTerminalStanding: (_host: string, id: string) =>
+    others.get(id) ?? standing(),
 }));
 vi.mock("../useOpenTile", () => ({
   useOpenTile: () => (at: unknown) => seam.opened.push(at),
@@ -632,5 +638,75 @@ describe("TerminalPeek", () => {
     keyDown("Escape");
     flush();
     expect(peekTarget()).toBeNull();
+  });
+});
+
+/** THE WINDOW OPENS ON THE SIZE OF THE TERMINAL IT IS POINTED AT.
+ *
+ *  Pointing the peek somewhere else mints a new target, and the keyed
+ *  `<Show when={peekTarget()} keyed>` builds a new window for it — so the
+ *  size a window opens on is never a size it is still holding from the
+ *  terminal before. This drives that three times, on two terminals whose
+ *  screens are different widths. */
+describe("the size the peek window opens on", () => {
+  const OTHER = "22222222-2222-4222-8222-222222222222" as TerminalId;
+  const sized = (cols: number, rows: number): FleetTerminalStanding =>
+    ({
+      kind: "here",
+      meta: {
+        state: "active",
+        foreground: null,
+        agent: null,
+        grid: { cols, rows },
+      },
+    }) as never;
+  /** The font the window handed its screen, once the screen has reported a
+   *  cell — the size it opened on, read back. */
+  const fontAfterCell = (): unknown => {
+    reportCell({ width: 8.4, height: 17 }, { x: 26, y: 12 });
+    flush();
+    return seam.props?.fontSize;
+  };
+  const peekedAt = (): string | null =>
+    document
+      .querySelector('[data-testid="terminal-peek"]')
+      ?.getAttribute("data-peek-terminal") ?? null;
+
+  it("is the terminal's own, each time the peek is pointed", () => {
+    setFitWidth(true);
+    setStanding(sized(80, 24));
+    others.set(OTHER, sized(212, 52));
+    const shrunk = fitFontSize({
+      cols: 212,
+      cellWidth: 8.4,
+      fontSize: DEFAULT_FONT_SIZE,
+      // The window is 1280 wide, less the border it draws.
+      availWidth: 1278,
+      padX: 26,
+    });
+
+    openPeek({ host: "local", id: ID });
+    mount();
+    expect(peekedAt(), "pointed at the narrow terminal").toBe(ID);
+    expect(fontAfterCell(), "80 columns fit at the base font").toBe(
+      DEFAULT_FONT_SIZE,
+    );
+
+    // Pointed at a terminal whose screen is far wider: a NEW window, opened
+    // on THAT terminal's size — the cell is gone with the window it was
+    // measured in, so the screen reports one again.
+    openPeek({ host: "local", id: OTHER });
+    flush();
+    expect(peekedAt(), "pointed at the wide one").toBe(OTHER);
+    expect(fontAfterCell(), "212 columns do not").toBe(shrunk);
+
+    // And back.
+    openPeek({ host: "local", id: ID });
+    flush();
+    expect(peekedAt(), "pointed back").toBe(ID);
+    expect(fontAfterCell(), "the narrow terminal again").toBe(
+      DEFAULT_FONT_SIZE,
+    );
+    others.clear();
   });
 });
