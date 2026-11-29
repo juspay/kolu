@@ -6,7 +6,12 @@
  */
 
 import type { TerminalId } from "kolu-common/surface";
-import { type Accessor, createEffect, createSignal, onSettled } from "solid-js";
+import {
+  type Accessor,
+  createEffect,
+  createMemo,
+  createSignal,
+} from "solid-js";
 import { showsAmbientTips } from "../capabilities";
 import { preferences, preferencesArrived, updatePreferences } from "../wire";
 import { AMBIENT_TIPS, type Tip, type TipId } from "./tips";
@@ -70,17 +75,32 @@ function seen(): Set<TipId> {
   return new Set(preferences().seenTips);
 }
 
-/** Mark tip `id` seen. Before the saved preferences arrive `seenTips` reads
- *  the empty default, and a write built from it would overwrite the user's
- *  whole list — so marking then is a caller bug, and it throws. */
+/** THE POLICY A RAISE CONSULTS, as PLAIN FACTS: whether this surface shows
+ *  tips at all, and which tips this browser has already seen. Null until the
+ *  saved preferences arrive — "once, ever" has no answer before them.
+ *
+ *  Plain, not read off the signals, because of where a raise happens. The
+ *  common caller is the second function of an effect watching for the moment
+ *  worth announcing, and a reactive read there is a strict read Solid tells
+ *  you to move into a tracking scope — while moving THIS read into those
+ *  surfaces' compute would feed every raise back into the effect that made
+ *  it (the mark is what the compute would read). So the facts are taken in
+ *  the compute of the ONE effect that owns them ({@link initTipTriggers})
+ *  and every raise reads the plain copy — the same split `bannerHolder`
+ *  makes for "which tip has the banner". */
+let policy: { shows: boolean; seen: Set<TipId> } | null = null;
+
+/** Mark tip `id` seen — in the policy this browser answers from, and in the
+ *  saved preferences behind it. Before those arrive there is no list to
+ *  extend and a write built from the empty default would overwrite the
+ *  user's whole list, so marking then is a caller bug, and it throws. */
 function markSeen(id: TipId) {
-  if (!preferencesArrived())
+  if (policy === null)
     throw new Error(
       `markSeen(${id}) before the saved preferences arrived — it would overwrite seenTips`,
     );
-  const s = seen();
-  s.add(id);
-  updatePreferences({ seenTips: [...s] });
+  policy.seen.add(id);
+  updatePreferences({ seenTips: [...policy.seen] });
 }
 
 /** Work waiting for the saved preferences: until they arrive, "seen" cannot be
@@ -89,39 +109,31 @@ const awaitingPreferences: (() => void)[] = [];
 
 /** Run `fn` now if the saved preferences are here, else once they arrive. */
 function whenPreferencesArrive(fn: () => void) {
-  if (preferencesArrived()) fn();
+  if (policy !== null) fn();
   else awaitingPreferences.push(fn);
 }
 
 /** Raise a contextual tip: show it once, ever, and mark it seen.
  *
- *  Callable from ANYWHERE — a click handler, a settle, and (the common shape)
- *  the effect function of an effect that watches for the moment worth
- *  announcing. The decision below READS reactive state (does this surface show
- *  tips, have the saved preferences arrived, was this tip already seen), and
- *  the effect phase is not a window to read reactive state in — so raising a
- *  tip only SCHEDULES it. The consult runs at the settle that follows, the
- *  same window the pre-preferences queue drains in, where a tip reads the
- *  current preferences as any command would. */
+ *  A COMMAND, answered in the turn it was raised. Callable from ANYWHERE — a
+ *  click handler, a component's `onSettled`, and (the common shape) the
+ *  second function of an effect that watches for the moment worth
+ *  announcing. Each of those reads its own cause in its own compute; the
+ *  consult below reads no reactive state at all (see {@link policy}), so
+ *  there is nothing here to defer to a later callback.
+ *
+ *  Raised before the saved preferences arrive it waits for them — "seen"
+ *  cannot be answered yet — and if another tip is showing by the time they
+ *  land it is dropped unmarked, so its next trigger shows it. */
 function showTipOnce(tip: Tip) {
-  onSettled(() => {
-    resolveTipOnce(tip);
-  });
-}
-
-/** The contextual-tip decision itself — the reads {@link showTipOnce} defers.
- *  Raised before the saved preferences arrive, it waits for them; if another
- *  tip is showing by then, it is dropped unmarked, so its next trigger shows
- *  it. Only ever called from a settle or the preferences drain. */
-function resolveTipOnce(tip: Tip) {
-  if (!showsAmbientTips()) return;
-  if (!preferencesArrived()) {
+  if (policy === null) {
     whenPreferencesArrive(() => {
-      if (bannerHolder === null) resolveTipOnce(tip);
+      if (bannerHolder === null) showTipOnce(tip);
     });
     return;
   }
-  if (seen().has(tip.id)) return;
+  if (!policy.shows) return;
+  if (policy.seen.has(tip.id)) return;
   markSeen(tip.id);
   present(tip);
 }
@@ -155,7 +167,7 @@ function showAmbientTip() {
  *  tip is already showing: a contextual tip (shown once, already marked seen)
  *  must not be replaced a second after it appeared, before anyone read it. */
 function showStartupTip() {
-  if (!preferencesArrived()) {
+  if (policy === null) {
     whenPreferencesArrive(showStartupTip);
     return;
   }
@@ -168,19 +180,28 @@ function showStartupTip() {
  * Event-driven tips (pill click, theme button) stay at their call sites.
  */
 function initTipTriggers(deps: { terminalIds: Accessor<TerminalId[]> }) {
-  // Tips raised before the saved preferences arrived run once they have. The
-  // queued tips READ preferences themselves, which an effect callback is not
-  // the place for (effect-phase reads are untracked strict reads) — so the
-  // drain is scheduled for the settle that follows, where a tip reads the
-  // arrived preferences as any command would.
+  // THE SEEN LIST AS IT STOOD WHEN THE PREFERENCES ARRIVED — the seed of
+  // this browser's own record, latched: once it has an answer the body
+  // returns it without reading the cell again, so the marks a raise writes
+  // into that same cell never feed back into anything below (Solid's own
+  // shape for the seed of local editable state).
+  const seenAtArrival = createMemo<readonly TipId[] | null>(
+    (prev) => prev ?? (preferencesArrived() ? preferences().seenTips : null),
+    { name: "tipsSeenAtArrival" },
+  );
+  // THE POLICY, TAKEN IN THIS COMPUTE and seated as the plain facts a raise
+  // consults from anywhere (see `policy`) — and with it, the tips raised
+  // before the saved preferences arrived, run in the flush they arrive in.
+  // A queued tip is a command consulting the preferences it waited for,
+  // exactly as a click-raised tip does.
   createEffect(
-    () => preferencesArrived(),
-    (arrived) => {
-      if (!arrived) return;
-      onSettled(() => {
-        for (const fn of awaitingPreferences.splice(0)) fn();
-      });
+    () => ({ shows: showsAmbientTips(), seed: seenAtArrival() }),
+    ({ shows, seed }) => {
+      if (seed === null) return;
+      policy = { shows, seen: policy?.seen ?? new Set(seed) };
+      for (const fn of awaitingPreferences.splice(0)) fn();
     },
+    { name: "tipPolicy" },
   );
   // Startup tip — once, 1s after first terminal appears
   let startupFired = false;
