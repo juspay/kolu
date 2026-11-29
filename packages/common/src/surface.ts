@@ -189,7 +189,10 @@ export type {
   AttentionTransition,
   AttentionTransitions,
 } from "@kolu/terminal-vocab/attentionTransitions";
-export { createAttentionTransitions } from "@kolu/terminal-vocab/attentionTransitions";
+export {
+  attentionTransitions,
+  createAttentionTransitions,
+} from "@kolu/terminal-vocab/attentionTransitions";
 export type {
   AgentIdentity,
   AgentInfo,

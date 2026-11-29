@@ -67,7 +67,7 @@ vi.mock("../attentionNotify", () => ({
 }));
 
 import { fleetTerminalRef } from "kolu-mcp/fleetRef";
-import { hostMarks, registerHostFacts, writeHostMarks } from "./attentionMarks";
+import { hostMarks, registerHostFacts, setHostMarked } from "./attentionMarks";
 import { holdConductorScreen } from "./conductorScreens";
 import { attentionRecordOf } from "./savedAttention";
 import { useAttention } from "./useAttention";
@@ -91,7 +91,7 @@ function drivenHost(encHost: string) {
     liveIds: [],
     byClass: frame(),
   }));
-  writeHostMarks(encHost, {});
+  setHostMarked(encHost, true);
   return {
     finish: (id: TerminalId) =>
       setFrame({ asking: [], working: [], linger: [], finished: [id] }),
@@ -386,7 +386,7 @@ it("a resumed first frame raises no mark before the preferences have arrived, no
     liveIds: [],
     byClass: { asking: [], working: [], linger: [], finished: [A] },
   }));
-  writeHostMarks("local", {});
+  setHostMarked("local", true);
   const dispose = createRoot((disposeRoot) => {
     useAttention({
       activeId: () => null,

@@ -59,6 +59,8 @@ import {
 import {
   type AgentInfo,
   agentBucket,
+  type AttentionFrame,
+  attentionTransitions,
   type TerminalId,
 } from "kolu-common/surface";
 import "kolu-common/test-hooks";
@@ -77,7 +79,6 @@ import {
 import { match } from "ts-pattern";
 import { notify } from "../attentionNotify";
 import { hostLabel } from "../host/hostChipTone";
-import { onHostSeated } from "../host/hostSeat";
 import { landHostSwitch, selectHostTab } from "../host/selectHostTab";
 import {
   conductorAsks,
@@ -109,7 +110,11 @@ import {
   preferencesArrived,
   setActiveHost,
 } from "../wire";
-import { type AttentionView, createAttentionCore } from "./attentionCore";
+import {
+  type AttentionObservation,
+  type AttentionView,
+  createAttentionCore,
+} from "./attentionCore";
 import { createAttend } from "./attend";
 import {
   conversationItem,
@@ -121,15 +126,17 @@ import {
 import { attentionChannels } from "./channels";
 import { createConductorBell } from "./conductorAsks";
 import {
+  forgetHostUnseen,
   hostAskingIds,
   hostFrame,
   liveAskingTotal,
   markedHosts,
-  writeHostMarks,
+  registerHostUnseen,
 } from "./attentionMarks";
 import { registerAttentionJump } from "./attentionNav";
 import { isInFront } from "./attentionWatched";
 import { conductorScreensShowing } from "./conductorScreens";
+import { nextUnseenFinished } from "./unseenFinished";
 import { attentionRecordOf } from "./savedAttention";
 import { useAttentionFacts } from "./useAttentionFacts";
 
@@ -385,13 +392,10 @@ export function useAttention(deps: AttentionDeps): {
   // the dock marks are one saved record per host (`savedAttention`), so a page
   // loaded after a reload or a kolu restart carries on from the last one.
   const core = createAttentionCore({
-    writeMark: (encHost, unseenFinished) =>
-      writeHostMarks(encHost, { unseenFinished }),
     // Host-addressed, through the host's record rather than its view state: a
     // mark raised on host A must come off while the user is viewing host B, and
     // after a reload host A's view state may not have been built at all.
     clearUnread: (encHost, id) => attentionRecordOf(encHost).clearUnread(id),
-    resume: (encHost) => attentionRecordOf(encHost).memory(),
     remember: (encHost, memory) => attentionRecordOf(encHost).remember(memory),
   });
 
@@ -409,12 +413,23 @@ export function useAttention(deps: AttentionDeps): {
   // derivation of it.
   const conductorWaiting = useConductorBadge();
 
-  // Feed every host's attention frame to the engine, off the marks store. One
-  // owner per marked host (so a host leaving the pool disposes its engine state
-  // exactly once), and inside it a thin effect: the engine holds the prev-frame,
-  // so the FIRST frame is its baseline (no fire) and every later change diffs
-  // and may fire.
+  // FOLD every host's attention frame, and hand what it decided to the engine.
+  // One owner per marked host (so a host leaving the pool disposes its state
+  // exactly once); inside it the DECISION is a memo and only the ringing is an
+  // effect.
+  //
+  // The fold is a derivation because its answer is READ BESIDE THE FRAME IT IS
+  // FOLDED FROM: the host chip's tab binding reads `marks.asking()` and
+  // `marks.unseenFinished()` in ONE computation
+  // (`host/HostSelectorStrip.tsx:262-266`). Published by a write from this
+  // effect, the chip answers one finish twice — once for the frame, once for
+  // the mark it relays — so the quiet dot arrives a frame late, on a chip the
+  // person is already looking at. Folded here, both reach the chip together.
   const observers = mapArray(markedHosts, (encHost) => {
+    // What an earlier page saved for this host — read ONCE, as the host joins,
+    // and never again: nothing writes the record before this host's first
+    // frame, and the fold below seeds itself from it.
+    const saved = attentionRecordOf(encHost).memory();
     // THE FRAME this host's engine is fed, or `null` for silence. A memo, so
     // the fold below runs when the FRAME moves and not on any other tick of
     // the store it is read from.
@@ -433,54 +448,91 @@ export function useAttention(deps: AttentionDeps): {
       // frame and no second name for the same two lists.
       return frame.byClass;
     });
-    createEffect(
-      () => {
+    /** What this host's fold carries from frame to frame. */
+    type HostFold = {
+      /** The frame the next diff is taken against. */
+      frame: AttentionFrame | null;
+      /** The quiet dot. */
+      unseen: ReadonlySet<TerminalId>;
+      /** What the engine has yet to be told, or `null` before the first frame. */
+      observation: AttentionObservation | null;
+    };
+    /** The seed — what an earlier page saved, so the first frame diffs against
+     *  THAT frame and resumes its dot, exactly as a resumed page must. */
+    const seed: HostFold = {
+      frame: saved?.frame ?? null,
+      unseen: new Set(saved?.unseenFinished ?? []),
+      observation: null,
+    };
+    /** THIS HOST'S FOLD — previous frame and previous dot as its accumulator. */
+    const folded = createMemo(
+      (prev: HostFold = seed): HostFold => {
         const byClass = feed();
-        if (byClass === null) return null;
-        // The view this frame is folded against — read HERE, in the compute
-        // phase, for every terminal the frame could deliver (the two classes
-        // the engine fires on).
+        // Silence changes nothing — not the dot, and not what the engine has
+        // already been told. Returning `prev` leaves this memo's value
+        // identical, so the apply arm below does not run again either.
+        if (byClass === null) return prev;
+        // TRACKED, because the DOT is folded against them: "are you looking at
+        // this host" and "does the Conductor drive this terminal" decide what
+        // is unseen, so a switch with no accompanying cell tick still clears
+        // the dot and a terminal the Conductor takes over still drops out of
+        // it. Every other view fact (which pane has focus, whether the
+        // Conductor is shown, the alerts switch) belongs to DELIVERY alone and
+        // is read untracked by `readAttentionView`, so it cannot re-fold a
+        // frame that has not moved.
+        const active = isActiveHost(decodeHostKey(encHost));
+        const driven = new Set(drivenRefs(membership()));
+        const transition = attentionTransitions(prev.frame, byClass);
+        const unseen = nextUnseenFinished(
+          prev.unseen,
+          transition.candidates,
+          byClass.finished,
+          active,
+          (id) => driven.has(fleetTerminalRef(encHost, id)),
+        );
+        // COPIED here, where the frame is folded: the lists come off a store,
+        // and the engine saves this value as the memory a later page diffs
+        // against.
+        const frame: AttentionFrame = {
+          asking: [...byClass.asking],
+          finished: [...byClass.finished],
+        };
         return {
-          byClass,
-          view: readAttentionView(encHost, [
-            ...byClass.asking,
-            ...byClass.finished,
-          ]),
+          frame,
+          unseen,
+          observation: {
+            frame,
+            unseen,
+            transition,
+            saved,
+            // The view the ringing is decided with — read HERE, in the compute
+            // phase, for every terminal the frame could deliver (the two
+            // classes the engine fires on).
+            view: readAttentionView(encHost, [
+              ...byClass.asking,
+              ...byClass.finished,
+            ]),
+          },
         };
       },
-      (next) => {
-        if (next === null) return;
-        core.observe(encHost, next.byClass, next.view);
-      },
+      { name: `useAttention.fold.${encHost}` },
     );
-    onCleanup(() => core.forgetHost(encHost));
+    // The quiet dot, leased to every surface that draws it — a READ of this
+    // fold, never a copy of it.
+    registerHostUnseen(encHost, () => folded().unseen.size);
+    createEffect(folded, ({ observation }) => {
+      if (observation === null) return;
+      core.observe(encHost, observation);
+    });
+    onCleanup(() => {
+      forgetHostUnseen(encHost);
+      core.forgetHost(encHost);
+    });
     return null;
   });
   // Instantiate the observers (mapArray is lazy until read): the compute phase
   // is that read, and there is nothing imperative to do with the result.
   createEffect(observers, () => {});
-
-  // Clear a host's unseen-finished dot the moment you switch TO it — "you
-  // looked" — WHERE THE HOST IS SEATED (`wire.ts`'s `seatActiveHost` →
-  // {@link onHostSeated}), in the same synchronous frame as the active-host
-  // write. The engine also zeroes it on any active-host cell tick, but a
-  // switch with no accompanying cell change still needs this to clear the mark.
-  //
-  // Not an effect keyed on the active host: the host chip's tab binding folds
-  // BOTH legs of one switch in a single computation — `marks.asking()` and
-  // `marks.unseenFinished()`, which this write moves, together with
-  // `isActive()`, read off the same active host
-  // (`host/HostSelectorStrip.tsx:262-266`). Relayed from an effect, the chip
-  // paints one frame of the host you just arrived on still wearing its amber
-  // dot. Written at the seat, the dot and the switch reach the chip together.
-  // `onCleanup`, not `onSettled`: a host switch can land in the very flush
-  // this body is built in, and a seat handler registered after it would miss
-  // that switch — the chip would paint the amber dot for a frame.
-  onCleanup(
-    onHostSeated((encHost) => {
-      core.markHostSeen(encHost);
-    }),
-  );
 
   /** RUN `onEntered` ONCE PER REF THAT JOINS `refs`, and forget the ones that
    *  leave — the entry half of a `mapArray` mapper, in the effect phase: the
@@ -513,20 +565,24 @@ export function useAttention(deps: AttentionDeps): {
   });
 
   // A TERMINAL THE CONDUCTOR STARTS DRIVING LIFTS ITS UNREAD MARK — it
-  // joined a driven work, or the person handed it back: the mark, and its
-  // place in its host tab's unread count. Once per terminal entering the driven
-  // list, not once per work event: the list keeps a terminal's entry while
-  // the Conductor keeps driving it. Not gated on the works record arriving —
-  // a terminal in no work keeps its marks if it never does; this is what
-  // lifts a mark raised in the moment before it did. A member this browser
-  // cannot resolve (a host key that is not canonical) is skipped: there is
-  // no record of it to lift a mark from, and a throw here would stop the
-  // lift for every other member.
+  // joined a driven work, or the person handed it back. Once per terminal
+  // entering the driven list, not once per work event: the list keeps a
+  // terminal's entry while the Conductor keeps driving it. Not gated on the
+  // works record arriving — a terminal in no work keeps its marks if it never
+  // does; this is what lifts a mark raised in the moment before it did. A
+  // member this browser cannot resolve (a host key that is not canonical) is
+  // skipped: there is no record of it to lift a mark from, and a throw here
+  // would stop the lift for every other member.
+  //
+  // Only the DOCK mark, because its place in the host tab's quiet dot is not a
+  // mark to lift: the fold above reads the same driven list, so a terminal the
+  // Conductor takes over drops out of that count by derivation.
   onRefsEntered(
     () => drivenRefs(membership()),
     (ref) => {
       const member = splitMemberRef(ref);
-      if (member !== null) core.conductorDrives(member.host, member.id);
+      if (member !== null)
+        attentionRecordOf(member.host).clearUnread(member.id as TerminalId);
     },
   );
 
@@ -584,8 +640,8 @@ export function useAttention(deps: AttentionDeps): {
   // focus the next terminal blocked on you — cycling past the currently-active
   // one so repeated clicks walk every blocked agent. Navigation only; the count
   // clears exclusively when an agent leaves `awaiting_user`.
-  onSettled(() =>
-    registerAttentionJump((encHost) => {
+  onSettled(() => {
+    const unregister = registerAttentionJump((encHost) => {
       const ids = hostAskingIds(encHost);
       if (ids.length === 0) return;
       setActiveHost(decodeHostKey(encHost));
@@ -596,8 +652,9 @@ export function useAttention(deps: AttentionDeps): {
       landHostSwitch();
       const next = nextAfter(ids, deps.activeId());
       if (next !== undefined) deps.activate(next);
-    }),
-  );
+    });
+    return unregister;
+  });
 
   // The SINGLE notification-click router: switch to the originating host's tab
   // first (a notification outlives the active-host selection, and the person
@@ -606,8 +663,8 @@ export function useAttention(deps: AttentionDeps): {
   // through `flush`'s callback form, so the focus that follows resolves the
   // host the notification came from rather than the one on screen — an OS
   // notification click is an imperative boundary, so the flush is legal here.
-  onSettled(() =>
-    notify.onClick((data) =>
+  onSettled(() => {
+    const unsubscribe = notify.onClick((data) =>
       match(data)
         .with({ kind: "terminal" }, ({ host, terminalId }) => {
           flush(() => selectHostTab(decodeHostKey(host)));
@@ -631,8 +688,9 @@ export function useAttention(deps: AttentionDeps): {
         // the question the notification was about.
         .with({ kind: "work" }, ({ work, ask }) => showWork(work, ask))
         .exhaustive(),
-    ),
-  );
+    );
+    return unsubscribe;
+  });
 
   // e2e bridge: fire an alert for a chosen active-host terminal, bypassing the
   // watched/latch gates so a scenario can assert delivery. Faithful to the retired

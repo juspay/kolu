@@ -25,14 +25,14 @@ import {
   type HostMarks,
   hostFrame,
   terminalClass,
-  writeHostMarks,
+  setHostMarked,
 } from "./attentionMarks";
 
 const HOST = "local";
 const A = "t-a" as TerminalId;
 
 beforeEach(() => {
-  writeHostMarks(HOST, undefined);
+  setHostMarked(HOST, false);
   forgetHostIndex(HOST);
 });
 
@@ -92,7 +92,7 @@ function fixture(initial: Partial<Omit<HostMarks, "unseenFinished">> = {}) {
       return frame().reported;
     },
   }));
-  writeHostMarks(HOST, {});
+  setHostMarked(HOST, true);
   // Registration and the first marks write are staged; flush them so a reader
   // built next starts from a settled frame rather than counting the setup's
   // own commit as a wake.
@@ -158,11 +158,10 @@ describe("a class read does not wake on the live set", () => {
   });
 
   it("leaves the untouched legs referentially identical, which is what carries it", () => {
-    // The mechanism underneath: Solid's store writes per-property, so a
-    // `liveIds`-only merge never replaces the `byClass` node. If a future
-    // `writeHostMarks` rebuilt the record wholesale, every test above would
-    // still pass on values and the waking would regress — this is the guard
-    // for that.
+    // The mechanism underneath: the per-host facts are memos, so a
+    // `liveIds`-only change never rebuilds the `byClass` node. If a future
+    // reading rebuilt the frame wholesale, every test above would still pass
+    // on values and the waking would regress — this is the guard for that.
     const update = fixture({
       reported: true,
       byClass: { asking: [], working: [A], linger: [], finished: [] },

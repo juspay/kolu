@@ -2,7 +2,11 @@
  *  e2e) bypasses. Reproduces the reported deploy bug: a background terminal that
  *  FINISHES must fire an alert. */
 
-import type { TerminalId } from "kolu-common/surface";
+import {
+  type AttentionFrame,
+  attentionTransitions,
+  type TerminalId,
+} from "kolu-common/surface";
 import type { Driver, Membership } from "kolu-work";
 import { describe, expect, it, vi } from "vitest";
 import { drivenByConductor } from "../conductor/workReadings";
@@ -12,7 +16,7 @@ import {
   type AttentionView,
   createAttentionCore,
 } from "./attentionCore";
-import type { AttentionFrame } from "kolu-common/surface";
+import { nextUnseenFinished } from "./unseenFinished";
 
 const u = (asking: string[] = [], finished: string[] = []): AttentionFrame => ({
   asking: asking as TerminalId[],
@@ -20,14 +24,16 @@ const u = (asking: string[] = [], finished: string[] = []): AttentionFrame => ({
 });
 
 /** What a case stages: the engine's hooks, plus the view facts the caller's
- *  COMPUTE phase would have read for the host being fed. The view is
- *  per-host, so the host-and-id shape is kept here and the harness narrows it
- *  to the host each `observe` names. */
+ *  COMPUTE phase would have read for the host being fed, plus what an earlier
+ *  page saved for it. The view is per-host, so the host-and-id shape is kept
+ *  here and the harness narrows it to the host each `observe` names. */
 type Stage = Partial<AttentionHooks> & {
   alertsEnabled?: () => boolean;
   isActiveHost?: () => boolean;
   isWatched?: (encHost: string, id: TerminalId) => boolean;
   isDriven?: (encHost: string, id: TerminalId) => boolean;
+  /** What this browser saved for the host, read once as it joins. */
+  resume?: (encHost: string) => AttentionMemory | null;
 };
 
 function harness(over: Stage = {}) {
@@ -35,14 +41,14 @@ function harness(over: Stage = {}) {
   /** The deliveries that made NO sound and no OS popup — only the marks. */
   const quiet: string[] = [];
   const cleared: Array<{ host: string; id: string }> = [];
-  /** Each host-tab count the engine published, latest last. */
+  /** Each host-tab count the CALLER'S FOLD derived, latest last — the engine
+   *  no longer publishes it; it is a derivation of the frames fed in, and this
+   *  harness folds it exactly as `useAttention`'s per-host memo does. */
   const marks: Array<{ host: string; count: number }> = [];
   /** What the engine handed back to be saved, per host, latest last. */
   const remembered: Array<{ host: string; memory: AttentionMemory }> = [];
   const hooks: AttentionHooks = {
-    writeMark: (host, count) => marks.push({ host, count }),
     clearUnread: (host, id) => cleared.push({ host, id }),
-    resume: () => null, // a browser that has saved nothing
     remember: (host, memory) => remembered.push({ host, memory }),
     ...over,
   };
@@ -59,11 +65,46 @@ function harness(over: Stage = {}) {
     },
   });
   const core = createAttentionCore(hooks);
+  // THE CALLER'S FOLD, per host: the previous frame and the previous dot, the
+  // accumulator `useAttention`'s memo carries. Kept here so a case still says
+  // only "this host reported this frame".
+  const frames = new Map<string, AttentionFrame>();
+  const unseens = new Map<string, ReadonlySet<TerminalId>>();
+  const joined = new Set<string>();
   return {
     core: {
       ...core,
-      observe: (encHost: string, cur: AttentionFrame) =>
-        core.observe(encHost, cur, view(encHost)),
+      observe: (encHost: string, cur: AttentionFrame) => {
+        let saved: AttentionMemory | null = null;
+        if (!joined.has(encHost)) {
+          joined.add(encHost);
+          saved = over.resume?.(encHost) ?? null;
+          if (saved !== null) {
+            frames.set(encHost, saved.frame);
+            unseens.set(encHost, new Set(saved.unseenFinished));
+          }
+        }
+        const staged = view(encHost);
+        const transition = attentionTransitions(
+          frames.get(encHost) ?? null,
+          cur,
+        );
+        const unseen = nextUnseenFinished(
+          unseens.get(encHost) ?? new Set(),
+          transition.candidates,
+          cur.finished,
+          staged.isActiveHost,
+          staged.isDriven,
+        );
+        const frame: AttentionFrame = {
+          asking: [...cur.asking],
+          finished: [...cur.finished],
+        };
+        frames.set(encHost, frame);
+        unseens.set(encHost, unseen);
+        marks.push({ host: encHost, count: unseen.size });
+        core.observe(encHost, { frame, view: staged, transition, unseen, saved });
+      },
     },
     delivered,
     quiet,
@@ -160,16 +201,18 @@ describe("attentionCore — a terminal the Conductor drives", () => {
     expect(marks).toEqual([{ host: "local", count: 0 }]);
   });
 
-  it("when the Conductor starts driving it, its mark lifts and it leaves the host tab's count", () => {
-    const { core, marks, cleared, remembered, drive } = harnessed({
+  it("when the Conductor starts driving it, it leaves the host tab's count and the memory", () => {
+    const { core, marks, remembered, drive } = harnessed({
       isActiveHost: () => false,
     });
     core.observe("local", u([], []));
     core.observe("local", u([], ["loose"]));
     expect(marks.at(-1)).toEqual({ host: "local", count: 1 });
+    // DERIVED, not lifted: the driven list is an input of the fold, so the
+    // terminal drops out of the dot the moment the fold runs again — the dock
+    // mark it also raised is the caller's to clear (`useAttention`).
     drive("loose", "conductor");
-    core.conductorDrives("local", "loose" as TerminalId);
-    expect(cleared).toEqual([{ host: "local", id: "loose" }]);
+    core.observe("local", u([], ["loose"]));
     expect(marks.at(-1)).toEqual({ host: "local", count: 0 });
     expect(remembered.at(-1)?.memory.unseenFinished).toEqual([]);
   });
@@ -312,14 +355,13 @@ describe("attentionCore — detect→fire (the path e2e/simulate skips)", () => 
     expect(delivered).toEqual([{ id: "B", asking: true }]);
   });
 
-  it("publishes the unseen-finished mark for the dot (background host only)", () => {
-    const writeMark = vi.fn();
-    // On the ACTIVE host the mark is always 0 (you're looking); the dot is a
+  it("the unseen-finished dot is folded for a background host", () => {
+    // On the ACTIVE host the dot is always 0 (you're looking); it is a
     // BACKGROUND-host cue, so drive it as background.
-    const { core } = harness({ isActiveHost: () => false, writeMark });
+    const { core, marks } = harness({ isActiveHost: () => false });
     core.observe("h", u([], []));
     core.observe("h", u([], ["B"]));
-    expect(writeMark).toHaveBeenLastCalledWith("h", 1);
+    expect(marks.at(-1)).toEqual({ host: "h", count: 1 });
   });
 
   it("a FINISHED terminal that goes back to work clears its unread mark", () => {
@@ -488,14 +530,12 @@ describe("attentionCore — a page loaded after kolu restarted, resumed from wha
     const memory = before.remembered.at(-1)?.memory ?? null;
     expect(memory?.unseenFinished).toEqual(["A"]);
     // The page reloads; the host tab's quiet dot comes back with it.
-    const marks: number[] = [];
     const after = harness({
       isActiveHost: () => false,
       resume: () => memory,
-      writeMark: (_h, n) => marks.push(n),
     });
     after.core.observe("h", u([], ["A"]));
-    expect(marks).toEqual([1]);
+    expect(after.marks).toEqual([{ host: "h", count: 1 }]);
     expect(after.delivered).toEqual([]);
   });
 });

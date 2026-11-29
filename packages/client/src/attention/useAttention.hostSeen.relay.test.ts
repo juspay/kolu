@@ -1,25 +1,27 @@
-/** THREE HOST SWITCHES, COUNTED AT THE REAL HOST CHIP BINDING.
+/** THE HOST TAB'S QUIET DOT, COUNTED AT THE REAL HOST CHIP BINDING — three
+ *  finishes and three host switches.
  *
- *  `useAttention` clears a host's unseen-finished dot WHERE THE HOST IS SEATED
- *  (`wire.ts`'s `seatActiveHost` → `host/hostSeat.ts`), in the same
- *  synchronous frame as the active-host write. The reader that proves it is
- *  the host chip's tab binding (`host/HostSelectorStrip.tsx:262-266`), which
- *  folds BOTH legs of one switch in a single computation: `marks.asking()` and
- *  `marks.unseenFinished()` — which that clear moves — together with
- *  `isActive()`, read off the same active host. Cleared from an effect
- *  instead, the binding answers TWICE per switch: once for the switch itself
- *  (new active host, STALE dot) and again when the mark lands.
+ *  Both legs of that dot are DERIVED from the frame the chip reads beside it.
+ *  `useAttention`'s per-host fold (a `createMemo` carrying the previous frame
+ *  and the previous unseen set) raises it on a background finish and drops it
+ *  the moment the host you switch to becomes active; nothing writes a tally.
+ *  The reader that proves it is the host chip's tab binding
+ *  (`host/HostSelectorStrip.tsx:262-266`), which folds BOTH legs in a single
+ *  computation: `marks.asking()` and `marks.unseenFinished()` together with
+ *  `isActive()`. Published by a write from the engine's effect instead, that
+ *  binding answers each finish twice (once for the frame, once for the mark)
+ *  and each switch twice (once with the stale dot).
  *
- *  So the case counts that binding's runs — EXACTLY ONE per chip the switch
- *  moved — beside the state it shows, and drains Solid's diagnostics empty,
- *  `info` included. Each round switches TO a host that has an unseen finish
- *  waiting, which is the only case `markHostSeen` writes in at all
- *  (`attentionCore.ts:242-248` writes only when the set is non-empty). Three
- *  switches, because an advisory tear escalates to a warning on the third.
+ *  So the case COUNTS that binding's runs — exactly one per chip per change —
+ *  beside the state it shows, and drains Solid's diagnostics empty, `info`
+ *  included. Each round switches TO a host that has an unseen finish waiting,
+ *  the only case the dot has anything to drop. Three of each, because an
+ *  advisory tear escalates to a warning on the third.
  *
  *  The `./wire` stand-in is the SEAT: the active-host signal plus the real
  *  `hostSeated` announcement over it, only on a real host change — which is
- *  what `wire.ts` does at the write. */
+ *  what `wire.ts` does at the write. The trail hangs off that announcement;
+ *  the dot reads the active host itself. */
 
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { encodeHostKey, type HostKey } from "kolu-common/hostKey";
@@ -91,7 +93,7 @@ vi.mock("../attentionNotify", () => ({
   },
 }));
 
-import { hostMarks, registerHostFacts, writeHostMarks } from "./attentionMarks";
+import { hostMarks, registerHostFacts, setHostMarked } from "./attentionMarks";
 import { attentionRecordOf } from "./savedAttention";
 import { useAttention } from "./useAttention";
 
@@ -124,7 +126,7 @@ function drivenHost(encHost: string) {
     liveIds: [],
     byClass: frame(),
   }));
-  writeHostMarks(encHost, {});
+  setHostMarked(encHost, true);
   return {
     finish: (id: TerminalId) =>
       setFrame({ asking: [], working: [], linger: [], finished: [id] }),
@@ -167,7 +169,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
 });
 
-it("clears a visited host's dot in one chip run per switch, three times", async () => {
+it("raises and clears the dot in one chip run per change, three of each", async () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
 
@@ -192,33 +194,20 @@ it("clears a visited host's dot in one chip run per switch, three times", async 
   });
   await settle();
 
-  // Every host finishes a turn while you are on none of them: three dots.
+  // Every host finishes a turn while you are on none of them: three dots,
+  // and ONE chip run each. The dot is folded from the same frame the chip
+  // reads beside it (`useAttention`'s per-host memo), so there is no second
+  // pass carrying the mark — published by a write from the observer effect,
+  // each chip answered this finish twice.
+  runs.length = 0;
   for (const host of driven) host.finish(A);
   await settle();
+  expect([...runs].sort()).toEqual([...HOSTS].sort());
   for (const [i, enc] of HOSTS.entries()) {
     expect(hostMarks(enc).unseenFinished()).toBe(1);
     expect(tabs[i]?.().unseen).toBe("");
   }
-  // THE DOT-RAISING LEG, which is not this case's subject, TEARS — pinned
-  // here rather than thrown away. `core.observe` writes the unseen tally
-  // from the observer effect's apply arm (`useAttention.ts:436-455`), so
-  // each chip memo answers the finish twice: once for the frame, once for
-  // the mark. The tally is accumulated and persisted state, not a fold of
-  // the frame, so the repair is `attentionCore`'s, not this file's.
-  expect(
-    takeSolidDiagnostics().map(
-      (event) =>
-        `[${event.severity}] ${event.code} ${event.nodeName} ← ` +
-        `${String(event.data?.root)} relayed by ${String(event.data?.relay)} ` +
-        `writing ${String(event.data?.wrote)}`,
-    ),
-  ).toEqual(
-    HOSTS.map(
-      (enc) =>
-        `[info] EFFECT_RELAY_TEAR HostSelectorStrip.tab.${enc} ← ` +
-        "drivenHost.frame relayed by effect writing marks.unseenFinished",
-    ),
-  );
+  expect(diagnostics()).toEqual([]);
 
   for (const [round, enc] of HOSTS.entries()) {
     runs.length = 0;

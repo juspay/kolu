@@ -13,7 +13,7 @@
  *  ONE root, deliberately. The urgency mirror and the activity mirror used to
  *  be two `mapArray` fan-outs in two modules over the same `hostKeys()`
  *  membership, both building a `padiMap.entry`, both writing the same record,
- *  and both calling `writeHostMarks(encHost, undefined)` on cleanup — a
+ *  and both calling `setHostMarked(encHost, false)` on cleanup — a
  *  coherence rule ("either may do the delete") held by two matching comments
  *  instead of by the structure, with the record's completeness depending on two
  *  disposal orders being equivalent. One host, one root, one deleter.
@@ -62,7 +62,7 @@ import {
   registerHostFacts,
   terminalAttention,
   terminalClass,
-  writeHostMarks,
+  setHostMarked,
 } from "./attentionMarks";
 import { forgetAttentionRecord } from "./savedAttention";
 
@@ -201,7 +201,7 @@ export const useAttentionFacts = createSharedRoot(() => {
       // cannot happen in this mapper's own computation, so it lands in the
       // settled (imperative) phase of this host's owner.
       onSettled(() => {
-        writeHostMarks(encHost, {});
+        setHostMarked(encHost, true);
       });
       registerHostIndex(encHost, createAttentionIndex(byClass, liveIds));
       // Host left the pool — drop its whole record, the index whose memos
@@ -209,7 +209,7 @@ export const useAttentionFacts = createSharedRoot(() => {
       // attention (a page reload does not run this). The ONE deleter.
       onCleanup(() => {
         forgetHostIndex(encHost);
-        writeHostMarks(encHost, undefined);
+        setHostMarked(encHost, false);
         forgetAttentionRecord(encHost);
       });
       return null;

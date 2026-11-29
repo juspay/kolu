@@ -91,7 +91,7 @@ vi.mock("../attentionNotify", () => ({
 
 import { activeScope, hostScopeOf } from "../hostScope/hostScopes";
 import { addHost, resetHosts } from "../hostScope/mockHostMap.testlib";
-import { registerHostFacts, writeHostMarks } from "./attentionMarks";
+import { registerHostFacts, setHostMarked } from "./attentionMarks";
 import { jumpToAsking } from "./attentionNav";
 import { useAttention } from "./useAttention";
 import { useVisitRecency } from "../terminal/visitRecency";
@@ -138,7 +138,7 @@ function fleetAskingOnB(): void {
     liveIds: [B1, B2],
     byClass: { asking: [B1, B2], working: [], linger: [], finished: [] },
   }));
-  writeHostMarks("remote:B", {});
+  setHostMarked("remote:B", true);
   goTo(HOST_B);
   activate(B1);
   goTo(HOST_A);

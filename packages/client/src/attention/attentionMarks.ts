@@ -11,9 +11,13 @@
  *  count can never disagree with the ids it summarises, and a host tab can never
  *  disagree with the pips in the dock beneath it.
  *
- *  Host facts are leased from the per-host reactive owner. Only the engine's
- *  unseen-finished tally is stored here; class/activity/liveness are read from
- *  their source accessors, never mirrored into a second store. */
+ *  NOTHING is mirrored here. The store itself holds only MEMBERSHIP — which
+ *  hosts have a record at all; every reading is leased from the per-host
+ *  reactive owner that derives it (`useAttentionFacts` for the frame,
+ *  `useAttention`'s per-host fold for the unseen-finished tally) and read
+ *  through its accessor. A tally mirrored into this store would be a WRITE
+ *  downstream of the frame it is folded from, and the host chip, which reads
+ *  both in one computation, would answer every finish twice. */
 
 import {
   emptyByClass,
@@ -54,26 +58,16 @@ function emptyMarks(): HostMarks {
  *  spread that would leave `byClass` pointing at another reading's node. */
 const NO_MARKS: HostMarks = emptyMarks();
 
-const [marks, setMarks] = createStore<
-  Record<string, Pick<HostMarks, "unseenFinished">>
->({});
+const [marks, setMarks] = createStore<Record<string, true>>({});
 
-/** Record membership and the attention engine's unseen tally. Clearing deletes
- *  the key, so repeated host add/remove cannot grow the store. */
-export function writeHostMarks(
-  encHost: string,
-  value: Partial<Pick<HostMarks, "unseenFinished">> | undefined,
-): void {
-  if (value === undefined) {
-    setMarks((m) => {
-      delete m[encHost];
-    });
-    return;
-  }
+/** Record — or drop — a host's MEMBERSHIP in the marks store. Dropping deletes
+ *  the key, so repeated host add/remove cannot grow the store. Reading a key
+ *  that is not there still tracks it, which is what lets a reader that asked
+ *  before a host's owner mounted re-run when it does. */
+export function setHostMarked(encHost: string, marked: boolean): void {
   setMarks((m) => {
-    const prev = m[encHost];
-    if (prev) Object.assign(prev, value);
-    else m[encHost] = { unseenFinished: 0, ...value };
+    if (marked) m[encHost] = true;
+    else delete m[encHost];
   });
 }
 
@@ -114,6 +108,26 @@ export function registerHostFacts(
   read: () => Omit<HostMarks, "unseenFinished">,
 ): void {
   facts.set(encHost, read);
+}
+
+/** Per-host UNSEEN-FINISHED accessors — the quiet dot, leased from
+ *  `useAttention`'s per-host fold, which derives it from that host's frames.
+ *  A number mirrored into the store instead would be a write the host chip
+ *  reads beside the frame it was folded from. A host whose fold has not been
+ *  built yet simply has no entry, and the read below answers 0 — which is what
+ *  a host nothing has been observed on means anyway. */
+const unseenReads = new Map<string, () => number>();
+export function registerHostUnseen(
+  encHost: string,
+  read: () => number,
+): void {
+  unseenReads.set(encHost, read);
+}
+
+/** Drop a host's unseen accessor — the fold behind it is about to be disposed
+ *  with its owner. */
+export function forgetHostUnseen(encHost: string): void {
+  unseenReads.delete(encHost);
 }
 
 const indexes = new Map<string, HostAttentionIndex>();
@@ -160,7 +174,7 @@ export function hostFrame(encHost: string): HostMarks {
           return frame.reported;
         },
         get unseenFinished() {
-          return marks[encHost]?.unseenFinished ?? 0;
+          return hostUnseenFinished(encHost);
         },
       }
     : NO_MARKS;
@@ -177,9 +191,13 @@ export function hostAskingIds(encHost: string): readonly TerminalId[] {
   return hostFrame(encHost).byClass.asking;
 }
 
-/** A host's unseen-finished count as a reactive read — the amber count fodder. */
+/** A host's unseen-finished count as a reactive read — the amber count fodder.
+ *  Reads the host's own fold through {@link registerHostUnseen}; the membership
+ *  key is touched so a reader that asked before that fold existed re-runs when
+ *  the host's record lands. */
 export function hostUnseenFinished(encHost: string): number {
-  return marks[encHost]?.unseenFinished ?? 0;
+  void marks[encHost];
+  return unseenReads.get(encHost)?.() ?? 0;
 }
 
 /** All of a host's attention marks as reactive accessors in one call — the
