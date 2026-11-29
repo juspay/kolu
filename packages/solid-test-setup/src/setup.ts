@@ -118,11 +118,20 @@ beforeEach(() => {
 
 /**
  * The diagnostics raised so far, TAKEN off the collector so the `afterEach`
- * below no longer has them to throw with: the seam for a test whose subject
- * is a diagnostic — this package's own tests, which provoke one on purpose
- * and judge it themselves, at module scope included. Nothing else should call
- * it. A diagnostic a test did not mean to raise must fail that test, which is
- * the whole point of this file.
+ * below no longer has them to throw with: the seam for a test that judges a
+ * frame itself — this package's own tests, which provoke a diagnostic on
+ * purpose, and any case whose subject is what one frame raised.
+ *
+ * WHAT IT IS TAKEN FOR IS AN ASSERTION, never a discard and never a filter.
+ * `takeSolidDiagnostics();` on its own throws away exactly the frame the
+ * caller stopped trusting — a mount, most often, which is where a
+ * ref-before-mount tear shows — and `takeSolidDiagnostics().filter(…)` keeps
+ * one code and drops the rest just as quietly. Every call site ends in
+ * `expect(…).toEqual([…])` over the WHOLE drain, mapped so the grade is in
+ * the string (`[severity] CODE message`), `info` included; a frame that
+ * genuinely raises something pins exactly what it may hold. And at the END of
+ * a test nothing needs taking at all: the `afterEach` here already judges
+ * what is left.
  */
 export function takeSolidDiagnostics(): DiagnosticEvent[] {
   const events = raised.map(({ event }) => event);

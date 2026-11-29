@@ -44,9 +44,14 @@ It has four entries:
 
 - `./setup` (`src/setup.ts`): the setup file above. It also exports
   `takeSolidDiagnostics()`, which takes the raised diagnostics off the
-  collector so `afterEach` no longer throws with them — the seam for this
-  package's own tests, which provoke a diagnostic on purpose, and for nothing
-  else.
+  collector so `afterEach` no longer throws with them — the seam for a test
+  that judges a frame itself. What it is taken for is an ASSERTION over the
+  whole drain, mapped so the grade shows (`[severity] CODE message`) and
+  `toEqual([])` when the frame is clean, `info` included; a frame that
+  genuinely raises something pins exactly what it may hold. Never a bare
+  `takeSolidDiagnostics();`, which throws the frame away, and never a
+  `.filter(…)` that keeps one code and drops the rest. At the end of a test
+  nothing needs taking: the setup's `afterEach` judges what is left.
 - `./vitest` (`src/vitest.ts`): `SOLID_INLINE_DEPS`, the specifiers Solid
   ships itself under, which every DOM project must inline so the test and
   Solid share one reactive core; and `SOLID_INLINE_DEPS_SCHEDULED`, the same

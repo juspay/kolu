@@ -89,7 +89,7 @@ it("judges nothing when a write waits 150 ms on async work", async () => {
     // The first landing is an initial load, which no hold check judges:
     // nothing the user did went unanswered.
     await landings(1);
-    takeSolidDiagnostics();
+    expect(takeSolidDiagnostics().map((event) => event.code)).toEqual([]);
     // This write is the signature: a user's write held behind 150ms of async
     // work with nothing on screen acknowledging the wait.
     setKey(1);
