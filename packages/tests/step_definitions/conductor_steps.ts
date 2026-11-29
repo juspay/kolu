@@ -370,6 +370,12 @@ Given(
     // moved.
     await turnAgentsOnReady(this);
     await stopEveryOpenWork();
+    // ... AND AWAY OFF. It is the person's, kept across New session by
+    // design, so on the one server a worker serves every scenario, a scenario
+    // that turned it on left every later one away: their own questions
+    // declined, their plan approvals decided. Turning it off writes its
+    // summary into the chat, which the wipe below takes with the rest.
+    await surfaceCall("surface/kolu/conductor/setAway", { on: false });
     // The conversation has to be ON SCREEN to be read — the wipe below opens
     // it anyway, and this step is where a scenario asks for it.
     await enterConductor(this);
