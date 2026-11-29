@@ -24,10 +24,13 @@
  *
  * ## Loudness (K3's idiom)
  *
- * Silence per tick, one structured line per DECISION. A probe that fails once
- * is a busy kaval and says nothing; the line is written when the ledger says
- * "exhausted", and it names the verdict, the run that tripped, and the ceiling.
- * A repair that lands stamps the recovery so the client can toast it once.
+ * A probe that answers on time is quiet (`debug`). Every probe that is slow or
+ * that fails is ONE line carrying its latency, its deadline and its run against
+ * the ceiling — so an operator can see a streak building, and a slow-but-alive
+ * daemon, rather than reconstructing them after a kill. The decision line
+ * carries the evidence the kill was made on, and hands the same object to the
+ * repair so the recycle's own lines and the UI say the same thing. A repair that
+ * lands stamps the recovery so the client can toast it once.
  */
 
 import type { Logger } from "@kolu/log";
@@ -36,8 +39,17 @@ import {
   makeFailureLedger,
 } from "@kolu/surface/failure-ledger";
 import { Effect } from "effect";
-import { HOST_INVENTORY_SAMPLE_INTERVAL_MS } from "./hostInventory.ts";
-import { type KavalObservation, observeHeldKaval } from "./kavalObservation.ts";
+import { KAVAL_COMA_DEADLINE_MS } from "kaval";
+import {
+  HOST_INVENTORY_SAMPLE_INTERVAL_MS,
+  PROBE_TIMEOUT_MS,
+} from "./hostInventory.ts";
+import {
+  type KavalKillEvidence,
+  type KavalObservation,
+  observeHeldKaval,
+  type ProbeTiming,
+} from "./kavalObservation.ts";
 import { recycleLocalKaval } from "./ptyHost/restartLocal.ts";
 
 export type KavalFailureClass =
@@ -114,8 +126,12 @@ export const KAVAL_SUPERVISION_SPEC: Record<
 export interface KavalSupervisorDeps {
   /** The ONE repair routine — the same `recycleLocalKaval` the "Restart kaval"
    *  button's RPC invokes (one rule, one implementation). Resolves once a fresh
-   *  kaval is connected; rejects with the captured session safe on disk. */
-  readonly repair: () => Effect.Effect<void, unknown>;
+   *  kaval is connected; rejects with the captured session safe on disk. Takes
+   *  the evidence the kill was decided on, so the recycle's own lines say what
+   *  the decision line said. */
+  readonly repair: (
+    evidence: KavalKillEvidence,
+  ) => Effect.Effect<void, unknown>;
   readonly log: Logger;
   /** Stamp the recovery so the client can announce it exactly once. Called only
    *  after a repair that a subsequent probe PROVED (the healthy edge), never on
@@ -124,10 +140,13 @@ export interface KavalSupervisorDeps {
 }
 
 export interface KavalSupervisor {
-  /** Fold one probe verdict into the ledger and act on its verdict. Never
-   *  rejects: a supervisor that dies of its own repair failure is worse than the
-   *  coma it was watching for. */
-  observe(observation: KavalObservation): Effect.Effect<void>;
+  /** Fold one probe verdict into the ledger, with what the probe cost, and act
+   *  on its verdict. Never rejects: a supervisor that dies of its own repair
+   *  failure is worse than the coma it was watching for. */
+  observe(
+    observation: KavalObservation,
+    timing: ProbeTiming,
+  ): Effect.Effect<void>;
 }
 
 export function makeKavalSupervisor(
@@ -148,15 +167,57 @@ export function makeKavalSupervisor(
   /** Whether a repair has run since the last healthy probe — the edge
    *  `onRecovered` fires on. */
   let awaitingProof = false;
+  /** ms epoch of the last probe that got an ANSWER, for the "silent since" the
+   *  decision line carries. A failed probe never updates it. */
+  let lastAnsweredAt: number | undefined;
+  /** Consecutive failed probes across both failing classes, cleared by an
+   *  answer — the count the "streak cleared" line reports. The ledger keeps the
+   *  authoritative per-class runs; this is only what the journal says. */
+  let failedProbes = 0;
 
   return {
-    observe: (observation) =>
+    observe: (observation, timing) =>
       Effect.suspend(() => {
         if (repairing) return Effect.void;
 
         if (observation.kind === "healthy") {
           ledger.success();
           standingDown = false;
+          if (failedProbes > 0) {
+            deps.log.info(
+              {
+                probe: "supervision",
+                outcome: "answered",
+                tookMs: timing.tookMs,
+                deadlineMs: timing.deadlineMs,
+                clearedAfterRuns: failedProbes,
+              },
+              "kaval supervision: the daemon answered — streak cleared",
+            );
+          } else if (timing.tookMs > timing.slowAfterMs) {
+            deps.log.warn(
+              {
+                probe: "supervision",
+                outcome: "answered-slow",
+                tookMs: timing.tookMs,
+                deadlineMs: timing.deadlineMs,
+                slowAfterMs: timing.slowAfterMs,
+              },
+              "kaval supervision: the daemon answered slowly — alive, nothing restarted",
+            );
+          } else {
+            deps.log.debug(
+              {
+                probe: "supervision",
+                outcome: "answered",
+                tookMs: timing.tookMs,
+                deadlineMs: timing.deadlineMs,
+              },
+              "kaval supervision: probe answered",
+            );
+          }
+          lastAnsweredAt = Date.now();
+          failedProbes = 0;
           if (awaitingProof) {
             awaitingProof = false;
             deps.log.info(
@@ -169,27 +230,63 @@ export function makeKavalSupervisor(
         }
 
         const verdict = ledger.record(observation.kind);
-        // Per-tick silence is the point: one slow probe is a busy kaval, and a
-        // line per tick would bury the line that matters.
+        failedProbes += 1;
+        const silentForMs =
+          lastAnsweredAt === undefined
+            ? undefined
+            : Date.now() - lastAnsweredAt;
+        // One line per failed probe with its run: a streak building towards a
+        // verdict is the fact an operator needs to see BEFORE the kill.
+        deps.log.warn(
+          {
+            probe: "supervision",
+            outcome:
+              observation.kind === "wedged" ? "unanswered" : "not-listening",
+            run: verdict.run,
+            ceiling: verdict.ceiling,
+            tookMs: timing.tookMs,
+            deadlineMs: timing.deadlineMs,
+            silentForMs,
+            err: observation.kind === "wedged" ? observation.err : undefined,
+          },
+          `kaval supervision: probe got no answer (run ${verdict.run} of ${verdict.ceiling})`,
+        );
         if (!verdict.exhausted) return Effect.void;
         if (standingDown) return Effect.void;
+        if (verdict.ceiling === null) {
+          // Unreachable by construction: an UNBOUNDED class can never report
+          // `exhausted`, so a decision implies a ceiling. Fail loud rather than
+          // invent one for the evidence the log and the UI read.
+          return Effect.die(
+            new Error(
+              `kaval supervision: class '${observation.kind}' is unbounded yet reported exhausted`,
+            ),
+          );
+        }
 
         const spent = ledger.record("unrepaired");
         standingDown = spent.exhausted;
         repairing = true;
         awaitingProof = true;
+        const evidence: KavalKillEvidence = {
+          verdict: observation.kind,
+          run: verdict.run,
+          ceiling: verdict.ceiling,
+          deadlineMs: timing.deadlineMs,
+          lastProbeTookMs: timing.tookMs,
+          lastAnsweredAt,
+          silentForMs,
+        };
         deps.log.error(
           {
-            verdict: observation.kind,
-            run: verdict.run,
-            ceiling: verdict.ceiling,
+            ...evidence,
             repairAttempt: spent.run,
             repairCeiling: spent.ceiling,
             err: observation.kind === "wedged" ? observation.err : undefined,
           },
           `kaval supervision: ${verdict.run} consecutive '${observation.kind}' probes (ceiling ${verdict.ceiling}) — recycling the daemon`,
         );
-        return deps.repair().pipe(
+        return deps.repair(evidence).pipe(
           Effect.catch((err) =>
             Effect.sync(() => {
               deps.log.error(
@@ -268,7 +365,7 @@ export function startKavalSupervision(opts: {
   readonly pollMs?: number;
 }): () => void {
   const supervisor = makeKavalSupervisor({
-    repair: () => recycleLocalKaval("supervision"),
+    repair: (evidence) => recycleLocalKaval("supervision", evidence),
     log: opts.log,
     onRecovered: opts.onRecovered,
   });
@@ -293,11 +390,19 @@ export function startKavalSupervision(opts: {
       // cell-locally, one stale tick.) The signal ends an in-flight probe when
       // the loop is stopped, so a draining padi is never held open for the coma
       // deadline by its own supervisor.
+      const startedAt = Date.now();
       const observation = await Effect.runPromise(
         observeHeldKaval(opts.stateRoot),
         { signal: abort.signal },
       );
-      await Effect.runPromise(supervisor.observe(observation));
+      const tookMs = Date.now() - startedAt;
+      await Effect.runPromise(
+        supervisor.observe(observation, {
+          tookMs,
+          deadlineMs: KAVAL_COMA_DEADLINE_MS,
+          slowAfterMs: PROBE_TIMEOUT_MS,
+        }),
+      );
     } catch (err) {
       if (stopped) return;
       // `observe` handles its own repair failure, so reaching here means a DEFECT

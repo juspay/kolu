@@ -45,6 +45,26 @@ export type KavalObservation =
    *  socket inode is gone. */
   | { readonly kind: "unreachable" };
 
+/** What one probe cost, for the log and for the "slow" fact. */
+export interface ProbeTiming {
+  readonly tookMs: number;
+  readonly deadlineMs: number;
+  /** An answered probe slower than this is worth a warning. */
+  readonly slowAfterMs: number;
+}
+
+/** Everything the supervisor knew when it decided to replace the daemon. */
+export interface KavalKillEvidence {
+  readonly verdict: Exclude<KavalObservation["kind"], "healthy">;
+  readonly run: number;
+  readonly ceiling: number;
+  readonly deadlineMs: number;
+  readonly lastProbeTookMs: number;
+  /** ms epoch of the last probe that got an answer; undefined if none ever did. */
+  readonly lastAnsweredAt: number | undefined;
+  readonly silentForMs: number | undefined;
+}
+
 /** Classify one settled probe of the held kaval.
  *
  *  Two independent spellings of "nobody is listening" both fold to

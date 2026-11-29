@@ -263,6 +263,37 @@ describe("startKavalSelfLiveness — the daemon proves it can serve, or exits", 
     expect(onExhausted).toHaveBeenCalledTimes(1);
   });
 
+  it("a failed self-probe is one line, with its run and its latency", async () => {
+    // The journal must show a streak building towards the exit — the thing this
+    // module could not answer in the field.
+    const socketPath = freshSocketPath();
+    const served = await serveRealKaval(socketPath);
+    closers.push(served.close);
+    const relay = await startRelay(socketPath, { kind: "blackhole" });
+    closers.push(relay.close);
+    const warn = vi.fn();
+    stops.push(
+      startKavalSelfLiveness({
+        socketPath: relay.path,
+        log: { ...silentLogger, warn },
+        onExhausted: vi.fn(),
+        pollMs: POLL_MS,
+        deadlineMs: 100,
+      }),
+    );
+    await vi.waitFor(() => expect(warn).toHaveBeenCalled(), {
+      timeout: 10_000,
+    });
+    const line = warn.mock.calls[0]![0];
+    expect(line).toMatchObject({
+      probe: "self",
+      outcome: "unanswered",
+      run: 1,
+      ceiling: SELF_PROBE_CEILING,
+    });
+    expect(typeof line.tookMs).toBe("number");
+  });
+
   it("stopping the loop ends an in-flight probe", async () => {
     // A disarmed daemon must not be held open for the coma deadline by its own
     // probe: the connection the probe opened has to close.

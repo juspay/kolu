@@ -46,7 +46,7 @@ import {
   isNoListenerError,
   readControlCoreHello,
 } from "@kolu/surface-daemon-supervisor";
-import { Effect } from "effect";
+import { Cause, Effect } from "effect";
 import {
   discoverKavalDaemons,
   type KavalDaemon,
@@ -54,6 +54,7 @@ import {
   kavalDaemonGroup,
   ptyHostClientOver,
 } from "kaval";
+import { log } from "./log.ts";
 import {
   getPadiServeSocketPath,
   readDaemonStatus,
@@ -289,12 +290,38 @@ export interface HostDaemonScanDeps {
 export function enumerateHostDaemons(
   deps: HostDaemonScanDeps,
 ): Effect.Effect<PadiHostInventory, unknown> {
+  /** One kaval probe, timed, with its failure said out loud through padi's own
+   *  logger — the scan REJECTS as a whole on any failure, and until now that
+   *  rejection reached the journal only as the reactor's untimestamped
+   *  `console.error`. Rethrows the same cause, so what the scan returns and
+   *  throws is unchanged. */
+  const probeTimed = (socket: string): Effect.Effect<KavalProbe, unknown> =>
+    Effect.suspend(() => {
+      const startedAt = Date.now();
+      return deps.probe(socket).pipe(
+        Effect.onError((cause) =>
+          Effect.sync(() => {
+            log.warn(
+              {
+                probe: "inventory",
+                socket,
+                tookMs: Date.now() - startedAt,
+                deadlineMs: PROBE_TIMEOUT_MS,
+                err: Cause.squash(cause),
+              },
+              "host inventory: kaval probe failed — holding the last reading",
+            );
+          }),
+        ),
+      );
+    });
+
   return Effect.gen(function* () {
     const kavalDaemons = deps.discoverKavals();
     const padiDaemons = deps.discoverPadis();
     const probeEntries = yield* Effect.all(
       kavalDaemons.map((d) =>
-        Effect.map(deps.probe(d.socket), (probe) => [d.socket, probe] as const),
+        Effect.map(probeTimed(d.socket), (probe) => [d.socket, probe] as const),
       ),
       { concurrency: "unbounded" },
     );

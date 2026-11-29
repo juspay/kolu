@@ -84,6 +84,11 @@ export const SELF_PROBE_INTERVAL_MS = 10_000;
  *  overlap and one slow answer is one slow probe, not three. */
 export const KAVAL_COMA_DEADLINE_MS = RPC_PING_TIMEOUT_MS;
 
+/** An answered self-probe slower than this is worth a warning. It ends nothing:
+ *  `SELF_PROBE_CEILING` counts unanswered probes only, so a slow daemon is
+ *  reported and left serving. */
+export const SELF_PROBE_SLOW_MS = SELF_PROBE_INTERVAL_MS / 2;
+
 /** A tick this much past its due time means the WALL CLOCK jumped — the process
  *  was suspended — not that the event loop was busy. Two whole cadences: a
  *  loaded box delays a timer by milliseconds to a second, never by twenty.
@@ -189,6 +194,9 @@ export function startKavalSelfLiveness(
   const deadlineMs = opts.deadlineMs ?? KAVAL_COMA_DEADLINE_MS;
   const abort = new AbortController();
   let stopped = false;
+  /** Consecutive unanswered probes, cleared by an answer — what the journal's
+   *  "streak cleared" line reports. The ledger keeps the authoritative run. */
+  let failedProbes = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let dueAt = Date.now() + everyMs;
 
@@ -209,6 +217,7 @@ export function startKavalSelfLiveness(
         "kaval self-liveness: the clock jumped (the process was suspended) — self-probe budget reset",
       );
     }
+    const probeStartedAt = Date.now();
     const failure = await Effect.runPromise(
       Effect.match(selfProbe(opts.socketPath, deadlineMs), {
         onSuccess: () => undefined,
@@ -220,19 +229,60 @@ export function startKavalSelfLiveness(
       // socket is exactly the fact this probe exists to find, so both channels
       // land on the same value.
     ).catch((err: unknown) => err ?? new Error("self-probe defect"));
+    const tookMs = Date.now() - probeStartedAt;
 
     if (stopped) return;
     if (failure === undefined) {
+      // An answer is an answer: say when it was slow (worth an operator's
+      // attention) and say when a streak just ended, quietly otherwise.
+      if (failedProbes > 0) {
+        opts.log.info(
+          {
+            probe: "self",
+            outcome: "answered",
+            tookMs,
+            deadlineMs,
+            clearedAfterRuns: failedProbes,
+          },
+          "kaval self-liveness: answered — streak cleared",
+        );
+      } else if (tookMs > SELF_PROBE_SLOW_MS) {
+        opts.log.warn(
+          {
+            probe: "self",
+            outcome: "answered-slow",
+            tookMs,
+            deadlineMs,
+            slowAfterMs: SELF_PROBE_SLOW_MS,
+          },
+          "kaval self-liveness: answered slowly — alive, not exiting",
+        );
+      } else {
+        opts.log.debug(
+          { probe: "self", outcome: "answered", tookMs, deadlineMs },
+          "kaval self-liveness: probe answered",
+        );
+      }
+      failedProbes = 0;
       ledger.success();
       schedule();
       return;
     }
+    failedProbes += 1;
     const verdict = ledger.record("selfProbe");
     if (!verdict.exhausted) {
-      // Per-tick silence, K3's idiom: one lost race is not news, and a line per
-      // tick would bury the one that is.
-      opts.log.debug(
-        { err: failure, run: verdict.run, ceiling: verdict.ceiling },
+      // One line per failed probe with its run: a streak building is the fact
+      // an operator needs before the exit, not after it.
+      opts.log.warn(
+        {
+          probe: "self",
+          outcome: "unanswered",
+          tookMs,
+          deadlineMs,
+          err: failure,
+          run: verdict.run,
+          ceiling: verdict.ceiling,
+        },
         "kaval self-liveness: self-probe failed",
       );
       schedule();
@@ -240,7 +290,15 @@ export function startKavalSelfLiveness(
     }
     stopped = true;
     opts.log.error(
-      { err: failure, run: verdict.run, ceiling: verdict.ceiling },
+      {
+        probe: "self",
+        outcome: "unanswered",
+        tookMs,
+        deadlineMs,
+        err: failure,
+        run: verdict.run,
+        ceiling: verdict.ceiling,
+      },
       `FATAL: kaval self-liveness — ${verdict.run} consecutive self-probes failed (ceiling ${verdict.ceiling}). This daemon accepts connections and cannot serve them; exiting non-zero so its padi respawns it, rather than staying comatose.`,
     );
     opts.onExhausted();
