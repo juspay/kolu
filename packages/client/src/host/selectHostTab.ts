@@ -58,10 +58,19 @@ export function selectHostTab(host: HostKey): void {
  *  setter returned, which is the behaviour this restores.
  *
  *  Call it ONLY from an imperative boundary (a DOM event handler, an OS
- *  notification click): `flush()` throws inside an action or a tracked-effect
- *  callback. A caller that switches from an EFFECT must instead act on the
- *  settle, the way `useDeepLinks` gates on "the active host IS the route's
- *  host".
+ *  notification click). Inside an ACTION `flush()` throws
+ *  (`reactivity-diagnostics/SKILL.md` § `FLUSH_IN_ACTION`: the action's writes
+ *  are held by its transaction, so a drain cannot reveal them); inside a
+ *  tracked effect's callback it is a WARNED NO-OP (§ `FLUSH_IN_EFFECT_CALLBACK`
+ *  — the flush that runs the effects is already in progress), so a caller that
+ *  switches from an EFFECT lands nothing and must instead act on the settle,
+ *  the way `useDeepLinks` gates on "the active host IS the route's host".
+ *
+ *  Prefer the callback form where the switch itself is at hand:
+ *  `flush(() => selectHostTab(host))` makes the write and its landing one
+ *  statement. This bare form is for a handler whose switch was made by
+ *  something else (the palette's fleet row writes `activeHost` through its own
+ *  verb).
  *
  *  While a flush is already running, `flush()` returns without doing anything.
  *  The one caller that can land there is a notification click handled during

@@ -29,6 +29,7 @@ import {
   type Component,
   createMemo,
   createSignal,
+  flush,
   For,
   onSettled,
   Show,
@@ -120,7 +121,11 @@ const MobileHostChip: Component<{ host: HostKey; onSwitch: () => void }> = (
       // that tap must still run (and still close the sheet).
       onClick={() => {
         if (isActive() && !conductorMode()) return;
-        selectHostTab(props.host);
+        // LANDED before the sheet closes: the switch's readers (the canvas
+        // scope the sheet hands back to) resolve the host just picked, not
+        // the one being left — the callback form of the flush this tap is
+        // the imperative boundary for (`selectHostTab`'s `landHostSwitch`).
+        flush(() => selectHostTab(props.host));
         props.onSwitch();
       }}
     >
