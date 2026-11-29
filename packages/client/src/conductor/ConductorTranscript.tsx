@@ -42,7 +42,6 @@ import {
   For,
   Match,
   onSettled,
-  runWithOwner,
   Show,
   Switch,
   untrack,
@@ -258,43 +257,25 @@ const ConductorTranscript: Component<{
     return `${rows.length}:${prose}`;
   });
 
-  /** How many times a row's prose DOM was rewritten. It matters for the one
-   *  rewrite no text change announces — a diagram landing, which grows the
-   *  row a second after its fence closed — and is harmless for the others (a
-   *  re-pin is idempotent). Its own dep of the follow effect below, and
-   *  deliberately NOT part of `signature`: the pill's "something new down
-   *  there" ring compares `signature`, and a diagram replacing its own source
-   *  is not new. Opening a **Details** writes no HTML and never bumps it, so
-   *  a press does not start re-pinning the view. */
-  const [redraws, setRedraws] = createSignal(0, { name: "redraws" });
-  /** Is a note already queued for this flush? Every mounted row's prose
-   *  reports its own rewrite, and one gesture rewrites all of them — the
-   *  follow effect's question is "did the column change", asked once. */
-  let noting = false;
-  /** SETTLED, not immediate. `@kolu/solid-markdown` reports a rewrite from a
-   *  USER effect (`Markdown.tsx`'s `onRendered`), and that rewrite is often
-   *  caused by the same fact the follow effect below reads: opening the
-   *  reader moves the chat aside AND makes a file link read as the open one,
-   *  so the effect has already run for that flush when the note lands.
-   *  Written inline the note is a relay tear — the effect runs a second time
-   *  for one gesture, its first run having placed the view against prose
-   *  about to be replaced (`EFFECT_RELAY_TEAR`, `warn` from its third
-   *  sighting). Settled, the note is a write of its own in a LATER PASS of
-   *  the same flush, so the view still moves in the frame the prose landed
-   *  in and the effect runs once, on the DOM the reader is about to see.
-   *
-   *  Unowned, because an owner here would make `onSettled` a tracked effect
-   *  created under the reporting effect and run inside its frame — the very
-   *  thing this defers. */
+  /** What the follow rule last ran against, as PLAIN values: the rewrite
+   *  report below is called from a user effect (`@kolu/solid-markdown`'s
+   *  `onRendered`), where reading reactive state is not allowed, and these
+   *  are the two facts it needs. Written at the top of the arm below, before
+   *  any of its exits. */
+  let following = { visible: false, pinned: false };
+  /** A row's prose DOM was rewritten — a chunk landing, a diagram growing
+   *  the row a second after its fence closed. DOM WORK ANSWERING DOM WORK:
+   *  a view that is following is put back at the end of the column the
+   *  rewrite just grew, here, in the report itself. No counter and no
+   *  reactive write, so a redraw re-runs nothing: the pill's "something new
+   *  down there" ring compares `signature`, and a diagram replacing its own
+   *  source is not new. Opening a **Details** writes no HTML and never
+   *  reports, so a press does not re-pin the view. A re-place is idempotent,
+   *  which is why every mounted row reporting one gesture's rewrite is
+   *  harmless. */
   const noteRedrawn = () => {
-    if (noting) return;
-    noting = true;
-    runWithOwner(null, () =>
-      onSettled(() => {
-        noting = false;
-        setRedraws((n) => n + 1);
-      }),
-    );
+    if (!placed || !following.visible || !following.pinned) return;
+    applyTranscriptScroll(scroller, null);
   };
 
   const shown = useShown();
@@ -305,12 +286,13 @@ const ConductorTranscript: Component<{
 
   createEffect(
     // THE COMPUTE HOLDS EVERY READ, so the effect's reads of the ELEMENT are
-    // not dependencies and the deps are exactly these: what was drawn, a row
-    // redrawn in place, the works, whether the reader is following, whether
-    // the conversation is the view being read, and which document it shows.
-    // The pin is a dep because the pill and a sent message re-pin with no row
-    // arriving, and the view must move then too; a redraw is one because a
-    // diagram landing grows its row with no text arriving.
+    // not dependencies and the deps are exactly these: what was drawn, the
+    // works, whether the reader is following, whether the conversation is
+    // the view being read, and which document it shows. The pin is a dep
+    // because the pill and a sent message re-pin with no row arriving, and
+    // the view must move then too. A row's prose being rewritten in place is
+    // NOT one: that is DOM work, and `noteRedrawn` above answers it with DOM
+    // work in the frame it lands in.
     //
     // THE WORKS are one because a work's record reaches this page on its own
     // stream, often after the rows that name it, and the column grows when it
@@ -328,7 +310,6 @@ const ConductorTranscript: Component<{
       const doc = shownDocument();
       return [
         signature(),
-        redraws(),
         workMap(),
         transcriptPinned(doc),
         shown(),
@@ -339,7 +320,8 @@ const ConductorTranscript: Component<{
         untrack(() => transcriptPlace(doc)),
       ] as const;
     },
-    ([drawn, , , pinned, visible, doc, place], prev) => {
+    ([drawn, , pinned, visible, doc, place], prev) => {
+      following = { visible, pinned };
       if (!visible) return;
       // A DOCUMENT CHANGE IS PUT AT ITS OWN PLACE, and then the run is over:
       // `applyTranscriptScroll` opens a follower at the end and a reader who
@@ -592,8 +574,9 @@ function TranscriptFailures(props: {
   );
 }
 
-/** One row. `onRedrawn` reaches the agent row's prose (see `redraws` in the
- *  transcript); a row inside a tool fold is never prose, so those omit it. */
+/** One row. `onRedrawn` reaches the agent row's prose (see `noteRedrawn` in
+ *  the transcript); a row inside a tool fold is never prose, so those omit
+ *  it. */
 function TranscriptRow(props: {
   row: ConductorRow;
   repeat: number;

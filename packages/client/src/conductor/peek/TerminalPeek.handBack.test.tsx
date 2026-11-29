@@ -9,21 +9,23 @@
  *  is what lets it bubble out and close the window). So the effect calls
  *  `h.focus()` the moment typing stops being allowed.
  *
- *  Called INLINE from the apply arm, that focus is answered SYNCHRONOUSLY: the
- *  textarea raises `focus`, `PeekTerminal` turns it into `onFocus(true)` and
- *  `TerminalPeek` writes `focused`. The foot folds the same `driver` the arm's
- *  compute read with `typing()` off `focused`, so it is written twice for one
- *  hand-back — `EFFECT_RELAY_TEAR`, victim `p.children`, root
- *  `membership.driver`, relay `peekReadOnlyFocus` writing `focused`.
+ *  That focus is answered SYNCHRONOUSLY: the textarea raises `focus`,
+ *  `PeekTerminal` turns it into `onFocus(true)` and `TerminalPeek` writes
+ *  `focused`. The foot folds the same `driver` with `typing()` off
+ *  `focused`, so it is written twice for one hand-back — and that second
+ *  frame is the COST OF A DOM ACT: the decision is derived above the effect
+ *  (`peekReadOnlyTurns`), its arm takes no value and the handle it focuses
+ *  is a plain ref, so Solid grades the tear `info` and keeps it there.
  *
- *  A person takes a terminal over and hands it back repeatedly inside one open
- *  peek window; this file does that three times and fails on the first
- *  sighting. Here `inputAllowedAt` is the product's own rule — the Conductor
- *  driving means no typing — so the driver write drives BOTH effects. */
+ *  A person takes a terminal over and hands it back repeatedly inside one
+ *  open peek window; this file does that three times, pins the one `info`
+ *  naming the effect that makes the act, and pins silence on the repeats.
+ *  Here `inputAllowedAt` is the product's own rule — the Conductor driving
+ *  means no typing — so the driver write drives BOTH effects. */
 
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import type { TerminalId } from "kolu-common/surface";
-import { createSignal, createStore, flush } from "solid-js";
+import { createSignal, createStore, flush, OBSERVE } from "solid-js";
 import { render } from "@solidjs/web";
 import { afterEach, expect, it, vi } from "vitest";
 import type { FleetTerminalStanding } from "../../palette/fleetTerminals";
@@ -157,6 +159,24 @@ const foot = () => footEl()?.textContent ?? null;
 const screenTextarea = () =>
   document.querySelector('[data-testid="peek-screen-textarea"]');
 
+/** The drain, as `[severity] CODE relay → victim`: every event, advisories
+ *  included. */
+const findings = (): ReadonlyArray<string> =>
+  takeSolidDiagnostics().map((event) =>
+    event.code === "EFFECT_RELAY_TEAR"
+      ? `[${event.severity}] ${event.code} ${String(event.data?.relay)} wrote ${String(event.data?.wrote)}, tearing ${String(event.data?.victim)}`
+      : `[${event.severity}] ${event.code} ${event.message}`,
+  );
+
+/** The REAL reader's runs, keyed the way Solid names it: the foot's text is
+ *  the one place `driver` and `focused` are folded together. */
+const runs = new Map<string, number>();
+if (OBSERVE === undefined)
+  throw new Error("this file needs Solid's development build");
+OBSERVE.records.subscribe("rerun", (event) => {
+  runs.set(event.nodeName, (runs.get(event.nodeName) ?? 0) + 1);
+});
+
 const setDriver = (driver: Member["driver"]) => {
   setMembership((all) => {
     const row = all[REF];
@@ -188,6 +208,9 @@ it("hands the keyboard back three times with no reader left torn", () => {
   // Everything up to the first hand-back is this fixture's setup, not its
   // subject: the window opens on a terminal that is already yours.
   takeSolidDiagnostics();
+  const drains: string[][] = [];
+  const footRuns: number[] = [];
+  let seen = runs.get("p.children") ?? 0;
 
   for (let round = 0; round < 3; round += 1) {
     // THE HAND BACK. First the person stops typing — a press on the foot,
@@ -213,11 +236,24 @@ it("hands the keyboard back three times with no reader left torn", () => {
     expect(foot()).toBe(
       `You’re driving: keys go to name:${REF}, Esc included. Close with × or a click outside.`,
     );
+    drains.push([...findings()]);
+    const now = runs.get("p.children") ?? 0;
+    footRuns.push(now - seen);
+    seen = now;
   }
 
-  // The tear is the frame in between: the new `driver` beside the stale
-  // `focused`, one foot written twice for one driver write.
-  expect(takeSolidDiagnostics()).toEqual([]);
+  // The one advisory a DOM act is allowed, naming the effect that makes it:
+  // the hand back gives the screen the keyboard, the screen answers with
+  // `focused`, and the foot takes a second frame for it. `info`, once, and
+  // nothing on the repeats.
+  expect(drains[0]).toEqual([
+    "[info] EFFECT_RELAY_TEAR peekReadOnlyFocus wrote focused, tearing p.children",
+  ]);
+  expect(drains.slice(1)).toEqual([[], []]);
+  // The frames a round costs the foot: the hand back and the focus it is
+  // answered with, then the take over — and from the second round on, the
+  // blur that opens it.
+  expect(footRuns).toEqual([3, 4, 4]);
 });
 
 /** THE OTHER ARRIVAL at read-only: the window OPENS on a terminal the

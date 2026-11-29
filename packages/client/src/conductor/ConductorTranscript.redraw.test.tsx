@@ -8,11 +8,13 @@
  * dependency of the transcript's follow effect; and every file link in the
  * prose, which reads it to say whether it is the open one. The second of
  * those rewrites the prose's HTML, and `@kolu/solid-markdown` reports that
- * rewrite from a USER effect — so the redraw note lands on the transcript's
- * follow effect after it has already run for this flush. Written inline, that
- * is a relay tear against a victim that is mid-frame; settled, it is a write
- * of its own in a later pass of the same flush, which is what a gesture's
- * write is.
+ * rewrite from a USER effect.
+ *
+ * THE REPORT ANSWERS IT WITH DOM WORK, where the rewrite happens: a view
+ * that is following is put back at the end of the column the rewrite just
+ * grew. No counter, so the follow effect is not woken by a redraw at all —
+ * which is what these count: the gesture's own changes move it once each,
+ * and a redraw moves it not at all.
  *
  * So the package runs FOR REAL here: the write under judgement is the one the
  * package's effect makes, and a scripted `Markdown` is a different write. The
@@ -24,7 +26,7 @@
 import type { ConductorRow } from "kolu-common/conductor";
 import { openWork, type Work, type WorkId, workIdOf } from "kolu-work";
 import { render } from "@solidjs/web";
-import { flush } from "solid-js";
+import { flush, OBSERVE } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 
@@ -154,6 +156,20 @@ const scrollerOf = (host: HTMLElement): HTMLElement => {
   return el;
 };
 
+/** The REAL reader of the follow rule, by the name the package gives it. */
+const runs = new Map<string, number>();
+if (OBSERVE === undefined)
+  throw new Error("this file needs Solid's development build");
+OBSERVE.records.subscribe("rerun", (event) => {
+  runs.set(event.nodeName, (runs.get(event.nodeName) ?? 0) + 1);
+});
+const followRuns = (): number => runs.get("transcriptFollow") ?? 0;
+
+const findings = (): ReadonlyArray<string> =>
+  takeSolidDiagnostics().map(
+    (event) => `[${event.severity}] ${event.code} ${event.message}`,
+  );
+
 afterEach(() => {
   dispose?.();
   root?.remove();
@@ -166,7 +182,7 @@ afterEach(() => {
 });
 
 describe("a file opened from the prose", () => {
-  it("notes the redraw without tearing the follow effect", () => {
+  it("moves the transcript once per change the gesture makes", () => {
     const host = mount(chatShownOnPhone);
     flush();
     const link = host.querySelector(
@@ -175,28 +191,44 @@ describe("a file opened from the prose", () => {
     expect(link?.textContent).toBe(PATH);
     // The mount's own frame is not the subject.
     takeSolidDiagnostics();
+    let seen = followRuns();
+    const moves: number[] = [];
 
-    // The gesture: the reader opens on the file this reply named.
-    openReader({ work: ID, path: PATH });
-    flush();
+    // THE GESTURE, three times over: the reader opens on the file this reply
+    // named, and closes again. On a phone each one changes what the follow
+    // rule reads — the conversation is put aside behind the file and comes
+    // back — and rewrites the prose, which the package reports.
+    for (let round = 0; round < 3; round += 1) {
+      openReader({ work: ID, path: PATH });
+      flush();
+      // The link now reads as the open one — so the package DID rewrite the
+      // prose in this flush, which is the rewrite the report is about.
+      expect(
+        host.querySelector(
+          '[data-testid="conductor-transcript"] [aria-current]',
+        ),
+      ).not.toBeNull();
+      closeReader();
+      flush();
+      const now = followRuns();
+      moves.push(now - seen);
+      seen = now;
+      // EMPTY, advisories included: no relay, nothing deferred, nothing to
+      // grade.
+      expect(findings()).toEqual([]);
+    }
 
-    // The link now reads as the open one — so the package DID rewrite the
-    // prose in this flush, which is the rewrite the note is about.
-    expect(
-      host.querySelector('[data-testid="conductor-transcript"] [aria-current]'),
-    ).not.toBeNull();
-    // EMPTY, advisories included: a relay tear fails here at its first
-    // sighting rather than at the judge's third.
-    expect(takeSolidDiagnostics()).toEqual([]);
+    // ONE run for the chat going aside and one for it coming back — the two
+    // changes the gesture makes. The rewrite in between adds none.
+    expect(moves).toEqual([2, 2, 2]);
   });
 
   it("moves a follower's view in the frame the prose landed in", () => {
-    // WHAT THE NOTE IS FOR, beside the tear it must not cause: the rewrite
-    // grows the column under a view nobody moved, and no row arrived to say
-    // so — the note is the follow effect's ONLY word that the document it
-    // holds a follower in is taller than it was. The reader opens in its own
-    // pane here, so nothing else about the gesture reaches this effect: the
-    // rows, the works, the pin and the shown fact all stand still.
+    // WHAT THE REPORT IS FOR: the rewrite grows the column under a view
+    // nobody moved, and no row arrived to say so. The reader opens in its
+    // own pane here, so NOTHING the follow rule reads changes — the rows,
+    // the works, the pin and the shown fact all stand still — and the view
+    // still ends at the new end, placed by the report itself.
     const host = mount(() => true);
     flush();
     const scroller = scrollerOf(host);
@@ -204,15 +236,26 @@ describe("a file opened from the prose", () => {
     // remembered place, and no place IS following.
     expect(scroller.scrollTop).toBe(COLUMN - VIEWPORT);
     takeSolidDiagnostics();
+    const before = followRuns();
 
-    openReader({ work: ID, path: PATH });
-    flush();
+    for (let round = 0; round < 3; round += 1) {
+      openReader({ work: ID, path: PATH });
+      flush();
+      expect(
+        host.querySelector(
+          '[data-testid="conductor-transcript"] [aria-current]',
+        ),
+      ).not.toBeNull();
+      // The follower is at the NEW end, in the flush the prose landed in.
+      expect(scroller.scrollTop).toBe(COLUMN + GROWTH - VIEWPORT);
+      closeReader();
+      flush();
+      // And back at the end of the column the rewrite shrank again.
+      expect(scroller.scrollTop).toBe(COLUMN - VIEWPORT);
+      expect(findings()).toEqual([]);
+    }
 
-    expect(
-      host.querySelector('[data-testid="conductor-transcript"] [aria-current]'),
-    ).not.toBeNull();
-    // The follower is at the NEW end, in the flush the prose landed in.
-    expect(scroller.scrollTop).toBe(COLUMN + GROWTH - VIEWPORT);
-    expect(takeSolidDiagnostics()).toEqual([]);
+    // The follow rule never ran: a redraw is answered where it happens.
+    expect(followRuns()).toBe(before);
   });
 });

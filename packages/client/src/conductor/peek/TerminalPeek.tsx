@@ -8,7 +8,6 @@ import {
   createSignal,
   For,
   onSettled,
-  runWithOwner,
   Show,
   untrack,
 } from "solid-js";
@@ -125,6 +124,15 @@ const PeekWindow: Component<{ target: PeekTarget }> = (props) => {
     undefined,
     { ownedWrite: true },
   );
+  /** The same door as a PLAIN ref. The two keyboard acts below are DOM acts
+   *  whose decision is derived above them; each reads the screen from here
+   *  rather than from its compute value, so neither carries a value into the
+   *  `focus()` it makes. */
+  let screen: PeekTerminalHandle | undefined;
+  const takeHandle = (h: PeekTerminalHandle | undefined): void => {
+    screen = h;
+    setHandle(h);
+  };
   const membership = useMembership();
   const driver = () => membership().get(ref)?.driver ?? "nobody";
   const mayType = () => inputAllowedAt(ref);
@@ -133,66 +141,64 @@ const PeekWindow: Component<{ target: PeekTarget }> = (props) => {
    *  gate above never trails the keyboard by a flush. */
   const typing = () => focused() && mayType();
   usePeekTyping(typing);
-  createEffect(
-    () => ({
-      driver: driver(),
-      // READ ONCE, not depended on: the keyboard follows the DRIVER
-      // changing, not the screen's handle arriving.
-      handle: untrack(handle),
-    }),
-    (now, before) => {
-      // SETTLED. The DOM `focus()` is this effect's whole job, and the
-      // screen's own focus listener answers it SYNCHRONOUSLY
-      // (`PeekTerminal.tsx`) with `onFocus(true)` → `setFocused`. Called
-      // inline, that write lands in this apply arm's frame, so the foot —
-      // which folds the same `driver` this arm's compute read with `typing()`
-      // off `focused` — is written twice for one hand-over: the judged
-      // `EFFECT_RELAY_TEAR`, `warn` from its third sighting, and taking the
-      // terminal over three times in one open window is an ordinary thing to
-      // do. An owner-less `onSettled` runs the focus after the flush settles,
-      // in the same task, so nothing visible changes and no frame is lost. It
-      // can never contend with the window's own mount focus below: this arm
-      // requires a hand-over FROM the conductor, which the first run cannot
-      // see.
-      if (now.driver === "you" && before?.driver === "conductor")
-        runWithOwner(null, () => {
-          onSettled(() => {
-            now.handle?.focus();
-          });
-        });
+  /** THE HAND-OVERS the conductor has made to you, counted. The DECISION the
+   *  act below answers, derived here: `driver` alone cannot say it, because
+   *  only the step FROM the conductor TO you is a hand-over. The fold mints
+   *  a record per driver write; the COUNT is its own memo, so a driver write
+   *  that is not a hand-over wakes nothing. */
+  const handOvers = createMemo<{ driver: string; count: number }>(
+    (prev) => {
+      const now = driver();
+      const took = now === "you" && prev?.driver === "conductor";
+      return { driver: now, count: (prev?.count ?? 0) + (took ? 1 : 0) };
     },
-    { name: "peekDriverKeyboard" },
+    undefined,
+    { name: "peekHandOvers" },
+  );
+  const handOverCount = createMemo(() => handOvers().count, {
+    name: "peekHandOverCount",
+  });
+  /** THE KEYBOARD FOLLOWS A HAND-OVER — a DOM act, written where it is made.
+   *  The screen's own focus listener answers it synchronously
+   *  (`PeekTerminal.tsx`) with `onFocus(true)` → `setFocused`, and the foot
+   *  folds that with `mayType()`: the tear Solid grades `info` for as long as
+   *  it repeats, because this arm takes no value and the focus it moves comes
+   *  from the DOM, not from the count it is woken by. `defer`: the window's
+   *  first frame is nobody's hand-over, and the mount focus below owns it. */
+  createEffect(
+    () => handOverCount(),
+    () => {
+      screen?.focus();
+    },
+    { name: "peekDriverKeyboard", defer: true },
   );
   /** THE READER'S KEYBOARD — while the terminal takes no typing the screen
    *  keeps DOM focus, so the keys a reader uses reach it: the scrollback
    *  keys, and the Esc xterm's key handler refuses when `mayType()` is false
-   *  (`PeekTerminal.tsx`) so it bubbles out and closes the window. */
+   *  (`PeekTerminal.tsx`) so it bubbles out and closes the window.
+   *
+   *  Counted the same way, and for the same reason: the act is wanted each
+   *  time the screen BECOMES the holder of the keys — its handle arriving at
+   *  a window that takes no typing, or the terminal being handed back — and
+   *  not when it stops being one. */
+  const screenKeyTurns = createMemo<{ holds: boolean; count: number }>(
+    (prev) => {
+      const holds = handle() !== undefined && !mayType();
+      return {
+        holds,
+        count: (prev?.count ?? 0) + (holds && prev?.holds !== true ? 1 : 0),
+      };
+    },
+    undefined,
+    { name: "peekReadOnlyTurns" },
+  );
+  const screenKeyTurn = createMemo(() => screenKeyTurns().count, {
+    name: "peekReadOnlyTurn",
+  });
   createEffect(
-    () => ({ handle: handle(), mayType: mayType() }),
-    (now, before) => {
-      const h = now.handle;
-      if (h === undefined || now.mayType) return;
-      // SETTLED, on the HAND BACK — the twin of `peekDriverKeyboard` above
-      // and for the same reason: the screen answers `focus()` SYNCHRONOUSLY
-      // with `onFocus(true)` → `setFocused`, so called inline from this arm
-      // the write lands in the arm's own frame and the foot — which folds
-      // the same `mayType` this compute read with `typing()` off `focused` —
-      // is written twice for one hand back (`EFFECT_RELAY_TEAR`, victim
-      // `p.children`, root `membership.driver`). An owner-less `onSettled`
-      // runs it after the flush settles, in the same task.
-      if (before?.mayType === true)
-        runWithOwner(null, () => {
-          onSettled(() => {
-            h.focus();
-          });
-        });
-      // THE WINDOW OPENING read-only is the other arrival here — the screen's
-      // handle reaching a window that already takes no typing — and it stays
-      // INLINE: the window's own mount focus below is an `onSettled` queued
-      // at mount, so it runs after this flush and the window keeps the
-      // keyboard, exactly as it does today. Settling this arrival too would
-      // queue after that one and take the focus off the window instead.
-      else h.focus();
+    () => screenKeyTurn(),
+    () => {
+      screen?.focus();
     },
     { name: "peekReadOnlyFocus" },
   );
@@ -423,7 +429,7 @@ const PeekWindow: Component<{ target: PeekTarget }> = (props) => {
                 onPhase={setPhase}
                 onHeld={setHeld}
                 onFocus={setFocused}
-                onHandle={setHandle}
+                onHandle={takeHandle}
                 testId="peek-screen"
               />
             </div>
