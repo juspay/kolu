@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { installDocumentFonts } from "@kolu/solid-test-setup/fakes";
 import { decodeHostKey, type HostKey } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
 import { createSignal, flush } from "solid-js";
@@ -56,7 +57,7 @@ vi.mock("@kolu/surface/client", async () => {
 });
 
 vi.mock("@kolu/xterm-kit/solid", async () => {
-  const { createSignal } = await import("solid-js");
+  const { createSignal, getOwner, runWithOwner } = await import("solid-js");
   // THE SCREEN'S OWN REACTIVE STATE: the scroll lock, which the pane reads in
   // a tracking scope (the held-report effect) and the attach's own reset
   // writes. Whatever the attach effect calls touches state the attach must
@@ -100,10 +101,18 @@ vi.mock("@kolu/xterm-kit/solid", async () => {
       onReady: (h: unknown) => void;
     }) => {
       seam.onData = props.onData;
-      // Inside the component's own owner, as `<Xterm>` hands the handle over
-      // (`xterm-kit/src/solid/Xterm.tsx:461`): the scope the consumer's
-      // `onCleanup` and its attach effect belong to.
-      props.onReady(handle);
+      // THE HANDLE ARRIVES WHEN THE REAL KIT HANDS IT OVER: after the font
+      // await, re-entering the owner captured in the component body
+      // (`xterm-kit/src/solid/xtermLifecycle.ts:113-155`) — the scope the
+      // consumer's `onCleanup` and its attach effect belong to, a flush
+      // later than the parent's own render pass.
+      const owner = getOwner();
+      void (async () => {
+        await document.fonts.load("1em monospace");
+        runWithOwner(owner, () => {
+          props.onReady(handle);
+        });
+      })();
       return <div data-testid="peek-screen" />;
     },
   };
@@ -124,6 +133,10 @@ vi.mock("../personInput", () => ({
 }));
 
 import PeekTerminal from "./PeekTerminal";
+
+// happy-dom ships no `document.fonts`, and the screen's handle arrives only
+// after the kit has awaited the terminal face.
+installDocumentFonts();
 
 const mount = () => {
   const [mayType, setMayType] = createSignal(false);

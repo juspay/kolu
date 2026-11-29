@@ -11,6 +11,7 @@
 //
 // The `vi.mock` factories import inside themselves because vitest hoists them
 // above this file's own imports (the same idiom as `PeekTerminal.test.tsx`).
+import { installDocumentFonts } from "@kolu/solid-test-setup/fakes";
 import type * as XtermKit from "@kolu/xterm-kit/solid";
 import type { Terminal as BrowserTerminal } from "@xterm/xterm";
 import type { HostKey } from "kolu-common/hostKey";
@@ -92,6 +93,8 @@ vi.mock("@kolu/surface/client", async () => {
 
 vi.mock("@kolu/xterm-kit/solid", async () => {
   const { Terminal } = await import("@xterm/headless");
+  // Hoisted factory: the import cannot be static here.
+  const { getOwner, runWithOwner } = await import("solid-js");
   // The real lock, through the kit's own entry — only the DOM half of
   // `<Xterm>` is stood in for.
   const { createScrollLock } = await vi.importActual<typeof XtermKit>(
@@ -114,13 +117,14 @@ vi.mock("@kolu/xterm-kit/solid", async () => {
       const term = core as unknown as BrowserTerminal;
       const scrollLock = createScrollLock(props.scrollLockEnabled);
       // The order `<Xterm>` keeps: the lock listens to the terminal's
-      // scroll first, the consumer is handed the handle second, inside the
-      // component's own owner (`xterm-kit/src/solid/Xterm.tsx:366,464`) —
-      // which is the scope the consumer's `onCleanup` belongs to.
+      // scroll first, the consumer is handed the handle second — after the
+      // font await, inside the component's own owner
+      // (`xterm-kit/src/solid/Xterm.tsx:366,464`), which is the scope the
+      // consumer's `onCleanup` belongs to.
       scrollLock.attachToTerminal(term);
       seam.term = core;
       seam.lock = scrollLock;
-      props.onReady({
+      const handle = {
         container: document.createElement("div"),
         terminal: {
           reset: () => {
@@ -145,7 +149,17 @@ vi.mock("@kolu/xterm-kit/solid", async () => {
         clearPendingOutput: () => scrollLock.dropPending(),
         scrollLock,
         recovery: { noteData() {} },
-      });
+      };
+      // THE HANDLE ARRIVES WHEN THE REAL KIT HANDS IT OVER: after the font
+      // await, re-entering the owner captured in the component body
+      // (`xterm-kit/src/solid/xtermLifecycle.ts:113-155`).
+      const owner = getOwner();
+      void (async () => {
+        await document.fonts.load("1em monospace");
+        runWithOwner(owner, () => {
+          props.onReady(handle);
+        });
+      })();
       return <div data-testid="live-screen" />;
     },
   };
@@ -161,6 +175,10 @@ vi.mock("../../palette/fleetTerminals", () => ({
 vi.mock("../personInput", () => ({ personInputAt: () => true }));
 
 import PeekTerminal from "./PeekTerminal";
+
+// happy-dom ships no `document.fonts`, and the screen's handle arrives only
+// after the kit has awaited the terminal face.
+installDocumentFonts();
 
 const wait = (ms: number): Promise<void> => {
   const { promise, resolve } = Promise.withResolvers<void>();

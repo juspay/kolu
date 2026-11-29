@@ -10,8 +10,9 @@
  * it rather than re-deriving one.
  */
 
+import { installDocumentFonts } from "@kolu/solid-test-setup/fakes";
 import type { TerminalId } from "kolu-common/surface";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Shown } from "../../ui/shown";
@@ -57,7 +58,7 @@ vi.mock("@kolu/surface/client", async () => {
 
 vi.mock("@kolu/xterm-kit/solid", async () => {
   // Hoisted factory: the import cannot be static here.
-  const { createSignal } = await import("solid-js");
+  const { createSignal, getOwner, runWithOwner } = await import("solid-js");
   const [locked, setLocked] = createSignal(false);
   const handle = {
     container: document.createElement("div"),
@@ -92,7 +93,16 @@ vi.mock("@kolu/xterm-kit/solid", async () => {
       scrollbarWidth: 6,
     }),
     Xterm: (props: { onReady: (h: unknown) => void }) => {
-      props.onReady(handle);
+      // THE HANDLE ARRIVES WHEN THE REAL KIT HANDS IT OVER: after the font
+      // await, re-entering the owner captured in the component body
+      // (`xterm-kit/src/solid/xtermLifecycle.ts:113-155`).
+      const owner = getOwner();
+      void (async () => {
+        await document.fonts.load("1em monospace");
+        runWithOwner(owner, () => {
+          props.onReady(handle);
+        });
+      })();
       return <div data-testid="peek-screen" />;
     },
   };
@@ -109,10 +119,21 @@ vi.mock("../personInput", () => ({ personInputAt: () => true }));
 
 import PeekTerminal from "./PeekTerminal";
 
+// happy-dom ships no `document.fonts`, and the screen's handle arrives only
+// after the kit has awaited the terminal face.
+installDocumentFonts();
+
+/** One macrotask turn. */
+const tick = (): Promise<void> => {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  setTimeout(resolve, 0);
+  return promise;
+};
+
 const [fontSize, setFontSize] = createSignal(14);
 
 let dispose: (() => void) | undefined;
-const mount = (): void => {
+const mount = async (): Promise<void> => {
   const root = document.createElement("div");
   document.body.append(root);
   const stop = render(
@@ -140,6 +161,11 @@ const mount = (): void => {
     stop();
     root.remove();
   };
+  // The screen hands its handle over after the font await, as the kit does:
+  // two macrotask turns cover that promise and the setup behind it.
+  await tick();
+  await tick();
+  flush();
 };
 
 afterEach(() => {
@@ -153,8 +179,8 @@ afterEach(() => {
 });
 
 describe("the screen's cell report", () => {
-  it("states the font the measurement was drawn at", () => {
-    mount();
+  it("states the font the measurement was drawn at", async () => {
+    await mount();
     seam.rendered?.();
     expect(seam.reports).toEqual([
       {
@@ -165,8 +191,8 @@ describe("the screen's cell report", () => {
     ]);
   });
 
-  it("states the SHRUNKEN font when the screen redraws at one", () => {
-    mount();
+  it("states the SHRUNKEN font when the screen redraws at one", async () => {
+    await mount();
     seam.rendered?.();
     // Fit width shrinks the font: xterm redraws, measures a smaller cell,
     // and holds the font it drew it at.
@@ -180,8 +206,8 @@ describe("the screen's cell report", () => {
     });
   });
 
-  it("says nothing when a render changes neither the cell nor the pad", () => {
-    mount();
+  it("says nothing when a render changes neither the cell nor the pad", async () => {
+    await mount();
     seam.rendered?.();
     seam.rendered?.();
     expect(seam.reports).toHaveLength(1);

@@ -28,6 +28,7 @@
 //
 // The `vi.mock` factories import inside themselves because vitest hoists them
 // above this file's own imports (the same idiom as `PeekTerminal.test.tsx`).
+import { installDocumentFonts } from "@kolu/solid-test-setup/fakes";
 import type * as XtermKit from "@kolu/xterm-kit/solid";
 import type { Terminal as BrowserTerminal } from "@xterm/xterm";
 import type { HostKey } from "kolu-common/hostKey";
@@ -149,7 +150,8 @@ vi.mock("@kolu/xterm-kit/solid", async () => {
       // the consumer's `onReady` — is registered inside the component's owner,
       // re-entered after that await (`xterm-kit/solid/xtermLifecycle.ts`). A
       // listener registered on the wrong owner is a failure this models.
-      void Promise.resolve().then(() => {
+      void (async () => {
+        await document.fonts.load("1em monospace");
         if (disposed) return;
         runWithOwner(owner, () => {
           const core = new Terminal({
@@ -196,7 +198,7 @@ vi.mock("@kolu/xterm-kit/solid", async () => {
             recovery: { noteData() {} },
           });
         });
-      });
+      })();
       return container;
     },
   };
@@ -246,6 +248,10 @@ import { closePeek, openPeek } from "./usePeek";
 // rendered: 1440×900.
 window.innerWidth = 1440;
 window.innerHeight = 900;
+
+// happy-dom ships no `document.fonts`, and the screen's handle arrives only
+// after the kit has awaited the terminal face.
+installDocumentFonts();
 
 const wait = (ms: number): Promise<void> => {
   const { promise, resolve } = Promise.withResolvers<void>();
