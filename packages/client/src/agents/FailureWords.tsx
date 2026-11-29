@@ -11,13 +11,12 @@ import type { AgentFailureCause } from "@kolu/agent-distro/status";
 import { type LogLine, LogTail } from "@kolu/solid-logtail";
 import { type Component, createMemo, Show } from "solid-js";
 import { toast } from "solid-sonner";
+import { sameEach } from "../sameItems";
 
 /** Two tails are the same when every line is — so a fold re-minted on an
  *  unrelated tick (the host details' "3m ago") neither rebuilds the rows nor
  *  snaps a reader who scrolled up back to the bottom. */
-function sameLines(a: readonly LogLine[], b: readonly LogLine[]): boolean {
-  return a.length === b.length && a.every((l, i) => l.line === b[i]?.line);
-}
+const sameLines = sameEach<LogLine>((one, other) => one.line === other.line);
 
 const FailureWords: Component<{
   words: AgentFailureCause;

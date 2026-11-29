@@ -1,4 +1,5 @@
 import { type Accessor, createMemo } from "solid-js";
+import { sameMembers } from "@kolu/surface/solid";
 
 /** How a Corvu handle looks, by its root's `orientation`: a zero-size line
  *  whose `::before` is an 8px hit area, lit on hover. `vertical` stacks the
@@ -51,6 +52,6 @@ export function twoPanelSplit(
 export function controlledSizes(derive: () => number[]): Accessor<number[]> {
   return createMemo(derive, {
     name: "controlledSizes",
-    equals: (a, b) => a.length === b.length && a.every((v, i) => v === b[i]),
+    equals: sameMembers,
   });
 }

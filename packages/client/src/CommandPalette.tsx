@@ -12,6 +12,7 @@
 
 import Dialog from "@corvu-next/dialog";
 import { makeEventListener } from "@solid-primitives/event-listener";
+import { sameEach } from "./sameItems";
 import { encodeHostKey } from "kolu-common/hostKey";
 import {
   type Accessor,
@@ -371,15 +372,9 @@ const NO_BREADCRUMBS: readonly BreadcrumbSegment[] = [];
 /** Whether two breadcrumb strips read the same. The segments are rebuilt from
  *  `path()` on every recompute, so without this every keystroke republishes an
  *  equal strip. */
-function sameBreadcrumbs(
-  a: readonly BreadcrumbSegment[],
-  b: readonly BreadcrumbSegment[],
-): boolean {
-  return (
-    a.length === b.length &&
-    a.every((s, i) => s.name === b[i]?.name && s.depth === b[i]?.depth)
-  );
-}
+const sameBreadcrumbs = sameEach<BreadcrumbSegment>(
+  (one, other) => one.name === other.name && one.depth === other.depth,
+);
 
 /** Whether two "where the user already is" facts read the same. Both legs are
  *  plain keys, so this is the whole value — the fact is rebuilt per recompute
@@ -392,15 +387,9 @@ function sameSelection(a: CurrentSelection, b: CurrentSelection): boolean {
  *  rebuilds a path out of the tree's current objects, so segment identity is
  *  not what "the user is still in the same place" means — the id (or name) a
  *  segment is addressed by is. */
-function samePath(
-  a: readonly DrillableKind[],
-  b: readonly DrillableKind[],
-): boolean {
-  return (
-    a.length === b.length &&
-    a.every((s, i) => (s.id ?? s.name) === (b[i]!.id ?? b[i]!.name))
-  );
-}
+const samePath = sameEach<DrillableKind>(
+  (one, other) => (one.id ?? one.name) === (other.id ?? other.name),
+);
 
 /** The ONE empty list every list memo below returns when it has nothing to
  *  show, so a palette that matches nothing republishes the same reference

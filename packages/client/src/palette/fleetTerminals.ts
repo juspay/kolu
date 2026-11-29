@@ -28,6 +28,7 @@ import { unenrolledStreamCall } from "@kolu/surface/client";
 import {
   createReactiveSubscription,
   joinRows,
+  sameMembers,
   type Subscription,
 } from "@kolu/surface/solid";
 import {
@@ -55,16 +56,6 @@ export type FleetTerminalRow = {
   meta: TerminalMetadata;
   recencyAt: number | null;
 };
-
-/** Whether two row lists hold the SAME rows in the same order. Rows carry
- *  per-id identity ({@link createFleetHostRows}), so reference comparison is
- *  the whole test — and the list only has to republish when a row did. */
-function sameRowList(
-  a: readonly FleetTerminalRow[],
-  b: readonly FleetTerminalRow[],
-): boolean {
-  return a.length === b.length && a.every((r, i) => r === b[i]);
-}
 
 /** ONE HOST'S SWITCHER ROWS, with PER-ID IDENTITY — the shape the active
  *  host's records already have (`useTerminalMetadata`'s per-id projection).
@@ -133,7 +124,7 @@ export function createFleetHostRows(opts: {
         (row) => !isStaleAt(row.recencyAt, now, thresholdMs),
       );
     },
-    { name: "fleetHostRows", equals: sameRowList },
+    { name: "fleetHostRows", equals: sameMembers },
   );
 }
 

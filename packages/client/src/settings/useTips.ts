@@ -31,6 +31,7 @@
  */
 
 import type { TerminalId } from "kolu-common/surface";
+import { sameMembers } from "@kolu/surface/solid";
 import {
   type Accessor,
   createEffect,
@@ -250,7 +251,7 @@ function initTipTriggers(deps: { terminalIds: Accessor<TerminalId[]> }) {
         ? ambientCandidates()
         : [],
     {
-      equals: (a, b) => a.length === b.length && a.every((t, i) => t === b[i]),
+      equals: sameMembers,
       name: "startupTipPool",
     },
   );

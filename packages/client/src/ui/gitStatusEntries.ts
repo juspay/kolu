@@ -5,6 +5,7 @@
 
 import type { GitStatusEntry } from "@kolu/solid-pierre";
 import type { GitChangeStatus } from "kolu-git/schemas";
+import { sameEach } from "../sameItems";
 
 const GIT_STATUS_WORD: Record<GitChangeStatus, GitStatusEntry["status"]> = {
   M: "modified",
@@ -67,19 +68,6 @@ export function mergeGitStatusEntries(
  *  Order-sensitive on purpose: the producer builds both sides the same way
  *  from the same two layers, so equal inputs give equal order, and a sort
  *  would put O(n log n) on the per-pulse path to catch nothing. */
-export function sameGitStatusEntries(
-  a: readonly GitStatusEntry[] | undefined,
-  b: readonly GitStatusEntry[] | undefined,
-): boolean {
-  if (a === b) return true;
-  if (a === undefined || b === undefined) return false;
-  if (a.length !== b.length) return false;
-  return a.every((entry, i) => {
-    const other = b[i];
-    return (
-      other !== undefined &&
-      entry.path === other.path &&
-      entry.status === other.status
-    );
-  });
-}
+export const sameGitStatusEntries = sameEach<GitStatusEntry>(
+  (one, other) => one.path === other.path && one.status === other.status,
+);

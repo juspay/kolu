@@ -7,6 +7,7 @@
  *  subscriber per row on the query signal. */
 
 import { type Component, createMemo, For } from "solid-js";
+import { sameEach } from "../sameItems";
 import { tokenize } from "../search";
 
 export type Segment = { text: string; hit: boolean };
@@ -56,15 +57,9 @@ export function highlightSegments(text: string, query: string): Segment[] {
  *  recompute mints fresh segment objects — a palette row republished with the
  *  same text and query produces an equal list — so without this the `<For>`
  *  below would dispose and rebuild every segment node per tick. */
-export function sameSegments(
-  a: readonly Segment[],
-  b: readonly Segment[],
-): boolean {
-  return (
-    a.length === b.length &&
-    a.every((s, i) => s.text === b[i]?.text && s.hit === b[i]?.hit)
-  );
-}
+export const sameSegments = sameEach<Segment>(
+  (one, other) => one.text === other.text && one.hit === other.hit,
+);
 
 const HighlightedText: Component<{ segments: readonly Segment[] }> = (
   props,

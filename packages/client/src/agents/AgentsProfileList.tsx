@@ -51,6 +51,7 @@ import {
   Show,
 } from "solid-js";
 import { Portal } from "@solidjs/web";
+import { sameMembers } from "@kolu/surface/solid";
 import DocLink from "../ui/DocLink";
 import { ChevronDownIcon, ChevronUpIcon, CloseIcon } from "../ui/Icons";
 import { refWithRelease } from "../ui/refWithRelease";
@@ -102,10 +103,7 @@ const AddField: Component<{
     // `matching` filters a list of stable suggestion objects, so an unchanged
     // draft re-publishes a new array of the very same rows and re-checks the
     // whole menu. Identity per index is the whole test.
-    {
-      equals: (a, b) =>
-        a.length === b.length && a.every((row, i) => row === b[i]),
-    },
+    { equals: sameMembers },
   );
   let field: HTMLDivElement | undefined;
   let input: HTMLInputElement | undefined;
