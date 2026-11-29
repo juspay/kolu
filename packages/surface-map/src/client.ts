@@ -828,15 +828,14 @@ export function connectSurfaceMap<
   // `membershipIdOf` asked `.includes(enc)`, the external `entries` view mapped it
   // to decode, and the departed-member prune spread it. So ONE `state()` read
   // subscribed its scope to every member in the pool, and a scope folding over the
-  // pool was quadratic in it — which Solid's 200-source `WIDE_SCOPE_DEPS` judge
-  // caught at ~65 hosts folded or ~199 members for a single lookup, over a pool
-  // nothing caps.
+  // pool was quadratic in it — which Solid's `WIDE_SCOPE_DEPS` judge caught over a
+  // pool nothing caps (the threshold itself is stated once, on
+  // `@kolu/surface/solid`'s chunked fold).
   //
   // The walk lives here now, through `joinChunks` (`@kolu/surface/solid`, the
-  // repo's one chunked fold): one chunk memo per 128 consecutive slots
-  // (`1 + CHUNK` sources) and a join over the chunks (`1 + ⌈N / CHUNK⌉`). What
-  // comes out is a PLAIN array, so every question above it costs ONE source
-  // and keeps its own answer.
+  // repo's one chunked fold): one chunk memo per 128 consecutive slots and a
+  // join over the chunks. What comes out is a PLAIN array, so every question
+  // above it costs ONE source and keeps its own answer.
   //
   // LAZY, and the `.use()` is taken once INSIDE the client's own root: the
   // first membership question opens the membership subscription (as the prune

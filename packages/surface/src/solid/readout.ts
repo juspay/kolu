@@ -218,8 +218,8 @@ export interface SurfaceReadoutHandle {
  * O(subs) pass that runs only when the fact changes for O(subs) standing
  * computations that must each be created, tracked and disposed. It is chunked
  * instead — one computation per 64 subs — which bounds the WIDTH of every
- * reading scope (`WIDE_SCOPE_DEPS` judged this memo at 603 sources over 300
- * enrolled subs) without putting a lifetime on each subscription.
+ * reading scope (`WIDE_SCOPE_DEPS`, whose threshold `@kolu/surface/solid`'s
+ * chunked fold states once) without putting a lifetime on each subscription.
  *
  * It takes a `createRoot` of its own because the seams that call it run OUTSIDE
  * any reactive owner (an app's `await connectSurface(...)` at module top level),

@@ -3,11 +3,12 @@
  *
  *  A `PrInfo` a mirror hands out is a store record, so naming every check in
  *  one scope subscribes that scope to four nodes per run (the list, the index,
- *  `outcome`, `name`): a PR of a couple of hundred lanes crosses the 200
- *  sources Solid's development build judges `WIDE_SCOPE_DEPS`. Here each run
- *  is read by a memo of its own through `@kolu/surface/solid`'s `foldEach`,
- *  which joins the rows a chunk at a time — so a lane going red re-runs its
- *  own row, its chunk and the join, and nothing else.
+ *  `outcome`, `name`): a PR with many lanes crosses what Solid's development
+ *  build judges `WIDE_SCOPE_DEPS` (the threshold is stated once, on
+ *  `@kolu/surface/solid`'s chunked fold). Here each run is read by a memo of
+ *  its own through that shelf's `foldEach`, which joins the rows a chunk at a
+ *  time — so a lane going red re-runs its own row, its chunk and the join, and
+ *  nothing else.
  *
  *  Its own module beside `./prTooltip.ts` because THAT one is folded by a
  *  consumer's server through `./rowValues.ts` and must reach no SolidJS edge

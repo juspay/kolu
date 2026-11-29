@@ -275,9 +275,10 @@ export function createSurfaceHealthRegistry(
   //
   // Reading each sub's `pending()`/`error()` from the CALLING scope subscribed
   // that scope to every one of them, so the readout memo every indicator binds
-  // carried `2N` sources and crossed Solid's 200-source `WIDE_SCOPE_DEPS` judge
-  // at ~99 subscriptions — which per-key collection delivery reaches with ~95
-  // open rows. The walk lives here now, split so that no scope in it is wide:
+  // carried `2N` sources and crossed Solid's `WIDE_SCOPE_DEPS` judge on a
+  // roster per-key collection delivery reaches in ordinary use (the judge's
+  // own threshold is stated once, on `./chunkedFold`). The walk lives here
+  // now, split so that no scope in it is wide:
   //
   //   - `slots` reads the membership counter and nothing else (1 source);
   //   - the chunk memos and the join over them are `joinChunks`', the repo's
@@ -342,9 +343,8 @@ export function createSurfaceHealthRegistry(
           { name: "surfaceHealth.slots", equals: sameMembers },
         );
         // 64 slots per chunk rather than the kernel's default 128, because a
-        // row here costs TWO sources (`pending()` and `error()`): a chunk holds
-        // `1 + 2·64 = 129`, under the 200-source judge, while the join over
-        // `⌈N / 64⌉` chunks stays under it below 12,700 enrolled subscriptions.
+        // row here costs TWO sources (`pending()` and `error()`), so a chunk
+        // of 64 holds what a chunk of 128 does for a one-source row.
         const subs = joinChunks<SubHealth>(
           "surfaceHealth.subs",
           () => slots().length,
