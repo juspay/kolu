@@ -229,11 +229,6 @@ export const DEFERRAL_ALLOWLIST: readonly DeferralAllowance[] = [
     why: "the CSS transition. The off-screen position must be painted before the on-screen one is set, or the browser snaps instead of animating.",
   },
   {
-    path: "packages/client/src/settings/useTips.ts",
-    deferral: "setTimeout",
-    why: "the startup tip's one-second wait after the first terminal appears — a delay the product asks for.",
-  },
-  {
     path: "packages/client/src/terminal/useSessionRestore.ts",
     deferral: "setTimeout",
     why: "the restore deadline. A stale answer that never arrives is turned into a conservative seed and a loud report when the bound runs out.",
