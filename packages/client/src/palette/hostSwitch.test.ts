@@ -39,14 +39,21 @@ async function freshTrail(): Promise<void> {
     const { createSignal, createMemo, createRoot, flush } = await import(
       "solid-js"
     );
+    // The REGISTRY of this module generation — the same instance the rebuilt
+    // trail registers with (a hoisted import would belong to the previous one).
+    const { hostSeated } = await import("../host/hostSeat");
     const [active, setActive] = createSignal<HostKey>({ kind: "local" });
-    // A host switch, as the trail sees it: on the frame after the write.
+    // THE SEAT, as wire.ts spells it: write the active-host pref, then announce
+    // the switch — synchronously, and only on a real host change.
     bag.setActive = (h: HostKey) => {
+      const enc = encodeHostKey(h);
+      const switched = enc !== encodeHostKey(active());
       setActive(h);
+      if (switched) hostSeated(enc);
       flush();
     };
     return {
-      // The trail keys on the ENCODED memo, as wire.ts exposes it.
+      // The boot entry is seeded off the ENCODED memo, as wire.ts exposes it.
       encActiveHost: createRoot(() =>
         createMemo(() => encodeHostKey(active())),
       ),

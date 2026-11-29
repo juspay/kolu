@@ -1,23 +1,22 @@
-/** THREE HOST SWITCHES, THROUGH THE REAL TRAIL AND THE REAL HOST ROWS.
+/** THREE HOST SWITCHES, COUNTED AT THE REAL HOST ROWS.
  *
- *  `createHostRecency`'s recording effect writes the trail from an effect's
- *  apply arm, keyed on the active host. The palette's root index folds BOTH
- *  legs of that one switch in a single memo — `deps.activeHost()` and, inside
+ *  The trail is written WHERE THE HOST IS SEATED (`wire.ts`'s `seatActiveHost`
+ *  → `host/hostSeat.ts`), in the same synchronous frame as the active-host
+ *  write. The reader that proves it is the palette's root index, which folds
+ *  BOTH legs of one switch in a single memo — `deps.activeHost()` and, inside
  *  `hostRootActions`, the trail itself (`commands.tsx:254-256` →
- *  `palette/hostActions.ts:39`). A reader of both is exactly what an unsettled
- *  effect-origin write tears: the memo answers once in the flush where the host
- *  changed (new host, STALE trail — ⌘⇧H lands on the wrong row) and again after
- *  the recording effect relays the switch into the trail.
+ *  `palette/hostActions.ts:39`). Recorded from an effect instead, that memo
+ *  answers TWICE per switch: once with the new host and the stale trail (⌘⇧H
+ *  highlighting the wrong row), then again when the write relays in.
  *
- *  So the victim here is that fold, narrowed to its two reads and run through
- *  the REAL rows and the REAL default-highlight rule: what ⌘⇧H would land on.
- *  Three switches, because an advisory tear escalates to a warning on the third
- *  — and the assertion is an EMPTY diagnostics list, `info` included, so the
- *  first sighting is already the failure.
+ *  So the case counts that memo's runs — EXACTLY ONE per switch — beside what
+ *  it answered, and drains Solid's diagnostics empty, `info` included. Three
+ *  switches, because an advisory tear escalates to a warning on the third.
  *
- *  The `./wire` stand-in is the one from `hostRecency.test.ts`: a bare signal
- *  for the active-host pref plus the real encoded memo over it, so a switch is
- *  driven the way every surface drives it — by writing the active host. */
+ *  The `./wire` stand-in is the SEAT: the active-host signal plus the real
+ *  `hostSeated` announcement over it, only on a real host change — which is
+ *  what `wire.ts` does at the write. Everything downstream of it (the trail,
+ *  the registry, the rows, the highlight rule) is the real code. */
 
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { encodeHostKey, type HostKey } from "kolu-common/hostKey";
@@ -33,15 +32,20 @@ const bag = vi.hoisted(() => ({
 vi.mock("../wire", async () => {
   const { createSignal, createMemo, createRoot } = await import("solid-js");
   const { encodeHostKey } = await import("kolu-common/hostKey");
+  const { hostSeated } = await import("./hostSeat");
   const [active, setActive] = createSignal<HostKey>({ kind: "local" });
   bag.active = active;
+  // THE SEAT, spelled as `wire.ts` spells it: write the active-host pref, then
+  // announce the switch — synchronously, and only when the ENCODED host
+  // changed, so a fresh-but-equal `HostKey` stamps nothing.
   bag.setActive = (h: HostKey) => {
+    const enc = encodeHostKey(h);
+    const switched = enc !== encodeHostKey(active());
     setActive(h);
+    if (switched) hostSeated(enc);
   };
   return {
-    // The trail keys on the ENCODED memo, as `wire.ts` exposes it — so a
-    // fresh-but-equal `HostKey` write is not a host change, as production sees
-    // it. The raw signal below is the ROOT both legs of the fold share.
+    // The boot entry is seeded off this, as `wire.ts` exposes it.
     encActiveHost: createRoot(() => createMemo(() => encodeHostKey(active()))),
     // Every pool host reads connected — the row's status text, not the rank.
     padiMap: { entry: () => ({ state: () => ({ kind: "connected" }) }) },
@@ -69,12 +73,12 @@ afterEach(() => {
   dispose = undefined;
 });
 
-it("records three switches with no host-row reader left torn", () => {
+it("records three switches in one reader run each", () => {
   /** What the victim answered, one entry per run. */
   const runs: (string | undefined)[] = [];
   const built = createRoot((disposeRoot) => {
     dispose = disposeRoot;
-    // THE VICTIM, as the root index folds it: the host rows are built from the
+    // THE READER, as the root index folds it: the host rows are built from the
     // pool and the ACTIVE host, each row carrying its stamp from the trail, and
     // the default highlight is read off them. Both legs — the switch and the
     // trail it is recorded in — in one memo.
@@ -101,7 +105,7 @@ it("records three switches with no host-row reader left torn", () => {
     return { landing };
   });
   flush();
-  // The boot host's own recording is not this case's subject.
+  // The boot host's own seeding is not this case's subject.
   takeSolidDiagnostics();
   runs.length = 0;
 
@@ -116,11 +120,11 @@ it("records three switches with no host-row reader left torn", () => {
     bag.setActive(to);
     flush();
 
-    // THE TRAIL'S PUBLISHED ANSWER: ⌘⇧H highlights the host you came from, and
-    // the victim's last answer is the settled one.
+    // ONE RUN PER SWITCH, and it is the settled answer: ⌘⇧H highlights the host
+    // you came from, first time.
+    expect(runs).toEqual([back]);
     expect(built.landing()).toBe(back);
-    expect(runs.at(-1)).toBe(back);
-    // RED AT THE FIRST SIGHTING: an advisory relay tear is a finding here.
     expect(diagnostics()).toEqual([]);
+    runs.length = 0;
   }
 });

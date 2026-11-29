@@ -80,6 +80,7 @@ import {
 } from "./host/groundHostSwitch.ts";
 import { orderHostKeys } from "./host/hostOrder.ts";
 import { hostLabel } from "./host/hostChipTone.ts";
+import { hostSeated } from "./host/hostSeat.ts";
 import { persistedPref } from "./persistedPref.ts";
 import { rootProcedures } from "./rpc/rootProcedures.ts";
 import { runAction } from "./runAction.ts";
@@ -332,10 +333,11 @@ export const padiMap = createRoot(() =>
  *  defaulting to the unremovable LOCAL default. Switching it re-keys every
  *  `useEntry(activeHost)` readout — the canvas live-switches, no reload.
  *
- *  The RAW setter stays in this module: every switch an app surface makes goes
- *  through the GROUNDED {@link setActiveHost} below, which refuses to seat a
- *  host membership does not hold. This one is written only by the host-scope
- *  block, which has already decided against membership. */
+ *  The RAW setter stays in this module, and nothing calls it directly:
+ *  {@link seatActiveHost} below is the one write, and every switch an app
+ *  surface makes reaches it through the GROUNDED {@link setActiveHost}, which
+ *  refuses to seat a host membership does not hold. The host-scope block seats
+ *  straight, having already decided against membership. */
 const [activeHostIntent, setActiveHostIntent] = persistedPref<HostKey>({
   name: "kolu-active-host",
   fallback: LOCAL_HOST,
@@ -354,6 +356,25 @@ const [activeHostIntent, setActiveHostIntent] = persistedPref<HostKey>({
 });
 /** The per-tab ACTIVE host (see the pref above). */
 export const activeHost: Accessor<HostKey> = activeHostIntent;
+
+/** SEAT a host — the raw pref write, plus the switch announcement everything
+ *  that must happen ON a switch hangs off ({@link hostSeated}). The ONE way
+ *  `activeHostIntent` is written: the grounded setter below seats through it,
+ *  and so do both arms of the membership reconcile.
+ *
+ *  Announced only when the ENCODED host changes: the reconcile writes a
+ *  fresh-but-equal `HostKey` object, which re-keys nothing and is not a switch.
+ *  The announcement is synchronous and comes AFTER the pref write, so a
+ *  watcher's write lands in the same frame as the host it belongs to — the
+ *  readers that fold both (the host chip's dot, the palette's default
+ *  highlight) answer once, settled. */
+function seatActiveHost(next: HostKey): HostKey {
+  const enc = encodeHostKey(next);
+  const switched = enc !== encodeHostKey(untrack(activeHostIntent));
+  const seated = setActiveHostIntent(next);
+  if (switched) hostSeated(enc);
+  return seated;
+}
 
 /** kolu's ROOT (non-surface) procedures over the combined wire —
  *  `client.server.info(...)`, `client.daemon.restart(...)`,
@@ -557,7 +578,7 @@ const hostScoped = createRoot(() => {
   const setActiveHost = createGroundedHostSetter({
     members: () => untrack(() => [...members.keys()]),
     intent: () => untrack(activeHostIntent),
-    seat: (host) => setActiveHostIntent(host),
+    seat: (host) => seatActiveHost(host),
     localHost: LOCAL_HOST,
     warn: (message) => toast.warning(message),
   });
@@ -596,13 +617,13 @@ const hostScoped = createRoot(() => {
         // Consume the intent — the added host is now active, and a later membership
         // change must not yank the user back to it.
         if (request !== null) servedJoinSeq = request.seq;
-        setActiveHostIntent(action.target);
+        seatActiveHost(action.target);
         return;
       }
       // The target is the local default — a member by the server's seed
-      // invariant — so the raw setter is right here: there is nothing left to
-      // ground.
-      setActiveHostIntent(action.target);
+      // invariant — so seating it straight is right here: there is nothing
+      // left to ground.
+      seatActiveHost(action.target);
       sayDeparted(departed);
     },
   );

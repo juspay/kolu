@@ -70,13 +70,12 @@ import {
   createMemo,
   mapArray,
   onCleanup,
-  onSettled,
-  runWithOwner,
   untrack,
 } from "solid-js";
 import { match } from "ts-pattern";
 import { notify } from "../attentionNotify";
 import { hostLabel } from "../host/hostChipTone";
+import { onHostSeated } from "../host/hostSeat";
 import { landHostSwitch, selectHostTab } from "../host/selectHostTab";
 import {
   conductorAsks,
@@ -459,36 +458,23 @@ export function useAttention(deps: AttentionDeps): {
   // is that read, and there is nothing imperative to do with the result.
   createEffect(observers, () => {});
 
-  // Clear a host's unseen-finished dot the moment you switch TO it — "you looked".
-  // The engine also zeroes it on any active-host cell tick, but a switch with no
-  // accompanying cell change still needs this to clear the mark.
-  createEffect(
-    () => encodeHostKey(activeHost()),
-    (encHost) => {
-      // SETTLED, not inline: the host chip's tab binding folds BOTH legs of one
-      // switch in a single computation — `marks.asking()` and
-      // `marks.unseenFinished()`, which this write moves, together with
-      // `isActive()`, read off the same active host this arm is keyed on
-      // (`host/HostSelectorStrip.tsx:262-266`). An inline write relays the
-      // switch into a reader that has already answered for it, so the chip
-      // paints one frame of the host you just arrived on still wearing its
-      // amber dot. From an unowned `onSettled` the write lands in a later pass
-      // of the SAME flush (no extra frame), carrying no effect origin, so the
-      // dot and the switch reach the chip together.
-      //
-      // UNOWNED: under an owner — which an apply arm has — `onSettled` is a
-      // tracked effect created and run right there, so the write would carry
-      // this arm's own frame and the owner would grow a child per switch. With
-      // no owner it enqueues, which is the deferral. The callback returns
-      // NOTHING (a returned value reads as a cleanup, which `onSettled` forbids
-      // unowned).
-      runWithOwner(null, () => {
-        onSettled(() => {
-          core.markHostSeen(encHost);
-        });
-      });
-    },
-    { name: "useAttention.markHostSeen" },
+  // Clear a host's unseen-finished dot the moment you switch TO it — "you
+  // looked" — WHERE THE HOST IS SEATED (`wire.ts`'s `seatActiveHost` →
+  // {@link onHostSeated}), in the same synchronous frame as the active-host
+  // write. The engine also zeroes it on any active-host cell tick, but a
+  // switch with no accompanying cell change still needs this to clear the mark.
+  //
+  // Not an effect keyed on the active host: the host chip's tab binding folds
+  // BOTH legs of one switch in a single computation — `marks.asking()` and
+  // `marks.unseenFinished()`, which this write moves, together with
+  // `isActive()`, read off the same active host
+  // (`host/HostSelectorStrip.tsx:262-266`). Relayed from an effect, the chip
+  // paints one frame of the host you just arrived on still wearing its amber
+  // dot. Written at the seat, the dot and the switch reach the chip together.
+  onCleanup(
+    onHostSeated((encHost) => {
+      core.markHostSeen(encHost);
+    }),
   );
 
   /** RUN `onEntered` ONCE PER REF THAT JOINS `refs`, and forget the ones that

@@ -1,12 +1,12 @@
 /** The host switch trail behind ⌘⇧H's default highlight.
  *
  *  Two halves: the pure list moves (front-promote with a monotonic stamp,
- *  dedupe, cap, and the tolerant parse of a persisted trail), and the ONE wiring
- *  claim that makes the feature true — that merely OBSERVING `activeHost`
- *  records every switch, whichever surface made it (palette row, selector strip,
- *  mobile chip, the membership reconcile's bounce to local). The `./wire` mock
- *  is a bare signal standing in for that pref, so the test drives switches the
- *  same way the app does: by writing the active host. */
+ *  dedupe, cap, and the tolerant parse of a persisted trail), and the ONE
+ *  wiring claim that makes the feature true — that every switch is recorded
+ *  WHERE THE HOST IS SEATED, whichever surface made it (palette row, selector
+ *  strip, mobile chip, the membership reconcile's bounce to local), since they
+ *  all reach the one seat. The `./wire` stand-in is that seat: the active-host
+ *  signal plus the real `hostSeated` announcement over it. */
 
 import type { HostKey } from "kolu-common/hostKey";
 import { type Accessor, createRoot, flush } from "solid-js";
@@ -20,10 +20,18 @@ const bag = vi.hoisted(() => {
 vi.mock("../wire", async () => {
   const { createSignal, createMemo, createRoot } = await import("solid-js");
   const { encodeHostKey } = await import("kolu-common/hostKey");
+  const { hostSeated } = await import("./hostSeat");
   const [active, setActive] = createSignal<HostKey>({ kind: "local" });
-  bag.setActive = (h: HostKey) => setActive(h);
-  // A real memo, as in wire.ts — so a fresh-but-EQUAL HostKey write is not a
-  // host change, exactly as production sees it.
+  // THE SEAT, spelled as `wire.ts` spells it: write the active-host pref, then
+  // announce the switch — synchronously, and only when the ENCODED host
+  // changed, so a fresh-but-equal `HostKey` write is not a switch.
+  bag.setActive = (h: HostKey) => {
+    const enc = encodeHostKey(h);
+    const switched = enc !== encodeHostKey(active());
+    setActive(h);
+    if (switched) hostSeated(enc);
+  };
+  // A real memo, as in wire.ts — the trail's boot entry is seeded off it.
   return {
     encActiveHost: createRoot(() => createMemo(() => encodeHostKey(active()))),
   };
@@ -113,9 +121,9 @@ describe("createHostRecency — recording", () => {
   /** A FRESH trail per case — `createHostRecency` is exported apart from the
    *  app-lifetime instance precisely so no case inherits another's residue.
    *  Built in its own root and RETURNED, so the switches a case drives land
-   *  outside that root. The trail's recording effect runs in the flush after
-   *  it is created, and each switch is staged until the next flush, so a case
-   *  flushes where the app would have painted. */
+   *  outside that root. The trail reads settled the moment it is built (the
+   *  boot host is folded in, not written); the `flush` is where the app would
+   *  have painted. */
   function freshTrail(): Accessor<readonly HostVisit[]> {
     // The trail is a per-TAB pref; wipe the tab so the case boots from [].
     sessionStorage.clear();
@@ -132,10 +140,10 @@ describe("createHostRecency — recording", () => {
     dispose = undefined;
   });
 
-  it("records every switch off the active-host pref, newest first", () => {
+  it("records every switch at the seat, newest first", () => {
     bag.setActive(LOCAL);
     const recency = freshTrail();
-    // The boot host is the trail's first entry (the effect's first run).
+    // The boot host is the trail's first entry.
     expect(keys(recency())).toEqual(["local"]);
 
     bag.setActive(GPU);

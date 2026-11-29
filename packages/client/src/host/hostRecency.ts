@@ -24,10 +24,9 @@
 import { isEncodedHostKey } from "kolu-common/hostKey";
 import {
   type Accessor,
-  createEffect,
+  createMemo,
   createRoot,
-  onSettled,
-  runWithOwner,
+  onCleanup,
 } from "solid-js";
 import {
   defaultInvalidWarning,
@@ -37,6 +36,7 @@ import {
   persistedPref,
 } from "../persistedPref";
 import { encActiveHost } from "../wire";
+import { onHostSeated } from "./hostSeat";
 
 /** Hard cap on the trail — a pool is a handful of hosts; this only bounds a
  *  corrupt or long-lived list. */
@@ -132,45 +132,51 @@ export function createHostRecency(): Accessor<readonly HostVisit[]> {
     onInvalid: defaultInvalidWarning(STORAGE_KEY, []),
   });
 
-  // THE host-activation choke point. Every switch path — a palette host row,
-  // the selector strip, the mobile chip, a deep link, the membership reconcile's
-  // bounce to local — lands on the active-host pref, so OBSERVING it records
-  // them all; there is no writer left to remember to instrument. Runs
-  // immediately (no `defer`), so the boot host is the trail's first entry.
-  //
-  // Keyed on `encActiveHost`, not the raw `HostKey` signal: the memo changes
-  // when the HOST changes, while the raw signal changes on every WRITE — and
-  // the membership reconcile writes a fresh-but-equal `HostKey` object, which
-  // is not a switch and must not stamp one.
-  createEffect(encActiveHost, (hostKey) => {
-    const at = Date.now();
-    // SETTLED, not inline: the palette's root index folds BOTH legs of one
-    // switch in a single memo — the active host and, through `hostRootActions`,
-    // this trail (`commands.tsx:254-256` → `palette/hostActions.ts:39`). An
-    // inline write relays the switch into a reader that has already answered
-    // for it, so ⌘⇧H's default highlight paints one frame on the new host with
-    // the stale trail — the wrong row, under the cursor, at the moment the
-    // chord is being pressed. From `onSettled` the write lands in a later pass
-    // of the SAME flush (no extra frame), carrying no effect origin, so the row
-    // and the switch reach the list together.
-    //
-    // UNOWNED: under an owner — which an apply arm has — `onSettled` is a
-    // tracked effect created and run right there, so the write would carry the
-    // arm's own frame (the relay it is deferring) and this trail would grow a
-    // child per switch. With no owner it enqueues, which is the deferral. The
-    // callback writes one signal and returns NOTHING (a returned value reads as
-    // a cleanup, which `onSettled` forbids unowned): no children, no cleanup.
-    //
-    // The stamp is taken HERE, at the switch, not in the drain: `Date.now()` is
-    // what the trail means by "when", and the settle is a scheduling detail.
-    runWithOwner(null, () =>
-      onSettled(() => {
-        setMru((prev) => promoteHost(prev, hostKey, at));
-      }),
-    );
-  });
+  // THE BOOT HOST — the host this tab was ALREADY seated on, which no seat
+  // ever announced — is folded in, not written: a write at construction is a
+  // write inside an owned scope, which Solid 2 refuses. Its stamp is the
+  // moment the trail was built, and the fold is a no-op from the instant the
+  // stored trail (or a later switch) carries that host itself, so the entry
+  // never re-promotes and the accessor keeps its identity across unrelated
+  // ticks.
+  const bootHost = encActiveHost();
+  const bootAt = Date.now();
 
-  return mru;
+  // EVERY LATER SWITCH is recorded WHERE THE HOST IS SEATED (`wire.ts`'s
+  // `seatActiveHost` → {@link onHostSeated}), in the same synchronous frame as
+  // the active-host write. Not an effect keyed on the active host: the
+  // palette's root index folds BOTH legs of one switch in a single memo — the
+  // active host and, through `hostRootActions`, this trail
+  // (`commands.tsx:254-256` → `palette/hostActions.ts:39`). Relayed from an
+  // effect, that memo answers once for the new host with the STALE trail, so
+  // ⌘⇧H's default highlight paints the wrong row under the cursor at the
+  // moment the chord is being pressed. Written at the seat, both legs change
+  // before any reader runs.
+  //
+  // The seat announces only a real host CHANGE (it compares encoded keys), so
+  // the membership reconcile's fresh-but-equal `HostKey` write still stamps
+  // nothing. `Date.now()` is what the trail means by "when", taken at the
+  // switch.
+  onCleanup(
+    onHostSeated((hostKey) => {
+      const at = Date.now();
+      setMru((prev) => promoteHost(prev, hostKey, at));
+    }),
+  );
+
+  return createMemo(() => {
+    const trail = mru();
+    if (switchedAtOf(trail, bootHost) !== 0) return trail;
+    // BY STAMP, not at the front: the trail is ordered newest-first, and the
+    // boot visit is only the newest until the first switch moves past it.
+    const boot: HostVisit = { hostKey: bootHost, switchedAt: bootAt };
+    const older = trail.findIndex((e) => e.switchedAt < bootAt);
+    const merged =
+      older === -1
+        ? [...trail, boot]
+        : [...trail.slice(0, older), boot, ...trail.slice(older)];
+    return merged.slice(0, HOST_MRU_CAP);
+  });
 }
 
 /** App-lifetime host trail. EAGER — a module-scope `createRoot`, exactly like

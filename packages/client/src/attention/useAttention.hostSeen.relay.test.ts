@@ -1,25 +1,25 @@
-/** THREE HOST SWITCHES, THROUGH THE REAL ENGINE AND THE REAL HOST CHIP BINDING.
+/** THREE HOST SWITCHES, COUNTED AT THE REAL HOST CHIP BINDING.
  *
- *  `useAttention`'s "you looked" effect clears a host's unseen-finished dot from
- *  an apply arm keyed on `encodeHostKey(activeHost())`. The host chip's tab
- *  binding (`host/HostSelectorStrip.tsx:262-266`) folds BOTH legs of that one
- *  switch in a single computation: `marks.asking()` and `marks.unseenFinished()`
- *  — which that arm writes through `attentionMarks` — together with `isActive()`,
- *  read off the same `activeHost` root the arm is keyed on. A reader of both is
- *  exactly what an unsettled effect-origin write tears: the binding answers once
- *  for the switch itself (new active host, STALE dot) and again when the mark
- *  lands.
+ *  `useAttention` clears a host's unseen-finished dot WHERE THE HOST IS SEATED
+ *  (`wire.ts`'s `seatActiveHost` → `host/hostSeat.ts`), in the same
+ *  synchronous frame as the active-host write. The reader that proves it is
+ *  the host chip's tab binding (`host/HostSelectorStrip.tsx:262-266`), which
+ *  folds BOTH legs of one switch in a single computation: `marks.asking()` and
+ *  `marks.unseenFinished()` — which that clear moves — together with
+ *  `isActive()`, read off the same active host. Cleared from an effect
+ *  instead, the binding answers TWICE per switch: once for the switch itself
+ *  (new active host, STALE dot) and again when the mark lands.
  *
- *  So the victim here is that binding, narrowed to its two attributes and driven
- *  by the real engine: each round switches TO a host that has an unseen finish
+ *  So the case counts that binding's runs — EXACTLY ONE per chip the switch
+ *  moved — beside the state it shows, and drains Solid's diagnostics empty,
+ *  `info` included. Each round switches TO a host that has an unseen finish
  *  waiting, which is the only case `markHostSeen` writes in at all
- *  (`attentionCore.ts:242-248` writes only when the set is non-empty).
+ *  (`attentionCore.ts:242-248` writes only when the set is non-empty). Three
+ *  switches, because an advisory tear escalates to a warning on the third.
  *
- *  Three switches, because an advisory tear escalates to a warning on the third —
- *  and the assertion is an EMPTY diagnostics list, `info` included, so the first
- *  sighting is already the failure. The shown state is asserted after every
- *  switch: the visited host's chip carries no dot and its tally is zero, while
- *  the host still holding a finish keeps its dot. */
+ *  The `./wire` stand-in is the SEAT: the active-host signal plus the real
+ *  `hostSeated` announcement over it, only on a real host change — which is
+ *  what `wire.ts` does at the write. */
 
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { encodeHostKey, type HostKey } from "kolu-common/hostKey";
@@ -40,10 +40,17 @@ const bag = vi.hoisted(() => ({
 
 vi.mock("../wire", async () => {
   const { createSignal } = await import("solid-js");
+  const { hostSeated } = await import("../host/hostSeat");
   const [active, setActive] = createSignal<HostKey>({ kind: "local" });
   bag.active = active;
+  // THE SEAT, spelled as `wire.ts` spells it: write the active-host pref, then
+  // announce the switch — synchronously, and only when the ENCODED host
+  // changed.
   bag.setActive = (h: HostKey) => {
+    const enc = encodeHostKey(h);
+    const switched = enc !== encodeHostKey(active());
     setActive(h);
+    if (switched) hostSeated(enc);
   };
   return {
     // THE ROOT both legs of the chip binding share: a switch is driven the way
@@ -126,14 +133,17 @@ function drivenHost(encHost: string) {
   };
 }
 
-/** THE VICTIM: the host chip's tab binding, its two data attributes folded from
+/** THE READER: the host chip's tab binding, its two data attributes folded from
  *  the marks store and `isActive()` in ONE computation, exactly as
- *  `HostSelectorStrip.tsx:262-266` writes them. */
-function chipTab(encHost: string) {
+ *  `HostSelectorStrip.tsx:262-266` writes them. Every run is recorded in
+ *  `runs`, so a switch that reaches the chip twice — once stale — is counted,
+ *  not just looked at after the dust settles. */
+function chipTab(encHost: string, runs: string[]) {
   return createMemo(
     () => {
       const marks = hostMarks(encHost);
       const isActive = encodeHostKey(bag.active()) === encHost;
+      runs.push(encHost);
       return {
         asking: marks.asking() > 0 && !isActive ? "" : undefined,
         unseen:
@@ -157,10 +167,12 @@ beforeEach(() => {
   vi.restoreAllMocks();
 });
 
-it("clears a visited host's dot over three switches with no chip binding left torn", async () => {
+it("clears a visited host's dot in one chip run per switch, three times", async () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
 
+  /** Which chip binding ran, one entry per run. */
+  const runs: string[] = [];
   const driven = HOSTS.map((enc) => drivenHost(enc));
   const tabs = createRoot((disposeRoot) => {
     dispose = disposeRoot;
@@ -172,7 +184,7 @@ it("clears a visited host's dot over three switches with no chip binding left to
       terminalIds: () => [],
       activeAgentState: () => undefined,
     });
-    const built = HOSTS.map((enc) => chipTab(enc));
+    const built = HOSTS.map((enc) => chipTab(enc, runs));
     // STANDING, as a mounted strip holds them: a binding nobody reads never
     // re-runs, and a reader that never re-runs cannot be torn.
     for (const tab of built) createEffect(tab, () => {});
@@ -191,9 +203,15 @@ it("clears a visited host's dot over three switches with no chip binding left to
   takeSolidDiagnostics();
 
   for (const [round, enc] of HOSTS.entries()) {
+    runs.length = 0;
     bag.setActive(keyOf(enc));
     flush();
     await settle();
+
+    // ONE RUN PER CHIP: every chip reads the active host, so a switch moves
+    // all three — each exactly once, with the dot already off the host you
+    // arrived on. A relayed clear runs the arriving chip a second time.
+    expect([...runs].sort()).toEqual([...HOSTS].sort());
 
     // SHOWN STATE: the host you switched to is seen — no dot, tally zero — and
     // every host you have not visited yet still wears its own.
