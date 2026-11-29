@@ -90,9 +90,7 @@ vi.mock("./terminal/useTerminalStore", async () => {
     useTerminalStore: () => ({
       listSub,
       getMetadata: (id: TerminalId) =>
-        ids.includes(id)
-          ? { git: { kind: "none" }, cwd: `/${id}` }
-          : undefined,
+        ids.includes(id) ? { git: { kind: "none" }, cwd: `/${id}` } : undefined,
       planFocusTerminal: (id: TerminalId) => {
         log.plans += 1;
         const land = useSubPanel().planFocusMainPane(id);
@@ -106,7 +104,11 @@ vi.mock("./terminal/useTerminalStore", async () => {
 });
 
 import { activeScope } from "./hostScope/hostScopes";
-import { addHost, resetHosts, seedCensus } from "./hostScope/mockHostMap.testlib";
+import {
+  addHost,
+  resetHosts,
+  seedCensus,
+} from "./hostScope/mockHostMap.testlib";
 import { useSubPanel } from "./terminal/useSubPanel";
 import { requestDeepLinkNavigation, useDeepLinks } from "./useDeepLinks";
 

@@ -541,11 +541,8 @@ const WorkChoiceQuestion: Component<{
     const typedWhy = (): Option.Option<string> => {
       const now = choices();
       const typed =
-        typedDraftOf(
-          props.ask,
-          props.decision.id,
-          props.field.standing(),
-        )[0] ?? "";
+        typedDraftOf(props.ask, props.decision.id, props.field.standing())[0] ??
+        "";
       if (now === null || typed === "") return Option.none();
       return Option.map(
         modelNotOffered(typed, "typed", now.offered),
@@ -601,9 +598,11 @@ const WorkChoiceQuestion: Component<{
             props.decision.id,
             props.field.standing(),
           )[0] ?? "") === value
-        : draftOf(props.ask, props.decision.id, props.field.standing()).includes(
-            value,
-          );
+        : draftOf(
+            props.ask,
+            props.decision.id,
+            props.field.standing(),
+          ).includes(value);
 
     return (
       <Switch>

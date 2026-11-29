@@ -111,7 +111,10 @@ afterEach(() => {
 it("opens the form that comes on what was chosen last, every swap", () => {
   setWorks(
     new Map([
-      ["branch:local/src/before" as WorkId, workOf("before", [modeAnswered("p-mode", "trivial")])],
+      [
+        "branch:local/src/before" as WorkId,
+        workOf("before", [modeAnswered("p-mode", "trivial")]),
+      ],
     ]),
   );
   const work = workOf("now", [modeAsked("ask-mode")]);
@@ -180,7 +183,10 @@ it("answers for the ask it is drawing now, re-pointed three times", () => {
   // made in the ask it left stays with that ask.
   setWorks(
     new Map([
-      ["branch:local/src/before" as WorkId, workOf("before", [modeAnswered("p-mode", "trivial")])],
+      [
+        "branch:local/src/before" as WorkId,
+        workOf("before", [modeAnswered("p-mode", "trivial")]),
+      ],
     ]),
   );
   const work = workOf(
