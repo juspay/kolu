@@ -33,7 +33,7 @@ import {
   installComputedTransitionDuration,
 } from "@kolu/solid-test-setup/fakes";
 import {
-  isAdvisorySolidDiagnostic,
+  diagnosticLine,
   takeSolidDiagnostics,
 } from "@kolu/solid-test-setup/setup";
 import { flush } from "solid-js";
@@ -246,15 +246,18 @@ const drawerContent = (testId: string): HTMLElement => {
   return content;
 };
 
-/** The whole drain, less the measurement relays the shared ledger names:
- *  closing a drawer measures whether its content has an exit animation to
- *  play (`createPresence.exit`, `MEASUREMENT_RELAY_TEARS` in
- *  `kolu-common/solidDiagnostics`). Everything else, at every grade, is
- *  asserted here. */
-const drained = (): string[] =>
-  takeSolidDiagnostics()
-    .filter((event) => !isAdvisorySolidDiagnostic(event))
-    .map((event) => `[${event.severity}] ${event.code} ${event.message}`);
+/** The whole drain, each finding as one line (`diagnosticLine`), every grade. */
+/** A close MEASURES: each presence that closes (the overlay's and the
+ *  content's) reads whether its element has an exit animation to play, the
+ *  ledgered `createPresence.exit` relay (`MEASUREMENT_RELAY_TEARS` in
+ *  `kolu-common/solidDiagnostics`). The FIRST close's frame holds exactly
+ *  these; Solid reports a relay once, and the repeats raise nothing. */
+const CLOSE_MEASURED = [
+  "[info] EFFECT_RELAY_TEAR createPresence.exit wrote createPresence.presentState",
+  "[info] EFFECT_RELAY_TEAR createPresence.exit wrote createPresence.presentState",
+];
+
+const drained = (): string[] => takeSolidDiagnostics().map(diagnosticLine);
 
 it("opens the dock drawer on a mouse click, drags it and closes it", async () => {
   mount(() => (
@@ -284,7 +287,7 @@ it("opens the dock drawer on a mouse click, drags it and closes it", async () =>
     await drag(drawerContent("mobile-dock-sheet"), "x", -280);
     paint();
     expect(found("mobile-dock-sheet")).toBeNull();
-    expect(drained()).toEqual([]);
+    expect(drained()).toEqual(gesture === 0 ? CLOSE_MEASURED : []);
   }
 });
 
@@ -311,6 +314,6 @@ it("opens the chrome drawer on a mouse click, drags it and closes it", async () 
     await drag(drawerContent("chrome-sheet"), "y", -280);
     paint();
     expect(found("chrome-sheet")).toBeNull();
-    expect(drained()).toEqual([]);
+    expect(drained()).toEqual(gesture === 0 ? CLOSE_MEASURED : []);
   }
 });

@@ -177,6 +177,26 @@ export function isAdvisorySolidDiagnostic(event: DiagnosticEvent): boolean {
   return isLedgeredMeasurementTear(event);
 }
 
+/**
+ * ONE DRAINED FINDING AS A LINE A TEST CAN PIN WHOLE: `[severity] CODE
+ * message`, except a relay tear, which is named by what identifies it on the
+ * ledger — `[severity] EFFECT_RELAY_TEAR <relay> wrote <wrote>` — so a frame
+ * that measures can be asserted exactly ("one close, one
+ * `createPresence.exit` tear") without pinning Solid's prose for it. Nothing
+ * is dropped: a test maps the WHOLE drain through this and names every line
+ * it may hold.
+ */
+export function diagnosticLine(event: DiagnosticEvent): string {
+  const data = event.data as { relay?: unknown; wrote?: unknown } | undefined;
+  if (
+    event.code === "EFFECT_RELAY_TEAR" &&
+    typeof data?.relay === "string" &&
+    typeof data.wrote === "string"
+  )
+    return `[${event.severity}] EFFECT_RELAY_TEAR ${data.relay} wrote ${data.wrote}`;
+  return `[${event.severity}] ${event.code} ${event.message}`;
+}
+
 function words({ event, stack }: Raised): string {
   return (
     `  [${event.severity ?? "(no severity)"}] [${event.code}] ${event.message}` +

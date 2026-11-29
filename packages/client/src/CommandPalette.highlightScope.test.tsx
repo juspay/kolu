@@ -23,7 +23,7 @@
  *  included: the index must arrive in the flush its scope changed. */
 
 import {
-  isAdvisorySolidDiagnostic,
+  diagnosticLine,
   takeSolidDiagnostics,
 } from "@kolu/solid-test-setup/setup";
 import { encodeHostKey, type HostKey } from "kolu-common/hostKey";
@@ -111,10 +111,17 @@ const optionNames = (): string[] =>
 // closing the palette's dialog measures whether its content has an exit
 // animation to play (`createPresence.exit`, `MEASUREMENT_RELAY_TEARS` in
 // `kolu-common/solidDiagnostics`). Everything else, at every grade, is here.
-const drained = (): string[] =>
-  takeSolidDiagnostics()
-    .filter((e) => !isAdvisorySolidDiagnostic(e))
-    .map((e) => `${e.severity} ${e.code} ${e.message}`);
+/** A palette close MEASURES: the dialog's overlay and content presences each
+ *  read whether their element has an exit animation to play, the ledgered
+ *  `createPresence.exit` relay (`MEASUREMENT_RELAY_TEARS` in
+ *  `kolu-common/solidDiagnostics`). Solid reports a relay once per test, so
+ *  a test's first close leaves exactly these two lines and later closes none. */
+const CLOSE_MEASURED = [
+  "[info] EFFECT_RELAY_TEAR createPresence.exit wrote createPresence.presentState",
+  "[info] EFFECT_RELAY_TEAR createPresence.exit wrote createPresence.presentState",
+];
+
+const drained = (): string[] => takeSolidDiagnostics().map(diagnosticLine);
 
 const input = (): HTMLInputElement => {
   const el = document.querySelector("input");
@@ -180,7 +187,7 @@ it("opens on the row the user last visited after the list moved while shut", () 
   flush();
   setOpen(false);
   flush();
-  expect(drained()).toEqual([]);
+  expect(drained()).toEqual(CLOSE_MEASURED);
 
   // A background tick while the palette is shut — a terminal printing on the
   // canvas. The shut palette freezes its tree, so this is exactly the news the
@@ -231,7 +238,7 @@ it("opens ⌘⇧H on the host you came from, with the switch in the same flush",
   expect(highlighted()).toBe("local");
   setOpen(false);
   flush();
-  expect(drained()).toEqual([]);
+  expect(drained()).toEqual(CLOSE_MEASURED);
 
   // THE GESTURE: switch to beta and press ⌘⇧H in ONE flush. The trail's own
   // write is settled, so it lands in a LATER PASS of this same flush — which

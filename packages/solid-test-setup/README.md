@@ -50,8 +50,12 @@ It has four entries:
   `toEqual([])` when the frame is clean, `info` included; a frame that
   genuinely raises something pins exactly what it may hold. Never a bare
   `takeSolidDiagnostics();`, which throws the frame away, and never a
-  `.filter(…)` that keeps one code and drops the rest. At the end of a test
-  nothing needs taking: the setup's `afterEach` judges what is left.
+  `.filter(…)` that keeps one code and drops the rest. `diagnosticLine(event)`
+  is the mapping to use: `[severity] CODE message`, except that a relay tear
+  reads `[severity] EFFECT_RELAY_TEAR <relay> wrote <wrote>`, so a frame that
+  measures (a ledgered `MEASUREMENT_RELAY_TEARS` relay) is pinned by name
+  without pinning Solid's prose. At the end of a test nothing needs taking:
+  the setup's `afterEach` judges what is left.
 - `./vitest` (`src/vitest.ts`): `SOLID_INLINE_DEPS`, the specifiers Solid
   ships itself under, which every DOM project must inline so the test and
   Solid share one reactive core; and `SOLID_INLINE_DEPS_SCHEDULED`, the same

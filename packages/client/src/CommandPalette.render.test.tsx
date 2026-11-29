@@ -1,5 +1,5 @@
 import {
-  isAdvisorySolidDiagnostic,
+  diagnosticLine,
   takeSolidDiagnostics,
 } from "@kolu/solid-test-setup/setup";
 import { encodeHostKey } from "kolu-common/hostKey";
@@ -56,6 +56,16 @@ afterEach(() => {
   dispose?.();
   document.body.replaceChildren();
 });
+
+/** A palette close MEASURES: the dialog's overlay and content presences each
+ *  read whether their element has an exit animation to play, the ledgered
+ *  `createPresence.exit` relay (`MEASUREMENT_RELAY_TEARS` in
+ *  `kolu-common/solidDiagnostics`). Solid reports a relay once per test, so
+ *  a test that closes the palette leaves exactly these two lines. */
+const CLOSE_MEASURED = [
+  "[info] EFFECT_RELAY_TEAR createPresence.exit wrote createPresence.presentState",
+  "[info] EFFECT_RELAY_TEAR createPresence.exit wrote createPresence.presentState",
+];
 
 it("keeps a worktree agent row mounted across fresh command trees and submits once", () => {
   const submit = vi.fn();
@@ -312,16 +322,8 @@ it("keeps its section headers still across four republished trees", () => {
     flush();
   }
   expect(sections()).toEqual(["canvas", "ui", "help"]);
-  // Less the measurement relays the shared ledger names — closing the
-  // palette's dialog measures its content's exit animation
-  // (`createPresence.exit`); everything else is asserted whole.
-  expect(
-    takeSolidDiagnostics()
-      .filter((e) => !isAdvisorySolidDiagnostic(e))
-      .map((e) => `${e.code} ${e.message}`),
-  ).toEqual(
-    [],
-  );
+  // The palette never closes here, so nothing measures: the drain is empty.
+  expect(takeSolidDiagnostics().map(diagnosticLine)).toEqual([]);
 });
 
 it("does not call its commands prop while it is closed, and reads it on open", () => {
@@ -469,13 +471,8 @@ it("holds mode and the breadcrumb still across four open/close cycles", () => {
     "Level 1",
   ]);
   expect(document.querySelector('[role="option"]')?.textContent).toBe("Leaf");
-  expect(
-    takeSolidDiagnostics()
-      .filter((e) => !isAdvisorySolidDiagnostic(e))
-      .map((e) => `${e.code} ${e.message}`),
-  ).toEqual(
-    [],
-  );
+  // The closes measured (CLOSE_MEASURED); nothing else, at any grade.
+  expect(takeSolidDiagnostics().map(diagnosticLine)).toEqual(CLOSE_MEASURED);
 });
 
 it("clears the filter on the open edge, with no write relaying it", () => {
@@ -525,13 +522,8 @@ it("clears the filter on the open edge, with no write relaying it", () => {
   // The torn run is the subject, and only the collector sees it: an `info`
   // `EFFECT_RELAY_TEAR` fails here at its FIRST sighting, where the judge
   // would let it through until it escalated.
-  expect(
-    takeSolidDiagnostics()
-      .filter((e) => !isAdvisorySolidDiagnostic(e))
-      .map((e) => `${e.code} ${e.message}`),
-  ).toEqual(
-    [],
-  );
+  // The closes measured (CLOSE_MEASURED); nothing else, at any grade.
+  expect(takeSolidDiagnostics().map(diagnosticLine)).toEqual(CLOSE_MEASURED);
 });
 
 it("drops its backdrop while a row that previews behind it is highlighted", () => {
