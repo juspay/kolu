@@ -291,13 +291,33 @@ export function createSurfaceHealthRegistry(
   let folded: Accessor<SurfaceHealth> | undefined;
   let dropFold: (() => void) | undefined;
 
-  // DETACHED, and lazily: the first read of `health()` is usually inside some
-  // consumer's memo, and `createRoot` inherits the owner it is called under, so
-  // an attached fold would die with whichever indicator happened to read first.
-  // Lazy also keeps the registry's build-time promise — a client nobody asks
-  // about health allocates no computation at all.
+  // THE FOLD'S HOME OWNER, TAKEN AT CONSTRUCTION — this registry's client, or,
+  // when the client was built outside any owner (the usual case:
+  // `buildSurfaceClient` runs at module scope), a root opened HERE, where
+  // there is no owner to inherit from and so nothing to detach from. The fold
+  // itself is still built on the FIRST READ, inside its own root under this
+  // one, so a client nobody asks about health allocates no computation — only
+  // this empty owner — and the fold never belongs to whichever indicator
+  // happened to read first.
+  //
+  // Parenting it is what makes the lazy build legal: `runWithOwner(null, () =>
+  // createRoot(…))` is REFUSED inside an effect's callback
+  // (`PRIMITIVE_IN_EFFECT_CALLBACK` — "parent it explicitly with
+  // runWithOwner"), and a first `health()` read from one is ordinary (a gate's
+  // verb, a readout landing from an effect).
+  const foldHome =
+    getOwner() ??
+    createRoot(() => {
+      const owner = getOwner();
+      if (!owner)
+        throw new Error(
+          "createSurfaceHealthRegistry: createRoot produced no owner for the fold",
+        );
+      return owner;
+    });
+
   const buildFold = (): Accessor<SurfaceHealth> =>
-    runWithOwner(null, () =>
+    runWithOwner(foldHome, () =>
       createRoot((dispose) => {
         dropFold = dispose;
         const slots = createMemo(

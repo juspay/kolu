@@ -111,9 +111,13 @@ Consumes the map and returns a [`SurfaceMapClient`](#the-client).
   root and not re-tagged.
 - Scoping is a tag rewrite over the resolved dispatch, never a re-wrap of the
   transport value, so no step can strip the half-open brand.
-- Call it under a reactive owner, for example an app-lifetime `createRoot`. It
-  creates an effect that prunes cached per-key clients when a key leaves
-  membership, and an effect created outside an owner is never disposed.
+- It opens a root of its own at construction and builds everything under it:
+  the membership client, the per-key client caches, the departed-member prune
+  and the membership fold. Under an owner that root dies with the owner; with
+  no owner, [`dispose()`](#dispose) is what ends it.
+- A lazily built per-key client is therefore parented, so a first
+  `entry(key)` made from an effect's callback builds instead of throwing
+  `PRIMITIVE_IN_EFFECT_CALLBACK`.
 - Pass `opts` whenever the entry surface carries a policy: a declared policy with
   no interpreter throws at construction.
 
@@ -240,7 +244,7 @@ codec, and two lenses onto an entry.
 | [`codec`](#keycodeck) | `KeyCodec<Key>` — the one key-identity authority. |
 | [`entry(key)`](#entrykey) | `Entry<ES>` — the pure point lens (no owner, no I/O, total). |
 | [`useEntry(keyAccessor)`](#useentrykeyaccessor) | `Entry<ES>` — the Solid lens; throws ownerless. |
-| [`dispose()`](#dispose) | Tears the client down. |
+| [`dispose()`](#dispose) | Tears the client down, its own root included. |
 | [`scopedByEntry(client, active, build)`](#scopedbyentryclient-active-build) | Per-key state retained across switches, from `/client`. |
 | [`watchByEntry(client, cell, items, onRaise)`](#watchbyentryclient-cell-items-onraise) | Per-member attention, watched eagerly, from `/client`. |
 
@@ -306,7 +310,13 @@ declared nested sibling (`entry.odu.…`, see
 
 ### `dispose()`
 
-Tears the client down.
+Tears the client down: every cached per-key client, the membership client, and
+the client's own root — which holds the membership fold, the membership view
+that fold opens, and the departed-member prune.
+
+- It is the whole teardown for a client built outside any owner.
+- A membership question asked after it rebuilds against a disposed owner, which
+  Solid reports (`RUN_WITH_DISPOSED_OWNER`); a disposed client is not reusable.
 
 ### `entry(key).procedures`
 

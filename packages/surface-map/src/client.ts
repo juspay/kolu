@@ -38,6 +38,7 @@ import { Schema } from "effect";
 import {
   type Accessor,
   createEffect,
+  createRoot,
   getOwner,
   runWithOwner,
   untrack,
@@ -764,11 +765,30 @@ export function connectSurfaceMap<
   const retag = mapRetag(map);
   const baseDispatch = retaggedDispatch(fullDispatch, retag);
 
-  // Capture the STABLE client owner: per-key clients' dedup caches must be
-  // client-lifetime, never the transient `.use()`/mapArray owner that first
-  // touches a key (a first-consumer owner is the leak class the cache kills).
-  const clientOwner = getOwner();
-  const build = <R>(fn: () => R): R => runWithOwner(clientOwner, fn) as R;
+  // THE CLIENT'S OWN ROOT, opened here at construction. Everything this client
+  // builds — the membership client, the per-key dedup caches, the departed-
+  // member prune, the membership fold below — is built under it, so each lives
+  // the client's life rather than the transient `.use()`/mapArray owner that
+  // first touches a key (a first-consumer owner is the leak class the cache
+  // kills), and `dispose()` can end all of it at once.
+  //
+  // A ROOT, not the bare `getOwner()` this used to capture: a client built
+  // outside any owner captured `null`, and `runWithOwner(null, …)` around a
+  // LAZY build is refused inside an effect's callback
+  // (`PRIMITIVE_IN_EFFECT_CALLBACK` — "parent it explicitly with
+  // runWithOwner"), which is exactly where the first `entry(key)` or
+  // membership question of a chip often lands. The root is created under the
+  // caller's owner when there is one, so it still dies with the caller.
+  const clientRoot = createRoot((disposeRoot) => {
+    const owner = getOwner();
+    if (!owner)
+      throw new Error(
+        "connectSurfaceMap: createRoot produced no owner for the client's root",
+      );
+    return { owner, dispose: disposeRoot };
+  });
+  const build = <R>(fn: () => R): R =>
+    runWithOwner(clientRoot.owner, fn) as R;
 
   // The membership collection's WIRE shape is ALWAYS string-keyed (`map.entriesSpec`,
   // define.ts) — `rawEntries` is that raw bound collection. The map's OWN `K` may be a
@@ -819,10 +839,11 @@ export function connectSurfaceMap<
   // comes out is a PLAIN array, so every question above it costs ONE source
   // and keeps its own answer.
   //
-  // LAZY, and the `.use()` is taken once INSIDE the client owner: the first
-  // membership question opens the membership subscription (as the prune effect
-  // below already did at client build), and no question opens a second one or
-  // re-registers a view on a re-fold.
+  // LAZY, and the `.use()` is taken once INSIDE the client's own root: the
+  // first membership question opens the membership subscription (as the prune
+  // effect below already did at client build), no question opens a second one
+  // or re-registers a view on a re-fold, and `dispose()` ends both the fold
+  // and the view it opened by ending that root.
   let memberKeysFold: Accessor<readonly string[]> | undefined;
   const memberKeys = (): readonly string[] => {
     memberKeysFold ??= build(() => {
@@ -1217,11 +1238,19 @@ export function connectSurfaceMap<
     return makeReactiveEntry(entry, stableKey, reKeyIdentity, siblingKeys);
   };
 
+  /** End this client: every per-key client, the membership client, and the
+   *  client's own root — which is what the membership fold, the view it
+   *  opened and the departed-member prune live in. The fold's slot is cleared
+   *  with them, so nothing reads a computation whose root is gone; a question
+   *  asked after `dispose()` rebuilds against a disposed owner and Solid says
+   *  so (RUN_WITH_DISPOSED_OWNER) rather than answering off a dead fold. */
   const dispose = () => {
     entriesClient.dispose();
     for (const inner of clients.values())
       for (const c of inner.values()) disposeKeyed(c);
     clients.clear();
+    memberKeysFold = undefined;
+    clientRoot.dispose();
   };
 
   return { entries, live, codec: map.codec, entry, useEntry, dispose };

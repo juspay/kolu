@@ -2729,6 +2729,7 @@ Returns a fact, not a verdict: `{ live: boolean, subs: [{ name, pending, error }
 - A subscription error stays in `subs` and is never folded into `live`. That is what lets the UI stay honest. Why: [Reactive honesty](/surface/reactive-honesty).
 - Reading it costs the reading scope two sources whatever the enrolment count: the registry folds its own subscriptions in chunks, so a page with a row per document cannot widen a caller.
 - The fact is the one as of the last flush. A reading computation is re-run by the flush that lands an enrolment or a frame; an imperative reader that enrols and asks in one breath asks after the flush.
+- The fold is built on the first read, under the owner the client was built in — or, for a client built outside any owner, under a root the registry opens at construction. So a first read made from an effect's callback builds instead of throwing `PRIMITIVE_IN_EFFECT_CALLBACK`, and the fold never belongs to whichever reader happened to be first. `client.dispose()` ends it.
 
 ### The readout
 

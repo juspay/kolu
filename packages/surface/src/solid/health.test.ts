@@ -10,7 +10,8 @@
  * Plus `mergeSurfaceHealth` for the multi-surface (Leak D) shape.
  */
 
-import { createRoot, createSignal, flush } from "solid-js";
+import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
+import { createEffect, createRoot, createSignal, flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { createSurfaceHealthRegistry, mergeSurfaceHealth } from "./health";
 
@@ -119,5 +120,65 @@ describe("createSurfaceHealthRegistry", () => {
       regB.disposeFold();
       dispose();
     });
+  });
+});
+
+// WHERE THE FOLD IS BUILT. `health()` builds its chunked fold on the FIRST
+// read, and that read can be made from an effect's callback — a gate's verb,
+// a readout landing. A root created THERE with no owner is refused outright
+// (`PRIMITIVE_IN_EFFECT_CALLBACK` throws, and the throw halts the reactive
+// system), so the registry takes its home owner at construction and builds
+// under it. The caller's own read of the fact in that phase stays what it is
+// — a `STRICT_READ_UNTRACKED` the CALLER owns — and this asserts the drain
+// holds those and nothing else.
+describe("the fold's home owner", () => {
+  it("builds on a first read made from an effect's callback", () => {
+    takeSolidDiagnostics();
+    const [live, setLive] = createSignal(true);
+    const [pending, setPending] = createSignal(true);
+    // Built with NO owner — `buildSurfaceClient` runs outside any root.
+    const reg = createSurfaceHealthRegistry(live);
+    reg.enroll("connection", { error: () => undefined, pending });
+
+    const seen: string[] = [];
+    const [tick, setTick] = createSignal(0);
+    const dispose = createRoot((disposeRoot) => {
+      createEffect(
+        tick,
+        () => {
+          const fact = reg.health();
+          seen.push(`${fact.live}/${fact.subs[0]?.pending}`);
+        },
+        { name: "firstHealthReadFromAnArm" },
+      );
+      return disposeRoot;
+    });
+    flush();
+    setPending(false);
+    setTick(1);
+    flush();
+    setLive(false);
+    setTick(2);
+    flush();
+
+    expect(seen).toEqual(["true/true", "true/false", "false/false"]);
+    // Only the reading caller's own strict reads — no refused build, and the
+    // reactive system was never halted by one.
+    expect([
+      ...new Set(takeSolidDiagnostics().map((event) => event.code)),
+    ]).toEqual(["STRICT_READ_UNTRACKED"]);
+
+    // The reader's owner goes; the fold is the registry's, so the fact is
+    // still answered — and still current.
+    dispose();
+    flush();
+    setLive(true);
+    flush();
+    expect(reg.health()).toEqual({
+      live: true,
+      subs: [{ name: "connection", pending: false, error: undefined }],
+    });
+    reg.disposeFold();
+    expect(takeSolidDiagnostics()).toEqual([]);
   });
 });
