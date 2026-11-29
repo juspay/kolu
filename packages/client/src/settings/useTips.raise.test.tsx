@@ -130,25 +130,25 @@ function mountTips(terminalIds: () => TerminalId[] = () => []): string[] {
 }
 
 /** A surface that announces a moment, in the shape every one of them has:
- *  the moment AND the tip's own "is it still due" in the compute, the show
- *  in the arm. */
+ *  the moment handed to the tip module, which decides and shows. */
+function announcerOver(
+  tip: Tip,
+  moment: () => boolean,
+): { dispose: () => void } {
+  const { announceTip } = useTips();
+  const disposeRoot = createRoot((d) => {
+    announceTip(tip, moment);
+    return d;
+  });
+  return { dispose: disposeRoot };
+}
+
 function announcer(tip: Tip): {
   moment: (on: boolean) => void;
   dispose: () => void;
 } {
-  const { tipDue, raiseTip } = useTips();
   const [moment, setMoment] = createSignal(false);
-  const disposeRoot = createRoot((d) => {
-    createEffect(
-      () => moment() && tipDue(tip),
-      (announce) => {
-        if (announce) raiseTip(tip);
-      },
-      { name: "momentWorthAnnouncing" },
-    );
-    return d;
-  });
-  return { moment: setMoment, dispose: disposeRoot };
+  return { moment: setMoment, ...announcerOver(tip, moment) };
 }
 
 it("announces a moment that happened too early once the preferences land", () => {
@@ -398,6 +398,77 @@ it("drops the startup wait when the triggers go", () => {
     expect(state.seenTips()).toEqual(seenBefore);
     expect(findings()).toEqual([]);
   } finally {
+    vi.useRealTimers();
+  }
+});
+
+/** A SURFACE THAT KEEPS RE-DECIDING — the dock's tree is a new object on
+ *  every dock change, so the moment is re-answered again and again while
+ *  the tip is on screen. The decision is a memo, so the show happens once:
+ *  the banner's eight seconds run from THAT show, and the let-go marks. */
+it("shows a re-deciding surface's tip once, and lets it go on time", () => {
+  vi.useFakeTimers();
+  try {
+    state.arrive();
+    const handed = mountTips();
+    const tip = mintTip();
+    const [tree, setTree] = createSignal({ groups: 2 });
+    const surface = announcerOver(tip, () => tree().groups > 1);
+    try {
+      flush();
+      expect(onScreen()).toContain(tip.text);
+      expect(handed).toEqual([tip.id]);
+
+      // Five dock changes inside the tip's eight seconds.
+      for (let i = 0; i < 5; i++) {
+        vi.advanceTimersByTime(1000);
+        setTree({ groups: 2 });
+        flush();
+      }
+      expect(handed, "shown once").toEqual([tip.id]);
+
+      vi.advanceTimersByTime(3000);
+      flush();
+      expect(onScreen(), "gone eight seconds after the show").toBe(null);
+      expect(handed).toEqual([tip.id, "none"]);
+      expect(state.seenTips()).toContain(tip.id);
+      expect(findings()).toEqual([]);
+    } finally {
+      surface.dispose();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+/** THE STARTUP PICK IS ROLLED ONCE: the compute answers the pool, the arm
+ *  rolls, so a workspace that keeps changing does not re-pick. */
+it("rolls the startup tip once, however often its compute re-runs", () => {
+  vi.useFakeTimers();
+  const roll = vi.spyOn(Math, "random");
+  try {
+    state.arrive();
+    state.setStartupTips(true);
+    const [terminals, setTerminals] = createSignal<TerminalId[]>([]);
+    const handed = mountTips(terminals);
+
+    setTerminals([TERMINAL]);
+    flush();
+    vi.advanceTimersByTime(1000);
+    flush();
+    expect(handed).toHaveLength(1);
+    expect(roll.mock.calls.length, "one roll for one pick").toBe(1);
+
+    // The workspace keeps changing while the tip is on screen: a new list
+    // each time, every fact the pick reads unchanged.
+    for (let i = 0; i < 4; i++) {
+      setTerminals([TERMINAL]);
+      flush();
+    }
+    expect(roll.mock.calls.length, "the pick is not re-rolled").toBe(1);
+    expect(findings()).toEqual([]);
+  } finally {
+    roll.mockRestore();
     vi.useRealTimers();
   }
 });

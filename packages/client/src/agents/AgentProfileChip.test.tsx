@@ -26,13 +26,12 @@ import { RESTART_ARM_MS } from "./restartGuard";
 
 const bag = vi.hoisted(() => ({ tips: [] as string[] }));
 
-// The chip decides its one-shot tip in its own effect's compute and shows it
-// from the arm, so the double answers both halves: due until it is raised.
+// The chip hands its moment to the tip module, which decides and shows, so
+// the double is that one call: it records the tip the chip announced.
 vi.mock("../settings/useTips", () => ({
   useTips: () => ({
-    tipDue: (tip: { id: string }) => !bag.tips.includes(tip.id),
-    raiseTip: (tip: { id: string }) => {
-      bag.tips.push(tip.id);
+    announceTip: (tip: { id: string }, moment: () => boolean) => {
+      if (moment() && !bag.tips.includes(tip.id)) bag.tips.push(tip.id);
     },
   }),
 }));

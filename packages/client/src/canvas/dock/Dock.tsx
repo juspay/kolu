@@ -321,33 +321,21 @@ const RailOrCards: Component<{
   // `NeedsYouStrip`), which are split-aware too.
   const dockFocus = useDockFocus();
   const store = useTerminalStore();
-  const { tipDue, raiseTip } = useTips();
+  const { announceTip } = useTips();
 
   // The first tree that could be rearranged (2+ sections, or a repo whose
   // branch clusters have split) — the tip announces the gesture there, then
-  // never again. "Then never again" is `tipDue`, read HERE in the compute
-  // beside the shape: the arm only shows what the compute decided.
-  createEffect(
-    () => {
-      const t = props.tree;
-      const rearrangeable =
-        t.groups.length > 1 || t.groups.some((g) => g.clusters.length > 1);
-      return rearrangeable && tipDue(CONTEXTUAL_TIPS.dockRearrange);
-    },
-    (announce) => {
-      if (announce) raiseTip(CONTEXTUAL_TIPS.dockRearrange);
-    },
-  );
+  // never again. "Then never again" is the tip's own due-ness, folded into
+  // the moment by `announceTip`.
+  announceTip(CONTEXTUAL_TIPS.dockRearrange, () => {
+    const t = props.tree;
+    return t.groups.length > 1 || t.groups.some((g) => g.clusters.length > 1);
+  });
   // The first repo card holding two LIVE TOP-LEVEL rows — the first moment a
   // row drop is even possible. The rule, and why liveness arrives as a folded
   // LIST rather than a record read per row, are `rehomePairPossible`'s.
-  createEffect(
-    () =>
-      rehomePairPossible(props.tree, store.liveTileIds()) &&
-      tipDue(CONTEXTUAL_TIPS.dockRehome),
-    (announce) => {
-      if (announce) raiseTip(CONTEXTUAL_TIPS.dockRehome);
-    },
+  announceTip(CONTEXTUAL_TIPS.dockRehome, () =>
+    rehomePairPossible(props.tree, store.liveTileIds()),
   );
   // Pre-built `id → flat position` map. RepoSection used to compute
   // each row's flat index via `findIndex` over `flatShortcutRows`, costing

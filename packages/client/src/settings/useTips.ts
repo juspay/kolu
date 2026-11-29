@@ -8,11 +8,11 @@
  * are deliberately three:
  *
  *  - the SURFACE that knows the moment worth announcing (a second dock
- *    section, the first steerable conversation). It folds {@link tipDue} into
- *    its own effect's COMPUTE, so the moment and "has this browser seen it"
- *    are one tracked fact and the effect phase only acts;
- *  - this module's {@link raiseTip}, the act: it gives the tip the banner and
- *    reads nothing, so it is safe from an effect's second function;
+ *    section, the first steerable conversation). It hands that moment to
+ *    {@link announceTip} as an accessor;
+ *  - this module's {@link announceTip}, the decision: it folds "has this
+ *    browser seen it" into the moment as a MEMO, so the show happens once
+ *    per time the pair becomes true, and gives the tip the banner;
  *  - the LET-GO — the auto-dismiss timer and the dismiss button — which
  *    writes the seen mark. A tip is seen when it has HAD the banner, and both
  *    of those are outside the reactive graph, so the mark can never feed back
@@ -31,7 +31,7 @@
  */
 
 import type { TerminalId } from "kolu-common/surface";
-import { type Accessor, createEffect, createSignal, onCleanup } from "solid-js";
+import { type Accessor, createEffect, createMemo, createSignal } from "solid-js";
 import { showsAmbientTips } from "../capabilities";
 import { preferences, preferencesArrived, updatePreferences } from "../wire";
 import { AMBIENT_TIPS, type Tip, type TipId } from "./tips";
@@ -134,19 +134,34 @@ function markSeen(id: TipId) {
 
 /** IS `tip` STILL DUE — does this surface show tips, have the saved
  *  preferences (which answer "seen") arrived, and is it unseen. A TRACKED
- *  read, for a compute: a surface watching for the moment worth announcing
- *  folds it into its own effect's compute beside the moment, so the arm has
- *  nothing left to read. Before the preferences arrive it is simply false,
- *  and the compute re-answers when they land — a moment that happened too
- *  early waits by derivation, with nothing queued anywhere. */
+ *  read, folded into {@link announceTip}'s memo beside the surface's moment
+ *  (and asked directly by {@link showTipOnce}, outside the graph). Before
+ *  the preferences arrive it is simply false, and the memo re-answers when
+ *  they land — a moment that happened too early waits by derivation, with
+ *  nothing queued anywhere. */
 function tipDue(tip: Tip): boolean {
   return showsAmbientTips() && preferencesArrived() && !seen().has(tip.id);
 }
 
-/** Show `tip` — the act behind a due decision, for the arm of the effect
- *  that decided it. It marks nothing: the let-go does that. */
-function raiseTip(tip: Tip) {
-  present(tip);
+/** ANNOUNCE `tip` WHEN `moment()` HOLDS — the one way a surface raises a
+ *  contextual tip from inside the graph. The decision is a MEMO, so it is
+ *  answered once per time it becomes true: an effect's arm runs on every
+ *  re-run of its compute, equal value or not, and a surface's moment is an
+ *  expression over things that change identity constantly (the dock's tree
+ *  is a new object per dock change). Without the memo every such change
+ *  showed the tip again, restarting its eight seconds, so on a busy surface
+ *  the tip never left and was never marked seen. */
+function announceTip(tip: Tip, moment: Accessor<boolean>): void {
+  const due = createMemo(() => moment() && tipDue(tip), {
+    name: `tipDue:${tip.id}`,
+  });
+  createEffect(
+    due,
+    (announce) => {
+      if (announce) present(tip);
+    },
+    { name: `announceTip:${tip.id}` },
+  );
 }
 
 /** Raise a contextual tip from OUTSIDE the graph — a click handler, a
@@ -154,21 +169,26 @@ function raiseTip(tip: Tip) {
  *  which those callers may do, and shows the tip in the turn they called.
  *
  *  An effect's second function must NOT use this: its reads would be strict
- *  reads there. Such a caller asks `tipDue` in its compute and calls
- *  {@link raiseTip}. */
+ *  reads there. A surface inside the graph hands its moment to
+ *  {@link announceTip}. */
 function showTipOnce(tip: Tip) {
   if (!tipDue(tip)) return;
   present(tip);
 }
 
-/** Internal pure peek — picks a tip without marking it seen. A tracked read
- *  (JSX, a compute); before the saved preferences arrive it has nothing to
- *  pick from. */
-function pickAmbientTip(): Tip | null {
-  if (!showsAmbientTips()) return null;
-  if (!preferencesArrived()) return null;
+/** THE POOL a startup tip is picked from — the tracked, pure half of the
+ *  pick: this surface's unseen ambient tips, or all of them once every one
+ *  has been seen. Empty before the saved preferences arrive. */
+function ambientCandidates(): readonly Tip[] {
+  if (!showsAmbientTips()) return [];
+  if (!preferencesArrived()) return [];
   const unseen = ambientPool.filter((t) => !seen().has(t.id));
-  const pool = unseen.length > 0 ? unseen : ambientPool;
+  return unseen.length > 0 ? unseen : ambientPool;
+}
+
+/** THE ROLL — the impure half, for an arm or an untracked caller. Keeping it
+ *  out of a compute is what stops a re-run from picking a different tip. */
+function rollAmbientTip(pool: readonly Tip[]): Tip | null {
   return pool[Math.floor(Math.random() * pool.length)] ?? null;
 }
 
@@ -176,7 +196,7 @@ function pickAmbientTip(): Tip | null {
  *  the tip (palette footer). Does not mark the tip seen so the banner's
  *  unseen pool is not drained by incidental glances. */
 function peekAmbientTipText(): string {
-  return pickAmbientTip()?.text ?? "";
+  return rollAmbientTip(ambientCandidates())?.text ?? "";
 }
 
 /**
@@ -189,42 +209,53 @@ function initTipTriggers(deps: { terminalIds: Accessor<TerminalId[]> }) {
   // has only just appeared is the thing to show first, so the second is
   // counted from the terminal that appeared, not from the app's own start
   // (over an empty workspace there is nothing to show a tip over, and
-  // nothing to wait out). The wait is on wall-clock time, which the graph
-  // does not contain; it is armed once and cleared with the triggers, so a
-  // disposed root cancels it instead of firing into a gone view.
+  // nothing to wait out). "A terminal has appeared" is a LATCH memo, so the
+  // wait is armed by the one pass that turns it true and cleared with the
+  // triggers — a disposed root cancels it instead of firing into a gone view.
   const [openingSecondPassed, setOpeningSecondPassed] = createSignal(false);
-  let openingWait: number | null = null;
-  onCleanup(() => {
-    if (openingWait !== null) window.clearTimeout(openingWait);
-  });
+  const hadTerminal = createMemo(
+    (was = false) => was || deps.terminalIds().length > 0,
+    { name: "startupTipHadTerminal" },
+  );
   createEffect(
-    () => deps.terminalIds().length > 0,
-    (hasTerminal) => {
-      if (!hasTerminal || openingWait !== null) return;
-      openingWait = window.setTimeout(
+    hadTerminal,
+    (has) => {
+      if (!has) return;
+      const wait = window.setTimeout(
         () => setOpeningSecondPassed(true),
         STARTUP_TIP_DELAY_MS,
       );
+      return () => window.clearTimeout(wait);
     },
     { name: "startupTipOpeningSecond" },
   );
   let startupFired = false;
-  createEffect(
-    // WHICH TIP, decided here: the setting, the surface and the unseen pool
-    // are all read in the compute, so the arm only shows what it is handed.
+  // WHICH POOL, decided here: the setting, the surface and the unseen tips
+  // are all read in the compute, whose equality is by membership — the roll
+  // itself belongs to the arm, so a re-run cannot pick a different tip.
+  const startupPool = createMemo<readonly Tip[]>(
     () =>
       openingSecondPassed() &&
       deps.terminalIds().length > 0 &&
       preferencesArrived() &&
       preferences().startupTips
-        ? pickAmbientTip()
-        : null,
-    (tip) => {
-      if (startupFired || tip === null) return;
+        ? ambientCandidates()
+        : [],
+    {
+      equals: (a, b) => a.length === b.length && a.every((t, i) => t === b[i]),
+      name: "startupTipPool",
+    },
+  );
+  createEffect(
+    startupPool,
+    (pool) => {
+      if (startupFired || pool.length === 0) return;
       // A contextual tip that got there first keeps the banner: shown once
       // and already on screen, it must not be replaced a second after it
       // appeared, before anyone read it. The plain holder answers that here.
       if (bannerHolder !== null) return;
+      const tip = rollAmbientTip(pool);
+      if (tip === null) return;
       startupFired = true;
       present(tip);
     },
@@ -235,8 +266,7 @@ function initTipTriggers(deps: { terminalIds: Accessor<TerminalId[]> }) {
 export function useTips() {
   return {
     showTipOnce,
-    tipDue,
-    raiseTip,
+    announceTip,
     peekAmbientTipText,
     initTipTriggers,
     startupTips: () => preferences().startupTips,

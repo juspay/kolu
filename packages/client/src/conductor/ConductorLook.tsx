@@ -1,5 +1,5 @@
 import type { TerminalId } from "kolu-common/surface";
-import { type Component, createEffect, createMemo, Show } from "solid-js";
+import { type Component, createMemo, Show } from "solid-js";
 import { fleetTerminalStanding } from "../palette/fleetTerminals";
 import { CONTEXTUAL_TIPS } from "../settings/tips";
 import { useTips } from "../settings/useTips";
@@ -20,20 +20,16 @@ const ConductorLook: Component<{
   );
   const live = createMemo(() => liveArm(standing()));
   const lookable = () => live() !== undefined;
-  const { tipDue, raiseTip } = useTips();
   const shown = useShown();
   // The first agent line with something to look at is the moment Look is
-  // worth announcing, and `tipDue` is the rest of the decision — this
-  // surface shows tips, and no browser has seen this one yet. Both are the
-  // COMPUTE's, so the arm only shows what was decided. A pane kept alive
-  // behind a host tab must not spend that one announcement on a toast over
-  // somebody's terminal, so it waits until the conversation is the view
-  // being read.
-  createEffect(
-    () => shown() && lookable() && tipDue(CONTEXTUAL_TIPS.conductorLook),
-    (announce) => {
-      if (announce) raiseTip(CONTEXTUAL_TIPS.conductorLook);
-    },
+  // worth announcing; the rest of the decision — this surface shows tips,
+  // and no browser has seen this one yet — is `announceTip`'s. A pane kept
+  // alive behind a host tab must not spend that one announcement on a toast
+  // over somebody's terminal, so it waits until the conversation is the
+  // view being read.
+  useTips().announceTip(
+    CONTEXTUAL_TIPS.conductorLook,
+    () => shown() && lookable(),
   );
 
   const status = createMemo(() => terminalStatus(standing()));

@@ -20,7 +20,7 @@ vi.mock("../../persistedPref", () => ({
 }));
 vi.mock("../../settings/tips", () => ({ CONTEXTUAL_TIPS: {} }));
 vi.mock("../../settings/useTips", () => ({
-  useTips: () => ({ tipDue: () => false, raiseTip: () => {} }),
+  useTips: () => ({ announceTip: () => {} }),
 }));
 vi.mock("../useViewPosture", () => ({
   useViewPosture: () => ({ layout: () => "tiled" }),

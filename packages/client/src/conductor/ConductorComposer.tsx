@@ -319,20 +319,16 @@ const ConductorComposer: Component<{
   /** Steering is ON OFFER — what Alt+Enter does here, and what the status
    *  line above draws its `↯` hint from. */
   const offered = createMemo(() => steerOnOffer(props.state));
-  const { tipDue, raiseTip } = useTips();
   const shown = useShown();
   // The first conversation that OFFERS steering is the moment the chord is
-  // worth announcing — and the only moment it is true. `tipDue` is the rest
-  // of the decision (this surface shows tips; no browser has seen this one),
-  // and both are the COMPUTE's, so the arm only shows what was decided.
-  // `shown()` keeps that one announcement from being spent as a toast over a
-  // terminal: the pane is retained behind the host tabs, so "it is offering
-  // now" can become true while nobody is reading it.
-  createEffect(
-    () => shown() && offered() && tipDue(CONTEXTUAL_TIPS.conductorSteer),
-    (announce) => {
-      if (announce) raiseTip(CONTEXTUAL_TIPS.conductorSteer);
-    },
+  // worth announcing — and the only moment it is true. The rest of the
+  // decision (this surface shows tips; no browser has seen this one) is
+  // `announceTip`'s. `shown()` keeps that one announcement from being spent
+  // as a toast over a terminal: the pane is retained behind the host tabs,
+  // so "it is offering now" can become true while nobody is reading it.
+  useTips().announceTip(
+    CONTEXTUAL_TIPS.conductorSteer,
+    () => shown() && offered(),
   );
 
   /** Send what is in the box. `alt` is the chord that was held: it steers only

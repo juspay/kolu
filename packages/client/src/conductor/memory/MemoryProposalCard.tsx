@@ -13,7 +13,7 @@
 import type { ConductorMemoryProposalRow } from "kolu-common/conductor";
 import type { MemoryChange, MemoryEntry } from "kolu-common/conductorMemory";
 import { Markdown } from "@kolu/solid-markdown";
-import { type Component, createEffect, createSignal, Show } from "solid-js";
+import { type Component, createSignal, Show } from "solid-js";
 import { CONTEXTUAL_TIPS } from "../../settings/tips";
 import { useTips } from "../../settings/useTips";
 import { editMemory } from "./MemoryEditor";
@@ -93,16 +93,10 @@ const MemoryProposalCard: Component<{ shown: ProposalShown }> = (props) => {
   const [open, setOpen] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const waiting = () => memory.waiting(props.shown.proposal) !== undefined;
-  const { tipDue, raiseTip } = useTips();
-  // The moment a proposal is WAITING on the reader, beside the rest of the
-  // decision (`tipDue`: this surface shows tips and this one is unseen) —
-  // one tracked fact in the compute, so the arm only shows it.
-  createEffect(
-    () => waiting() && tipDue(CONTEXTUAL_TIPS.conductorMemory),
-    (asked) => {
-      if (asked) raiseTip(CONTEXTUAL_TIPS.conductorMemory);
-    },
-  );
+  // The moment a proposal is WAITING on the reader; the rest of the
+  // decision (this surface shows tips, and this one is unseen) is
+  // `announceTip`'s.
+  useTips().announceTip(CONTEXTUAL_TIPS.conductorMemory, waiting);
   const change = () => props.shown.change;
   const text = () => {
     const now = change();
