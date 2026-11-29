@@ -2,7 +2,7 @@
  *  the lifetime of the calling owner, bound to its elements through refs. */
 
 import { Draggable, Droppable } from "@dnd-kit/dom";
-import { type Accessor, createEffect, onSettled } from "solid-js";
+import { type Accessor, createEffect, onCleanup, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { nearestCenter } from "./collision";
 import {
@@ -53,10 +53,11 @@ export function createDraggable(
     if (draggable.handle === handleEl) draggable.handle = undefined;
     handleEl = undefined;
   };
-  // The dnd-kit registration and the handle grip are both this factory's: set
-  // up in the body, where the handle it returns needs them, and taken down by
-  // the cleanup below — the grip first, then the registration it belongs to.
-  onSettled(() => () => {
+  // `onCleanup`, not `onSettled`: the registration exists before the first
+  // render, because the handle this factory returns is bound to it — so an
+  // item disposed before its first settle must unregister too. The grip goes
+  // first, then the registration it belongs to.
+  onCleanup(() => {
     releaseHandle();
     draggable.destroy();
   });
@@ -95,11 +96,13 @@ export function createDroppable(id: string): DroppableHandle {
     scope.manager,
   );
   droppable.register();
+  // `onCleanup` for the registration, which exists before the first render
+  // (same reason as the draggable above).
+  onCleanup(() => droppable.destroy());
   // Once the first render has settled the element is in the document, so a drag
-  // already under way can measure it; the registration goes with the cleanup.
+  // already under way can measure it.
   onSettled(() => {
     scope.measureArrival(droppable);
-    return () => droppable.destroy();
   });
   return {
     ref: (el) => {

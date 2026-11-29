@@ -17,6 +17,7 @@ import {
   createContext,
   createSignal,
   getOwner,
+  onCleanup,
   onSettled,
   useContext,
 } from "solid-js";
@@ -195,7 +196,7 @@ function runProbe<A>(effect: Effect.Effect<A, unknown>): Promise<A> {
  *  server rejected a stale tab, the link will never re-dial, no probe can run).
  *
  *  Listener cleanup: if called inside a reactive owner the wire subscription is
- *  detached via `onSettled`'s cleanup; the returned `dispose()` is the explicit handle for
+ *  detached via `onCleanup`; the returned `dispose()` is the explicit handle for
  *  a module-level caller with no owner. */
 export function createServerLifecycle<
   P extends ServerProbe = ServerProbe,
@@ -361,7 +362,10 @@ export function createServerLifecycle<
     detachWake?.();
     heartbeat?.dispose();
   };
-  if (getOwner()) onSettled(() => dispose);
+  // `onCleanup`, not `onSettled`: the wire subscription and the wake hook are
+  // taken before the first render, and `dispose` is handed to the caller, so a
+  // caller disposed before its first settle must detach them too.
+  if (getOwner()) onCleanup(dispose);
   return {
     lifecycle,
     status: () => STATUS_OF[lifecycle().kind],
@@ -666,14 +670,20 @@ export function SurfaceAppProvider<
   );
   if (typeof window !== "undefined") {
     const refresh = () => setInstallEnv(readInstallEnv());
-    window.addEventListener("appinstalled", refresh);
-    const mq = window.matchMedia("(display-mode: standalone)");
-    mq.addEventListener?.("change", refresh);
-    if (getOwner())
-      onSettled(() => () => {
+    const bind = (): (() => void) => {
+      window.addEventListener("appinstalled", refresh);
+      const mq = window.matchMedia("(display-mode: standalone)");
+      mq.addEventListener?.("change", refresh);
+      return () => {
         window.removeEventListener("appinstalled", refresh);
         mq.removeEventListener?.("change", refresh);
-      });
+      };
+    };
+    // Bound and unbound together, once the first render has settled: an owner
+    // disposed before that never binds, so nothing is left behind. A
+    // module-level (owner-less) caller binds for the page's life.
+    if (getOwner()) onSettled(bind);
+    else bind();
   }
   const model: SurfaceAppModel<T> = {
     status,

@@ -1,7 +1,7 @@
 import type { CodeTabView } from "@kolu/padi-client/surface";
 import { Effect, type Fiber } from "effect";
 import { encodeHostKey, type HostKey } from "kolu-common/hostKey";
-import { createEffect, onSettled, untrack } from "solid-js";
+import { createEffect, onCleanup, onSettled, untrack } from "solid-js";
 import { match } from "ts-pattern";
 import { runAction } from "../runAction";
 import type { LineRef } from "../ui/lineRef";
@@ -399,8 +399,8 @@ export function createCodeTabOpenController<Paths, Resolved>(
       // where `onCleanup` — which is how `runOwnedAction` ties a fiber to an
       // owner — is forbidden (CLEANUP_IN_FORBIDDEN_SCOPE). The fiber's
       // interruption is owned here instead: `stopRefreshing` interrupts it when
-      // a newer attempt supersedes it, and the body's `onSettled(() => retire)`
-      // when the view goes away.
+      // a newer attempt supersedes it, and the body's `onCleanup(retire)` when
+      // the view goes away.
       fiber.current = runAction(
         "open in code tab",
         options.readFresh(request, current).pipe(
@@ -434,5 +434,7 @@ export function createCodeTabOpenController<Paths, Resolved>(
     { name: "codeTabOpenRequest" },
   );
 
-  onSettled(() => retire);
+  // `onCleanup`: the effect above can fork a fiber in the same flush this body
+  // is built in, so the interrupt must be registered before any settle.
+  onCleanup(retire);
 }

@@ -25,6 +25,7 @@ import {
   createMemo,
   createSignal,
   Match,
+  onCleanup,
   onSettled,
   Show,
   Switch,
@@ -170,8 +171,10 @@ export const PrintedUrlCard: Component<{ target: PrintedUrlCardTarget }> = (
   // way out only when the singleton still holds THIS card's target: the mount
   // is keyed, so a second printed URL in the same terminal disposes this card
   // AFTER the new one's target is written, and a terminal-wide match would
-  // clear the click that just opened it.
-  onSettled(() => () => {
+  // clear the click that just opened it. `onCleanup`: the target this card was
+  // built from is already the singleton's when the body runs, so a card
+  // disposed before its first settle must release it too.
+  onCleanup(() => {
     if (printedUrlCardTarget() === props.target) closePrintedUrlCard();
   });
 

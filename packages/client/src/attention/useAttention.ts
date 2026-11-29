@@ -473,7 +473,10 @@ export function useAttention(deps: AttentionDeps): {
   // (`host/HostSelectorStrip.tsx:262-266`). Relayed from an effect, the chip
   // paints one frame of the host you just arrived on still wearing its amber
   // dot. Written at the seat, the dot and the switch reach the chip together.
-  onSettled(() =>
+  // `onCleanup`, not `onSettled`: a host switch can land in the very flush
+  // this body is built in, and a seat handler registered after it would miss
+  // that switch — the chip would paint the amber dot for a frame.
+  onCleanup(
     onHostSeated((encHost) => {
       core.markHostSeen(encHost);
     }),

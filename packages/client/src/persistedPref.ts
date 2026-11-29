@@ -30,7 +30,7 @@ import {
   type Accessor,
   createSignal,
   getOwner,
-  onSettled,
+  onCleanup,
   type Setter,
 } from "solid-js";
 
@@ -182,7 +182,10 @@ export function persistedPref<T>(
       sync: opts.sync,
     },
   );
-  if (getOwner()) onSettled(() => dispose);
+  // `onCleanup`: the storage binding is made before the first render — the
+  // signal returned here is read in the same body — so a caller disposed
+  // before its first settle must detach it too.
+  if (getOwner()) onCleanup(dispose);
   return [value, setValue, loaded ?? opts.fallback];
 }
 
@@ -372,7 +375,9 @@ export function perHostPref<T>(opts: PerHostPrefOptions<T>): PersistedPref<T> {
     onInvalid: opts.onInvalid ?? defaultInvalidWarning(name, opts.fallback),
     storage,
   });
-  onSettled(() => () => storage.removeItem(name));
+  // `onCleanup`, same reason: the key is written from the moment the signal
+  // exists, so its eviction cannot wait for a settle.
+  onCleanup(() => storage.removeItem(name));
   return signal;
 }
 

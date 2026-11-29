@@ -436,6 +436,42 @@ describe("createCodeTabOpenController", () => {
     expect(seated, "through the disposal").toEqual(["took", "vacated"]);
     expect(takeSolidDiagnostics()).toEqual([]);
   });
+
+  it("leaves nothing seated when the view goes before it ever settles", () => {
+    const req = request("t1");
+    // The door's seat, as the product holds it: one slot, and "leaked" is a
+    // lander still in it after the view is gone.
+    let lander: unknown = null;
+    const dispose = createRoot((dispose) => {
+      createCodeTabOpenController<readonly string[], string>({
+        snapshot: (): CodeTabOpenSnapshot<readonly string[]> => ({
+          request: null,
+          scope: req.scope,
+          inventoryScope: req.scope,
+          paths: [],
+          inventoryPending: false,
+          includeIgnored: false,
+          lister: "git",
+        }),
+        seat: (next) => {
+          lander = next;
+        },
+        resolve: () => null,
+        readFresh: () => Effect.succeed([]),
+        planResolved: () => () => {},
+        onNotFound: vi.fn(),
+        onError: vi.fn(),
+      });
+      return dispose;
+    });
+
+    // Disposed INSIDE the window the settle has not reached: the setup and its
+    // teardown are one act, so neither half ran and the slot is empty.
+    dispose();
+    flush();
+    expect(lander, "nothing was seated").toBeNull();
+    expect(takeSolidDiagnostics()).toEqual([]);
+  });
 });
 
 /** WHERE THE LANDING IS WRITTEN, over the real selection writer.
@@ -532,7 +568,9 @@ describe("createCodeTabOpenController — the landing writes at the cause", () =
       return dispose;
     });
     flush();
-    takeSolidDiagnostics();
+    expect(
+      takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+    ).toEqual([]);
     const frames: number[] = [];
     let seen = runs.get("shownFrame") ?? 0;
 
@@ -571,7 +609,9 @@ describe("createCodeTabOpenController — the landing writes at the cause", () =
       return dispose;
     });
     flush();
-    takeSolidDiagnostics();
+    expect(
+      takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+    ).toEqual([]);
     const frames: number[] = [];
     let seen = runs.get("shownFrame") ?? 0;
 
@@ -585,7 +625,13 @@ describe("createCodeTabOpenController — the landing writes at the cause", () =
     expect(rp.code.selectedFile("browse")).toBe("five.ts");
     // TWO runs per open, and the judge says why.
     expect(frames).toEqual([2, 2, 2, 2, 2]);
-    const tears = takeSolidDiagnostics().filter(
+    // THE WHOLE FRAME: the inlined landing raises relay tears and nothing
+    // else.
+    const events = takeSolidDiagnostics();
+    expect([
+      ...new Set(events.map((event) => `[${event.severity}] ${event.code}`)),
+    ]).toEqual(["[info] EFFECT_RELAY_TEAR", "[warn] EFFECT_RELAY_TEAR"]);
+    const tears = events.filter(
       (event) => event.code === "EFFECT_RELAY_TEAR",
     );
     expect(tears.length).toBeGreaterThan(0);
@@ -619,7 +665,9 @@ describe("createCodeTabOpenController — the landing writes at the cause", () =
       return dispose;
     });
     flush();
-    takeSolidDiagnostics();
+    expect(
+      takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+    ).toEqual([]);
 
     for (const path of ["fresh-1.ts", "fresh-2.ts", "fresh-3.ts"]) {
       open(path);

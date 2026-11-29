@@ -34,7 +34,7 @@ import {
   createMemo,
   createSignal,
   createEffect,
-  onSettled,
+  onCleanup,
   Show,
   untrack,
 } from "solid-js";
@@ -244,7 +244,9 @@ const LivePane: Component<{
       runAction("publish terminal grid", action);
     },
   });
-  onSettled(() => publisher.cancel);
+  // `onCleanup`: the publisher is the body's own value (`paneSize` below takes
+  // its verbs), so a pane disposed before its first settle must cancel it too.
+  onCleanup(publisher.cancel);
   const onScreen = () => props.connected && lookable();
   const paneSize = createPaneSize({
     publish: publisher.publish,
@@ -284,7 +286,9 @@ const LivePane: Component<{
     settleMs: FOREIGN_GRID_SETTLE_MS,
     show: setResizeOffered,
   });
-  onSettled(() => offer.dispose);
+  // `onCleanup`: same as the publisher — the offer is built here because the
+  // body hands its verbs on, so its teardown cannot wait for a settle.
+  onCleanup(offer.dispose);
   createEffect(
     () => ({ real: realGrid(), asked: asked() }),
     (now) => {

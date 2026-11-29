@@ -98,9 +98,6 @@ describe("perHostPref", () => {
       });
       return [d, set] as const;
     });
-    // The eviction is registered from `onSettled`, so the root must settle
-    // before the write and the dispose that follows it.
-    flush();
     setV(true);
     expect(fake.getItem("kolu-x:local")).toBe("true");
     dispose();

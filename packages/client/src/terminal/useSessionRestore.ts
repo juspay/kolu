@@ -8,6 +8,7 @@ import type { TerminalId } from "kolu-common/surface";
 import {
   createEffect,
   createSignal,
+  onCleanup,
   onSettled,
   untrack,
 } from "solid-js";
@@ -91,7 +92,10 @@ export function useSessionRestore(deps: { store: TerminalStore }) {
     deadlineTimer = undefined;
     deadlineArmedFor = null;
   }
-  onSettled(() => disarmDeadline);
+  // `onCleanup`: the deadline is armed from the hydration effect, which can
+  // fire in the same flush this body is built in, so the disarm must be
+  // registered before any settle.
+  onCleanup(disarmDeadline);
 
   /** EVERY LISTED TERMINAL'S COMPOSED RECORD, one row per id. Hydration reads
    *  `parentId` and `subPanel` off the record for every terminal in the list,

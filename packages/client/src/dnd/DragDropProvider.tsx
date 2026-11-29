@@ -20,7 +20,7 @@ import {
   type Component,
   createContext,
   createSignal,
-  onSettled,
+  onCleanup,
   Show,
   useContext,
 } from "solid-js";
@@ -155,9 +155,10 @@ export const DragDropProvider: Component<{
       });
     },
   );
-  // The manager and its monitor are the context's value, so they are built
-  // here; the teardown is the cleanup this returns.
-  onSettled(() => () => {
+  // `onCleanup`, not `onSettled`: the manager is the context's value, built
+  // before the first render, so a provider disposed before its first settle
+  // must still destroy it.
+  onCleanup(() => {
     stopDrop();
     manager.destroy();
   });

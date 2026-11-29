@@ -22,7 +22,7 @@ import {
   createMemo,
   For,
   Match,
-  onSettled,
+  onCleanup,
   Show,
   Switch,
   untrack,
@@ -172,7 +172,10 @@ const TerminalCanvas: Component<{
   // Pending lives at module scope (singleton, shared with useCanvasArrange).
   // Flush on canvas unmount so a mobile↔desktop remount never inherits a
   // stale entry whose echo arrived while the canvas was gone.
-  onSettled(() => () => pendingLayouts.clear());
+  // `onCleanup`, not `onSettled`: the entries are the module's, already there
+  // when this body runs, so a canvas disposed before its first settle must
+  // clear them too.
+  onCleanup(() => pendingLayouts.clear());
 
   // The viewport's container is attached from the canvas div's `ref` below;
   // this component's owner measures it and hands it back.
