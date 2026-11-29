@@ -45,7 +45,7 @@ import {
   isOpenDraft,
   policyOf,
   prOf,
-  type Said,
+  saidWords,
   roleRank,
   roleSetupOf,
   setupKeyOf,
@@ -651,22 +651,6 @@ function askedIn(work: Work, ask: string): Option.Option<Decision> {
   );
 }
 
-/** WHAT A PERSON SAID to a question about the work, in one phrase: the
- *  options they picked, then the words they typed. Total over the three arms,
- *  because "said nothing" is not one of them. */
-function saidWords(said: Said): string {
-  switch (said.kind) {
-    case "picked":
-      return said.picked.join(" · ");
-    case "typed":
-      return said.text;
-    case "picked-and-typed":
-      return [...said.picked, said.text].join(" · ");
-    default:
-      return said satisfies never;
-  }
-}
-
 /** What a decision came to, in one phrase: the value a setup question was
  *  answered with, what was said to a question about the work — or how it
  *  ended when nobody answered it, and `waiting` while it is still asked. */
@@ -1031,13 +1015,18 @@ export function decisionRows(work: Work): ReadonlyArray<DecisionRow> {
 
 /** ONE PART OF THE SETUP LINE — `full`, `planner omp/Fable 5.2`, `on green:
  *  hand over` — with what was recorded and where it came from, which the
- *  line carries as data. */
+ *  line carries as data, and — for a part kolu set itself — why, in words
+ *  the card shows. */
 export interface SetupPart {
   readonly key: SetupKey;
   readonly text: string;
   /** The answers AS RECORDED (`hand-over`, not "hand over"). */
   readonly answer: string;
   readonly from: Option.Option<AnswerFrom>;
+  /** WHY KOLU SET IT — its hand-over beside a decision the Conductor made
+   *  while the human was away ({@link answerSource}'s words). None for an
+   *  answer a person gave: the card does not explain their own choice. */
+  readonly setByKolu: Option.Option<string>;
 }
 
 /** THE SETUP, AS ONE LINE: the mode, each role's harness and model, and what
@@ -1061,6 +1050,12 @@ export function setupLine(work: Work): ReadonlyArray<SetupPart> {
         text,
         answer: row.decisions.map((one) => answerWords(one)).join(" · "),
         from: row.from,
+        setByKolu: Option.exists(row.from, (from) => from === "away")
+          ? Option.flatMap(
+              Option.fromUndefinedOr(row.decisions[0]),
+              answerSource,
+            )
+          : Option.none(),
       },
     ];
   });

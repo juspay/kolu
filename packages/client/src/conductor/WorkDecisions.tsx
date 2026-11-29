@@ -75,6 +75,19 @@ const WorkDecisions: Component<{ work: Work }> = (props) => {
               )}
             </For>
           </p>
+          {/* WHAT KOLU SET ITSELF says so, and why, visibly: a person who
+              answered `merge` must not find `hand over` on this line with
+              nothing saying they did not choose it. */}
+          <For each={setup().flatMap((part) => Option.toArray(part.setByKolu))}>
+            {(why) => (
+              <p
+                data-testid="work-setup-set-by-kolu"
+                class="m-0 mt-1 text-[0.62rem] text-fg-3"
+              >
+                {why}
+              </p>
+            )}
+          </For>
         </section>
       </Show>
 

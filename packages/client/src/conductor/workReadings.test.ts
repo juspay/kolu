@@ -1422,4 +1422,18 @@ describe("a decision the Conductor made while you were away", () => {
       "You: Approve",
     );
   });
+
+  it("says on the Setup line why on green changed, and only when kolu changed it", () => {
+    const part = setupLine(night).find((one) => one.key === "on-green");
+    expect(part?.text).toBe("on green: hand over");
+    expect(part?.setByKolu).toEqual(
+      Option.some(
+        "set by kolu: the Conductor decided something here while you were away",
+      ),
+    );
+    const chosen = setupLine(work({ decisions: [onGreen("hand-over")] })).find(
+      (one) => one.key === "on-green",
+    );
+    expect(chosen?.setByKolu).toEqual(Option.none());
+  });
 });
