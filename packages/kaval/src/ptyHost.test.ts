@@ -765,7 +765,7 @@ describeDaemon("createPtyHost", () => {
     // (a) metadata: OSC 7 cwd is parsed regardless of mirror depth.
     await waitFor(() => host.getCwd(id) === "/tmp/deep");
     expect(host.getCwd(id)).toBe("/tmp/deep");
-    // (b) screen-scrape tail still reads the recent screen.
+    // (b) a screen-text tail read still sees the recent screen.
     await waitFor(() => host.getScreenText(id).includes("TAILMARK"));
     expect(host.getScreenText(id, { kind: "tail", lines: 24 })).toContain(
       "TAILMARK",
