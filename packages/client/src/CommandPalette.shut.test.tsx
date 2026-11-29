@@ -21,7 +21,7 @@ import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import type { HostKey } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
 import { createSignal, flush } from "solid-js";
-import { type JSX, render } from "@solidjs/web";
+import { render } from "@solidjs/web";
 import { installComputedAnimationName } from "@kolu/solid-test-setup/fakes";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PaletteItem } from "./CommandPalette";

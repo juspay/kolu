@@ -117,10 +117,7 @@ export function registerHostFacts(
  *  built yet simply has no entry, and the read below answers 0 — which is what
  *  a host nothing has been observed on means anyway. */
 const unseenReads = new Map<string, () => number>();
-export function registerHostUnseen(
-  encHost: string,
-  read: () => number,
-): void {
+export function registerHostUnseen(encHost: string, read: () => number): void {
   unseenReads.set(encHost, read);
 }
 

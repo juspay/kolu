@@ -5,7 +5,7 @@ import {
   memoryUsed,
 } from "kolu-common/conductorMemory";
 import { createSignal, flush } from "solid-js";
-import { type JSX, render } from "@solidjs/web";
+import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installComputedAnimationName } from "@kolu/solid-test-setup/fakes";
 import { MemorySheet } from "./MemorySheet";

@@ -62,9 +62,9 @@ vi.mock("../../wire", async () => {
 
 import { createEffect, createRoot, createSignal, flush } from "solid-js";
 
-/** The host's terminal census, as the socket delivers it: the key list and a
- *  parent edge per key. */
-const [keys, setKeys] = createSignal<TerminalId[]>([A, B, S1, S2, KEPT]);
+/** The host's terminal census, as the socket delivers it: the key list (fixed
+ *  here — a drop moves a parent edge, not a key) and a parent edge per key. */
+const [keys] = createSignal<TerminalId[]>([A, B, S1, S2, KEPT]);
 const [edges, setEdges] = createSignal<Record<string, TerminalId | null>>({
   [A]: null,
   [B]: null,

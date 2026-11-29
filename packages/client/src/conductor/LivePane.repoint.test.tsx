@@ -17,7 +17,7 @@ import type { TerminalId } from "kolu-common/surface";
 import type { WorkRole } from "kolu-work";
 import { createSignal, createStore, flush } from "solid-js";
 import { render } from "@solidjs/web";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { FleetTerminalStanding } from "../palette/fleetTerminals";
 import { Shown } from "../ui/shown";
 

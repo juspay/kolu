@@ -12,7 +12,6 @@
  *  only the dialog's sources are stubbed. */
 
 import { installComputedAnimationName } from "@kolu/solid-test-setup/fakes";
-import type { JSX } from "@solidjs/web";
 import { render } from "@solidjs/web";
 import { createSignal, flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";

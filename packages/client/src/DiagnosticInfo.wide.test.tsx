@@ -25,7 +25,6 @@
 import type { PadiTerminal, PadiUrgency } from "@kolu/padi-client/surface";
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { settle } from "@kolu/surface/solid/testlib";
-import type { JSX } from "@solidjs/web";
 import { render } from "@solidjs/web";
 import type { TerminalId } from "kolu-common/surface";
 import { createRoot, createSignal, flush } from "solid-js";

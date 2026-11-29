@@ -11,7 +11,7 @@
 
 import { Effect } from "effect";
 import { createSignal, flush } from "solid-js";
-import { type JSX, render } from "@solidjs/web";
+import { render } from "@solidjs/web";
 import { afterEach, expect, it, vi } from "vitest";
 import { installComputedAnimationName } from "@kolu/solid-test-setup/fakes";
 

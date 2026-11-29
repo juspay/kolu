@@ -8,7 +8,7 @@ import {
   type TerminalId,
 } from "kolu-common/surface";
 import type { Driver, Membership } from "kolu-work";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { drivenByConductor } from "../conductor/workReadings";
 import {
   type AttentionHooks,
@@ -103,7 +103,13 @@ function harness(over: Stage = {}) {
         frames.set(encHost, frame);
         unseens.set(encHost, unseen);
         marks.push({ host: encHost, count: unseen.size });
-        core.observe(encHost, { frame, view: staged, transition, unseen, saved });
+        core.observe(encHost, {
+          frame,
+          view: staged,
+          transition,
+          unseen,
+          saved,
+        });
       },
     },
     delivered,
