@@ -35,6 +35,7 @@ import type { PadiTerminal } from "@kolu/padi-client/surface";
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { settle } from "@kolu/surface/solid/testlib";
 import type { TerminalId } from "kolu-common/surface";
+import { Effect } from "effect";
 import { createRoot, flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -58,6 +59,9 @@ vi.mock("../wire", () => ({
   hostKeys: () => [{ kind: "local" }],
   interpretClientError: () => {},
   activePadiRpc: { chrome: { setSubPanel: async () => {} } },
+  // The host's active-terminal report is DERIVED from the active tile, so any
+  // scope that has one reaches this.
+  padiRpcOf: () => ({ chrome: { setActive: () => Effect.void } }),
 }));
 vi.mock("../hostScope/hostScopes", () => ({
   activeScope: () => held.scope,

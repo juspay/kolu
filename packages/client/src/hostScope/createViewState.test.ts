@@ -11,16 +11,32 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AttentionRecord } from "../attention/savedAttention";
 import type { HostViewState } from "./createViewState";
 
-// Focusing reports the active terminal to the host; nothing here is about that.
+// The host's active-terminal report, as the wire would carry it: every
+// `chrome.setActive` this view state issues, in order. The report is DERIVED
+// from the active tile, so this list is what "the host was told" means.
+const reports = vi.hoisted(() => [] as string[]);
 vi.mock("../wire", () => ({
-  padiRpcOf: () => ({ chrome: { setActive: () => Effect.void } }),
+  padiRpcOf: () => ({
+    chrome: {
+      setActive: ({ id }: { id: string }) =>
+        Effect.sync(() => {
+          reports.push(id);
+        }),
+    },
+  }),
 }));
 
 // STATIC, unlike `loadPage`'s dynamic ones: a `resetModules` graph brings its
 // OWN solid-js, whose diagnostics nothing is subscribed to. The derivation
 // cases below are judged by `@kolu/solid-test-setup`, so they must run on the
 // engine this worker installed.
-import { createEffect, createRoot, createSignal, flush } from "solid-js";
+import {
+  createEffect,
+  createRoot,
+  createSignal,
+  flush,
+  OBSERVE,
+} from "solid-js";
 import {
   defaultSelectionIndex,
   filterAndRankPaletteItems,
@@ -708,5 +724,120 @@ describe("the trail the next boot reads", () => {
     });
     expect(shown.map((item) => item.name)).toEqual([D, E, B]);
     expect(defaultSelectionIndex(shown, current, "")).toBe(2);
+  });
+});
+
+/** HOW MANY TIMES A NAMED NODE HAS RUN — the engine's own `rerun` record, the
+ *  census `CommandPalette.equalWrite.test.tsx` takes. Subscribed at module
+ *  load, so no run is missed. */
+const nodeRuns = new Map<string, number>();
+if (OBSERVE === undefined)
+  throw new Error("this file needs Solid's development build");
+OBSERVE.records.subscribe("rerun", (event) => {
+  nodeRuns.set(event.nodeName, (nodeRuns.get(event.nodeName) ?? 0) + 1);
+});
+const ranFor = (name: string): number => nodeRuns.get(name) ?? 0;
+const findings = (): ReadonlyArray<string> =>
+  takeSolidDiagnostics().map(
+    (event) => `[${event.severity ?? "none"}] ${event.code} ${event.message}`,
+  );
+
+/** WHAT A LANDING WRITES, AND WHEN.
+ *
+ *  A landing leaves two things behind besides the focus fact: the VISIT that
+ *  ranks its tile in the cross-host trail, and the host's active-terminal
+ *  REPORT. The trail is written where the landing is — in the same step as the
+ *  focus fact — so `mruOrder`, which folds the census AND that trail, runs
+ *  ONCE for one landing. Deferred to a later pass of the flush it ran twice
+ *  per landing, against two different trails, which is the double run the
+ *  deferral was claimed to remove.
+ *
+ *  The report is not written by a caller at all: it is an effect over the
+ *  active tile, so every landing this host makes reports — including the two
+ *  the DERIVATION makes, which no gesture is behind. */
+describe("what a landing writes, and when", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    reports.length = 0;
+    useVisitRecency().clearHost(LOCAL_HOST);
+    flush();
+    takeSolidDiagnostics();
+  });
+
+  it("wakes this host's MRU once per landing", () => {
+    const [census] = createSignal<TerminalId[]>([A, B, C]);
+    let order: TerminalId[] = [];
+    const held = createRoot((dispose) => {
+      const view = createViewState(
+        LOCAL_HOST,
+        () => ({ kind: "top-level" }),
+        () => null,
+        census,
+        census,
+        AUTHORITATIVE,
+      );
+      // The real reader, pulling the real memo — the shape the palette's
+      // bands, Ctrl+Tab and the WebGL budget all read this host's MRU in.
+      createEffect(view.mruOrder, (ids) => {
+        order = ids;
+      });
+      return { dispose, view };
+    });
+    flush();
+    takeSolidDiagnostics();
+
+    const perLanding: number[] = [];
+    for (const id of [A, B, C]) {
+      const before = ranFor("hostMruOrder");
+      held.view.writeFocus({ id, tileHint: id });
+      flush();
+      perLanding.push(ranFor("hostMruOrder") - before);
+    }
+    // One run per landing: the focus fact and the visit are one step, so the
+    // fold that reads both answers once.
+    expect(perLanding).toEqual([1, 1, 1]);
+    expect(order).toEqual([C, B, A]);
+    expect(findings()).toEqual([]);
+    held.dispose();
+  });
+
+  it("reports the active tile for every landing, gesture or not", () => {
+    const [census, setCensus] = createSignal<TerminalId[]>([A, B, C]);
+    const held = createRoot((dispose) => ({
+      dispose,
+      view: createViewState(
+        LOCAL_HOST,
+        () => ({ kind: "top-level" }),
+        // This host's boot pick: a landing the derivation makes, with no
+        // caller to remember to report it.
+        () => A,
+        census,
+        census,
+        AUTHORITATIVE,
+      ),
+    }));
+    flush();
+    expect(reports).toEqual([A]);
+
+    // A gesture.
+    held.view.writeFocus({ id: C, tileHint: C });
+    flush();
+    expect(reports).toEqual([A, C]);
+
+    // The same pane again: the active tile did not move, so the host is not
+    // told twice.
+    held.view.writeFocus({ id: C, tileHint: C });
+    flush();
+    expect(reports).toEqual([A, C]);
+
+    // C leaves and the derivation hands its slot on — the third landing, and
+    // the second one nothing imperative made.
+    setCensus([A, B]);
+    flush();
+    const survivor = held.view.activeId();
+    expect(survivor).not.toBeNull();
+    expect(reports).toEqual([A, C, survivor]);
+    expect(findings()).toEqual([]);
+    held.dispose();
   });
 });

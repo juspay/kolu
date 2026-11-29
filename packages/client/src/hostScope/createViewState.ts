@@ -37,10 +37,9 @@ import { encodeHostKey, type HostKey } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
 import {
   type Accessor,
+  createEffect,
   createMemo,
   createSignal,
-  onSettled,
-  runWithOwner,
   type Setter,
   untrack,
 } from "solid-js";
@@ -50,10 +49,11 @@ import { perHostBoolPref } from "../persistedPref";
 import { runAction } from "../runAction";
 import {
   activeTileOf,
+  parentEdgeFromPlacement,
   type TerminalFocus,
   type LivePlacement,
 } from "../terminal/focusedTerminal";
-import { sameIdOrder } from "../terminal/terminalTree";
+import { descendantsByRoot, sameIdOrder } from "../terminal/terminalTree";
 import { pickAutoSwitchTarget } from "../terminal/autoSwitchTarget";
 import { useVisitRecency } from "../terminal/visitRecency";
 import { padiRpcOf } from "../wire";
@@ -102,14 +102,13 @@ export interface HostViewState {
    *  it must not relay into this signal (see {@link createBootPick}). */
   seedCovers: (tileId: TerminalId) => boolean;
   /** The activation SIDE EFFECTS of a seed the derivation covers — the unread
-   *  mark, the visit, and the host's active-terminal report, i.e. everything
-   *  {@link HostViewState.writeFocus} does besides writing the focus fact,
-   *  which the derivation already carries. The VISIT is one of them: the
-   *  derived MRU leads with the pick in session, but the trail is what the
-   *  NEXT boot reads, and a tile that was the active one with no stamp behind
-   *  it is a tile the palette's no-query Enter and the Recent band's reserved
-   *  seat cannot see. Both callers run from an effect's apply arm, so these
-   *  side effects are deferred to `onSettled` — see `noteDerivedActivation`. */
+   *  mark and the visit, i.e. everything {@link HostViewState.writeFocus} does
+   *  besides writing the focus fact, which the derivation already carries. The
+   *  VISIT is one of them: the derived MRU leads with the pick in session, but
+   *  the trail is what the NEXT boot reads, and a tile that was the active one
+   *  with no stamp behind it is a tile the palette's no-query Enter and the
+   *  Recent band's reserved seat cannot see. (The host's active-terminal report
+   *  is NOT one of them: it is derived from the active tile itself.) */
   noteSeededActivation: (tileId: TerminalId) => void;
   /** The tile the focus DERIVATION moved to when the census dropped `from` —
    *  the tile whose departure produced that answer — taken once. `undefined`
@@ -118,12 +117,10 @@ export interface HostViewState {
    *  derivation, and a derivation recomputes for a host nobody is viewing and
    *  for a drain no eviction follows. Unstamped, such an arming was handed to
    *  the next close of this host's active tile, which then lost its pan, its
-   *  `chrome.setActive` report and its unread clear to an answer about another
-   *  tile. */
+   *  visit and its unread clear to an answer about another tile. */
   takeAutoSwitch: (from: TerminalId) => TerminalId | null | undefined;
-  /** That switch's imperative half: the unread mark, the visit, and the
-   *  host's active-terminal report, deferred to `onSettled` like the seed's
-   *  (see `noteDerivedActivation`). */
+  /** That switch's imperative half: the unread mark and the visit. The report
+   *  is derived from the active tile, so it needs no call here. */
   noteAutoSwitch: (tileId: TerminalId) => void;
 }
 
@@ -146,14 +143,22 @@ function sameOverride(
 
 /** The written focus fact AND the census it was last reconciled against. One
  *  node, because the auto-switch policy needs the PRE-removal order, and the
- *  only honest memory of that is the derivation's own previous run. */
+ *  only honest memory of that is the derivation's own previous run. `live` is
+ *  the TILE order the auto-switch clamps against; `listed` is every id the
+ *  host carried, which is what tells a PANE that has departed apart from one
+ *  the census has not reached yet. */
 type OverrideState = {
   readonly live: readonly TerminalId[];
+  readonly listed: readonly TerminalId[];
   readonly focus: TerminalFocus | null | undefined;
 };
-const NO_OVERRIDE: OverrideState = { live: [], focus: undefined };
+const NO_OVERRIDE: OverrideState = { live: [], listed: [], focus: undefined };
 function sameOverrideState(a: OverrideState, b: OverrideState): boolean {
-  return sameOverride(a.focus, b.focus) && sameIdOrder(a.live, b.live);
+  return (
+    sameOverride(a.focus, b.focus) &&
+    sameIdOrder(a.live, b.live) &&
+    sameIdOrder(a.listed, b.listed)
+  );
 }
 
 /** The auto-switch the focus derivation performed, stamped with the departure
@@ -201,17 +206,20 @@ export function createViewState(
   // the pane it is already on). That made this a write RELAYED out of an effect
   // that had just read the terminal census. `focus` carries `equals: sameFocus`,
   // so a re-stated pane recomputed it and published nothing — `activeId` never
-  // re-ran — but the activation's SIDE effects did run: a persisted visit and a
-  // `chrome.setActive` per re-landing, and that trail write tore `mruOrder`,
-  // which had read the same census (the judged `EFFECT_RELAY_TEAR`). Re-stating
-  // a fact is not news: the write, the visit and the report are dropped here.
+  // re-ran — but the activation's SIDE effect did: a persisted visit per
+  // re-landing, and that trail write tore `mruOrder`, which had read the same
+  // census (the judged `EFFECT_RELAY_TEAR`). Re-stating a fact is not news:
+  // the write and the visit are dropped here.
   // THE TRADE IS CROSS-HOST, and it is real: the trail is one fleet-wide list,
   // so a stamp this gate does not refresh can be outranked in ⌘K's Recent band
   // by a tile visited on ANOTHER host while you stayed on this one. The
-  // alternative was the apply-arm trail write above, per placement pass; see
+  // alternative was a trail write per placement pass; see
   // `terminal/visitRecency.ts`'s header. The unread mark is NOT dropped — it is
   // cleared on every landing, re-stated or not, because looking at a terminal
-  // ends its mark — and the pane's refocus nonce has its own call site.
+  // ends its mark — and the pane's refocus nonce has its own call site. The
+  // host's active-terminal REPORT is not gated here at all: it is derived from
+  // the active tile (`reportActiveTerminal` below), which a re-stated landing
+  // does not move.
   //
   // AND KEYED ON THE CENSUS, so the auto-switch is a DERIVATION too. When the
   // census drops the tile the written fact names, the survivor occupying its
@@ -232,12 +240,13 @@ export function createViewState(
   const [override, setOverride] = createSignal<OverrideState>(
     (prev = NO_OVERRIDE): OverrideState => {
       const live = tileIds();
+      const listed = keys() ?? [];
       const written = prev.focus;
       // Nothing written (the boot pick stands, answered once and deliberately
       // kept when its tile exits), or an explicit "nothing is selected".
       if (written == null) {
         pendingAutoSwitch = undefined;
-        return { live, focus: written };
+        return { live, listed, focus: written };
       }
       // AND NOT WHILE THE LIST IS NOT A CENSUS. A supervised recycle drains
       // this host's tiles without anything having closed: the auto-switch arm
@@ -248,9 +257,33 @@ export function createViewState(
       // the census coming back finds it naming the same tile.
       if (!authoritative()) {
         pendingAutoSwitch = undefined;
-        return { live, focus: written };
+        return { live, listed, focus: written };
       }
       const tile = untrack(() => activeTileOf(written, placementOf));
+      // A DEPARTED PANE UNDER A SURVIVING TILE — closing the split you were
+      // typing in. The tile's tab strip hands itself to the first remaining
+      // pane (`terminal/useSubPanel`, the same census and the same order),
+      // and the focus goes there; to the tile's own main pane when the strip
+      // has nothing left. DERIVED, because the removal reconcile wrote it
+      // from an apply arm whose compute had just read this census — so every
+      // reader of the selection (the right panel's subject, a pane's
+      // `focused`) ran twice for one departure, the first time naming the
+      // pane that had gone. The CREATION GAP is excluded exactly as the tile
+      // arm excludes it: an id the previous census never listed cannot have
+      // departed from it.
+      if (
+        tile !== null &&
+        live.includes(tile) &&
+        written.id !== tile &&
+        !listed.includes(written.id) &&
+        prev.listed.includes(written.id)
+      ) {
+        pendingAutoSwitch = undefined;
+        const panes = untrack(() =>
+          descendantsByRoot(listed, parentEdgeFromPlacement(placementOf)),
+        ).get(tile);
+        return { live, listed, focus: { id: panes?.[0] ?? tile, tileHint: tile } };
+      }
       // A DEPARTURE, OR NOTHING. The arm answers one question — the focused
       // tile was here and is gone — so that tile must be one the PREVIOUS
       // census listed. An id it never listed cannot have departed from it: it
@@ -267,7 +300,7 @@ export function createViewState(
       // first-ever tile: an empty previous census lists nothing.
       if (tile === null || live.includes(tile) || !prev.live.includes(tile)) {
         pendingAutoSwitch = undefined;
-        return { live, focus: written };
+        return { live, listed, focus: written };
       }
       const departing = new Set(prev.live.filter((id) => !live.includes(id)));
       const target = pickAutoSwitchTarget(prev.live, departing, tile);
@@ -277,6 +310,7 @@ export function createViewState(
       pendingAutoSwitch = { from: tile, target };
       return {
         live,
+        listed,
         focus: target === null ? null : { id: target, tileHint: target },
       };
     },
@@ -346,6 +380,10 @@ export function createViewState(
       // The trail is one cross-host list: a visit on ANOTHER host rewrites it,
       // and this host's slice comes back a new array holding the same ids.
       equals: sameIdOrder,
+      // Named so a test can count the engine's own `rerun` records for it: it
+      // is THE reader a landing's trail write wakes, beside the palette's
+      // bands and the WebGL budget.
+      name: "hostMruOrder",
     },
   );
 
@@ -373,15 +411,15 @@ export function createViewState(
     // record, so a reload does not bring it back.
     if (next) attention.clearUnread(next.id);
     if (!moved) return;
-    // SAMPLED: which tile this pane belongs to, read to drive the activation's
-    // side effects. `writeFocus` is a WRITE verb — a gesture, or the hydration
-    // seed's landing, which runs in an effect CALLBACK, a strict-read window —
-    // so this lookup must never subscribe anything to the host's terminal
-    // collection. The tracked fold lives in `activeId` above, which is where a
-    // placement change is supposed to re-answer.
+    // SAMPLED: which tile this pane belongs to, read to drive the visit this
+    // landing leaves behind. `writeFocus` is a WRITE verb — a gesture, or the
+    // hydration seed's landing, which runs in an effect CALLBACK, a strict-read
+    // window — so this lookup must never subscribe anything to the host's
+    // terminal collection. The tracked fold lives in `activeId` above, which is
+    // where a placement change is supposed to re-answer.
     const tileId = untrack(() => activeTileOf(next, placementOf));
     if (tileId === null) return;
-    noteActivation(tileId);
+    noteVisit(tileId);
   }
 
   /** This host's trailed ids the host no longer holds — the prune an
@@ -400,7 +438,7 @@ export function createViewState(
    *  And NOTHING is pruned until the list has answered at all (`undefined`):
    *  an absence read from a list that has said nothing is not a kill either.
    *
-   *  SAMPLED, like every read a write verb makes: `noteActivation` runs from
+   *  SAMPLED, like every read a write verb makes: `noteVisit` runs from
    *  gestures and from effect actors, so neither the trail nor the key list
    *  may become a dependency of one. */
   function deadVisitIds(): TerminalId[] {
@@ -412,79 +450,57 @@ export function createViewState(
     });
   }
 
-  /** Everything an activation does BESIDES writing the focus fact — the visit
-   *  that ranks this tile in the trail (and prunes the host's dead ids out of
-   *  it), and the host's active-terminal report.
+  /** The visit a landing leaves behind: this tile at the head of this host's
+   *  slice of the trail, with the host's dead ids pruned out of it.
    *
-   *  SETTLED, not immediate. This is THE activation choke point — canvas,
-   *  dock, palette and Ctrl+Tab all land here — and three of its callers run
-   *  from an effect's APPLY ARM: the hydration seed's (`useSessionRestore`),
-   *  the removal reconcile's (`useActiveReconcile`, through either
-   *  `noteAutoSwitch` or the synchronous close path's `writeFocus`), and the
-   *  canvas's placement pass. Each of those arms' computes has just read the
-   *  terminal census, and the trail this writes is read by `mruOrder`, by the
-   *  command palette's two biggest memos and by the WebGL budget — which read
-   *  that same census. Written from the arm, every one of them re-runs inside
-   *  the effect's frame against the census the arm was answering: the judged
-   *  `EFFECT_RELAY_TEAR`, advisory once and `warn` from its third sighting
-   *  against the same (effect, signal), so any scenario that seeds or
-   *  auto-switches more than twice fails on it.
-   *
-   *  `onSettled` keeps the visit and loses the relay: the callback fires in
-   *  its own pass of the same flush, so the write opens a frame of its own
-   *  exactly as a gesture's does. Those readers still run TWICE — once for the
-   *  census, once for the trail — because the trail did move; what `onSettled`
-   *  removes is the TORN frame, the run that saw the new trail against the
-   *  census the arm was answering, not the second run. Nothing
-   *  is ordered against it — the trail is this browser's memory of where it
-   *  has been, and the in-flush answer is already `mruOrder`'s active-tile
-   *  hoist. The dead-id prune rides along, so it is taken against the census
-   *  as it settled rather than mid-flush.
-   *
-   *  UNOWNED, because the one-shot must not be BOUND: under an owner — which
-   *  an apply arm has — `onSettled` is a tracked effect created and run right
-   *  there, so the write would carry the arm's own frame (the very relay) and
-   *  the owner would grow a child per activation. With no owner it enqueues,
-   *  which is the deferral. The callback creates no children and registers no
-   *  cleanup, which `onSettled` forbids: both writes are plain, and the
-   *  host's report is forked through `runAction`. */
-  function noteActivation(tileId: TerminalId): void {
-    runWithOwner(null, () =>
-      onSettled(() => {
-        visits.noteVisit(host, tileId, { dead: deadVisitIds() });
-        reportActive(tileId);
-      }),
-    );
+   *  WRITTEN WHERE THE LANDING IS, not after it. This is THE activation choke
+   *  point — canvas, dock, palette and Ctrl+Tab all land here — and the trail
+   *  it writes is read by `mruOrder`, by the command palette's two biggest
+   *  memos and by the WebGL budget. A gesture's write opens its own frame, so
+   *  each of those runs once for it. Nothing is ordered against the trail: it
+   *  is this browser's memory of where it has been, and the IN-FLUSH answer
+   *  for a landing the derivation made is already `mruOrder`'s active-tile
+   *  hoist. The dead-id prune rides along, sampled like every read a write
+   *  verb makes. */
+  function noteVisit(tileId: TerminalId): void {
+    visits.noteVisit(host, tileId, { dead: deadVisitIds() });
   }
 
-  /** The half a SEEDED activation shares with a gesture: the host's record of
-   *  which tile is active. Split out from {@link noteActivation} because the
-   *  focus FACT is not written on these paths — the derivation already carries
-   *  it — while the report and the visit still are. */
-  function reportActive(tileId: TerminalId): void {
-    // Report the active terminal to THIS owner's host for its session snapshot.
-    // `writeFocus` only ever runs for the shown host (you focus a terminal on the
-    // host you are viewing), so this fixed-host entry IS the active-host client.
-    // A failure here leaves the server's saved-session snapshot momentarily stale
-    // (the NEXT activation re-reports and self-heals), so this is best-effort — but
-    // it must not vanish silently: log it so a persistent failure is visible rather
-    // than a stale restore with no trace. No toast — this fires on every tile
-    // activation, and a background bookkeeping report is not a user-facing action.
-    runAction(
-      "report active terminal",
-      padiRpcOf(host)
-        .chrome.setActive({ id: tileId })
-        .pipe(
-          Effect.catch((err) =>
-            Effect.sync(() => {
-              console.error(
-                `hostScope: failed to report active terminal ${tileId} to ${encoded}: ${toError(err).message}`,
-              );
-            }),
+  // THE HOST'S ACTIVE-TERMINAL REPORT, DERIVED FROM THE ACTIVE TILE. Every
+  // landing this host makes moves `activeId` — a gesture's, the boot pick's,
+  // the auto-switch's — so no caller has to remember to report, and a landing
+  // that re-states the tile already active reports nothing. A plain effect,
+  // because a report is neither derivable nor state: it writes NOTHING
+  // reactive (the RPC is forked through `runAction`), so there is no frame for
+  // it to tear and no reader of the census waiting on it.
+  createEffect(
+    activeId,
+    (tileId) => {
+      if (tileId === null) return;
+      // Report the active terminal to THIS owner's host for its session
+      // snapshot. A failure here leaves the server's saved-session snapshot
+      // momentarily stale (the NEXT activation re-reports and self-heals), so
+      // this is best-effort — but it must not vanish silently: log it so a
+      // persistent failure is visible rather than a stale restore with no
+      // trace. No toast — this fires on every tile activation, and a
+      // background bookkeeping report is not a user-facing action.
+      runAction(
+        "report active terminal",
+        padiRpcOf(host)
+          .chrome.setActive({ id: tileId })
+          .pipe(
+            Effect.catch((err) =>
+              Effect.sync(() => {
+                console.error(
+                  `hostScope: failed to report active terminal ${tileId} to ${encoded}: ${toError(err).message}`,
+                );
+              }),
+            ),
           ),
-        ),
-    );
-  }
+      );
+    },
+    { name: "reportActiveTerminal" },
+  );
 
   function seedCovers(tileId: TerminalId): boolean {
     return override().focus === undefined && seededPick() === tileId;
@@ -495,7 +511,7 @@ export function createViewState(
    *  the eviction of the tile the answer is about. A derivation recomputes
    *  with no readers, so this box is filled for every retained host scope and
    *  for a drain whose eviction never ran; an unstamped answer was then taken
-   *  by the next unrelated close, which lost its own pan and report to it. A
+   *  by the next unrelated close, which lost its own pan and visit to it. A
    *  mismatch leaves the box alone: the departure it names may still arrive,
    *  and the derivation's other arms clear it on the next census move. */
   function takeAutoSwitch(from: TerminalId): TerminalId | null | undefined {
@@ -505,25 +521,25 @@ export function createViewState(
     return taken.target;
   }
 
-  /** That switch's imperative half: the unread mark, the visit, and the
-   *  host's active-terminal report — because a tile the derivation hands the
-   *  slot to IS the active tile, and the trail's contract is that becoming the
-   *  active tile records a visit. In session the derived MRU would lead with
-   *  it anyway; across a reload the stamp is the only memory of where you
-   *  were, which is what the palette's no-query Enter and the Recent band's
-   *  reserved seat rank by. */
+  /** That switch's imperative half: the unread mark and the visit — because a
+   *  tile the derivation hands the slot to IS the active tile, and the trail's
+   *  contract is that becoming the active tile records a visit. In session the
+   *  derived MRU would lead with it anyway; across a reload the stamp is the
+   *  only memory of where you were, which is what the palette's no-query Enter
+   *  and the Recent band's reserved seat rank by. The host's report is derived
+   *  from the active tile the derivation already moved, so it is not here. */
   function noteAutoSwitch(tileId: TerminalId): void {
     attention.clearUnread(tileId);
-    noteActivation(tileId);
+    noteVisit(tileId);
   }
 
-  /** The same for the boot pick the derivation covers: the mark, the visit and
-   *  the host's report. The visit is what gives a cold-booted tile a stamp to
-   *  come back to on the NEXT boot — the trail is this browser's memory of
-   *  where it has been, not of this session's gestures only. */
+  /** The same for the boot pick the derivation covers: the mark and the visit.
+   *  The visit is what gives a cold-booted tile a stamp to come back to on the
+   *  NEXT boot — the trail is this browser's memory of where it has been, not
+   *  of this session's gestures only. */
   function noteSeededActivation(tileId: TerminalId): void {
     attention.clearUnread(tileId);
-    noteActivation(tileId);
+    noteVisit(tileId);
   }
 
   function reset(): void {

@@ -33,9 +33,10 @@
  *  A suite using this must mock `@kolu/surface/client`'s `unenrolledStreamCall`
  *  to call the procedure it is handed, `../wire`'s `padiMap.entry` to answer the
  *  mirror's entry, and `../hostScope/hostScopes`'s `activeScope` to answer
- *  {@link FleetScope.scope}; and it must build this inside a `createRoot`. A
- *  suite that LANDS focus also reaches `../wire`'s `padiRpcOf`, through the
- *  host's active-terminal report, so its mock must answer that too. */
+ *  {@link FleetScope.scope}; and it must build this inside a `createRoot`. The
+ *  host's active-terminal report is DERIVED from the active tile, so a suite
+ *  whose host HAS one reaches `../wire`'s `padiRpcOf` with no landing of its
+ *  own: its mock must answer that too. */
 
 import { encodeHostKey, LOCAL_HOST } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
