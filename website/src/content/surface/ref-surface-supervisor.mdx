@@ -366,10 +366,10 @@ rules the kit enforces are in
 | [`drainAndAwaitExit(drain: Effect<void>, awaitExit: Effect<void>, { ceilingMs })`](#drainandawaitexitdrain-awaitexit--ceilingms-) | `.` | The drain-and-confirm-exit skeleton both enactments share. |
 | [`ConvergenceAnomaly`](#convergenceanomaly) | `.` | What went wrong, as typed evidence. |
 | [`UnconvergedCause`](#unconvergedcause) | `.` | Why a boot ended unconverged. |
-| [`UnspeakableEvidence` · `unspeakableClause(evidence)`](#unspeakableevidence--unspeakableclauseevidence) | `.` | Why a peer is unspeakable, as data, and its renderer. |
+| [`UnspeakableEvidence` · `unspeakableClause(evidence)` · `unspeakableVerdict(evidence)`](#unspeakableevidence--unspeakableclauseevidence--unspeakableverdictevidence) | `.` | Why a peer is unspeakable, as data, and its two renderers. |
 | [`UnspeakableProtocolError` · `isUnspeakableProtocolError(err)`](#unspeakableprotocolerror--isunspeakableprotocolerrorerr) | `.` | The transport fact raised at either trigger. |
 | [`UnspeakablePeerError` · `isUnspeakablePeerError(err)`](#unspeakablepeererror--isunspeakablepeererrorerr) | `.` | The corroborated verdict, with its two attestations. |
-| [`UNSPEAKABLE_SILENCE_MS`](#unspeakable_silence_ms) | `.` | The silence bound, 8 s. |
+| [`UNSPEAKABLE_SILENCE_MS`](#unspeakable_silence_ms) | `.` | The silence bound, 25 s. |
 | [`contractIsNewer` · `contractIsCompatible` · `buildsMatch`](#contractisnewer--contractiscompatible--buildsmatch) | `.` | The version and build comparisons, re-exported. |
 
 ### `converge(endpoint)`
@@ -525,14 +525,19 @@ with the evidence as data under `unconverged`.
 - It rides a refusal only when the gate stopped naming that pid before the
   takeover could act.
 
-### `UnspeakableEvidence` · `unspeakableClause(evidence)`
+### `UnspeakableEvidence` · `unspeakableClause(evidence)` · `unspeakableVerdict(evidence)`
 
 Why a peer is unspeakable, as data: `{ trigger: "undecodable-frame", frame }` or
 `{ trigger: "silence", silentForMs }`.
 
 - There is no third arm.
-- `unspeakableClause` is shared, so the dial path, the corroboration site and
-  the fold cannot drift in what they tell an operator.
+- `unspeakableClause` says what was observed, and is shared so the dial path,
+  the corroboration site and the fold cannot drift in what they tell an
+  operator.
+- `unspeakableVerdict` says what the corroborated peer means for this
+  supervisor, per trigger: a frame this epoch cannot decode, or a peer that
+  cannot serve it. For `silence` it never asserts a previous epoch, because the
+  probe did not observe one.
 
 ### `UnspeakableProtocolError` · `isUnspeakableProtocolError(err)`
 
@@ -554,12 +559,17 @@ identity law.
 
 ### `UNSPEAKABLE_SILENCE_MS`
 
-The silence bound, 8 s. It is pinned between two facts of the link.
+The silence bound: how long a peer that accepted our connection may say nothing
+before it is classified. It is one ping interval under the hello deadline, and
+far under the link's backstop.
 
-- The link pings every 5 s, and a peer of this epoch pongs *below* its handlers,
-  so a merely slow daemon has still demonstrably spoken.
-- The link's keep-alive backstop ends a silent connection only past 60 s, after
-  which there is nothing left to classify.
+- Silence proves no epoch: a pong is written by the same event loop as every
+  handler, so a stalled daemon of this epoch is silent too.
+- Sitting one interval under the 30 s hello deadline makes the silence timer
+  fire first, so a mute previous-epoch peer is classified rather than failing as
+  a generic probe error.
+- The 60 s keep-alive backstop decides only past it, so there is always
+  something left to classify.
 
 ### `contractIsNewer` · `contractIsCompatible` · `buildsMatch`
 
@@ -579,7 +589,7 @@ who greets whom:
 | Trigger | What happens | Evidence |
 | --- | --- | --- |
 | `undecodable-frame` | The peer speaks first, in a framing we cannot parse. | A bounded, JSON-quoted `frame` excerpt. |
-| `silence` | The peer waits for a greeting in a protocol we do not speak: it accepts the connection, takes our frames, and answers nothing. | `silentForMs`, the bound it stayed mute through. |
+| `silence` | The peer accepts the connection, takes our frames, and answers nothing for the whole bound. | `silentForMs`, the bound it stayed mute through. |
 
 - The `silence` arm is measured against the previous release: its oRPC
   `ServerPeer` waits for its own client hello, our ndjson frames never look like

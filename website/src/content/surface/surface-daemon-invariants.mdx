@@ -252,8 +252,10 @@ convergence carries a third narrowly-typed observation beside "identity" and
 - It is raised at exactly two triggers: the peer speaks first in a framing we
   cannot parse (`undecodable-frame`), or it accepts the connection and says
   nothing for `UNSPEAKABLE_SILENCE_MS` (`silence`).
-- The `silence` trigger is what the previous epoch's server looks like while it
-  waits for its own hello.
+- Silence proves no epoch. The `silence` trigger is what a daemon of the
+  previous epoch looks like while it waits for its own hello, and also what a
+  daemon of this epoch looks like when its event loop has stalled. The bound
+  therefore bounds the wait, not the peer's age.
 - Every other dial failure stays an ordinary `probe-failed`, and `probe-failed`
   is never widened to absorb one.
 
