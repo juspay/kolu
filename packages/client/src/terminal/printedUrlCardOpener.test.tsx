@@ -111,12 +111,26 @@ it("draws the card for a loopback URL and refuses anything else", () => {
   expect(printedUrlCardTarget()?.port, "and so is the target").toBe(5173);
   expect(findings(), "the refusal").toEqual([]);
 
-  // CHANGE 3 — dismissed, then another printed URL opens one.
-  closePrintedUrlCard();
-  flush();
-  expect(drawn(), "dismissed").toEqual([]);
+  // CHANGE 3 — another printed URL in the SAME terminal, with no dismiss in
+  // between: the keyed mount re-creates the card, and the outgoing card's
+  // teardown must leave the target the click just wrote alone.
   openPrintedUrlCard(at("http://127.0.0.1:8080/app", 8080));
   flush();
   expect(drawn(), "the card follows the click").toEqual(["8080"]);
+  expect(printedUrlCardTarget()?.port, "the new target survives").toBe(8080);
   expect(findings(), "the second open").toEqual([]);
+
+  // CHANGE 4 — and a third, still without a dismiss.
+  openPrintedUrlCard(at("http://localhost:9000/", 9000));
+  flush();
+  expect(drawn(), "the third card").toEqual(["9000"]);
+  expect(printedUrlCardTarget()?.port, "the third target").toBe(9000);
+  expect(findings(), "the third open").toEqual([]);
+
+  // The card the terminal owns still goes when the terminal does.
+  dispose?.();
+  dispose = undefined;
+  flush();
+  expect(drawn(), "unmounted").toEqual([]);
+  expect(printedUrlCardTarget(), "and the singleton with it").toBe(null);
 });

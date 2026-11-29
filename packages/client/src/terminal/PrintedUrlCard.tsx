@@ -25,7 +25,6 @@ import {
   createMemo,
   createSignal,
   Match,
-  onCleanup,
   onSettled,
   Show,
   Switch,
@@ -167,11 +166,13 @@ export const PrintedUrlCard: Component<{ target: PrintedUrlCardTarget }> = (
   const pos = () => clampPos(props.target.x, props.target.y, CARD_WIDTH, 160);
 
   // Terminal unmount (host switch, tile kill) drops listeners but the singleton
-  // target would survive — remount would reopen a zombie card. Clear if we own it.
-  onCleanup(() => {
-    if (printedUrlCardTarget()?.terminalId === props.target.terminalId) {
-      closePrintedUrlCard();
-    }
+  // target would survive — remount would reopen a zombie card. Closed on the
+  // way out only when the singleton still holds THIS card's target: the mount
+  // is keyed, so a second printed URL in the same terminal disposes this card
+  // AFTER the new one's target is written, and a terminal-wide match would
+  // clear the click that just opened it.
+  onSettled(() => () => {
+    if (printedUrlCardTarget() === props.target) closePrintedUrlCard();
   });
 
   // Outside click + Escape — same discipline as useAnchoredPopover, but the
