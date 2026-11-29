@@ -428,6 +428,13 @@ export function useRightPanel() {
       | Partial<RightPanelPerTerminalState>
       | ((s: RightPanelDraft) => void),
     rpc: ReturnType<typeof padiRpcOf>,
+    /** Whether this browser already holds an entry for `id`, when the CALLER
+     *  read that in its own tracked phase. An EFFECT-PHASE caller must pass
+     *  it: the draft lookup below is a store read, and a store read in an
+     *  effect's callback is `STRICT_READ_UNTRACKED`. `undefined` means
+     *  "consult the draft", which a tracked caller does for free and which is
+     *  what composes two writes made in one tick. */
+    heldAlready?: boolean,
   ): void {
     // Assigned by the mutator below, which the store setter runs synchronously.
     let written!: RightPanelPerTerminalState;
@@ -439,7 +446,7 @@ export function useRightPanel() {
     // says so: the repair is to move that caller's write to its handler or
     // effect phase, which is why nothing here hides the report.
     setPerTerminal((all) => {
-      const held = all[id];
+      const held = heldAlready === false ? undefined : all[id];
       const state = held ?? plainRecord(base);
       if (typeof update === "function") update(state);
       else Object.assign(state, update);
@@ -702,6 +709,20 @@ export function useRightPanel() {
       if (tileId !== null && stateOf(tileId).collapsed)
         setCollapsed(tileId, false);
     },
+    /** {@link reveal} for a caller inside a Solid effect, whose callback may
+     *  read nothing: the layout fork, the pane's tile and that tile's posture
+     *  are read HERE, and what comes back is the write alone. The pane is
+     *  always NAMED — a plan is made before the focus write it travels with
+     *  lands, so there is no "the active tile" to fall back on. */
+    planReveal: (of: TerminalId): (() => void) => {
+      if (!isDesktop()) return () => setDrawerOpen(true);
+      const tileId = store.containingTile(of);
+      if (tileId === null || !stateOf(tileId).collapsed) return () => {};
+      const rpc = padiRpcOf(activeHost());
+      // COPIED OUT, not the proxy: the actor must read no store leaf.
+      const base = plainRecord(stateOf(tileId));
+      return () => writeFrom(tileId, base, { collapsed: false }, rpc);
+    },
 
     // ── Per-pane task state ──────────────────────────────────────────
     /** DU view of the FOCUSED PANE's active tab — `{ kind: "inspector" }` or
@@ -730,6 +751,14 @@ export function useRightPanel() {
     showInspector: (of?: TerminalId) => {
       if (of === undefined) mutatePane({ activeTab: "inspector" });
       else mutatePanel(of, { activeTab: "inspector" }, activePadiRpc);
+    },
+    /** {@link showInspector} for a caller inside a Solid effect: the merge
+     *  base and the host are read HERE, and the write alone rides what comes
+     *  back. The pane is always NAMED, as it is for the tracked verb. */
+    planShowInspector: (of: TerminalId): (() => void) => {
+      const rpc = padiRpcOf(activeHost());
+      const base = plainRecord(stateOf(of));
+      return () => writeFrom(of, base, { activeTab: "inspector" }, rpc);
     },
     /** Switch the focused pane to the Code tab. When `mode` is omitted, the
      *  persisted `codeMode` is used — this is the round-trip case
@@ -762,6 +791,20 @@ export function useRightPanel() {
         { activeTab: "code", codeMode: mode },
         activePadiRpc,
       );
+    },
+    /** {@link openCodeAt} for a caller inside a Solid effect: the pane's
+     *  current tab and mode (the short-circuit), the merge base and the host
+     *  are read HERE; the write alone rides what comes back. */
+    planOpenCodeAt: (
+      terminalId: TerminalId,
+      mode: CodeTabView,
+    ): (() => void) => {
+      const cur = stateOf(terminalId);
+      if (cur.activeTab === "code" && cur.codeMode === mode) return () => {};
+      const rpc = padiRpcOf(activeHost());
+      const base = plainRecord(cur);
+      return () =>
+        writeFrom(terminalId, base, { activeTab: "code", codeMode: mode }, rpc);
     },
 
     // ── Handing panel state to a terminal that has just appeared ─────
@@ -800,8 +843,11 @@ export function useRightPanel() {
       if (id === fromTile) return () => {};
       const rpc = padiRpcOf(activeHost());
       const seed = { collapsed: stateOf(fromTile).collapsed };
-      const base = stateOf(id);
-      return () => writeFrom(id, base, seed, rpc);
+      // COPIED OUT, and the entry's presence read HERE: the actor must read
+      // no store leaf of its own.
+      const heldAlready = perTerminal[id] !== undefined;
+      const base = plainRecord(stateOf(id));
+      return () => writeFrom(id, base, seed, rpc, heldAlready);
     },
 
     /** Hand `id` the active tab of the terminal it came from — the pane a
@@ -820,6 +866,25 @@ export function useRightPanel() {
         }
         apply(id);
       };
+    },
+
+    /** {@link seedSplitTab} for a caller inside a Solid effect: the arriving
+     *  id is known at plan time (it is the split that landed on the list), so
+     *  every read the seed makes — the source pane's tab, whether this
+     *  browser already holds state for the arrival, whether its record came
+     *  with a panel of its own, and the merge base — happens here, and the
+     *  write alone rides what comes back. */
+    planSeedSplitTab: (
+      fromId: TerminalId | null,
+      id: TerminalId,
+    ): (() => void) => {
+      if (perTerminal[id]) return () => {};
+      if (store.getMetadata(id)?.rightPanel) return planSeedHistory(id);
+      const rpc = padiRpcOf(activeHost());
+      const seed = { activeTab: stateOf(fromId).activeTab };
+      const base = plainRecord(stateOf(id));
+      // `false`: the early return above proved this browser holds no entry.
+      return () => writeFrom(id, base, seed, rpc, false);
     },
 
     /** Seed a terminal's in-memory navigation history from its saved state —

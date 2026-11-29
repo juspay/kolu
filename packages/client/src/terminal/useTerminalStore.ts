@@ -324,9 +324,13 @@ export const useTerminalStore = createSharedRoot(() => {
     // The input-routing target (tile root, or its focused split).
     focusedId,
     // Landing verbs for either a top-level terminal or a split: touch-safe
-    // without panning, or desktop with a centering request.
+    // without panning, or desktop with a centering request. The `plan…`
+    // reader halves are published for callers inside an effect, whose
+    // callback may read nothing (the deep-link router's settle gate).
     focusTerminalSilently,
+    planFocusTerminalSilently,
     focusTerminal,
+    planFocusTerminal,
     focusMainTerminal,
     planFocusMainTerminal,
     // The tiles holding a live arm — the one fold of that question, read by

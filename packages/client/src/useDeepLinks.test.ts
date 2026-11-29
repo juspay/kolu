@@ -37,9 +37,9 @@ describe("deep-link router is view-only (the negative pin)", () => {
     // deliberate edit that should be re-justified against the view-only law.
     for (const allowed of [
       "selectHostTab",
-      "store.focusTerminal",
-      "showInspector",
-      "openInCodeTab",
+      "store.planFocusTerminal",
+      "planShowInspector",
+      "planOpenInCodeTab",
       "openSettings",
     ]) {
       expect(routerSrc).toContain(allowed);
@@ -48,35 +48,37 @@ describe("deep-link router is view-only (the negative pin)", () => {
 });
 
 /** The loop pin: `navigate` is a COMMAND, so it must never run in a TRACKING
- *  scope. It writes reactive state (`setPending`) — run under tracking, a read
- *  of that state subscribes the caller to the very signals navigate writes, and
- *  the app busy-loops re-routing forever after
+ *  scope. It writes reactive state (the route arm) — run under tracking, a
+ *  read of that state subscribes the caller to the very signals navigate
+ *  writes, and the app busy-loops re-routing forever after
  *  the first bridge-delivered link (reproduced deterministically on both CI
  *  platforms; the DL2 repeat-pill e2e leg is the felt symptom).
  *
- *  The preview bridge is the one delivery path with a reactive source, and in
- *  Solid 2 the guarantee is STRUCTURAL: the bridge's `createEffect` reads the
- *  request in its COMPUTE arm and calls `navigateFromExternal` from its EFFECT
- *  arm, which is untracked by construction. Collapsing that split (routing from
- *  the compute arm) must fail THIS test, not resurface as a CI-only e2e red. */
+ *  The preview bridge used to be the one delivery path with a reactive
+ *  source — a signal, an effect watching it, and the command run from a
+ *  settle that effect scheduled. It is a SEAT now: the bridge's listener
+ *  calls the door, which is untracked by construction and has no reactive
+ *  source to loop through. `useDeepLinks.enact.test.ts` drives that door
+ *  three times and counts what each turn did; this pin keeps the structure
+ *  from growing one back. */
 describe("navigate is a command — it runs untracked (the loop pin)", () => {
-  it("routes the bridge request from the effect arm, never the compute arm", () => {
+  it("routes a bridge request through a seat, never a watched signal", () => {
     const start = routerSrc.indexOf("// (d) the preview bridge");
     expect(start).toBeGreaterThan(-1);
-    // The bridge arm runs to the PWA-launch arm that follows it. (Its own
-    // routing call sits inside an `onSettled` in the effect arm, so the slice
-    // must not stop at the first `onSettled(`.)
     const bridge = routerSrc.slice(
       start,
       routerSrc.indexOf("(c) PWA launch", start),
     );
-    // The compute arm reads the request and NOTHING else; the hash is handed to
-    // the effect arm, which is where the command runs.
-    expect(bridge).toContain("() => externalNavRequest(),");
-    const compute = bridge.indexOf("() => externalNavRequest(),");
-    const routed = bridge.indexOf("navigateFromExternal(hash)");
-    expect(routed).toBeGreaterThan(compute);
-    expect(bridge).toContain("(hash) => {");
+    // The door is handed the router's own routing function, and nothing
+    // watches a request signal to run it later. (The slice runs to the
+    // PWA-launch arm, whose own `onSettled` opens before its comment.)
+    expect(bridge).toContain("routeExternalHash = navigateFromExternal;");
+    expect(bridge).not.toMatch(/createEffect|createSignal/);
+    expect(routerSrc).not.toContain("externalNavRequest");
+    // One door, called by the public request — no second path to drift.
+    expect(routerSrc).toMatch(
+      /export function requestDeepLinkNavigation\(hash: string\): void \{[\s\S]*?routeExternalHash\(hash\);/,
+    );
   });
 
   it("keeps navigate itself free of tracking scopes", () => {
@@ -275,10 +277,10 @@ describe("verdict-time stamping contract (#1900 R1 / codex F4)", () => {
     expect((routerSrc.match(/\bdisarmResolved\(\);/g) ?? []).length).toBe(5);
   });
 
-  it("stamps the ENACTED path only AFTER enact returns (retryable on throw)", () => {
-    expect(routerSrc).toMatch(
-      /enact\(route, target\);\s*stampEntryRouted\(\);/s,
-    );
+  it("stamps the ENACTED path only AFTER the enact returns (retryable on throw)", () => {
+    // The arm applies the plan the compute made, then stamps — a view seam
+    // that throws leaves the entry unstamped and the link retryable.
+    expect(routerSrc).toMatch(/apply\(\);\s*stampEntryRouted\(\);/s);
   });
 
   it("navigate's leading supersession is BARE (disarmInFlightRoute, never stamps)", () => {

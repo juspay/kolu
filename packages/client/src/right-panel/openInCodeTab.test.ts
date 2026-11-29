@@ -1,16 +1,25 @@
 import { flush } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// The door is PLANNED and then applied: every read it makes happens when the
+// plan is made, so a caller inside an effect can plan in its compute. The
+// doubles are the plan halves, each handing back the write it decided.
 const h = vi.hoisted(() => ({
+  planFocusTerminalSilently: vi.fn(),
   focusTerminalSilently: vi.fn(),
   getMetadata: vi.fn(),
+  planOpenCodeAt: vi.fn(),
   openCodeAt: vi.fn(),
+  planReveal: vi.fn(),
   reveal: vi.fn(),
 }));
 
 vi.mock("../terminal/useTerminalStore", () => ({
   useTerminalStore: () => ({
-    focusTerminalSilently: h.focusTerminalSilently,
+    planFocusTerminalSilently: (id: string) => {
+      h.planFocusTerminalSilently(id);
+      return { tile: id, land: () => h.focusTerminalSilently(id) };
+    },
     getMetadata: h.getMetadata,
   }),
 }));
@@ -21,15 +30,25 @@ vi.mock("../wire", () => ({
 
 vi.mock("./useRightPanel", () => ({
   useRightPanel: () => ({
-    openCodeAt: h.openCodeAt,
-    reveal: h.reveal,
+    planOpenCodeAt: (id: string, mode: string) => {
+      h.planOpenCodeAt(id, mode);
+      return () => h.openCodeAt(id, mode);
+    },
+    planReveal: (id: string) => {
+      h.planReveal(id);
+      return () => h.reveal(id);
+    },
   }),
 }));
 
 import { paneCodeOwner } from "./hostCodeTab";
 import { codeOwner } from "../code-view/codeTabOpenController";
 import { createCodeDoor } from "../code-view/codeDoor";
-import { openInCodeTab, pendingOpen } from "./openInCodeTab";
+import {
+  openInCodeTab,
+  pendingOpen,
+  planOpenInCodeTab,
+} from "./openInCodeTab";
 
 describe("openInCodeTab", () => {
   beforeEach(() => {
@@ -39,6 +58,34 @@ describe("openInCodeTab", () => {
       parentId: null,
       git: { kind: "repo", info: { repoRoot: "/repo" } },
     });
+  });
+
+  it("reads when the plan is made and writes only when it is applied", () => {
+    // The deep-link gate plans in its effect's COMPUTE, where a read belongs,
+    // and applies in the arm, where a read would be a strict one.
+    const apply = planOpenInCodeTab({
+      terminalId: "terminal-b",
+      ref: { path: "new.ts", startLine: 1, endLine: 1 },
+      targetMode: "browse",
+    });
+    expect(h.getMetadata).toHaveBeenCalledWith("terminal-b");
+    expect(h.planFocusTerminalSilently).toHaveBeenCalledWith("terminal-b");
+    expect(h.planOpenCodeAt).toHaveBeenCalledWith("terminal-b", "browse");
+    expect(h.planReveal).toHaveBeenCalledWith("terminal-b");
+    // Nothing has been written yet — not the focus, not the tab, not the
+    // visibility, not the request.
+    expect(h.focusTerminalSilently).not.toHaveBeenCalled();
+    expect(h.openCodeAt).not.toHaveBeenCalled();
+    expect(h.reveal).not.toHaveBeenCalled();
+    flush();
+    expect(pendingOpen()?.ref.path).not.toBe("new.ts");
+
+    apply();
+    expect(h.focusTerminalSilently).toHaveBeenCalledWith("terminal-b");
+    expect(h.openCodeAt).toHaveBeenCalledWith("terminal-b", "browse");
+    expect(h.reveal).toHaveBeenCalledExactlyOnceWith("terminal-b");
+    flush();
+    expect(pendingOpen()?.ref.path).toBe("new.ts");
   });
 
   it("names the issuing terminal in every write it makes", () => {

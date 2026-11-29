@@ -38,7 +38,7 @@ import { type DeepLink, type ParsedDeepLink, parseDeepLink } from "./deepLink";
 import { setDeepLinkFocusIntent } from "./deepLinkFocusIntent";
 import { selectHostTab } from "./host/selectHostTab";
 import { listIsAuthoritative } from "./kaval/useDaemonStatus";
-import { openInCodeTab } from "./right-panel/openInCodeTab";
+import { planOpenInCodeTab } from "./right-panel/openInCodeTab";
 import { useRightPanel } from "./right-panel/useRightPanel";
 import { openSettings } from "./settings/useSettingsOpen";
 import { useTerminalStore } from "./terminal/useTerminalStore";
@@ -91,20 +91,30 @@ interface LaunchQueue {
   setConsumer(consumer: (params: LaunchParams) => void): void;
 }
 
-/** A `#/…` hash handed in from OUTSIDE the URL — today the Code-tab preview
- *  bridge (a deep link clicked inside the sandboxed iframe, which can't
- *  navigate the parent itself). `equals: false` so re-requesting the SAME hash
- *  re-routes (clicking the same dashboard pill twice must refocus both times).
- *  The hook consumes it through `navigateFromExternal` — the same pipeline as
- *  a PWA launch — so an invalid hash toasts exactly as a typed URL would. The
- *  setter IS the public request API (`requestDeepLinkNavigation`) — the house
- *  convention for module-singleton seams (`setActiveHost` is likewise a raw
- *  exported setter), so there is no single-caller wrapper to drift. */
-const [externalNavRequest, requestDeepLinkNavigation] = createSignal<
-  string | null
->(null, { equals: false });
+/** THE DOOR FOR A `#/…` HASH FROM OUTSIDE THE URL — today the Code-tab
+ *  preview bridge (a deep link clicked inside the sandboxed iframe, which
+ *  can't navigate the parent itself), seated by the mounted router for its
+ *  life. The hash takes the same pipeline as a PWA launch
+ *  (`navigateFromExternal`), so an invalid one toasts exactly as a typed URL
+ *  would, and the SAME hash requested twice routes twice (clicking the same
+ *  dashboard pill must refocus both times).
+ *
+ *  A SEAT, not a signal an effect watches: routing is a one-shot command, so
+ *  it runs in the handler that raises it — the iframe's message listener,
+ *  which is outside the graph and is what keeps `navigate` untracked (the
+ *  loop pin) — rather than a flush later. */
+let routeExternalHash: ((hash: string) => void) | null = null;
 
-export { requestDeepLinkNavigation };
+/** Route a hash handed in from outside the address bar. Throws when no
+ *  router is mounted: a link that silently does nothing is the very defect
+ *  this channel exists to prevent. */
+export function requestDeepLinkNavigation(hash: string): void {
+  if (routeExternalHash === null)
+    throw new Error(
+      `requestDeepLinkNavigation(${hash}): no deep-link router is mounted`,
+    );
+  routeExternalHash(hash);
+}
 
 export function useDeepLinks(): void {
   const store = useTerminalStore();
@@ -185,9 +195,17 @@ export function useDeepLinks(): void {
     },
   );
 
-  /** Enact a terminal route once its target is known to exist. View-only:
-   *  focus the terminal through the shared landing verb, then open the requested
-   *  right-panel tab. Calls NO mutating verb.
+  /** PLAN the enact of a terminal route whose target is known to exist:
+   *  every read it needs is taken HERE, where the settle gate reaches its
+   *  verdict, and what comes back is the writes alone, for the gate's effect
+   *  phase to apply. The phases are split because an effect callback may
+   *  read no reactive state — Solid's answer to a read a side effect needs
+   *  is to take it in the compute — and each view seam it drives (the
+   *  landing, the panel's tab, its visibility, the Code door) reads: the
+   *  terminal's record, the pane's place, the layout.
+   *
+   *  View-only: focus the terminal through the shared landing verb, then
+   *  open the requested right-panel tab. Calls NO mutating verb.
    *
    *  `target` carries the TARGET terminal's own facts — a split addresses its OWN
    *  panel content and resolves its path against its OWN repo: a `code` route on
@@ -198,11 +216,11 @@ export function useDeepLinks(): void {
    *  pane's tile panel / opens the drawer.) A null repoRoot at a `code` enact is
    *  an internal invariant break (crash loudly), not a reachable "no repo" path
    *  (that toasts from the backstop). */
-  function enact(route: TerminalRoute, target: TargetFacts): void {
+  function planEnact(route: TerminalRoute, target: TargetFacts): () => void {
     const id = route.terminalId;
-    store.focusTerminal(id);
-    match(route)
-      .with({ kind: "terminal" }, () => {})
+    const land = store.planFocusTerminal(id);
+    return match(route)
+      .with({ kind: "terminal" }, () => land)
       .with({ kind: "inspector" }, () => {
         // `showInspector` only selects the tab — `reveal` is the separate
         // visibility action, so a collapsed desktop panel / closed touch drawer
@@ -210,15 +228,20 @@ export function useDeepLinks(): void {
         // route's terminal: the focus written a line above only lands on the
         // next flush, so a verb left to read the focused pane would act on the
         // pane the user was on before the link.
-        rightPanel.showInspector(id);
-        rightPanel.reveal(id);
+        const showInspector = rightPanel.planShowInspector(id);
+        const reveal = rightPanel.planReveal(id);
+        return () => {
+          land();
+          showInspector();
+          reveal();
+        };
       })
       .with({ kind: "code" }, (r) => {
         if (target.gitKind !== "repo")
           throw new Error(
             `deep-link: code route enacted on a terminal whose git is ${target.gitKind}`,
           );
-        openInCodeTab({
+        const open = planOpenInCodeTab({
           terminalId: id,
           ref: { path: r.path, startLine: r.line, endLine: r.line },
           cwd: target.cwd,
@@ -227,6 +250,10 @@ export function useDeepLinks(): void {
           // terminal-printed basename — resolve it exactly or fail loud.
           allowBasenameFallback: false,
         });
+        return () => {
+          land();
+          open();
+        };
       })
       .exhaustive();
   }
@@ -305,7 +332,8 @@ export function useDeepLinks(): void {
    *  very signals navigate writes and the app would busy-loop re-routing after
    *  the first bridge-delivered link (reproduced deterministically on both CI
    *  platforms). All four delivery paths are untracked by construction: the
-   *  preview bridge calls it from an effect's EFFECT phase, the PWA launch from
+   *  preview bridge calls it from the iframe's message listener (through the
+   *  door `requestDeepLinkNavigation` seats), the PWA launch from
    *  `onSettled`, and the boot parse / `hashchange` gate from plain callbacks. */
   function navigate(link: ParsedDeepLink): void {
     // A terminal route DEFERS its consumed-command stamp to when it RESOLVES
@@ -361,15 +389,17 @@ export function useDeepLinks(): void {
     return route.kind === "code" && gitKind === "unresolved";
   }
 
-  /** What the settle gate decided THIS run — every reactive fact already read,
-   *  so the effect phase only acts. `wait` is the "nothing to do yet" answer. */
+  /** What the settle gate decided THIS run — every reactive fact already
+   *  read, so the effect phase only acts. `wait` is the "nothing to do yet"
+   *  answer; an `enact` carries the view writes as a closure its reads are
+   *  already behind ({@link planEnact}). */
   type SettleVerdict =
     | { kind: "wait" }
     | { kind: "superseded" }
     | { kind: "listError"; message: string }
     | { kind: "gone"; host: string }
     | { kind: "noRepo" }
-    | { kind: "enact"; route: TerminalRoute; target: TargetFacts };
+    | { kind: "enact"; apply: () => void };
   const WAIT: SettleVerdict = { kind: "wait" };
 
   // The settle-then-verdict effect (CodeTab's `pendingOpen` precedent, over
@@ -430,7 +460,7 @@ export function useDeepLinks(): void {
       // The sensor answered: no repo. A verdict, not a wait — say so now.
       if (route.kind === "code" && facts.gitKind === "none")
         return { kind: "noRepo" };
-      return { kind: "enact", route, target: facts };
+      return { kind: "enact", apply: planEnact(route, facts) };
     },
     (verdict) => {
       match(verdict)
@@ -463,7 +493,7 @@ export function useDeepLinks(): void {
             "Couldn't open that file — that terminal isn't in a git repository.",
           );
         })
-        .with({ kind: "enact" }, ({ route, target }) => {
+        .with({ kind: "enact" }, ({ apply }) => {
           // The ONLY non-disarming resolution: an ENACTED route's intent survives
           // so cold-boot hydration keeps the reached view. Mark the route no
           // longer in flight FIRST (so a throwing enact can't leave the gate
@@ -473,14 +503,12 @@ export function useDeepLinks(): void {
           // stamped-but-un-enacted (the exact state #1900 R1 prevents). Never
           // `disarmResolved` here — that would clear the surviving intent.
           //
-          // The enact itself runs at the settle that follows: it drives view seams
-          // (focus, panel reveal, the Code tab) that consult reactive state, which
-          // an effect callback is the wrong scope to read in.
+          // The enact is the plan the compute made, so this arm only writes:
+          // the landing, the panel's tab, its visibility and the Code door's
+          // raise, in the flush the verdict was reached in.
           armedRoute = null;
-          onSettled(() => {
-            enact(route, target);
-            stampEntryRouted();
-          });
+          apply();
+          stampEntryRouted();
         })
         .exhaustive();
     },
@@ -549,23 +577,21 @@ export function useDeepLinks(): void {
 
   // (d) the preview bridge — a kolu deep link clicked inside the Code-tab
   // preview iframe (see `requestDeepLinkNavigation`). The sandbox can't
-  // navigate the parent, so the bridge posts the hash here; it takes the same
-  // external pipeline as a PWA launch, so an invalid hash toasts exactly as a
-  // typed URL would.
-  createEffect(
-    () => externalNavRequest(),
-    (hash) => {
-      if (hash === null) return;
-      // Routing is a COMMAND that consults current state (the settings drawer's
-      // breakpoint, the active host, the works mirror) through the view seams it
-      // calls. An effect callback is a strict-read window, so the command runs at
-      // the settle that follows — the same scope the PWA-launch arm already uses,
-      // and still this turn.
-      onSettled(() => {
-        navigateFromExternal(hash);
-      });
-    },
-  );
+  // navigate the parent, so the bridge posts the hash to the door above; it
+  // takes the same external pipeline as a PWA launch, so an invalid hash
+  // toasts exactly as a typed URL would.
+  //
+  // SEATED, not watched. Routing is a COMMAND that consults current state
+  // (the settings drawer's breakpoint, the active host, the works mirror)
+  // through the view seams it calls, and it runs in the listener that raised
+  // it — a one-shot side effect is just called (Solid's `MISSING_EFFECT_FN`
+  // text), not written into a signal for an effect to watch and a settle to
+  // run. That listener is outside the graph, which is what keeps `navigate`
+  // untracked (the loop pin).
+  routeExternalHash = navigateFromExternal;
+  onSettled(() => () => {
+    routeExternalHash = null;
+  });
 
   onSettled(() => {
     // (c) PWA launch (Chromium): a focus-existing launch hands the URL here,

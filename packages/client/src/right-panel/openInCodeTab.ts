@@ -65,6 +65,15 @@ export const pendingOpen = cell.pending;
  *  terminal would resolve the path in the wrong repository. (Visibility is the
  *  one tile-wide act: `reveal` is handed the same pane and resolves its tile.) */
 export function openInCodeTab(req: OpenInCodeTabInput): void {
+  planOpenInCodeTab(req)();
+}
+
+/** {@link openInCodeTab} in two halves, for a caller inside a Solid effect
+ *  whose callback may read nothing (the deep-link router's settle gate):
+ *  every read the open makes — the target's record and repo root, the active
+ *  host, the pane's current tab and its merge base, the tile's posture —
+ *  happens HERE, and what comes back is the four writes and the raise. */
+export function planOpenInCodeTab(req: OpenInCodeTabInput): () => void {
   const rp = useRightPanel();
   const terminals = useTerminalStore();
   const target = terminals.getMetadata(req.terminalId);
@@ -88,13 +97,18 @@ export function openInCodeTab(req: OpenInCodeTabInput): void {
       mode: req.targetMode,
     },
   };
-  terminals.focusTerminalSilently(req.terminalId);
-  rp.openCodeAt(req.terminalId, request.scope.mode);
-  rp.reveal(req.terminalId);
-  // LAST, and through the cell: the view's landing runs here, in this
-  // handler, so an open it can answer off the inventory it already holds is
-  // the same frame as the four writes above.
-  cell.raise(request);
+  const land = terminals.planFocusTerminalSilently(req.terminalId).land;
+  const openCode = rp.planOpenCodeAt(req.terminalId, request.scope.mode);
+  const reveal = rp.planReveal(req.terminalId);
+  return () => {
+    land();
+    openCode();
+    reveal();
+    // LAST, and through the cell: the view's landing runs here, in the turn
+    // the request was raised, so an open it can answer off the inventory it
+    // already holds is the same frame as the four writes above.
+    cell.raise(request);
+  };
 }
 
 /** The Right panel's door, as its Code view is handed it — and as a reader
