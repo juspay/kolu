@@ -78,7 +78,10 @@ import {
   processIdentityAsync,
 } from "osfacts-client";
 import { drainResidentOnAgentToolsBakeDrift } from "../agentToolsBake.ts";
-import { padiConvergencePolicy } from "../convergencePolicy.ts";
+import {
+  PADI_SOCKET_READY_MS,
+  padiConvergencePolicy,
+} from "../convergencePolicy.ts";
 import { currentPadiBuildId } from "./buildId.ts";
 import { spawnDetachedPadi } from "./detachedDaemon.ts";
 
@@ -160,6 +163,9 @@ export function convergeStdioFront(
       hostId: "padi-stdio-front",
       home,
       policy: padiConvergencePolicy(currentPadiBuildId()),
+      // padi converges its kaval BEFORE it binds, so its socket can be up to one
+      // silence bound and one kill later than a plain daemon's. Derived in padi.
+      socketReadyMs: PADI_SOCKET_READY_MS,
       probe,
       readProcessIdentity: (pid) => processIdentityAsync(osfactsBin, pid),
       readSocketHolders: osfactsSocketHolders(osfactsBin),

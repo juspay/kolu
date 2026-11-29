@@ -50,6 +50,7 @@ import { DaemonContractSkewError } from "@kolu/surface-daemon-supervisor";
 import { Effect, Stream } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { TerminalAttachFrame } from "./endpoint.ts";
+import { PADI_SOCKET_READY_MS } from "./convergencePolicy.ts";
 import { type KavalProbe, probeKavalStatus } from "./hostInventory.ts";
 import { padiKavalSocketPath } from "./stateRoot.ts";
 
@@ -850,6 +851,56 @@ describeDaemon("padi the process — dial acceptance", () => {
       .map((name) => readFileSync(join(stateRoot, name), "utf8"))
       .filter((text) => text.includes("TOOK OVER"));
     expect(takeovers).toEqual([]);
+  }, 120_000);
+
+  /**
+   * padi converges its kaval BEFORE it binds its socket, so a padi started
+   * against a kaval that is silent for the whole bound can be a silence bound
+   * and a kill later than a plain daemon (measured: 27.3 s against the default
+   * 30 s). Its spawners now pass `PADI_SOCKET_READY_MS`; this asserts the
+   * budget's MARGIN, not merely that it eventually came up — on a 30-second
+   * budget the boot below would be one bad second from the spawner's timeout.
+   */
+  it("padi binds within its spawner's budget when its kaval is silent for the whole bound", async () => {
+    const stateRoot = makeStateRoot();
+    const p1 = await startPadi(stateRoot);
+    const kavalGate = join(dirname(p1.kavalSocket), "kaval.pid");
+    await waitUntil(
+      () => gatePid(kavalGate) !== undefined,
+      15_000,
+      "kaval never came up under the first padi",
+    );
+    const kavalPid = gatePid(kavalGate);
+    if (kavalPid === undefined) throw new Error("no kaval pid");
+
+    p1.child.kill("SIGTERM");
+    await p1.exited;
+
+    // Left stopped: the second padi must classify it (the full 25 s silence
+    // bound), kill it, spawn a fresh one, and only then bind.
+    process.kill(kavalPid, "SIGSTOP");
+    const spawnedAt = Date.now();
+    try {
+      const p2 = await startPadi(stateRoot, PADI_SOCKET_READY_MS);
+      const upMs = Date.now() - spawnedAt;
+      expect(gatePid(kavalGate)).not.toBe(kavalPid);
+      expect(PADI_SOCKET_READY_MS - upMs).toBeGreaterThanOrEqual(10_000);
+      // …and it serves, not merely listens.
+      const c = await connect(p2.socketPath);
+      await Effect.runPromise(c.client.control.surface.core.hello());
+      await c.dispose();
+    } finally {
+      try {
+        process.kill(kavalPid, "SIGCONT");
+      } catch {
+        // Already reaped by the takeover — the expected path.
+      }
+      try {
+        process.kill(kavalPid, "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    }
   }, 120_000);
 });
 

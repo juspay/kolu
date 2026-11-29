@@ -143,6 +143,12 @@ export type ReadProcessIdentityAsync = (
   pid: number,
 ) => Effect.Effect<ProcessIdentity | undefined, OsfactsClientError>;
 
+/** How long a freshly spawned daemon's socket gets to start accepting, by
+ *  default. A daemon that does no work before it binds needs no more; a daemon
+ *  that CONVERGES a child of its own first (padi's kaval) passes a larger
+ *  `socketReadyMs` derived in the package that owns that fact. */
+export const DEFAULT_SOCKET_READY_MS = 30_000;
+
 export type ConnectedEndpointStatus<I, M = undefined> = {
   state: "connected";
   /** The daemon's self-declared identity. */
@@ -410,7 +416,9 @@ export interface EndpointSpec<
   /** Called on every state transition — the supervisor publishes it. */
   onStatus(hostId: string, status: EndpointStatus<I, M>): void;
   /** Ceiling for the freshly-spawned daemon's socket to start accepting.
-   *  Default 30_000ms. */
+   *  Default {@link DEFAULT_SOCKET_READY_MS}. A daemon that converges a child
+   *  of its own before it binds (padi's kaval) needs more than this default —
+   *  the daemon package that owns that fact derives a larger one. */
   socketReadyMs?: number;
   /** Socket-readiness poll spacing. Default 50ms. */
   socketPollMs?: number;
@@ -574,7 +582,7 @@ export function createEndpoint<
   M = undefined,
   Cap extends DrainCapability = DrainCapability,
 >(spec: EndpointSpec<C, I, M, Cap>): Endpoint<C, I, M, Cap> {
-  const socketReadyMs = spec.socketReadyMs ?? 30_000;
+  const socketReadyMs = spec.socketReadyMs ?? DEFAULT_SOCKET_READY_MS;
   const socketPollMs = spec.socketPollMs ?? 50;
   const adoptConnectAttempts = spec.adoptConnectAttempts ?? 3;
   const adoptConnectRetryMs = spec.adoptConnectRetryMs ?? 100;

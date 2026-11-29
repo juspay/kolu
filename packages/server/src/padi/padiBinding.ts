@@ -106,6 +106,7 @@ import { log } from "../log.ts";
 import {
   drainViaControlCore,
   PADI_DRAIN_TEARDOWN_CEILING_MS,
+  PADI_SOCKET_READY_MS,
   padiConvergencePolicy,
 } from "./padiConvergence.ts";
 import { asPadiSession, type PadiSession } from "./padiSession.ts";
@@ -697,6 +698,9 @@ export function ensurePadiBindingWith(
     // Policy stated once — baked identity + Cap-gated budget. The only boot verb is
     // `converge(ep)`; boot methods are internal.
     policy: deps.policy,
+    // padi converges its kaval BEFORE it binds, so its socket can be up to one
+    // silence bound and one kill later than a plain daemon's. Derived in padi.
+    socketReadyMs: PADI_SOCKET_READY_MS,
     probe: (socketPath) => deps.probe(socketPath),
     driver,
     // the framework hands you the path

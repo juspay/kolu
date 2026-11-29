@@ -82,6 +82,7 @@ handshaken connection, and reports what it finds while it does.
 | [`recycle(endpoint, steps)` · `serializeRestart(endpoint)`](#recycleendpoint-steps--serializerestartendpoint) | `.` | The restart sequence, and its single-flight trigger. |
 | [`waitForPidGone(pid, opts?)`](#waitforpidgonepid-opts) | `.` | Polls until a pid is reaped. |
 | [`reapHolder(pid, readProcessState, opts?)`](#reapholderpid-readprocessstate-opts) | `.` | The two-deadline stop every kill site shares. |
+| [`DEFAULT_SOCKET_READY_MS`](#default_socket_ready_ms) | `.` | How long a spawned daemon's socket gets to come up, by default. |
 | [`ReadSocketHolders`](#readsocketholders) | `.` | The type of the socket-holder inject. |
 | [`ReadProcessState`](#readprocessstate) | `.` | The type of the process-state inject. |
 | [`SocketOccupancy` · `SocketHolder`](#socketoccupancy--socketholder) | `.` | The three-way answer to "who holds this socket?". |
@@ -107,6 +108,7 @@ Builds the state machine and returns an unforgeable public `Endpoint`.
 | `policy` | Your whole convergence surface: who I am, and how I converge. |
 | `probe` | The convergence probe, usually [`probeDaemonIdentity`](#probedaemonidentityoptssocketpath). |
 | `connect` | Receives the socket path from the framework, so callers never re-thread it. |
+| `socketReadyMs` | Ceiling for a freshly spawned daemon's socket to start accepting. Default [`DEFAULT_SOCKET_READY_MS`](#default_socket_ready_ms) (30 s). A daemon that converges a child of its own before it binds passes a larger budget. |
 
 - All three OS-fact readers are required, never defaulted, because the endpoint
   performs no platform traversal of its own.
@@ -242,6 +244,15 @@ supervisor kill site shares.
   `"SIGKILL"` on escalation, or `"SIGKILL"` alone for a stopped holder. It is
   the one place a caller can log who stopped a daemon and with what, because a
   process cannot see the sender of a signal it receives.
+
+### `DEFAULT_SOCKET_READY_MS`
+
+How long a freshly spawned daemon's socket gets to start accepting, by default:
+30 s. It is the default for `createEndpoint`'s `socketReadyMs`.
+
+- A daemon that does no work before it binds needs no more than this.
+- A daemon that converges a child of its own first (padi's kaval) passes a
+  larger `socketReadyMs` derived in the package that owns that fact.
 
 ### `ReadSocketHolders`
 

@@ -103,17 +103,21 @@ export type SshProv = "probing" | "provisioning";
  *     shutdown; it stays the budget because it still bounds that case.
  *   -  30_000ms — the endpoint's `socketReadyMs`: the replacement daemon binding
  *     its socket.
+ *   -  30_000ms — the same again, NESTED: a daemon that converges a child of its
+ *     own before it binds (padi's kaval) takes its own `socketReadyMs` first, so
+ *     its spawner waits twice. padi derives that larger budget
+ *     (`PADI_SOCKET_READY_MS`), and this sum must cover it.
  *   -  25_000ms — `UNSPEAKABLE_SILENCE_MS`: the probe's silence deadline, the
  *     longest a single classification pass can take before it decides.
  *   -  10_000ms — `frontDaemonOverStdio`'s `DEFAULT_DAEMON_WAIT_MS`: the front
  *     polling for the daemon's socket after it spawns one.
  *
- * = 190_000ms worst case, rounded up to 200_000 for the ssh round-trips and
+ * = 220_000ms worst case, rounded up to 230_000 for the ssh round-trips and
  * process-start latency that sit between them. Anything slower than a few
  * minutes is not a slow takeover, it is a host that is not going to converge —
  * and saying so terminally beats an eternal spinner.
  */
-const AGENT_READINESS_DEADLINE_MS = 200_000;
+const AGENT_READINESS_DEADLINE_MS = 230_000;
 
 /** The owning dial context a deferred derivation resolver may consume.
  *
