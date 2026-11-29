@@ -64,6 +64,7 @@ import {
   Switch,
   untrack,
 } from "solid-js";
+import { createEdgeState } from "../createEdgeState";
 import { elapsedSince } from "../time/duration";
 import WorkSubtitle from "./WorkSubtitle";
 import { useShown, useShownClock } from "../ui/shown";
@@ -262,72 +263,37 @@ const WorkCard: Component<{
    *  press that picked it: a work unpicked forgets both, so the next time it
    *  is picked it follows the work again.
    *
-   *  DERIVED ON THE PICK EDGE, not reset from an effect's apply arm. Both
+   *  DERIVED ON THE PICK EDGE, not reset from an effect's apply arm — see
+   *  `createEdgeState`, which owns that mechanism and the reason for it. Both
    *  facts are "what has been pressed since this work was picked", and the
    *  pick is the very thing their readers fold them with: `shownStage()` and
    *  `shownVisit()` read `isOpen()` AND `view()`, which is `pressed()` and
-   *  `whole()`. Written from an effect, an unpick RELAYED itself — the map's
-   *  boxes and the timeline ran once in the flush the pick changed, against
-   *  the stage still pressed, and again once the reset landed, which Solid
-   *  grades `EFFECT_RELAY_TEAR` and warns about from the third sighting. As
-   *  writable memos keyed on the edge (the palette's `onOpenEdge` idiom) the
-   *  forgetting arrives in the SAME flush as the unpick, while a press on the
-   *  map or the trail still writes them. `open` rides along as the edge's
-   *  memory: the derivation sees only `prev`. */
-  interface PickEdge<T> {
-    readonly open: boolean;
-    readonly value: T;
-  }
-  function onPickEdge<T>(
-    name: string,
-    /** What this work shows while it is not picked. */
-    empty: T,
-    seed: T,
-    /** Is a write asking for what the edge already holds? A plain signal —
-     *  what master held these in — drops such a write, and the composite
-     *  must too: a state object minted per write would otherwise wake the
-     *  published memo for nothing, and a child reporting a value back would
-     *  make that a loop (review 64 §6). */
-    same: (a: T, b: T) => boolean = Object.is,
-  ): [Accessor<T>, (value: T | ((was: T) => T)) => void] {
-    const [state, setState] = createSignal<PickEdge<T>>(
-      (prev = { open: untrack(isOpen), value: seed }): PickEdge<T> => {
-        const open = isOpen();
-        if (open === prev.open) return prev;
-        // A pick keeps what the press that made it wrote; an unpick forgets.
-        return { open, value: open ? prev.value : empty };
-      },
-      { name: `${name}Edge` },
-    );
-    // A memo, so a reader wakes for a CHANGED value and not for an edge that
-    // left it alone (a pick keeps the stage its own press asked for).
-    return [
-      createMemo(() => state().value, { name }),
-      (value: T | ((was: T) => T)) => {
-        setState((prev) => {
-          const next =
-            typeof value === "function"
-              ? (value as (was: T) => T)(prev.value)
-              : value;
-          return same(next, prev.value) ? prev : { ...prev, value: next };
-        });
-      },
-    ];
-  }
-  const [pressed, setPressed] = onPickEdge<TimelinePick | undefined>(
+   *  `whole()`. The forgetting therefore arrives in the SAME flush as the
+   *  unpick, while a press on the map or the trail still writes them. */
+  const [pressed, setPressed] = createEdgeState<TimelinePick | undefined>(
     "workCardPressed",
-    undefined,
-    // READ ONCE, deliberately: the seed is the press that picked this work,
-    // and a later press writes this derivation rather than re-seeding it.
-    untrack(() => {
-      const asked = stageAskedFor();
-      return isOpen() && asked !== undefined
-        ? { kind: "stage", stage: asked }
-        : undefined;
-    }),
+    isOpen,
+    {
+      open: untrack(isOpen),
+      // READ ONCE, deliberately: the seed is the press that picked this work,
+      // and a later press writes this derivation rather than re-seeding it.
+      value: untrack(() => {
+        const asked = stageAskedFor();
+        return isOpen() && asked !== undefined
+          ? { kind: "stage", stage: asked }
+          : undefined;
+      }),
+    },
+    // A pick keeps what the press that made it wrote; an unpick forgets.
+    (prev, open) => (open ? prev : undefined),
     samePick,
   );
-  const [whole, setWhole] = onPickEdge("workCardWhole", false, false);
+  const [whole, setWhole] = createEdgeState<boolean>(
+    "workCardWhole",
+    isOpen,
+    { open: untrack(isOpen), value: false },
+    (prev, open) => (open ? prev : false),
+  );
   /** ... read ONCE per redraw, for the map, the trail and the timeline. */
   const view = createMemo(() =>
     timelineShown(record(), read(), pressed(), whole()),

@@ -24,6 +24,7 @@ import {
   Show,
   untrack,
 } from "solid-js";
+import { createEdgeState } from "./createEdgeState";
 import { createKeySelector } from "./createKeySelector";
 import { match } from "ts-pattern";
 import { hostHue, hostLabel } from "./host/hostChipTone";
@@ -435,61 +436,26 @@ const CommandPalette: Component<{
    *  the input the palette actually means. */
   const [inputRef, setInputRef] = createSignal<HTMLInputElement>();
   let listEl!: HTMLDivElement;
-  /** THE OPEN EDGE'S RESETS, DERIVED. Each of these facts is "what the user
-   *  has done since the palette opened", so an open is where it goes back to
-   *  nothing. Written from the lifecycle effect's apply arm they would RELAY
-   *  the open: corvu's own dismiss effect and every memo reading `props.open`
-   *  run once in the flush `open` changed — against the previous tip and
-   *  hover arm, and the query, whose SECOND edge (the trim) spells it out
-   *  below — and again after the write lands, so each open ran TORN.
-   *  (Torn, not painted: the write's continuation drains inside the same
-   *  `flush()`, so no stale frame reaches the screen — what the double run
-   *  costs is the work, and Solid grades it `EFFECT_RELAY_TEAR`.) As writable
-   *  memos keyed on the edge (the same idiom as `pathState` below) the reset
-   *  arrives in the SAME flush as the open, and the keystroke/pointer writes
-   *  stay exactly as they were. `open` rides along as the edge's memory: the
-   *  derivation sees only `prev`. */
-  type EdgeReset<T> = { readonly open: boolean; readonly value: T };
-  function onOpenEdge<T>(
-    name: string,
-    empty: T,
-    /** The value this edge leaves behind. Reached only ON an edge, so
-     *  whatever it reads is a snapshot and never a dependency. */
-    next: (prev: T, open: boolean) => T,
-  ): [Accessor<T>, (value: T) => void] {
-    const [state, setState] = createSignal<EdgeReset<T>>(
-      (prev = { open: false, value: empty }): EdgeReset<T> => {
-        const open = props.open;
-        if (open === prev.open) return prev;
-        return { open, value: next(prev.value, open) };
-      },
-      { name: `${name}Edge` },
-    );
-    // A memo, so a reader wakes for a CHANGED value and not for an edge that
-    // left it alone (a close keeps the tip text it was showing). The setter
-    // holds the same line: a write of the value already held keeps `prev`, so
-    // the composite's identity — and with it the memo and everything under it
-    // — stays put, exactly as the plain signal this replaced did.
-    return [
-      createMemo(() => state().value, { name }),
-      (value: T) =>
-        setState((prev) =>
-          Object.is(prev.value, value) ? prev : { ...prev, value },
-        ),
-    ];
-  }
+  /** THE OPEN EDGE'S RESETS. Each of these facts is "what the user has done
+   *  since the palette opened", so an open is where it goes back to nothing —
+   *  `createEdgeState` is what makes that reset arrive in the open's own
+   *  flush, with the keystroke/pointer writes unchanged. */
   // The one-shot ambient tip: picked ONCE per open. `untrack` because the pick
   // is random and reads the tip preferences — re-rolling it on a preference
   // tick would change the footer under the reader.
-  const [ambientTip] = onOpenEdge("paletteAmbientTip", "", (prev, open) =>
-    open ? untrack(peekAmbientTipText) : prev,
+  const [ambientTip] = createEdgeState<string>(
+    "paletteAmbientTip",
+    () => props.open,
+    { open: false, value: "" },
+    (prev, open) => (open ? untrack(peekAmbientTipText) : prev),
   );
   // Hover selection only after a real pointer delta — see pointerHoverGate.
   // Synthetic mousemove/enter under a stationary cursor must not steal the
   // keyboard highlight (open-under-cursor shimmer), so an edge disarms it.
-  const [mouseActive, setMouseActive] = onOpenEdge(
+  const [mouseActive, setMouseActive] = createEdgeState<boolean>(
     "paletteMouseActive",
-    false,
+    () => props.open,
+    { open: false, value: false },
     () => false,
   );
   let lastPointerPos: PointerPos | null = null;
