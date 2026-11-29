@@ -24,7 +24,6 @@
 import {
   type Component,
   createMemo,
-  createRenderEffect,
   createSignal,
   For,
   onSettled,
@@ -32,7 +31,6 @@ import {
   untrack,
 } from "solid-js";
 import { dynamic, type JSX } from "@solidjs/web";
-import { trueWord } from "./attrWord";
 import { refWithRelease } from "./refWithRelease";
 
 export interface SegmentedControlOption<T extends string> {
@@ -107,12 +105,6 @@ export default function SegmentedControl<T extends string>(props: {
    *  the focus (or what holds it is in the same dialog), so a control that
    *  mounts late never steals it from, say, an open palette. */
   autofocus?: boolean;
-  /** Told the option in view — at mount and each time it moves: the one under
-   *  the keyboard focus while focus is in the group, else the pressed one, else
-   *  the tab stop ({@link rovingTabStop}). THE answer to "which option is in
-   *  view", so a caller that speaks about it never re-derives it — and a
-   *  resting option the keyboard has not reached never reads as the choice. */
-  onInViewChange?: (value: T | undefined) => void;
   /** Prefix for `data-testid` attributes on the group and each option. */
   testIdPrefix: string;
   /** ARIA role for the group container. `"toolbar"` opts into the rich
@@ -142,28 +134,8 @@ export default function SegmentedControl<T extends string>(props: {
       restingValue: props.restingValue,
     }),
   );
+
   const tabIndexOf = (value: T) => (tabStop() === value ? 0 : -1);
-  // In view: the tab stop while focus is in the group (or nothing offered is
-  // pressed), else the pressed option — never a resting one the keyboard has
-  // not reached.
-  const inView = createMemo(() => {
-    const pressed = props.value;
-    const offered =
-      pressed !== undefined && props.options.some((o) => o.value === pressed);
-    return focused() !== undefined || !offered ? tabStop() : pressed;
-  });
-  // A render effect, so the caller hears it before the first paint. The
-  // callback prop is read in the COMPUTE and untracked: an effect callback may
-  // not read, and a caller swapping its handler identity is not a reason to
-  // re-announce the view.
-  createRenderEffect(
-    () => ({ v: inView(), notify: untrack(() => props.onInViewChange) }),
-    ({ v, notify }) => {
-      // A statement, not an expression body: an effect callback's return value
-      // is its CLEANUP, and a caller's handler may answer anything.
-      notify?.(v);
-    },
-  );
   /** Hand a button its slot in the map, and release the slot when the `<For>`
    *  item that asked for the ref goes. */
   const keep = (value: T) =>
@@ -201,8 +173,11 @@ export default function SegmentedControl<T extends string>(props: {
   };
   onSettled(() => {
     if (!props.autofocus) return;
-    // After the frame, so a dialog's own initial focus does not win over it.
-    requestAnimationFrame(() => {
+    // After the frame, so a dialog's own initial focus does not win over it —
+    // and the frame is CANCELLED on dispose (the cleanup this returns), so a
+    // control unmounted inside that frame never reaches for the focus of the
+    // screen that replaced it.
+    const frame = requestAnimationFrame(() => {
       const stop = tabStop();
       const target = stop === undefined ? undefined : buttons.get(stop);
       if (target === undefined) return;
@@ -214,6 +189,7 @@ export default function SegmentedControl<T extends string>(props: {
         dialog?.contains(active) === true;
       if (free) target.focus();
     });
+    return () => cancelAnimationFrame(frame);
   });
   return (
     <Show
@@ -264,8 +240,8 @@ export default function SegmentedControl<T extends string>(props: {
         role="toolbar"
         aria-label={props.ariaLabel}
         data-mode={props.dataMode ? props.value : undefined}
-        data-touch={trueWord(props.touch)}
-        class="flex items-center gap-0.5 data-[touch=true]:gap-1 shrink-0 rounded bg-surface-2/40 p-0.5 data-[touch=true]:p-1"
+        data-touch={props.touch}
+        class="flex items-center gap-0.5 data-touch:gap-1 shrink-0 rounded bg-surface-2/40 p-0.5 data-touch:p-1"
       >
         <For each={props.options} keyed={(opt) => opt.value}>
           {(opt) => {
@@ -292,8 +268,8 @@ export default function SegmentedControl<T extends string>(props: {
                   data-active={props.value === value ? "" : undefined}
                   data-mode={value}
                   title={opt().hint}
-                  data-touch={trueWord(props.touch)}
-                  class="flex items-center gap-1.5 px-2 data-[touch=true]:px-2.5 h-5 data-[touch=true]:h-7 rounded text-[10px] data-[touch=true]:text-[11px] font-mono cursor-pointer transition-colors text-fg-2 hover:text-fg hover:bg-surface-2/60 data-active:bg-surface-0 data-active:text-fg data-active:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+                  data-touch={props.touch}
+                  class="flex items-center gap-1.5 px-2 data-touch:px-2.5 h-5 data-touch:h-7 rounded text-[10px] data-touch:text-[11px] font-mono cursor-pointer transition-colors text-fg-2 hover:text-fg hover:bg-surface-2/60 data-active:bg-surface-0 data-active:text-fg data-active:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
                   onClick={() => props.onChange(value)}
                 >
                   <Show when={opt().icon}>

@@ -4,8 +4,7 @@
  * roving tabindex) — the caller's `restingValue` when it gives one, else the
  * pressed option — and ← → / Home / End move focus within the group without
  * picking; Enter or Space on the focused option picks it once, as does a
- * click. With no value, nothing is pressed. The option in view is the focused
- * one while focus is in the group, else the pressed one, else the tab stop.
+ * click. With no value, nothing is pressed.
  * Re-emitted options for the same values keep their buttons and the focus, and
  * autofocus never steals focus from something else.
  */
@@ -44,7 +43,6 @@ function mount(
   const [options, setOptions] =
     createSignal<readonly { value: V; label: string }[]>(OPTIONS);
   const picks: V[] = [];
-  const viewTrail: (V | undefined)[] = [];
   host = document.createElement("div");
   document.body.append(host);
   dispose = render(
@@ -57,7 +55,6 @@ function mount(
         touch={extra.touch}
         ariaRole={extra.toolbar ? "toolbar" : undefined}
         ariaLabel={extra.toolbar ? "Scope" : undefined}
-        onInViewChange={(v) => viewTrail.push(v)}
         onChange={(v) => {
           picks.push(v);
           setValue(() => v);
@@ -67,8 +64,8 @@ function mount(
     ),
     host,
   );
-  // The render's attribute writes and its in-view announcement land on the
-  // flush after creation; every interaction below is followed by the flush the
+  // The render's attribute writes land on the flush after creation; every
+  // interaction below is followed by the flush the
   // browser's next frame would bring.
   flush();
   const toolbar = () =>
@@ -115,7 +112,6 @@ function mount(
     click,
     picks,
     setOptions: emitOptions,
-    viewTrail,
   };
 }
 
@@ -195,36 +191,19 @@ describe("SegmentedControl — picking from the keyboard", () => {
     expect(c.picks).toEqual(["juspay"]);
   });
 
-  it("tells the host the option in view — at mount, as the keyboard moves, and back when it leaves", () => {
+  it("the stop follows the keyboard and returns to the pressed option", () => {
     const c = mount("juspay");
     c.focus("juspay");
     c.key("ArrowLeft");
-    c.blur("vanilla");
-    expect(c.viewTrail).toEqual(["juspay", "vanilla", "juspay"]);
-    expect(c.tabStops()).toEqual([c.viewTrail.at(-1)]);
-  });
-
-  it("with no focus in the group, the pressed option is in view — not the resting one", () => {
-    // Off pressed, the keyboard resting on a profile: the line under the
-    // control must say what Off means until focus enters the group.
-    const c = mount("off", "vanilla");
-    expect(c.viewTrail).toEqual(["off"]);
     expect(c.tabStops()).toEqual(["vanilla"]);
-    c.focus("vanilla");
-    expect(c.viewTrail).toEqual(["off", "vanilla"]);
     c.blur("vanilla");
-    expect(c.viewTrail).toEqual(["off", "vanilla", "off"]);
+    expect(c.tabStops()).toEqual(["juspay"]);
   });
 
-  it("with nothing pressed, the tab stop is in view", () => {
-    expect(mount(undefined, "vanilla").viewTrail).toEqual(["vanilla"]);
-  });
-
-  it("reports the resting option, not a pressed value the options do not hold", () => {
-    // An unknown stored choice: nothing it names is on offer, so the stop — and
-    // what the host is told — is the resting option.
+  it("rests on the resting option, not on a pressed value the options do not hold", () => {
+    // An unknown stored choice: nothing it names is on offer, so the stop is
+    // the resting option.
     const c = mount("gone" as V, "vanilla");
-    expect(c.viewTrail).toEqual(["vanilla"]);
     expect(c.tabStops()).toEqual(["vanilla"]);
   });
 });
@@ -264,13 +243,13 @@ describe("SegmentedControl — autofocus", () => {
 });
 
 describe("SegmentedControl — the touch mark", () => {
-  // `data-[touch=true]:` is how the roomier coarse-pointer sizing is spelled
-  // in the class, so the mark has to be the WORD `true`, not the empty value
-  // a boolean attribute would render.
-  it('writes data-touch="true" on the toolbar and every option', () => {
+  // The mark is PRESENCE, the rule Solid 2 gives a boolean attribute, and
+  // `data-touch:` is how the roomier coarse-pointer sizing reads it in the
+  // class.
+  it("writes data-touch on the toolbar and every option", () => {
     const c = mount("juspay", undefined, { touch: true, toolbar: true });
-    expect(c.toolbar()?.getAttribute("data-touch")).toBe("true");
-    expect(c.button("juspay")?.getAttribute("data-touch")).toBe("true");
+    expect(c.toolbar()?.getAttribute("data-touch")).toBe("");
+    expect(c.button("juspay")?.getAttribute("data-touch")).toBe("");
   });
 
   it("leaves data-touch off a fine pointer", () => {
