@@ -215,7 +215,7 @@ describe("a grid owed from a host outage, under the Conductor", () => {
     let inFront = true;
     const resized: TerminalGrid[] = [];
     const publisher = createGridPublisher({
-      terminalId: "t",
+      terminalId: () => "t",
       hostState: () => host,
       ptyLive: () => true,
       resize: (grid) => Effect.sync(() => resized.push(grid)),

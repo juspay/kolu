@@ -34,7 +34,7 @@ import {
   createMemo,
   createSignal,
   createEffect,
-  onCleanup,
+  onSettled,
   Show,
   untrack,
 } from "solid-js";
@@ -226,7 +226,7 @@ const LivePane: Component<{
   /** The pane's own publisher: the tile's settle and host-down latch, aimed at
    *  `lifecycle.resize` on the terminal's own host. */
   const publisher = createGridPublisher({
-    terminalId: props.id,
+    terminalId: () => props.id,
     hostState,
     // THE INSTANTANEOUS ARM, never the held gate: this guard exists for the
     // exit race (`publishGrid.ts`) — a `loading` frame between the record
@@ -244,7 +244,7 @@ const LivePane: Component<{
       runAction("publish terminal grid", action);
     },
   });
-  onCleanup(publisher.cancel);
+  onSettled(() => publisher.cancel);
   const onScreen = () => props.connected && lookable();
   const paneSize = createPaneSize({
     publish: publisher.publish,
@@ -284,7 +284,7 @@ const LivePane: Component<{
     settleMs: FOREIGN_GRID_SETTLE_MS,
     show: setResizeOffered,
   });
-  onCleanup(offer.dispose);
+  onSettled(() => offer.dispose);
   createEffect(
     () => ({ real: realGrid(), asked: asked() }),
     (now) => {

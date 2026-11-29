@@ -16,8 +16,10 @@ import type { UiAction } from "../runAction";
 /** The three live facts the publish policy reads, injected so the policy is
  *  drivable without an xterm, a socket, or a host map. */
 export interface PublishGridDeps {
-  /** For the toast id + the log line — a pane is identified by its terminal. */
-  readonly terminalId: string;
+  /** For the toast id + the log line — a pane is identified by its terminal.
+   *  An accessor, not a value: a pane that is re-pointed at another terminal
+   *  keeps its publisher, and the id is read where it is spoken. */
+  readonly terminalId: () => string;
   /** The host entry's state KIND as the client's own host map paints it right
    *  now — `padiMap.entry(host).state().kind`, the same fact that colours the
    *  host pip. The word, not a boolean, so the suppression log can say WHICH
@@ -83,7 +85,7 @@ export function publishGridAction(
     // effect's imperative half, where a reactive read does not belong.
     if (host !== "connected") {
       console.info(
-        `terminal ${deps.terminalId}: host entry is "${host}", not connected — suppressing the ${cols}×${rows} grid publish (restated on the flip back to connected)`,
+        `terminal ${deps.terminalId()}: host entry is "${host}", not connected — suppressing the ${cols}×${rows} grid publish (restated on the flip back to connected)`,
       );
       onSuppressed?.(size);
       return Effect.void;
@@ -106,7 +108,7 @@ export function publishGridAction(
           toast.error(
             `Terminal resize to ${cols}×${rows} failed: ${errMsg(err)}`,
             {
-              id: `terminal-resize-failed-${deps.terminalId}`,
+              id: `terminal-resize-failed-${deps.terminalId()}`,
             },
           );
         }),

@@ -342,7 +342,7 @@ const Terminal: Component<{
    *  ONE publisher per tile, built at component scope so the suppression latch
    *  lives exactly as long as the pane does. */
   const gridPublisher = createGridPublisher({
-    terminalId: terminalId,
+    terminalId: () => terminalId,
     hostState: hostEntryKind,
     ptyLive: () =>
       activeArm(terminalStore.getMetadata(terminalId)) !== undefined,

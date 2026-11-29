@@ -76,7 +76,7 @@ describe("publishGridAction", () => {
     runAction(
       "publish terminal grid",
       publishGridAction({ cols: 80, rows: 24 }, "warming", {
-        terminalId: "t1",
+        terminalId: () => "t1",
         hostState: () => "warming",
         ptyLive: () => true,
         resize,
@@ -107,7 +107,7 @@ describe("publishGridAction", () => {
     runAction(
       "publish terminal grid",
       publishGridAction({ cols: 80, rows: 24 }, "connected", {
-        terminalId: "t1",
+        terminalId: () => "t1",
         hostState: () => "connected",
         ptyLive: () => true,
         resize,
@@ -131,7 +131,7 @@ describe("publishGridAction", () => {
     runAction(
       "publish terminal grid",
       publishGridAction({ cols: 132, rows: 43 }, "connected", {
-        terminalId: "t1",
+        terminalId: () => "t1",
         hostState: () => "connected",
         ptyLive: () => true,
         resize,
@@ -152,7 +152,7 @@ describe("publishGridAction", () => {
     runAction(
       "publish terminal grid",
       publishGridAction({ cols: 80, rows: 24 }, "connected", {
-        terminalId: "t1",
+        terminalId: () => "t1",
         hostState: () => "connected",
         ptyLive: () => true,
         resize,
@@ -172,7 +172,7 @@ describe("publishGridAction", () => {
     runAction(
       "publish terminal grid",
       publishGridAction({ cols: 80, rows: 24 }, "connected", {
-        terminalId: "t1",
+        terminalId: () => "t1",
         hostState: () => "connected",
         ptyLive: () => false,
         resize,
@@ -209,7 +209,7 @@ describe("createGridPublisher", () => {
       }),
     );
     const publisher = createGridPublisher({
-      terminalId: "t1",
+      terminalId: () => "t1",
       hostState: () => host,
       ptyLive: () => true,
       resize,
