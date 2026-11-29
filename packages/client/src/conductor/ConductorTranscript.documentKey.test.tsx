@@ -185,7 +185,9 @@ describe("the document the scroller's place belongs to", () => {
     scrollTo(scroller, 300);
     // The mount's own frame is not the subject.
     expect(
-      takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+      takeSolidDiagnostics().map(
+        (e) => `[${e.severity}] ${e.code} ${e.message}`,
+      ),
     ).toEqual([]);
 
     for (const _ of [0, 1, 2, 3]) {

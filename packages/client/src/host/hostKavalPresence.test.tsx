@@ -138,7 +138,9 @@ describe("the host chip's kaval presence under a churning daemon status", () => 
     disposers.push(dispose, () => container.remove());
     flush();
     expect(
-      takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+      takeSolidDiagnostics().map(
+        (e) => `[${e.severity}] ${e.code} ${e.message}`,
+      ),
     ).toEqual([]);
 
     for (let at = 0; at <= 4; at += 1) {

@@ -371,7 +371,10 @@ const StateBackupsDialog: Component = () => {
                     // re-asks): the rows on screen are this ring's own, so
                     // they stay, dimmed, until the next listing lands.
                     <div
-                      class={["space-y-1.5", { "opacity-60": isPending(listed) }]}
+                      class={[
+                        "space-y-1.5",
+                        { "opacity-60": isPending(listed) },
+                      ]}
                     >
                       <Show when={rows().length === 0}>
                         <div class="px-1 text-[11px] text-fg-3">

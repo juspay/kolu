@@ -49,13 +49,16 @@ import { hostKeys } from "../wire";
  *  In a shared root, so the pool is read for the first time when the first
  *  opener asks rather than while this module is being imported. */
 const open = createSharedRoot(() =>
-  createSignal<string | null>((prev = null) => {
-    // READ FIRST, unconditionally: the pool is this derivation's standing
-    // source, so an early answer must not leave it untracked.
-    const pool = hostKeys();
-    if (prev === null) return null;
-    return pool.some((host) => encodeHostKey(host) === prev) ? prev : null;
-  }, { name: "hostDiagnosticsOpenKey" }),
+  createSignal<string | null>(
+    (prev = null) => {
+      // READ FIRST, unconditionally: the pool is this derivation's standing
+      // source, so an early answer must not leave it untracked.
+      const pool = hostKeys();
+      if (prev === null) return null;
+      return pool.some((host) => encodeHostKey(host) === prev) ? prev : null;
+    },
+    { name: "hostDiagnosticsOpenKey" },
+  ),
 );
 const openKey: Accessor<string | null> = () => open()[0]();
 const setOpenKey = (key: string | null): void => {

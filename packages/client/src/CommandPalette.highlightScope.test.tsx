@@ -51,7 +51,6 @@ const setActiveHost = (host: HostKey): void => {
   if (switched) hostSeated(enc);
 };
 
-
 vi.mock("./settings/useTips", () => ({
   useTips: () => ({ peekAmbientTipText: () => "" }),
 }));

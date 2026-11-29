@@ -74,7 +74,10 @@ vi.mock("../palette/fleetTerminals", () => ({
 }));
 vi.mock("./useOpenTile", () => ({ useOpenTile: () => () => {} }));
 vi.mock("./workListing", () => ({ inspectMember: () => {} }));
-vi.mock("../useMobile", () => ({ isDesktop: () => true, isTouch: () => false }));
+vi.mock("../useMobile", () => ({
+  isDesktop: () => true,
+  isTouch: () => false,
+}));
 vi.mock("../wire", () => ({
   // NOT connected: every publish is suppressed, and the suppression names the
   // terminal — which is the id under test.

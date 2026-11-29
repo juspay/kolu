@@ -167,7 +167,6 @@ vi.mock("../attention/useAttentionFacts", () => ({
   }),
 }));
 
-
 import LivePane from "./LivePane";
 import TerminalPeek from "./peek/TerminalPeek";
 

@@ -951,7 +951,10 @@ describe("useRightPanel — the focused-place mirror", () => {
       });
       createEffect(shown, () => {}, { name: "readShownFile" });
       createEffect(
-        () => ({ at: pick(), write: rp.code.planSelectedFile("browse", pick()) }),
+        () => ({
+          at: pick(),
+          write: rp.code.planSelectedFile("browse", pick()),
+        }),
         ({ at, write }) => {
           write();
           landed.push(at);

@@ -19,7 +19,7 @@ import type { TranscriptHtmlMode } from "@kolu/padi-client/surface";
 import { toError } from "@kolu/surface/run-stream";
 import { Data, Effect } from "effect";
 import type { TerminalId } from "kolu-common/surface";
-import { createEffect, createRoot, } from "solid-js";
+import { createEffect, createRoot } from "solid-js";
 import { toast } from "solid-sonner";
 import { agentDistroToastIcon } from "../agents/toastMark";
 import { stackTitle } from "@kolu/agent-distro/landing";

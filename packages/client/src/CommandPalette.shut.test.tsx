@@ -35,8 +35,6 @@ const TILES = ["t1", "t2", "t3"];
 // writes, read through the palette's real `view.activeId()` call.
 const [activeId, setActiveId] = createSignal<string | null>(null);
 
-
-
 vi.mock("./settings/useTips", () => ({
   useTips: () => ({ peekAmbientTipText: () => "" }),
 }));

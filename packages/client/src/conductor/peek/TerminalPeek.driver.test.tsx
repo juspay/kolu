@@ -122,7 +122,6 @@ vi.mock("../memberNames", () => ({
   useMemberName: () => (ref: string) => `name:${ref}`,
 }));
 
-
 import TerminalPeek from "./TerminalPeek";
 
 // The real dialog's presence gate reads `animation-name` to tell a running

@@ -399,7 +399,9 @@ it("places and reports new tiles, waking a tile's reader once each", async () =>
     bag.saved.length = 0;
     bag.log.length = 0;
     expect(
-      takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+      takeSolidDiagnostics().map(
+        (e) => `[${e.severity}] ${e.code} ${e.message}`,
+      ),
     ).toEqual([]);
     tileStore.activate(id);
     flush();
@@ -408,7 +410,9 @@ it("places and reports new tiles, waking a tile's reader once each", async () =>
     flush();
     bag.log.length = 0;
     expect(
-      takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+      takeSolidDiagnostics().map(
+        (e) => `[${e.severity}] ${e.code} ${e.message}`,
+      ),
     ).toEqual([]);
 
     bag.camera = camera;

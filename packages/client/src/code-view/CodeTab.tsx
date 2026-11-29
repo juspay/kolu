@@ -786,7 +786,9 @@ const CodeTab: Component<{
           : undefined,
     });
     return () => {
-      setFreshSelection(source === "fresh" ? { request: req, path: rel } : null);
+      setFreshSelection(
+        source === "fresh" ? { request: req, path: rel } : null,
+      );
       seat();
       setHandled({ request: req, resolvedPath: rel });
     };

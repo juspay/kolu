@@ -260,9 +260,7 @@ const WorkTimeline: Component<{
                     <span
                       class={[
                         "min-w-0 flex-1 text-fg-2",
-                        open()
-                          ? "whitespace-pre-wrap break-words"
-                          : "truncate",
+                        open() ? "whitespace-pre-wrap break-words" : "truncate",
                       ]}
                     >
                       <PrText

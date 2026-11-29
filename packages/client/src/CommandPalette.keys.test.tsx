@@ -12,7 +12,6 @@ import {
 // and row decoration with inert surfaces (same seam as
 // CommandPalette.render.test.tsx).
 
-
 vi.mock("./settings/useTips", () => ({
   useTips: () => ({ peekAmbientTipText: () => "" }),
 }));

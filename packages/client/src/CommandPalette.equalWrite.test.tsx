@@ -30,7 +30,6 @@ import type { PaletteItem } from "./CommandPalette";
 // replace the surrounding app services with inert surfaces (the same seam as
 // `CommandPalette.highlight.test.tsx`).
 
-
 vi.mock("./settings/useTips", () => ({
   useTips: () => ({ peekAmbientTipText: () => "" }),
 }));

@@ -569,7 +569,9 @@ describe("createCodeTabOpenController — the landing writes at the cause", () =
     });
     flush();
     expect(
-      takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+      takeSolidDiagnostics().map(
+        (e) => `[${e.severity}] ${e.code} ${e.message}`,
+      ),
     ).toEqual([]);
     const frames: number[] = [];
     let seen = runs.get("shownFrame") ?? 0;
@@ -610,7 +612,9 @@ describe("createCodeTabOpenController — the landing writes at the cause", () =
     });
     flush();
     expect(
-      takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+      takeSolidDiagnostics().map(
+        (e) => `[${e.severity}] ${e.code} ${e.message}`,
+      ),
     ).toEqual([]);
     const frames: number[] = [];
     let seen = runs.get("shownFrame") ?? 0;
@@ -631,9 +635,7 @@ describe("createCodeTabOpenController — the landing writes at the cause", () =
     expect([
       ...new Set(events.map((event) => `[${event.severity}] ${event.code}`)),
     ]).toEqual(["[info] EFFECT_RELAY_TEAR", "[warn] EFFECT_RELAY_TEAR"]);
-    const tears = events.filter(
-      (event) => event.code === "EFFECT_RELAY_TEAR",
-    );
+    const tears = events.filter((event) => event.code === "EFFECT_RELAY_TEAR");
     expect(tears.length).toBeGreaterThan(0);
     dispose();
   });
@@ -666,7 +668,9 @@ describe("createCodeTabOpenController — the landing writes at the cause", () =
     });
     flush();
     expect(
-      takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+      takeSolidDiagnostics().map(
+        (e) => `[${e.severity}] ${e.code} ${e.message}`,
+      ),
     ).toEqual([]);
 
     for (const path of ["fresh-1.ts", "fresh-2.ts", "fresh-3.ts"]) {

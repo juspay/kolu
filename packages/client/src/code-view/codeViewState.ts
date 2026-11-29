@@ -135,10 +135,7 @@ export const NO_WRITE = (): void => {};
  *  dependency, and each home spells them itself. */
 export function codeHistoryVerbs(
   browser: () => Browser<BrowserLocation> | null,
-): Pick<
-  CodeViewState,
-  "planNavigation" | "navigateBack" | "navigateForward"
-> {
+): Pick<CodeViewState, "planNavigation" | "navigateBack" | "navigateForward"> {
   return {
     planNavigation: (loc) => {
       const stack = untrack(browser);

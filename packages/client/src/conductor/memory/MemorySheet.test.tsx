@@ -14,7 +14,6 @@ import { MemorySheet } from "./MemorySheet";
 // exit animation from none; happy-dom computes the empty string for it.
 installComputedAnimationName();
 
-
 vi.mock("../../ui/shown", () => ({ useShown: () => () => true }));
 vi.mock("../useConductorFacts", () => ({
   useConductorFacts: () => () => ({

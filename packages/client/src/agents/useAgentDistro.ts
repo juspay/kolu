@@ -31,12 +31,7 @@ import type {
 import { agoPhrase } from "@kolu/terminal-vocab/duration";
 import { Effect } from "effect";
 import type { AgentDistroListing, AgentDistroPrefs } from "kolu-common/surface";
-import {
-  createEffect,
-  createMemo,
-  createRoot,
-  mapArray,
-} from "solid-js";
+import { createEffect, createMemo, createRoot, mapArray } from "solid-js";
 import { toast } from "solid-sonner";
 import { hostDisplayName } from "../host/hostChipTone";
 import { runAction } from "../runAction";

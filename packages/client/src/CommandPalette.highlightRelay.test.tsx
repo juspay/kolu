@@ -29,7 +29,6 @@ import type { PaletteItem } from "./CommandPalette";
 // surrounding app services and the row's own decoration with inert surfaces
 // (the same seam as CommandPalette.render.test.tsx).
 
-
 vi.mock("./settings/useTips", () => ({
   useTips: () => ({ peekAmbientTipText: () => "" }),
 }));

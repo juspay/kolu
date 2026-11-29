@@ -75,7 +75,9 @@ afterEach(() => {
 });
 
 const findings = (): ReadonlyArray<string> =>
-  takeSolidDiagnostics().map((event) => `[${event.severity ?? "none"}] ${event.code} ${event.message}`);
+  takeSolidDiagnostics().map(
+    (event) => `[${event.severity ?? "none"}] ${event.code} ${event.message}`,
+  );
 
 it("marks the card in the frame it scrolls in, and writes nothing after it", () => {
   vi.useFakeTimers();

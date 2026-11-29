@@ -114,65 +114,69 @@ const paneChromeStore = createSharedRoot(() => {
     },
     (a, b) => a.id === b.id && a.parentId === b.parentId,
   );
-  return createStore<Record<TerminalId, PaneChrome>>((draft) => {
-    // The host-removal race, and a host that has not spoken: neither is a
-    // departure, so neither moves any tile's chrome.
-    if (activeScope() === undefined) return;
-    if (liveKeys() === undefined) return;
-    const rows = edges();
-    const live = new Map(rows.map((row) => [row.id, row.parentId]));
-    const parentOf: ParentEdge = (id) =>
-      live.has(id) ? live.get(id) : undefined;
-    const byRoot = descendantsByRoot([...live.keys()], parentOf);
-    for (const id of Object.keys(draft) as TerminalId[]) {
-      const held = draft[id];
-      if (held === undefined) continue;
-      // ANOTHER HOST'S TILE. This census is the ACTIVE host's and the chrome
-      // is keyed by a globally-unique id, so an id this list does not carry
-      // is not this derivation's to answer for — a host switch must not wipe
-      // the chrome you come back to. A DEPARTED tile's chrome is dropped by
-      // the eviction's own `removePanel`, which knows a departure happened.
-      if (!live.has(id)) continue;
-      // Listed, but no longer a tile: a dock re-home made it someone's split,
-      // and a split owns no tab strip.
-      if (live.get(id) !== null) {
-        delete draft[id];
-        continue;
+  return createStore<Record<TerminalId, PaneChrome>>(
+    (draft) => {
+      // The host-removal race, and a host that has not spoken: neither is a
+      // departure, so neither moves any tile's chrome.
+      if (activeScope() === undefined) return;
+      if (liveKeys() === undefined) return;
+      const rows = edges();
+      const live = new Map(rows.map((row) => [row.id, row.parentId]));
+      const parentOf: ParentEdge = (id) =>
+        live.has(id) ? live.get(id) : undefined;
+      const byRoot = descendantsByRoot([...live.keys()], parentOf);
+      for (const id of Object.keys(draft) as TerminalId[]) {
+        const held = draft[id];
+        if (held === undefined) continue;
+        // ANOTHER HOST'S TILE. This census is the ACTIVE host's and the chrome
+        // is keyed by a globally-unique id, so an id this list does not carry
+        // is not this derivation's to answer for — a host switch must not wipe
+        // the chrome you come back to. A DEPARTED tile's chrome is dropped by
+        // the eviction's own `removePanel`, which knows a departure happened.
+        if (!live.has(id)) continue;
+        // Listed, but no longer a tile: a dock re-home made it someone's split,
+        // and a split owns no tab strip.
+        if (live.get(id) !== null) {
+          delete draft[id];
+          continue;
+        }
+        const panes = byRoot.get(id) ?? [];
+        // The DOM-focus impulse: a pane of this tile left while panes remain.
+        // Closing through a tab's button leaves focus on the button no matter
+        // which pane owns the focus fact, and each pane's consumer is gated on
+        // its own `focused` prop, so the count is unconditional.
+        if (panes.length > 0 && held.panes.some((was) => !live.has(was)))
+          held.refocusNonce += 1;
+        if (!sameIdOrder(held.panes, panes))
+          held.panes.splice(0, held.panes.length, ...panes);
+        // `activeSubTab` names a live pane of this tile, or nothing. A tab that
+        // is gone hands the strip to the first remaining pane; a tile that has
+        // panes and no tab takes the first one (the arrival's don't-steal rule:
+        // only a tile with NO active split adopts one).
+        const active = held.activeSubTab;
+        if (panes.length === 0) {
+          if (active !== null) held.activeSubTab = null;
+        } else if (active === null || !panes.includes(active)) {
+          held.activeSubTab = panes[0] ?? null;
+        }
       }
-      const panes = byRoot.get(id) ?? [];
-      // The DOM-focus impulse: a pane of this tile left while panes remain.
-      // Closing through a tab's button leaves focus on the button no matter
-      // which pane owns the focus fact, and each pane's consumer is gated on
-      // its own `focused` prop, so the count is unconditional.
-      if (panes.length > 0 && held.panes.some((was) => !live.has(was)))
-        held.refocusNonce += 1;
-      if (!sameIdOrder(held.panes, panes))
-        held.panes.splice(0, held.panes.length, ...panes);
-      // `activeSubTab` names a live pane of this tile, or nothing. A tab that
-      // is gone hands the strip to the first remaining pane; a tile that has
-      // panes and no tab takes the first one (the arrival's don't-steal rule:
-      // only a tile with NO active split adopts one).
-      const active = held.activeSubTab;
-      if (panes.length === 0) {
-        if (active !== null) held.activeSubTab = null;
-      } else if (active === null || !panes.includes(active)) {
-        held.activeSubTab = panes[0] ?? null;
+      // A tile whose panes arrived before any chrome did — an externally-created
+      // split on a tile nobody has touched — starts with that pane shown.
+      for (const [tileId, panes] of byRoot) {
+        if (draft[tileId] !== undefined) continue;
+        if (live.get(tileId) !== null) continue;
+        const first = panes[0];
+        if (first === undefined) continue;
+        draft[tileId] = {
+          ...newPaneChrome(),
+          activeSubTab: first,
+          panes: [...panes],
+        };
       }
-    }
-    // A tile whose panes arrived before any chrome did — an externally-created
-    // split on a tile nobody has touched — starts with that pane shown.
-    for (const [tileId, panes] of byRoot) {
-      if (draft[tileId] !== undefined) continue;
-      if (live.get(tileId) !== null) continue;
-      const first = panes[0];
-      if (first === undefined) continue;
-      draft[tileId] = {
-        ...newPaneChrome(),
-        activeSubTab: first,
-        panes: [...panes],
-      };
-    }
-  }, {}, { name: "paneChrome" });
+    },
+    {},
+    { name: "paneChrome" },
+  );
 });
 
 export function useSubPanel() {

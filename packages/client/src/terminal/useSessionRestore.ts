@@ -25,7 +25,7 @@ import { lifecycle } from "../rpc/rpc";
 import type { UiAction } from "../runAction";
 import { activePadiRpc } from "../wire";
 import { foldEach } from "@kolu/surface/solid";
-import { containingTileOf, } from "./terminalTree";
+import { containingTileOf } from "./terminalTree";
 import { useSubPanel } from "./useSubPanel";
 import type { TerminalStore } from "./useTerminalStore";
 

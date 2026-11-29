@@ -152,7 +152,9 @@ describe("a transcript while a reply streams", () => {
 
     // The mount's own frame is not the subject.
     expect(
-      takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+      takeSolidDiagnostics().map(
+        (e) => `[${e.severity}] ${e.code} ${e.message}`,
+      ),
     ).toEqual([]);
 
     for (const chunk of ["writ", "writi", "writin", "writing"]) {

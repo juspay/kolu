@@ -96,8 +96,7 @@ const StageTrail: Component<{
                   {
                     "mx-1": isDoubt(visit().stage),
                     "relative z-10": open(),
-                    "opacity-40":
-                      props.index.shown() !== undefined && !shown(),
+                    "opacity-40": props.index.shown() !== undefined && !shown(),
                   },
                 ]}
               >

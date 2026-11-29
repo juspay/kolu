@@ -27,7 +27,6 @@ const fixture = vi.hoisted(() => ({
   ws: (() => "open") as () => string,
 }));
 
-
 vi.mock("solid-sonner", () => ({
   toast: { success: () => {}, error: () => {} },
 }));

@@ -65,7 +65,7 @@
  *  the window closes in the flush that makes the seed possible, with nothing
  *  written from the seed's apply arm into the signal the pick, the focus fact,
  *  the tile MRU and the WebGL budget all fold with that same census. */
-import { type Accessor, createMemo, createSignal, } from "solid-js";
+import { type Accessor, createMemo, createSignal } from "solid-js";
 import type { TerminalId } from "kolu-common/surface";
 
 export type HydrationPhase = "pending" | "decided" | "seeded";

@@ -161,19 +161,22 @@ export function createHostRecency(): Accessor<readonly HostVisit[]> {
     }),
   );
 
-  return createMemo(() => {
-    const trail = mru();
-    if (switchedAtOf(trail, bootHost) !== 0) return trail;
-    // BY STAMP, not at the front: the trail is ordered newest-first, and the
-    // boot visit is only the newest until the first switch moves past it.
-    const boot: HostVisit = { hostKey: bootHost, switchedAt: bootAt };
-    const older = trail.findIndex((e) => e.switchedAt < bootAt);
-    const merged =
-      older === -1
-        ? [...trail, boot]
-        : [...trail.slice(0, older), boot, ...trail.slice(older)];
-    return merged.slice(0, HOST_MRU_CAP);
-  }, { name: "hostRecency" });
+  return createMemo(
+    () => {
+      const trail = mru();
+      if (switchedAtOf(trail, bootHost) !== 0) return trail;
+      // BY STAMP, not at the front: the trail is ordered newest-first, and the
+      // boot visit is only the newest until the first switch moves past it.
+      const boot: HostVisit = { hostKey: bootHost, switchedAt: bootAt };
+      const older = trail.findIndex((e) => e.switchedAt < bootAt);
+      const merged =
+        older === -1
+          ? [...trail, boot]
+          : [...trail.slice(0, older), boot, ...trail.slice(older)];
+      return merged.slice(0, HOST_MRU_CAP);
+    },
+    { name: "hostRecency" },
+  );
 }
 
 /** App-lifetime host trail. EAGER — a module-scope `createRoot`, exactly like

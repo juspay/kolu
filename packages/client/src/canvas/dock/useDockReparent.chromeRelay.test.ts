@@ -160,9 +160,10 @@ it("runs the tab-strip reader once per drop, with no relay tear", async () => {
       flush();
       await Promise.resolve();
       flush();
-      expect(seen.length - before, `${moved}: the drop alone moves nothing`).toBe(
-        0,
-      );
+      expect(
+        seen.length - before,
+        `${moved}: the drop alone moves nothing`,
+      ).toBe(0);
 
       land(moved, B);
       await Promise.resolve();

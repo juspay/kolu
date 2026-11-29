@@ -264,7 +264,9 @@ it("adopts three arriving splits with one reader run each", async () => {
     await settled();
     expect(subPanel.savedSplit(P).collapsed).toBe(true);
     expect(
-      takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+      takeSolidDiagnostics().map(
+        (e) => `[${e.severity}] ${e.code} ${e.message}`,
+      ),
     ).toEqual([]);
     const runsBefore = budgets.length;
 

@@ -240,7 +240,6 @@ vi.mock("../../useMobile", () => ({
   isTouch: () => false,
 }));
 
-
 import TerminalPeek from "./TerminalPeek";
 import { closePeek, openPeek } from "./usePeek";
 

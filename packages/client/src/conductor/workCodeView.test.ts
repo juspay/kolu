@@ -212,7 +212,9 @@ describe("a work's Code view in the browser", () => {
     });
     flush();
     expect(
-      takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+      takeSolidDiagnostics().map(
+        (e) => `[${e.severity}] ${e.code} ${e.message}`,
+      ),
     ).toEqual([]);
     expect(seen, "what the view shows now").toEqual(["notes.md"]);
 

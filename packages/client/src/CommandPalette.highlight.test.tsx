@@ -23,7 +23,6 @@ import type { PaletteItem } from "./CommandPalette";
 // Keep the palette's real list, its real rows and their real highlighting;
 // replace the surrounding app services with inert surfaces.
 
-
 vi.mock("./settings/useTips", () => ({
   useTips: () => ({ peekAmbientTipText: () => "" }),
 }));
