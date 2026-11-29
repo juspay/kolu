@@ -121,7 +121,9 @@ it("drops the panel on close and drives the reopened menu off the new one", () =
 
   setOpen(true);
   flush();
-  const panel = document.querySelector<HTMLElement>('[data-testid="pick-menu"]');
+  const panel = document.querySelector<HTMLElement>(
+    '[data-testid="pick-menu"]',
+  );
   expect(panel).not.toBeNull();
   expect(document.activeElement).toBe(option("two"));
 

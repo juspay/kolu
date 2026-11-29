@@ -252,7 +252,7 @@ export const DEFERRAL_ALLOWLIST: readonly DeferralAllowance[] = [
   {
     path: "packages/client/src/terminal/useSessionRestore.ts",
     deferral: "setTimeout",
-    body: "() => { disarmDeadline(); plan.latch.expireRestoredActive(); toast.error( `Restore reported terminal ${answered} as active, but it never appeared on this host — seeding the view without it`, ); noteExpiration((n) => n + 1); }",
+    body: `() => { disarmDeadline(); plan.latch.expireRestoredActive(); toast.error( \`Restore reported terminal \${answered} as active, but it never appeared on this host — seeding the view without it\`, ); noteExpiration((n) => n + 1); }`,
     why: "the restore deadline (`ANSWERED_TILE_DEADLINE_MS`). A stale answer that never arrives is turned into a conservative seed and a loud report when the bound runs out; an answer that does arrive disarms it, as does `onCleanup`.",
   },
   {
@@ -264,7 +264,7 @@ export const DEFERRAL_ALLOWLIST: readonly DeferralAllowance[] = [
   {
     path: "packages/client/src/useDeepLinks.ts",
     deferral: "setTimeout",
-    body: '() => { if (armedRoute !== route) return; disarmResolved(); const target = store.getMetadata(route.terminalId); if (target && codeRouteAwaitingRepo(route, target.git.kind)) { toast.error( "Couldn\'t open that file — that terminal\'s git repository never resolved.", ); } else if (!listIsAuthoritative()) { toast.error( `Couldn\'t open that link — that host\'s daemon isn\'t running.`, ); } else { toast.error("Couldn\'t reach the host for that link in time."); } }',
+    body: "() => { if (armedRoute !== route) return; disarmResolved(); const target = store.getMetadata(route.terminalId); if (target && codeRouteAwaitingRepo(route, target.git.kind)) { toast.error( \"Couldn't open that file — that terminal's git repository never resolved.\", ); } else if (!listIsAuthoritative()) { toast.error( `Couldn't open that link — that host's daemon isn't running.`, ); } else { toast.error(\"Couldn't reach the host for that link in time.\"); } }",
     why: "the same bound for a route: a deep link whose host or git sensor never settles is given up on at a stated time, with the message chosen from what is true WHEN THE WAIT RUNS OUT rather than when it started. A route that resolves inside the bound disarms the timer, as does the arm's cleanup.",
   },
   {

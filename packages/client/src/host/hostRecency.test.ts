@@ -249,7 +249,10 @@ describe("createHostRecency", () => {
       trail: [visit("remote:gpu-box", 300), visit("local", 200)],
     });
     const recency = freshTrail();
-    expect(recency()).toEqual([visit("remote:gpu-box", 300), visit("local", 200)]);
+    expect(recency()).toEqual([
+      visit("remote:gpu-box", 300),
+      visit("local", 200),
+    ]);
     expect(tab.enc()).toBe("remote:gpu-box");
   });
 

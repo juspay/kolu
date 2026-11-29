@@ -324,8 +324,7 @@ export function createCodeTabOpenController<Paths, Resolved>(
     if (attempt.kind === "complete" && attempt.request === request) return;
     if (
       inventory.scope === null ||
-      codeTabRepoSlotKey(inventory.scope) !==
-        codeTabRepoSlotKey(request.scope)
+      codeTabRepoSlotKey(inventory.scope) !== codeTabRepoSlotKey(request.scope)
     )
       return;
     const resolved = options.resolve(request, inventory.paths);

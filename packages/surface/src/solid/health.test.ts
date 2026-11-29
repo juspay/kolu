@@ -248,4 +248,3 @@ describe("disposeFold and the home root", () => {
     expect(takeSolidDiagnostics()).toEqual([]);
   });
 });
-

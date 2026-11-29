@@ -124,10 +124,11 @@ it("a host scope born after the trail's readers ran joins its landing to them", 
     // SORTED, because the two hosts' folds TIE — neither reads a clock, and
     // both rank one past the same (empty) written ceiling — so which of them
     // leads is the registry's insertion order, not a fact about the landings.
-    expect(persisted().map((e) => e.terminalId).sort()).toEqual([
-      TILE_A,
-      TILE_B,
-    ]);
+    expect(
+      persisted()
+        .map((e) => e.terminalId)
+        .sort(),
+    ).toEqual([TILE_A, TILE_B]);
     expect(diagnostics()).toEqual([]);
 
     // And a host LEAVING the pool takes its landing out of the trail the same

@@ -668,9 +668,8 @@ describe("createCodeTabOpenController — the landing writes at the cause", () =
   };
 
   it("lands an inventory open in the gesture's own frame", () => {
-    const { rp, snapshot, seat, seatInventory, open, watch } = pane(
-      "open-at-cause-tile",
-    );
+    const { rp, snapshot, seat, seatInventory, open, watch } =
+      pane("open-at-cause-tile");
     const dispose = createRoot((dispose) => {
       watch();
       createCodeTabOpenController<Paths, string>({
@@ -722,8 +721,16 @@ describe("createCodeTabOpenController — the landing writes at the cause", () =
     // five-open shape as the case above, same real panel writer and same
     // victim, three times: re-key the slot (blank and pending), click, then
     // let the listing answer.
-    const { rp, snapshot, seat, seatInventory, open, relist, landInventory, watch } =
-      pane("open-late-tile", { inventoryPending: true });
+    const {
+      rp,
+      snapshot,
+      seat,
+      seatInventory,
+      open,
+      relist,
+      landInventory,
+      watch,
+    } = pane("open-late-tile", { inventoryPending: true });
     const dispose = createRoot((dispose) => {
       watch();
       createCodeTabOpenController<Paths, string>({
