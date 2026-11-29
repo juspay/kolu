@@ -33,7 +33,9 @@ type ReparentPorts = {
     getSplitPaneIds: (tile: TerminalId) => readonly TerminalId[];
     containingTile: (id: TerminalId) => TerminalId;
     getMetadata: (id: TerminalId) => { id: TerminalId } | undefined;
-    focusTerminal: (id: TerminalId) => void;
+    /** The landing verb's two phases: the plan READS (the record, the tile,
+     *  its chrome, the focus it moves from) and hands back the write. */
+    planFocusTerminal: (id: TerminalId) => () => void;
   };
   crud: {
     reparent: (id: TerminalId, parentId: TerminalId) => Promise<boolean>;
@@ -128,9 +130,12 @@ bag.ports = {
       note("getMetadata");
       return census.edges[id] === undefined ? undefined : { id };
     },
-    focusTerminal: (id: TerminalId) => {
-      note("focusTerminal");
-      focused.push(id);
+    planFocusTerminal: (id: TerminalId) => {
+      note("planFocusTerminal");
+      return () => {
+        note("focus-write");
+        focused.push(id);
+      };
     },
   },
   crud: {
@@ -213,10 +218,11 @@ it("plans each landing in the compute and applies it in the arm", async () => {
   expect(taken(), "round 1: the landing").toEqual([
     "parentEdge@in-compute",
     "getMetadata@in-compute",
+    "planFocusTerminal@in-compute",
     "getSplitPaneIds@in-compute",
     "paneChrome@in-compute",
     "setActiveSubTab@no-owner",
-    "focusTerminal@no-owner",
+    "focus-write@no-owner",
   ]);
   expect(chrome[A]?.activeSubTab, "round 1: the strip is repaired").toBe(S2);
   expect(focused, "round 1: focus follows the drop").toEqual([S1]);
@@ -231,10 +237,11 @@ it("plans each landing in the compute and applies it in the arm", async () => {
   expect(taken(), "round 2: the landing").toEqual([
     "parentEdge@in-compute",
     "getMetadata@in-compute",
+    "planFocusTerminal@in-compute",
     "getSplitPaneIds@in-compute",
     "paneChrome@in-compute",
     "setActiveSubTab@no-owner",
-    "focusTerminal@no-owner",
+    "focus-write@no-owner",
   ]);
   expect(chrome[A]?.activeSubTab, "round 2: the strip is repaired").toBe(KEPT);
   expect(focused, "round 2: focus follows the drop").toEqual([S1, S2]);
@@ -250,8 +257,9 @@ it("plans each landing in the compute and applies it in the arm", async () => {
   expect(taken(), "round 3: the landing").toEqual([
     "parentEdge@in-compute",
     "getMetadata@in-compute",
+    "planFocusTerminal@in-compute",
     "removePanel@no-owner",
-    "focusTerminal@no-owner",
+    "focus-write@no-owner",
   ]);
   expect(removed, "round 3: the departed tile's chrome").toEqual([T3]);
   expect(focused, "round 3: focus follows the drop").toEqual([S1, S2, T3]);

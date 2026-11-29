@@ -101,7 +101,20 @@ bag.store = {
   containingTile: (id: TerminalId) => topTile(id),
   getMetadata: (id: TerminalId) =>
     edges()[id] === undefined ? undefined : { id },
+  // THE LANDING VERB IN ITS TWO PHASES, as the real store has it: the plan
+  // READS the census (which tile the terminal is in, the way the real one
+  // reads its record and its tile's chrome) and hands back the write;
+  // `focusTerminal` is the eager face that does both at once. A caller inside
+  // an effect must plan in the compute — the eager face, run from the arm,
+  // reads the census in a strict-read window.
+  planFocusTerminal: (id: TerminalId) => {
+    topTile(id);
+    return () => {
+      focused.push(id);
+    };
+  },
   focusTerminal: (id: TerminalId) => {
+    topTile(id);
     focused.push(id);
   },
 };
