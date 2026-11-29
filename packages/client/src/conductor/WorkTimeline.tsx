@@ -38,7 +38,8 @@ import {
   type TimelineView,
   WATCH_EVENTS_SHOWN,
 } from "./timelineView";
-import { sameFields, sameItems } from "./sameItems";
+import { sameFields } from "../sameItems";
+import { sameMembers } from "@kolu/surface/solid";
 import { gapWordsFor, timelineGap } from "./timelineGap";
 import { mergeReason } from "./prReadings";
 import {
@@ -110,7 +111,7 @@ const sameRow = (
   return (
     b.kind === "folder" &&
     a.folder === b.folder &&
-    sameItems(a.indices, b.indices)
+    sameMembers(a.indices, b.indices)
   );
 };
 
@@ -192,7 +193,7 @@ const WorkTimeline: Component<{
         const was = prev[index];
         return was !== undefined && sameFields(was, one) ? was : one;
       }),
-    { equals: sameItems },
+    { equals: sameMembers },
   );
   /** The control's words: what a press does from here — unfold the whole,
    *  or fold back to the part the card shows when folded. */

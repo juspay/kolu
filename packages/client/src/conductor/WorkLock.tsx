@@ -40,7 +40,7 @@
 import type { Membership } from "kolu-work";
 import { type Component, createEffect, createMemo, Show } from "solid-js";
 import { dismissLockCard, lockCardShown } from "./personInput";
-import { sameFields } from "./sameItems";
+import { sameFields } from "../sameItems";
 import { useConductor } from "./useConductor";
 import { useMembershipAt } from "./useWorks";
 import { lockCardWords, type Lock, lockWords } from "./workReadings";

@@ -52,3 +52,12 @@ export function samePorts(a: TerminalPorts, b: TerminalPorts): boolean {
     })
   );
 }
+
+/** Whether two port SETS hold the same ports — the `equals` gate the printed-
+ *  port memos and the doors' local-port memo close themselves with, so an
+ *  unrelated terminal or forward tick that re-derives the same set does not
+ *  re-run a join. */
+export const sameSet = (
+  a: ReadonlySet<number>,
+  b: ReadonlySet<number>,
+): boolean => a.size === b.size && [...a].every((p) => b.has(p));

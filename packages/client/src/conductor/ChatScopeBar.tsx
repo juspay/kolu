@@ -14,7 +14,7 @@
 import type { ConductorRow } from "kolu-common/conductor";
 import { type Component, createMemo, Show } from "solid-js";
 import { chatScope, showAllChat } from "./chatScope";
-import { sameFields } from "./sameItems";
+import { sameFields } from "../sameItems";
 import type { Turn } from "./turnWorks";
 import WorkChip from "./WorkChip";
 

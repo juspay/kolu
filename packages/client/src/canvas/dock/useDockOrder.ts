@@ -24,67 +24,29 @@
 import { type Accessor, createMemo, mapArray } from "solid-js";
 import type { TerminalId } from "kolu-common/surface";
 import { useAttentionFacts } from "../../attention/useAttentionFacts";
-import { sameEach, sameItems } from "../../conductor/sameItems";
 import { createSharedRoot } from "../../createSharedRoot";
 import { dockOrder } from "../../terminal/dockOrderPref";
 import { showSleeping } from "../../terminal/showSleeping";
 import { useStaleCheck } from "../../terminal/staleness";
 import { useTerminalStore } from "../../terminal/useTerminalStore";
 import { useTileStore } from "../../tile/useTileStore";
-import { foldEach, joinRows } from "@kolu/surface/solid";
+import { foldEach, joinRows, sameMembers } from "@kolu/surface/solid";
 import {
-  type DockPaneRef,
   flattenPaneTree,
   prunePaneRows,
   rankPaneRow,
-  type RankedDockRow,
   rankTileRow,
+  samePaneRefs,
+  samePaneRow,
+  sameTileRow,
 } from "./dockRowRanking";
-import { buildDockTree, type DockRowSection, type DockTree } from "./dockTree";
+import {
+  buildDockTree,
+  type DockRowSection,
+  type DockTree,
+  sameSection,
+} from "./dockTree";
 import { encActiveHost } from "../../wire";
-
-/** One tile's pane sequence, compared by what a pane IS rather than by the
- *  object the flattening minted for it this run. */
-const samePanes = sameEach(
-  (a: DockPaneRef, b: DockPaneRef) =>
-    a.id === b.id && a.parentId === b.parentId && a.depth === b.depth,
-);
-
-/** Two readings of ONE pane's dock entry. Everything the entry carries, so a
- *  row that holds still is a row no surface below it wakes for. */
-const samePaneRow = (
-  a: RankedDockRow["subRows"][number],
-  b: RankedDockRow["subRows"][number],
-): boolean =>
-  a.id === b.id &&
-  a.parentId === b.parentId &&
-  a.depth === b.depth &&
-  a.kind === b.kind &&
-  a.bucket === b.bucket &&
-  a.pip === b.pip &&
-  a.asking === b.asking &&
-  a.ts === b.ts;
-
-/** Two readings of ONE tile's row. Its panes are compared by REFERENCE —
- *  {@link samePaneRow} already gave each pane row a stable identity, so an
- *  unchanged family is an unchanged array. */
-const sameTileRow = (
-  a: RankedDockRow | undefined,
-  b: RankedDockRow | undefined,
-): boolean =>
-  a === b ||
-  (a !== undefined &&
-    b !== undefined &&
-    a.id === b.id &&
-    a.bucket === b.bucket &&
-    a.pip === b.pip &&
-    a.asking === b.asking &&
-    a.ts === b.ts &&
-    sameItems(a.subRows, b.subRows));
-
-/** Two readings of one tile's section facts. */
-const sameSection = (a: DockRowSection, b: DockRowSection): boolean =>
-  a.group === b.group && a.label === b.label && a.color === b.color;
 
 export const useDockOrder = createSharedRoot<Accessor<DockTree>>(() => {
   const store = useTerminalStore();
@@ -122,13 +84,13 @@ export const useDockOrder = createSharedRoot<Accessor<DockTree>>(() => {
       // row.
       const panes = createMemo(
         () => flattenPaneTree(store.getPaneTree(id), id),
-        { name: "dockRanked.panes", equals: samePanes },
+        { name: "dockRanked.panes", equals: samePaneRefs },
       );
       // Keyed by pane ID, not by the flattened entry, so a pane whose depth or
       // parent moved keeps its row memo instead of re-keying the whole family.
       const paneIds = createMemo(() => panes().map((pane) => pane.id), {
         name: "dockRanked.paneIds",
-        equals: sameItems,
+        equals: sameMembers,
       });
       const paneIndex = createMemo(
         () => new Map(panes().map((pane) => [pane.id, pane])),

@@ -114,11 +114,8 @@ import { useHostKavalChain } from "./useHostKaval";
 import { CONTEXTUAL_TIPS } from "../settings/tips";
 import { useTips } from "../settings/useTips";
 import { runAction } from "../runAction";
-import {
-  computeVisibleHosts,
-  type HostFit,
-  sameHostKeyOrder,
-} from "./hostOverflow";
+import { computeVisibleHosts, type HostFit } from "./hostOverflow";
+import { sameMembers } from "@kolu/surface/solid";
 import { removeHost } from "./removeHost";
 import { createDragClickGuard } from "./dragClickGuard";
 import { isPinnedHostKey, moveHostKey, reorderableHostKeys } from "./hostOrder";
@@ -827,7 +824,7 @@ const HostSelectorStrip: Component = () => {
   // whole drag graph below it.
   const draggableVisible = createMemo(
     () => hostFit().visible.filter((key) => !isPinnedHostKey(key)),
-    { equals: sameHostKeyOrder },
+    { equals: sameMembers },
   );
   // The first strip holding two SEATED remote tabs — the first moment a drag
   // changes anything (one remote beside the pinned local tab has nowhere to

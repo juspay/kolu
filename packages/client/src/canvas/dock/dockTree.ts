@@ -97,6 +97,10 @@ export type DockRowSection = {
   color: string;
 };
 
+/** Two readings of one tile's section facts. */
+export const sameSection = (a: DockRowSection, b: DockRowSection): boolean =>
+  a.group === b.group && a.label === b.label && a.color === b.color;
+
 /** One branch/intent cluster — the draggable unit inside a repo section:
  *  a named group of rows that drag together. Named "branch cluster" (not
  *  "section") so the data type never reads like `DockSection` — the repo

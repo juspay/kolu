@@ -63,17 +63,14 @@ import { unenrolledStreamCall } from "@kolu/surface/client";
 import {
   createReactiveSubscription,
   foldEach,
+  sameMembers,
   type Subscription,
 } from "@kolu/surface/solid";
 import { encodeHostKey, type HostKey } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
 import { type Accessor, createMemo } from "solid-js";
 import type { LivePlacement } from "../terminal/focusedTerminal";
-import {
-  containingTileOf,
-  type ParentEdge,
-  sameIdOrder,
-} from "../terminal/terminalTree";
+import { containingTileOf, type ParentEdge } from "../terminal/terminalTree";
 import { interpretClientError, padiMap } from "../wire";
 
 /** The empty roster — a stable reference, so a host that has not published a
@@ -228,7 +225,7 @@ export function createHostWire(host: HostKey): HostWire {
    *  the census reading, read at one source. */
   const listedIds = createMemo<TerminalId[]>(
     () => censusRows().map((row) => row.id),
-    { name: "hostWire.listedIds", equals: sameIdOrder },
+    { name: "hostWire.listedIds", equals: sameMembers },
   );
 
   /** The parent edge of every ARRIVED, unparked record, in the server's
@@ -257,7 +254,7 @@ export function createHostWire(host: HostKey): HostWire {
     },
     // A census move that changes no tile (a split's title, a record arriving
     // under a tile already listed) must not wake the MRU and the WebGL budget.
-    { name: "hostWire.tileIds", equals: sameIdOrder },
+    { name: "hostWire.tileIds", equals: sameMembers },
   );
 
   // The persisted saved-session cell (host-owned, restore-relevant).

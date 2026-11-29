@@ -19,7 +19,7 @@
 
 import { Option } from "effect";
 import { type Component, createMemo, createSignal, For, Show } from "solid-js";
-import { sameEach, sameFields } from "./sameItems";
+import { sameEach, sameFields } from "../sameItems";
 
 /** One option as the list draws it. */
 export interface AskOption {

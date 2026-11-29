@@ -55,7 +55,7 @@ import {
   Show,
 } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import { sameFields, sameItems } from "../conductor/sameItems";
+import { sameFields } from "../sameItems";
 import { rowAction } from "../forwards/portAction";
 import {
   type PortRow as PortRowData,
@@ -68,16 +68,13 @@ import {
   viewerHost,
 } from "../forwards/useForwards";
 import { useHostListeners } from "../forwards/useHostListeners";
-import {
-  sameRows,
-  sameSet,
-  useHostTerminals,
-} from "../forwards/useHostTerminals";
+import { useHostTerminals } from "../forwards/useHostTerminals";
+import { sameSet } from "../forwards/panePorts";
 import { isActiveHostLocal } from "../kaval/useDaemonStatus";
 import { isTouch } from "../useMobile";
 import { ChevronRightIcon } from "../ui/Icons";
 import Section from "../ui/Section";
-import { foldEach } from "@kolu/surface/solid";
+import { foldEach, sameMembers } from "@kolu/surface/solid";
 import { activeHost } from "../wire";
 import { PortRow } from "./PortRow";
 
@@ -100,7 +97,7 @@ const slotsOf = (
 ): Accessor<number[]> =>
   createMemo(() => Array.from({ length: rows().length }, (_, at) => at), {
     name,
-    equals: sameItems,
+    equals: sameMembers,
   });
 
 const PortsSection: Component<{ terminalId: TerminalId }> = (props) => {
@@ -233,13 +230,13 @@ const PortsSection: Component<{ terminalId: TerminalId }> = (props) => {
       elsewhereOpen()
         ? groups().elsewhere
         : groups().elsewhere.filter((row) => row.forward !== undefined),
-    // `sameRows` is identity per index, so it closes only when the filter
+    // `sameMembers` is identity per index, so it closes only when the filter
     // selects the very same row objects — in practice the empty result a
     // quiet host republishes on every pass, or a reference-equal selection.
     // The join mints fresh rows, so a tick that CHANGES a row publishes, as
     // it must; what the gate removes is the equal republish re-checking each
     // row downstream.
-    { equals: sameRows },
+    { equals: sameMembers },
   );
   const elsewhereFolded = () =>
     groups().elsewhere.length - elsewhereShown().length;

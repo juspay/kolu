@@ -53,7 +53,8 @@ import {
   type TerminalFocus,
   type LivePlacement,
 } from "../terminal/focusedTerminal";
-import { descendantsByRoot, sameIdOrder } from "../terminal/terminalTree";
+import { descendantsByRoot } from "../terminal/terminalTree";
+import { sameMembers } from "@kolu/surface/solid";
 import { pickAutoSwitchTarget } from "../terminal/autoSwitchTarget";
 import {
   useVisitRecency,
@@ -163,8 +164,8 @@ const NO_OVERRIDE: OverrideState = { live: [], listed: [], focus: undefined };
 function sameOverrideState(a: OverrideState, b: OverrideState): boolean {
   return (
     sameOverride(a.focus, b.focus) &&
-    sameIdOrder(a.live, b.live) &&
-    sameIdOrder(a.listed, b.listed)
+    sameMembers(a.live, b.live) &&
+    sameMembers(a.listed, b.listed)
   );
 }
 
@@ -425,7 +426,7 @@ export function createViewState(
     {
       // The trail is one cross-host list: a visit on ANOTHER host rewrites it,
       // and this host's slice comes back a new array holding the same ids.
-      equals: sameIdOrder,
+      equals: sameMembers,
       // Named so a test can count the engine's own `rerun` records for it: it
       // is THE reader a landing's trail write wakes, beside the palette's
       // bands and the WebGL budget.

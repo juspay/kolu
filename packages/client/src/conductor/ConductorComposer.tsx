@@ -18,6 +18,7 @@
  *  where the running turn it belongs to is reported (`ConductorStatus`). */
 
 import { formatBytes } from "@kolu/byte-units";
+import { sameMembers } from "@kolu/surface/solid";
 import { decodeHostKey } from "kolu-common/hostKey";
 import type {
   ConductorMention,
@@ -99,27 +100,6 @@ const openMenu = (
     ? null
     : { trigger, token, words: rows.map((row) => row.name) };
 
-/** Two match lists are the SAME list when they hold the same rows, in the
- *  same order. The rows are minted UPSTREAM — a command out of
- *  `props.state`, a candidate out of `candidates` — and a filter hands back
- *  the very objects it was given, so identity is the comparison that is both
- *  right and cheap: a row whose contents changed is a new object, and a row
- *  that did not change is the one that was there. Without this gate every
- *  keystroke in the box — and every fleet metadata tick, which re-mints every
- *  candidate — republishes a referentially-new-but-equal array (the `[]` of a
- *  closed menu included). The menu's rows survive that either way (they are
- *  keyed, `:465`/`:515-517`, or reference-keyed, `:598`); what the gate removes
- *  is the SUBSCRIBER re-runs — `menu`, the completion effect below, `openMenu`,
- *  and each `For`'s diff — and, for the steady `[]`, Solid's
- *  `UNSTABLE_MEMO_OUTPUT`, which fires on four re-runs that publish an
- *  equal-but-new value.
- *
- *  The lists' keys (`work`, `host/terminalId`) would also serve, but they are
- *  coarser: two candidates may share a key and differ in what the row draws,
- *  and keying the gate would hold the stale one on screen. */
-const sameRows = <T,>(a: readonly T[], b: readonly T[]): boolean =>
-  a.length === b.length && a.every((row, at) => row === b[at]);
-
 /** The two arms of a mention, as `<Show>` takes them — the one it is, or
  *  nothing. A work chip and a terminal chip are different drawings of
  *  different facts, and this is what narrows one union to each. */
@@ -167,9 +147,27 @@ const ConductorComposer: Component<{
   const workCandidates = createMemo<WorkCandidate[]>(() =>
     workMentionCandidates(mentions(), needs(), terminalNames()),
   );
+  // EVERY MATCH LIST BELOW IS GATED BY `sameMembers`: two match lists are the
+  // same list when they hold the same rows, in the same order. The rows are
+  // minted UPSTREAM — a command out of `props.state`, a candidate out of
+  // `candidates` — and a filter hands back the very objects it was given, so
+  // identity is the comparison that is both right and cheap: a row whose
+  // contents changed is a new object, and a row that did not change is the one
+  // that was there. Without this gate every keystroke in the box — and every
+  // fleet metadata tick, which re-mints every candidate — republishes a
+  // referentially-new-but-equal array (the `[]` of a closed menu included).
+  // The menu's rows survive that either way (they are keyed, or
+  // reference-keyed); what the gate removes is the SUBSCRIBER re-runs —
+  // `menu`, the completion effect below, `openMenu`, and each `For`'s diff —
+  // and, for the steady `[]`, Solid's `UNSTABLE_MEMO_OUTPUT`, which fires on
+  // four re-runs that publish an equal-but-new value.
+  //
+  // The lists' keys (`work`, `host/terminalId`) would also serve, but they are
+  // coarser: two candidates may share a key and differ in what the row draws,
+  // and keying the gate would hold the stale one on screen.
   const candidates = createMemo<MentionCandidate[]>(
     () => [...workCandidates(), ...terminalCandidates()],
-    { equals: sameRows },
+    { equals: sameMembers },
   );
 
   const mentionToken = () => tokenQueryAt(composerText(), caret(), "@");
@@ -179,7 +177,7 @@ const ConductorComposer: Component<{
       const token = mentionToken();
       return token === null ? [] : filterMentions(candidates(), token.query);
     },
-    { equals: sameRows },
+    { equals: sameMembers },
   );
   const commandMatches = createMemo(
     () => {
@@ -190,7 +188,7 @@ const ConductorComposer: Component<{
         command.name.toLowerCase().startsWith(needle),
       );
     },
-    { equals: sameRows },
+    { equals: sameMembers },
   );
   // The pane's `Escape` leaves the mode and this component's closes the menu,
   // and exactly one of those may happen per press. The pane reads this
@@ -208,7 +206,7 @@ const ConductorComposer: Component<{
   // publishes exactly as it did before: that is correct, and it is also why the
   // diagnostic cannot fire on it (its values are never shallowly equal either).
   const armed = createMemo(() => armedMentions(composerText(), candidates()), {
-    equals: sameRows,
+    equals: sameMembers,
   });
 
   /** THE WORK THE CHAT IS POINTED AT: the chip over the box is its face, and
@@ -230,14 +228,14 @@ const ConductorComposer: Component<{
       mentionMatches().filter(
         (one): one is WorkCandidate => one.kind === "work",
       ),
-    { equals: sameRows },
+    { equals: sameMembers },
   );
   const terminalMatches = createMemo(
     () =>
       mentionMatches().filter(
         (one): one is TerminalCandidate => one.kind === "terminal",
       ),
-    { equals: sameRows },
+    { equals: sameMembers },
   );
 
   /** THE OPEN MENU — read by the count the keyboard folds against and by the

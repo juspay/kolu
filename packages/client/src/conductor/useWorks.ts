@@ -52,12 +52,12 @@ import {
   type Store,
 } from "solid-js";
 import { createSharedRoot } from "../createSharedRoot";
-import { foldEach, joinRows } from "@kolu/surface/solid";
+import { foldEach, joinRows, sameMembers } from "@kolu/surface/solid";
 import { app } from "../wire";
 import { workMentionOf, type WorkMention } from "./mentionCandidates";
-import { sameItems } from "./sameItems";
+import { sameEach, sameFields } from "../sameItems";
 import { type FileHolders, mergeHolders, pathsOf } from "./namedFiles";
-import { type Joins, joinsOfWork, mergeJoins } from "./turnWorks";
+import { type Joining, type Joins, joinsOfWork, mergeJoins } from "./turnWorks";
 import { createWorkRecord } from "./workRecord";
 
 /** ONE BOUND COLLECTION, AS A MAP — the mirrors below are the same few lines
@@ -181,15 +181,9 @@ export const useWorkMap = createSharedRoot<Accessor<ReadonlyMap<WorkId, Work>>>(
  *  for a list that did not change. Holding it keeps nothing stale: a record's
  *  own leaves are read THROUGH the kept row, and a row whose record was
  *  replaced compares unequal. */
-const sameWorkRows = (
-  a: ReadonlyArray<WorkRow>,
-  b: ReadonlyArray<WorkRow>,
-): boolean =>
-  a.length === b.length &&
-  a.every((row, at) => {
-    const other = b[at];
-    return other !== undefined && other[0] === row[0] && other[1] === row[1];
-  });
+const sameWorkRows = sameEach<WorkRow>(
+  (row, other) => row[0] === other[0] && row[1] === other[1],
+);
 
 /** THE ORDER THE WORKS ARE KEPT IN — the ids alone, oldest first by when
  *  each one STARTED. The membership every per-work reading below is keyed
@@ -234,7 +228,7 @@ const useWorkOrder = createSharedRoot<Accessor<ReadonlyArray<WorkId>>>(() => {
       starts()
         .toSorted((a, b) => (a[1] < b[1] ? -1 : 1))
         .map(([id]) => id),
-    { name: "workOrder", equals: sameItems },
+    { name: "workOrder", equals: sameMembers },
   );
 });
 
@@ -442,7 +436,7 @@ export const useMembership = createSharedRoot<
   const index = useMembershipIndex();
   const refs = createMemo(() => Object.keys(index), {
     name: "membershipRefs",
-    equals: sameItems,
+    equals: sameMembers,
   });
   return mapFrom("membershipMap", refs, (ref) => {
     const one = index[ref];
@@ -497,27 +491,22 @@ export const useSetupAnswers = createSharedRoot<
   const rows = perWork(
     "setupAnswersByWork",
     (_, record) => setupAnswersOf(record),
-    (a, b) =>
-      a.length === b.length &&
-      a.every((one, at) => {
-        const other = b[at];
-        return (
-          other !== undefined &&
-          other.host === one.host &&
-          other.key === one.key &&
-          other.at === one.at &&
-          other.value === one.value &&
-          other.chosen === one.chosen &&
-          other.model === one.model &&
-          Option.getOrUndefined(other.harness) ===
-            Option.getOrUndefined(one.harness)
-        );
-      }),
+    sameEach<SetupAnswer>(
+      (one, other) =>
+        other.host === one.host &&
+        other.key === one.key &&
+        other.at === one.at &&
+        other.value === one.value &&
+        other.chosen === one.chosen &&
+        other.model === one.model &&
+        Option.getOrUndefined(other.harness) ===
+          Option.getOrUndefined(one.harness),
+    ),
   );
   const joined = joinRows("setupAnswers.rows", rows);
   return createMemo(() => joined().flat(), {
     name: "setupAnswers",
-    equals: sameItems,
+    equals: sameMembers,
   });
 });
 
@@ -528,17 +517,7 @@ export const useJoins = createSharedRoot<Accessor<Joins>>(() => {
   const rows = perWork(
     "workJoinsByWork",
     joinsOfWork,
-    (a, b) =>
-      a.length === b.length &&
-      a.every((one, at) => {
-        const other = b[at];
-        return (
-          other !== undefined &&
-          other.terminal === one.terminal &&
-          other.work === one.work &&
-          other.at === one.at
-        );
-      }),
+    sameEach<Joining>(sameFields),
   );
   const joined = joinRows("joins.rows", rows);
   return createMemo(() => mergeJoins(joined()), { name: "joins" });
@@ -586,11 +565,7 @@ export const useWorkMentions = createSharedRoot<
   const rows = perWork(
     "workMentionsByWork",
     workMentionOf,
-    (a, b) =>
-      a.work === b.work &&
-      a.record === b.record &&
-      a.title === b.title &&
-      a.standing === b.standing,
+    sameFields,
   );
   const joined = joinRows("workMentions.rows", rows);
   const order = useWorks();
@@ -605,7 +580,7 @@ export const useWorkMentions = createSharedRoot<
         return one === undefined ? [] : [one];
       });
     },
-    { name: "workMentions", equals: sameItems },
+    { name: "workMentions", equals: sameMembers },
   );
 });
 

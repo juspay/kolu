@@ -43,8 +43,8 @@ import type { JSX } from "@solidjs/web";
 import { ChecksIndicator, PrStateIcon } from "@kolu/solid-dockrow";
 import { ProviderUnavailableContent } from "../terminal/PrUnavailablePopover";
 import { assignColors } from "../terminal/terminalDisplay";
-import { sameEach, sameFields, sameItems } from "../conductor/sameItems";
-import { foldEach } from "@kolu/surface/solid";
+import { sameEach, sameFields } from "../sameItems";
+import { foldEach, sameMembers } from "@kolu/surface/solid";
 import { getClockNow } from "../time/clock";
 import Chip from "../ui/Chip";
 import Disclosure from "../ui/Disclosure";
@@ -577,7 +577,7 @@ const WorkSection: Component<{
   const runIds = createMemo(
     () =>
       Array.from({ length: resolved()?.checkRuns.length ?? 0 }, (_, at) => at),
-    { name: "workSection.checkRunIds", equals: sameItems },
+    { name: "workSection.checkRunIds", equals: sameMembers },
   );
   const checkRuns = foldEach(
     "workSection.checkRuns",

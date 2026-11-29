@@ -27,7 +27,7 @@ import {
   createProjection,
   mapArray,
 } from "solid-js";
-import { sameFields } from "../conductor/sameItems";
+import { sameFields } from "../sameItems";
 import { activeScope } from "../hostScope/hostScopes";
 import { foldEach } from "@kolu/surface/solid";
 import { activeHost, padiMap } from "../wire";

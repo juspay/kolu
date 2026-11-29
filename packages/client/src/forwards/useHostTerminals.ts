@@ -25,32 +25,12 @@ import {
   type TerminalId,
 } from "kolu-common/surface";
 import { createMemo } from "solid-js";
-import { sameEach, sameItems } from "../conductor/sameItems";
+import { sameEach } from "../sameItems";
 import { printedPortsOf } from "../terminal/printedPorts";
 import { useTerminalStore } from "../terminal/useTerminalStore";
-import { plainPorts, samePorts } from "./panePorts";
-import { foldEach } from "@kolu/surface/solid";
+import { plainPorts, samePorts, sameSet } from "./panePorts";
+import { foldEach, sameMembers } from "@kolu/surface/solid";
 import { type ServingCandidate, servingLink } from "./terminalServingPort";
-
-/** Set equality — the `equals` gate for the printed-port memos, so an unrelated
- *  terminal tick that re-derives the same set does not re-run a join. */
-export const sameSet = (
-  a: ReadonlySet<number>,
-  b: ReadonlySet<number>,
-): boolean => a.size === b.size && [...a].every((p) => b.has(p));
-
-/** Element-wise identity for a FILTERED view of keyed rows — the `equals` gate
- *  a memo needs when it selects from a list whose items are already stable.
- *
- *  Beside {@link sameSet} for the same reason. Identity per index, not a deep
- *  compare, so it closes only on a selection of the very same references — in
- *  practice the empty result a quiet host republishes on every pass, or a
- *  filter that picked the same rows out of an unchanged join. The port join
- *  mints fresh row objects on a tick, so a tick that changes a row publishes;
- *  what the gate removes is the equal republish re-checking every row
- *  downstream for nothing. */
-export const sameRows = <T>(a: readonly T[], b: readonly T[]): boolean =>
-  a.length === b.length && a.every((row, i) => row === b[i]);
 
 export interface HostTerminals {
   /** The tile serving `port` and the way to it, or `undefined` when no KNOWN
@@ -63,7 +43,7 @@ export interface HostTerminals {
    *  wraps it in a memo with `samePortList`. */
   tilePorts: (tileId: TerminalId) => readonly PortInfo[];
   /** The ports a tile's panes printed a loopback URL for. A plain derivation —
-   *  memo it with {@link sameSet} for identity. */
+   *  memo it with `sameSet` for identity. */
   printedBy: (tileId: TerminalId) => ReadonlySet<number>;
   /** The ports ANY terminal on this host printed — the story an unclaimed
    *  socket needs. */
@@ -114,7 +94,7 @@ export function useHostTerminals(): HostTerminals {
    *  census that moved no pane re-runs no row. */
   const paneIds = createMemo(() => panes().map((pane) => pane.id), {
     name: "useHostTerminals.paneIds",
-    equals: sameItems,
+    equals: sameMembers,
   });
 
   /** ONE ROW PER PANE — its live arm's port reading, or nothing at all for a
@@ -184,7 +164,7 @@ export function useHostTerminals(): HostTerminals {
       const ports = printedPortsOf(id);
       return ports.length === 0 ? undefined : [...ports];
     },
-    sameItems,
+    sameMembers,
   );
 
   const printedOnHost = createMemo(

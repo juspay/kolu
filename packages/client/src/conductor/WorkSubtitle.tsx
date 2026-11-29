@@ -22,7 +22,8 @@ import { type Component, createMemo, Show } from "solid-js";
 import RepoMonogram from "../ui/RepoMonogram";
 import PrText from "./PrText";
 import type { WorkPr } from "./workPr";
-import { sameFields, sameItems } from "./sameItems";
+import { sameFields } from "../sameItems";
+import { sameMembers } from "@kolu/surface/solid";
 import {
   workHost,
   type WorkSubtitleParts,
@@ -32,7 +33,7 @@ import {
 /** Two readings of the subtitle: the same place, and the same words after
  *  it. Both halves are rebuilt by the fold on every move of the work. */
 const sameParts = (a: WorkSubtitleParts, b: WorkSubtitleParts): boolean =>
-  sameFields(a.where, b.where) && sameItems(a.rest, b.rest);
+  sameFields(a.where, b.where) && sameMembers(a.rest, b.rest);
 
 const WorkSubtitle: Component<{
   /** The work's own record as ONE read (`createWorkRecord`): the words below

@@ -84,7 +84,8 @@ import {
 } from "./askForm";
 import { forgetAskDraft, setAskDraft, toggleAskDraft } from "./drafts";
 import { openReader } from "./reader/useReader";
-import { sameFields, sameItems } from "./sameItems";
+import { sameFields } from "../sameItems";
+import { sameMembers } from "@kolu/surface/solid";
 import { useConductor } from "./useConductor";
 import { useSetupAnswers } from "./useWorks";
 import WorkChip from "./WorkChip";
@@ -122,7 +123,7 @@ const sameAnswers = (
     const other = b[key];
     if (one === undefined || other === undefined) return false;
     if (Array.isArray(one))
-      return Array.isArray(other) && sameItems(one, other);
+      return Array.isArray(other) && sameMembers(one, other);
     return !Array.isArray(other) && sameFields(one, other);
   });
 };
@@ -165,18 +166,18 @@ const WorkQuestion: Component<{
             one.answer.from === "request"
           ),
       ),
-    { name: "workQuestion.questions", equals: sameItems },
+    { name: "workQuestion.questions", equals: sameMembers },
   );
   /** The ones still asked — the fields — and the ones already settled, which
    *  are drawn as the record of what was said ABOVE them. A form answered in
    *  parts is both at once. */
   const open = createMemo(() => questions().filter((one) => isAsked(one)), {
     name: "workQuestion.open",
-    equals: sameItems,
+    equals: sameMembers,
   });
   const recorded = createMemo(
     () => questions().filter((one) => isSettled(one)),
-    { name: "workQuestion.recorded", equals: sameItems },
+    { name: "workQuestion.recorded", equals: sameMembers },
   );
   const settled = () => open().length === 0;
 

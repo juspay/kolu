@@ -9,7 +9,7 @@
 
 import { prLinks, type Work } from "kolu-work";
 import { type Component, createMemo, For, Show } from "solid-js";
-import { sameItems } from "./sameItems";
+import { sameMembers } from "@kolu/surface/solid";
 
 const PR_NUMBER = /(#\d+)/;
 
@@ -28,7 +28,7 @@ const PrText: Component<{
   // move of the record around it.
   const parts = createMemo(() => props.text.split(PR_NUMBER), {
     name: "prText.parts",
-    equals: sameItems,
+    equals: sameMembers,
   });
   // `keyed={false}`: a part is a string, so its POSITION is its identity.
   return (

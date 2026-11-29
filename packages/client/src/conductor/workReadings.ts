@@ -54,6 +54,7 @@ import {
   setupOf,
   standing,
   type Filed,
+  type Stage,
   type Stages,
   type StageState,
   type Visit,
@@ -74,6 +75,8 @@ import {
 import { type NonEmpty, nonEmpty } from "nonempty";
 import { hostLabel } from "../host/hostChipTone";
 import { type ChecksTally, checksProgress, mergeWords } from "./prReadings";
+import { sameEach } from "../sameItems";
+import { sameMembers } from "@kolu/surface/solid";
 
 /** THE THREE INKS, by who is being waited on — violet for you, amber for CI,
  *  teal for the agents. One table, read by the standing line, the work
@@ -188,27 +191,10 @@ export const sameStages = (a: Stages, b: Stages): boolean => {
   return (
     a.where.kind === b.where.kind &&
     a.where.place === b.where.place &&
-    sameLists(a.events, b.events, (one, other) => one === other) &&
-    sameLists(
-      a.stages,
-      b.stages,
-      (one, other) =>
-        one.name === other.name && sameStageState(one.state, other.state),
-    ) &&
-    sameLists(a.trail, b.trail, sameVisit)
+    sameMembers(a.events, b.events) &&
+    sameStageRows(a.stages, b.stages) &&
+    sameTrail(a.trail, b.trail)
   );
-};
-
-const sameLists = <T>(
-  a: ReadonlyArray<T>,
-  b: ReadonlyArray<T>,
-  same: (one: T, other: T) => boolean,
-): boolean => {
-  if (a.length !== b.length) return false;
-  return a.every((one, at) => {
-    const other = b[at];
-    return other !== undefined && same(one, other);
-  });
 };
 
 const sameStageState = (a: StageState, b: StageState): boolean => {
@@ -229,6 +215,14 @@ const sameVisit = (a: Visit, b: Visit): boolean =>
   a.time.ci === b.time.ci &&
   a.events.from === b.events.from &&
   a.events.until === b.events.until;
+
+/** The two row lists {@link sameStages} walks, each by what its row SAYS: the
+ *  fold mints every stage and every visit fresh on each run. */
+const sameStageRows = sameEach<Stage>(
+  (one, other) =>
+    one.name === other.name && sameStageState(one.state, other.state),
+);
+const sameTrail = sameEach<Visit>(sameVisit);
 
 /** The same three, plus kolu's own — the ink of a timeline dot, by who the
  *  event is BY. kolu's own events (membership, the end, files kept) are the

@@ -61,7 +61,7 @@ import {
   type Where,
 } from "kolu-work";
 import { type Component, createMemo, For, Show } from "solid-js";
-import { sameFields } from "./sameItems";
+import { sameFields } from "../sameItems";
 import { HATCH, NOW_RING, STAGE_INK, STAGE_LABEL } from "./workReadings";
 
 /** WHERE EACH STAGE SITS on the map's grid: five in a row, Review above

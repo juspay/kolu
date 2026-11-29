@@ -25,10 +25,9 @@
 
 import type { RunningKaval, RunningPadi } from "kolu-common/surface";
 import { type Accessor, createMemo, createRoot } from "solid-js";
-import { sameItems } from "../conductor/sameItems";
 import { type DaemonScan, daemonScanCause } from "../host/daemonScan";
 import { daemonChannelLive } from "../kaval/useDaemonStatus";
-import { foldEach } from "@kolu/surface/solid";
+import { foldEach, sameMembers } from "@kolu/surface/solid";
 import { activeHost, padiMap } from "../wire";
 
 /** The empty sources an unserved scan reads — one frozen array each, so a scan
@@ -79,7 +78,7 @@ function positionsOf(
 ): Accessor<number[]> {
   return createMemo(() => Array.from({ length: length() }, (_, at) => at), {
     name,
-    equals: sameItems,
+    equals: sameMembers,
   });
 }
 

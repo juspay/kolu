@@ -30,10 +30,9 @@ import {
   fleetTerminalStanding,
 } from "../palette/fleetTerminals";
 import { agentName } from "../ui/agentDisplay";
-import { foldEach } from "@kolu/surface/solid";
+import { foldEach, sameMembers } from "@kolu/surface/solid";
 import { type MemberRef, splitMemberRef } from "./memberRef";
 import { type ChecksTally, checksTally } from "./prReadings";
-import { sameItems } from "./sameItems";
 import { liveArm } from "./terminalStatus";
 import { useWorkMembers } from "./useWorks";
 import { useWorkPr, type WorkPr } from "./workPr";
@@ -136,7 +135,7 @@ export function readWorkFacts(
   // terminal's record, rebuilds nothing drawn from these lines.
   const slots = createMemo(() => rows().map((_, at) => at), {
     name: "workFacts.memberSlots",
-    equals: sameItems,
+    equals: sameMembers,
   });
   const members = foldEach(
     "workFacts.members",

@@ -71,7 +71,8 @@ import {
 } from "./transcriptScroll";
 import type { FileHolders } from "./namedFiles";
 import { chatScope, shownDocument } from "./chatScope";
-import { sameFields, sameItems } from "./sameItems";
+import { sameFields } from "../sameItems";
+import { sameMembers } from "@kolu/surface/solid";
 import type { Turn } from "./turnWorks";
 import { useConductor } from "./useConductor";
 import { wakeHeadline, wakeWhen } from "./wake";
@@ -96,13 +97,6 @@ const TurnsContext = createContext<Turns>();
 
 // `TurnsContext` has no default, so a row drawn outside its transcript throws
 // (`ContextNotFoundError`).
-
-/** The same works, in the same order: what keeps a row's chips from being
- *  redrawn on every streamed chunk of its turn. */
-const sameWorks = (
-  a: ReadonlyArray<WorkId>,
-  b: ReadonlyArray<WorkId>,
-): boolean => a.length === b.length && a.every((one, i) => one === b[i]);
 
 /** A TURN'S WORKS, AS CHIPS, on a line of their own — the ones this browser
  *  has the record of. */
@@ -138,7 +132,7 @@ const TurnHead: Component<{ rows: ReadonlyArray<ConductorRow> }> = (props) => {
       const turn = turns.turnOf(first.id);
       return turn.head === first.id ? turn.works : NO_WORKS;
     },
-    { equals: sameWorks },
+    { equals: sameMembers },
   );
   return (
     <Show when={works().length > 0}>
@@ -459,7 +453,7 @@ const ConductorTranscript: Component<{
                *  the same rows, so an ungated `<Match>` would re-run its
                *  whole arm per chunk, for every row on screen. */
               const fold = createMemo(() => foldRowsOf(item()), {
-                equals: sameItems,
+                equals: sameMembers,
               });
               const failures = createMemo(() => failuresOf(item()), {
                 equals: sameFailures,
@@ -541,7 +535,7 @@ const sameFailures = (
     b !== undefined &&
     a.tool === b.tool &&
     a.reason === b.reason &&
-    sameItems(a.rows, b.rows));
+    sameMembers(a.rows, b.rows));
 /** The rows an item draws, in order — what its turn's head is read from. */
 const rowsOf = (item: TranscriptItem): ReadonlyArray<ConductorRow> =>
   item.kind === "entry" ? [item.entry.row] : item.rows;
@@ -616,7 +610,7 @@ function TranscriptRow(props: {
   /** The works this row's turn is about — the same list, by value, until the
    *  turn names another. */
   const works = createMemo(() => turns.turnOf(props.row.id).works, {
-    equals: sameWorks,
+    equals: sameMembers,
   });
   return (
     <>

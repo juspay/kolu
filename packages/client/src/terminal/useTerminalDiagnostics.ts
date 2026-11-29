@@ -23,8 +23,7 @@ import {
   getOwner,
   onSettled,
 } from "solid-js";
-import { sameItems } from "../conductor/sameItems";
-import { foldEach } from "@kolu/surface/solid";
+import { foldEach, sameMembers } from "@kolu/surface/solid";
 import type { ScrollLockEvent, TerminalGrid } from "@kolu/xterm-kit/solid";
 
 export type Renderer = "webgl" | "dom";
@@ -259,7 +258,7 @@ function sameDiagnostics(
 const registered = createRoot(() => {
   const ids = createMemo(() => Object.keys(store) as TerminalId[], {
     name: "terminalDiagnostics.ids",
-    equals: sameItems,
+    equals: sameMembers,
   });
   return foldEach(
     "terminalDiagnostics",

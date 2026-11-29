@@ -40,7 +40,7 @@ import { resizableWidth } from "../ui/resizableWidth";
 import { useShownClock } from "../ui/shown";
 import { createWidthDrag, WidthResizeHandle } from "../ui/WidthResizeHandle";
 import MemberMarks from "./MemberMarks";
-import { sameFields } from "./sameItems";
+import { sameFields } from "../sameItems";
 import { createWorkFacts } from "./workFacts";
 import { standingClock } from "./WorkStanding";
 import {

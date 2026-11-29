@@ -531,7 +531,7 @@ describe("an idle box across fleet ticks", () => {
     // Nothing in the box resolves, so `armedMentions` returns a fresh `[]` on
     // every run, and every fleet metadata tick re-mints the candidates and runs
     // it again. Four such publishes are Solid's `UNSTABLE_MEMO_OUTPUT`, which
-    // `@kolu/solid-test-setup` fails the test on — so the `sameRows` gate on
+    // `@kolu/solid-test-setup` fails the test on — so the `sameMembers` gate on
     // `armed` is what this holds.
     const { el, tick } = mount("nothing to see here", WORKS, NEEDS);
     expect(rowsIn(el, "conductor-mention-chip")).toHaveLength(0);

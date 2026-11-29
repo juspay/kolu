@@ -26,8 +26,7 @@ import {
   scopeAttention,
   type TerminalAttention,
 } from "@kolu/padi-client/attention";
-import { sameItems } from "../../conductor/sameItems";
-import { foldEach } from "@kolu/surface/solid";
+import { foldEach, sameMembers } from "@kolu/surface/solid";
 import { useAttentionFacts } from "../../attention/useAttentionFacts";
 import { useTerminalStore } from "../../terminal/useTerminalStore";
 import { encActiveHost } from "../../wire";
@@ -73,7 +72,7 @@ export function useSectionAttention(
   // an unchanged section.
   const ids = createMemo(() => sectionAttentionIds(group()), {
     name: "sectionAttention.ids",
-    equals: sameItems,
+    equals: sameMembers,
   });
   // ONE ROW MEMO PER TERMINAL. Folded on one scope, this read three store
   // leaves per row — the unread ledger, the attention class and the live flag

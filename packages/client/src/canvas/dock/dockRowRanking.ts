@@ -70,6 +70,8 @@ import {
 } from "kolu-common/surface";
 import { match, P } from "ts-pattern";
 import type { PaneNode } from "../../terminal/terminalTree";
+import { sameEach } from "../../sameItems";
+import { sameMembers } from "@kolu/surface/solid";
 
 // The row's PAINT fold — `DockRowBucket`, the overlay precedence, and
 // `paintDockRow` — moved out with the row itself (`@kolu/solid-dockrow`): a
@@ -329,6 +331,14 @@ export type DockPaneRef = {
   depth: number;
 };
 
+/** Two readings of ONE pane reference — what a pane IS, rather than the object
+ *  {@link flattenPaneTree} minted for it this run. */
+export const samePaneRef = (a: DockPaneRef, b: DockPaneRef): boolean =>
+  a.id === b.id && a.parentId === b.parentId && a.depth === b.depth;
+
+/** One tile's pane sequence, pane by pane. */
+export const samePaneRefs = sameEach(samePaneRef);
+
 /** The tile's pane TREE as the DEPTH-FIRST SEQUENCE the dock renders: each
  *  pane immediately followed by its own panes, one level deeper. A grandchild
  *  is a real parent→child edge — the Dock keeps that true tree, where the
@@ -385,6 +395,21 @@ export function prunePaneRows(
   return out;
 }
 
+/** Two readings of ONE pane's dock entry. Everything the entry carries, so a
+ *  row that holds still is a row no surface below it wakes for. */
+export const samePaneRow = (
+  a: RankedDockRow["subRows"][number],
+  b: RankedDockRow["subRows"][number],
+): boolean =>
+  a.id === b.id &&
+  a.parentId === b.parentId &&
+  a.depth === b.depth &&
+  a.kind === b.kind &&
+  a.bucket === b.bucket &&
+  a.pip === b.pip &&
+  a.asking === b.asking &&
+  a.ts === b.ts;
+
 /** The TILE's own row, over panes that are already ranked. Its recency is the
  *  newest clock in the family (its own, or any pane's), which is what the
  *  activity window parks the whole tile on. */
@@ -416,6 +441,23 @@ export function rankTileRow(
     subRows,
   };
 }
+
+/** Two readings of ONE tile's row. Its panes are compared by REFERENCE —
+ *  {@link samePaneRow} already gave each pane row a stable identity, so an
+ *  unchanged family is an unchanged array. */
+export const sameTileRow = (
+  a: RankedDockRow | undefined,
+  b: RankedDockRow | undefined,
+): boolean =>
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.id === b.id &&
+    a.bucket === b.bucket &&
+    a.pip === b.pip &&
+    a.asking === b.asking &&
+    a.ts === b.ts &&
+    sameMembers(a.subRows, b.subRows));
 
 /** Either half of a tile: the top-level row, or one of its splits at any depth.
  *  Spelled through `subRows` so `SubDockRow` stays module-private. */

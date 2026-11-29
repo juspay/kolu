@@ -18,6 +18,7 @@ import {
   useContext,
 } from "solid-js";
 import type { JSX } from "@solidjs/web";
+import { sameMembers } from "@kolu/surface/solid";
 import {
   type DragTransform,
   NO_TRANSFORM,
@@ -37,16 +38,6 @@ type SortableList = {
 
 const SortableContext = createContext<SortableList>();
 
-/** Whether two id lists are the same ids in the same positions. The preview
- *  order is positional, so a reorder must invalidate; a recompute that lands
- *  on the same sequence must not, because every sortable's slot derives from
- *  it and callers hand `ids` in as a fresh array on every publish. A bounded
- *  leaf, deliberately local to this list rather than a generic array-equality
- *  receptacle. */
-function sameIdOrder(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((id, i) => id === b[i]);
-}
-
 export const SortableProvider: Component<{
   ids: readonly string[];
   children: JSX.Element;
@@ -62,7 +53,11 @@ export const SortableProvider: Component<{
       next.splice(to, 0, ...next.splice(from, 1));
       return next;
     },
-    { equals: sameIdOrder },
+    // The preview order is positional, so a reorder must invalidate; a
+    // recompute that lands on the same sequence must not, because every
+    // sortable's slot derives from it and callers hand `ids` in as a fresh
+    // array on every publish.
+    { equals: sameMembers },
   );
   return (
     <SortableContext value={{ ids: () => props.ids, sortedIds }}>

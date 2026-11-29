@@ -76,7 +76,7 @@ it("holds the preview order still while an equal id list is republished", () => 
   // Every caller (`Dock.tsx`) hands `ids` in as a FRESH array, so a list that
   // did not change still re-runs `sortedIds`, which returns that fresh array.
   // Four such publishes are Solid's `UNSTABLE_MEMO_OUTPUT`, which
-  // `@kolu/solid-test-setup` fails the test on — the `sameIdOrder` gate on
+  // `@kolu/solid-test-setup` fails the test on — the `sameMembers` gate on
   // `sortedIds` is what this holds.
   const [ids, setIds] = createSignal<readonly string[]>(["a", "b"]);
   const handle = mountSortable(() => "a", ids);

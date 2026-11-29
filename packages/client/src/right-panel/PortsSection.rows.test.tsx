@@ -27,7 +27,7 @@ const PORT: PortInfo = {
   family: "v4",
 };
 
-// `sameSet` and `sameRows` are the REAL comparators — the two gates under
+// `sameSet` and `sameMembers` are the REAL comparators — the two gates under
 // test — so only the host reading is stubbed.
 vi.mock("../forwards/useHostTerminals", async (importOriginal) => ({
   ...(await importOriginal<typeof HostTerminals>()),

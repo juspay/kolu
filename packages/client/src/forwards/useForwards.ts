@@ -17,9 +17,9 @@ import { encodeHostKey, type HostKey } from "kolu-common/hostKey";
 import type { ForwardOrigin, Forwards, KoluForward } from "kolu-common/surface";
 import { createMemo, createRoot, mapArray } from "solid-js";
 import { toast } from "solid-sonner";
-import { sameItems } from "../conductor/sameItems";
 import { runActionPromise } from "../runAction";
-import { foldEach } from "@kolu/surface/solid";
+import { foldEach, sameMembers } from "@kolu/surface/solid";
+import { sameSet } from "./panePorts";
 import { app, client, hostKeys } from "../wire";
 
 /** No doors on this host — the ONE empty array every quiet host's slice
@@ -57,7 +57,7 @@ const forwards = createRoot(() => {
   /** One slot per door, read off the array's `length` alone. */
   const slots = createMemo(
     () => Array.from({ length: allForwards().length }, (_, at) => at),
-    { name: "forwardSlots", equals: sameItems },
+    { name: "forwardSlots", equals: sameMembers },
   );
 
   const rows = foldEach(
@@ -102,7 +102,7 @@ const forwards = createRoot(() => {
       enc,
       read: createMemo(() => byEncodedHost().get(enc) ?? NO_FORWARDS, {
         name: "forwardsByHost",
-        equals: sameItems,
+        equals: sameMembers,
       }),
     }),
   );
@@ -125,7 +125,7 @@ const forwards = createRoot(() => {
     {
       name: "doorLocalPorts",
       // An unrelated forward tick with the same doors must not re-run the join.
-      equals: (a, b) => a.size === b.size && [...a].every((p) => b.has(p)),
+      equals: sameSet,
     },
   );
 

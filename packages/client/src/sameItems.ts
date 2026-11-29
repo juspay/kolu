@@ -2,12 +2,15 @@
  *
  *  A memo that rebuilds a list or a small record out of a record that moves
  *  often publishes a NEW value for an unchanged one under reference equality,
- *  and every subscriber wakes for nothing. These are the three comparisons
- *  those folds need, written once so a reader meets the same three names
- *  everywhere rather than a hand-rolled closure per site:
+ *  and every subscriber wakes for nothing. Three comparisons close that gate,
+ *  written once so a reader meets the same three names everywhere rather than
+ *  a hand-rolled closure per site:
  *
- *   - {@link sameItems} for a list of things that have their own identity
- *     (rows, events, strings, numbers) rebuilt around the same members;
+ *   - `sameMembers` from `@kolu/surface/solid` for a list of things that have
+ *     their own identity (rows, events, strings, numbers) rebuilt around the
+ *     same members. It is the chunked fold's own default gate, so the gate a
+ *     memo passes in and the gate the fold kernel closes with are one
+ *     function; this module deliberately has no second spelling of it;
  *   - {@link sameFields} for a flat record of leaves (`{ wait, text }`,
  *     `{ kind, times }`) built fresh from unchanged leaves;
  *   - {@link sameEach} for a list whose ROWS are themselves rebuilt, which
@@ -16,23 +19,10 @@
  *  Each takes `undefined` on either side, because the value a `<Show>` or a
  *  `<Match>` is gated on is a narrowing that may be absent. */
 
-/** Two lists holding the SAME members in the same order. */
-export const sameItems = <T>(
-  a: readonly T[] | null | undefined,
-  b: readonly T[] | null | undefined,
-): boolean =>
-  a === b ||
-  (a !== undefined &&
-    a !== null &&
-    b !== undefined &&
-    b !== null &&
-    a.length === b.length &&
-    a.every((one, index) => one === b[index]));
-
 /** Two records with the same keys carrying the same leaves. One level: a
  *  field holding a rebuilt list or record is compared by reference, so a
- *  record with one of those takes {@link sameItems} on that field in a
- *  comparison of its own. */
+ *  record with one of those takes `sameMembers` on that field in a comparison
+ *  of its own. */
 export const sameFields = (
   a: object | null | undefined,
   b: object | null | undefined,

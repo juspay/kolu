@@ -7,7 +7,7 @@
 import { type Component, createMemo, For, Show } from "solid-js";
 import { useMemoryNeed } from "./memory/useMemory";
 import { type PhoneView, phoneView, setPhoneView } from "./phoneView";
-import { sameFields } from "./sameItems";
+import { sameFields } from "../sameItems";
 import { useNeedsYou } from "./useWorks";
 
 const TABS: ReadonlyArray<{ readonly view: PhoneView; readonly word: string }> =

@@ -12,7 +12,7 @@
 import { Option } from "effect";
 import type { Work } from "kolu-work";
 import { type Component, createMemo, createSignal, For, Show } from "solid-js";
-import { sameEach } from "./sameItems";
+import { sameEach } from "../sameItems";
 import {
   answerSource,
   answeredWhen,

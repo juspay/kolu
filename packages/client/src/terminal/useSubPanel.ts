@@ -29,18 +29,14 @@
  *  because collapsing a split is one gesture that moves both facts; they just
  *  no longer own half of it. */
 
-import { foldEach } from "@kolu/surface/solid";
+import { foldEach, sameMembers } from "@kolu/surface/solid";
 import type { TerminalId } from "kolu-common/surface";
 import { nonEmpty } from "nonempty";
 import { createMemo, createStore } from "solid-js";
 import { createSharedRoot } from "../createSharedRoot";
 import { activeScope } from "../hostScope/hostScopes";
 import { type SplitPanelState, useSplitPanelState } from "./splitPanelState";
-import {
-  descendantsByRoot,
-  type ParentEdge,
-  sameIdOrder,
-} from "./terminalTree";
+import { descendantsByRoot, type ParentEdge } from "./terminalTree";
 
 interface PaneChrome {
   activeSubTab: TerminalId | null;
@@ -147,7 +143,7 @@ const paneChromeStore = createSharedRoot(() => {
         // its own `focused` prop, so the count is unconditional.
         if (panes.length > 0 && held.panes.some((was) => !live.has(was)))
           held.refocusNonce += 1;
-        if (!sameIdOrder(held.panes, panes))
+        if (!sameMembers(held.panes, panes))
           held.panes.splice(0, held.panes.length, ...panes);
         // `activeSubTab` names a live pane of this tile, or nothing. A tab that
         // is gone hands the strip to the first remaining pane; a tile that has
