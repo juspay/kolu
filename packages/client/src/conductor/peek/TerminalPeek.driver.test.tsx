@@ -9,8 +9,8 @@
  *  is written twice for one hand-over.
  *
  *  THAT SECOND FRAME IS THE COST OF A DOM ACT, not a deferral to be hidden:
- *  the decision is derived above the effect (`peekHandOverCount`), the arm
- *  takes no value and the handle it focuses is a plain ref, so Solid grades
+ *  the decision is derived above the effect (`peekDriverKeyboardCount`), the
+ *  arm takes no value and the handle it focuses is a plain ref, so Solid grades
  *  the tear `info` and keeps it at `info` however often it repeats. A user
  *  can take the terminal over, hand it back and take it over again inside
  *  one open peek window; this file does that three times and pins exactly
