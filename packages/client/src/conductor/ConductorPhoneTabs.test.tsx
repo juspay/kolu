@@ -12,10 +12,7 @@ import type { NeedsYou, WorkId } from "kolu-work";
 import { render } from "@solidjs/web";
 import { type Accessor, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  isAdvisorySolidDiagnostic,
-  takeSolidDiagnostics,
-} from "@kolu/solid-test-setup/setup";
+import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 
 const WORK = "branch:local/%2Fr/waiting" as WorkId;
 const AT = "2026-11-16T01:00:00.000Z";
@@ -55,9 +52,7 @@ afterEach(() => {
 });
 
 const findings = (): ReadonlyArray<string> =>
-  takeSolidDiagnostics()
-    .filter((event) => !isAdvisorySolidDiagnostic(event))
-    .map((event) => `${event.code}: ${event.message}`);
+  takeSolidDiagnostics().map((event) => `${event.code}: ${event.message}`);
 
 describe("the phone's two tabs", () => {
   it("keeps its tabs and its badge while the list is read five times", () => {

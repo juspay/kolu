@@ -14,10 +14,7 @@ import { openWork, type Work, type WorkId, workIdOf } from "kolu-work";
 import { render } from "@solidjs/web";
 import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  isAdvisorySolidDiagnostic,
-  takeSolidDiagnostics,
-} from "@kolu/solid-test-setup/setup";
+import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 
 const KEY = {
   kind: "branch",
@@ -87,9 +84,7 @@ afterEach(() => {
 });
 
 const findings = (): ReadonlyArray<string> =>
-  takeSolidDiagnostics()
-    .filter((event) => !isAdvisorySolidDiagnostic(event))
-    .map((event) => `${event.code}: ${event.message}`);
+  takeSolidDiagnostics().map((event) => `${event.code}: ${event.message}`);
 
 describe("the bar over a chat pointed at one work", () => {
   it("keeps its bar and its chip while the turns are folded five times", () => {

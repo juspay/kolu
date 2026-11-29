@@ -15,10 +15,7 @@
 import { render } from "@solidjs/web";
 import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  isAdvisorySolidDiagnostic,
-  takeSolidDiagnostics,
-} from "@kolu/solid-test-setup/setup";
+import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { type AskOption, AskOptions, askOption } from "./AskOptions";
 
 const VALUES = ["Approve", "Ask for changes"] as const;
@@ -38,9 +35,7 @@ afterEach(() => {
 });
 
 const findings = (): ReadonlyArray<string> =>
-  takeSolidDiagnostics()
-    .filter((event) => !isAdvisorySolidDiagnostic(event))
-    .map((event) => `${event.code}: ${event.message}`);
+  takeSolidDiagnostics().map((event) => `${event.code}: ${event.message}`);
 
 const chips = (el: HTMLElement): ReadonlyArray<HTMLButtonElement> => [
   ...el.querySelectorAll<HTMLButtonElement>(

@@ -20,10 +20,7 @@ import { openWork, type Work, type WorkId, workIdOf } from "kolu-work";
 import { render } from "@solidjs/web";
 import { flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  isAdvisorySolidDiagnostic,
-  takeSolidDiagnostics,
-} from "@kolu/solid-test-setup/setup";
+import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 
 vi.mock("../palette/fleetTerminals", () => ({
   fleetTerminalStanding: () => ({ kind: "gone" }),
@@ -78,9 +75,7 @@ afterEach(() => {
 });
 
 const findings = (): ReadonlyArray<string> =>
-  takeSolidDiagnostics()
-    .filter((event) => !isAdvisorySolidDiagnostic(event))
-    .map((event) => `[${event.severity ?? "none"}] ${event.code} ${event.message}`);
+  takeSolidDiagnostics().map((event) => `[${event.severity ?? "none"}] ${event.code} ${event.message}`);
 
 it("marks the card in the frame it scrolls in, and writes nothing after it", () => {
   vi.useFakeTimers();

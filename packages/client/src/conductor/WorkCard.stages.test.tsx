@@ -25,10 +25,7 @@ import {
 import { render } from "@solidjs/web";
 import { createStore, flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  isAdvisorySolidDiagnostic,
-  takeSolidDiagnostics,
-} from "@kolu/solid-test-setup/setup";
+import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 
 vi.mock("../palette/fleetTerminals", () => ({
   fleetTerminalStanding: () => ({ kind: "gone" }),
@@ -124,9 +121,7 @@ afterEach(() => {
 
 /** What Solid said about this render, the advisories left out. */
 const findings = (): ReadonlyArray<string> =>
-  takeSolidDiagnostics()
-    .filter((event) => !isAdvisorySolidDiagnostic(event))
-    .map((event) => `${event.code}: ${event.message}`);
+  takeSolidDiagnostics().map((event) => `${event.code}: ${event.message}`);
 
 const boxes = (el: HTMLElement): ReadonlyArray<HTMLElement> => [
   ...el.querySelectorAll<HTMLElement>('[data-testid="stage"]'),
