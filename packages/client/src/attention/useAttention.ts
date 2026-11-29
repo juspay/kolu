@@ -79,7 +79,7 @@ import {
 import { match } from "ts-pattern";
 import { notify } from "../attentionNotify";
 import { hostLabel } from "../host/hostChipTone";
-import { landHostSwitch, selectHostTab } from "../host/selectHostTab";
+import { selectHostTab } from "../host/selectHostTab";
 import {
   conductorAsks,
   useConductorBadge,
@@ -644,12 +644,11 @@ export function useAttention(deps: AttentionDeps): {
     const unregister = registerAttentionJump((encHost) => {
       const ids = hostAskingIds(encHost);
       if (ids.length === 0) return;
-      setActiveHost(decodeHostKey(encHost));
-      // LAND the switch before anything reads the active host's scope: both
-      // the cycle anchor (`activeId`, the target host's selected tile) and the
-      // landing itself are that host's facts, and a staged switch would give
-      // the departing host's. Every capsule calls `jumpToAsking` from a click.
-      landHostSwitch();
+      // LANDED before anything reads the active host's scope: both the cycle
+      // anchor (`activeId`, the target host's selected tile) and the landing
+      // itself are that host's facts, and a staged switch would give the
+      // departing host's. Every capsule calls `jumpToAsking` from a click.
+      flush(() => setActiveHost(decodeHostKey(encHost)));
       const next = nextAfter(ids, deps.activeId());
       if (next !== undefined) deps.activate(next);
     });

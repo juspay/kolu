@@ -14,6 +14,7 @@ import {
   hostKeysEqual as sameHost,
 } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
+import { flush } from "solid-js";
 import type {
   PaletteAction,
   PaletteGroup,
@@ -21,7 +22,6 @@ import type {
 } from "../CommandPalette";
 import { workspaceSearchText } from "../canvas/dockModel";
 import { hostLabel } from "../host/hostChipTone";
-import { landHostSwitch } from "../host/selectHostTab";
 import { assignColors } from "../terminal/terminalDisplay";
 import { useVisitRecency, visitedAtOf } from "../terminal/visitRecency";
 import { padiMap } from "../wire";
@@ -34,10 +34,12 @@ import {
 /** Switch host when the row is foreign, then activate. Pure sequencing
  *  extracted so unit tests can spy without mounting the palette.
  *
- *  The switch is LANDED before the activation: `activate` resolves the ACTIVE
+ *  The switch is LANDED before the activation — RFC 01's callback form,
+ *  `flush(() => switchHost(host))` — because `activate` resolves the ACTIVE
  *  host's scope, and a staged switch would have it write this row's id into
- *  the host being left (see `landHostSwitch`). Both callers — the palette's
- *  fleet rows and the host popover's forward rows — run this from a click. */
+ *  the host being left (see `host/selectHostTab.ts`). Both callers — the
+ *  palette's fleet rows and the host popover's forward rows — run this from a
+ *  click. */
 export function selectFleetTerminal(
   rowHost: HostKey,
   rowId: TerminalId,
@@ -45,10 +47,7 @@ export function selectFleetTerminal(
   switchHost: (host: HostKey) => void,
   activate: (id: TerminalId) => void,
 ): void {
-  if (!sameHost(rowHost, active)) {
-    switchHost(rowHost);
-    landHostSwitch();
-  }
+  if (!sameHost(rowHost, active)) flush(() => switchHost(rowHost));
   activate(rowId);
 }
 
