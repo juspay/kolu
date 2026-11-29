@@ -257,7 +257,11 @@ const subjectListedBy = (lister: "git" | "disk"): CodeSubject => ({
 
 let subject: CodeSubject = subjectListedBy("git");
 
-const door: CodeDoor = { pending: () => null, open: () => {} };
+const door: CodeDoor = {
+  pending: () => null,
+  open: () => {},
+  seat: () => {},
+};
 
 let dispose: (() => void) | undefined;
 

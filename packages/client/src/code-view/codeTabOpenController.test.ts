@@ -6,6 +6,7 @@ import {
   createRoot,
   createSignal,
   flush,
+  OBSERVE,
 } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 
@@ -55,6 +56,7 @@ vi.mock("../tile/useTileStore", () => ({
 vi.mock("solid-sonner", () => ({ toast: { error: () => {} } }));
 
 import { useRightPanel } from "../right-panel/useRightPanel";
+import { codeDoorCell } from "./codeDoor";
 import {
   codeOwner,
   codeTabSelectionInventoryVerdict,
@@ -134,6 +136,7 @@ function createHarness(options?: {
   const dispose = createRoot((dispose) => {
     createCodeTabOpenController<Paths, string>({
       snapshot,
+      seat: () => {},
       resolve: (_request, paths) =>
         paths.includes("new.ts") ? "new.ts" : null,
       readFresh,
@@ -297,6 +300,7 @@ describe("createCodeTabOpenController", () => {
           includeIgnored: false,
           lister: "git",
         }),
+        seat: () => {},
         resolve: (_request, paths) =>
           paths.includes("new.ts") ? "new.ts" : null,
         readFresh: () => Deferred.await(gate),
@@ -340,6 +344,7 @@ describe("createCodeTabOpenController", () => {
           includeIgnored: includeIgnored(),
           lister: "git",
         }),
+        seat: () => {},
         resolve: (_request, paths) =>
           paths.includes("new.ts") ? "new.ts" : null,
         readFresh: (_request, from) => {
@@ -377,21 +382,36 @@ describe("createCodeTabOpenController", () => {
   });
 });
 
-/** THE LANDING'S PHASE, over the real selection writer.
+/** WHERE THE LANDING IS WRITTEN, over the real selection writer.
  *
  *  The controller's compute reads the retained inventory, the scope and the
  *  mode; its landing writes the pane's selection, which is one of the roots
- *  those facts are keyed on. So every reader that takes BOTH — the Code tab's
- *  per-mode frame, the browse query's input — ran mid-flush against the facts
- *  the arm was answering and again after the write, unless the landing is
- *  settled. `EFFECT_RELAY_TEAR` is advisory on its first sighting and `warn`
- *  from the third, so these drive five opens and assert the judge is EMPTY —
- *  red at the first sighting, not the third. */
-describe("createCodeTabOpenController — the landing writes settled", () => {
+ *  those facts are keyed on. So a reader that takes BOTH — the Code tab's
+ *  per-mode frame, the browse query's input — runs twice for one open when
+ *  the landing is written from the controller's effect: once against the
+ *  request it is answering, and again after the answer lands.
+ *
+ *  An open the view can answer off the inventory it already holds is not
+ *  that: the door runs the controller's landing from the handler that
+ *  raises the request (`codeDoor.ts`'s cell), so the request and its answer
+ *  are ONE batch and the reader runs ONCE. These count that reader's runs
+ *  over five opens, and assert the judge is EMPTY, advisories included. */
+describe("createCodeTabOpenController — the landing writes at the cause", () => {
   const PICKS = ["one.ts", "two.ts", "three.ts", "four.ts", "five.ts"];
 
-  /** A pane with a standing pick, and a reader of both the snapshot's own
-   *  root and the selection leaf the landing writes — the victim. */
+  /** The REAL reader's runs, by the name the memo is given below. */
+  const runs = new Map<string, number>();
+  if (OBSERVE === undefined)
+    throw new Error("this file needs Solid's development build");
+  OBSERVE.records.subscribe("rerun", (event) => {
+    runs.set(event.nodeName, (runs.get(event.nodeName) ?? 0) + 1);
+  });
+
+  /** A pane with a standing pick, a door of its own, and a reader of both
+   *  the request root and the selection leaf the landing writes — the
+   *  victim, the shape of `CodeTab`'s `selectedRange`. The inventory already
+   *  holds every file these opens ask for, which is what a repo slot the
+   *  view has listed looks like. */
   const pane = (tile: string) => {
     panel.activeId = tile;
     const rp = useRightPanel();
@@ -403,41 +423,45 @@ describe("createCodeTabOpenController — the landing writes settled", () => {
       repoRoot: "/repo",
       mode: "browse",
     };
-    const [snapshot, setSnapshot] = createSignal<Snapshot>({
-      request: null,
+    const cell = codeDoorCell();
+    const snapshot = (): Snapshot => ({
+      request: cell.pending(),
       scope: paneScope,
       inventoryScope: paneScope,
-      paths: ["seed.ts"],
+      paths: ["seed.ts", ...PICKS],
       inventoryPending: false,
       includeIgnored: false,
       lister: "git",
     });
+    /** THE GESTURE: a click on a file link in this pane, which raises the
+     *  request on this pane's door (`openInCodeTab.ts`). */
     const open = (path: string) => {
-      setSnapshot((current) => ({
-        ...current,
-        paths: [...current.paths, path],
-        request: { scope: paneScope, ref: { path, startLine: 1, endLine: 1 } },
-      }));
+      cell.raise({
+        scope: paneScope,
+        ref: { path, startLine: 1, endLine: 1 },
+      });
       flush();
     };
     const watch = () =>
       createEffect(
         createMemo(
-          () => `${snapshot().paths.length}|${rp.code.selectedFile("browse")}`,
+          () =>
+            `${snapshot().request?.ref.path}|${rp.code.selectedFile("browse")}`,
           { name: "shownFrame" },
         ),
         () => {},
         { name: "paintShownFrame" },
       );
-    return { rp, snapshot, open, watch };
+    return { rp, snapshot, seat: cell.seat, open, watch };
   };
 
-  it("lands its outcome off the arm's own frame, over the real selection writer", () => {
-    const { rp, snapshot, open, watch } = pane("open-settled-tile");
+  it("lands an inventory open in the gesture's own frame", () => {
+    const { rp, snapshot, seat, open, watch } = pane("open-at-cause-tile");
     const dispose = createRoot((dispose) => {
       watch();
       createCodeTabOpenController<Paths, string>({
         snapshot,
+        seat,
         resolve: (request, paths) =>
           paths.includes(request.ref.path) ? request.ref.path : null,
         readFresh: asEffect(async () => []),
@@ -452,54 +476,30 @@ describe("createCodeTabOpenController — the landing writes settled", () => {
       return dispose;
     });
     flush();
+    takeSolidDiagnostics();
+    const frames: number[] = [];
+    let seen = runs.get("shownFrame") ?? 0;
 
-    for (const path of PICKS) open(path);
+    for (const path of PICKS) {
+      open(path);
+      // The pane shows it already: the landing ran in the handler.
+      expect(rp.code.selectedFile("browse")).toBe(path);
+      const now = runs.get("shownFrame") ?? 0;
+      frames.push(now - seen);
+      seen = now;
+    }
 
-    expect(rp.code.selectedFile("browse")).toBe("five.ts");
+    // ONE run of the real reader per open, and nothing for the judge to
+    // say: no relay, no deferral.
+    expect(frames).toEqual([1, 1, 1, 1, 1]);
     expect(takeSolidDiagnostics()).toEqual([]);
     dispose();
   });
 
-  it("lands an outcome whose callback answers with a value", () => {
-    // The product's own landings answer with something: `toast.error` returns
-    // its id, a store setter returns the written value. The settle is UNOWNED,
-    // where a return is a cleanup with no lifecycle to attach to — the drain
-    // rejects it with `SETTLED_CLEANUP_UNOWNED` and that throw escapes the
-    // flush it was draining. The landing verb hands `onSettled` a block that
-    // answers with nothing, so the id stays inside the callback.
-    const { rp, snapshot, open, watch } = pane("open-answering-tile");
-    const toasts: string[] = [];
-    const dispose = createRoot((dispose) => {
-      watch();
-      createCodeTabOpenController<Paths, string>({
-        snapshot,
-        resolve: (request, paths) =>
-          paths.includes(request.ref.path) ? request.ref.path : null,
-        readFresh: asEffect(async () => []),
-        onResolved: (_request, resolved) => {
-          rp.code.setSelectedFile("browse", resolved);
-          toasts.push(`opened-${resolved}`);
-          return toasts.length;
-        },
-        onNotFound: () => {},
-        onError: () => {},
-      });
-      return dispose;
-    });
-    flush();
-
-    for (const path of PICKS) open(path);
-
-    expect(toasts).toHaveLength(PICKS.length);
-    expect(rp.code.selectedFile("browse")).toBe("five.ts");
-    expect(takeSolidDiagnostics()).toEqual([]);
-    dispose();
-  });
-
-  it("tears when the same landing is written from the arm itself", () => {
+  it("tears when the same landing is written from an effect's arm", () => {
     // THE CONTROL, so the case above cannot become a sleeping detector: the
-    // same five opens and the same victim, with the landing written inline
-    // from an effect's apply arm instead of settled out of it.
+    // same five opens and the same victim, with the landing written from an
+    // effect's apply arm instead of at the cause.
     const { rp, snapshot, open, watch } = pane("open-inline-tile");
     const dispose = createRoot((dispose) => {
       watch();
@@ -515,17 +515,24 @@ describe("createCodeTabOpenController — the landing writes settled", () => {
       return dispose;
     });
     flush();
+    takeSolidDiagnostics();
+    const frames: number[] = [];
+    let seen = runs.get("shownFrame") ?? 0;
 
-    for (const path of PICKS) open(path);
+    for (const path of PICKS) {
+      open(path);
+      const now = runs.get("shownFrame") ?? 0;
+      frames.push(now - seen);
+      seen = now;
+    }
 
     expect(rp.code.selectedFile("browse")).toBe("five.ts");
+    // TWO runs per open, and the judge says why.
+    expect(frames).toEqual([2, 2, 2, 2, 2]);
     const tears = takeSolidDiagnostics().filter(
       (event) => event.code === "EFFECT_RELAY_TEAR",
     );
     expect(tears.length).toBeGreaterThan(0);
-    expect(tears.some((event) => event.message.includes("perTerminal"))).toBe(
-      true,
-    );
     dispose();
   });
 });

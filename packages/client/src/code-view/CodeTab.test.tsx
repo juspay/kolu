@@ -153,7 +153,11 @@ const subject: CodeSubject = {
   comments: null,
 };
 
-const door: CodeDoor = { pending: () => null, open: () => {} };
+const door: CodeDoor = {
+  pending: () => null,
+  open: () => {},
+  seat: () => {},
+};
 
 let dispose: (() => void) | undefined;
 afterEach(() => {

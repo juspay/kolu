@@ -15,7 +15,7 @@
  *  `file-ref-link.feature` "re-click after collapse" canary was lost once
  *  already. The `pendingOpen` signal stays for the *content* consumer, where
  *  a repeat of the same `path:line` must still re-paint: that is what its
- *  `equals: false` is for (`codeDoor.ts`'s `pendingRequest`). */
+ *  `equals: false` is for (`codeDoor.ts`'s `codeDoorCell`). */
 
 import type { TerminalId } from "kolu-common/surface";
 import type { Accessor } from "solid-js";
@@ -23,8 +23,8 @@ import { useTerminalStore } from "../terminal/useTerminalStore";
 import { activeHost } from "../wire";
 import {
   type CodeDoor,
+  codeDoorCell,
   type CodeOpenInput,
-  pendingRequest,
 } from "../code-view/codeDoor";
 import { paneCodeOwner } from "./hostCodeTab";
 import type { OpenInCodeTabRequest } from "../code-view/codeTabOpenController";
@@ -37,10 +37,11 @@ interface OpenInCodeTabInput extends CodeOpenInput {
 }
 
 // The Right panel's pending request. One panel, one Code view over it: the
-// request is meant for that view alone (another view has its own door).
-const [pending, setPending] = pendingRequest();
+// request is meant for that view alone (another view has its own door), and
+// that view's landing takes this cell's seat.
+const cell = codeDoorCell();
 
-export const pendingOpen = pending;
+export const pendingOpen = cell.pending;
 
 /** Open the right panel's Code tab at `req.targetMode` showing `req.ref`.
  *  Four reactive writes, which share one microtask flush, so downstream
@@ -90,7 +91,10 @@ export function openInCodeTab(req: OpenInCodeTabInput): void {
   terminals.focusTerminalSilently(req.terminalId);
   rp.openCodeAt(req.terminalId, request.scope.mode);
   rp.reveal(req.terminalId);
-  setPending(request);
+  // LAST, and through the cell: the view's landing runs here, in this
+  // handler, so an open it can answer off the inventory it already holds is
+  // the same frame as the four writes above.
+  cell.raise(request);
 }
 
 /** The Right panel's door, as its Code view is handed it — and as a reader
@@ -102,7 +106,8 @@ export function rightPanelCodeDoor(
   terminal: Accessor<TerminalId | null>,
 ): CodeDoor {
   return {
-    pending: pendingOpen,
+    pending: cell.pending,
+    seat: cell.seat,
     open: (req) => {
       const terminalId = terminal();
       if (terminalId === null)

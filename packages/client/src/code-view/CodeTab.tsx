@@ -920,6 +920,7 @@ const CodeTab: Component<{
       includeIgnored: showIgnoredFiles(),
       lister: lister(),
     }),
+    seat: props.door.seat,
     resolve: (request, paths) =>
       resolveRef({
         rawPath: request.ref.path,

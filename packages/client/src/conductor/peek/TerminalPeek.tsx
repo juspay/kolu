@@ -152,7 +152,6 @@ const PeekWindow: Component<{ target: PeekTarget }> = (props) => {
       const took = now === "you" && prev?.driver === "conductor";
       return { driver: now, count: (prev?.count ?? 0) + (took ? 1 : 0) };
     },
-    undefined,
     { name: "peekHandOvers" },
   );
   const handOverCount = createMemo(() => handOvers().count, {
@@ -189,7 +188,6 @@ const PeekWindow: Component<{ target: PeekTarget }> = (props) => {
         count: (prev?.count ?? 0) + (holds && prev?.holds !== true ? 1 : 0),
       };
     },
-    undefined,
     { name: "peekReadOnlyTurns" },
   );
   const screenKeyTurn = createMemo(() => screenKeyTurns().count, {

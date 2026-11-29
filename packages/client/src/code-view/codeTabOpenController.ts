@@ -4,8 +4,6 @@ import { encodeHostKey, type HostKey } from "kolu-common/hostKey";
 import {
   createEffect,
   onCleanup,
-  onSettled,
-  runWithOwner,
   untrack,
 } from "solid-js";
 import { match } from "ts-pattern";
@@ -92,6 +90,12 @@ export interface CodeTabOpenSnapshot<Paths> {
 
 interface CodeTabOpenControllerOptions<Paths, Resolved> {
   snapshot: () => CodeTabOpenSnapshot<Paths>;
+  /** THE DOOR'S LANDING SEAT (`codeDoor.ts`). The door runs what is seated
+   *  here from the handler that raises a request, so an open this view can
+   *  answer off the inventory it already holds lands in the gesture's own
+   *  frame — one frame for the request and its answer, not two. The view
+   *  leaves the seat when it goes away. */
+  seat: (landing: ((request: OpenInCodeTabRequest) => void) | null) => void;
   resolve: (request: OpenInCodeTabRequest, paths: Paths) => Resolved | null;
   /** Read the authoritative inventory for this request — a DESCRIPTION, so this
    *  controller cancels a superseded read by interrupting its fiber. It takes no
@@ -197,47 +201,61 @@ export function createCodeTabOpenController<Paths, Resolved>(
     attempt = { kind: "idle" };
   };
 
-  /** THE ONE LANDING VERB — and every landing writes SETTLED.
+  /** THE ONE LANDING VERB, and it writes WHERE IT IS CALLED.
    *
    *  The latch above is synchronous, so a second resolution of the same
-   *  request is still refused at once. The OUTCOME writes are not: they are
-   *  made from this controller's effect, whose compute has just read the
-   *  inventory, the scope and the mode, and the presenter's `onResolved`
-   *  lands the pane's selection through the Code view's one `select` funnel.
-   *  Written inline, every memo keyed on those roots — the per-mode frame and
-   *  its `<Show>` condition, the browse query's input state and its poll
-   *  effect — ran once mid-flush against the facts the arm was answering and
-   *  again after the write landed (`EFFECT_RELAY_TEAR`, `warn` from the third
-   *  sighting against the same (effect, signal) pair). Settled, the write
-   *  opens a frame of its own exactly as a click's does, inside the same
-   *  flush, so the selection and its highlight still paint together.
+   *  request is refused at once. Two callers reach this, and neither writes
+   *  from inside a frame it could tear:
    *
-   *  UNOWNED, as `createViewState.noteActivation` is. An apply arm carries no
-   *  owner of its own — `getOwner()` is `null` there, because the queue drains
-   *  effect callbacks outside any owner — so this `runWithOwner(null, …)` is
-   *  what makes the deferral independent of the CALLER: reached from an owned
-   *  scope, `onSettled` would become a tracked effect created and run right
-   *  there, carrying that scope's frame and binding a child per open. With no
-   *  owner it enqueues, which is the deferral.
+   *  - {@link landFromInventory}, run by the door from the handler that
+   *    raises the request (`options.seat`), so the pane's selection and the
+   *    request that asked for it are written in ONE gesture's frame;
+   *  - the fresh read's own fibre, which answers in a later task — a frame
+   *    of its own, because the answer itself is.
    *
-   *  The callbacks write plain signals and stores and raise toasts; they
-   *  create no children and register no cleanup, which `onSettled` forbids
-   *  unowned. They are handed over in a BLOCK that answers with nothing,
-   *  whatever they return: an unowned settle has no lifecycle to attach a
-   *  cleanup to, so a returned value (a toast's id, a setter's `false`) throws
-   *  `SETTLED_CLEANUP_UNOWNED` out of the drain and halts the flush it was
-   *  draining. Passing `apply` straight through would make that every caller's
-   *  problem; `governance/effectCleanup.ts` holds every `onSettled` to this
-   *  form. */
+   *  The remaining caller is the effect below, for a request whose inventory
+   *  was still pending when it was raised: that landing answers an inventory
+   *  that arrived later, and is a frame of its own for the same reason the
+   *  fresh read's is. */
   const complete = (request: OpenInCodeTabRequest, apply: () => void): void => {
     stopRefreshing();
     attempt = { kind: "complete", request };
-    runWithOwner(null, () => {
-      onSettled(() => {
-        apply();
-      });
-    });
+    apply();
   };
+
+  /** Can this request be answered off the inventory the view ALREADY holds?
+   *  Then answer it here, in the handler that raised it.
+   *
+   *  The snapshot is what the view holds BEFORE this gesture's writes: Solid
+   *  stages a write until the flush, so the door's own four writes — the
+   *  focused pane, the tab's mode, the panel's visibility and the request
+   *  itself — are not readable yet. None is needed: the request is the
+   *  argument, and the inventory a repo slot holds is not what a gesture
+   *  changes. A gesture that MOVES the view (another pane, another mode)
+   *  reads a scope that does not match the request's and lands from the
+   *  effect below instead, with the frame that costs.
+   *
+   *  `untrack` because this runs on the CALLER's stack — a click handler,
+   *  the front door's — where a tracked read would claim a dependency for
+   *  whatever computation happens to be on it. The effect below is where
+   *  this controller subscribes. */
+  const landFromInventory = (request: OpenInCodeTabRequest): void => {
+    const current = untrack(options.snapshot);
+    if (
+      current.scope === null ||
+      !codeTabScopesEqual(current.scope, request.scope) ||
+      current.inventoryPending ||
+      current.inventoryScope === null ||
+      !codeTabScopesEqual(current.inventoryScope, request.scope)
+    )
+      return;
+    const resolved = options.resolve(request, current.paths);
+    if (resolved === null) return;
+    complete(request, () => options.onResolved(request, resolved, "inventory"));
+  };
+
+  options.seat(landFromInventory);
+  onCleanup(() => options.seat(null));
 
   const isCurrent = (
     request: OpenInCodeTabRequest,
@@ -313,6 +331,9 @@ export function createCodeTabOpenController<Paths, Resolved>(
 
       if (current.inventoryPending) return;
 
+      // THE LATE INVENTORY: the request was raised while this was pending,
+      // so the door's landing could not answer it and this is the first
+      // pass that can. A frame of its own, because the answer is.
       if (
         current.inventoryScope !== null &&
         codeTabScopesEqual(current.inventoryScope, request.scope)
