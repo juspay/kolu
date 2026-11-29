@@ -117,9 +117,10 @@ const Line: Component<{ id: WorkId; work: Work }> = (props) => {
       data-who={at().who}
       aria-current={isPicked(props.id) ? "true" : undefined}
       title={`${props.work.title} — ${standing()} · ${since().text}`}
-      class={`relative min-w-0 rounded-md ${
-        isPicked(props.id) ? "bg-surface-2" : "hover:bg-surface-2"
-      }`}
+      class={[
+        "relative min-w-0 rounded-md",
+        isPicked(props.id) ? "bg-surface-2" : "hover:bg-surface-2",
+      ]}
     >
       {/* The entry's press: a button laid under the text, so the PR pip on
           it is a link of its own. */}
@@ -151,9 +152,10 @@ const Line: Component<{ id: WorkId; work: Work }> = (props) => {
             </Show>
             <span
               data-testid="works-rail-title"
-              class={`min-w-0 flex-1 truncate text-[0.72rem] ${
-                isPicked(props.id) ? "font-semibold text-fg" : "text-fg-2"
-              }`}
+              class={[
+                "min-w-0 flex-1 truncate text-[0.72rem]",
+                isPicked(props.id) ? "font-semibold text-fg" : "text-fg-2",
+              ]}
             >
               {props.work.title}
             </span>
@@ -196,9 +198,10 @@ const Line: Component<{ id: WorkId; work: Work }> = (props) => {
         {/* NARROW: the initials, ringed while the work needs you. */}
         <span
           aria-hidden="true"
-          class={`flex items-center justify-center gap-1 rounded-md py-0.5 font-mono text-[0.62rem] conductor-md:hidden ${
-            at().who === "you" ? "ring-2 ring-alert" : ""
-          }`}
+          class={[
+            "flex items-center justify-center gap-1 rounded-md py-0.5 font-mono text-[0.62rem] conductor-md:hidden",
+            { "ring-2 ring-alert": at().who === "you" },
+          ]}
         >
           <span
             class={`h-1.5 w-1.5 shrink-0 rounded-full ${WORK_DOT[at().who]}`}

@@ -91,22 +91,26 @@ const StageTrail: Component<{
                   flex: `${visitMs(visit())} 1 0`,
                   "min-width": "0.6rem",
                 }}
-                class={`flex ${isDoubt(visit().stage) ? "mx-1" : ""} ${
-                  open() ? "relative z-10" : ""
-                } ${
-                  props.index.shown() !== undefined && !shown()
-                    ? "opacity-40"
-                    : ""
-                }`}
+                class={[
+                  "flex",
+                  {
+                    "mx-1": isDoubt(visit().stage),
+                    "relative z-10": open(),
+                    "opacity-40":
+                      props.index.shown() !== undefined && !shown(),
+                  },
+                ]}
               >
                 <button
                   type="button"
                   data-testid="trail-visit-cell"
                   aria-pressed={shown() ? "true" : "false"}
                   aria-label={spokenOf(visit(), index)}
-                  class={`block h-full w-full cursor-pointer rounded-sm hover:brightness-125 ${
-                    STAGE_INK[visit().stage].fill
-                  } ${open() ? NOW_RING : ""}`}
+                  class={[
+                    "block h-full w-full cursor-pointer rounded-sm hover:brightness-125",
+                    STAGE_INK[visit().stage].fill,
+                    { [NOW_RING]: open() },
+                  ]}
                   onClick={() => props.index.show(index)}
                 />
               </li>
@@ -122,9 +126,10 @@ const StageTrail: Component<{
           {(label) => (
             <li
               data-testid="trail-label"
-              class={`flex items-center gap-1 whitespace-nowrap ${
-                label().now ? "text-fg" : ""
-              }`}
+              class={[
+                "flex items-center gap-1 whitespace-nowrap",
+                { "text-fg": label().now },
+              ]}
             >
               <span
                 class={`inline-block h-1.5 w-1.5 rounded-full ${

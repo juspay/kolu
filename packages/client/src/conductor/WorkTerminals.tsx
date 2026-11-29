@@ -117,9 +117,12 @@ const MemberRow: Component<{
       data-role={props.one.member.role}
       data-ref={ref()}
       data-inspected={inspected() ? "" : undefined}
-      class={`col-span-full grid min-w-0 grid-cols-subgrid items-center gap-y-0.5 overflow-hidden rounded-sm text-[0.7rem] ${
-        inspected() ? "bg-surface-2 outline outline-1 outline-edge-bright" : ""
-      }`}
+      class={[
+        "col-span-full grid min-w-0 grid-cols-subgrid items-center gap-y-0.5 overflow-hidden rounded-sm text-[0.7rem]",
+        {
+          "bg-surface-2 outline outline-1 outline-edge-bright": inspected(),
+        },
+      ]}
     >
       <Show
         when={unfoldable()}

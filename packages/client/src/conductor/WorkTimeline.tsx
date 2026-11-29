@@ -258,7 +258,12 @@ const WorkTimeline: Component<{
                 fallback={
                   <>
                     <span
-                      class={`min-w-0 flex-1 text-fg-2 ${open() ? "whitespace-pre-wrap break-words" : "truncate"}`}
+                      class={[
+                        "min-w-0 flex-1 text-fg-2",
+                        open()
+                          ? "whitespace-pre-wrap break-words"
+                          : "truncate",
+                      ]}
                     >
                       <PrText
                         work={props.work}
@@ -307,9 +312,10 @@ const WorkTimeline: Component<{
                         data-path={path()}
                         aria-label={`Open ${path()}`}
                         aria-current={current() ? "true" : undefined}
-                        class={`min-w-0 flex-1 cursor-pointer truncate rounded-sm text-start hover:underline ${
-                          current() ? "text-accent" : "text-fg-2"
-                        }`}
+                        class={[
+                          "min-w-0 flex-1 cursor-pointer truncate rounded-sm text-start hover:underline",
+                          current() ? "text-accent" : "text-fg-2",
+                        ]}
                         onClick={() =>
                           openReader({ work: props.id, path: path() })
                         }

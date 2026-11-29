@@ -85,11 +85,12 @@ const WorkFileList: Component<WorkFileListProps> = (props) => {
               // chip is not a toggle — a file you are reading is closed by
               // going back to the work, which is a button that says so.
               onClick={() => props.onOpen(file.path)}
-              class={`${CHIP} ${
+              class={[
+                CHIP,
                 props.openTo === file.path
                   ? "border-accent bg-accent/15 text-accent"
-                  : "border-edge-bright bg-surface-0 text-fg-2 hover:text-fg"
-              }`}
+                  : "border-edge-bright bg-surface-0 text-fg-2 hover:text-fg",
+              ]}
             >
               {file.path.slice(level.folder.length)}
               <Show when={Option.getOrUndefined(file.bytes)}>
@@ -110,11 +111,13 @@ const WorkFileList: Component<WorkFileListProps> = (props) => {
                 data-count={one.files.length}
                 aria-expanded={unfolded(one.folder) ? "true" : "false"}
                 onClick={() => toggle(one.folder)}
-                class={`${CHIP} border-dashed ${
+                class={[
+                  CHIP,
+                  "border-dashed",
                   unfolded(one.folder)
                     ? "border-accent/60 text-fg"
-                    : "border-edge-bright text-fg-2 hover:text-fg"
-                }`}
+                    : "border-edge-bright text-fg-2 hover:text-fg",
+                ]}
               >
                 {one.folder.slice(level.folder.length)}
                 <span class="text-fg-3">

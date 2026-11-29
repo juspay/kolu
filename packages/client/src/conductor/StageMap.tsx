@@ -255,9 +255,11 @@ const DoubtMark: Component<{
           title={spoken()}
           aria-label={spoken()}
           aria-pressed={pick().shown ? "true" : "false"}
-          class={`${ink} cursor-pointer hover:brightness-125 ${
-            pick().shown ? STAGE_INK[props.doubt].tint : ""
-          }`}
+          class={[
+            ink,
+            "cursor-pointer hover:brightness-125",
+            { [STAGE_INK[props.doubt].tint]: pick().shown },
+          ]}
           onClick={() => pick().show()}
         >
           {face()}
@@ -403,9 +405,10 @@ const Arrow: Component<{
         "grid-column": `${props.cell.col}`,
         "grid-row": `${props.cell.row}`,
       }}
-      class={`flex items-center justify-center font-mono text-[0.5rem] leading-tight text-fg-3 ${
-        props.cell.way === "rounds" ? "gap-1" : "flex-col px-0.5"
-      }`}
+      class={[
+        "flex items-center justify-center font-mono text-[0.5rem] leading-tight text-fg-3",
+        props.cell.way === "rounds" ? "gap-1" : "flex-col px-0.5",
+      ]}
     >
       {glyphs()}
       <Show when={mark()}>
@@ -464,7 +467,7 @@ const StageMap: Component<{
       {(read) => (
         <div
           data-testid={props.testId}
-          class={`@container/map min-w-0 ${full() ? "mt-2" : "mt-1.5"}`}
+          class={["@container/map min-w-0", full() ? "mt-2" : "mt-1.5"]}
         >
           <ol
             aria-label="Stages"
@@ -493,21 +496,23 @@ const StageMap: Component<{
                       data-testid="stage-label"
                       data-stage={name()}
                       data-emphasis={emphasis() ? "" : undefined}
-                      class={`block whitespace-nowrap font-mono leading-tight ${
-                        full() ? "text-[0.55rem]" : "text-[0.5rem]"
-                      } ${
-                        state().kind === "unrecorded"
-                          ? `mx-auto w-fit rounded-sm px-0.5 ${
-                              full() ? "bg-surface-0" : "bg-surface-2"
-                            }`
-                          : ""
-                      } ${
+                      class={[
+                        "block whitespace-nowrap font-mono leading-tight",
+                        full() ? "text-[0.55rem]" : "text-[0.5rem]",
+                        {
+                          "mx-auto w-fit rounded-sm px-0.5":
+                            state().kind === "unrecorded",
+                          "bg-surface-0":
+                            state().kind === "unrecorded" && full(),
+                          "bg-surface-2":
+                            state().kind === "unrecorded" && !full(),
+                        },
                         emphasis()
                           ? "font-semibold text-fg"
                           : state().kind === "skipped"
                             ? "text-fg-3/60"
-                            : "text-fg-2"
-                      }`}
+                            : "text-fg-2",
+                      ]}
                     >
                       {STAGE_LABEL[name()].slice(0, 1)}
                       <span class="hidden @min-[18rem]/map:inline">
@@ -524,9 +529,10 @@ const StageMap: Component<{
                         <span
                           data-testid="stage-time"
                           data-stage={name()}
-                          class={`block whitespace-nowrap font-mono tabular-nums leading-tight text-fg-3 ${
-                            full() ? "text-[0.5rem]" : "text-[0.46rem]"
-                          }`}
+                          class={[
+                            "block whitespace-nowrap font-mono tabular-nums leading-tight text-fg-3",
+                            full() ? "text-[0.5rem]" : "text-[0.46rem]",
+                          ]}
                         >
                           {time()}
                         </span>
@@ -540,9 +546,10 @@ const StageMap: Component<{
                         <span
                           data-testid="stage-now"
                           data-stage={name()}
-                          class={`hidden whitespace-nowrap font-mono tabular-nums leading-tight text-fg @min-[18rem]/map:block ${
-                            full() ? "text-[0.5rem]" : "text-[0.46rem]"
-                          }`}
+                          class={[
+                            "hidden whitespace-nowrap font-mono tabular-nums leading-tight text-fg @min-[18rem]/map:block",
+                            full() ? "text-[0.5rem]" : "text-[0.46rem]",
+                          ]}
                         >
                           now {compactPhrase(ms())}
                         </span>

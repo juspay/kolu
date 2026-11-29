@@ -389,11 +389,12 @@ const WorkCard: Component<{
             data-testid="work-view"
             data-view={one}
             aria-pressed={shownView() === one ? "true" : "false"}
-            class={`cursor-pointer rounded px-2.5 py-0.5 text-[0.72rem] ${
+            class={[
+              "cursor-pointer rounded px-2.5 py-0.5 text-[0.72rem]",
               shownView() === one
                 ? "bg-surface-0 font-semibold text-fg shadow-sm"
-                : "text-fg-2 hover:text-fg"
-            }`}
+                : "text-fg-2 hover:text-fg",
+            ]}
             onClick={() => chooseView(one)}
           >
             {VIEW_WORD[one]}
@@ -438,9 +439,10 @@ const WorkCard: Component<{
   const title = () => (
     <span
       data-testid="work-card-title"
-      class={`min-w-0 flex-1 truncate font-semibold text-fg ${
-        props.shape === "picked" ? "text-base" : "text-[0.78rem]"
-      }`}
+      class={[
+        "min-w-0 flex-1 truncate font-semibold text-fg",
+        props.shape === "picked" ? "text-base" : "text-[0.78rem]",
+      ]}
     >
       {props.work.title}
     </span>
@@ -489,7 +491,7 @@ const WorkCard: Component<{
       data-testid="work-card-head"
       aria-expanded={isOpen() ? "true" : "false"}
       aria-label={props.work.title}
-      class={`absolute inset-0 cursor-pointer ${flat() ? "" : "rounded-xl"}`}
+      class={["absolute inset-0 cursor-pointer", { "rounded-xl": !flat() }]}
       onClick={() => togglePick(props.id)}
     />
   );
@@ -600,12 +602,13 @@ const WorkCard: Component<{
               {(how) => (
                 <span
                   data-testid="work-line-outcome"
-                  class={`w-32 shrink-0 truncate font-mono text-[0.64rem] max-sm:w-24 ${
+                  class={[
+                    "w-32 shrink-0 truncate font-mono text-[0.64rem] max-sm:w-24",
                     props.work.state.kind === "ended" &&
                     props.work.state.outcome.kind === "merged"
                       ? "text-accent"
-                      : "text-fg-2"
-                  }`}
+                      : "text-fg-2",
+                  ]}
                 >
                   {how()}
                 </span>

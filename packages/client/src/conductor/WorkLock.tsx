@@ -131,9 +131,10 @@ const WorkLock: Component<{
             data-work={at().work}
             data-role={at().role}
             aria-hidden="true"
-            class={`pointer-events-none absolute inset-0 z-10 border-2 ${
-              at().driver === "you" ? "border-alert/70" : "border-conductor/60"
-            }`}
+            class={[
+              "pointer-events-none absolute inset-0 z-10 border-2",
+              at().driver === "you" ? "border-alert/70" : "border-conductor/60",
+            ]}
           />
           {/* THE PILL — only while the person has it, in a corner of the
               BODY. Bottom left: the scroll-to-bottom control owns the other

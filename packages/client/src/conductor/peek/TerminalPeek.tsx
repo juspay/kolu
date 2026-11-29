@@ -315,13 +315,14 @@ const PeekWindow: Component<{ target: PeekTarget }> = (props) => {
                   data-active={tab.ref === ref ? "" : undefined}
                   data-openable={tab.openable ? "" : undefined}
                   disabled={!tab.openable}
-                  class={`${TAB_CLASS} ${
+                  class={[
+                    TAB_CLASS,
                     tab.ref === ref
                       ? "border border-edge-bright bg-surface-0 font-semibold text-fg"
                       : tab.openable
                         ? "text-fg-2 hover:text-fg cursor-pointer"
-                        : "text-fg-3"
-                  }`}
+                        : "text-fg-3",
+                  ]}
                   onClick={() => openPeek({ host: tab.host, id: tab.id })}
                 >
                   <span class="shrink-0 rounded-sm bg-conductor/15 px-1 font-mono text-[0.52rem] font-semibold uppercase tracking-[0.08em] text-conductor">

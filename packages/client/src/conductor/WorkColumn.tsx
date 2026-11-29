@@ -295,7 +295,7 @@ const WorkColumn: Component = () => {
     // scrolling box, and a picked work is a page of its own.
     <div
       data-testid="work-column"
-      class={`min-w-0 bg-surface-0 ${phone() ? "" : "flex min-h-0 flex-1"}`}
+      class={["min-w-0 bg-surface-0", { "flex min-h-0 flex-1": !phone() }]}
     >
       <Show when={!phone()}>
         <WorkRail groups={railGroups} />

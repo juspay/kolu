@@ -70,7 +70,11 @@ const ConductorTab: Component = () => {
         // rules with `--color-conductor` — the tab's own theme token, defined
         // light and dark in `@kolu/theme`. No colour is spelled here: a raw
         // hex on a tab is a tab that is wrong in one of the two themes.
-        class={`host-tab conductor-tab ${conductorMode() ? "host-tab-active" : "host-tab-idle"} pointer-events-auto relative -mb-px flex h-8 shrink-0 items-center gap-1.5 px-2.5 text-xs font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-conductor/50`}
+        class={[
+          "host-tab conductor-tab",
+          conductorMode() ? "host-tab-active" : "host-tab-idle",
+          "pointer-events-auto relative -mb-px flex h-8 shrink-0 items-center gap-1.5 px-2.5 text-xs font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-conductor/50",
+        ]}
         onClick={() => enterConductorMode()}
       >
         {/* The ◆ inherits the tab's ink (`currentColor`): at rest that is the

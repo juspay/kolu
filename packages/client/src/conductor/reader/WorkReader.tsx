@@ -242,7 +242,7 @@ const WorkReader: Component<{
         // WHICH FACE THIS IS — the fact an answer from here is recorded under,
         // and the one a test asks about.
         data-from={props.from}
-        class={`flex min-h-0 min-w-0 flex-col bg-surface-0 ${props.class ?? ""}`}
+        class={["flex min-h-0 min-w-0 flex-col bg-surface-0", props.class]}
       >
         <header
           data-testid="reader-head"

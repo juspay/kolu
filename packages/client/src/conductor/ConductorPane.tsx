@@ -272,7 +272,10 @@ const ConductorPane: Component<{
       // prose, a person's bubble, the box you type in. The chrome around them
       // (the header, the status line, a card's labels) keeps its own small
       // mono sizes; what changed is the thing you came here to read.
-      class={`flex flex-col min-w-0 min-h-0 overflow-x-hidden bg-surface-0 text-chat ${props.class ?? ""}`}
+      class={[
+        "flex flex-col min-w-0 min-h-0 overflow-x-hidden bg-surface-0 text-chat",
+        props.class,
+      ]}
     >
       <Show when={dropping()}>
         <div
@@ -321,9 +324,10 @@ const ConductorPane: Component<{
                     }}
                     inert={reading()}
                     aria-hidden={reading() ? "true" : undefined}
-                    class={`flex min-h-0 min-w-0 flex-col overflow-hidden ${
-                      reading() ? "w-0" : ""
-                    }`}
+                    class={[
+                      "flex min-h-0 min-w-0 flex-col overflow-hidden",
+                      { "w-0": reading() },
+                    ]}
                   >
                     <WorkColumn />
                   </aside>
@@ -376,13 +380,14 @@ const ConductorPane: Component<{
                   }}
                   inert={chatAside()}
                   aria-hidden={chatAside() ? "true" : undefined}
-                  class={`flex min-h-0 w-full min-w-0 flex-col overflow-hidden ${
+                  class={[
+                    "flex min-h-0 w-full min-w-0 flex-col overflow-hidden",
                     chatAside()
                       ? "order-first"
                       : phone()
                         ? ""
-                        : "border-s border-edge"
-                  }`}
+                        : "border-s border-edge",
+                  ]}
                 >
                   <Show when={!phone()}>{header()}</Show>
                   <ConductorStrip
