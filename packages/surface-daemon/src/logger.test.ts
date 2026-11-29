@@ -53,4 +53,37 @@ describe("stderrLogger", () => {
     expect(err.message).toBe("boom");
     expect(typeof err.stack).toBe("string");
   });
+
+  it("survives a cause chain that loops back on itself", () => {
+    // A logger must never throw on what it is handed: inside the liveness loops
+    // it is the one line that would have told the story.
+    const a = new Error("a");
+    const b = new Error("b");
+    a.cause = b;
+    b.cause = a;
+    const line = captureLine(() => stderrLogger().error({ err: a }, "x"));
+    const err = line.err as {
+      message?: string;
+      cause?: { message?: string; cause?: string };
+    };
+    expect(err.message).toBe("a");
+    expect(err.cause?.message).toBe("b");
+    expect(err.cause?.cause).toBe("[Circular]");
+  });
+
+  it("survives an own property that points back at its error", () => {
+    const err = new Error("self") as Error & { self?: Error };
+    err.self = err;
+    const line = captureLine(() => stderrLogger().error({ err }, "x"));
+    const written = line.err as { message?: string; self?: unknown };
+    expect(written.message).toBe("self");
+    expect(written.self).toBe("[Circular]");
+  });
+
+  it("leaves a value with its own serialization to JSON", () => {
+    // A Date is not walked: `JSON.stringify` and its `toJSON` own it.
+    const when = new Date(0);
+    const line = captureLine(() => stderrLogger().info({ when }, "x"));
+    expect(line.when).toBe("1970-01-01T00:00:00.000Z");
+  });
 });
