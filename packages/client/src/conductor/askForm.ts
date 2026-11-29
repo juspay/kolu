@@ -16,24 +16,27 @@
  *  two look alike a flush later, and the writer has to carry a mark saying
  *  which it was. Reading through the default keeps them apart for free.
  *
- *  THE DEFAULT IS A DERIVATION, PUBLISHED BY THE QUESTION THAT CAN SAY IT.
- *  What this person may answer with here is a fact about the options drawn —
- *  and, for a model, about the harness answered beside it and what the host
- *  says that harness offers, which only the question drawing it knows and
- *  which changes while the form is open. So the question publishes the
- *  derivation ({@link offerAskDefault}, for as long as it is drawn) and every
- *  reader — the chips, the box, and the Answer button's fold — asks it. A
- *  model question therefore follows the harness beside it in the same flush
- *  the harness is pressed in, instead of being re-seeded one flush later.
+ *  THE DEFAULT IS DERIVED BY THE FORM, ONE ROW PER QUESTION. What this
+ *  person may answer with here is a fact about the options drawn — and, for a
+ *  model, about the harness answered beside it and what the host says that
+ *  harness offers. Every reader of a default is inside the form that draws the
+ *  question (its chips, its box, and its Answer button's fold), so the form
+ *  derives it in the question's row and hands it to each reader as a value
+ *  ({@link draftOf}). Nothing is lent out of the form: a reader never asks
+ *  another form — least of all one being torn down in the same flush, whose
+ *  props a `<Show>` has already let go of — and a form opens on its default in
+ *  its first run rather than one pass later.
  *
- *  The default is shared by the four faces exactly as the pick is, because
- *  the ask id and the field are its address — a form half-filled on the card
- *  and finished in the reader opens on the same values.
+ *  THE PICK IS SHARED; THE DEFAULT IS EACH FACE'S OWN. What a person chose is
+ *  kept per ask in `./drafts`, so a form half-filled on the card and finished
+ *  in the reader holds the same picks. Each face derives the default from the
+ *  same inputs, so two faces of one ask open on the same value unless they
+ *  have drawn different lists.
  */
 
 import { Option } from "effect";
 import type { Recalled } from "kolu-work";
-import { type Accessor, createMemo, createSignal, onSettled } from "solid-js";
+import { type Accessor, createMemo } from "solid-js";
 import { type AskOption, defaultFirst } from "./AskOptions";
 import { askDraftEntry, dropAskFields, setAskDraft } from "./drafts";
 
@@ -41,88 +44,44 @@ import { askDraftEntry, dropAskFields, setAskDraft } from "./drafts";
  *  — `~` because a decision id is a uuid and never contains one. */
 export const typedKey = (decision: string): string => `${decision}~typed`;
 
-/** A QUESTION'S DEFAULT, BOXED: `createSignal`'s function form is a writable
- *  memo, so a derivation has to be carried as a value. */
-interface Standing {
-  /** WHERE the question is, read LIVE. A drawn question is handed its ask
-   *  and its field as props, and a list that is not keyed by them can point
-   *  a mounted question at another row — so the address is an accessor the
-   *  lookup calls, never a string captured when the question was drawn. */
-  readonly at: () => string;
-  readonly of: () => Option.Option<Recalled>;
-}
-
-/** THE DEFAULT EACH QUESTION ON SCREEN OPENS ON, by ask and field — the
- *  DERIVATION and not a copy of its answer, so a reader is in the same flush
- *  as the question's own readers: calling `of()` from a memo subscribes that
- *  memo to the options, the harness answered beside it and the host's list,
- *  exactly as the question itself is subscribed. A relayed VALUE would put
- *  the Answer button a flush behind the chips.
- *
- *  A LIST, newest last, and each entry is removed by IDENTITY: the same ask
- *  is drawn by four faces at once, so two entries may answer for one
- *  address, and the lookup below takes the one registered last — the rule
- *  the map this used to be gave by overwriting. A question disposed after
- *  being replaced takes only its own entry away.
- *
- *  Registration is {@link offerAskDefault}'s `onSettled`, so no question
- *  writes this from its body. A form holds a handful of questions, which is
- *  what makes a scan the right lookup — and what lets each entry carry its
- *  live address instead of a key it was filed under.
- */
-const [standings, setStandings] = createSignal<ReadonlyArray<Standing>>([]);
-
-/** One question's address: its form and its field. A decision id is a uuid
- *  and an ask id a row id, so neither carries a NUL. */
-const atKey = (ask: string, field: string): string => `${ask}\u0000${field}`;
-
-/** PUBLISH THIS QUESTION'S DEFAULT for as long as it is drawn.
- *
- *  Registered from `onSettled` under the question's own owner: this is
- *  module state every other face reads, and writing it from the question's
- *  BODY is a write in an owned scope — the thing `ownedWrite` used to be
- *  declared for here. The settle runs inside the same flush as the body
- *  (Solid re-runs the readers the registration wakes before that flush
- *  returns), and the cleanup it hands back takes the entry away with the
- *  question. */
-function offerAskDefault(
-  at: () => string,
-  standing: () => Option.Option<Recalled>,
-): void {
-  onSettled(() => {
-    const mine: Standing = { at, of: standing };
-    setStandings((all) => [...all, mine]);
-    return () => setStandings((all) => all.filter((one) => one !== mine));
-  });
-}
-
 /** The default as values of the kind asked for: a default that was PICKED is
  *  the pick, one that was TYPED is the words in the box, and neither is the
- *  other. None when no question is publishing one. */
-function defaultOf(
-  ask: string,
-  field: string,
+ *  other. None when the question has no default to open on. */
+const defaultValues = (
+  standing: Option.Option<Recalled>,
   chosen: Recalled["chosen"],
-): ReadonlyArray<string> {
-  const want = atKey(ask, field);
-  // The LAST question registered at this address answers for it, and each
-  // entry is asked where it is NOW — a question re-pointed at another row
-  // answers for the row it is drawing, not the one it opened on.
-  const entry = standings().findLast((one) => one.at() === want);
-  if (entry === undefined) return [];
-  return Option.toArray(
+): ReadonlyArray<string> =>
+  Option.toArray(
     Option.map(
-      Option.filter(entry.of(), (one) => one.chosen === chosen),
+      Option.filter(standing, (one) => one.chosen === chosen),
       (one) => one.value,
     ),
   );
-}
+
+/** Two readings of a question's default that say the same thing — the gate a
+ *  row's default memo closes with, since `SetupMemory.last` mints a fresh
+ *  record per run. */
+export const sameStanding = (
+  a: Option.Option<Recalled> | undefined,
+  b: Option.Option<Recalled> | undefined,
+): boolean => {
+  if (a === b) return true;
+  if (a === undefined || b === undefined) return false;
+  if (Option.isNone(a) || Option.isNone(b))
+    return Option.isNone(a) && Option.isNone(b);
+  return a.value.value === b.value.value && a.value.chosen === b.value.chosen;
+};
 
 /** WHAT A QUESTION'S PICK IS: what this person chose in this form, or — while
- *  nobody has touched it — the default it opens on. A field they CLEARED has
- *  an entry of no values, which is not untouched and is not defaulted. */
-export function draftOf(ask: string, field: string): ReadonlyArray<string> {
-  return askDraftEntry(ask, field) ?? defaultOf(ask, field, "picked");
+ *  nobody has touched it — the default it opens on, which its form's row
+ *  derives (`standing`). A field they CLEARED has an entry of no values, which
+ *  is not untouched and is not defaulted. */
+export function draftOf(
+  ask: string,
+  field: string,
+  standing: Option.Option<Recalled>,
+): ReadonlyArray<string> {
+  return askDraftEntry(ask, field) ?? defaultValues(standing, "picked");
 }
 
 /** ... and the words in its box, the same way: a default that was typed goes
@@ -130,8 +89,11 @@ export function draftOf(ask: string, field: string): ReadonlyArray<string> {
 export function typedDraftOf(
   ask: string,
   field: string,
+  standing: Option.Option<Recalled>,
 ): ReadonlyArray<string> {
-  return askDraftEntry(ask, typedKey(field)) ?? defaultOf(ask, field, "typed");
+  return (
+    askDraftEntry(ask, typedKey(field)) ?? defaultValues(standing, "typed")
+  );
 }
 
 /** An option pressed on a SINGLE-answer question: it keeps the one pressed
@@ -150,27 +112,15 @@ export function typeOnly(ask: string, field: string, text: string): void {
   if (text !== "") setAskDraft(ask, field, []);
 }
 
-/** A QUESTION'S CHIPS, DEFAULT FIRST — and the publishing of that default,
- *  in one place because every form does both halves or neither: the default
- *  leads the options drawn ({@link defaultFirst}), and the same derivation
- *  is what the draft is read through ({@link draftOf}). NOTHING IS WRITTEN:
- *  the default is published for as long as the question is drawn
- *  ({@link offerAskDefault}) and read from there.
- *
- *  A standing answer of NONE is a question with no default to open on — the
- *  options have not arrived, or this question has no memory behind it — and
- *  the question reads as untouched until somebody touches it. */
+/** A QUESTION'S CHIPS, DEFAULT FIRST: the default leads the options drawn
+ *  ({@link defaultFirst}), the same default its draft is read through
+ *  ({@link draftOf}). A standing answer of NONE is a question with no default
+ *  to open on — the options have not arrived, or there is no memory behind
+ *  it — and it reads as untouched until somebody touches it. */
 export function askChips(
-  ask: () => string,
-  field: () => string,
   options: () => ReadonlyArray<AskOption>,
-  standing: () => Option.Option<Recalled>,
+  standing: Accessor<Option.Option<Recalled>>,
 ): Accessor<ReadonlyArray<AskOption>> {
-  // THE ADDRESS FOLLOWS ITS SOURCE: a question is handed its ask and its
-  // field, and a list drawn without a key on them can point this one at
-  // another row — so the entry carries the accessor and the lookup asks it,
-  // rather than filing the question under the address it opened on.
-  offerAskDefault(() => atKey(ask(), field()), standing);
   return createMemo(
     () =>
       defaultFirst(

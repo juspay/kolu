@@ -29,10 +29,16 @@
  *  pick; a model in the box is typed, and is sent as typed; a model used
  *  before comes back as it was chosen then — a typed one into the box.
  *
- *  The read is owned by this component, so a question that goes off screen
- *  takes its in-flight call with it, and a harness changed in the same form
- *  re-asks for that harness's models ({@link harnessForModel} is what reads
- *  the pair out of the draft).
+ *  STATE AND DRAWING ARE SPLIT. {@link createChoiceField} is the question's
+ *  state — what it offers, the harness beside it, the default it opens on —
+ *  and the form builds one per open question in the question's own row
+ *  (`WorkQuestion.tsx`), because the form's Answer fold reads the default too
+ *  and must never ask another form for it. The component only draws a field.
+ *
+ *  The host read is owned by the field's row, so a question that goes off
+ *  screen takes its in-flight call with it, and a harness changed in the same
+ *  form re-asks for that harness's models ({@link harnessForModel} is what
+ *  reads the pair out of the draft).
  */
 
 import type { AgentModels } from "@kolu/agent-distro/models";
@@ -50,12 +56,14 @@ import {
   type Recalled,
   roleOfKey,
   type SentAnswer,
+  type SetupKey,
   setupKeyOf,
   type SetupMemory,
   unofferedWhy,
   type Work,
 } from "kolu-work";
 import {
+  type Accessor,
   type Component,
   createMemo,
   isPending,
@@ -68,10 +76,11 @@ import { runActionPromise } from "../runAction";
 import { padiRpcOf } from "../wire";
 import AskOptions, { type AskOption } from "./AskOptions";
 import {
+  askChips,
   draftOf,
   forgetAskFields,
   pickOnly,
-  askChips,
+  sameStanding,
   typedDraftOf,
   typeOnly,
 } from "./askForm";
@@ -149,40 +158,124 @@ const BOX_CLASS =
 
 const LINE_CLASS = "mt-1.5 m-0 text-fg-3";
 
-const WorkChoiceQuestion: Component<{
-  work: Work;
+/** Whether this question takes a model typed into a box: a harness that
+ *  cannot list, or a host that could not list just now. */
+const takesTyped = (offered: ModelChoices): boolean =>
+  offered.kind !== "listed";
+
+/** WHAT A HARNESS QUESTION OFFERS: the harnesses this kolu's build carries. A
+ *  function of the listing alone. */
+const harnessOffer = (): Offer => {
+  const listing = agentDistroListing();
+  if (listing === undefined)
+    return { kind: "waiting", words: "Reading the harnesses kolu carries…" };
+  if (listing.kind === "unavailable")
+    return {
+      kind: "choices",
+      context: "unavailable",
+      options: [],
+      offered: { kind: "listed", ids: [] },
+      empty:
+        "This kolu was built without agent-distro: it carries no agent to run.",
+    };
+  return {
+    kind: "choices",
+    context: "listing",
+    options: listing.harnesses.map((one) => ({
+      value: one.name,
+      note: one.title,
+      chosen: "picked",
+    })),
+    offered: {
+      kind: "listed",
+      ids: listing.harnesses.map((one) => one.name),
+    },
+    empty: "",
+  };
+};
+
+/** What this person answered last, if it is still something they can answer
+ *  under `offer`, as it was chosen: a pick that is still drawn (or, with no
+ *  list to hold it to, still a model id), or a typed model where there is a
+ *  box to put it back in (words saved as a model before kolu drew these
+ *  options are not put back under their hands). */
+const standingIn = (
+  offer: Offer,
+  last: Option.Option<Recalled>,
+): Option.Option<Recalled> => {
+  if (offer.kind !== "choices") return Option.none();
+  return Option.filter(
+    last,
+    (want) =>
+      (want.chosen === "picked" || takesTyped(offer.offered)) &&
+      Option.isNone(modelNotOffered(want.value, want.chosen, offer.offered)),
+  );
+};
+
+/** THE DEFAULT A HARNESS QUESTION OPENS ON — a pure function of its key, the
+ *  memory and the listing, so the model question beside it reads the same
+ *  answer the harness question itself opens on without asking that row. */
+const harnessStanding = (
+  key: SetupKey,
+  memory: SetupMemory,
+): Option.Option<Recalled> =>
+  standingIn(harnessOffer(), memory.last(key, Option.none()));
+
+/** ONE KOLU-CHOICE QUESTION'S STATE, as its form's row holds it. */
+export interface ChoiceField {
+  /** Which half of a role's setup this is. */
+  readonly what: Accessor<"harness" | "model">;
+  /** What there is to pick, as the question stands. */
+  readonly offer: Accessor<Offer>;
+  /** The harness this model is for; none for a harness question. */
+  readonly harness: Accessor<Option.Option<string>>;
+  /** The default the question opens on ({@link standingIn}). */
+  readonly standing: Accessor<Option.Option<Recalled>>;
+  /** The model questions beside this harness that are still being asked. */
+  readonly modelsBeside: Accessor<ReadonlyArray<string>>;
+  /** What this person answered this before, most recent first. */
+  readonly usedValues: Accessor<ReadonlyArray<string>>;
+}
+
+/** BUILD ONE QUESTION'S STATE. Called in the form's row for the question, so
+ *  everything here is owned by that row and goes with it. */
+export function createChoiceField(input: {
+  readonly work: Accessor<Work>;
   /** The ask this question is part of — the form the harness beside it is
    *  being answered in. */
-  ask: string;
-  decision: KoluChoice;
-  /** What this person chose before, read off the saved works by whoever drew
-   *  the form — one reading for every question in it. */
-  memory: SetupMemory;
-}> = (props) => {
+  readonly ask: Accessor<string>;
+  readonly decision: KoluChoice;
+  /** What this person chose before, read off the saved works by the form —
+   *  one reading for every question in it. */
+  readonly memory: Accessor<SetupMemory>;
+}): ChoiceField {
+  const { work, ask, decision, memory } = input;
   /** Which half of a role's setup this is — every kolu-choice key names a
    *  role and one of its two. */
-  const what = (): "harness" | "model" => roleOfKey(props.decision.key).what;
+  const what = (): "harness" | "model" => roleOfKey(decision.key).what;
 
   /** This form's answer to THE ONE QUESTION {@link harnessForModel} reads —
    *  this role's harness — as it stands: answered beside this question
-   *  before it is sent, and the one it OPENS on while nobody has touched it
-   *  ({@link draftOf}).
+   *  before it is sent, and the one it OPENS on while nobody has touched it.
    *
-   *  ONLY that key. A model question reads this; a harness question does
-   *  not, so the graph runs one way. Asking every other decision of the ask
-   *  for its default would make two model questions each a source of the
-   *  other's {@link harness} memo — a cycle, which Solid answers with a
-   *  throw out of the flush, and `full` mode draws exactly that pair. */
+   *  ONLY that key, and its default as the pure {@link harnessStanding}: a
+   *  model question reads this, a harness question does not, and neither
+   *  reads another question's row — so the graph runs one way and two model
+   *  questions drawn together (`full` mode) cannot each be a source of the
+   *  other's {@link harness} memo. */
   const drafted = (): ReadonlyMap<string, SentAnswer> => {
-    const key = setupKeyOf(roleOfKey(props.decision.key).role, "harness");
+    const key = setupKeyOf(roleOfKey(decision.key).role, "harness");
     const values = new Map<string, SentAnswer>();
-    for (const one of props.work.decisions)
+    for (const one of work().decisions)
       if (
-        one.ask === props.ask &&
+        one.ask === ask() &&
         one.topic === "setup" &&
         Option.contains(key, one.key)
       )
-        values.set(one.id, draftOf(props.ask, one.id));
+        values.set(
+          one.id,
+          draftOf(ask(), one.id, harnessStanding(one.key, memory())),
+        );
     return values;
   };
 
@@ -190,11 +283,11 @@ const WorkChoiceQuestion: Component<{
    *  what a harness pressed here takes with it, since a model is a model of
    *  one harness. */
   const modelsBeside = (): ReadonlyArray<string> => {
-    const key = setupKeyOf(roleOfKey(props.decision.key).role, "model");
-    return props.work.decisions
-      .filter(
+    const key = setupKeyOf(roleOfKey(decision.key).role, "model");
+    return work()
+      .decisions.filter(
         (one) =>
-          one.ask === props.ask &&
+          one.ask === ask() &&
           one.topic === "setup" &&
           isAsked(one) &&
           Option.contains(key, one.key),
@@ -208,7 +301,7 @@ const WorkChoiceQuestion: Component<{
   const harness = createMemo(
     () =>
       what() === "model"
-        ? harnessForModel(props.work, props.ask, props.decision.key, drafted())
+        ? harnessForModel(work(), ask(), decision.key, drafted())
         : Option.none<string>(),
     // BY VALUE: every keystroke in the form re-reads the draft, and a fresh
     // `Option` of the same harness is not news — re-asking the host for it
@@ -219,11 +312,12 @@ const WorkChoiceQuestion: Component<{
   /** WHERE KOLU ASKS FROM — the work's own repository. A watch has none: it
    *  is a terminal somebody pointed kolu at rather than a branch, so there is
    *  no checkout to ask a harness what it offers in. */
-  const repo = createMemo(() =>
-    props.work.key.kind === "branch"
-      ? Option.some(props.work.key.repo)
-      : Option.none<string>(),
-  );
+  const repo = createMemo(() => {
+    const key = work().key;
+    return key.kind === "branch"
+      ? Option.some(key.repo)
+      : Option.none<string>();
+  });
 
   /** WHAT THIS QUESTION IS BEING ASKED OF — the harness and the checkout, or
    *  nothing to ask of and why. Compared by value for the same reason as
@@ -251,39 +345,10 @@ const WorkChoiceQuestion: Component<{
     },
   );
 
-  const harnessOffer = (): Offer => {
-    const listing = agentDistroListing();
-    if (listing === undefined)
-      return { kind: "waiting", words: "Reading the harnesses kolu carries…" };
-    if (listing.kind === "unavailable")
-      return {
-        kind: "choices",
-        context: "unavailable",
-        options: [],
-        offered: { kind: "listed", ids: [] },
-        empty:
-          "This kolu was built without agent-distro: it carries no agent to run.",
-      };
-    return {
-      kind: "choices",
-      context: "listing",
-      options: listing.harnesses.map((one) => ({
-        value: one.name,
-        note: one.title,
-        chosen: "picked",
-      })),
-      offered: {
-        kind: "listed",
-        ids: listing.harnesses.map((one) => one.name),
-      },
-      empty: "",
-    };
-  };
-
   /** The models this person ran `harness` on before, each as it was chosen
    *  then — what a question with no list to pick from offers. */
   const usedBefore = (harness: string): ReadonlyArray<Choice> =>
-    props.memory
+    memory()
       .modelsUsed(harness)
       .map((one) => choiceOf(one.value, one.chosen));
 
@@ -300,9 +365,9 @@ const WorkChoiceQuestion: Component<{
   });
 
   /** THE HOST COULD NOT LIST — said in its own words, beside what a harness
-   *  with no list gets: the models used before and a box to type one. This is
-   *  the `Errored` fallback's offer: the read throws the host's own failure,
-   *  and a question that could not be asked is still answerable. */
+   *  with no list gets: the models used before and a box to type one. The
+   *  read carries the host's own failure as a value, and a question that
+   *  could not be asked is still answerable. */
   const unread = (why: string): Offer => {
     const one = Option.getOrUndefined(harness());
     if (one === undefined) return { kind: "failed", words: why };
@@ -313,234 +378,6 @@ const WorkChoiceQuestion: Component<{
       offered: { kind: "unavailable", why },
       empty: `No model was run with ${one} before — type the one to run.`,
     };
-  };
-
-  /** Whether this question takes a model typed into a box: a harness that
-   *  cannot list, or a host that could not list just now. */
-  const takesTyped = (offered: ModelChoices): boolean =>
-    offered.kind !== "listed";
-
-  /** THE ONE THING A PERSON MUST BE TOLD about a question they cannot answer
-   *  yet: pressing Answer does not answer it, and it will still be there
-   *  afterwards. Said ON the question — the form does not invite a blank it
-   *  then reads back as an answer. */
-  const StaysOpen: Component = () => (
-    <p
-      data-testid="conductor-ask-stays-open"
-      data-field={props.decision.id}
-      class={LINE_CLASS}
-    >
-      Nothing to pick yet — this one stays open when you answer the rest.
-    </p>
-  );
-
-  /** THE HOST'S OWN WORDS when a list could not be read — drawn alone when
-   *  there is nothing to pick, and above the chips when something can still
-   *  be chosen. One paragraph either way. */
-  const Failed: Component<{ readonly words: string }> = (said) => (
-    <p
-      data-testid="conductor-ask-failed"
-      data-field={props.decision.id}
-      class="mt-1.5 m-0 rounded-md border border-alert/55 bg-alert/[0.08] px-2 py-1 text-alert"
-    >
-      {said.words}
-    </p>
-  );
-
-  /** THE QUESTION AS IT IS DRAWN, for ONE offer — the three states a person
-   *  must tell apart, each with its own face. The offer is a prop because the
-   *  same face draws every one of them: what is still being asked (the
-   *  pending model read, {@link asking}) and what could not be asked (the
-   *  `Errored` fallback's offer, {@link unread}) are offers like any other,
-   *  and the chips, the box and the seeding behave the same under each. */
-  const Offered: Component<{ readonly offer: Offer }> = (shown) => {
-    const waiting = () => (shown.offer.kind === "waiting" ? shown.offer : null);
-    const failed = () => (shown.offer.kind === "failed" ? shown.offer : null);
-    const choices = () => (shown.offer.kind === "choices" ? shown.offer : null);
-
-    /** What this person answered last, if it is still something they can
-     *  answer here, as it was chosen: a pick that is still drawn (or, with no
-     *  list to hold it to, still a model id), or a typed model where there is
-     *  a box to put it back in (words saved as a model before kolu drew these
-     *  options are not put back under their hands). */
-    const standing = (): Option.Option<Recalled> => {
-      const now = choices();
-      if (now === null) return Option.none();
-      return Option.filter(
-        props.memory.last(props.decision.key, harness()),
-        (want) =>
-          (want.chosen === "picked" || takesTyped(now.offered)) &&
-          Option.isNone(modelNotOffered(want.value, want.chosen, now.offered)),
-      );
-    };
-
-    /** WHY THE MODEL TYPED IN THE BOX IS NOT ONE KOLU WOULD RECORD — the rule
-     *  the answer is checked by where it is recorded, said as it is typed, so
-     *  a refusal is never the first a person hears of it. None while the box
-     *  is empty or holds a model id — and for a question with no box. */
-    const typedWhy = (): Option.Option<string> => {
-      const now = choices();
-      const typed = typedDraftOf(props.ask, props.decision.id)[0] ?? "";
-      if (now === null || typed === "") return Option.none();
-      return Option.map(
-        modelNotOffered(typed, "typed", now.offered),
-        (why) =>
-          // The box is only ever drawn for a model question, so the list's own
-          // context IS its harness.
-          `${JSON.stringify(typed)} ${unofferedWhy(
-            {
-              key: props.decision.key,
-              value: typed,
-              why,
-              harness: now.context,
-            },
-            [],
-            hostOf(props.work),
-          )}.`,
-      );
-    };
-
-    /** The options as they are drawn — the default first, and that same
-     *  default read as the answer until somebody touches this question. */
-    const chips = askChips(
-      () => props.ask,
-      () => props.decision.id,
-      () => choices()?.options ?? [],
-      standing,
-    );
-
-    /** How answering with `value` is chosen — a pick, unless it is a model
-     *  this person typed before, which goes back in the box as typed. */
-    const chosenOf = (value: string): Chosen =>
-      choices()?.options.find((one) => one.value === value)?.chosen ?? "picked";
-
-    /** A chip pressed: a pick goes in as the pick; a model typed before goes
-     *  back in the box, so it is sent as typed again.
-     *
-     *  A MODEL IS A MODEL OF ONE HARNESS. Naming a different harness here
-     *  takes the model answered beside it with it, so that question is
-     *  untouched again and opens on the new harness's own last model rather
-     *  than carrying a model the new harness does not run. */
-    const press = (value: string): void => {
-      const moved = what() === "harness" && !isPressed(value);
-      if (chosenOf(value) === "typed")
-        typeOnly(props.ask, props.decision.id, value);
-      else pickOnly(props.ask, props.decision.id, value);
-      if (moved) forgetAskFields(props.ask, modelsBeside());
-    };
-
-    /** Whether a chip reads as the answer: the pick, or the words in the
-     *  box. */
-    const isPressed = (value: string): boolean =>
-      chosenOf(value) === "typed"
-        ? (typedDraftOf(props.ask, props.decision.id)[0] ?? "") === value
-        : draftOf(props.ask, props.decision.id).includes(value);
-
-    /** WHAT THIS PERSON ANSWERED THIS BEFORE, most recent first — what a long
-     *  list rests on: every model they ran this harness on, or the harness
-     *  they last chose for this role. */
-    const usedValues = (): ReadonlyArray<string> =>
-      Option.match(harness(), {
-        onSome: (one) => usedBefore(one).map((model) => model.value),
-        onNone: () =>
-          Option.match(props.memory.last(props.decision.key, Option.none()), {
-            onSome: (last) => [last.value],
-            onNone: () => [],
-          }),
-      });
-
-    return (
-      <Switch>
-        <Match when={waiting()}>
-          {(now) => (
-            <>
-              <p
-                data-testid="conductor-ask-waiting"
-                data-field={props.decision.id}
-                class={LINE_CLASS}
-              >
-                {now().words}
-              </p>
-              <StaysOpen />
-            </>
-          )}
-        </Match>
-        <Match when={failed()}>
-          {(now) => (
-            // THE HOST'S OWN WORDS. Not "no models": a question that could not
-            // be asked is answered by saying so.
-            <>
-              <Failed words={now().words} />
-              <StaysOpen />
-            </>
-          )}
-        </Match>
-        <Match when={choices()}>
-          {(now) => (
-            <>
-              {/* THE HOST COULD NOT LIST: its own words, ABOVE what can still
-                  be chosen — a person answering this does so knowing the list
-                  was not read. */}
-              <Show
-                when={(() => {
-                  const offered = now().offered;
-                  return offered.kind === "unavailable" ? offered : null;
-                })()}
-              >
-                {(why) => <Failed words={why().why} />}
-              </Show>
-              <Show when={now().options.length > 0}>
-                <AskOptions
-                  field={props.decision.id}
-                  options={chips()}
-                  usedBefore={usedValues()}
-                  picked={isPressed}
-                  onPick={press}
-                  searchLabel={what() === "model" ? "models" : "harnesses"}
-                />
-              </Show>
-              <Show when={now().options.length === 0 && now().empty !== ""}>
-                <p
-                  data-testid="conductor-ask-none"
-                  data-field={props.decision.id}
-                  class={LINE_CLASS}
-                >
-                  {now().empty}
-                </p>
-              </Show>
-              <Show when={takesTyped(now().offered)}>
-                <input
-                  type="text"
-                  data-testid="conductor-ask-other"
-                  data-field={props.decision.id}
-                  placeholder="or name the model yourself"
-                  value={typedDraftOf(props.ask, props.decision.id)[0] ?? ""}
-                  class={BOX_CLASS}
-                  onInput={(event) =>
-                    typeOnly(
-                      props.ask,
-                      props.decision.id,
-                      event.currentTarget.value,
-                    )
-                  }
-                />
-                <Show when={Option.getOrUndefined(typedWhy())}>
-                  {(why) => (
-                    <p
-                      data-testid="conductor-ask-invalid"
-                      data-field={props.decision.id}
-                      class="mt-1.5 m-0 text-alert"
-                    >
-                      {why()}
-                    </p>
-                  )}
-                </Show>
-              </Show>
-            </>
-          )}
-        </Match>
-      </Switch>
-    );
   };
 
   /** WHAT THE HOST SAYS THAT HARNESS OFFERS. A question with no harness
@@ -571,7 +408,7 @@ const WorkChoiceQuestion: Component<{
       return one.kind === "unasked"
         ? undefined
         : runActionPromise(
-            padiRpcOf(decodeHostKey(hostOf(props.work))).agentDistro.models(
+            padiRpcOf(decodeHostKey(hostOf(work()))).agentDistro.models(
               one.where,
             ),
           ).then(
@@ -622,12 +459,255 @@ const WorkChoiceQuestion: Component<{
     };
   };
 
-  /** Read by the branches below and by the seeding, so it is a memo. */
+  /** Read by the drawing and by the default, so it is a memo. */
   const offer = createMemo(() =>
     what() === "harness" ? harnessOffer() : modelOffer(),
   );
 
-  return <Offered offer={offer()} />;
+  /** The default this question opens on — read by its chips, its box and the
+   *  form's Answer fold. Gated by value: the memory mints a fresh record per
+   *  run. */
+  const standing = createMemo(
+    () => standingIn(offer(), memory().last(decision.key, harness())),
+    { name: "choiceField.standing", equals: sameStanding },
+  );
+
+  /** WHAT THIS PERSON ANSWERED THIS BEFORE, most recent first — what a long
+   *  list rests on: every model they ran this harness on, or the harness
+   *  they last chose for this role. */
+  const usedValues = (): ReadonlyArray<string> =>
+    Option.match(harness(), {
+      onSome: (one) => usedBefore(one).map((model) => model.value),
+      onNone: () =>
+        Option.match(memory().last(decision.key, Option.none()), {
+          onSome: (last) => [last.value],
+          onNone: () => [],
+        }),
+    });
+
+  return { what, offer, harness, standing, modelsBeside, usedValues };
+}
+
+/** ONE KOLU-CHOICE QUESTION, DRAWN — the field is its state
+ *  ({@link createChoiceField}); this draws it and takes its presses. */
+const WorkChoiceQuestion: Component<{
+  work: Work;
+  /** The ask this question is part of. */
+  ask: string;
+  decision: KoluChoice;
+  field: ChoiceField;
+}> = (props) => {
+  /** THE ONE THING A PERSON MUST BE TOLD about a question they cannot answer
+   *  yet: pressing Answer does not answer it, and it will still be there
+   *  afterwards. Said ON the question — the form does not invite a blank it
+   *  then reads back as an answer. */
+  const StaysOpen: Component = () => (
+    <p
+      data-testid="conductor-ask-stays-open"
+      data-field={props.decision.id}
+      class={LINE_CLASS}
+    >
+      Nothing to pick yet — this one stays open when you answer the rest.
+    </p>
+  );
+
+  /** THE HOST'S OWN WORDS when a list could not be read — drawn alone when
+   *  there is nothing to pick, and above the chips when something can still
+   *  be chosen. One paragraph either way. */
+  const Failed: Component<{ readonly words: string }> = (said) => (
+    <p
+      data-testid="conductor-ask-failed"
+      data-field={props.decision.id}
+      class="mt-1.5 m-0 rounded-md border border-alert/55 bg-alert/[0.08] px-2 py-1 text-alert"
+    >
+      {said.words}
+    </p>
+  );
+
+  /** THE QUESTION AS IT IS DRAWN, for ONE offer — the three states a person
+   *  must tell apart, each with its own face. The offer is a prop because the
+   *  same face draws every one of them: what is still being asked and what
+   *  could not be asked are offers like any other, and the chips, the box and
+   *  the default behave the same under each. */
+  const Offered: Component<{ readonly offer: Offer }> = (shown) => {
+    const waiting = () => (shown.offer.kind === "waiting" ? shown.offer : null);
+    const failed = () => (shown.offer.kind === "failed" ? shown.offer : null);
+    const choices = () => (shown.offer.kind === "choices" ? shown.offer : null);
+
+    /** WHY THE MODEL TYPED IN THE BOX IS NOT ONE KOLU WOULD RECORD — the rule
+     *  the answer is checked by where it is recorded, said as it is typed, so
+     *  a refusal is never the first a person hears of it. None while the box
+     *  is empty or holds a model id — and for a question with no box. */
+    const typedWhy = (): Option.Option<string> => {
+      const now = choices();
+      const typed =
+        typedDraftOf(
+          props.ask,
+          props.decision.id,
+          props.field.standing(),
+        )[0] ?? "";
+      if (now === null || typed === "") return Option.none();
+      return Option.map(
+        modelNotOffered(typed, "typed", now.offered),
+        (why) =>
+          // The box is only ever drawn for a model question, so the list's own
+          // context IS its harness.
+          `${JSON.stringify(typed)} ${unofferedWhy(
+            {
+              key: props.decision.key,
+              value: typed,
+              why,
+              harness: now.context,
+            },
+            [],
+            hostOf(props.work),
+          )}.`,
+      );
+    };
+
+    /** The options as they are drawn — the default first, the same default
+     *  the draft is read through until somebody touches this question. */
+    const chips = askChips(
+      () => choices()?.options ?? [],
+      props.field.standing,
+    );
+
+    /** How answering with `value` is chosen — a pick, unless it is a model
+     *  this person typed before, which goes back in the box as typed. */
+    const chosenOf = (value: string): Chosen =>
+      choices()?.options.find((one) => one.value === value)?.chosen ?? "picked";
+
+    /** A chip pressed: a pick goes in as the pick; a model typed before goes
+     *  back in the box, so it is sent as typed again.
+     *
+     *  A MODEL IS A MODEL OF ONE HARNESS. Naming a different harness here
+     *  takes the model answered beside it with it, so that question is
+     *  untouched again and opens on the new harness's own last model rather
+     *  than carrying a model the new harness does not run. */
+    const press = (value: string): void => {
+      const moved = props.field.what() === "harness" && !isPressed(value);
+      if (chosenOf(value) === "typed")
+        typeOnly(props.ask, props.decision.id, value);
+      else pickOnly(props.ask, props.decision.id, value);
+      if (moved) forgetAskFields(props.ask, props.field.modelsBeside());
+    };
+
+    /** Whether a chip reads as the answer: the pick, or the words in the
+     *  box. */
+    const isPressed = (value: string): boolean =>
+      chosenOf(value) === "typed"
+        ? (typedDraftOf(
+            props.ask,
+            props.decision.id,
+            props.field.standing(),
+          )[0] ?? "") === value
+        : draftOf(props.ask, props.decision.id, props.field.standing()).includes(
+            value,
+          );
+
+    return (
+      <Switch>
+        <Match when={waiting()}>
+          {(now) => (
+            <>
+              <p
+                data-testid="conductor-ask-waiting"
+                data-field={props.decision.id}
+                class={LINE_CLASS}
+              >
+                {now().words}
+              </p>
+              <StaysOpen />
+            </>
+          )}
+        </Match>
+        <Match when={failed()}>
+          {(now) => (
+            // THE HOST'S OWN WORDS. Not "no models": a question that could not
+            // be asked is answered by saying so.
+            <>
+              <Failed words={now().words} />
+              <StaysOpen />
+            </>
+          )}
+        </Match>
+        <Match when={choices()}>
+          {(now) => (
+            <>
+              {/* THE HOST COULD NOT LIST: its own words, ABOVE what can still
+                  be chosen — a person answering this does so knowing the list
+                  was not read. */}
+              <Show
+                when={(() => {
+                  const offered = now().offered;
+                  return offered.kind === "unavailable" ? offered : null;
+                })()}
+              >
+                {(why) => <Failed words={why().why} />}
+              </Show>
+              <Show when={now().options.length > 0}>
+                <AskOptions
+                  field={props.decision.id}
+                  options={chips()}
+                  usedBefore={props.field.usedValues()}
+                  picked={isPressed}
+                  onPick={press}
+                  searchLabel={
+                    props.field.what() === "model" ? "models" : "harnesses"
+                  }
+                />
+              </Show>
+              <Show when={now().options.length === 0 && now().empty !== ""}>
+                <p
+                  data-testid="conductor-ask-none"
+                  data-field={props.decision.id}
+                  class={LINE_CLASS}
+                >
+                  {now().empty}
+                </p>
+              </Show>
+              <Show when={takesTyped(now().offered)}>
+                <input
+                  type="text"
+                  data-testid="conductor-ask-other"
+                  data-field={props.decision.id}
+                  placeholder="or name the model yourself"
+                  value={
+                    typedDraftOf(
+                      props.ask,
+                      props.decision.id,
+                      props.field.standing(),
+                    )[0] ?? ""
+                  }
+                  class={BOX_CLASS}
+                  onInput={(event) =>
+                    typeOnly(
+                      props.ask,
+                      props.decision.id,
+                      event.currentTarget.value,
+                    )
+                  }
+                />
+                <Show when={Option.getOrUndefined(typedWhy())}>
+                  {(why) => (
+                    <p
+                      data-testid="conductor-ask-invalid"
+                      data-field={props.decision.id}
+                      class="mt-1.5 m-0 text-alert"
+                    >
+                      {why()}
+                    </p>
+                  )}
+                </Show>
+              </Show>
+            </>
+          )}
+        </Match>
+      </Switch>
+    );
+  };
+
+  return <Offered offer={props.field.offer()} />;
 };
 
 export default WorkChoiceQuestion;

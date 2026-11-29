@@ -46,8 +46,8 @@
  *  (`setupMemoryOf`) rather than off a conversation — so a new conversation, a
  *  restart and a second tab all offer the same thing — drawn first and
  *  selected, which means one press of Answer sends the whole setup. Nothing
- *  is written into the draft for it ({@link askChips}): the default is
- *  published by the question drawing it and READ through the draft, which is
+ *  is written into the draft for it ({@link draftOf}): the form derives the
+ *  default in the question's own row and READS the draft through it, which is
  *  what keeps "nobody has touched this" and "they took the pick off" apart.
  *
  *  Drafts are kept per ask (`./drafts`), so half-filling a form, opening the
@@ -60,25 +60,34 @@
 import { Option } from "effect";
 import {
   type AnsweredFromFace,
-  type Asked,
   hostOf,
   isAsked,
   isKoluChoice,
   isSettled,
+  type KoluChoice,
   type Offered,
   type Recalled,
   type SentAnswer,
+  type SetupMemory,
   setupMemoryOf,
   type Work,
   type WorkId,
 } from "kolu-work";
-import { type Component, createMemo, For, Show } from "solid-js";
+import {
+  type Accessor,
+  type Component,
+  createMemo,
+  For,
+  mapArray,
+  Show,
+} from "solid-js";
 import AskOptions, { askOption } from "./AskOptions";
 import {
+  askChips,
   draftOf,
   forgetAskFields,
   pickOnly,
-  askChips,
+  sameStanding,
   typedDraftOf,
   typedKey,
   typeOnly,
@@ -91,7 +100,10 @@ import { useConductor } from "./useConductor";
 import { useSetupAnswers } from "./useWorks";
 import WorkChip from "./WorkChip";
 import WorkChipFace from "./WorkChipFace";
-import WorkChoiceQuestion from "./WorkChoiceQuestion";
+import WorkChoiceQuestion, {
+  type ChoiceField,
+  createChoiceField,
+} from "./WorkChoiceQuestion";
 import { workFileName } from "./workFile";
 import { answerWords, decisionLabel } from "./workReadings";
 
@@ -112,11 +124,17 @@ const takesSeveral = (decision: Offered): boolean =>
 /** TWO READINGS OF THE FORM AS IT WOULD BE SENT: the same questions, each
  *  carrying the same answer. A value is a list of picks or the one thing
  *  typed, and both are rebuilt per run, so neither can be compared by
- *  reference. */
+ *  reference.
+ *
+ *  Absent on either side is answered, as `sameMembers` answers it: Solid hands
+ *  a comparator the memo's previous value, which is `undefined` while the
+ *  memo has none. */
 const sameAnswers = (
-  a: Record<string, SentAnswer>,
-  b: Record<string, SentAnswer>,
+  a: Record<string, SentAnswer> | undefined,
+  b: Record<string, SentAnswer> | undefined,
 ): boolean => {
+  if (a === b) return true;
+  if (a === undefined || b === undefined) return false;
   const keys = Object.keys(a);
   if (keys.length !== Object.keys(b).length) return false;
   return keys.every((key) => {
@@ -127,6 +145,36 @@ const sameAnswers = (
       return Array.isArray(other) && sameMembers(one, other);
     return !Array.isArray(other) && sameFields(one, other);
   });
+};
+
+/** ONE OPEN QUESTION OF THIS FORM, as the form holds it: the decision, and
+ *  the default it opens on — derived HERE, in the question's own row, because
+ *  every reader of it (the chips, the box, the Answer fold) is in this form.
+ *  A kolu-choice question carries its whole state ({@link ChoiceField}). */
+type Field =
+  | {
+      readonly decision: Offered;
+      readonly standing: Accessor<Option.Option<Recalled>>;
+      readonly choice?: undefined;
+    }
+  | {
+      readonly decision: KoluChoice;
+      readonly standing: Accessor<Option.Option<Recalled>>;
+      readonly choice: ChoiceField;
+    };
+
+/** The default a question its ASKER drew the options for opens on: the last
+ *  answer, when it is one of the options drawn here. A question about the
+ *  work has no last time to open on — it is this work's own question, asked
+ *  once. */
+const offeredStanding = (
+  decision: Offered,
+  memory: SetupMemory,
+): Option.Option<Recalled> => {
+  if (decision.topic !== "setup") return Option.none();
+  return Option.filter(memory.last(decision.key, Option.none()), (want) =>
+    (decision.options as ReadonlyArray<string>).includes(want.value),
+  );
 };
 
 const WorkQuestion: Component<{
@@ -194,10 +242,32 @@ const WorkQuestion: Component<{
     { name: "memory" },
   );
 
-  /** Does this question read as answered with `value` — what they chose, or
-   *  the default it opens on while nobody has touched it. */
-  const picked = (decision: string, value: string): boolean =>
-    draftOf(props.ask, decision).includes(value);
+  /** THE FORM'S ROWS, one per open question, each with the default it opens
+   *  on. `mapArray` owns each row and drops it in the same computation that
+   *  drops it from the list, so a reader of `fields()` never holds a row on
+   *  its way out — and nothing here is lent to, or asked of, any other form. */
+  const fields = mapArray(
+    open,
+    (decision): Field => {
+      if (isKoluChoice(decision)) {
+        const choice = createChoiceField({
+          work: () => props.work,
+          ask: () => props.ask,
+          decision,
+          memory,
+        });
+        return { decision, standing: choice.standing, choice };
+      }
+      return {
+        decision,
+        standing: createMemo(() => offeredStanding(decision, memory()), {
+          name: "workQuestion.standing",
+          equals: sameStanding,
+        }),
+      };
+    },
+    { name: "workQuestion.fields" },
+  );
 
   /** An option pressed. A single-answer question keeps the one pressed last
    *  and empties its box; a `multiple` question toggles. */
@@ -222,34 +292,27 @@ const WorkQuestion: Component<{
   /** A QUESTION ITS ASKER DREW THE OPTIONS FOR: the options with what this
    *  person chose last time first and read as the answer while nobody has
    *  touched it, and — for a question about the work, whose answer is words —
-   *  the box beside them. */
-  const OfferedQuestion: Component<{ decision: Offered }> = (one) => {
-    /** The last answer, when it is one of the options drawn here. A question
-     *  about the work has no last time to open on: it is this work's own
-     *  question, asked once. */
-    const standing = (): Option.Option<Recalled> => {
-      const decision = one.decision;
-      if (decision.topic !== "setup") return Option.none();
-      return Option.filter(memory().last(decision.key, Option.none()), (want) =>
-        (decision.options as ReadonlyArray<string>).includes(want.value),
-      );
-    };
+   *  the box beside them. Its default is its row's ({@link fields}). */
+  const OfferedQuestion: Component<{
+    decision: Offered;
+    standing: Accessor<Option.Option<Recalled>>;
+  }> = (one) => {
     const chips = askChips(
-      () => props.ask,
-      () => one.decision.id,
       () => one.decision.options.map(askOption),
-      standing,
+      () => one.standing(),
     );
     return (
       <>
         <AskOptions
           field={one.decision.id}
           options={chips()}
-          usedBefore={Option.match(standing(), {
+          usedBefore={Option.match(one.standing(), {
             onSome: (last) => [last.value],
             onNone: () => [],
           })}
-          picked={(value) => picked(one.decision.id, value)}
+          picked={(value) =>
+            draftOf(props.ask, one.decision.id, one.standing()).includes(value)
+          }
           onPick={(value) => pick(one.decision, value)}
           searchLabel="options"
         />
@@ -263,7 +326,9 @@ const WorkQuestion: Component<{
             data-testid="conductor-ask-other"
             data-field={one.decision.id}
             placeholder="or say it in your own words"
-            value={typedDraftOf(props.ask, one.decision.id)[0] ?? ""}
+            value={
+              typedDraftOf(props.ask, one.decision.id, one.standing())[0] ?? ""
+            }
             class="mt-1.5 w-full rounded-md border border-edge-bright bg-surface-0 px-2 py-1 text-fg outline-none focus:border-accent"
             onInput={(event) => type(one.decision, event.currentTarget.value)}
           />
@@ -281,12 +346,11 @@ const WorkQuestion: Component<{
    *  of kolu's words (or, for a harness or a model, one name). A model the
    *  person TYPED is sent as typed — the record keeps how it was chosen, and
    *  a typed model is never held to the host's list. */
-  const sentOf = (
-    decision: Asked,
-    rider: string,
-  ): Option.Option<SentAnswer> => {
-    const chosen = draftOf(props.ask, decision.id);
-    const typed = typedDraftOf(props.ask, decision.id)[0] ?? "";
+  const sentOf = (field: Field, rider: string): Option.Option<SentAnswer> => {
+    const decision = field.decision;
+    const chosen = draftOf(props.ask, decision.id, field.standing());
+    const typed =
+      typedDraftOf(props.ask, decision.id, field.standing())[0] ?? "";
     switch (decision.topic) {
       case "setup": {
         // Only a question kolu drew the options for takes a typed answer.
@@ -315,9 +379,9 @@ const WorkQuestion: Component<{
     (): Record<string, SentAnswer> => {
       const sending: Record<string, SentAnswer> = {};
       const rider = props.attach?.text() ?? "";
-      for (const decision of open()) {
-        const sent = sentOf(decision, rider);
-        if (Option.isSome(sent)) sending[decision.id] = sent.value;
+      for (const field of fields()) {
+        const sent = sentOf(field, rider);
+        if (Option.isSome(sent)) sending[field.decision.id] = sent.value;
       }
       return sending;
     },
@@ -414,23 +478,26 @@ const WorkQuestion: Component<{
       </Show>
 
       <Show when={!settled()}>
-        <For each={open()}>
-          {(decision) => (
-            <fieldset class="mt-2" data-decision={decision.id}>
+        <For each={fields()}>
+          {(field) => (
+            <fieldset class="mt-2" data-decision={field.decision.id}>
               <legend class="font-mono text-[0.62rem] uppercase tracking-[0.1em] text-fg-3">
-                {decision.question}
+                {field.decision.question}
               </legend>
               {/* WHOSE QUESTION THIS IS, branched once: a decision is one
                   shape or the other for as long as it exists. */}
-              {isKoluChoice(decision) ? (
+              {field.choice !== undefined ? (
                 <WorkChoiceQuestion
                   work={props.work}
                   ask={props.ask}
-                  decision={decision}
-                  memory={memory()}
+                  decision={field.decision}
+                  field={field.choice}
                 />
               ) : (
-                <OfferedQuestion decision={decision} />
+                <OfferedQuestion
+                  decision={field.decision}
+                  standing={field.standing}
+                />
               )}
               {/* THE ONE THING THEY MUST READ BEFORE ANSWERING. Offered
                   where the reader is not already open — in the reader
@@ -438,10 +505,10 @@ const WorkQuestion: Component<{
                   you are looking at is noise. */}
               <Show
                 when={
-                  decision.topic === "work" &&
-                  decision.file.kind === "file" &&
+                  field.decision.topic === "work" &&
+                  field.decision.file.kind === "file" &&
                   (props.from === "card" || props.from === "chat")
-                    ? decision.file.path
+                    ? field.decision.file.path
                     : undefined
                 }
               >
