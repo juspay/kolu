@@ -504,7 +504,12 @@ const TerminalCanvas: Component<{
       return id ? untrack(() => layoutOf(id)) : undefined;
     },
     (layout) => {
-      if (layout) requestAnimationFrame(() => viewport.centerOnTile(layout));
+      if (!layout) return;
+      // The pan is measured, not relayed: `centerOnTile` reads the viewport's
+      // own size, which the canvas only has once it has laid out at its new
+      // one. A canvas torn down inside that frame takes the pan with it.
+      const frame = requestAnimationFrame(() => viewport.centerOnTile(layout));
+      return () => cancelAnimationFrame(frame);
     },
     { name: "centerOnFocusRequest" },
   );
@@ -580,13 +585,14 @@ const TerminalCanvas: Component<{
       return { kind: "bbox", x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
     },
     // The pan itself is the imperative half: one frame later, so the canvas has
-    // laid out at its new size before the camera moves.
+    // laid out at its new size before the camera is measured against it.
     (target) => {
       if (!target) return;
-      requestAnimationFrame(() => {
+      const frame = requestAnimationFrame(() => {
         if (target.kind === "tile") viewport.centerOnTile(target.layout);
         else viewport.panTo(target.x, target.y);
       });
+      return () => cancelAnimationFrame(frame);
     },
     { name: "centerOnFirstMount" },
   );

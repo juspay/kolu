@@ -1285,13 +1285,19 @@ const CommandPalette: Component<{
         lastPointerPos = null;
         closingForSelection = false;
         const leaf = segments.at(-1);
+        // The frames below wait out the browser's own focus default and
+        // corvu's trap, both of which land after this open. The handle is
+        // kept so a palette torn down inside that window takes its claim
+        // with it.
+        let frame: number | undefined;
         if (leaf) {
           // A resolved deep link is the sole focus owner — the double-rAF
           // below would race this one, and for a value-kind leaf its
           // unconditional .focus() would clobber .select(). Corvu's trap takes
           // the SAME input a frame later, and .focus() on an already-focused
           // input leaves the selection alone.
-          requestAnimationFrame(() => {
+          frame = requestAnimationFrame(() => {
+            frame = undefined;
             const el = inputRef();
             if (!el) return;
             if (leaf.kind === "value") el.select();
@@ -1303,10 +1309,16 @@ const CommandPalette: Component<{
           // new `initialPath` arrives while the palette stays open and resolves
           // to nothing. Focus explicitly, so every root landing is covered — a
           // rejected deep link included, since that lands on the root list.
-          requestAnimationFrame(() =>
-            requestAnimationFrame(() => inputRef()?.focus()),
-          );
+          frame = requestAnimationFrame(() => {
+            frame = requestAnimationFrame(() => {
+              frame = undefined;
+              inputRef()?.focus();
+            });
+          });
         }
+        return () => {
+          if (frame !== undefined) cancelAnimationFrame(frame);
+        };
       } else {
         if (!closedBySelection) {
           for (const g of abandoned) g.onCancel?.();

@@ -186,22 +186,22 @@ export const DEFERRAL_ALLOWLIST: readonly DeferralAllowance[] = [
   {
     path: "packages/client/src/comments/highlightOverlay.ts",
     deferral: "requestAnimationFrame",
-    why: "the virtualizer's layout. The jump re-resolves its Range after Pierre's virtualizer has settled into the new file; scrolling on the render tick lands on a stale node.",
+    why: "the virtualizer's layout. The jump re-resolves its Range after Pierre's virtualizer has settled into the new file; scrolling on the render tick lands on a stale node. The arm hands back the cleanup that cancels the frame, and the request is released by the act that serves it — a frame that never runs leaves it standing for whoever serves it next.",
   },
   {
     path: "packages/client/src/CommandPalette.tsx",
     deferral: "requestAnimationFrame",
-    why: "the browser's own focus default, and corvu's focus trap, both of which land a frame after the open. The palette claims the input after them or not at all.",
+    why: "the browser's own focus default, and corvu's focus trap, both of which land a frame after the open. The palette claims the input after them or not at all, and the frame does nothing else: it reads a plain element reference and calls `focus()` / `select()`. The arm hands back the cleanup that cancels it.",
   },
   {
     path: "packages/client/src/canvas/TerminalCanvas.tsx",
     deferral: "requestAnimationFrame",
-    why: "the canvas's layout. The camera pans once the tiles have been laid out at their new size; the measurement it pans to does not exist before the frame.",
+    why: "the canvas's layout. The camera pans once the tiles have been laid out at their new size: `centerOnTile` is measured against the viewport's OWN size, which does not exist before the frame, so what the frame writes is not the compute's value relayed. Both arms hand back the cleanup that cancels the frame.",
   },
   {
     path: "packages/client/src/canvas/tileSeen.ts",
     deferral: "setTimeout",
-    why: "the grace period itself (`SEEN_HOLD_MS`). The let-go is caused by the passage of time, not by the compute that armed it.",
+    why: "the grace period itself (`SEEN_HOLD_MS`). The let-go is caused by the passage of time, not by the compute that armed it: a tile seen again inside the window cancels the timer, and the primitive's `onCleanup` cancels a pending one with its owner.",
   },
   {
     path: "packages/client/src/conductor/WorkCard.tsx",
@@ -211,17 +211,17 @@ export const DEFERRAL_ALLOWLIST: readonly DeferralAllowance[] = [
   {
     path: "packages/client/src/conductor/WorkColumn.tsx",
     deferral: "setTimeout",
-    why: "the membership bound (`MEMBERSHIP_BOUND_MS`): a picked work that is still absent when the wait runs out is let go. The wait is the claim.",
+    why: "the membership bound (`MEMBERSHIP_BOUND_MS`): a picked work that is still absent when the wait runs out is let go. The wait is the claim, and the arm hands back the cleanup that clears it, so a work that comes back inside the bound is never let go.",
   },
   {
     path: "packages/client/src/host/dragClickGuard.ts",
     deferral: "requestAnimationFrame",
-    why: "the one frame in which the browser delivers the click that ends a drag. The guard disarms when that frame has passed.",
+    why: "the one frame in which the browser delivers the click that ends a drag. The guard disarms when that frame has passed — a microtask would come before that click, a timer would outlast it. Nothing reactive is written in the frame: the latch is a plain flag, and `onCleanup` disarms it with its owner.",
   },
   {
     path: "packages/client/src/terminal/useSessionRestore.ts",
     deferral: "setTimeout",
-    why: "the restore deadline. A stale answer that never arrives is turned into a conservative seed and a loud report when the bound runs out.",
+    why: "the restore deadline (`ANSWERED_TILE_DEADLINE_MS`). A stale answer that never arrives is turned into a conservative seed and a loud report when the bound runs out; an answer that does arrive disarms it, as does `onCleanup`.",
   },
   {
     path: "packages/client/src/useDeepLinks.ts",
@@ -231,7 +231,7 @@ export const DEFERRAL_ALLOWLIST: readonly DeferralAllowance[] = [
   {
     path: "packages/surface/src/solid/gracedDown.ts",
     deferral: "setTimeout",
-    why: "the grace window this primitive exists to impose: the rise is shown only if the source is still down when the window ends.",
+    why: "the grace window this primitive exists to impose: the rise is shown only if the source is still down when the window ends, which is a fact about elapsed time and nothing else. A falling edge cancels the pending window, and `onCleanup` cancels it with the owner.",
   },
 ];
 

@@ -190,12 +190,11 @@ export function useHighlightOverlay(opts: OverlayOptions): void {
       // and the highlight ends up off-screen, and the Range resolved above is
       // invalidated by the virtualizer churn we are waiting through, so it is
       // re-resolved inside the rAF body with the same offsets (bail silently if
-      // the anchor moved out of the DOM during virtualization). Releasing the
-      // request from here rather than from the effect phase also keeps this
-      // effect from writing a source its own compute reads — it would re-run on
-      // its own write, and the released toggle (`BrowseFileDispatcher`'s forced
-      // mode) would land a flush later anyway.
-      requestAnimationFrame(() => {
+      // the anchor moved out of the DOM during virtualization). The request is
+      // released by the act that serves it, so a frame that never runs — the
+      // overlay went, or the pass was superseded — leaves the request standing
+      // for whoever serves it next.
+      const frame = requestAnimationFrame(() => {
         const fresh = match
           ? rangeFromOffsets(root, match.start, match.end)
           : null;
@@ -209,6 +208,7 @@ export function useHighlightOverlay(opts: OverlayOptions): void {
         }
         scroll.clear();
       });
+      return () => cancelAnimationFrame(frame);
     },
   );
 }
