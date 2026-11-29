@@ -10,14 +10,7 @@ import { runAction, type UiAction } from "../runAction";
 import { toError } from "@kolu/surface/run-stream";
 import { Effect } from "effect";
 import Dialog from "@corvu-next/dialog";
-import {
-  type Component,
-  createEffect,
-  createSignal,
-  For,
-  Show,
-  untrack,
-} from "solid-js";
+import { type Component, createSignal, For, Show } from "solid-js";
 import { toast } from "solid-sonner";
 import { writeTextToClipboard } from "@kolu/solid-logtail";
 import { CloseIcon, CopyIcon } from "../ui/Icons";
@@ -54,20 +47,16 @@ const IntentEditorDialog: Component<{
   onClear?: () => void;
 }> = (props) => {
   const [textareaRef, setTextareaRef] = createSignal<HTMLTextAreaElement>();
-  const [draft, setDraft] = createSignal("");
+  /** THE DRAFT, DERIVED FROM THE OPENING. While the box is closed it IS the
+   *  intent as it stands; the moment it opens, that reading becomes the
+   *  person's to edit — and the stored intent moving under them no longer
+   *  touches it, because the open run reads `open` and nothing else, so
+   *  nothing but a close can wake this compute again. */
+  const [draft, setDraft] = createSignal<string>((prev) =>
+    props.open ? (prev ?? props.value) : props.value,
+  );
   const trimmed = () => draft().trim();
   const canSave = () => trimmed().length > 0;
-
-  createEffect(
-    // The draft is seeded from the value the dialog OPENED with: `props.value`
-    // is read as a one-time snapshot here (untracked), so a later change to the
-    // terminal's stored intent never clobbers what the user is typing.
-    () => ({ open: props.open, value: untrack(() => props.value) }),
-    ({ open, value }) => {
-      if (!open) return;
-      setDraft(value);
-    },
-  );
 
   /** Insert `text` at the textarea's current cursor position; if there's
    *  a selection, replace it. Preserves the rest of the value and moves

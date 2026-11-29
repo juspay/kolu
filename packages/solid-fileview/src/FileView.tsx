@@ -17,7 +17,6 @@ import type { JSX } from "@solidjs/web";
 import {
   type Accessor,
   type Component,
-  createEffect,
   createMemo,
   createSignal,
   For,
@@ -62,22 +61,14 @@ export function FileView<TFile extends FileData = FileData>(
   const hasRendered = () => matchedRendered() != null;
   const both = () => hasSource() && hasRendered();
 
-  // The user's explicit pick for this mount; null until they touch the
-  // toggle, so the resolved mode tracks `defaultMode` reactively until then.
-  const [chosen, setChosen] = createSignal<FileViewMode | null>(null);
-
-  // A controlled `mode` assertion adopts the same `chosen` slot the toggle
-  // writes — so the host forces the surface, yet the user can still toggle
-  // away afterward (their click overwrites `chosen` in turn). A null value is
-  // a no-op (the component stays self-controlled on `defaultMode` + toggle);
-  // only a non-null value moves the surface, and it fires on the initial run
-  // too so a fresh mount whose host already names a surface (a tray jump that
-  // remounted this view) lands on it instead of falling back to `defaultMode`.
-  createEffect(
-    () => props.mode,
-    (m) => {
-      if (m != null) setChosen(m);
-    },
+  // THE USER'S EXPLICIT PICK FOR THIS MOUNT, and the host's assertion in the
+  // same slot: a non-null `mode` prop moves the surface, a null one leaves
+  // the component self-controlled (`defaultMode` + toggle), and the user's
+  // own click overwrites it in turn. DERIVED, so a mount whose host already
+  // names a surface (a tray jump that remounted this view) lands on it in
+  // its FIRST pass instead of painting `defaultMode` and correcting it.
+  const [chosen, setChosen] = createSignal<FileViewMode | null>(
+    (prev = null) => props.mode ?? prev,
   );
 
   const mode = createMemo<FileViewMode>(() => {
