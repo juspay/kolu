@@ -18,6 +18,8 @@ Codex splits its state across two files, and neither is enough alone.
 
 `createCodexWatcher` merges the two on each WAL event: re-read the row, tail the rollout, assemble `CodexInfo`. The tail is skipped when the file size has not moved, and dispatch is gated on `agentInfoEqual`.
 
+A command approval or a sign-in is not in either file. Codex reports it itself (OSC 7501, `app=codex`, since 0.163.0), and the adapter declares `anyagent`'s `programStatusReading`, which lifts the state to awaiting user while the report stands.
+
 ## Do not break
 
 - **`index.ts` is a pure barrel.** Peers import from their leaves (`core`, `wal-watcher`, `schemas`, `config`). Reaching back through the index restores the import cycle it was split to break.

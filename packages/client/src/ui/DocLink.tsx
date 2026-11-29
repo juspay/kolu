@@ -37,6 +37,7 @@ export const DOC_SLUGS = [
   "padi",
   "philosophy",
   "power-features",
+  "program-status",
   "quickstart",
   "read-a-plan",
   "remote-access",

@@ -27,7 +27,7 @@ tiles. The seventh agent alongside `kolu-claude-code`, `kolu-codex`,
   padi sensors consume: `resolveSessions`, `createWatcher`, the
   `externalChanges` install over one flat breadcrumb-directory watcher per known
   agent dir (omp rewrites its crumb when a session is created or switched, which
-  can land after the preexec hint named `omp`), a `screenScrape` promotion, and
+  can land after the preexec hint named `omp`), the `programStatus` reading, and
   `presenceSessionId` — the crumb's session id, which the presence padi
   publishes for an omp that has no transcript yet (`starting` → `fresh` →
   `prompted`, the whole first reply long) carries instead of none.
@@ -68,11 +68,15 @@ tiles. The seventh agent alongside `kolu-claude-code`, `kolu-codex`,
   tail window, so `createTodoProgressReader` reads the whole file once and then
   only what is appended (`kolu-shared`'s `createAppendedLineReader`, which also
   starts over on a rewritten file).
-- **Awaiting-user** (`screen-scrape.ts`) — omp's tool-approval dialog
-  (`Allow tool: …`) and its `ask` question are painted on the terminal while the
-  transcript stays on the in-flight tool call, so the detector recognizes both on
-  the rendered screen and the promote-only policy lifts `tool_use`/`thinking` →
-  `awaiting_user`.
+- **Awaiting-user** (`agent-adapter.ts`) — omp's tool-approval dialog
+  (`Allow tool: …`), its `ask` question and its plan review are drawn on the
+  terminal while the transcript stays on the in-flight tool call. omp reports
+  each one itself (OSC 7501, `app=omp`, since 18.8.7), and the adapter declares
+  `anyagent`'s `programStatusReading`, which lifts the transcript's state to
+  `awaiting_user` while the report stands.
+- **Steering pane** (`steer-pane.ts`) — reads omp's `Steering · N` pane off the
+  screen rows `agent_say` hands it, to tell a steer omp holds from one it never
+  took.
 - **Transcript export** (`transcript.ts`) — renders the active branch
   (`branch.ts`), in file order.
   The path comes from the breadcrumb kolu recorded: `resolveSessions` files it

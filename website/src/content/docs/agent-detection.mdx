@@ -64,11 +64,9 @@ shows up, is on [notifications](/notifications).
   </svg>
 </figure>
 
-Some states cannot come from the session file. A multiple-choice question or a
-permission gate is often not written to disk while it is pending. For those
-agents kolu matches the prompt on the rendered screen instead, or reads the
-agent's own status report (OSC 7501), on the server, so it works for
-background, mobile and remote terminals too.
+Some states cannot come from the session file. A question or a permission gate
+is often not written to disk while it is pending, so most agents say it
+themselves in a [status report](/program-status), which kolu reads on the host.
 
 ### Before the first prompt
 
@@ -178,13 +176,11 @@ exchange, so an unprompted Claude reads
 | Thinking | an API call is in flight |
 | Tool use | Claude is executing tools |
 | Running in background | Claude ended its turn while a dynamic workflow it launched is still running |
-| Awaiting input | an `AskUserQuestion` prompt or a tool-permission gate on the rendered screen |
+| Awaiting input | Claude Code's [status report](/program-status) says it is blocked on you |
 | Waiting | finished responding, or interrupted with Esc |
 
 What it cannot detect:
 
-- Plan approval (`ExitPlanMode`), whose on-screen shape has no arrow-navigation
-  footer to anchor on.
 - Streaming progress. Only state transitions, not intermediate tokens.
 - A wrapped invocation such as `script -q out.log claude`, where the foreground
   process is the wrapper. A dynamic loader is the one wrapper kolu resolves.
@@ -210,7 +206,7 @@ sessions are detected; `codex exec` runs and sub-agents are not.
 | --- | --- |
 | Thinking | latest lifecycle event is `task_started`, no open tool call |
 | Tool use | a `function_call` is open that is not an awaiting-user tool |
-| Awaiting input | every open call is `request_user_input`, `request_permissions` or `request_plugin_install` |
+| Awaiting input | Codex's [status report](/program-status) says it is blocked, or every open call is `request_user_input`, `request_permissions` or `request_plugin_install` |
 | Waiting | latest lifecycle event is `task_complete` or `turn_aborted`, even with a tool call still open |
 
 The context count is Codex's own `last_token_usage.input_tokens`, the number its
@@ -229,7 +225,8 @@ match.
 
 State comes from tailing that session's `events.jsonl`: `phase_changed` for
 thinking, tool use and awaiting you, `turn_ended` for waiting. An open
-`ask_user_question` reads as awaiting you even mid-tool.
+`ask_user_question`, or Grok's [status report](/program-status) saying it is
+blocked, reads as awaiting you even mid-tool.
 
 Resume uses `grok --resume <uuid>`. The flags `--model` and `-m`,
 `--always-approve`, `--no-plan`, `--no-subagents` and `--no-alt-screen` (inline
@@ -249,7 +246,7 @@ database's write-ahead log drives live updates.
 | --- | --- |
 | Thinking | latest message is your prompt, or an assistant message not finished with `finish: "stop"`, and no tool running |
 | Tool use | a running tool part other than `question` |
-| Awaiting input | every running tool part is `question` |
+| Awaiting input | OpenCode's [status report](/program-status) says it is blocked, or every running tool part is `question` |
 | Waiting | latest assistant message is completed with `finish: "stop"` |
 
 The tile shows the model from the newest assistant message, and the context
@@ -271,6 +268,7 @@ lights the tile the moment that file lands.
 | --- | --- |
 | Thinking | newest entry is a prompt or a tool result; pi persists an assistant message only when it completes |
 | Tool use | newest assistant message ended `stopReason: "toolUse"` |
+| Awaiting input | pi's [status report](/program-status) says it is blocked on you |
 | Waiting | newest assistant message ended its turn (`stop`, `length`, `error` or `aborted`) |
 
 Resume uses `pi --session` with the transcript's absolute path, which still
@@ -280,10 +278,9 @@ and on resume. Context tokens are the newest assistant message's `input`,
 `cacheRead` and `cacheWrite` added up. The title is the session's `/name`.
 Transcript export reads the same JSONL.
 
-Awaiting you is not detected: pi's permission gates and questions are dialogs
-that never reach the session file. Pi has no todo primitive, so there is no task
-progress. A `pi --no-session` run writes nothing to disk, so there is nothing to
-bind to, and it never reaches **Recent agents**.
+Pi has no todo primitive, so there is no task progress. A `pi --no-session` run
+writes nothing to disk, so there is nothing to bind to, and it never reaches
+**Recent agents**.
 
 ### Pi's session-store locations
 
@@ -325,14 +322,8 @@ only when the first reply is done, so until then the terminal reads
 | --- | --- |
 | Thinking | newest entry is a prompt or a tool result; omp persists an assistant message only when it completes |
 | Tool use | newest assistant message ended `stopReason: "toolUse"` |
-| Awaiting input | a tool-approval dialog (`Allow tool: …`) or an `ask` question on the rendered screen |
+| Awaiting input | omp's [status report](/program-status) says it is blocked on you |
 | Waiting | newest assistant message ended its turn (`stop`, `length`, `error` or `aborted`) |
-
-Awaiting you is read off the screen, because omp paints a bordered dialog there
-while the transcript stays on the in-flight tool call. Recognition keys on the
-default theme's border corner (`╭─ Allow tool: …`, `╭─ Ask …`). With omp's
-`symbolPreset: ascii`, which draws `+-` corners, the tile stays on running tools
-for the prompt. Plan approval is not detected: its overlay has no stable marker.
 
 ### What an Oh My Pi tile shows
 
@@ -405,11 +396,11 @@ your next prompt at the latest. State comes from the transcript's last line:
 | Awaiting you | `agy` reports that it is blocked on you |
 
 Resume runs `agy --conversation=<id>` and replays the launch flags. Awaiting
-you, and the return to waiting after <kbd>Esc</kbd>, come from `agy`'s status
-reports (OSC 7501), so neither shows inside tmux. On macOS kolu cannot
-list open files, so it reads `cache/last_conversations.json`, which names one
-conversation per directory: a fresh `agy` shows the folder's last conversation
-until your first prompt.
+you, and the return to waiting after <kbd>Esc</kbd>, come from `agy`'s
+[status reports](/program-status), so neither shows inside tmux. On macOS kolu
+cannot list open files, so it reads `cache/last_conversations.json`, which
+names one conversation per directory: a fresh `agy` shows the folder's last
+conversation until your first prompt.
 
 ## Which agents appear in the palette
 
