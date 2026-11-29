@@ -25,24 +25,24 @@
  *    stale tile chrome of its own, dropped the same way the eviction path drops
  *    it.
  *  · Focus follows the drop: the user put the terminal there, so the tile's
- *    panel opens on it and the keyboard lands in it — `useDockFocus`, which
- *    resolves a split to its tab.
+ *    panel opens on it and the keyboard lands in it — `useDockFocusPlan`,
+ *    whose census read joins the rest of the follow-up's reads in the
+ *    effect's compute, and whose write joins the rest in its arm.
  *
  *  ONE intent slot, deliberately. A drop's landing window is the metadata
  *  round-trip, and the only writer is a drag — one pointer, one gesture at a
  *  time — so a second drop inside that window is not reachable; a map keyed by
- *  terminal would be machinery for a race the input cannot produce. The slot is
- *  released by the landing's settle OR by the refusal, so it cannot outlive its
- *  write; the plain `spent` marker beside it is what keeps the landing a
- *  ONE-SHOT across the step between the two (see the effect). */
+ *  terminal would be machinery for a race the input cannot produce. The slot
+ *  is dropped by a refusal and replaced by the next drop; the plain `spent`
+ *  marker beside it is what keeps the landing a ONE-SHOT (see the effect). */
 
 import type { TerminalId } from "kolu-common/surface";
-import { createEffect, createSignal, onSettled, untrack } from "solid-js";
+import { createEffect, createSignal, untrack } from "solid-js";
 import { createSharedRoot } from "../../createSharedRoot";
 import { planTileTabsRepair, useSubPanel } from "../../terminal/useSubPanel";
 import { useTerminalCrud } from "../../terminal/useTerminalCrud";
 import { useTerminalStore } from "../../terminal/useTerminalStore";
-import { useDockFocus } from "./useDockFocus";
+import { useDockFocusPlan } from "./useDockFocus";
 
 type Pending = {
   id: TerminalId;
@@ -61,59 +61,37 @@ export const useDockReparent = createSharedRoot(
     const crud = useTerminalCrud();
     const store = useTerminalStore();
     const subPanel = useSubPanel();
-    const focus = useDockFocus();
+    const focusPlan = useDockFocusPlan();
     const [pending, setPending] = createSignal<Pending | null>(null);
     /** The intent whose landing has already fired. Plain state, not a signal:
      *  the effect below must not write what its own compute reads (an effect
      *  that re-arms its own input re-runs for its own write), and nothing
-     *  renders this — it only says "this slot's follow-up has gone". */
+     *  renders this — it only says "this slot's follow-up has gone". The slot
+     *  itself is replaced by the next drop and dropped by a refusal, so this
+     *  marker is all a one-shot needs. */
     let spent: Pending | null = null;
-    /** Let the slot go, once this flush has settled. Deferred because an effect
-     *  must not write what its own compute reads: a write to `pending` from the
-     *  callback below would re-run the effect for its own write. */
-    const release = (p: Pending) =>
-      onSettled(() => {
-        setPending((cur) => (cur === p ? null : cur));
-      });
 
     createEffect(
       () => {
         const p = pending();
         if (!p || p === spent) return null;
-        return {
-          p,
-          edge: store.parentEdge(p.id),
-          // Untracked: the repair below wants the pane list AT THE LANDING,
-          // and a pane list that moves on its own is not a reason to re-run
-          // the landing — the only thing that may re-run it is `pending`,
-          // which this compute bails on above.
-          panes: untrack(() => store.getSplitPaneIds(p.fromTile)),
-        };
-      },
-      (landing) => {
-        if (!landing) return;
-        const { p, edge, panes } = landing;
+        const edge = store.parentEdge(p.id);
         // The terminal left the census while the write was in flight — nothing
         // left to reconcile and nothing to focus.
-        if (edge === undefined) {
-          spent = p;
-          release(p);
-          return;
-        }
-        if (edge !== p.parentId) return; // not landed yet
-        // The landing is ONE-SHOT from here: the slot is released in the settle
-        // below, and a re-run before that settle must not fire it twice.
-        spent = p;
-        release(p);
-        // The follow-up READS app state — the tile's tab strip
-        // (`planTileTabsRepair` consults its `activeSubTab`) and the landing
-        // verb's metadata and containing tile — and an effect callback is a
-        // strict-read window, so it runs in the settle right after this flush
-        // instead (the same deferral `showTipOnce` makes for the same reason).
-        // One settle later costs this path nothing: it has already waited on a
-        // server round-trip, and the reads then see the committed tree it
-        // waited for.
-        onSettled(() => {
+        if (edge === undefined) return { p, apply: null };
+        if (edge !== p.parentId) return null; // not landed yet
+        // THE FOLLOW-UP'S READS HAPPEN HERE, in the compute: the tile's tab
+        // strip (`planTileTabsRepair` consults its `activeSubTab`), its pane
+        // list, and the landing verb's census metadata. Each hands back the
+        // write it decided, which the arm below applies in this same flush.
+        //
+        // SAMPLED, not tracked: the plan wants the tree AT THE LANDING, and a
+        // tab strip or pane list that moves on its own is not a reason to
+        // re-run the landing — the only thing that may re-run it is `pending`,
+        // which this compute bails on above. (The arm's own repair moves that
+        // tab strip, so tracking it would feed this effect its own write.)
+        return untrack(() => {
+          const land = focusPlan(p.id);
           if (p.fromTile === p.id) {
             // The row WAS a tile: it is a split now, so the panel chrome keyed
             // on its old tile identity is stale (the eviction path drops the
@@ -122,21 +100,43 @@ export const useDockReparent = createSharedRoot(
             // (`hostScope/createViewState.mruOrder`), and this terminal is no
             // longer one, so it leaves the MRU on the same census move that
             // re-parented it.
-            subPanel.removePanel(p.id);
-          } else {
-            // The row left a tile that survives: repair that tile's tab strip so
-            // its `activeSubTab` cannot dangle at a pane that is no longer under
-            // it. The panes are handed over UNFILTERED — a same-tile move (a
-            // split dropped on its own sibling) still has the moved terminal
-            // under this tile, and `planTileTabsRepair`'s membership test then
-            // correctly finds nothing to repair. Focus is about to move to the
-            // dragged terminal anyway, so the repair never carries the focus
-            // fact. The planner's own reads happen here, in the settle, and
-            // its returned writes run straight after.
-            planTileTabsRepair(subPanel, p.fromTile, panes, false)();
+            return {
+              p,
+              apply: () => {
+                subPanel.removePanel(p.id);
+                land();
+              },
+            };
           }
-          focus(p.id);
+          // The row left a tile that survives: repair that tile's tab strip so
+          // its `activeSubTab` cannot dangle at a pane that is no longer under
+          // it. The panes are handed over UNFILTERED — a same-tile move (a
+          // split dropped on its own sibling) still has the moved terminal
+          // under this tile, and `planTileTabsRepair`'s membership test then
+          // correctly finds nothing to repair. Focus is about to move to the
+          // dragged terminal anyway, so the repair never carries the focus
+          // fact.
+          const repair = planTileTabsRepair(
+            subPanel,
+            p.fromTile,
+            store.getSplitPaneIds(p.fromTile),
+            false,
+          );
+          return {
+            p,
+            apply: () => {
+              repair();
+              land();
+            },
+          };
         });
+      },
+      (landing) => {
+        if (!landing) return;
+        // ONE-SHOT from here: a later edge change must not fire the same
+        // intent again, and the arm's own writes may re-run this compute.
+        spent = landing.p;
+        landing.apply?.();
       },
     );
 
