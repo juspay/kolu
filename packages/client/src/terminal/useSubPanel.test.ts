@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import type { TerminalId } from "kolu-common/surface";
-import { flush } from "solid-js";
+import { createEffect, createRoot, createSignal, flush } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
@@ -180,6 +180,45 @@ describe("useSubPanel focus verbs", () => {
     });
     expect(panel.paneChrome(PARENT)).toBe(absentDefault);
     expect(h.setSubPanel).not.toHaveBeenCalled();
+  });
+
+  it("lands a never-touched tile's main pane from an effect in one run", () => {
+    // A deep link plans its landing in its effect's compute and runs it in the
+    // apply. Seeding chrome there wrote the very entry the compute had read,
+    // so the effect ran again for its own write — two flushes for one link.
+    const panel = useSubPanel();
+    const absentDefault = panel.paneChrome(OTHER);
+    const [target, setTarget] = createSignal<TerminalId | null>(null);
+    const landings: TerminalId[] = [];
+    const dispose = createRoot((disposeRoot) => {
+      createEffect(
+        () => {
+          const id = target();
+          return id === null
+            ? null
+            : { id, land: panel.planFocusMainPane(id) };
+        },
+        (plan) => {
+          if (plan === null) return;
+          landings.push(plan.id);
+          plan.land();
+        },
+      );
+      return disposeRoot;
+    });
+    flush();
+
+    setTarget(OTHER);
+    flush();
+    flush();
+
+    expect(landings).toEqual([OTHER]);
+    expect(h.writeFocus).toHaveBeenCalledExactlyOnceWith({
+      id: OTHER,
+      tileHint: OTHER,
+    });
+    expect(panel.paneChrome(OTHER)).toBe(absentDefault);
+    dispose();
   });
 
   it("keeps remembered-tab hydration chrome-only", () => {

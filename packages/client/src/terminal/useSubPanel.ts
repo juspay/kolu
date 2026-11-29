@@ -282,15 +282,6 @@ export function useSubPanel() {
     writePaneFocus(parentId, panel?.activeSubTab ?? parentId);
   }
 
-  /** Seed a tile's chrome if it has none — the reader half of `ensureState`:
-   *  the presence check is the read, the seeding is the write. */
-  function planEnsureState(parentId: TerminalId): () => void {
-    if (state[parentId]) return NOTHING_TO_WRITE;
-    return () => {
-      editChrome(parentId, () => {});
-    };
-  }
-
   /** Write a tile's saved split state — the ONE place these verbs reach the
    *  record, so every writer below is a gesture that passed through here. */
   const planSaveSplit = (
@@ -361,13 +352,12 @@ export function useSubPanel() {
     };
   }
 
+  /** An explicit main-pane landing. A tile with no chrome gets none: its
+   *  absent entry already reads as the defaults (`paneChrome`), and seeding
+   *  one wrote the very entry a planning compute had read — a deep link's
+   *  effect then ran again for its own write. */
   function planFocusMainPane(parentId: TerminalId): () => void {
-    const seed = planEnsureState(parentId);
-    const land = planPaneFocus(parentId, parentId);
-    return () => {
-      seed();
-      land();
-    };
+    return planPaneFocus(parentId, parentId);
   }
 
   return {
