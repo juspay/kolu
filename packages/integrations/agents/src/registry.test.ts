@@ -200,19 +200,21 @@ describe("program status — each agent's own report reaches its tile", () => {
     startedAt: 1,
   });
 
-  for (const [kind, body] of REPORTS) {
-    it(`${kind}: a blocked report shows awaiting_user`, () => {
+  // One test with a fixed name, so the e2e coverage ledger can cite it; each
+  // agent's row is its own soft assertion, so every wrong name is reported.
+  it("a blocked report in each agent's own shape shows awaiting_user through its adapter", () => {
+    for (const [kind, body] of REPORTS) {
       const report = parseProgramStatus(body);
       if (report === null || report.type === "check")
         throw new Error(`not a report: ${body}`);
       const records = applyProgramStatusReport(NO_PROGRAM_STATUS, report);
       const reading = readingOf(kind);
       if (reading === undefined) throw new Error(`${kind} has no reading`);
-      expect(reading.apply(thinking(kind), records).state).toBe(
-        "awaiting_user",
-      );
-    });
-  }
+      expect
+        .soft(reading.apply(thinking(kind), records).state, kind)
+        .toBe("awaiting_user");
+    }
+  });
 
   it("Xyne, which sends no report, is the only kind without a reading", () => {
     expect(KINDS.filter((kind) => readingOf(kind) === undefined)).toEqual([

@@ -186,24 +186,25 @@ retirements:
     revisionId: revision-acb4fff221dbaa1f6df8
     action: replace
     status: landed
-    promise: A v2.1.173 AskUserQuestion footer (with the notes hint) still promotes to awaiting
+    promise: A Claude Code AskUserQuestion prompt shows as awaiting you
     defectSurface:
       - claude-code
       - user-journey
     destinationLayer: L1
     replacements:
-      - file: packages/integrations/claude-code/src/screen.test.ts
-        test: screenHasClaudePrompt — AskUserQuestion > detects the footer with the 'n to add notes' segment (v2.1.173)
+      - file: packages/integrations/agents/src/registry.test.ts
+        test: "program status — each agent's own report reaches its tile > a blocked report in each agent's own shape shows awaiting_user through its adapter"
         lane: unit
         platforms:
           - linux
           - darwin
         realism:
-          - captured-screen-text
+          - protocol-parse
+          - production-adapter
         reviewEvidence:
-          file: packages/integrations/claude-code/src/screen.test.ts
-          test: screenHasClaudePrompt — AskUserQuestion > detects the footer with the 'n to add notes' segment (v2.1.173)
-          note: Human review confirmed this collected test exercises the declared defect surface; CI verifies collection, not behavioral equivalence.
+          file: packages/integrations/agents/src/registry.test.ts
+          test: "program status — each agent's own report reaches its tile > a blocked report in each agent's own shape shows awaiting_user through its adapter"
+          note: kolu no longer reads Claude Code's prompt off the screen, so the footer this row first named is gone; Claude Code's own blocked report now carries the promise, and this test runs Claude Code's question report through the real parser and the real adapter. The review of the PR that removed the screen reader decides whether it is the same promise; CI verifies collection, not behavioral equivalence.
     survivorRevisionIds:
       - revision-7a7e24f88ac2cfdf33ff
     sameCodePathEvidence:
