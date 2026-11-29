@@ -674,8 +674,8 @@ each terminal's records and padi carries them on the `programStatus` sensor
 channel to the agent detectors; only an adapter's pure `programStatus.apply`
 reads them, and only to change the state a tile shows (the agent shown is
 `apply(latest watcher info, latest records)`, re-derived when either changes —
-no clock). A detector refuses an adapter that declares both `programStatus` and
-`screenScrape`.
+no clock). Six agents declare `anyagent`'s shared `programStatusReading`;
+Antigravity keeps its own narrower rule.
 
 What wake replays is the fold-derived **`restoreTarget`**, a structured value:
 

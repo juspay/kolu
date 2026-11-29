@@ -117,7 +117,6 @@ function startHarness(opts: { store?: "readable" | "unreadable" } = {}) {
     "/w",
     "term-1" as TerminalId,
     signals,
-    undefined,
     (o) => emits.push(o),
     log,
     false,

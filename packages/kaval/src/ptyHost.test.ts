@@ -745,10 +745,10 @@ describeDaemon("createPtyHost", () => {
     expect(text.split("\n").length).toBeLessThan(120);
   });
 
-  it("still serves the live jobs at a small mirror (metadata, scrape tail, cold-attach repaint)", async () => {
+  it("still serves the live jobs at a small mirror (metadata, screen-text tail, cold-attach repaint)", async () => {
     // Shrinking the mirror must NOT starve the jobs that read it: the OSC
     // metadata taps are parse-time callbacks (depth-independent), and the
-    // scrape tail + cold-attach snapshot only need the visible screen — all
+    // screen-text tail + cold-attach snapshot only need the visible screen — all
     // still work when output far exceeds the tiny scrollback.
     host = createPtyHost({ log: silentLog });
     const { id } = host.spawn({
@@ -765,7 +765,7 @@ describeDaemon("createPtyHost", () => {
     // (a) metadata: OSC 7 cwd is parsed regardless of mirror depth.
     await waitFor(() => host.getCwd(id) === "/tmp/deep");
     expect(host.getCwd(id)).toBe("/tmp/deep");
-    // (b) screen-scrape tail still reads the recent screen.
+    // (b) a screen-text tail read still sees the recent screen.
     await waitFor(() => host.getScreenText(id).includes("TAILMARK"));
     expect(host.getScreenText(id, { kind: "tail", lines: 24 })).toContain(
       "TAILMARK",

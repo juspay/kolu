@@ -186,24 +186,25 @@ retirements:
     revisionId: revision-acb4fff221dbaa1f6df8
     action: replace
     status: landed
-    promise: A v2.1.173 AskUserQuestion footer (with the notes hint) still promotes to awaiting
+    promise: A Claude Code AskUserQuestion prompt shows as awaiting you
     defectSurface:
       - claude-code
       - user-journey
     destinationLayer: L1
     replacements:
-      - file: packages/integrations/claude-code/src/screen.test.ts
-        test: screenHasClaudePrompt — AskUserQuestion > detects the footer with the 'n to add notes' segment (v2.1.173)
+      - file: packages/integrations/agents/src/registry.test.ts
+        test: "program status — each agent's own report reaches its tile > a blocked report in each agent's own shape shows awaiting_user through its adapter"
         lane: unit
         platforms:
           - linux
           - darwin
         realism:
-          - captured-screen-text
+          - protocol-parse
+          - production-adapter
         reviewEvidence:
-          file: packages/integrations/claude-code/src/screen.test.ts
-          test: screenHasClaudePrompt — AskUserQuestion > detects the footer with the 'n to add notes' segment (v2.1.173)
-          note: Human review confirmed this collected test exercises the declared defect surface; CI verifies collection, not behavioral equivalence.
+          file: packages/integrations/agents/src/registry.test.ts
+          test: "program status — each agent's own report reaches its tile > a blocked report in each agent's own shape shows awaiting_user through its adapter"
+          note: kolu no longer reads Claude Code's prompt off the screen, so the footer this row first named is gone; Claude Code's own blocked report now carries the promise, and this test runs Claude Code's question report through the real parser and the real adapter. The review of the PR that removed the screen reader decides whether it is the same promise; CI verifies collection, not behavioral equivalence.
     survivorRevisionIds:
       - revision-7a7e24f88ac2cfdf33ff
     sameCodePathEvidence:
@@ -5460,3 +5461,55 @@ retirements:
       file: packages/tests/features/xyne.feature
       symbol: "Scenario: Tile chrome lights up with the Xyne badge"
       test: Same scenario, same steps; it carries the @flaky-2440 tag that names it as the only scenario the Solid-diagnostics lane may retry (juspay/kolu#2440).
+  - id: revise-be8884ea3daf7fd98484
+    revisionId: revision-be8884ea3daf7fd98484
+    action: revised
+    status: landed
+    promise: A Claude Code permission prompt over a tool_use transcript shows as awaiting you
+    defectSurface: [agent-detection, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-2eccb1964cc4a0b47df8]
+    sameCodePathEvidence:
+      file: packages/tests/features/claude-code.feature
+      symbol: "Scenario: A permission prompt Claude Code reports lifts tool_use to awaiting, and its next report brings it back"
+      test: Same promise from the same tool_use start, now through the agent's own status report instead of the screen it painted, because kolu no longer reads the screen. It also checks that kolu answers the agent's status check and that a working report brings tool_use back.
+  - id: revise-f695870c4c87b68231e1
+    revisionId: revision-f695870c4c87b68231e1
+    action: revised
+    status: landed
+    promise: A Claude Code AskUserQuestion over a thinking transcript shows as awaiting you
+    defectSurface: [agent-detection, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-8ca189534c7dd1f1f804]
+    sameCodePathEvidence:
+      file: packages/tests/features/claude-code.feature
+      symbol: "Scenario: A question Claude Code reports lifts thinking to awaiting, and its next report brings it back"
+      test: Same promise from the same thinking start, now through the agent's own status report instead of the screen it painted, because kolu no longer reads the screen. It also checks that kolu answers the agent's status check and that a working report brings thinking back.
+  - id: revise-5e7006f9f35e12521388
+    revisionId: revision-5e7006f9f35e12521388
+    action: revised
+    status: landed
+    promise: An omp tool approval over a tool_use transcript shows as awaiting you, and clears back to tool_use with no file change
+    defectSurface: [agent-detection, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-13d04eb1dc240b7e6955]
+    sameCodePathEvidence:
+      file: packages/tests/features/omp.feature
+      symbol: "Scenario: An approval omp reports lifts tool use to awaiting, and its next report brings it back"
+      test: Same journey and the same assertions, including the return to tool_use without a nudge; the dialog now arrives as omp's own status report and leaves with its working report, because kolu no longer reads the screen.
+  - id: revise-f8c52c9c2f4b45fd5496
+    revisionId: revision-f8c52c9c2f4b45fd5496
+    action: revised
+    status: landed
+    promise: An agent asking you before kolu restarts is still asking after it comes back, and rings nothing
+    defectSurface: [attention-alerts, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-969f9b5e612bf928c592]
+    sameCodePathEvidence:
+      file: packages/tests/features/attention-alerts.feature
+      symbol: "Scenario: An agent asking you before kolu restarts is still asking after it comes back, and rings nothing"
+      test: Same journey and every assertion; the permission prompt now arrives as Claude Code's own status report, which the terminal daemon keeps across the restart, instead of a dialog painted on screen.

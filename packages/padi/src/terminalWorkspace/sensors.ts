@@ -1,6 +1,6 @@
 /** The per-terminal awareness PRODUCER — memoryless and effectful. It owns
  *  transient DERIVATION working state (the agent watchers, the last-emitted agent
- *  mirror, the recognized-agent basename, the git→PR wire, the screen-scrape poll,
+ *  mirror, the recognized-agent basename, the git→PR wire,
  *  the adapter registry — all re-seeded empty each start) and EMITS per-field
  *  `TerminalEvent`s through `emit`. It takes NO seed and touches no host
  *  store: it cannot CONSTRUCT the memory facts (`lastActivityAt` /
@@ -52,7 +52,6 @@
  */
 
 import path from "node:path";
-import { isDeepStrictEqual } from "node:util";
 import type {
   AgentInfoShape,
   AgentAdapter,
@@ -261,22 +260,6 @@ export interface SensorSignals {
    *  ({@link startPresenceStepSensor}) to move a presence to `prompted`. */
   submitted: Channel<void>;
 }
-
-/** Read the terminal's current rendered screen as VT-resolved plain text — the
- *  one optional host input the producer takes (besides the taps). Provided by
- *  padi wherever it can reach the PTY screen buffer (local or remote host,
- *  via pty-host's `getScreenText`). Async + host-supplied, so the producer keeps
- *  its zero *synchronous* dependency on the PTY host. Drives
- *  `AgentAdapter.screenScrape` promotion (Claude's `AskUserQuestion` /
- *  `ExitPlanMode` — #905); without it, screen scrape is simply inactive.
- *
- *  `tailLines` reads only the last N rendered lines: the screen-scrape detector
- *  inspects just the screen bottom, so the poll asks for exactly its tail rather
- *  than the whole (up to 50k-line) buffer. Required, not optional, on the type:
- *  the only caller always passes its detector's `tailLines` (a `number`); leaving
- *  it optional would let a host map an omitted count to a `tail`-with-no-`lines`
- *  request the pty-host wire schema rejects. */
-type ReadScreenText = (tailLines: number) => Promise<string>;
 
 // ── Foreground process observer ──────────────────────────────────────
 
@@ -749,34 +732,6 @@ function getActivation(kind: string): ExternalChangesActivation {
  *  own settle window — these delays only re-check the agent-state files. */
 const COMMAND_RUN_RECONCILE_DELAYS_MS = [0, 75, 300, 1000] as const;
 
-/** Cadence of the screen-scrape poll (`AgentAdapter.screenScrape`). The prompt
- *  appears asynchronously after the JSONL settles to `waiting` and produces no
- *  fs event, so the scrape needs its own ~1 s clock to catch it. Runs ONLY
- *  while the agent is in a pollable (idle) state, so it's off the hot path. */
-const SCREEN_SCRAPE_POLL_MS = 1000;
-
-/** A matched session's screen-scrape poll. `firstRead` settles when its first
- *  tick has finished — whatever it found, or that the read failed — and is
- *  `null` when this adapter does not scrape or the host cannot read a screen. */
-interface ScreenScrapePoll {
-  readonly firstRead: Promise<void> | null;
-  stop(): void;
-}
-
-/** True for the pty-host's "no PTY with id" ORPCError — the benign teardown
- *  race where the terminal vanished between a poll being scheduled and its
- *  screen read landing. Read `.code` structurally rather than via `instanceof`
- *  so it still classifies a deserialized error from a remote pty-host (the
- *  error crosses a socket in R-2 and is no longer the same class). */
-function isNotFoundError(err: unknown): boolean {
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    "code" in err &&
-    (err as { code: unknown }).code === "NOT_FOUND"
-  );
-}
-
 /** One sample as an OBSERVATION: the resolved info plus its allowlisted argv.
  *  `argv: null` means the OS could not be READ this time — a different fact from
  *  "the process has no allowlisted flags". For the SAME identity the mirror's
@@ -809,7 +764,7 @@ export function observationFromSample(
 /** Emit an authoritative agent OBSERVATION (info + allowlisted argv; a null
  *  observation = session ended), with the publish-if-changed dedup against the
  *  engine's last-emitted MIRROR — the one gate for "did kolu already reflect
- *  this?", so every publisher (watcher + screen-scrape poll + the session-ended
+ *  this?", so every publisher (watcher + records change + the session-ended
  *  branch) funnels through one equality check.
  *
  *  The dedup key is the WHOLE observation: comparing the info alone would throw
@@ -863,7 +818,6 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
   spawnCwd: string,
   terminalId: TerminalId,
   signals: SensorSignals,
-  readScreenText: ReadScreenText | undefined,
   emit: (o: TerminalEvent) => void,
   log: Logger,
   commandRooted: boolean,
@@ -879,8 +833,6 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
   let current: {
     watcher: AgentWatcher;
     key: string;
-    /** The matched session's screen-scrape poll — see `startScreenScrapePoll`. */
-    poll: ScreenScrapePoll;
   } | null = null;
   // When resolution is ABSENT (no session), its FLAVOR: was the foreground SHELL-IDLE
   // (the shell/no process → authoritative end) or a defined NON-SHELL process (an
@@ -899,21 +851,11 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
   // terminal without the presence its foreground plainly shows. `null` while a
   // session is matched, reset with `lastAbsenceShellIdle`.
   let lastAbsenceAgentInFront: boolean | null = null;
-  // The most recent watcher-derived info for the matched session — the screen
-  // scrape merges against this (not the published metadata, which it may itself
-  // have promoted). Null between sessions; reset in `destroyCurrent`.
+  // The most recent watcher-derived info for the matched session — what a
+  // records change re-derives the shown agent from (not the published value,
+  // which the reading may itself have lifted). Null between sessions; reset in
+  // `destroyCurrent`.
   let latestInfo: Info | null = null;
-  // The last-emitted agent, but only when it's this adapter's own — i.e. the
-  // `mirror?.kind === adapter.kind` narrowing, defined once and shared by both
-  // writers that ask "has the emitted state diverged from this candidate?": the
-  // watcher callback (to *skip* the raw emit the poll owns) and the poll tick (to
-  // *do* the re-emit). Returns null when nothing is emitted yet, or when a
-  // different adapter owns the tile, so a caller reads the divergence test
-  // declaratively off the result. Reads the ENGINE MIRROR (not a host store).
-  const publishedAgent = (): AgentInfo | null => {
-    const published = agentState.mirror;
-    return published?.info.kind === adapter.kind ? published.info : null;
-  };
   let registeredForExternal = false;
   let stopped = false;
   let commandRunTimers: ReturnType<typeof setTimeout>[] = [];
@@ -938,13 +880,6 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
   if (!isAgentKind(adapter.kind))
     throw new Error(`unknown agent kind: ${adapter.kind}`);
   const kind: AgentKind = adapter.kind;
-  // The two state readings are alternatives: each settles the shown state its
-  // own way (a polled screen with a self-demote, or a pure function of two
-  // latest values), and both at once would fight over the same publish.
-  if (adapter.screenScrape && adapter.programStatus)
-    throw new Error(
-      `agent adapter ${adapter.kind} declares both screenScrape and programStatus`,
-    );
   // The adapter's reading of the terminal's Program Status records, and the
   // latest set. The agent shown is `apply(latest watcher info, latest records)`
   // — derived from two latest values, so no clock and no settle rule.
@@ -1238,45 +1173,13 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
         next,
         (info) => {
           // The watcher's data-source-derived info is the source of truth; the
-          // screen scrape only promotes off it. Always stash it so the poll
-          // merges against the latest.
+          // adapter's reading only ever moves its state. Stash it so a records
+          // change re-derives from the latest.
           latestInfo = info;
-          // The screen-scrape poll is the single writer for the promote/demote
-          // state edge: it lifts a pollable working state (thinking / tool_use /
-          // waiting — a pending prompt leaves the JSONL on whichever of these
-          // preceded the buffered reply) to `awaiting_user`, and is the only path
-          // that settles it back (the watcher's change gate silently drops a
-          // structurally-equal re-publish of the underlying state). So while that
-          // promotion is live — the published agent sits at `awaiting_user` over
-          // this still-pollable watcher info — publishing this info raw would
-          // demote it (e.g. a late `refreshSummary` resolving mid-prompt),
-          // flickering the dock and double-bumping recency. Skip that one raw
-          // publish and let the poll own the edge: it re-confirms the promotion
-          // while the marker is on screen and self-demotes (republishing the raw
-          // info) within a tick once the prompt clears, and it republishes on any
-          // *structural* divergence, so a held prompt's summary update still lands
-          // on the next tick rather than waiting for it to clear.
-          const published = publishedAgent();
-          const scrape = adapter.screenScrape;
-          // Suppress only when a live promotion sits over a still-pollable state
-          // AND this host can run the poll that settles it back (`readScreenText`
-          // is optional; a screen-less host gets a no-op poll, so it must always
-          // publish raw or the tile would freeze at `awaiting_user` forever). When
-          // nothing is promoted (`published` isn't `awaiting_user`), every real
-          // state transition publishes immediately.
-          if (
-            scrape &&
-            readScreenText &&
-            scrape.isPollable(info) &&
-            published?.state === "awaiting_user"
-          ) {
-            return;
-          }
           publishShown(info);
         },
         plog,
       ),
-      poll: startScreenScrapePoll(),
     };
     // A MATCHED SESSION WITH NOTHING TO READ YET — its transcript has not landed
     // (omp's lazy session, Claude's session file ahead of its JSONL). The agent is
@@ -1296,102 +1199,12 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
       publishPresence(adapter.presenceSessionId?.(next) ?? null);
   }
 
-  /** Tear down the matched session's watcher + screen-scrape poll and forget its
-   *  derived info, so a stale read can't leak across a session change. */
+  /** Tear down the matched session's watcher and forget its derived info, so a
+   *  stale read can't leak across a session change. */
   function destroyCurrent() {
     current?.watcher.destroy();
-    current?.poll.stop();
     current = null;
     latestInfo = null;
-  }
-
-  /** Arm the idle-gated screen-scrape poll, or a no-op when this adapter
-   *  doesn't scrape or the host can't read the screen. While `isPollable` holds
-   *  for the latest watcher info, read the rendered screen each tick and, if the
-   *  scrape promotes it (e.g. `waiting → awaiting_user`), republish the promoted
-   *  info. Idempotent: it republishes only when the resolved info differs
-   *  structurally from the published agent, so a held prompt with no field
-   *  change doesn't churn metadata, while a non-state update (e.g. a summary
-   *  refreshing mid-prompt) still lands. It also self-demotes: if the screen
-   *  no longer prompts but the published state is still a stale scrape-
-   *  promotion, it republishes the raw watcher info, since the watcher's
-   *  change gate can silently drop the settling write that would otherwise
-   *  demote. Recursive
-   *  `setTimeout` (not `setInterval`) so a slow screen read can't overlap. */
-  function startScreenScrapePoll(): ScreenScrapePoll {
-    const scrape = adapter.screenScrape;
-    const readScreen = readScreenText;
-    if (!scrape || !readScreen) return { stop: () => {}, firstRead: null };
-    let pollStopped = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const tick = async () => {
-      try {
-        const info = latestInfo;
-        if (!info || !scrape.isPollable(info)) return;
-        const text = await readScreen(scrape.tailLines);
-        if (pollStopped || latestInfo !== info) return;
-
-        // The desired info is whatever the scrape resolves to: an
-        // `awaiting_user`-promotion when the screen prompts, or the raw
-        // watcher `info` when it doesn't. Republish on any *structural*
-        // divergence from the published agent — not just a state edge. This
-        // subsumes the promote (don't churn a held prompt), the self-demote
-        // (the watcher's change gate can silently drop the JSONL write that
-        // settles a stale promotion back to a structurally-equal `waiting`,
-        // so it never demotes on its own), AND non-state updates the watcher
-        // carried while the onChange skip path was deferring to this poll:
-        // a `refreshSummary`/token update that resolves mid-prompt keeps the
-        // held `awaiting_user` state, so a state-only gate would drop it for
-        // the whole prompt window — comparing all fields republishes it here.
-        const desired = scrape.promote(info, text);
-        const published = publishedAgent();
-        if (published && !isDeepStrictEqual(published, desired)) {
-          emitAgentValue(agentState, emit, {
-            info: desired as unknown as AgentInfo,
-            argv: liveArgv(),
-          });
-        }
-      } catch (err) {
-        // A NOT_FOUND is the benign teardown race — the PTY vanished between
-        // this tick being scheduled and the screen read landing (the local
-        // handle / a remote pty-host throws "no PTY with id"). Keep that at
-        // debug; anything else is an unexpected failure in the scrape path
-        // (a broken read leaves the prompt silently un-promoted), so surface
-        // it at error per the project's logging rule.
-        if (isNotFoundError(err)) {
-          plog.debug({ err }, "screen-scrape poll tick raced teardown");
-        } else {
-          plog.error({ err }, "screen-scrape poll tick failed");
-        }
-      } finally {
-        // Re-arm from `finally` so the guard-clause early returns above still
-        // reschedule the poll.
-        if (!pollStopped) timer = setTimeout(tick, SCREEN_SCRAPE_POLL_MS);
-      }
-    };
-    // The FIRST read runs at the match, not one interval later: a prompt already
-    // on screen when padi looks — a survivor blocked on you, adopted after a
-    // redeploy — is part of what padi first sees of this agent, and the
-    // detector's first pass waits on it (`firstRead`). `tick` never rejects.
-    const firstRead = tick();
-    plog.info(
-      { terminal: terminalId },
-      "claude-code: screen-scrape poll installed",
-    );
-    return {
-      firstRead,
-      stop: () => {
-        pollStopped = true;
-        if (timer) {
-          clearTimeout(timer);
-          timer = null;
-        }
-        plog.info(
-          { terminal: terminalId },
-          "claude-code: screen-scrape poll retired",
-        );
-      },
-    };
   }
 
   function clearCommandRunTimers() {
@@ -1419,28 +1232,30 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
     onEvent: () => reconcile(),
     onError: (err) => plog.error({ err }, "publisher subscription failed"),
   });
-  // Has this detector started its first pass over a real sample? The report
-  // itself may follow a screen read, by which time the terminal can be gone.
+  // THE FIRST PASS: this detector has read the terminal once it has reconciled
+  // over a real foreground sample AND, when its adapter reads the records,
+  // holds the first records frame. Either can arrive first — they are two
+  // streams — and an agent already blocked on you (a survivor adopted after a
+  // redeploy) must read as blocked BEFORE the first pass is said, or the
+  // attention fold takes the report it already knew as news. kaval sends a
+  // frame on subscribe, the empty set included, so the wait always ends.
+  let foregroundRead = false;
+  let recordsRead = status === undefined;
   let firstPassReported = false;
   const reportFirstPass = (): void => {
-    if (!stopped) onFirstPass();
+    if (firstPassReported || stopped || !foregroundRead || !recordsRead) return;
+    firstPassReported = true;
+    // `reconcile` and `publishShown` are synchronous and every emit they make
+    // has reached the host's fold by now.
+    onFirstPass();
   };
   const cleanupForeground = signals.foreground.consume({
     onEvent: (fg) => {
       noteEpisode(fg);
       currentForeground = fg;
       reconcile();
-      if (firstPassReported || stopped) return;
-      firstPassReported = true;
-      // `reconcile` is synchronous and every emit it makes has reached the
-      // host's fold by now. What it cannot have done is read the screen, and
-      // for an agent whose question lives only there (a permission prompt
-      // over a `tool_use` transcript) the screen IS the reading: so the first
-      // pass is said once the matched session's first screen read has
-      // resolved — promoted, not, or failed — and at once when there is none.
-      const screenRead = current?.poll.firstRead ?? null;
-      if (screenRead === null) reportFirstPass();
-      else void screenRead.then(reportFirstPass);
+      foregroundRead = true;
+      reportFirstPass();
     },
     onError: (err) => plog.error({ err }, "foreground subscription failed"),
   });
@@ -1457,16 +1272,24 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
   });
   // A records change re-derives the shown agent from the latest watcher info.
   // The set is kept even before a conversation is matched: `agy` reports
-  // `idle` before its first prompt, and after a padi restart the held set
-  // arrives before the watcher's first value. Subscribed only by an adapter
-  // that reads the records.
+  // `idle` before its first prompt, and the first frame (kaval's held set,
+  // after a padi restart) can land before or after the watcher's first value.
+  // Subscribed only by an adapter that reads the records. A failed
+  // subscription is loud and counts as read — "cannot tell" — so it cannot
+  // hold the terminal unread for good.
   const cleanupProgramStatus = status
     ? signals.programStatus.consume({
         onEvent: (records) => {
           latestRecords = records;
           if (latestInfo !== null) publishShown(latestInfo);
+          recordsRead = true;
+          reportFirstPass();
         },
-        onError: (err) => plog.error({ err }, "publisher subscription failed"),
+        onError: (err) => {
+          plog.error({ err }, "program status subscription failed");
+          recordsRead = true;
+          reportFirstPass();
+        },
       })
     : () => {};
   // THE PRESENCE STEP is recorded once per terminal, not here
@@ -1538,9 +1361,9 @@ export function startPresenceStepSensor(
 }
 
 /** The host inputs the memoryless producer needs — the spawn-time identity (pid +
- *  cwd), the signal channels, the optional screen reader (#905), and a logger (the lone
- *  coupling injected, not imported, so this package names no host). NO seed, no
- *  store: the producer cannot remember, so a host hands it only what it observes. */
+ *  cwd), the signal channels, and a logger (the lone coupling injected, not
+ *  imported, so this package names no host). NO seed, no store: the producer
+ *  cannot remember, so a host hands it only what it observes. */
 export interface SensorInputs {
   /** OS pid of the PTY's ROOT process — constant for the terminal's life, known at
    *  spawn (the shell for a shell-rooted PTY, the command for a command-rooted one).
@@ -1558,7 +1381,6 @@ export interface SensorInputs {
    *  reaches here. */
   commandRooted: boolean;
   signals: SensorSignals;
-  readScreenText?: ReadScreenText;
   log: Logger;
   /** Called ONCE, when EVERY agent detector has made its first pass over a
    *  real foreground sample (`startAgentSensor`'s `onFirstPass`) — the moment
@@ -1580,15 +1402,7 @@ export function startSensors(
   inputs: SensorInputs,
   emit: (o: TerminalEvent) => void,
 ): () => void {
-  const {
-    pid,
-    cwd,
-    commandRooted,
-    signals,
-    readScreenText,
-    log,
-    onAgentsRead,
-  } = inputs;
+  const { pid, cwd, commandRooted, signals, log, onAgentsRead } = inputs;
   // Transient working state — re-seeded empty each start (a producer is memoryless).
   const agentState: AgentEngineState = freshAgentEngineState();
 
@@ -1665,7 +1479,6 @@ export function startSensors(
       cwd,
       terminalId,
       signals,
-      readScreenText,
       emit,
       log,
       commandRooted,

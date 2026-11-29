@@ -619,10 +619,8 @@ describeSsh("padiSurface consumed over ssh — the W3.1 named path", () => {
         // 2) MUTATE the transcript on disk: append an assistant `end_turn` (→
         // waiting) whose usage sums to 12000 (a bumped contextTokens). Appending
         // makes it the NEWEST entry `deriveState` reads and fires the transcript
-        // fs.watch → re-derive. The awaiting_user→waiting demote rides the adapter's
-        // screen-scrape self-demote (the raw waiting emit is deferred to the ~1s
-        // poll, which re-confirms no on-screen prompt over the bash/sleep screen and
-        // republishes the raw `waiting`), so give it a generous deadline.
+        // fs.watch → re-derive, which publishes the awaiting_user→waiting edge
+        // as it lands; the deadline covers the remote watcher's own latency.
         const endTurnLine = JSON.stringify({
           type: "assistant",
           timestamp: new Date().toISOString(),

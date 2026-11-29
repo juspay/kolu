@@ -26,6 +26,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentLifecycleState } from "./agent-lifecycle.ts";
+import { statusReports } from "./programStatus.ts";
 
 const SESSION_ID = "01a0a0e3-1843-701b-bfde-c9c816e3e92f";
 const TITLE_SLOT_BYTES = 256;
@@ -206,9 +207,9 @@ function initialLines(state: AgentLifecycleState): object[] {
         assistantEntry("a2", "stop"),
       ];
     case "awaiting_user":
-      // The dialog is on SCREEN, not in the transcript: while an approval gate
-      // or an `ask` question is up, omp's tail still reads the in-flight tool
-      // call. The screen-scrape step paints the dialog; the file stays here.
+      // The dialog is not in the transcript: while an approval gate or an
+      // `ask` question is up, omp's tail still reads the in-flight tool call,
+      // and omp reports the dialog itself. The file stays here.
       return [
         header,
         modelChange(),
@@ -351,10 +352,20 @@ export const OMP_HEARD_MARKER = "omp-stand-in-heard";
  *  on the departure itself, not on a sleep. */
 export const OMP_GONE_MARKER = "omp-stand-in-is-gone";
 
+/** The status reports the fake can send, by the name a scenario types
+ *  (`report <name>`). Bodies in the shape omp's own `run-status.ts` writes
+ *  (`state=…:kind=…:app=omp:msg=…`); the message is invented. omp sends them
+ *  without asking the terminal first. */
+export const OMP_REPORTS = statusReports({
+  "blocked-permission":
+    "state=blocked:kind=permission:app=omp:msg=QXBwcm92ZSB0aGUgY29tbWFuZD8=",
+  working: "state=working:app=omp",
+});
+
 /** The fake `omp` process's program, which callers write to a file and run as
  *  `<bin> <file>`: write the breadcrumb the way omp writes it (from its OWN
- *  tty), then stay resident — painting an approval dialog, clearing the
- *  screen, or MATERIALIZING ITS SESSION FILE when it is prompted.
+ *  tty), then stay resident — sending a status report, or MATERIALIZING ITS
+ *  SESSION FILE when it is prompted.
  *
  *  Three things make this faithful rather than convenient:
  *
@@ -372,11 +383,11 @@ export const OMP_GONE_MARKER = "omp-stand-in-is-gone";
  *     ({@link stageOmpPrompt}), appended by this process. Nothing in the test
  *     process writes that file.
  *
- *  The resident `read` loop is what lets a scenario paint the approval dialog or
- *  clear it mid-scenario (omp's own dialogs appear while the process holds the
+ *  The resident `read` loop is what lets a scenario have omp report a dialog
+ *  mid-scenario (omp's own dialogs appear while the process holds the
  *  terminal), or print `fill-scrollback`'s 300 lines for a reader to scroll
- *  back through. Bash runs the program file itself, so `/proc/<pid>/comm` stays
- *  `omp`.
+ *  back through. Bash runs the program file itself, so `/proc/<pid>/comm`
+ *  stays `omp`.
  *
  *  `bootPaint` gives the screen-still-being-drawn half of presence a WITNESS: a
  *  background painter writes a line a second until the scenario says `settle`,
@@ -392,16 +403,6 @@ export function ompMockPayload(opts: {
   /** Paint until this flag file appears (the `settle` verb touches it). */
   bootPaintUntil?: string;
 }): string {
-  const approval = [
-    "╭─ Allow tool: bash ────────────────────────────╮",
-    "│ Command: echo hello                           │",
-    "│  ❯ Approve                                    │",
-    "│    Deny                                       │",
-    "│ up/down navigate  enter select  esc cancel     │",
-    "╰───────────────────────────────────────────────╯",
-  ]
-    .map((line) => `"${line}"`)
-    .join(" ");
   const writeCrumb = String.raw`printf "%s\n%s\nfresh\n" "$PWD" "${opts.transcriptPath}" > "${opts.breadcrumbDir}/$t"`;
   // omp's `getTerminalId()`: the tty path with `/dev/` stripped and `/` → `-`.
   // Built by concatenation because the linter reads a literal `${` inside a
@@ -420,8 +421,7 @@ export function ompMockPayload(opts: {
   ].join("; ");
   const boot = opts.bootPaintUntil;
   const cases = [
-    `approval) printf "%s\\n" ${approval} ;;`,
-    `clear) for i in {1..40}; do printf "omp-clear %s\\n" "$i"; done ;;`,
+    ...OMP_REPORTS.verbs,
     `fill-scrollback) for i in {1..300}; do printf "omp-line %s\\n" "$i"; done ;;`,
     ...(boot === undefined ? [] : [`settle) touch "${boot}" ;;`]),
     "quit) break ;;",

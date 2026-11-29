@@ -105,7 +105,6 @@ import {
   registerTerminal,
   type SleepingTerminalProcess,
   type TerminalProcess,
-  terminalNotFound,
   unregisterTerminal,
 } from "../terminal-registry.ts";
 import {
@@ -481,6 +480,20 @@ export function onForegroundTapError(
   markFirstRead(id);
 }
 
+/** The PROGRAM STATUS tap's `onError` — a NON-abort failure means kaval's
+ *  records for this terminal no longer reach padi. The tap is opened once and
+ *  never re-opened, so the agent detectors keep the last records they had, and
+ *  one still waiting for its first frame would never say its first pass. That
+ *  is said here instead, loudly, so a redeploy's attention fold is not held
+ *  closed by a terminal whose reports padi cannot see (`fleetGate.ts`). */
+export function onProgramStatusTapError(id: TerminalId, err: unknown): void {
+  log.error(
+    { err, terminal: id },
+    "pty-host program status tap failed — agents keep the last records they had (blind)",
+  );
+  markFirstRead(id);
+}
+
 /**
  * THE Effect run edge of padi's terminal-endpoint layer — one function, so the
  * crossing is countable rather than scattered.
@@ -600,20 +613,6 @@ export async function resubscribeStream<T>(opts: {
     if (signal.aborted) return;
     await abortableDelay(delayMs, signal);
   }
-}
-
-/** The producer's optional screen reader (Claude's AskUserQuestion / ExitPlanMode
- *  screen-scrape promotion, #905) — reads the rendered screen tail through the
- *  pty-host handle. `getScreenText` waits on `ready`, so it's safe even if a poll
- *  tick races spawn. The handle is read off the live active entry (the producer
- *  runs only while active). Looks the entry up explicitly rather than asserting:
- *  a poll tick can race teardown/sleep, and a bare TypeError would be misread by
- *  the producer's `isNotFoundError` gate as an UNEXPECTED scrape failure — so throw
- *  the structured `terminalNotFound` to keep the race classified as benign. */
-function readScreenTextFor(id: TerminalId, tailLines: number): Promise<string> {
-  const entry = getActiveTerminal(id);
-  if (!entry) throw terminalNotFound(id);
-  return entry.handle.getScreenText(undefined, undefined, tailLines);
 }
 
 /** Did any AUTHORED fact the fold writes change — the memory fields the
@@ -1453,11 +1452,15 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
     );
     // The terminal's Program Status records (OSC 7501), the whole set per
     // frame. A SENSOR: only an adapter's pure `programStatus.apply` reads it,
-    // to change the state a tile shows.
+    // to change the state a tile shows. A detector whose adapter reads it says
+    // its first pass only once it holds the first frame, so a tap that fails is
+    // said loudly here and the terminal is marked read, as the foreground
+    // tap's failure does: never held unread for good.
     void bridgeStream(
       ptyHostClient.surface.programStatus.get({ id }),
       signal,
       (records) => signals.programStatus.publish(records),
+      (err) => onProgramStatusTapError(id, err),
     );
     void bridgeStream(
       ptyHostClient.surface.foreground.get({ id }),
@@ -1476,7 +1479,6 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
         cwd,
         commandRooted,
         signals,
-        readScreenText: (tailLines) => readScreenTextFor(id, tailLines),
         log,
         onAgentsRead: () => markFirstRead(id),
       },

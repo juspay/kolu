@@ -866,8 +866,15 @@ export * from "./transcriptSchema.ts";
  *  kolu's Conductor read a work's folder off the first member terminal that
  *  was in any repository, so a terminal standing in another worktree lent
  *  the work that worktree's files. No terminal has to exist for this one. A
- *  member added, the `pullRequest` class: a minor. */
-export const PADI_SURFACE_VERSION = "7.13";
+ *  member added, the `pullRequest` class: a minor.
+ *
+ *  7.14 (additive · minor) — PI CAN BE AWAITING YOU. The pi arm of the
+ *  record's `agent` gains `awaiting_user` in its `state`: pi reports its own
+ *  state into the terminal (OSC 7501), and a `blocked` report — an extension
+ *  dialog, a sign-in — now shows as awaiting the person, which pi's
+ *  transcript could never say. A value added to an emitted union — the
+ *  5.3/7.3 class, like the error union 7.10 widened: a minor. */
+export const PADI_SURFACE_VERSION = "7.14";
 
 /** The `version` cell payload — padi's self-declared surface contract version. */
 export const PadiVersionSchema = Schema.Struct({

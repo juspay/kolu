@@ -848,6 +848,9 @@ importers:
         specifier: workspace:*
         version: link:../xyne
     devDependencies:
+      '@kolu/terminal-protocol':
+        specifier: workspace:*
+        version: link:../../terminal-protocol
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15

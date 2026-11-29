@@ -88,7 +88,6 @@ function startHarness(commandRooted: boolean) {
     "/w",
     "t1" as TerminalId,
     signals,
-    undefined,
     (o) => emits.push(o),
     log,
     commandRooted,
