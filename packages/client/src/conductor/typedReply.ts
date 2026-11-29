@@ -7,7 +7,7 @@
 
 import type { ConductorRow } from "kolu-common/conductor";
 import type { WorkId } from "kolu-work";
-import { type Accessor, createSignal, onCleanup } from "solid-js";
+import { type Accessor, createSignal, onSettled } from "solid-js";
 import { chatTurns } from "./turnWorks";
 
 /** A finished reply: the row that started its turn, and its words. */
@@ -66,22 +66,28 @@ export function finishedReplyOf(
   return { turn: done.head.id, text: said.text };
 }
 
-/** Who is reading the open conversation. `ownedWrite`: an internal signal
- *  whose only writer is {@link provideTypedReply}, which a pane calls from
- *  its BODY — handing the reading in for the lifetime of that owner is the
- *  whole mechanism, so a write in an owned scope is what it is for. */
+/** Who is reading the open conversation. The pane hands its reading in for
+ *  the length of its own life ({@link provideTypedReply}); this module is
+ *  what attention asks. */
 const [source, setSource] = createSignal<
   Accessor<TypedReply | null | undefined> | undefined
->(undefined, { ownedWrite: true });
+>(undefined);
 
 /** The open conversation's reading — `undefined` while no conversation is
  *  open in this page, or its chat has not arrived yet. */
 export const typedReply = (): TypedReply | null | undefined => source()?.();
 
-/** The pane hands in its reading, for as long as it lives. */
+/** The pane hands in its reading, for as long as it lives.
+ *
+ *  Registered from `onSettled` under the pane's owner rather than written
+ *  from its body: this is module state another face reads, and the settle
+ *  runs inside the same flush the body does, so nothing waits a frame for
+ *  it. The cleanup it returns is what takes the reading away. */
 export function provideTypedReply(
   read: Accessor<TypedReply | null | undefined>,
 ): void {
-  setSource(() => read);
-  onCleanup(() => setSource(undefined));
+  onSettled(() => {
+    setSource(() => read);
+    return () => setSource(undefined);
+  });
 }

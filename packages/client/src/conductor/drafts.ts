@@ -8,7 +8,7 @@
  *  is the honest boundary for text the server was never told about. */
 
 import type { ConductorAttachment } from "kolu-common/conductor";
-import { createSignal, createStore, onCleanup } from "solid-js";
+import { createSignal, createStore, onSettled } from "solid-js";
 import { armedMentionText } from "./mentions";
 import { forgetThumbnail } from "./thumbnails";
 
@@ -172,24 +172,27 @@ export function unsettleComposerAttachments(): void {
  *  derivation in `peek/usePeek.ts`). Relaying the VALUE through an effect put
  *  this fact one flush behind the menu it is about, so an `Escape` arriving in
  *  the flush the menu opens in was judged against the menu being shut — the
- *  very race the shared fact exists to settle. `ownedWrite`: the composer
- *  registers from its body.
+ *  very race the shared fact exists to settle. The hand-up itself is an
+ *  `onSettled` registration under the composer's own owner, not a write from
+ *  its body: this is module state the pane reads, and the settle lands inside
+ *  the same flush the body runs in.
  */
 const SHUT = { read: () => false };
 const [completionSource, setCompletionSource] = createSignal<{
   readonly read: () => boolean;
-}>(SHUT, { ownedWrite: true });
+}>(SHUT);
 
 export const completionOpen = (): boolean => completionSource().read();
 
 /** Hand the composer's "is a menu open" derivation up for as long as the
  *  composer is mounted. With no composer there is no menu. */
 export function offerCompletionOpen(read: () => boolean): void {
-  const mine = { read };
-  setCompletionSource(mine);
-  onCleanup(() =>
-    setCompletionSource((current) => (current === mine ? SHUT : current)),
-  );
+  onSettled(() => {
+    const mine = { read };
+    setCompletionSource(mine);
+    return () =>
+      setCompletionSource((current) => (current === mine ? SHUT : current));
+  });
 }
 
 /** Drop a terminal's `@name` into the box — the tile action's landing. The

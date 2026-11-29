@@ -1,6 +1,6 @@
 import type { TerminalId } from "kolu-common/surface";
 import type { WorkMember, WorkRole } from "kolu-work";
-import { type Accessor, createSignal, onCleanup } from "solid-js";
+import { type Accessor, createSignal, onSettled } from "solid-js";
 import { splitMemberRef } from "../memberRef";
 import { membersIn } from "../workReadings";
 
@@ -22,13 +22,16 @@ const NOT_TYPING: TypingSource = { read: () => false };
 const [target, setTarget] = createSignal<PeekTarget | null>(null);
 /** THE OPEN WINDOW'S OWN TYPING DERIVATION, not a copy of its answer: the
  *  window hands `focused() && mayType()` up here for as long as it is up
- *  (`usePeekTyping`), so a reader here is in the same flush as the window's
- *  own readers. Relaying the VALUE through an effect would paint the Esc
- *  hint and the dialog's Esc gate a flush behind the terminal that took the
- *  keyboard. `ownedWrite`: the window registers from its body. */
-const [typingSource, setTypingSource] = createSignal<TypingSource>(NOT_TYPING, {
-  ownedWrite: true,
-});
+ *  ({@link usePeekTyping}), so a reader here is in the same flush as the
+ *  window's own readers. Relaying the VALUE through an effect would paint the
+ *  Esc hint and the dialog's Esc gate a flush behind the terminal that took
+ *  the keyboard.
+ *
+ *  This is module state the dialog and the foot read, so the window does not
+ *  write it from its body: the hand-up is an `onSettled` registration under
+ *  the window's own owner, which lands inside the same flush and is taken
+ *  back by the cleanup it returns. */
+const [typingSource, setTypingSource] = createSignal<TypingSource>(NOT_TYPING);
 
 export const peekTarget: Accessor<PeekTarget | null> = target;
 
@@ -49,11 +52,12 @@ export const peekTyping: Accessor<boolean> = () => typingSource().read();
 
 /** Hand the window's typing derivation up for the length of the window. */
 export function usePeekTyping(source: Accessor<boolean>): void {
-  const mine: TypingSource = { read: source };
-  setTypingSource(mine);
-  onCleanup(() =>
-    setTypingSource((current) => (current === mine ? NOT_TYPING : current)),
-  );
+  onSettled(() => {
+    const mine: TypingSource = { read: source };
+    setTypingSource(mine);
+    return () =>
+      setTypingSource((current) => (current === mine ? NOT_TYPING : current));
+  });
 }
 
 /** One tab of the peek: a member of the target's work. */

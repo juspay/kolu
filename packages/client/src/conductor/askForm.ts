@@ -37,8 +37,7 @@ import {
   type Accessor,
   createMemo,
   createSignal,
-  onCleanup,
-  untrack,
+  onSettled,
 } from "solid-js";
 import { type AskOption, defaultFirst } from "./AskOptions";
 import { askDraftEntry, dropAskFields, setAskDraft } from "./drafts";
@@ -50,12 +49,12 @@ export const typedKey = (decision: string): string => `${decision}~typed`;
 /** A QUESTION'S DEFAULT, BOXED: `createSignal`'s function form is a writable
  *  memo, so a derivation has to be carried as a value. */
 interface Standing {
+  /** WHERE the question is, read LIVE. A drawn question is handed its ask
+   *  and its field as props, and a list that is not keyed by them can point
+   *  a mounted question at another row — so the address is an accessor the
+   *  lookup calls, never a string captured when the question was drawn. */
+  readonly at: () => string;
   readonly of: () => Option.Option<Recalled>;
-  /** The publication it came from. The same ask is drawn by four faces at
-   *  once, and a question re-drawn around a new offer replaces its own
-   *  entry — the one that was replaced must not take the new one away when
-   *  it is disposed. */
-  readonly seq: number;
 }
 
 /** THE DEFAULT EACH QUESTION ON SCREEN OPENS ON, by ask and field — the
@@ -65,43 +64,41 @@ interface Standing {
  *  exactly as the question itself is subscribed. A relayed VALUE would put
  *  the Answer button a flush behind the chips.
  *
- *  `ownedWrite`: a registration, written once from the question's body when
- *  it is drawn and removed when it leaves, and read only DOWNSTREAM of
- *  itself — a model question reads the harness question's default, and a
- *  harness question reads nobody's, so no publisher is a reader of a
- *  derivation that reads it back. That is the condition `usePeek.ts`'s
- *  window takes the option under. A form holds a handful of questions, so
- *  the map is replaced whole: the moments it changes are the moments the
- *  form itself is being built or taken down.
+ *  A LIST, newest last, and each entry is removed by IDENTITY: the same ask
+ *  is drawn by four faces at once, so two entries may answer for one
+ *  address, and the lookup below takes the one registered last — the rule
+ *  the map this used to be gave by overwriting. A question disposed after
+ *  being replaced takes only its own entry away.
+ *
+ *  Registration is {@link offerAskDefault}'s `onSettled`, so no question
+ *  writes this from its body. A form holds a handful of questions, which is
+ *  what makes a scan the right lookup — and what lets each entry carry its
+ *  live address instead of a key it was filed under.
  */
-const [standings, setStandings] = createSignal<ReadonlyMap<string, Standing>>(
-  new Map(),
-  { ownedWrite: true },
-);
-
-let published = 0;
+const [standings, setStandings] = createSignal<ReadonlyArray<Standing>>([]);
 
 /** One question's address: its form and its field. A decision id is a uuid
  *  and an ask id a row id, so neither carries a NUL. */
 const atKey = (ask: string, field: string): string => `${ask}\u0000${field}`;
 
-/** PUBLISH THIS QUESTION'S DEFAULT for as long as it is drawn — called from
- *  the question's own body, so the derivation arrives with the first frame
- *  and leaves when the question does. */
+/** PUBLISH THIS QUESTION'S DEFAULT for as long as it is drawn.
+ *
+ *  Registered from `onSettled` under the question's own owner: this is
+ *  module state every other face reads, and writing it from the question's
+ *  BODY is a write in an owned scope — the thing `ownedWrite` used to be
+ *  declared for here. The settle runs inside the same flush as the body
+ *  (Solid re-runs the readers the registration wakes before that flush
+ *  returns), and the cleanup it hands back takes the entry away with the
+ *  question. */
 function offerAskDefault(
-  at: string,
+  at: () => string,
   standing: () => Option.Option<Recalled>,
 ): void {
-  const seq = ++published;
-  setStandings((all) => new Map(all).set(at, { of: standing, seq }));
-  onCleanup(() =>
-    setStandings((all) => {
-      if (all.get(at)?.seq !== seq) return all;
-      const rest = new Map(all);
-      rest.delete(at);
-      return rest;
-    }),
-  );
+  onSettled(() => {
+    const mine: Standing = { at, of: standing };
+    setStandings((all) => [...all, mine]);
+    return () => setStandings((all) => all.filter((one) => one !== mine));
+  });
 }
 
 /** The default as values of the kind asked for: a default that was PICKED is
@@ -112,7 +109,11 @@ function defaultOf(
   field: string,
   chosen: Recalled["chosen"],
 ): ReadonlyArray<string> {
-  const entry = standings().get(atKey(ask, field));
+  const want = atKey(ask, field);
+  // The LAST question registered at this address answers for it, and each
+  // entry is asked where it is NOW — a question re-pointed at another row
+  // answers for the row it is drawing, not the one it opened on.
+  const entry = standings().findLast((one) => one.at() === want);
   if (entry === undefined) return [];
   return Option.toArray(
     Option.map(
@@ -169,13 +170,11 @@ export function seededChips(
   options: () => ReadonlyArray<AskOption>,
   standing: () => Option.Option<Recalled>,
 ): Accessor<ReadonlyArray<AskOption>> {
-  // THE ADDRESS IS READ ONCE: one drawn question is one field of one form for
-  // as long as it is on screen, so the key is this component's identity
-  // rather than something to follow.
-  offerAskDefault(
-    untrack(() => atKey(ask(), field())),
-    standing,
-  );
+  // THE ADDRESS FOLLOWS ITS SOURCE: a question is handed its ask and its
+  // field, and a list drawn without a key on them can point this one at
+  // another row — so the entry carries the accessor and the lookup asks it,
+  // rather than filing the question under the address it opened on.
+  offerAskDefault(() => atKey(ask(), field()), standing);
   return createMemo(
     () =>
       defaultFirst(
