@@ -7,7 +7,7 @@
  *  without a desktop notification. */
 
 import type { Preferences } from "kolu-common/surface";
-import type { Membership } from "kolu-work";
+import type { Membership, NeedsYou, WorkId } from "kolu-work";
 import type { TerminalId } from "kolu-common/surface";
 import { createRoot, createSignal } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,10 +20,17 @@ const conductor = vi.hoisted(() => ({
   asks: (): { ownAsks: string[]; workAsks: string[] } | undefined => undefined,
   inMode: (): boolean => false,
   popups: [] as string[],
+  away: (): { since: string; turnedAway: number } | null => null,
+  memory: (): {
+    identity: string;
+    count: number;
+    title: string | null;
+  } | null => null,
 }));
 /** The membership index, which a case swaps for a signal it moves. */
 const works = vi.hoisted(() => ({
   membership: (): ReadonlyMap<string, Membership> => new Map(),
+  needs: (): ReadonlyArray<NeedsYou> => [],
 }));
 vi.mock("../wire", () => ({
   activeHost: () => ({ kind: "local" }),
@@ -38,10 +45,11 @@ vi.mock("../conductor/useConductorFacts", () => ({
   conductorAsks: () => conductor.asks(),
   useConductorFacts: () => () => undefined,
   useConductorBadge: () => ({ waiting: () => 0 }),
+  useConductorAway: () => () => conductor.away(),
 }));
 vi.mock("../conductor/useWorks", () => ({
   useMembership: () => () => works.membership(),
-  useNeedsYou: () => () => [],
+  useNeedsYou: () => () => works.needs(),
   useWorkMap: () => () => new Map(),
 }));
 vi.mock("../conductor/useConductorMode", () => ({
@@ -51,7 +59,7 @@ vi.mock("../conductor/useConductorMode", () => ({
 vi.mock("../conductor/workListing", () => ({ showWork: () => {} }));
 vi.mock("../conductor/memory/useMemory", () => ({
   memorySheet: { openDialog: () => {} },
-  useMemoryNeed: () => () => undefined,
+  useMemoryNeed: () => () => conductor.memory(),
 }));
 vi.mock("../attentionNotify", () => ({
   notify: {
@@ -140,6 +148,9 @@ beforeEach(() => {
   conductor.inMode = () => false;
   conductor.popups.length = 0;
   works.membership = () => new Map();
+  works.needs = () => [];
+  conductor.away = () => null;
+  conductor.memory = () => null;
   vi.restoreAllMocks();
 });
 
@@ -404,5 +415,120 @@ it("a question asked while the Conductor is in front of you chimes and raises no
     } finally {
       dispose();
     }
+  });
+});
+
+describe("while the human is away", () => {
+  /** A question held for the human on a work — what Away leaves alone. */
+  const held: NeedsYou = {
+    work: "branch:local/%2Frepo/csv" as WorkId,
+    title: "rename the dock's badge",
+    why: {
+      why: "question",
+      ask: "ask-1",
+      question: "Deploy trial?",
+      since: "2026-01-01T10:00:00.000Z",
+    },
+    since: "2026-01-01T10:00:00.000Z",
+    wanted: "Deploy trial?",
+    key: '["branch:local/%2Frepo/csv","question","ask-1"]',
+  };
+
+  it("a memory proposal does not ring, and a held question still does", async () => {
+    wire.arrived = () => true;
+    wire.alerts = () => true;
+    conductor.inMode = () => false;
+    conductor.away = () => ({
+      since: "2026-01-01T23:02:00.000Z",
+      turnedAway: 0,
+    });
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const chimes = vi
+      .spyOn(HTMLMediaElement.prototype, "play")
+      .mockResolvedValue(undefined);
+    const [asks, setAsks] = createSignal<
+      { ownAsks: string[]; workAsks: string[] } | undefined
+    >(undefined);
+    conductor.asks = asks;
+    const [proposals, setProposals] = createSignal<{
+      identity: string;
+      count: number;
+      title: string | null;
+    } | null>(null);
+    conductor.memory = proposals;
+    const [needs, setNeeds] = createSignal<ReadonlyArray<NeedsYou>>([]);
+    works.needs = needs;
+    await createRoot(async (dispose) => {
+      try {
+        useAttention({
+          activeId: () => null,
+          focusedId: () => null,
+          activate: () => {},
+          activeSubject: () => ({ title: "t", description: undefined }),
+          terminalIds: () => [],
+          activeAgentState: () => undefined,
+        });
+        // The server's first word: the baseline.
+        setAsks({ ownAsks: [], workAsks: [] });
+        await flush();
+        // A proposal arrives while they are away: it WAITS — nothing is
+        // remembered without their press — but it does not chime at an
+        // empty room.
+        setProposals({ identity: "batch-1", count: 1, title: "a rule" });
+        await flush();
+        expect(chimes).not.toHaveBeenCalled();
+        // A question the Conductor held for them is the whole point of
+        // holding it: it rings exactly as it does when they are here.
+        setNeeds([held]);
+        await flush();
+        expect(chimes).toHaveBeenCalledTimes(1);
+      } finally {
+        dispose();
+      }
+    });
+  });
+
+  it("the proposal rings once they are back", async () => {
+    wire.arrived = () => true;
+    wire.alerts = () => true;
+    const [gone, setGone] = createSignal<{
+      since: string;
+      turnedAway: number;
+    } | null>({ since: "2026-01-01T23:02:00.000Z", turnedAway: 0 });
+    conductor.away = gone;
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const chimes = vi
+      .spyOn(HTMLMediaElement.prototype, "play")
+      .mockResolvedValue(undefined);
+    const [asks, setAsks] = createSignal<
+      { ownAsks: string[]; workAsks: string[] } | undefined
+    >(undefined);
+    conductor.asks = asks;
+    conductor.memory = () => ({
+      identity: "batch-1",
+      count: 1,
+      title: "a rule",
+    });
+    await createRoot(async (dispose) => {
+      try {
+        useAttention({
+          activeId: () => null,
+          focusedId: () => null,
+          activate: () => {},
+          activeSubject: () => ({ title: "t", description: undefined }),
+          terminalIds: () => [],
+          activeAgentState: () => undefined,
+        });
+        setAsks({ ownAsks: [], workAsks: [] });
+        await flush();
+        expect(chimes).not.toHaveBeenCalled();
+        // The switch goes off: the proposal that waited is heard, once.
+        setGone(null);
+        await flush();
+        expect(chimes).toHaveBeenCalledTimes(1);
+      } finally {
+        dispose();
+      }
+    });
   });
 });

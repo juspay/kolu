@@ -687,15 +687,53 @@ export function answerWords(decision: Decision): string {
 }
 
 /** WHERE AN ANSWER CAME FROM, said plainly — the card, the chat, the reader,
- *  the request itself or an earlier record it was carried over from. None for
- *  a question still asked, and for one that was DROPPED: nobody answered it,
- *  so there is no face it came from. */
+ *  the request itself, an earlier record it was carried over from, or the
+ *  Conductor itself while the human was away. None for a question still
+ *  asked, and for one that was DROPPED: nobody answered it, so there is no
+ *  face it came from.
+ *
+ *  EXHAUSTIVE over the sources, so a new one cannot reach a reader as the
+ *  word `from the <literal>`: `away` is not a face at all, and it reads as
+ *  what happened rather than as a place somebody pressed a button.
+ *  A SETUP answer from away is kolu's own hand-over, not a decision the
+ *  Conductor was asked — it says so. */
 export function answerSource(decision: Decision): Option.Option<string> {
   if (!isSettled(decision)) return Option.none();
   const answer = decision.answer;
-  return answer.how === "dropped"
-    ? Option.none()
-    : Option.some(`from the ${answer.from}`);
+  if (answer.how === "dropped") return Option.none();
+  switch (answer.from) {
+    case "card":
+    case "chat":
+    case "reader":
+    case "popout":
+    case "request":
+    case "carried-over":
+      return Option.some(`from the ${answer.from}`);
+    case "away":
+      return Option.some(
+        decision.topic === "setup"
+          ? "set by kolu: the Conductor decided something here while you were away"
+          : "decided by the Conductor while you were away",
+      );
+    default:
+      return answer satisfies never;
+  }
+}
+
+/** AN `answered` ROW, naming WHO answered — the human; the Conductor, for a
+ *  question it decided itself while they were away; or kolu, for the
+ *  hand-over on green it wrote beside such a decision. Read off the answer's
+ *  own source, where "away" is recorded, and its topic: kolu's hand-over is
+ *  the one `away` answer to a setup question. */
+function answeredWords(decision: Decision): string {
+  const away =
+    isSettled(decision) &&
+    decision.answer.how === "answered" &&
+    decision.answer.from === "away";
+  if (!away) return `You: ${answerWords(decision)}`;
+  return decision.topic === "setup"
+    ? `kolu: ${setupAnswer(decision)}`
+    : `Conductor, while you were away: ${answerWords(decision)}`;
 }
 
 /** WHEN A DECISION SETTLED — the answer's own time, or when it was put for
@@ -799,10 +837,15 @@ export function eventReader(work: Work): (event: WorkEvent) => string {
           onNone: () => "something",
           onSome: decisionLabel,
         })}`;
+      // WHO ANSWERED IS PART OF THE ROW. Most answers are the person's; one
+      // the Conductor recorded for itself while they were away is not, and
+      // neither is kolu's own hand-over — a timeline that said `You:` to
+      // either would be the record telling the human they did something
+      // they did not do.
       case "answered":
         return Option.match(askedIn(work, event.ask), {
           onNone: () => "You answered",
-          onSome: (decision) => `You: ${answerWords(decision)}`,
+          onSome: answeredWords,
         });
       // PART OF A FORM, and the rest of it still open — what a person pressing
       // Answer with one question blank does. The ask stays on screen with the

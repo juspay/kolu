@@ -22,7 +22,13 @@ import {
   KOLU_FLEET_RECORD_ADDRESS,
   KOLU_FLEET_RESOURCES,
 } from "kolu-mcp";
-import { KOLU_CHOICE_KEYS, ON_GREEN, WORK_MODES, WORK_ROLES } from "kolu-work";
+import {
+  AWAY_HOLDS,
+  KOLU_CHOICE_KEYS,
+  ON_GREEN,
+  WORK_MODES,
+  WORK_ROLES,
+} from "kolu-work";
 import { describe, expect, it } from "vitest";
 
 const SCRIPT = teaching("zest");
@@ -91,6 +97,7 @@ const WORKS = section("Pieces of work");
 const WAKES = section("Wakes");
 const SPEAKING = section("Speaking to agents");
 const ASKING = section("Asking the human");
+const AWAY = section("While the human is away");
 const WATERFALL = section("The waterfall");
 const SETUP = section("Setup");
 const STEPS = table(section("Steps"));
@@ -496,14 +503,14 @@ describe("speaking to agents", () => {
     ).toBe(true);
   });
 
-  it("R56: questions flow up, and only the human's decisions reach the human", () => {
+  it("R56: questions flow up, and only the human's decisions reach the human, through `work_ask`", () => {
     expect(
       says(
         SPEAKING,
         /Questions flow up/,
         /from the\s+brief/,
-        /tradeoff/,
-        /destructive step/,
+        /only what is theirs to decide/,
+        /`work_ask`/,
         /`host\/id`/,
         /what\s+you would do/,
       ),
@@ -512,12 +519,15 @@ describe("speaking to agents", () => {
 });
 
 describe("asking the human", () => {
-  it("R57: ask, say what you asked, end your turn — no exception; idle while the human thinks", () => {
+  it("R57, R111: ask, say what you asked, end your turn — one exception, a question decided while away; idle while the human thinks", () => {
     expect(
       says(
         ASKING,
         /Ask, say what you asked, and end your turn/,
-        /no exception/,
+        /one exception/,
+        /`work_ask`/,
+        /decided/,
+        /asked nobody/,
         /While the human thinks, you are idle, and they can still talk to you\./,
       ),
     ).toBe(true);
@@ -567,6 +577,98 @@ describe("asking the human", () => {
     expect(SCRIPT.indexOf("## Asking the human")).toBeLessThan(
       SCRIPT.indexOf("## The waterfall"),
     );
+  });
+});
+
+describe("while the human is away", () => {
+  it("R101: the human turns Away on and off; kolu says which under Away and sends the rules again on a change", () => {
+    expect(
+      says(
+        AWAY,
+        /turns Away on/,
+        /off when they are back/,
+        /under "Away"/,
+        /sends them again when it\s+changes/,
+        /even if they write to you/,
+      ),
+    ).toBe(true);
+  });
+
+  it("R102: every `work_ask` question says in `whenAway` what you would decide, or which reason makes it the human's", () => {
+    expect(
+      says(AWAY, /`work_ask`/, /Every question/, /`whenAway`/, /reason/),
+    ).toBe(true);
+  });
+
+  it("R103: a decided question is acted on in the same turn; a held one is never waited for, decided or asked again", () => {
+    expect(
+      says(
+        AWAY,
+        /records a question you can decide as your decision/,
+        /asks nobody/,
+        /same turn/,
+        /never wait for one/,
+        /never decide it another way/,
+        /never ask it again/,
+        /does not depend on it/,
+        /`work_note`/,
+      ),
+    ).toBe(true);
+  });
+
+  it("R104: the reasons table has exactly one row per entry of `AWAY_HOLDS`, in order", () => {
+    expect(table(AWAY).rows.map((row) => row[0])).toEqual(
+      AWAY_HOLDS.map((hold) => `\`${hold}\``),
+    );
+    expect(says(AWAY, /the human's only for one of these reasons/)).toBe(true);
+  });
+
+  it("R105: everything outside the reasons is the Conductor's", () => {
+    expect(
+      says(
+        AWAY,
+        /Everything else is yours/,
+        /plan to approve/,
+        /tradeoff/,
+        /failing check/,
+      ),
+    ).toBe(true);
+  });
+
+  it("R106: a work it decided anything on is handed over on green — read it in `works`", () => {
+    expect(
+      says(AWAY, /decided anything on a work/, /handed over/, /`onGreen`/),
+    ).toBe(true);
+  });
+
+  it("R107: its own question tool is declined; a question about no work goes in the reply", () => {
+    expect(
+      says(
+        AWAY,
+        /declines your own question tool/,
+        /about no work goes in your reply/,
+      ),
+    ).toBe(true);
+  });
+
+  it("R108, R109: setup forms and memory proposals still wait; no step is skipped and nothing forbidden is allowed", () => {
+    expect(says(AWAY, /setup form/, /memory proposal/, /wait/)).toBe(true);
+    expect(
+      says(AWAY, /never skips a step of the waterfall/, /may not do/),
+    ).toBe(true);
+  });
+
+  it("comes after asking the human and before the waterfall", () => {
+    expect(SCRIPT.indexOf("## Asking the human")).toBeLessThan(
+      SCRIPT.indexOf("## While the human is away"),
+    );
+    expect(SCRIPT.indexOf("## While the human is away")).toBeLessThan(
+      SCRIPT.indexOf("## The waterfall"),
+    );
+  });
+
+  it("R112: the compaction re-sends the rules with whether the human is away", () => {
+    expect(says(WHO, /older part is replaced by a summary/, /away/)).toBe(true);
   });
 });
 
@@ -797,6 +899,10 @@ describe("the waterfall", () => {
       true,
     );
     expect(says(NEVER, /your\s+judgement/, /their own repo/)).toBe(true);
+    // R110: Away changes who answers, never these rules.
+    expect(
+      says(NEVER, /Away changes who answers a question/, /none of these rules/),
+    ).toBe(true);
   });
 });
 

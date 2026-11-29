@@ -151,9 +151,11 @@ import {
   isConductorDeclaredError,
 } from "kolu-common/conductorErrors";
 import type { MemberReading, WorkCodeView } from "kolu-common/works";
+import type { FleetWorkAsked } from "kolu-mcp";
 import { splitFleetTerminalRef } from "kolu-mcp/fleetRef";
 import {
   ABOUT_WORK,
+  type AboutWorkQuestion,
   type AnsweredFromFace,
   type AskReply,
   askedAnswersOf,
@@ -202,11 +204,16 @@ import {
   type WorkMember,
   WorkRefusal,
   type WorkRole,
+  type WhenAway,
+  type WhenAwayFault,
+  whenAwayFaults,
 } from "kolu-work";
 import type { Logger } from "pino";
 import { dropSuperseded } from "./askNews.ts";
 import { aboutBlock } from "./aboutBlock.ts";
-import { asking } from "./asking.ts";
+import { askMessage, asking } from "./asking.ts";
+import { awayBlock } from "./awayBlock.ts";
+import { awayDigest } from "./awayDigest.ts";
 import { attachments } from "./attachments.ts";
 import { Fleet, koluCallOf, refineKoluCall } from "./kolu.ts";
 import type { WatchJoin } from "./members.ts";
@@ -538,8 +545,14 @@ export interface ConductorHost {
    *  — so the answer is a decision kept with the work, and the card, the chat
    *  and the reader all draw and answer the one decision.
    *
-   *  Answers the ask's id the moment the question is recorded. The answer
-   *  comes back as a WAKE, whenever the human gets to it. */
+   *  Answers the moment the question is recorded. While the human is HERE,
+   *  with the ask's id; the answer comes back as a WAKE, whenever they get to
+   *  it. While they are AWAY ({@link ConductorHost.setAway}), each question
+   *  whose `whenAway` decides is recorded as the Conductor's own decision and
+   *  nobody is asked, and the rest are held for the human as one ask
+   *  (`kolu-work`'s `askWhileAway`). Refused ({@link WorkRefusal},
+   *  `not-offered`), with nothing recorded, for a `whenAway` that decides
+   *  something the question does not offer — whether or not they are away. */
   readonly askAboutWork: (
     work: string,
     questions: ReadonlyArray<{
@@ -552,8 +565,10 @@ export interface ConductorHost {
       /** The worktree-relative file the question is about — a plan to
        *  approve, a diff to look at — or none. */
       readonly file: QuestionFile;
+      /** What happens to it while the human is away. */
+      readonly whenAway: WhenAway;
     }>,
-  ) => { readonly ask: string };
+  ) => FleetWorkAsked;
   /** THE HUMAN'S REPLY to one of those questions, from whichever face they
    *  were looking at. Records what it settles, moves the row in the chat, and
    *  WAKES the conversation with what they said — which is the only way an
@@ -621,6 +636,14 @@ export interface ConductorHost {
   /** ... and gives them back. Refused `not-driven`, or `already-conductors`
    *  when nobody had taken it over. */
   readonly handBack: (terminal: string) => void;
+  /** THE AWAY SWITCH. On: the human is away from now, the rules the
+   *  Conductor reads say so on its next message, and every question its own
+   *  tool holds open is declined. Off: kolu writes one notice in the chat
+   *  saying what was decided and what waits on them. Setting the value it
+   *  already has does nothing. Saved with the conversation's record, kept
+   *  across a restart and `New session`, and never through the agent: it
+   *  works while the conversation is down, signed out or busy. */
+  readonly setAway: (on: boolean) => void;
   /** EVERY WORK, REPLACED — a restored backup of the server's store.
    *
    *  The snapshot has already been decoded through the migration ladder, so
@@ -1078,6 +1101,26 @@ const hadATurn = (rows: ReadonlyArray<ConductorRow>): boolean => {
   return false;
 };
 
+/** The label a question about the work is drawn under — its header, or the
+ *  question itself when it has none. */
+const headerWords = (question: AboutWorkQuestion): string =>
+  question.header.kind === "header" ? question.header.text : question.question;
+
+/** WHY ONE `whenAway` CANNOT BE RECORDED, in the words `work_ask` refuses
+ *  with. */
+const faultWords = (fault: WhenAwayFault): string => {
+  switch (fault.kind) {
+    case "not-an-option":
+      return `«${fault.question}» cannot decide ${JSON.stringify(fault.picked)}: it is not one of its options`;
+    case "one-pick":
+      return `«${fault.question}» takes one pick, and \`decide\` names several`;
+    case "no-reason":
+      return `«${fault.question}» decides with no one-line \`because\``;
+    default:
+      return fault satisfies never;
+  }
+};
+
 export function startConductorHost(deps: ConductorDeps): ConductorHost {
   const {
     log,
@@ -1283,6 +1326,10 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
    *  browser has to know which a question is the moment it appears — the
    *  work's own record can arrive after it — so they travel as two lists.
    *
+   *  WHILE THE HUMAN IS AWAY `openAsks` is published EMPTY: kolu declines
+   *  each of the agent's own questions as it arrives ({@link declineOwnAsks}),
+   *  so none is a question in front of anybody, and nothing rings for one.
+   *
    *  AND THE GATE IS HERE, answering `true` when it published. A caller
    *  cannot decide "did anything visible move?" for itself without naming
    *  every field this function folds — which is a second, hand-written copy
@@ -1291,6 +1338,7 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
    *  out is compared with the one that did. */
   const frameNow = (): ConductorState => ({
     ...state,
+    openAsks: state.away === null ? state.openAsks : [],
     workAsks: works.openAsks(),
   });
 
@@ -1319,17 +1367,22 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
     PERSIST_THROTTLE_MS,
   );
 
+  /** THE RULES THE CONDUCTOR READS CHANGED — its memory, or whether the
+   *  human is away — so they ride its next message: a live harness is told,
+   *  and with none up the record says this conversation is not taught. */
+  const rulesChanged = (): void => {
+    if (harness !== null) {
+      harness.teachAgain();
+      return;
+    }
+    taught = false;
+    records.schedule("record");
+  };
+
   const memories = memoryStore({
     records,
     publish: (memory) => deps.publishMemory(memoryView(memory)),
-    entriesChanged: () => {
-      if (harness !== null) {
-        harness.teachAgain();
-        return;
-      }
-      taught = false;
-      records.schedule("record");
-    },
+    entriesChanged: rulesChanged,
     now: () => new Date(),
   });
 
@@ -1597,6 +1650,12 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
       worksMoved();
       watchScopeMoved();
     }
+    // WHETHER THE HUMAN IS AWAY COMES BACK WHATEVER HAPPENED TO THE
+    // CONVERSATION: it is about the person, not about which session resumes.
+    if (record.away !== null) {
+      state = { ...state, away: record.away };
+      publishState();
+    }
     // A state-root whose `$HOME` moved cannot resume: a stored session id is
     // scoped to the directory it was opened in, and asking the agent for one
     // it cannot find is a refusal with nothing to do about it. Opening fresh
@@ -1778,6 +1837,43 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
       removes: [],
       appends: [],
     });
+  };
+
+  /** The agent's own questions kolu has declined this Away period, by id —
+   *  so each is answered ONCE, however many frames still name it before the
+   *  harness hears the answer. */
+  const declined = new Set<string>();
+
+  /** WHILE THE HUMAN IS AWAY, THE AGENT'S OWN QUESTIONS ARE DECLINED AT ONCE
+   *  — its question tool and its permission requests alike. Either holds the
+   *  turn open until a person answers, and while it is open no wake goes out,
+   *  so left alone one would freeze the Conductor until morning. Declined is
+   *  the only answer kolu gives: a permission is never granted this way.
+   *  Each is counted on `away.turnedAway` and said in the chat. */
+  const declineOwnAsks = (open: ReadonlyArray<string>): void => {
+    const away = state.away;
+    if (away === null) return;
+    const fresh = open.filter((id) => !declined.has(id));
+    if (fresh.length === 0) return;
+    for (const id of fresh) {
+      declined.add(id);
+      ask((agent) => agent.answer(id, null)).catch((err: unknown) => {
+        log.error(
+          { err, ask: id },
+          "kolu-server: the Conductor's own question could not be declined while the human is away",
+        );
+      });
+    }
+    state = {
+      ...state,
+      away: { ...away, turnedAway: away.turnedAway + fresh.length },
+    };
+    sayNotice(
+      fresh.length === 1
+        ? "You are away, so kolu declined the question the Conductor asked with its own question tool. Nothing waits on it."
+        : `You are away, so kolu declined the ${fresh.length} questions the Conductor asked with its own question tool. Nothing waits on them.`,
+    );
+    records.schedule("record");
   };
 
   const UNFINISHED = "it stopped before it finished";
@@ -1982,8 +2078,11 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
         // own, not the one a person's terminal happens to have.
         configDir: conductorConfigDir(process.env, home),
         mcpServers: [kolu],
+        // The rules, then whether the human is away, then the memory — each
+        // read at the moment the rules go out, so a compaction or a restart
+        // sends what is true now.
         teaching: () =>
-          `${teaching(hostName)}\n\n${memoryBlock(memories.read())}`,
+          `${teaching(hostName)}\n\n${awayBlock(state.away)}\n\n${memoryBlock(memories.read())}`,
         // ... AND WHETHER IT HAS ALREADY GONE OUT in the conversation being
         // resumed. A harness is replaced for reasons that have nothing to do
         // with the chat, and one told nothing put the standing prompt back
@@ -2101,6 +2200,10 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
             // chat. The null is skipped for the reason just above: a
             // teardown's last breath is a stop, not a conversation ending.
             if (state.sessionId !== null) resume = state.sessionId;
+            // An own question that arrived while the human is away is
+            // declined before the frame goes out, so it is never published
+            // as open.
+            declineOwnAsks(state.openAsks);
             publishState();
             records.schedule("record");
             // THE TURN BOUNDARY, whichever way the turn ended — answered,
@@ -2540,7 +2643,7 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
     askAboutWork: (id, questions) => {
       remembered();
       const work = works.openAt(id);
-      const asked: ReadonlyArray<Question> = questions.map((one) => ({
+      const asked: ReadonlyArray<AboutWorkQuestion> = questions.map((one) => ({
         id: crypto.randomUUID(),
         // A QUESTION ABOUT THE WORK rather than about how it is run, so no
         // reading is ever taken off it.
@@ -2550,16 +2653,39 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
         options: one.options,
         multiple: one.multiple,
         file: one.file,
+        whenAway: one.whenAway,
       }));
-      return asks.put(
-        id,
-        // One question IS the message: a heading repeating the only question
-        // under it is a row that says everything twice.
-        asked.length === 1
-          ? (asked[0]?.question ?? work.title)
-          : `About «${work.title}»`,
-        asked,
-      );
+      // ONLY AN OFFERED OPTION IS EVER DECIDED — checked whether or not the
+      // human is away, so the Conductor asks one way and a call refused at
+      // night is refused by day too. Nothing is recorded.
+      const faults = whenAwayFaults(asked);
+      if (faults.length > 0)
+        throw new WorkRefusal(
+          "not-offered",
+          `${faults.map(faultWords).join("; ")}. A \`decide\` names the question's own options (several only with \`multiple\`), with \`because\` in one line. Nothing was recorded.`,
+        );
+      const away = state.away;
+      if (away === null)
+        return {
+          kind: "here",
+          ask: asks.put(id, askMessage(work.title, asked), asked).ask,
+        };
+      const put = asks.putAway(id, work.title, asked, away.since);
+      return {
+        kind: "away",
+        ask: put.held.length > 0 ? put.ask : null,
+        decided: put.decided.map((one) => ({
+          ask: one.ask,
+          header: headerWords(one.question),
+          picked: one.picked,
+        })),
+        held: put.held.map((one) => ({
+          header: headerWords(one.question),
+          why: one.why,
+          bound: one.bound,
+        })),
+        handedOver: put.handedOver,
+      };
     },
     answerWork: async ({ work, ask, from, reply }) => {
       remembered();
@@ -2772,6 +2898,32 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
         );
       }
       handover(ref, "handed-back");
+    },
+    setAway: (on) => {
+      remembered();
+      const was = state.away;
+      if (on === (was !== null)) return;
+      if (on) {
+        state = { ...state, away: { since: nowIso(), turnedAway: 0 } };
+        // WHAT IS ALREADY HOLDING THE TURN OPEN goes now, as anything that
+        // arrives later will: a question left on screen would freeze the
+        // Conductor until morning.
+        declineOwnAsks(state.openAsks);
+      } else if (was !== null) {
+        state = { ...state, away: null };
+        declined.clear();
+        sayNotice(
+          awayDigest(
+            works.all(),
+            was,
+            new Date(),
+            memories.read().proposals.length,
+          ),
+        );
+      }
+      rulesChanged();
+      publishState();
+      records.schedule("record");
     },
     restoreWorks: (restored, watched, views) => {
       // The records are read FIRST, so a restore into a process that has not

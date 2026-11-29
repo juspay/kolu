@@ -43,6 +43,7 @@ import { checksTally, failingLine, prSection } from "./prReadings";
 import { workPrOf } from "./workPr";
 import { timelineShown } from "./timelineView";
 import {
+  answerSource,
   answerWords,
   decisionLabel,
   decisionRows,
@@ -1345,5 +1346,80 @@ describe("the card's line for a work kept under its old key (T30)", () => {
     expect(heldWords(moved, mapOf(moved))).toEqual(Option.none());
     const written = work(keyAt("/repo/sub", { kind: "as-written" }), "old");
     expect(heldWords(written, mapOf(written))).toEqual(Option.none());
+  });
+});
+
+describe("a decision the Conductor made while you were away", () => {
+  /** The Conductor's own decision as the record holds it: a question about
+   *  the work, settled with the pick and the reason, its source `away`. */
+  const own = said(
+    {
+      kind: "picked-and-typed",
+      picked: ["Approve"],
+      text: "It covers every point of the request.",
+    },
+    { id: "p", header: "Plan approval", ask: "away:q1" },
+    "away",
+  );
+  /** ... and the hand-over kolu appends beside it: the setup's on-green,
+   *  answered from away, with its own ask. */
+  const handedOver: Settled = {
+    ...onGreenAsked({ id: "g", ask: "away:on-green:q1" }),
+    kind: "settled",
+    answer: { how: "answered", at: AT, from: "away", value: "hand-over" },
+  };
+  const night = work({
+    decisions: [own, handedOver],
+    events: [
+      event({ kind: "answered", by: "agent", ask: "away:q1" }),
+      event({ kind: "answered", by: "kolu", ask: "away:on-green:q1" }),
+    ],
+  });
+
+  it("says WHO decided it, never `from the away`", () => {
+    expect(answerSource(own)).toEqual(
+      Option.some("decided by the Conductor while you were away"),
+    );
+    // The hand-over is kolu's doing, not an answer anybody gave: it says so
+    // rather than reading as another of the Conductor's picks.
+    expect(answerSource(handedOver)).toEqual(
+      Option.some(
+        "set by kolu: the Conductor decided something here while you were away",
+      ),
+    );
+    // Every other source is untouched.
+    expect(answerSource(picked("Approve"))).toEqual(
+      Option.some("from the chat"),
+    );
+  });
+
+  it("carries `away` on the card's row, with the answer as recorded", () => {
+    const row = decisionRows(night).find((one) => one.topic.kind === "work");
+    expect(row?.from).toEqual(Option.some("away"));
+    expect(row?.label).toBe("Plan approval");
+    expect(answerWords(own)).toBe(
+      "Approve · It covers every point of the request.",
+    );
+  });
+
+  it("never says `You:` on the timeline for an answer you did not give", () => {
+    expect(words(night, event({ kind: "answered", ask: "away:q1" }))).toBe(
+      "Conductor, while you were away: Approve · It covers every point of the request.",
+    );
+    // kolu's own row reads as kolu's, in the words the rest of the card uses
+    // for on green.
+    expect(
+      words(
+        night,
+        event({ kind: "answered", by: "kolu", ask: "away:on-green:q1" }),
+      ),
+    ).toBe("kolu: hand over");
+    // A person's answer still reads as theirs.
+    const mine = work({
+      decisions: [picked("Approve", { id: "p", header: "Plan approval" })],
+    });
+    expect(words(mine, event({ kind: "answered", ask: "ask-1" }))).toBe(
+      "You: Approve",
+    );
   });
 });

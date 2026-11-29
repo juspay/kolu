@@ -16,6 +16,7 @@
 
 import {
   DEFAULT_CONDUCTOR_STATE,
+  type ConductorAway,
   type ConductorState,
 } from "kolu-common/conductor";
 import { type Accessor, createMemo } from "solid-js";
@@ -48,6 +49,21 @@ export const useConductorFacts = createSharedRoot<Accessor<ConductorState>>(
     return () => cell() ?? DEFAULT_CONDUCTOR_STATE;
   },
 );
+
+/** IS THE HUMAN AWAY, and since when — the ONE derivation every surface that
+ *  marks the conversation reads: the header's switch, the chrome bar's tab,
+ *  the phone's sheet entry and the bell. A mode that changes who answers a
+ *  question must say the same thing wherever it is drawn, which it can only
+ *  do if there is one reading of it.
+ *
+ *  A memo over the cell's own field, so a tab wakes when the switch flips and
+ *  not when a row lands. */
+export const useConductorAway = createSharedRoot<
+  Accessor<ConductorAway | null>
+>(() => {
+  const facts = useConductorFacts();
+  return createMemo(() => facts().away);
+});
 
 /** The open questions' ids, as the cell gives them — the conversation's own
  *  (`ownAsks`) apart from those about a piece of work (`workAsks`) — or

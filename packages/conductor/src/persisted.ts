@@ -37,7 +37,7 @@
  *    them, so a click rewrites a small record and republishes nothing else;
  *    an entry lives exactly as long as its work.
  *
- * WHAT IS IN THE CONVERSATION'S RECORD, and why each of the four:
+ * WHAT IS IN THE CONVERSATION'S RECORD, and why each of them:
  *
  *  - `sessionId` — the agent's own id for the conversation, replayed with
  *    `session/load`. It means nothing to any other agent, so a stored id is
@@ -61,6 +61,10 @@
  *    (`host/id`). Membership only; every live fact about those terminals is
  *    read from that host's `terminals` collection, so a stale row cannot
  *    outlive the terminal it names.
+ *  - `away` — whether the human is away, and since when. About the person,
+ *    not the session: restored whatever happened to the conversation, and
+ *    kept across `New session`. A decoding default (`null`), so a record
+ *    written before it existed reads as "here" and needs no rung.
  *
  * WHAT IS DELIBERATELY NOT HERE: the phase, the usage, the roster, the open
  * asks, the sign-in attempt. Every one of them is a fact about a subprocess
@@ -69,6 +73,7 @@
  */
 
 import {
+  ConductorAwaySchema,
   type ConductorRow,
   ConductorRowSchema,
   type ConductorState,
@@ -77,7 +82,7 @@ import {
 import { EMPTY_MEMORY, MemorySchema } from "kolu-common/conductorMemory";
 import { WorkCodeViewSchema } from "kolu-common/works";
 import type { CellStore } from "@kolu/surface/server";
-import { Result, Schema } from "effect";
+import { Effect, Result, Schema } from "effect";
 import {
   InvalidWorkStore,
   memberSchemaWith,
@@ -116,6 +121,11 @@ export const PersistedConductorSchema = Schema.Struct({
    *  taught a chat already in progress again — the standing prompt, in the
    *  middle of the conversation, on every upgrade and every crash. */
   taught: Schema.Boolean,
+  /** Whether the human is away, and since when — `null` while they are
+   *  here, and for a record saved before Away existed. */
+  away: Schema.NullOr(ConductorAwaySchema).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
 });
 
 /** The record as a value. Derived from the schema rather than declared beside
@@ -129,6 +139,7 @@ export const EMPTY_PERSISTED_CONDUCTOR: PersistedConductor = {
   model: null,
   fleet: [],
   taught: false,
+  away: null,
 };
 
 /** THE TRANSCRIPT FILE'S BODY — the rows, and nothing else.
@@ -577,6 +588,7 @@ export function persistedFrom(
     model: state.model?.id ?? null,
     fleet: state.fleet,
     taught,
+    away: state.away,
   };
 }
 

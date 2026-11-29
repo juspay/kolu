@@ -72,6 +72,7 @@ import type {
 } from "./memory.ts";
 import {
   type FleetWatchJoin,
+  type FleetWorkAsked,
   type FleetWorkMemberRow,
   type FleetWorkOpened,
   type FleetWorkRow,
@@ -689,6 +690,9 @@ function fakeWorks(): FleetWorks & {
     work: string;
     questions: Parameters<FleetWorks["ask"]>[1];
   }[];
+  /** What the next `ask` answers — the human here by default; a case about
+   *  Away sets what kolu-server would answer while they are away. */
+  answering: FleetWorkAsked | null;
   readonly notes: { work: string; text: string }[];
   /** What a waterfall role of a seeded work starts on — what `startOf`
    *  answers once kolu-server has judged the saved setup against its offer
@@ -857,8 +861,9 @@ function fakeWorks(): FleetWorks & {
     },
     ask: (work: string, questions: Parameters<FleetWorks["ask"]>[1]) => {
       asks.push({ work, questions });
-      return { ask: `ask:${works.size}` };
+      return self.answering ?? { kind: "here", ask: `ask:${works.size}` };
     },
+    answering: null as FleetWorkAsked | null,
     join(
       ref: string,
       work: string,
@@ -1612,6 +1617,17 @@ describe("the conductor's pieces of work", () => {
       ["R60", "work_ask", /any of them settles/],
       ["R62", "work_ask", /reasoning about the choice in your PROSE/],
       ["R63", "work_ask", /`header` of two or three words/],
+      // What `whenAway` is and what the tool does with it — the script
+      // says only the reasons ("While the human is away").
+      ["R113", "work_ask", /EVERY QUESTION CARRIES `whenAway`/],
+      ["R113", "work_ask", /`decide` that is not among the options is refused/],
+      [
+        "R114",
+        "work_ask",
+        /comes back under `decided`, and you act on it in the same turn/,
+      ],
+      ["R114", "work_ask", /comes back under `held`/],
+      ["R115", "work_ask", /the next `decide` is held as `spend`/],
       ["R65", "work_ask", /Give `file`/],
       ["R50", "agent_say", /"began-working"/],
       ["R52", "agent_say", /REFUSED, never guessed/],
@@ -2460,6 +2476,10 @@ describe("the conductor's pieces of work", () => {
             question: "Approve the plan?",
             options: ["approve", "revise"],
             file: ".waterfall/plan.md",
+            whenAway: {
+              decide: ["approve"],
+              because: "It covers the request.",
+            },
           },
         ],
       },
@@ -2487,6 +2507,11 @@ describe("the conductor's pieces of work", () => {
             options: ["approve", "revise"],
             multiple: false,
             file: { kind: "file", path: ".waterfall/plan.md" },
+            whenAway: {
+              kind: "decide",
+              picked: ["approve"],
+              because: "It covers the request.",
+            },
           },
         ],
       },
@@ -2509,6 +2534,7 @@ describe("the conductor's pieces of work", () => {
             question: "What now?",
             options: ["retry", "revert"],
             multiple: true,
+            whenAway: { hold: "spend" },
           },
         ],
       },
@@ -2521,8 +2547,128 @@ describe("the conductor's pieces of work", () => {
         options: ["retry", "revert"],
         multiple: true,
         file: { kind: "none" },
+        whenAway: { kind: "hold", why: "spend" },
       },
     ]);
+  });
+
+  describe("`work_ask`'s whenAway", () => {
+    const QUESTION = {
+      header: "Plan approval",
+      question: "Approve the plan?",
+      options: ["approve", "revise"],
+    };
+
+    it.each([
+      ["without whenAway", QUESTION],
+      [
+        "with both arms",
+        {
+          ...QUESTION,
+          whenAway: { decide: ["approve"], because: "Fine.", hold: "merge" },
+        },
+      ],
+      [
+        "with a decide and no reason",
+        { ...QUESTION, whenAway: { decide: ["approve"] } },
+      ],
+      [
+        "with a reason of two lines",
+        { ...QUESTION, whenAway: { decide: ["approve"], because: "One\ntwo" } },
+      ],
+      [
+        "with a reason not on the list",
+        { ...QUESTION, whenAway: { hold: "tired" } },
+      ],
+    ])("refuses a question %s, and asks nothing", async (_, question) => {
+      const { fleet } = twoHostFleet();
+      const works = fakeWorks();
+      works.seed("work:1");
+      const mcp = await servedFleet(fleet.hosts, works);
+      const res = await mcp.callTool({
+        name: "work_ask",
+        arguments: { work: "work:1", questions: [question] },
+      });
+      expect(res.isError).toBe(true);
+      expect(works.asks).toEqual([]);
+    });
+
+    it("answers, while the human is away, what was decided and what was held", async () => {
+      const { fleet } = twoHostFleet();
+      const works = fakeWorks();
+      works.seed("work:1");
+      works.answering = {
+        kind: "away",
+        ask: "ask:held",
+        decided: [
+          { ask: "away:q1", header: "Plan approval", picked: ["approve"] },
+        ],
+        held: [
+          { header: "Deploy trial", why: "only-you", bound: false },
+          { header: "Retry", why: "spend", bound: true },
+        ],
+        handedOver: true,
+      };
+      const mcp = await servedFleet(fleet.hosts, works);
+      const res = await mcp.callTool({
+        name: "work_ask",
+        arguments: {
+          work: "work:1",
+          questions: [{ ...QUESTION, whenAway: { hold: "only-you" } }],
+        },
+      });
+      expect(res.isError ?? false, JSON.stringify(res.content)).toBe(false);
+      const asked = res.structuredContent as {
+        ask: string;
+        decided: ReadonlyArray<unknown>;
+        held: ReadonlyArray<unknown>;
+        said: string;
+      };
+      expect(asked.ask).toBe("ask:held");
+      expect(asked.decided).toHaveLength(1);
+      expect(asked.held).toHaveLength(2);
+      // Decided: nobody was asked, act on it in this turn.
+      expect(asked.said).toMatch(/Nobody was asked/);
+      expect(asked.said).toMatch(/Act on it in this turn/);
+      // Held: never wait, never decide, never ask again.
+      expect(asked.said).toMatch(/Do not wait for it/);
+      expect(asked.said).toMatch(/do not ask it again/);
+      // The bound, and the hand-over.
+      expect(asked.said).toMatch(/held as `spend`/);
+      expect(asked.said).toMatch(/hands over on green/);
+      expect(asked.said).not.toContain("END YOUR TURN");
+    });
+
+    it("answers with no ask when every question was decided", async () => {
+      const { fleet } = twoHostFleet();
+      const works = fakeWorks();
+      works.seed("work:1");
+      works.answering = {
+        kind: "away",
+        ask: null,
+        decided: [
+          { ask: "away:q1", header: "Plan approval", picked: ["approve"] },
+        ],
+        held: [],
+        handedOver: false,
+      };
+      const mcp = await servedFleet(fleet.hosts, works);
+      const res = await mcp.callTool({
+        name: "work_ask",
+        arguments: {
+          work: "work:1",
+          questions: [
+            {
+              ...QUESTION,
+              whenAway: { decide: ["approve"], because: "Fine." },
+            },
+          ],
+        },
+      });
+      const asked = res.structuredContent as Record<string, unknown>;
+      expect(asked).not.toHaveProperty("ask");
+      expect(asked.said).not.toMatch(/Held for the human/);
+    });
   });
 
   it("`work_note` writes one line on the timeline and nothing else", async () => {

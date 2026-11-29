@@ -632,6 +632,12 @@ export function implementKoluSurface(deps: KoluSurfaceDeps) {
           handOver(() => liveServerConductor().stopWork(input.work, "you")),
         reopenWork: ({ input }: { input: { work: string } }) =>
           handOver(() => liveServerConductor().reopenWork(input.work)),
+        // THE AWAY SWITCH, bound beside them for the same reason: it moves
+        // kolu's own state and asks the agent nothing, so a person can leave
+        // (or come back) while the conversation is down. It refuses nothing;
+        // anything thrown is a defect and dies loudly.
+        setAway: ({ input }: { input: { on: boolean } }) =>
+          Effect.sync(() => liveServerConductor().setAway(input.on)),
         // WHERE A PERSON LEFT A WORK'S CODE VIEW, bound beside them for the
         // same reason: it writes a record and asks the agent nothing. A work
         // kolu does not hold is the work's own refusal, carried whole.

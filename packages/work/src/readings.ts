@@ -20,6 +20,7 @@ import type {
   MergeState,
   PrLink,
   PrOpenedDraft,
+  Settled,
   WaterfallRole,
   Work,
   WorkEvent,
@@ -31,6 +32,28 @@ export const decisionsOfAsk = (
   work: Work,
   ask: string,
 ): ReadonlyArray<Decision> => work.decisions.filter((one) => one.ask === ask);
+
+/** A QUESTION ABOUT THE WORK THE CONDUCTOR DECIDED ITSELF while the human
+ *  was away — answered `from: "away"`, with what it picked and why. */
+export type OwnDecision = Extract<Settled, { readonly topic: "work" }> & {
+  readonly answer: { readonly how: "answered"; readonly from: "away" };
+};
+
+/** THE CONDUCTOR'S OWN DECISIONS ON THIS WORK since a moment — the Away
+ *  period that began then — oldest first. What the bound on them counts,
+ *  and what the summary on the human's return lists. */
+export const ownDecisionsSince = (
+  work: Work,
+  since: string,
+): ReadonlyArray<OwnDecision> =>
+  work.decisions.filter(
+    (one): one is OwnDecision =>
+      one.topic === "work" &&
+      one.kind === "settled" &&
+      one.answer.how === "answered" &&
+      one.answer.from === "away" &&
+      one.at >= since,
+  );
 
 /** THE PR, as the timeline last said it — what an observation is compared
  *  against so a PR seen from two members is recorded once, and what a

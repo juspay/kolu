@@ -116,6 +116,11 @@ export const AMBIENT_TIPS: readonly Tip[] = [
     doc: "conductor",
   },
   {
+    id: "amb-conductor-away",
+    text: "Press Away in the conductor's header before you leave: it decides the questions it can — each one recorded on the work, tagged as decided while away — and holds the ones only you may answer. Turn it off when you are back and it writes you one summary of both",
+    doc: "conductor",
+  },
+  {
     id: "amb-host-map",
     text: `Set KOLU_PADI_HOST=localhost,you@box to work across machines — a host strip appears in the top bar; click a host to switch the whole canvas to it live (no reload), each tab carrying that machine's whole attention summary, and ${formatKeybind(ACTIONS.openHostSwitcher.keybind)} then Enter hops back to the machine you came from`,
     doc: "remote-hosts",

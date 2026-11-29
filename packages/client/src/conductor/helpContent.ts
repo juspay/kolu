@@ -143,6 +143,12 @@ export function helpSections(
           screen("Conductor"),
           text(" tab’s badge is violet until you do"),
         ],
+        [
+          screen("Away"),
+          text(
+            " in the header: it decides what it can while you are gone, and holds the rest",
+          ),
+        ],
       ],
     },
     {

@@ -30,10 +30,14 @@ import type {
   ConductorWorkAskStanding,
 } from "kolu-common/conductor";
 import {
+  type AboutWorkQuestion,
   answerAsk,
   type AnsweredFromFace,
   type AskReply,
   askQuestions,
+  askWhileAway,
+  type AwayDecided,
+  type AwayHeld,
   dropQuestions,
   hasOpenAsk,
   isPut,
@@ -110,6 +114,27 @@ export const askFields = (
     }
   });
 
+/** THE MESSAGE a set of questions about a work is said under in the chat:
+ *  one question IS the message — a heading repeating the only question under
+ *  it is a row that says everything twice — and several go under the work. */
+export const askMessage = (
+  title: string,
+  questions: ReadonlyArray<AboutWorkQuestion>,
+): string =>
+  questions.length === 1
+    ? (questions[0]?.question ?? title)
+    : `About «${title}»`;
+
+/** WHAT A CALL PUT WHILE THE HUMAN IS AWAY DID: what was decided (each
+ *  under its own ask), what was held (asked under `ask`, when anything was)
+ *  and whether the work now hands over on green. */
+export interface PutAway {
+  readonly ask: string;
+  readonly decided: ReadonlyArray<AwayDecided>;
+  readonly held: ReadonlyArray<AwayHeld>;
+  readonly handedOver: boolean;
+}
+
 /** WHAT A REPLY DID TO AN ASK — the sum every face and the Conductor itself
  *  branch on.
  *
@@ -139,6 +164,17 @@ export interface Asking {
     message: string,
     questions: ReadonlyArray<Question>,
   ) => { readonly ask: string; readonly asked: boolean };
+  /** Put questions about a work WHILE THE HUMAN IS AWAY since `since` —
+   *  `kolu-work`'s one door ({@link askWhileAway}). A decided question is
+   *  recorded as the Conductor's own and SAID NOWHERE: no row in the chat,
+   *  no news, nothing rings. The held ones are one ordinary ask, said in the
+   *  chat as any question is. The caller has checked every `whenAway`. */
+  readonly putAway: (
+    work: string,
+    title: string,
+    questions: ReadonlyArray<AboutWorkQuestion>,
+    since: string,
+  ) => PutAway;
   /** The human's reply to one ask, from wherever they gave it — a DECLINE
    *  settles the whole of it, an ANSWER settles the questions it gives a
    *  value for and leaves the rest asked. Answers {@link Answered}. What the
@@ -204,6 +240,35 @@ export const asking = (deps: AskingDeps): Asking => {
           return { ask, asked };
         },
       });
+    },
+
+    putAway: (id, title, questions, since) => {
+      const at = nowIso();
+      const ask = `ask:${crypto.randomUUID()}`;
+      const work = Option.getOrThrowWith(
+        deps.store.get(id),
+        () =>
+          new Error(
+            `asking.putAway: no work ${JSON.stringify(id)} — the caller found it open before it got here`,
+          ),
+      );
+      const asked = askWhileAway(work, { ask, questions, since, at });
+      if (asked.kind === "refused")
+        throw new Error(
+          "asking.putAway: a `whenAway` with a fault reached the record — the caller checks every one before it gets here",
+        );
+      // WRITTEN BEFORE ANYTHING CAN ANSWER IT, as `put` is.
+      deps.store.save(id, asked.work);
+      const held = asked.held.map((one) => one.question);
+      if (held.length > 0)
+        deps.said(ask, id, askMessage(title, held), askFields(held));
+      deps.store.changed();
+      return {
+        ask,
+        decided: asked.decided,
+        held: asked.held,
+        handedOver: asked.handedOver,
+      };
     },
 
     answer: ({ id, work, ask, from, reply }) => {

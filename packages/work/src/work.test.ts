@@ -144,6 +144,7 @@ const aboutWork = (
   options,
   multiple: false,
   file: { kind: "none" },
+  whenAway: { kind: "hold", why: "only-you" },
 });
 
 const ALL_SETUP: ReadonlyMap<string, ReadonlyArray<string>> = new Map([

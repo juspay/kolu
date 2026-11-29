@@ -24,6 +24,7 @@ import MemoryChip from "./memory/MemoryChip";
 import { helpSheet } from "./helpContent";
 import { useShown } from "../ui/shown";
 import { compactsTip } from "./compactsTip";
+import { useConductor } from "./useConductor";
 import { tokens } from "./tokens";
 
 /** NO PHASE CHIP HERE. What the conversation is doing moved to the ONE status
@@ -59,6 +60,22 @@ const ConductorHeader: Component<{
   });
   const usage = () => props.state.usage;
   const identity = () => props.state.identity;
+  const conductor = useConductor();
+  /** Away, as this row draws it — off the state the pane already hands in,
+   *  the same field every other face reads. */
+  const away = () => props.state.away;
+  /** WHAT THE SWITCH DOES, and — while it is on — since when, on the
+   *  BROWSER'S clock: the server stamps an instant and knows nothing of the
+   *  time zone the person reads it in. */
+  const awayTip = (): string => {
+    const on = away();
+    return on === null
+      ? "Turn on before you leave: the Conductor decides what it can and holds the rest for you."
+      : `Away since ${new Date(on.since).toLocaleTimeString(undefined, {
+          hour: "numeric",
+          minute: "2-digit",
+        })}. Press when you are back.`;
+  };
   /** KNOWN signed in — which only changes what the menu's door is CALLED. The
    *  cell's rule is that silence is not logged out, so `null` reads as
    *  `Sign in…`: an agent that never said is one a person may still have to
@@ -142,6 +159,32 @@ const ConductorHeader: Component<{
         {props.state.model?.name ?? props.state.agentName}
       </button>
       <div class="flex-1" />
+      {/* THE AWAY SWITCH — the one control on this row that changes WHO
+          ANSWERS a question, so it stands on the row a person reads before
+          they speak, and it says which way it is at rest rather than only in
+          its tip. One press each way, no confirm: nothing happens until the
+          next question, and every decision it leads to is recorded and
+          marked on the work. */}
+      <Tip class="flex items-center" label={awayTip()}>
+        <button
+          type="button"
+          role="switch"
+          data-testid="conductor-away"
+          aria-checked={away() !== null}
+          aria-label="Away"
+          // ON is the conductor's own theme token, filled; OFF is the
+          // outline every quiet chip on this row wears. No hex here: a raw
+          // colour is one that is wrong in one of the two themes.
+          class={
+            away() === null
+              ? "cursor-pointer rounded-full border border-edge px-2 py-px text-fg-3 hover:text-fg"
+              : "cursor-pointer rounded-full border border-conductor bg-conductor px-2 py-px font-semibold text-surface-0"
+          }
+          onClick={() => conductor.setAway(away() === null)}
+        >
+          Away
+        </button>
+      </Tip>
       <MemoryChip />
       <Show when={usage()}>
         {(u) => (
