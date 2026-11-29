@@ -103,10 +103,11 @@ export type SshProv = "probing" | "provisioning";
  *     shutdown; it stays the budget because it still bounds that case.
  *   -  30_000ms — the endpoint's `socketReadyMs`: the replacement daemon binding
  *     its socket.
- *   -  30_000ms — the same again, NESTED: a daemon that converges a child of its
- *     own before it binds (padi's kaval) takes its own `socketReadyMs` first, so
- *     its spawner waits twice. padi derives that larger budget
- *     (`PADI_SOCKET_READY_MS`), and this sum must cover it.
+ *   -  30_000ms — the nested part of a daemon that converges a child of its own
+ *     before it binds (padi's kaval): one silence bound plus one kill ceiling,
+ *     which is exactly `PADI_SOCKET_READY_MS` minus its own
+ *     `DEFAULT_SOCKET_READY_MS`. padi derives that larger budget, and this sum
+ *     must cover it.
  *   -  25_000ms — `UNSPEAKABLE_SILENCE_MS`: the probe's silence deadline, the
  *     longest a single classification pass can take before it decides.
  *   -  10_000ms — `frontDaemonOverStdio`'s `DEFAULT_DAEMON_WAIT_MS`: the front
