@@ -1,19 +1,12 @@
-/** THE KEYBOARD FOLLOWS A HAND-OVER — the moment a terminal becomes the
- *  person's, wherever **Take over** was pressed, the screen in front of them
- *  takes the keys.
+/** THE KEYBOARD FOLLOWS A HAND-OVER: when a terminal passes from the
+ *  conductor to you, the screen in front of you takes the keys — one policy
+ *  for both views of a terminal (`../LivePane.tsx`, `./TerminalPeek.tsx`).
  *
- *  One policy, one spelling, for both views of a terminal (`../LivePane.tsx`,
- *  `./TerminalPeek.tsx`). The DECISION is derived here, because `driver`
- *  alone cannot say it: only the step FROM the conductor TO you is a
- *  hand-over, and a driver write that is not one must move nothing. So the
- *  fold mints a record per driver write and the COUNT is a memo of its own —
- *  an edge the effect below can be woken by without carrying a value.
- *
- *  THE ACT IS A DOM ACT, written where it is made: the arm takes no value and
- *  the focus it moves comes from the DOM, which is why a view whose screen
- *  reports its focus back into reactive state sees `EFFECT_RELAY_TEAR` graded
- *  `info` for as long as it repeats, and a view whose screen reports nowhere
- *  sees nothing at all. `defer`: a view's first frame is nobody's hand-over.
+ *  Only the step FROM the conductor TO you is a hand-over, so the decision is
+ *  a fold that counts those steps, and the effect wakes on the count without
+ *  carrying a value. The act is a DOM act made inline: a view whose screen
+ *  reports its focus back into reactive state sees the ledgered `info`
+ *  `EFFECT_RELAY_TEAR`. `defer`: a view's first frame is nobody's hand-over.
  */
 
 import { type Accessor, createEffect, createMemo, untrack } from "solid-js";

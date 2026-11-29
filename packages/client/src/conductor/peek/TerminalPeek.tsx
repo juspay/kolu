@@ -28,12 +28,7 @@ import { createScreenReport } from "./createScreenReport";
 import { createHandOverFocus } from "./handOverFocus";
 import PeekTerminal from "./PeekTerminal";
 import { TerminalControls, TerminalStatusLine } from "./TerminalHead";
-import {
-  fitFontSize,
-  peekNatural,
-  peekPans,
-  peekWindowSize,
-} from "./peekSize";
+import { fitFontSize, peekNatural, peekPans, peekWindowSize } from "./peekSize";
 import {
   closePeek,
   keyRaisesLockOffer,
@@ -75,16 +70,13 @@ const TerminalPeek: Component = () => {
   );
 };
 
-
 const PeekWindow: Component<{ target: PeekTarget }> = (props) => {
   const name = useMemberName();
   const ref = fleetTerminalRef(props.target.host, props.target.id);
   const members = useWorkMembers();
   const tabs = createMemo(() =>
-    peekTabs(
-      members(),
-      ref,
-      (host, id) => hasLiveArm(fleetTerminalStanding(host, id)),
+    peekTabs(members(), ref, (host, id) =>
+      hasLiveArm(fleetTerminalStanding(host, id)),
     ),
   );
   const standing = createMemo(() =>

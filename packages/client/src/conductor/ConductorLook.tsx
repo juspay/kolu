@@ -29,10 +29,7 @@ const ConductorLook: Component<{
   // alive behind a host tab must not spend that one announcement on a toast
   // over somebody's terminal, so it waits until the conversation is the
   // view being read.
-  useTips().announceTip(
-    CONTEXTUAL_TIPS.conductorLook,
-    () => shown() && live(),
-  );
+  useTips().announceTip(CONTEXTUAL_TIPS.conductorLook, () => shown() && live());
 
   const status = createMemo(() => terminalStatus(standing()));
 

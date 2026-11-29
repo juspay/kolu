@@ -125,5 +125,3 @@ export const activeScope: Accessor<HostScope | undefined> = () =>
 export function hostScopeOf(host: HostKey): HostScope | undefined {
   return scopes().get(host);
 }
-
-

@@ -257,7 +257,7 @@ export const DEFERRAL_ALLOWLIST: readonly DeferralAllowance[] = [
     path: "packages/client/src/useDeepLinks.ts",
     deferral: "setTimeout",
     body: '() => { if (useWorkAt(link.work) !== undefined) return; toast.error( "That piece of work isn\'t in kolu — it may have finished and been let go.", ); }',
-    why: "the membership bound: a deep link whose work never lands is given up on, loudly, at a stated time. The question is answered AT expiry by asking the works mirror itself — a work that is there returns silently — so no plain copy of \"already answered\" exists, and the arm hands back the cleanup that clears the timer when the link is superseded.",
+    why: 'the membership bound: a deep link whose work never lands is given up on, loudly, at a stated time. The question is answered AT expiry by asking the works mirror itself — a work that is there returns silently — so no plain copy of "already answered" exists, and the arm hands back the cleanup that clears the timer when the link is superseded.',
   },
   {
     path: "packages/client/src/useDeepLinks.ts",

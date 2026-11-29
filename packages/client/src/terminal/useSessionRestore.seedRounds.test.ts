@@ -156,7 +156,11 @@ it("seeds three restores with no reader left torn", async () => {
     // writes, not a plain signal.
     const wire = createHostWire(LOCAL_HOST);
     const restore = createSessionRestore(wire.terminalKeys);
-    const view = createViewState(LOCAL_HOST, wire, createBootPick(wire, restore));
+    const view = createViewState(
+      LOCAL_HOST,
+      wire,
+      createBootPick(wire, restore),
+    );
     held.scope = { view, wire, restore };
     const store = useTerminalStore();
     const subPanel = useSubPanel();

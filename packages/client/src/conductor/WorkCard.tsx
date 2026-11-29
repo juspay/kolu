@@ -51,11 +51,9 @@ import {
 } from "kolu-work";
 import type { JSX } from "@solidjs/web";
 import {
-  type Accessor,
   type Component,
   createEffect,
   createMemo,
-  createSignal,
   For,
   Match,
   onCleanup,

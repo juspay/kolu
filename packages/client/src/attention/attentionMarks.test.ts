@@ -80,18 +80,18 @@ function fixture(initial: Partial<Omit<HostMarks, "unseenFinished">> = {}) {
   const [liveIds, setLiveIds] = createSignal(frame().liveIds);
   leaseHost(HOST, {
     facts: () => ({
-    get byClass() {
-      return byClass();
-    },
-    get liveIds() {
-      return liveIds();
-    },
-    get live() {
-      return frame().live;
-    },
-    get reported() {
-      return frame().reported;
-    },
+      get byClass() {
+        return byClass();
+      },
+      get liveIds() {
+        return liveIds();
+      },
+      get live() {
+        return frame().live;
+      },
+      get reported() {
+        return frame().reported;
+      },
     }),
   });
   setHostMarked(HOST, true);

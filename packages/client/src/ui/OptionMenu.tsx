@@ -13,13 +13,7 @@
  *  not a popover, so it shares no chrome with this panel. The panel-chrome
  *  itself is shared via `surface()`. */
 
-import {
-  createEffect,
-  createUniqueId,
-  For,
-  Show,
-  untrack,
-} from "solid-js";
+import { createEffect, createUniqueId, For, Show, untrack } from "solid-js";
 
 import { Portal, type JSX } from "@solidjs/web";
 import { refWithRelease } from "./refWithRelease";

@@ -211,7 +211,6 @@ export function joinDerivedLandings(
     });
 }
 
-
 /** The written half as the last session left it on disk. A corrupt or absent
  *  value floors to an empty trail, with the same warning every pref gives. */
 function hydrateVisits(): VisitEntry[] {

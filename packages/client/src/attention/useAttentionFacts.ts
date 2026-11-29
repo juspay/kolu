@@ -155,8 +155,9 @@ export const useAttentionFacts = createSharedRoot(() => {
         { name: "attentionFacts.byClass" },
       );
       // The live set is a store array too, so it is copied the same way.
-      const liveCopy = copyKeys("attentionFacts.liveCopy", () =>
-        activity() ?? NO_IDS,
+      const liveCopy = copyKeys(
+        "attentionFacts.liveCopy",
+        () => activity() ?? NO_IDS,
       );
       const liveIds = createMemo(
         (previous: readonly TerminalId[] = []): readonly TerminalId[] =>
@@ -172,18 +173,18 @@ export const useAttentionFacts = createSharedRoot(() => {
       );
       leaseHost(encHost, {
         facts: () => ({
-        get reported() {
-          return reported();
-        },
-        get byClass() {
-          return byClass();
-        },
-        get liveIds() {
-          return liveIds();
-        },
-        get live() {
-          return live();
-        },
+          get reported() {
+            return reported();
+          },
+          get byClass() {
+            return byClass();
+          },
+          get liveIds() {
+            return liveIds();
+          },
+          get live() {
+            return live();
+          },
         }),
         index: createAttentionIndex(byClass, liveIds),
       });

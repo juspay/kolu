@@ -51,7 +51,6 @@ import {
   activeTileOf,
   parentEdgeFromPlacement,
   type TerminalFocus,
-  type LivePlacement,
 } from "../terminal/focusedTerminal";
 import { descendantsByRoot } from "../terminal/terminalTree";
 import type { HostCensus } from "./createHostWire";
@@ -571,8 +570,6 @@ export function createViewState(
     pendingAutoSwitch = undefined;
     return taken.target;
   }
-
-
 
   function reset(): void {
     // This factory owns ONLY reset-on-close-all state — the selection facts

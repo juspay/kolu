@@ -1,28 +1,19 @@
-/** A DERIVATION LENT UP TO MODULE STATE FOR THE LENGTH OF A MOUNT.
+/** A DERIVATION LENT UP TO MODULE STATE FOR THE LENGTH OF A MOUNT: a fact a
+ *  mounted view derives and another face reads (the composer's completion
+ *  menu, the peek's keyboard, the conversation's typed reply). The view hands
+ *  up the derivation, not a copy of its answer — a relayed copy lands a flush
+ *  late — and takes it back when it goes.
  *
- *  Some facts are a mounted view's to derive and another face's to read: is
- *  the composer's completion menu open, is the peek's terminal taking the
- *  keyboard, what reply did the open conversation finish on. The view hands
- *  up the DERIVATION and not a copy of its answer — a relayed value lands a
- *  flush behind the thing it is about, which is the very race a fact two
- *  components read exists to settle — and takes it back when it goes.
+ *  - BOXED: `createSignal`'s function form is a writable memo, so an accessor
+ *    is carried as a value.
+ *  - REGISTERED FROM `onSettled` under the lender's owner, inside the same
+ *    flush as its body, so no reader waits a frame.
+ *  - TAKEN BACK BY IDENTITY: a replacing view settles before the old one's
+ *    cleanup runs, so the cleanup drops only its own reading.
  *
- *  Three rules, written once here because each is Solid 2's and not a policy
- *  of whatever is being lent:
- *
- *   - BOXED. `createSignal`'s function form is a writable memo, so an
- *     accessor has to be carried as a value rather than held as one.
- *   - REGISTERED FROM `onSettled` under the lender's own owner, never from
- *     its body: this is module state another face reads, and the settle runs
- *     inside the same flush the body does, so no reader waits a frame for it.
- *   - TAKEN BACK BY IDENTITY. The cleanup drops only the caller's OWN
- *     reading: a view replaced by the next one settles its hand-up before the
- *     old one's cleanup runs, and a blind clear would take the new view's
- *     reading away.
- *
- *  ONE LENDER AT A TIME, the last to register answering. A fact that several
- *  views answer for AT ONCE is a different thing and keeps its own list, with
- *  the address as the key (`conductor/askForm.ts`'s question defaults). */
+ *  One lender at a time, the last to register answering. Several views
+ *  answering at once keep their own list keyed by address
+ *  (`conductor/askForm.ts`). */
 
 import { type Accessor, createSignal, onSettled } from "solid-js";
 

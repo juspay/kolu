@@ -55,7 +55,9 @@ export function createEdgeState<T>(
     (value: T | ((was: T) => T)) => {
       setState((prev) => {
         const next =
-          typeof value === "function" ? (value as (was: T) => T)(prev.value) : value;
+          typeof value === "function"
+            ? (value as (was: T) => T)(prev.value)
+            : value;
         return same(next, prev.value) ? prev : { ...prev, value: next };
       });
     },

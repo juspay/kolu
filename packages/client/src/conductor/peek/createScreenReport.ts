@@ -1,24 +1,14 @@
-/** WHAT THE SCREEN REPORTS, HELD — the state both views of a terminal keep
- *  out of `PeekTerminal`'s upward report, and nothing about either view's
- *  layout.
+/** WHAT THE SCREEN REPORTS, HELD: the state both views of a terminal (a live
+ *  pane, `../LivePane.tsx`; the peek window, `./TerminalPeek.tsx`) keep out
+ *  of `PeekTerminal`'s upward report — its grid, the cell and pad it
+ *  measured, the cell at the base font, its phase and its keyboard door.
+ *  Nothing about either view's layout lives here. The report runs one way, up
+ *  from the screen (`../baseCellPeers.test.tsx`), so two peers of one
+ *  terminal cannot drive each other.
  *
- *  A live pane (`../LivePane.tsx`) and the peek window (`./TerminalPeek.tsx`)
- *  mount the same screen and hold the same five things out of it: the grid it
- *  draws at, the cell and the pad it measured, the cell AT THE BASE FONT, the
- *  phase it is in, and its keyboard door. The report runs ONE WAY — the
- *  screen calls up into the view that mounted it and reads nothing back
- *  (`PeekTerminal.tsx`, `../baseCellPeers.test.tsx`) — so two peers of one
- *  terminal cannot drive each other, and that is a fact about the report, not
- *  about either view. What each view does with the answers (how it lays the
- *  screen out, what it offers, which head it draws) is its own.
- *
- *  THE SIZE IS KEYED TO THE TERMINAL, the measurements are not. A grid is a
- *  fact about the terminal, so it is seeded again — from the record's own arm
- *  — whenever this view is pointed at another one, and the pane can be
- *  (`../LivePane.repoint.test.tsx`). A cell is what one character of the
- *  SCREEN's font takes at the base size, which is the same measurement
- *  whichever terminal is drawn here, and only the screen this view mounted
- *  ever reports into it. */
+ *  The SIZE is keyed to the terminal and seeded again when a pane is pointed
+ *  at another one (`../LivePane.repoint.test.tsx`); the MEASUREMENTS are the
+ *  screen's font, the same whichever terminal is drawn, so they are not. */
 
 import type { TerminalGrid } from "@kolu/xterm-kit/solid";
 import { type Accessor, createSignal } from "solid-js";

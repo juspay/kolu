@@ -91,7 +91,6 @@ interface AuthoredTrail {
 }
 const authoredTrails = new Map<string, AuthoredTrail>();
 
-
 // One-shot create-time geometry slot — a distinct lifecycle from the
 // keyed `pending` store above. `pending` is keyed by tile id (which
 // doesn't exist until the create RPC returns); this is the anonymous
