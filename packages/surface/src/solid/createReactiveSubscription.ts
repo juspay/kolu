@@ -79,15 +79,24 @@ export function createReactiveSubscription<I, T>(
    *  change, so it is an identity no two runs share — the stamp every fact
    *  below carries, and the key the four faces are derived against. The
    *  effect's compute is this memo rather than `inputFn` itself, so the stamp
-   *  the faces read is the very one the running fiber was opened with.
+   *  the faces read is the very one the running fiber was opened with. The
+   *  count is folded from the memo's own prior value, so the memo stays a pure
+   *  function of its tracked read and its last result — the shape
+   *  `TerminalPeek`'s hand-over count already has.
    *
-   *  A NUMBER beside the input, not the memo's own object: what a frame stamps
-   *  a fact with must not be the compute's output value, or Solid reads the
-   *  stream handler's write as the effect copying its own compute into a signal
-   *  (`EFFECT_RELAY_TEAR`, the "derived state kept one flush late" arm). The
-   *  serial is minted by the memo and only ever compared. */
-  let serial = 0;
-  const stamp = createMemo(() => ({ i: inputFn(), seq: ++serial }));
+   *  A NUMBER beside the input, not the memo's own object, is what a frame
+   *  stamps a fact with. THE FACT: when a source's first frame is ready
+   *  synchronously on subscribe, a reader folding this input with the value
+   *  gets two passes per input change — pending, then ready — whichever stamp
+   *  is used, and Solid reports that residue (`info`, then `warn` at the
+   *  third). Both call sites are wire streams whose first frame is never
+   *  synchronous (`surfaceClient.ts`'s stream, `palette/fleetTerminals.ts`),
+   *  so no reader here pays it, and the judges fail loudly if one ever does.
+   *  The serial is minted by the memo and only ever compared. */
+  const stamp = createMemo<{ i: I | null; seq: number }>((prev) => ({
+    i: inputFn(),
+    seq: (prev?.seq ?? 0) + 1,
+  }));
 
   const [framed, setFramed] = createSignal(-1);
   const [failed, setFailed] = createSignal<{
