@@ -5,7 +5,7 @@ import { CONTEXTUAL_TIPS } from "../settings/tips";
 import { useTips } from "../settings/useTips";
 import { useShown } from "../ui/shown";
 import { openPeek } from "./peek/usePeek";
-import { liveArm, STATUS_DOT, terminalStatus } from "./terminalStatus";
+import { hasLiveArm, STATUS_DOT, terminalStatus } from "./terminalStatus";
 
 /** A TERMINAL'S LINE IN THE TRANSCRIPT — how it stands, in words, and
  *  **Look**, which opens the peek on it. A work's own terminal rows are drawn
@@ -18,8 +18,10 @@ const ConductorLook: Component<{
   const standing = createMemo(() =>
     fleetTerminalStanding(props.host, props.id),
   );
-  const live = createMemo(() => liveArm(standing()));
-  const lookable = () => live() !== undefined;
+  /** IS THERE A SCREEN TO LOOK AT, right now — this line is a transcript
+   *  row and not a screen's owner, so there is nothing to hold through a
+   *  `loading` frame (`peek/lookable.ts` is that gate, for a drawn screen). */
+  const live = () => hasLiveArm(standing());
   const shown = useShown();
   // The first agent line with something to look at is the moment Look is
   // worth announcing; the rest of the decision — this surface shows tips,
@@ -70,7 +72,7 @@ const ConductorLook: Component<{
           </Show>
           <Show when={status().doing}>{(doing) => <> · {doing()}</>}</Show>
         </span>
-        <Show when={lookable()}>
+        <Show when={live()}>
           <button
             type="button"
             data-testid="conductor-look-toggle"

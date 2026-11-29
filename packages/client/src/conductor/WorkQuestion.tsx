@@ -45,9 +45,10 @@
  *  this person's last answer on this host, read off the SAVED works
  *  (`setupMemoryOf`) rather than off a conversation — so a new conversation, a
  *  restart and a second tab all offer the same thing — drawn first and
- *  selected, which means one press of Answer sends the whole setup. It is
- *  written into the draft once ({@link seededChips}), which is what keeps
- *  "nobody has touched this" and "they took the pick off" apart.
+ *  selected, which means one press of Answer sends the whole setup. Nothing
+ *  is written into the draft for it ({@link askChips}): the default is
+ *  published by the question drawing it and READ through the draft, which is
+ *  what keeps "nobody has touched this" and "they took the pick off" apart.
  *
  *  Drafts are kept per ask (`./drafts`), so half-filling a form, opening the
  *  plan and coming back does not lose the pick — and the draft is shared by
@@ -77,7 +78,7 @@ import {
   draftOf,
   forgetAskFields,
   pickOnly,
-  seededChips,
+  askChips,
   typedDraftOf,
   typedKey,
   typeOnly,
@@ -233,7 +234,7 @@ const WorkQuestion: Component<{
         (decision.options as ReadonlyArray<string>).includes(want.value),
       );
     };
-    const chips = seededChips(
+    const chips = askChips(
       () => props.ask,
       () => one.decision.id,
       () => one.decision.options.map(askOption),

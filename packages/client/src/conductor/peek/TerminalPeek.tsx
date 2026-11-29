@@ -23,7 +23,7 @@ import { inputAllowedAt, personInputAt } from "../personInput";
 import WorkLock from "../WorkLock";
 import { ROLE_WORD } from "../workReadings";
 import { useMembership, useWorkMembers } from "../useWorks";
-import { liveArm, terminalStatus } from "../terminalStatus";
+import { hasLiveArm, liveArm, terminalStatus } from "../terminalStatus";
 import { createLookable } from "./lookable";
 import PeekTerminal, { type PeekTerminalHandle } from "./PeekTerminal";
 import { TerminalControls, TerminalStatusLine } from "./TerminalHead";
@@ -90,7 +90,7 @@ const PeekWindow: Component<{ target: PeekTarget }> = (props) => {
     peekTabs(
       members(),
       ref,
-      (host, id) => liveArm(fleetTerminalStanding(host, id)) !== undefined,
+      (host, id) => hasLiveArm(fleetTerminalStanding(host, id)),
     ),
   );
   const standing = createMemo(() =>

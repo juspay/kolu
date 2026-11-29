@@ -27,7 +27,7 @@
 
 import { type Accessor, createMemo } from "solid-js";
 import type { FleetTerminalStanding } from "../../palette/fleetTerminals";
-import { liveArm } from "../terminalStatus";
+import { hasLiveArm } from "../terminalStatus";
 
 export function createLookable(
   standing: Accessor<FleetTerminalStanding>,
@@ -35,7 +35,7 @@ export function createLookable(
   return createMemo(
     (was: boolean = false) => {
       const now = standing();
-      return now.kind === "loading" ? was : liveArm(now) !== undefined;
+      return now.kind === "loading" ? was : hasLiveArm(now);
     },
     { name: "lookable" },
   );

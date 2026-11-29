@@ -150,16 +150,17 @@ export function typeOnly(ask: string, field: string, text: string): void {
   if (text !== "") setAskDraft(ask, field, []);
 }
 
-/** DEFAULT FIRST, AND THE DEFAULT ITSELF — the whole of how a question opens
- *  on what this person chose last time, in one place because every form does
- *  both halves or neither: the default leads the options drawn ({@link
- *  defaultFirst}), and the same derivation is what the draft is read through
- *  ({@link draftOf}).
+/** A QUESTION'S CHIPS, DEFAULT FIRST — and the publishing of that default,
+ *  in one place because every form does both halves or neither: the default
+ *  leads the options drawn ({@link defaultFirst}), and the same derivation
+ *  is what the draft is read through ({@link draftOf}). NOTHING IS WRITTEN:
+ *  the default is published for as long as the question is drawn
+ *  ({@link offerAskDefault}) and read from there.
  *
  *  A standing answer of NONE is a question with no default to open on — the
  *  options have not arrived, or this question has no memory behind it — and
  *  the question reads as untouched until somebody touches it. */
-export function seededChips(
+export function askChips(
   ask: () => string,
   field: () => string,
   options: () => ReadonlyArray<AskOption>,
@@ -176,7 +177,7 @@ export function seededChips(
         options(),
         Option.map(standing(), (one) => one.value),
       ),
-    { name: "seededChips" },
+    { name: "askChips" },
   );
 }
 

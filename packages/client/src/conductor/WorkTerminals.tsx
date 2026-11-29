@@ -85,9 +85,10 @@ const MemberRow: Component<{
       ? null
       : { standing, words: terminalStatus(standing) };
   });
-  const lookable = () =>
-    props.one.standing !== undefined &&
-    liveArm(props.one.standing) !== undefined;
+  // THERE IS A SCREEN TO WATCH, as the line already says it: read off the
+  // standing here instead, a row would read that record's leaves on its own
+  // scope and bypass `sameLine`'s own test of it (`workFacts.ts`).
+  const lookable = () => props.one.up;
   const reading = () => seen().get(ref());
   /** WHO IS DRIVING IT, from the one membership index the tile's own frame
    *  reads — nothing for a terminal nobody drives, which has no control. */

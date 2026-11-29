@@ -1,6 +1,6 @@
 /** A QUESTION ANSWERS FOR THE ROW IT IS DRAWING NOW.
  *
- *  `seededChips` publishes the default a drawn question opens on, addressed
+ *  `askChips` publishes the default a drawn question opens on, addressed
  *  by `(ask, field)`. The address used to be read ONCE, with `untrack`, on the
  *  grounds that a drawn question is one field of one form for as long as it is
  *  on screen — but a question is handed its ask and its field as props, and a
@@ -19,7 +19,7 @@ import { Option } from "effect";
 import type { Recalled } from "kolu-work";
 import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, expect, it } from "vitest";
-import { draftOf, seededChips, typedDraftOf } from "./askForm";
+import { askChips, draftOf, typedDraftOf } from "./askForm";
 
 const diagnostics = (): string[] =>
   takeSolidDiagnostics().map(
@@ -43,7 +43,7 @@ it("moves its published default when the question is re-pointed", () => {
   const [ask, setAsk] = createSignal("ask-one");
   const chips = createRoot((disposeRoot) => {
     dispose = disposeRoot;
-    return seededChips(
+    return askChips(
       ask,
       () => FIELD,
       () => [
@@ -78,7 +78,7 @@ it("takes its default away with the question", () => {
   expect(diagnostics()).toEqual([]);
   const [ask] = createSignal("ask-gone");
   const disposeRoot = createRoot((d) => {
-    seededChips(
+    askChips(
       ask,
       () => FIELD,
       () => [],

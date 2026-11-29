@@ -114,23 +114,27 @@ type WorkCodeDraft = {
   };
 };
 
-/** Write first, report after. ONE LEAF PER WRITE: assigning a rebuilt
- *  `selectedFileByMode` over the map the store already holds is
- *  `IMMUTABLE_UPDATE_IN_STORE` — two keys written, one of them unchanged —
- *  and wakes every reader of the other modes' leaves for a one-mode change.
- *  `mutate` is that per-key write; `next` stays the whole record, because the
- *  report is a whole-view report. The same rule, and the same four branches,
- *  as the Right panel's `writeFrom` arm (`right-panel/useRightPanel.ts`), the
- *  other face of this interface. */
+/** ONE DESCRIPTION OF THE CHANGE, written and reported. ONE LEAF PER WRITE:
+ *  assigning a rebuilt `selectedFileByMode` over the map the store already
+ *  holds is `IMMUTABLE_UPDATE_IN_STORE` — two keys written, one of them
+ *  unchanged — and wakes every reader of the other modes' leaves for a
+ *  one-mode change. So `mutate` is that per-leaf write, and the whole-view
+ *  report the wire takes is THE SAME MUTATION over a plain copy of where the
+ *  view `standing` has it: a caller says the change once, and the browser
+ *  cannot come to show one thing while the server was told another. The same
+ *  rule, and the same four branches, as the Right panel's `writeFrom` arm
+ *  (`right-panel/useRightPanel.ts`), the other face of this interface. */
 function write(
   work: WorkId,
-  next: WorkCodeView,
+  standing: WorkCodeView,
   mutate: (draft: WorkCodeDraft) => void,
 ): void {
+  const reported = plainCopy(standing);
+  mutate(reported);
   views()[1]((all) => {
     const held = all[work];
     if (held) mutate(held as WorkCodeDraft);
-    else all[work] = next;
+    else all[work] = reported;
   });
   runAction(
     "save a work's Code view",
@@ -138,12 +142,12 @@ function write(
       .setWorkCodeView({
         work,
         view: {
-          codeMode: next.codeMode,
+          codeMode: reported.codeMode,
           // SPREAD, never an explicit `undefined`: the field is an optional
           // KEY on the wire, and the bound face refuses a present-but-
           // undefined one (the Right panel's report says the same).
-          ...(next.selectedFileByMode !== undefined && {
-            selectedFileByMode: next.selectedFileByMode,
+          ...(reported.selectedFileByMode !== undefined && {
+            selectedFileByMode: reported.selectedFileByMode,
           }),
         },
       })
@@ -160,10 +164,10 @@ function write(
   );
 }
 
-/** THE WORK'S VIEW AS PLAIN VALUES — a copy, never the store's own objects,
- *  so whoever compares against it reads no store property. */
-function plainView(work: WorkId): WorkCodeView {
-  const now = viewOf(work);
+/** A VIEW AS PLAIN VALUES — a copy, never the store's own objects, so
+ *  whoever compares against it, changes it or reports it reads no store
+ *  property. */
+function plainCopy(now: WorkCodeView): WorkCodeDraft {
   return now.selectedFileByMode === undefined
     ? { codeMode: now.codeMode }
     : {
@@ -171,6 +175,9 @@ function plainView(work: WorkId): WorkCodeView {
         selectedFileByMode: { ...now.selectedFileByMode },
       };
 }
+
+/** ... for the work's view as it stands. */
+const plainView = (work: WorkId): WorkCodeView => plainCopy(viewOf(work));
 
 /** A WORK'S CODE VIEW STATE — the interface the view reads, for `work`.
  *  `lister` is who lists the work's root, for the one browse-only rule.
@@ -192,7 +199,7 @@ export function workCodeState(
     setCodeMode: (mode) => {
       const standing = plainView(work);
       if (standing.codeMode === mode) return;
-      write(work, { ...standing, codeMode: mode }, (s) => {
+      write(work, standing, (s) => {
         s.codeMode = mode;
       });
     },
@@ -206,33 +213,24 @@ export function workCodeState(
       const next = selectionWith(standing.selectedFileByMode, mode, path);
       if (next === "unchanged") return NO_WRITE;
       return () =>
-        write(
-          work,
-          {
-            codeMode: standing.codeMode,
-            ...(next !== undefined && { selectedFileByMode: next }),
-          },
-          (s) => {
-            if (next === undefined) {
-              // The last selection went away. ABSENCE — not a present
-              // `undefined` — is the only spelling of "no selection".
-              delete s.selectedFileByMode;
-            } else if (s.selectedFileByMode === undefined) {
-              s.selectedFileByMode = { ...next };
-            } else if (path === null) {
-              delete s.selectedFileByMode[mode];
-            } else {
-              s.selectedFileByMode[mode] = path;
-            }
-          },
-        );
+        write(work, standing, (s) => {
+          if (next === undefined) {
+            // The last selection went away. ABSENCE — not a present
+            // `undefined` — is the only spelling of "no selection".
+            delete s.selectedFileByMode;
+          } else if (s.selectedFileByMode === undefined) {
+            s.selectedFileByMode = { ...next };
+          } else if (path === null) {
+            delete s.selectedFileByMode[mode];
+          } else {
+            s.selectedFileByMode[mode] = path;
+          }
+        });
     },
     // The stack is this work's own and is not keyed on anything reactive, so
     // its plan reads nothing — the shape is shared with the Right panel's,
     // where it is.
     ...codeHistoryVerbs(() => histories.browserFor(work)),
-    canNavigateBack: () => histories.browserFor(work).canBack(),
-    canNavigateForward: () => histories.browserFor(work).canForward(),
   };
 }
 

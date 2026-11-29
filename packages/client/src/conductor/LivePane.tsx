@@ -66,7 +66,7 @@ import {
 } from "./peek/TerminalHead";
 import { peekTarget } from "./peek/usePeek";
 import { inspectMember } from "./workListing";
-import { liveArm, terminalStatus } from "./terminalStatus";
+import { hasLiveArm, liveArm, terminalStatus } from "./terminalStatus";
 import { createLookable } from "./peek/lookable";
 import { useOpenTile } from "./useOpenTile";
 import { useMembership } from "./useWorks";
@@ -233,7 +233,7 @@ const LivePane: Component<{
     // leaving and the roster folding — and a gate that holds through
     // `loading` would vouch for a PTY that has gone, raising the false
     // resize toast the guard is there to suppress.
-    ptyLive: () => liveArm(standing()) !== undefined,
+    ptyLive: () => hasLiveArm(standing()),
     resize: (g) =>
       padiRpcOf(decodeHostKey(props.host)).lifecycle.resize({
         id: props.id,

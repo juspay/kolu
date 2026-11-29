@@ -588,9 +588,8 @@ export function useRightPanel() {
     // On the live focus, like the selection beside it: the stack is looked up
     // where the plan is taken (`CodeTab`'s one `select` funnel plans both
     // halves together), and what the effect phase runs is the record alone.
+    // The two enablement reads call it TRACKED, inside the shared verbs.
     ...codeHistoryVerbs(liveBrowser),
-    canNavigateBack: () => liveBrowser()?.canBack() ?? false,
-    canNavigateForward: () => liveBrowser()?.canForward() ?? false,
   };
 
   return {

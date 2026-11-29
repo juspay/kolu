@@ -121,21 +121,29 @@ export function createCodeHistories<K>(): CodeHistories<K> {
  *  One shared constant so a caller may compare against it. */
 export const NO_WRITE = (): void => {};
 
-/** The three history verbs of {@link CodeViewState}, over whichever stack is
+/** The five history verbs of {@link CodeViewState}, over whichever stack is
  *  the place's NOW — `null` while there is no owner to have one (no pane),
  *  where every verb answers "nowhere to go".
  *
  *  `browser` MAY read reactive state, and a home keyed on focus does: the
  *  recording verb is PLANNED, so the lookup happens where the caller asks for
  *  the plan — a handler, or an effect's COMPUTE — and what the effect phase
- *  runs is the write alone. The lookup is SAMPLED: a plan taken in a compute
+ *  runs is the write alone. That lookup is SAMPLED: a plan taken in a compute
  *  must not enrol that computation in the place it is about to write, which
  *  is a cycle Solid reports as EFFECT_WRITES_OWN_SOURCE. The two ENABLEMENT
- *  accessors are NOT here: they are read in JSX, where the live key IS the
- *  dependency, and each home spells them itself. */
+ *  accessors are read in JSX and call `browser` TRACKED, exactly as the two
+ *  navigating verbs do, so a home keyed on live focus re-reads them when the
+ *  key moves. */
 export function codeHistoryVerbs(
   browser: () => Browser<BrowserLocation> | null,
-): Pick<CodeViewState, "planNavigation" | "navigateBack" | "navigateForward"> {
+): Pick<
+  CodeViewState,
+  | "planNavigation"
+  | "navigateBack"
+  | "navigateForward"
+  | "canNavigateBack"
+  | "canNavigateForward"
+> {
   return {
     planNavigation: (loc) => {
       const stack = untrack(browser);
@@ -143,6 +151,8 @@ export function codeHistoryVerbs(
     },
     navigateBack: () => browser()?.back() ?? null,
     navigateForward: () => browser()?.forward() ?? null,
+    canNavigateBack: () => browser()?.canBack() ?? false,
+    canNavigateForward: () => browser()?.canForward() ?? false,
   };
 }
 

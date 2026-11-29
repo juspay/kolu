@@ -33,7 +33,7 @@ import { agentName } from "../ui/agentDisplay";
 import { foldEach, sameMembers } from "@kolu/surface/solid";
 import { type MemberRef, splitMemberRef } from "./memberRef";
 import { type ChecksTally, checksTally } from "./prReadings";
-import { liveArm } from "./terminalStatus";
+import { hasLiveArm } from "./terminalStatus";
 import { useWorkMembers } from "./useWorks";
 import { useWorkPr, type WorkPr } from "./workPr";
 import {
@@ -152,7 +152,7 @@ export function readWorkFacts(
         ...row,
         split,
         standing,
-        up: standing !== undefined && liveArm(standing) !== undefined,
+        up: standing !== undefined && hasLiveArm(standing),
       };
     },
     sameLine,

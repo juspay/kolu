@@ -71,7 +71,7 @@ import {
   draftOf,
   forgetAskFields,
   pickOnly,
-  seededChips,
+  askChips,
   typedDraftOf,
   typeOnly,
 } from "./askForm";
@@ -99,8 +99,8 @@ type Offer =
   | { readonly kind: "failed"; readonly words: string }
   | {
       readonly kind: "choices";
-      /** What this list is OF — the harness, for a model. The draft's default
-       *  is seeded once per context ({@link seededChips}). */
+      /** What this list is OF — the harness, for a model: the word the rule
+       *  that judges a typed model reads it by ({@link modelNotOffered}). */
       readonly context: string;
       readonly options: ReadonlyArray<Choice>;
       /** What the list is the offer OF, as the rule that judges an answer
@@ -402,7 +402,7 @@ const WorkChoiceQuestion: Component<{
 
     /** The options as they are drawn — the default first, and that same
      *  default read as the answer until somebody touches this question. */
-    const chips = seededChips(
+    const chips = askChips(
       () => props.ask,
       () => props.decision.id,
       () => choices()?.options ?? [],
