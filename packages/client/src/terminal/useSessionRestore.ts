@@ -379,15 +379,17 @@ export function useSessionRestore(deps: { store: TerminalStore }) {
     // so on a cold boot the active tile already IS `picked` in the flush this
     // hydration runs in — one frame earlier than a seed could paint it, and with
     // no effect relaying the metadata census into the signal the app shell, the
-    // canvas and the command palette all read. What stays is the activation's
-    // SIDE effects, which are not derivable: the unread mark, the host's
-    // active-terminal report, and the VISIT — the stamp this browser comes
-    // back to on the NEXT boot, which no fold over this session's census
-    // carries. In session the trail is not what the view reads: this host's
-    // live MRU is the trail narrowed to the census with the pick leading it
-    // (`hostScope/createViewState.mruOrder`), so the stamp changes no answer
-    // here — which is why it is written from `onSettled` rather than from
-    // this arm (`createViewState.noteDerivedActivation`).
+    // canvas and the command palette all read. What stays is the ONE side
+    // effect of that activation which is not derivable: the unread mark
+    // (`createViewState.noteSeededActivation`). The host's active-terminal
+    // report is an effect over the active tile the derivation already moved,
+    // and the VISIT is not written here either — a landing the derivation
+    // made is FOLDED from the focus fact (`createViewState.derivedLandings`)
+    // and merged into the trail `useVisitRecency` persists, so the NEXT boot
+    // ranks this pick with nothing stamped from this arm. In session the
+    // trail is not what the view reads anyway: this host's live MRU is the
+    // trail narrowed to the census with the pick leading it
+    // (`hostScope/createViewState.mruOrder`).
     //
     // A pick the derivation does NOT cover still writes through the ordinary
     // path: a restore's answered tile (parked non-reactively on the latch), a
@@ -541,10 +543,13 @@ export function useSessionRestore(deps: { store: TerminalStore }) {
               // The restore WINDOW ends here only when nothing will seed from it:
               // a failure, a defect or an interrupt leaves no answer on the latch,
               // so the pick must be allowed to answer from the census again. A
-              // SUCCESS has pinned `restoredActive`, and the window it opened is
-              // closed by the seed that spends that answer (`markSeeded`) or by the
-              // deadline that expires it — the restored terminals have not arrived
-              // yet at this point, so releasing the pick here is exactly the
+              // SUCCESS has pinned `restoredActive`, and the window it opened
+              // closes on its own, where the fact lives: the latch's
+              // `restoreInFlight` is a memo, false again once this host LISTS
+              // the tile the server answered with (or the deadline expires that
+              // answer). `markSeeded` only spends the answer on the seed that
+              // consumed it. The restored terminals have not arrived yet at
+              // this point, so releasing the pick here is exactly the
               // half-re-spawned census the window exists for.
               if (latch?.restoredActive == null) latch?.endRestore();
             }),

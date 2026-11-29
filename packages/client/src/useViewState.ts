@@ -97,8 +97,10 @@ export function useViewState() {
     view()?.seedCovers(id) ?? false;
 
   /** Reader/actor pair, like the visit-trail verbs above: the hydration effect's
-   *  COMPUTE resolves the scope, and the actor performs the covered seed's side
-   *  effects (unread mark, visit trail, the host's active-terminal report). */
+   *  COMPUTE resolves the scope, and the actor performs the covered seed's one
+   *  side effect — the unread mark. The visit is folded from the focus fact and
+   *  the host's active-terminal report is derived from it, so neither is here
+   *  (`hostScope/createViewState.noteSeededActivation`). */
   const planNoteSeededActivation = (id: TerminalId): (() => void) => {
     const scope = view();
     return () => scope?.noteSeededActivation(id);

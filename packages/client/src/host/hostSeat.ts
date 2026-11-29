@@ -2,18 +2,23 @@
  *  host" is announced, so everything that must happen ON a switch is written
  *  in the same synchronous frame as the switch itself.
  *
- *  Two facts hang off a switch and are read beside it: the arriving host's
- *  attention dot comes off ("you looked" — `attention/useAttention.ts`), and
- *  the host trail records the visit (`host/hostRecency.ts`). Both used to be
- *  effects keyed on the active host, which is a RELAY: the readers that fold
- *  both legs of one switch (the host chip's tab binding; the palette's root
- *  index) answer once for the new host with the stale mark, then again when the
- *  effect's write lands. Written HERE, at the seat, both legs change before any
- *  reader runs — one answer per switch, no deferral.
+ *  ONE fact hangs off a switch and is read beside it: the host trail records
+ *  the visit (`host/hostRecency.ts`). It used to be an effect keyed on the
+ *  active host, which is a RELAY: the reader that folds both legs of one
+ *  switch (the palette's root index — the new host and the trail, in one memo)
+ *  answers once for the new host with the stale trail, then again when the
+ *  effect's write lands. Written HERE, at the seat, both legs change before
+ *  any reader runs — one answer per switch, no deferral.
+ *
+ *  The arriving host's attention dot is NOT here, and needs no watcher: "you
+ *  looked at this host" is a question its own fold answers from the active
+ *  host (`attention/unseenFinished.ts` — the set is empty while the host is
+ *  active), so the dot goes out in the frame the switch moved, derived rather
+ *  than cleared.
  *
  *  A registry rather than a direct call because the seat lives in `wire.ts`,
- *  the module those two consumers already import: a call the other way is a
- *  cycle. Watchers run in registration order, synchronously, after the active
+ *  the module the trail already imports: a call the other way is a cycle.
+ *  Watchers run in registration order, synchronously, after the active
  *  host pref is written and only when the ENCODED host actually changed (the
  *  membership reconcile writes a fresh-but-equal `HostKey`, which is not a
  *  switch). */

@@ -570,13 +570,15 @@ export function createViewState(
   /** That switch's imperative half, which is now just the unread mark: a tile
    *  the derivation hands the slot to IS the active tile, and the TRAIL for a
    *  landing the derivation made is the fold above — `mruOrder` leads with
-   *  the active tile, in the flush the census moved. Writing a visit for it
-   *  instead put the trail's own readers (this fold, the palette's two
-   *  biggest memos, the WebGL budget) through a second run against the census
-   *  the taker's compute had just read, and the taker is an effect's apply
-   *  arm on every path but a close gesture. The cost is a stamp: a tile you
-   *  only ever reached by an auto-switch, and left, ranks by the census on
-   *  the NEXT boot rather than by a visit. The host's report is derived from
+   *  the active tile in the flush the census moved, and `useVisitRecency`
+   *  merges that fold into the list it persists, so the NEXT boot ranks the
+   *  tile exactly as it ranks a click. Writing a visit for it instead put the
+   *  trail's own readers (this fold, the palette's two biggest memos, the
+   *  WebGL budget) through a second run against the census the taker's
+   *  compute had just read, and the taker is an effect's apply arm on every
+   *  path but a close gesture. What the fold does not carry is a CLOCK
+   *  reading — its rank is one past the written ceiling — so a gesture made
+   *  afterwards still outranks the landing. The host's report is derived from
    *  the active tile the derivation already moved, so it is not here either. */
   function noteAutoSwitch(tileId: TerminalId): void {
     attention.clearUnread(tileId);
@@ -584,9 +586,10 @@ export function createViewState(
 
   /** The same for the boot pick the derivation covers: the mark, and nothing
    *  else. The pick is a function of this host's census and the server's own
-   *  active-terminal marker — which the report above keeps current — so the
-   *  next boot re-derives the tile this one landed on without a trail entry
-   *  to remember it by. */
+   *  active-terminal marker — which the report above keeps current — and the
+   *  landing it makes rides the trail with every other fold, so the next boot
+   *  re-derives the same tile and ranks it the same way with nothing written
+   *  here. */
   function noteSeededActivation(tileId: TerminalId): void {
     attention.clearUnread(tileId);
   }

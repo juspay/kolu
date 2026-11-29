@@ -174,9 +174,9 @@ export const mockGroundedActiveHost = (active: Accessor<HostKey>) => () =>
  *  its census as one frame and then the same open tail. */
 const keysStream = (hostKey: string): Stream.Stream<TerminalId[]> => {
   const seeded = censuses.get(hostKey);
-  return seeded === undefined
-    ? Stream.never
-    : Stream.concat(Stream.make([...seeded]), Stream.never);
+  if (seeded === undefined) return Stream.never;
+  const frame: TerminalId[] = [...seeded];
+  return Stream.concat(Stream.succeed(frame), Stream.never);
 };
 
 /** Add a host to `entries` (idempotent) — a switch's ADD-AS-MEMBER half. */
