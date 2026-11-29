@@ -28,7 +28,6 @@ import {
   createRoot,
   createSignal,
   flush,
-  runWithOwner,
 } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -191,22 +190,20 @@ const tile = (): TerminalMetadata =>
   w.records = records;
   w.session = session;
   w.deliver = (census) => {
-    // A host's snapshot arrives from the socket, not from inside the app's
-    // reactive owner.
-    runWithOwner(null, () => {
-      setKeys(census.keys);
-      setRecords(census.records);
-      setSession(census.session);
-      flush();
-    });
+    // A host's snapshot arrives from the socket: a plain write, made from this
+    // body — no computation around it, exactly as the real stream callback has
+    // none. Every caller is a test body standing outside its root.
+    setKeys(census.keys);
+    setRecords(census.records);
+    setSession(census.session);
+    flush();
   };
-  w.reset = () =>
-    runWithOwner(null, () => {
-      setKeys(undefined);
-      setRecords({});
-      setSession(null);
-      flush();
-    });
+  w.reset = () => {
+    setKeys(undefined);
+    setRecords({});
+    setSession(null);
+    flush();
+  };
 }
 
 beforeEach(() => {
@@ -517,15 +514,11 @@ function evictionPorts(
       activeScope()?.view.takeAutoSwitch(from),
     noteAutoSwitch: (id: TerminalId) => {
       panned.push(id);
-      runWithOwner(null, () => activeScope()?.view.noteAutoSwitch(id));
+      activeScope()?.view.noteAutoSwitch(id);
     },
     planActivate: (id: TerminalId | null) => () => {
       panned.push(id);
-      runWithOwner(null, () => {
-        activeScope()?.view.writeFocus(
-          id === null ? null : { id, tileHint: id },
-        );
-      });
+      activeScope()?.view.writeFocus(id === null ? null : { id, tileHint: id });
     },
     planPromoteToTopLevel: () => () => {},
     rehomeUnder: () => {},
