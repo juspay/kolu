@@ -45,6 +45,7 @@ import {
   workIdOf,
 } from "kolu-work";
 import { flush, OBSERVE } from "solid-js";
+import type { Stream as StreamType } from "effect";
 import { expect, it, vi } from "vitest";
 
 /** The bound views this file serves, filled in once the mirrors below are
@@ -57,11 +58,14 @@ const held = vi.hoisted(() => ({
 // The per-key path opens each key's stream through this one call; here it IS
 // the procedure, so this file can push frames down a stream of its own.
 vi.mock("@kolu/surface/client", async (original) => {
+  // Hoisted factory: the import cannot be static here.
   const { Stream } = await import("effect");
   return {
     ...(await original<Record<string, unknown>>()),
-    unenrolledStreamCall: (source: (input: unknown) => unknown, input: unknown) =>
-      Stream.suspend(() => source(input) as Stream.Stream<unknown, unknown>),
+    unenrolledStreamCall: (
+      source: (input: unknown) => StreamType.Stream<unknown, unknown>,
+      input: unknown,
+    ) => Stream.suspend(() => source(input)),
   };
 });
 

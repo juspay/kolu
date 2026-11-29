@@ -29,16 +29,20 @@ import type { JSX } from "@solidjs/web";
 import { render } from "@solidjs/web";
 import type { TerminalId } from "kolu-common/surface";
 import { createRoot, createSignal, flush } from "solid-js";
+import type { Stream as StreamType } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
 
 // `useCollection` opens each key's stream through this; the mirror's procedure
 // IS the stream, so calling it is the whole wire.
 vi.mock("@kolu/surface/client", async (original) => {
+  // Hoisted factory: the import cannot be static here.
   const { Stream } = await import("effect");
   return {
     ...(await original<Record<string, unknown>>()),
-    unenrolledStreamCall: (source: (input: unknown) => unknown, input: unknown) =>
-      Stream.suspend(() => source(input) as Stream.Stream<unknown, unknown>),
+    unenrolledStreamCall: (
+      source: (input: unknown) => StreamType.Stream<unknown, unknown>,
+      input: unknown,
+    ) => Stream.suspend(() => source(input)),
   };
 });
 

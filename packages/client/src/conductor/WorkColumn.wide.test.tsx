@@ -28,6 +28,7 @@ import {
   workIdOf,
 } from "kolu-work";
 import { flush } from "solid-js";
+import type { Stream as StreamType } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
 
 const held = vi.hoisted(() => ({
@@ -36,11 +37,14 @@ const held = vi.hoisted(() => ({
 }));
 
 vi.mock("@kolu/surface/client", async (original) => {
+  // Hoisted factory: the import cannot be static here.
   const { Stream } = await import("effect");
   return {
     ...(await original<Record<string, unknown>>()),
-    unenrolledStreamCall: (source: (input: unknown) => unknown, input: unknown) =>
-      Stream.suspend(() => source(input) as Stream.Stream<unknown, unknown>),
+    unenrolledStreamCall: (
+      source: (input: unknown) => StreamType.Stream<unknown, unknown>,
+      input: unknown,
+    ) => Stream.suspend(() => source(input)),
   };
 });
 

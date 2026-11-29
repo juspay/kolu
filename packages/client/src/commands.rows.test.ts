@@ -23,6 +23,7 @@ import { settle } from "@kolu/surface/solid/testlib";
 import type { Work, WorkId } from "kolu-work";
 import { workIdOf } from "kolu-work";
 import { createEffect, createRoot, flush } from "solid-js";
+import type { Stream as StreamType } from "effect";
 import { describe, expect, test, vi } from "vitest";
 import type { PaletteAction } from "./CommandPalette";
 
@@ -32,11 +33,14 @@ const held = vi.hoisted(() => ({
 }));
 
 vi.mock("@kolu/surface/client", async (original) => {
+  // Hoisted factory: the import cannot be static here.
   const { Stream } = await import("effect");
   return {
     ...(await original<Record<string, unknown>>()),
-    unenrolledStreamCall: (source: (input: unknown) => unknown, input: unknown) =>
-      Stream.suspend(() => source(input) as Stream.Stream<unknown, unknown>),
+    unenrolledStreamCall: (
+      source: (input: unknown) => StreamType.Stream<unknown, unknown>,
+      input: unknown,
+    ) => Stream.suspend(() => source(input)),
   };
 });
 

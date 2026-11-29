@@ -45,6 +45,7 @@ import {
 import type { JSX } from "@solidjs/web";
 import { render } from "@solidjs/web";
 import { flush, Show } from "solid-js";
+import type { Stream as StreamType } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const HOST = "local";
@@ -78,11 +79,14 @@ const held = vi.hoisted(() => ({
 // (`useCollection.ts:142-153`); here it IS the procedure, so this file can
 // push frames down a stream of its own.
 vi.mock("@kolu/surface/client", async (original) => {
+  // Hoisted factory: the import cannot be static here.
   const { Stream } = await import("effect");
   return {
     ...(await original<Record<string, unknown>>()),
-    unenrolledStreamCall: (source: (input: unknown) => unknown, input: unknown) =>
-      Stream.suspend(() => source(input) as Stream.Stream<unknown, unknown>),
+    unenrolledStreamCall: (
+      source: (input: unknown) => StreamType.Stream<unknown, unknown>,
+      input: unknown,
+    ) => Stream.suspend(() => source(input)),
   };
 });
 
