@@ -25,7 +25,6 @@ import type {
 } from "kolu-common/surface";
 import {
   type Component,
-  createEffect,
   createMemo,
   createSignal,
   Show,
@@ -112,6 +111,11 @@ function isOwnedNestedPortal(node: Node): boolean {
   return el?.closest?.('[data-testid="info-popover"]') != null;
 }
 
+/** The key list a closed or unconnected panel holds: ONE array, so the memo
+ *  below has an equality gate that closes instead of minting a fresh empty
+ *  list on every opening (`UNSTABLE_MEMO_OUTPUT`). */
+const NO_KEYS: ReadonlyArray<TerminalId> = [];
+
 /** One listed terminal on this host, as the panel reads it: the live arm when
  *  it has one, the facts the port join needs as PLAIN values, and its activity
  *  clock either way. */
@@ -139,7 +143,14 @@ export const HostDiagnosticsPopover: Component<{
   const isLocal = () => props.host.kind === "local";
   const store = useTerminalStore();
   const forwards = () => forwardsForHost(props.host);
-  const [confirmRemove, setConfirmRemove] = createSignal(false);
+  /** THE TWO-STEP REMOVE ARM, DERIVED FROM THE OPENING: a panel that opens
+   *  is at its first step, said in the pass the opening is painted in. The
+   *  arm's own buttons are the only other writers, and their writes stand
+   *  until the next opening. */
+  const [confirmRemove, setConfirmRemove] = createSignal<boolean>(() => {
+    props.open();
+    return false;
+  });
   // Local: machine hostname when known (same as the tab label); remotes: target.
   const { hostname } = useServerIdentity();
   // The same server-build source the Diagnostic Info dialog copies from, so both
@@ -175,7 +186,9 @@ export const HostDiagnosticsPopover: Component<{
     },
   );
   const keys = createMemo(() =>
-    props.open() && state().kind === "connected" ? (terminalKeys() ?? []) : [],
+    props.open() && state().kind === "connected"
+      ? (terminalKeys() ?? NO_KEYS)
+      : NO_KEYS,
   );
   // Collection opened at component top level (Solid rule) with empty keys when
   // closed / not connected — so we never hold a live inventory for a closed panel.
@@ -308,14 +321,6 @@ export const HostDiagnosticsPopover: Component<{
         max = pane.lastActivityAt;
     return max > 0 ? formatTimeAgo(max) : "—";
   };
-
-  // Reset the two-step remove arm whenever the panel closes.
-  createEffect(
-    () => props.open(),
-    (open) => {
-      if (!open) setConfirmRemove(false);
-    },
-  );
 
   const { panelRef, panelStyle } = useAnchoredPopover({
     triggerRef: props.triggerRef,
