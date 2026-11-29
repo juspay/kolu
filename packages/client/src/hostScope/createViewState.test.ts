@@ -173,7 +173,11 @@ describe("a host's view-state derivations", () => {
     });
     let seen: TerminalId | null = null;
     const held = createRoot((dispose) => {
-      const view = createViewState(LOCAL_HOST, censusOf(() => [A]), pick);
+      const view = createViewState(
+        LOCAL_HOST,
+        censusOf(() => [A]),
+        pick,
+      );
       createEffect(view.focusedTerminalId, (id) => {
         seen = id;
       });
@@ -219,7 +223,11 @@ describe("a host's view-state derivations", () => {
     const other = { kind: "remote", target: "box-1" } as const;
     let seen: TerminalId[] = [];
     const held = createRoot((dispose) => {
-      const view = createViewState(LOCAL_HOST, censusOf(() => [A]), () => null);
+      const view = createViewState(
+        LOCAL_HOST,
+        censusOf(() => [A]),
+        () => null,
+      );
       createEffect(view.mruOrder, (ids) => {
         seen = ids;
       });
@@ -397,8 +405,12 @@ describe("a host's view-state derivations", () => {
       dispose,
       view: createViewState(
         LOCAL_HOST,
-        censusOf(tiles, keys, (id) =>
-          records.has(id) ? { kind: "top-level" } : { kind: "missing" },
+        censusOf(
+          tiles,
+          keys,
+          (id) =>
+            records.has(id) ? { kind: "top-level" } : { kind: "missing" },
+          authoritative,
         ),
         () => null,
       ),
