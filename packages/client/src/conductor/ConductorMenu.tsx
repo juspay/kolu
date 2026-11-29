@@ -67,7 +67,9 @@ const ConductorMenu: Component<{
    *  rather than re-subscribed, because a second subscription to the one
    *  transcript is a second list to disagree with. */
   rows: readonly ConductorRow[];
-  triggerRef: HTMLElement;
+  /** The element the menu anchors against, READ by the header from its own
+   *  signal — never a by-value `let`, which a prop snapshots at creation. */
+  triggerRef: HTMLElement | undefined;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** A turn is running. */

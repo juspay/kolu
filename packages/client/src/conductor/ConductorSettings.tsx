@@ -48,7 +48,9 @@ const PANEL_WIDTH = 272;
 
 const ConductorSettings: Component<{
   options: ConductorState["options"];
-  triggerRef: HTMLElement;
+  /** The element the panel anchors against, READ by the header from its own
+   *  signal — never a by-value `let`, which a prop snapshots at creation. */
+  triggerRef: HTMLElement | undefined;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }> = (props) => {

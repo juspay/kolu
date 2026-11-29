@@ -25,7 +25,7 @@
  *  Mobile uses a different chrome surface — a pull-down sheet — see
  *  `MobileChromeSheet` and `MobileTileView`. */
 
-import { type Component, createMemo, Show } from "solid-js";
+import { type Component, createMemo, createSignal, Show } from "solid-js";
 import { dockExpanded, toggleRailCards } from "./canvas/dock/Dock";
 import { useViewPosture } from "./canvas/useViewPosture";
 import HostSelectorStrip from "./host/HostSelectorStrip";
@@ -56,7 +56,13 @@ const ChromeBar: Component<{
 }> = (props) => {
   const rightPanel = useRightPanel();
   const posture = useViewPosture();
-  let settingsTriggerRef!: HTMLButtonElement;
+  // The trigger as a SIGNAL, passed to the popover as a READ. A bare
+  // identifier prop is compiled to a snapshot taken when the component is
+  // created, so a plain `let` would hand the popover whatever the variable
+  // held at that instant — `undefined` for any trigger built later — and the
+  // panel would anchor nowhere.
+  const [settingsTriggerEl, setSettingsTriggerEl] =
+    createSignal<HTMLButtonElement>();
 
   // True when the terminal is maximized. The header is full-width docked in
   // BOTH postures now (see the module comment), so this drives only the
@@ -169,7 +175,7 @@ const ChromeBar: Component<{
           <Tip label="Settings">
             <button
               type="button"
-              ref={settingsTriggerRef}
+              ref={setSettingsTriggerEl}
               data-testid="settings-trigger"
               class="h-7 w-7 flex items-center justify-center text-fg-2 hover:text-fg hover:bg-surface-2 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
               onClick={() => setSettingsOpen(!settingsOpen())}
@@ -180,7 +186,7 @@ const ChromeBar: Component<{
           <SettingsPopover
             open={settingsOpen()}
             onOpenChange={setSettingsOpen}
-            triggerRef={settingsTriggerRef}
+            triggerRef={settingsTriggerEl()}
           />
         </div>
         <Tip label="Command palette">

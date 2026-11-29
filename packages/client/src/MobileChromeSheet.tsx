@@ -17,7 +17,7 @@
  *  action so the parent can close the drawer. */
 
 import { useSurfaceApp } from "@kolu/surface-app/solid";
-import { type Component, Show } from "solid-js";
+import { type Component, createSignal, Show } from "solid-js";
 import MobileHostRow from "./host/MobileHostRow";
 import { ACTIONS } from "./input/actions";
 import { formatKeybind } from "./input/keyboard";
@@ -48,7 +48,11 @@ const MobileChromeSheet: Component<{
   const pwa = useSurfaceApp();
   // The conversation's one badge — the same derivation the desktop tab wears.
   const badge = useConductorBadge();
-  let settingsTriggerRef!: HTMLButtonElement;
+  // The trigger as a SIGNAL, passed to the popover as a READ: a bare
+  // identifier prop is a snapshot taken at creation, so a plain `let` hands
+  // the popover `undefined` whenever the button is built later.
+  const [settingsTriggerEl, setSettingsTriggerEl] =
+    createSignal<HTMLButtonElement>();
 
   return (
     <div data-testid="mobile-chrome-sheet" class="flex flex-col">
@@ -174,7 +178,7 @@ const MobileChromeSheet: Component<{
         <div>
           <button
             type="button"
-            ref={settingsTriggerRef}
+            ref={setSettingsTriggerEl}
             data-testid="settings-trigger"
             class="h-9 w-9 flex items-center justify-center text-fg-2 bg-surface-2 rounded-lg border border-edge active:bg-surface-3"
             onPointerDown={(e) => e.stopPropagation()}
@@ -186,7 +190,7 @@ const MobileChromeSheet: Component<{
           <SettingsPopover
             open={settingsOpen()}
             onOpenChange={setSettingsOpen}
-            triggerRef={settingsTriggerRef}
+            triggerRef={settingsTriggerEl()}
           />
         </div>
         {/* The inspector is about a host's terminal, so — as on the desktop

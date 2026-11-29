@@ -40,8 +40,12 @@ const ConductorHeader: Component<{
   /** Opens the sign-in row from the menu's `Sign in…` / `Sign in again…`. */
   onSignIn: () => void;
 }> = (props) => {
-  let modelRef!: HTMLButtonElement;
-  let menuRef!: HTMLButtonElement;
+  // Both triggers as SIGNALS, handed to their popovers as READS: a bare
+  // identifier prop is compiled to a snapshot taken when the popover is
+  // created, so a plain `let` would anchor a panel to whatever the variable
+  // held at that instant — `undefined` for a trigger built later.
+  const [modelEl, setModelEl] = createSignal<HTMLButtonElement>();
+  const [menuEl, setMenuEl] = createSignal<HTMLButtonElement>();
   const [settingsOpen, setSettingsOpen] = createSignal(false);
   const [menuOpen, setMenuOpen] = createSignal(false);
   // BOTH POPOVERS WITHDRAW WHEN THE PANE GOES BEHIND A HOST TAB. They are
@@ -137,7 +141,7 @@ const ConductorHeader: Component<{
           centre line. The affordance has to be free of the layout. */}
       <button
         type="button"
-        ref={modelRef}
+        ref={setModelEl}
         data-testid="conductor-model"
         class="text-fg-3 hover:text-fg underline decoration-dashed decoration-edge-bright underline-offset-[3px] cursor-pointer truncate max-w-[14rem]"
         onClick={() => setSettingsOpen(!settingsOpen())}
@@ -210,7 +214,7 @@ const ConductorHeader: Component<{
       <Tip class="flex items-center" label="Conversation menu">
         <button
           type="button"
-          ref={menuRef}
+          ref={setMenuEl}
           data-testid="conductor-menu"
           aria-haspopup="menu"
           aria-expanded={menuOpen() ? "true" : "false"}
@@ -222,13 +226,13 @@ const ConductorHeader: Component<{
       </Tip>
       <ConductorSettings
         options={props.state.options}
-        triggerRef={modelRef}
+        triggerRef={modelEl()}
         open={settingsOpen()}
         onOpenChange={setSettingsOpen}
       />
       <ConductorMenu
         rows={props.rows}
-        triggerRef={menuRef}
+        triggerRef={menuEl()}
         open={menuOpen()}
         onOpenChange={setMenuOpen}
         working={props.state.phase === "working"}

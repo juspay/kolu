@@ -259,6 +259,65 @@ describe("the header's ⋯", () => {
   });
 });
 
+/** BOTH PANELS OPEN FROM THEIR OWN TRIGGER — the element, not `undefined`.
+ *
+ *  A trigger handed to a child as a bare `let` is compiled to a SNAPSHOT
+ *  taken when the child is created, so the panel would anchor to nothing and
+ *  `useAnchoredPopover` would never write a position: the panel's style would
+ *  carry no `top`, no `left` and no `right`, and it would sit at the
+ *  viewport's origin over the conversation. Each trigger is a signal read, so
+ *  the panel is placed from that button's own box. */
+describe("the header's popovers anchor to their triggers", () => {
+  /** Lay a button out: happy-dom measures nothing, so the box is given. */
+  const box = (el: HTMLElement, rect: { left: number; top: number }): void => {
+    Object.defineProperty(el, "getBoundingClientRect", {
+      configurable: true,
+      value: () => ({
+        x: rect.left,
+        y: rect.top,
+        left: rect.left,
+        top: rect.top,
+        right: rect.left + 80,
+        bottom: rect.top + 20,
+        width: 80,
+        height: 20,
+        toJSON: () => ({}),
+      }),
+    });
+  };
+
+  it("places the ⋯ menu under the ⋯ button", () => {
+    const { at } = mount();
+    const trigger = at("conductor-menu");
+    expect(trigger).toBeDefined();
+    box(trigger as HTMLElement, { left: 300, top: 40 });
+
+    open(at);
+
+    const panel = at("conductor-menu-panel");
+    expect(panel).toBeDefined();
+    // `bottom-end`: under the trigger, right edges aligned.
+    expect(panel?.style.top).toBe("64px");
+    expect(panel?.style.right).toBe(`${window.innerWidth - 380}px`);
+  });
+
+  it("places the settings panel under the model button", () => {
+    const { at } = mount();
+    const trigger = at("conductor-model");
+    expect(trigger).toBeDefined();
+    box(trigger as HTMLElement, { left: 120, top: 40 });
+
+    trigger?.click();
+    flush();
+
+    const panel = at("conductor-settings");
+    expect(panel).toBeDefined();
+    // `bottom-start`: under the trigger, left edges aligned.
+    expect(panel?.style.top).toBe("64px");
+    expect(panel?.style.left).toBe("120px");
+  });
+});
+
 describe("the context meter's line about compaction", () => {
   it("names the point for a number, and hands it to the person's settings on Model limit", () => {
     expect(compactsTip("Claude Code", 200_000)).toBe(
