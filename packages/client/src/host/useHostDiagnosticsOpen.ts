@@ -31,12 +31,36 @@
  *  rides `createSharedRoot`, the repo's spelling for a shared reactive value
  *  with an owner (`host/isActiveHost.ts`). */
 
-import { createSignal } from "solid-js";
+import { encodeHostKey } from "kolu-common/hostKey";
+import { type Accessor, createSignal } from "solid-js";
 import { createKeySelector } from "../createKeySelector";
 import { createSharedRoot } from "../createSharedRoot";
+import { hostKeys } from "../wire";
 
-/** The open host's CANONICAL encoded key — `null` when nothing is open. */
-const [openKey, setOpenKey] = createSignal<string | null>(null);
+/** The open host's CANONICAL encoded key — `null` when nothing is open.
+ *
+ *  A WRITABLE DERIVED SIGNAL, not a plain one: an opener's click writes the
+ *  key, and the POOL takes it away again. A machine that leaves closes its
+ *  panel in the pass the departure is painted in — no effect correcting the
+ *  key behind the panel's own reader — and because the drop is the compute's
+ *  own answer, a machine added back does not reopen the panel its departure
+ *  closed. Asking again is a WRITE, and a write always wins.
+ *
+ *  In a shared root, so the pool is read for the first time when the first
+ *  opener asks rather than while this module is being imported. */
+const open = createSharedRoot(() =>
+  createSignal<string | null>((prev = null) => {
+    // READ FIRST, unconditionally: the pool is this derivation's standing
+    // source, so an early answer must not leave it untracked.
+    const pool = hostKeys();
+    if (prev === null) return null;
+    return pool.some((host) => encodeHostKey(host) === prev) ? prev : null;
+  }),
+);
+const openKey: Accessor<string | null> = () => open()[0]();
+const setOpenKey = (key: string | null): void => {
+  open()[1](key);
+};
 /** The element the open panel hangs off. */
 const [anchor, setAnchor] = createSignal<HTMLElement | undefined>();
 
