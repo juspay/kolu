@@ -15,6 +15,7 @@
  * into the record in place is a case this file can drive.
  */
 
+import { installResizeObserver } from "@kolu/solid-test-setup/fakes";
 import type { TerminalGrid } from "@kolu/xterm-kit/solid";
 import type { WorkRole } from "kolu-work";
 import type { TerminalId } from "kolu-common/surface";
@@ -102,11 +103,7 @@ const resizeRecord = (grid: TerminalGrid): void => {
 vi.mock("../palette/fleetTerminals", () => ({
   fleetTerminalStanding: () => standing(),
 }));
-// The pane's body: 1374×900, which a 8.4×17 cell inside 26×12 of padding
-// fills at 160×52 (`paneSize.test.ts`).
-vi.mock("@solid-primitives/resize-observer", () => ({
-  createElementSize: () => ({ width: 1374, height: 900 }),
-}));
+
 vi.mock("./peek/PeekTerminal", async () => {
   // Hoisted factory: the import cannot be static here.
   const { createEffect, createSignal, onSettled, untrack } = await import(
@@ -212,6 +209,21 @@ vi.mock("../attention/useAttentionFacts", () => ({
 
 import LivePane from "./LivePane";
 
+/** The real `createElementSize` reads its target through this observer. */
+const world = installResizeObserver();
+
+/** The pane's body: 1374×900, which a 8.4×17 cell inside 26×12 of padding
+ *  fills at 160×52 (`paneSize.test.ts`). Laid out and delivered after the
+ *  ref lands, as a browser does: the element is observed first, its size
+ *  arrives after. */
+function layOutBody(): void {
+  flush();
+  for (const el of world.observed())
+    world.setSize(el, { width: 1374, height: 900 });
+  world.deliver();
+  flush();
+}
+
 const SETTLE = 750;
 const ASKED = { cols: 160, rows: 52 };
 const OLD = { cols: 80, rows: 24 };
@@ -243,6 +255,7 @@ function mount(): HTMLElement {
     stop();
     root.remove();
   };
+  layOutBody();
   return root;
 }
 

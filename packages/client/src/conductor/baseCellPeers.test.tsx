@@ -15,6 +15,7 @@
  * peek moved to another terminal starts with no cell of the previous one.
  */
 
+import { installResizeObserver } from "@kolu/solid-test-setup/fakes";
 import type { TerminalGrid } from "@kolu/xterm-kit/solid";
 import type { WorkRole } from "kolu-work";
 import type { TerminalId } from "kolu-common/surface";
@@ -118,11 +119,7 @@ const STANDING: FleetTerminalStanding = {
 vi.mock("../palette/fleetTerminals", () => ({
   fleetTerminalStanding: () => STANDING,
 }));
-// The pane's body, and the window's.
-vi.mock("@solid-primitives/resize-observer", () => ({
-  createElementSize: () => ({ width: 1374, height: 900 }),
-  createWindowSize: () => ({ width: 1440, height: 900 }),
-}));
+
 vi.mock("../useMobile", () => ({
   isDesktop: () => false,
   isTouch: () => false,
@@ -178,6 +175,22 @@ vi.mock("@corvu-next/dialog", () => ({
 import LivePane from "./LivePane";
 import TerminalPeek from "./peek/TerminalPeek";
 
+/** The real `createElementSize` reads the pane's body through this observer;
+ *  the real `createWindowSize` reads the window the line below lays out. */
+const world = installResizeObserver();
+window.innerWidth = 1440;
+window.innerHeight = 900;
+
+/** The pane's body: 1374×900, delivered after the ref lands, as a browser
+ *  does — the element is observed first, its size arrives after. */
+const layOutBody = (): void => {
+  flush();
+  for (const el of world.observed())
+    world.setSize(el, { width: 1374, height: 900 });
+  world.deliver();
+  flush();
+};
+
 let dispose: (() => void) | undefined;
 /** The pane and the window, both up on the same terminal. */
 const mountBoth = (): void => {
@@ -202,6 +215,7 @@ const mountBoth = (): void => {
     stop();
     root.remove();
   };
+  layOutBody();
 };
 
 afterEach(() => {

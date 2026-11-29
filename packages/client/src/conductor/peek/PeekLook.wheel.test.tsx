@@ -237,12 +237,15 @@ vi.mock("../../useMobile", () => ({
   layoutMode: () => "desktop",
   isTouch: () => false,
 }));
-vi.mock("@solid-primitives/resize-observer", () => ({
-  createWindowSize: () => ({ width: 1440, height: 900 }),
-}));
+
 
 import TerminalPeek from "./TerminalPeek";
 import { closePeek, openPeek } from "./usePeek";
+
+// The window the real `createWindowSize` reads, seeded before the peek is
+// rendered: 1440×900.
+window.innerWidth = 1440;
+window.innerHeight = 900;
 
 const wait = (ms: number): Promise<void> => {
   const { promise, resolve } = Promise.withResolvers<void>();

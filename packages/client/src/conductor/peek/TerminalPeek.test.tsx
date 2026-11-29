@@ -77,9 +77,7 @@ vi.mock("../../palette/fleetTerminals", () => ({
 vi.mock("../useOpenTile", () => ({
   useOpenTile: () => (at: unknown) => seam.opened.push(at),
 }));
-vi.mock("@solid-primitives/resize-observer", () => ({
-  createWindowSize: () => ({ width: 1440, height: 900 }),
-}));
+
 vi.mock("../../useMobile", () => ({
   layoutMode: () => "desktop",
   isTouch: () => false,
@@ -133,6 +131,11 @@ vi.mock("@corvu-next/dialog", () => ({
 }));
 
 import TerminalPeek from "./TerminalPeek";
+
+// The window the real `createWindowSize` reads, seeded before the peek is
+// rendered: 1440×900.
+window.innerWidth = 1440;
+window.innerHeight = 900;
 
 const [shown, setShown] = createSignal(true);
 

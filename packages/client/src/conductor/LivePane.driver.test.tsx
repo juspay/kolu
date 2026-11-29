@@ -26,6 +26,7 @@
  *  over, hands it back and takes it again inside one sitting — and because
  *  the relay tear escalates on its third sighting. */
 
+import { installResizeObserver } from "@kolu/solid-test-setup/fakes";
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import type { TerminalId } from "kolu-common/surface";
 import type { WorkRole } from "kolu-work";
@@ -100,9 +101,7 @@ vi.mock("../palette/fleetTerminals", () => ({
 }));
 vi.mock("./useOpenTile", () => ({ useOpenTile: () => () => {} }));
 vi.mock("./workListing", () => ({ inspectMember: () => {} }));
-vi.mock("@solid-primitives/resize-observer", () => ({
-  createElementSize: () => ({ width: 800, height: 600 }),
-}));
+
 vi.mock("../useMobile", () => ({
   isDesktop: () => true,
   isTouch: () => false,
@@ -136,6 +135,19 @@ vi.mock("./memberNames", () => ({
 
 import LivePane from "./LivePane";
 
+/** The real `createElementSize` reads the pane's body through this observer. */
+const world = installResizeObserver();
+
+/** Lay the pane's body out at 800×600 and deliver it, as a browser does
+ *  after render: the element is observed first, its size arrives after. */
+const layOutBody = (): void => {
+  flush();
+  for (const el of world.observed())
+    world.setSize(el, { width: 800, height: 600 });
+  world.deliver();
+  flush();
+};
+
 const [shown] = createSignal(true);
 /** The member's role, through a binding: a string literal in the JSX reads to
  *  the a11y lint as an ARIA `role`, which this prop is not. */
@@ -157,6 +169,7 @@ const mount = () => {
     dispose();
     root.remove();
   });
+  layOutBody();
 };
 
 const statusLine = () =>
