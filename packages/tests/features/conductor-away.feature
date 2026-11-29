@@ -65,6 +65,30 @@ Feature: Away — the Conductor decides what it can while you are gone
     And the away summary should say "Deploy trial"
     And there should be no page errors
 
+  Scenario: The Conductor's own question is declined while Away is on
+    # Its own question tool holds the turn open until a person answers, and
+    # nobody will tonight. kolu declines it at once and says so in the chat:
+    # the Conductor is not left asking, and the tab counts nothing for it.
+    When I turn Away on
+    And I send the conductor the prompt "ask me something"
+    Then the chat should show kolu's notice saying "kolu declined the question the Conductor asked"
+    And the conductor should not be asking
+    And the conductor tab should show no badge
+    And there should be no page errors
+
+  Scenario: A decision made while away hands the pull request over, and the card says kolu set it
+    # The setup said merge. Once the Conductor decides anything on the work,
+    # kolu turns on green to hand over, and the Setup line says that kolu set
+    # it and why, rather than showing it as the answer the person gave.
+    Given a repo for the work
+    When I ask the conductor to open the work "a careful rename"
+    And I answer the work's question with "merge" in the chat
+    And I turn Away on
+    And I send the conductor the prompt "ask what it can decide"
+    Then the work's decisions should include "back off" decided while away
+    And the work's Setup line should say kolu set on green to hand over
+    And there should be no page errors
+
   Scenario: Away outlives a reload and the server it was set on
     # A switch that says who answers your questions must not quietly go off
     # overnight. The page is reloaded first, then the server process itself

@@ -5704,6 +5704,39 @@ Then(
   },
 );
 
+/** ONE OF KOLU'S OWN LINES in the chat — a notice row — saying this. */
+Then(
+  "the chat should show kolu's notice saying {string}",
+  async function (this: KoluWorld, text: string) {
+    await showChat(this);
+    await waitForAtLeastOne(
+      this,
+      `${TRANSCRIPT} ${ROW}[data-row-kind="notice"]:has-text(${JSON.stringify(text)})`,
+    );
+  },
+);
+
+/** THE SETUP LINE AFTER A DECISION MADE WHILE AWAY: on green reads hand
+ *  over, sourced `away`, and the card says beneath it that kolu set it and
+ *  why — a person who chose merge must not read it as their own answer. */
+Then(
+  "the work's Setup line should say kolu set on green to hand over",
+  async function (this: KoluWorld) {
+    await waitForDecision(
+      this,
+      "hand-over",
+      '[data-key="on-green"][data-from="away"]',
+      "by kolu",
+    );
+    const putBack = await pickToRead(this);
+    await waitForAtLeastOne(
+      this,
+      `${WORK_COLUMN} [data-testid="work-setup-set-by-kolu"]:has-text("set by kolu")`,
+    );
+    await putBack();
+  },
+);
+
 /** ON A PHONE the switch is where it is on a desktop — in the header, which
  *  both of the phone's tabs carry — and the header's row holds it: a control
  *  hanging out of its own row is how a crowded header fails first. */
