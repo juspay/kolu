@@ -166,10 +166,46 @@ export const MEASUREMENT_RELAY_TEARS: readonly MeasurementRelay[] = [
   },
 ];
 
-/** Is this finding a measurement relay the ledger names — Solid's own grade,
- *  the code, and a {@link MEASUREMENT_RELAY_TEARS} row for the relay AND the
- *  node it wrote? All four must hold: an `info` grade alone is not a pass,
- *  and a row matches only the write it was entered for. */
+/** IS THIS FINDING ADVISORY? Exactly one shape is, and this is the question
+ *  BOTH lanes ask — the unit judge (`@kolu/solid-test-setup/setup`) and the
+ *  e2e one (`packages/tests/support/solidDevBuild.ts`) call this function
+ *  itself, so they cannot drift: an `EFFECT_RELAY_TEAR` graded `info` whose
+ *  relay AND written node are named by one {@link MEASUREMENT_RELAY_TEARS}
+ *  row. All four must hold, and a row matches only the write it was entered
+ *  for.
+ *
+ *  A measurement reads layout, focus or time — facts no signal holds — so its
+ *  reading cannot become a memo, and "the tear is the cost of measuring" is
+ *  Solid's own repair text for that shape (`@solidjs/signals` 2.0.4
+ *  `dev.attribution.js:1222-1229`).
+ *
+ *  `info` IS NOT A BLANKET PASS, and an `info` relay tear is not one either —
+ *  that is what the ledger replaced. Solid grades a relay `info` whenever it
+ *  declines to escalate: a copy into a signal with other writers, an apply
+ *  arm that ignores its argument (`dev.attribution.js:1203-1207` reads the
+ *  arm's ARITY, not what it reads), a tear seen fewer than three times. A
+ *  write deferred out of the flush therefore buys exactly the grade a real
+ *  measurement earns, which is how a deferral used to pass for one. An
+ *  unlisted relay fails, and listing one is a decision taken in
+ *  {@link MEASUREMENT_RELAY_TEARS} with the outside-the-graph fact it reads
+ *  named.
+ *
+ *  EVERY OTHER CODE FAILS AT ANY GRADE. Solid grades
+ *  `EFFECT_WRITES_OWN_SOURCE` by cycle length (`links.length === 1 ? "warn" :
+ *  "info"`, `dev.attribution.js:1054`), so a cycle relayed through two
+ *  effects is `info` while Solid's own repair text says to derive them in
+ *  memos and drop the writes; `FALLBACK_FLASH` and `OPTIMISTIC_REVERTED` are
+ *  always `info`. `error` and `warn` fail too, and so does an event carrying
+ *  NO grade: a shape this module does not know is a finding it must not wave
+ *  through. None of that is a softer gate — a derivable relay is `warn` from
+ *  its first sighting, and a repeated one escalates to `warn` at three
+ *  (`dev.attribution.js:1205-1217`).
+ *
+ *  WHAT THE LANES DO NOT SHARE is the sonner allowance, and the headers that
+ *  once claimed otherwise were wrong: the e2e lane waves the toaster's
+ *  library memo through ({@link isSonnerToasterListMemo}, composed into that
+ *  lane's `isAllowedDiagnostic`), while the unit lane fails it unless a test
+ *  pins it per-test through `takeSolidDiagnostics`. */
 export function isLedgeredMeasurementTear(
   event: SolidDiagnosticFields,
 ): boolean {
@@ -183,3 +219,98 @@ export function isLedgeredMeasurementTear(
     (entry) => entry.relay === relay && entry.wrote === wrote,
   );
 }
+
+/**
+ * THE ONE JUDGED SET: the options every kolu lane installs Solid's attribution
+ * engine with.
+ *
+ * `attribution.enable()` is what turns the engine's 19 codes on at all, and
+ * each lane has its own caller — `@kolu/solid-test-setup/setup` under vitest,
+ * `packages/client/src/solidDiagnosticsExpose.ts` in the `solid-dev` build
+ * that `ci::e2e-solid-dev` serves. They must judge the SAME set, or a finding
+ * is a red unit test on one machine and a silent pass in the browser, so the
+ * options live here, in the module both sides already share, rather than in
+ * either caller's package. This is also the ONE place the judged set is
+ * enumerated: the lanes point here rather than restating it.
+ *
+ * WHAT IS FOLDED OFF, AND WHY ONLY THESE. Every check named off here judges
+ * the CLOCK of the machine that ran it; every check left on judges the code.
+ *
+ *   - The three that read the clock as a cost are named one by one, because
+ *     `checks: false` would take six at once (`resolveHold`,
+ *     `dev.attribution.js:3163-3170`) and each key is independent
+ *     (`types/core/attribution.d.ts:413-483`). `hotRuns: false` (120 runs in
+ *     1000ms) kills TWO codes, `HOT_SCOPE_RERUNS` and `HOT_SCOPE_FANOUT`,
+ *     which is emitted from the same window (`:568,631`). `hotTime: false`
+ *     is `HOT_SCOPE_TIME` (8ms of self-time in 1000ms) and
+ *     `wastedRecompute: false` is `WASTED_RECOMPUTE` (5 runs, 80% unchanged,
+ *     2ms of compute).
+ *   - `holds: false` turns off FOUR codes, not one. Two are its own:
+ *     `SILENT_HOLD` (a write held ≥100ms, `dev.attribution.js:1725`) and
+ *     `UNTRACKED_ASYNC_HANDLER`, whose guard is `options.holds` as well
+ *     (`:2800-2802`). Two more go with them because they are verdicts ON a
+ *     recorded hold, and no hold is recorded: `trackHoldStart` returns before
+ *     it opens a state (`:1725`), so the end path takes its "hold tracking is
+ *     off" exit (`:1750-1756`) and reaches neither `checkStackedHolds`
+ *     (`:1832`, `STACKED_HOLDS`) nor the long-hold verdict. `waterfalls`
+ *     (`ASYNC_WATERFALL`, ≥50ms a flight) and `longHolds` (`LONG_HOLD`) are
+ *     named anyway, because each is a key a reader can check against the
+ *     engine. Every one of these times a REAL WAIT — a daemon answering, a
+ *     fixture's timer, a loaded CI box — so they would fail an e2e scenario
+ *     or a test for the latency of the machine it ran on, not for anything in
+ *     the code.
+ *
+ * THE THREE COUNT CHECKS STAY ON, which is why `checks: false` is not used:
+ * `wideDeps` is a dependency COUNT (200 sources on one scope), `unstableMemos`
+ * a number of CONSECUTIVE equal-but-new memo outputs (four) and `fanOut` a
+ * subscriber COUNT (250), gating the RUNTIME's `HUGE_FAN_OUT` at a threshold
+ * below the core's always-on 2000 (`:430-439`). None of them reads a clock, so
+ * each fires on the graph a diff built and not on how fast the box ran it.
+ * `UNSTABLE_MEMO_OUTPUT` in particular names the memo whose equality gate
+ * never closes — the class this migration kept hitting by hand.
+ *
+ * `graphGrowth` and `abandonedFlights` are LEFT AT THEIR DEFAULTS, on. Neither
+ * times a wait. `GRAPH_GROWTH` compares owner, computation, signal and edge
+ * counts over three consecutive visits to the same ROUTE and fires only when
+ * every series climbs to 1.25× (`:2165-2240`); kolu has no router and no
+ * `withOrigin`, so no navigation ever carries a route and the check is inert.
+ * `ABANDONED_FLIGHTS` fires when ONE async source supersedes three flights
+ * inside 1000ms (`:2256-2290`) — the request-per-keystroke shape, which a
+ * fast machine makes more likely, not less: it judges the code, not the clock.
+ *
+ * WHAT STAYS ON is everything a diff can cause: the runtime's own codes (of
+ * which `fanOut` lowers one threshold, `HUGE_FAN_OUT`, to 250 subscribers)
+ * plus TEN of the engine's nineteen — `EFFECT_WRITES_OWN_SOURCE`,
+ * `EFFECT_RELAY_TEAR`, `IMMUTABLE_UPDATE_IN_STORE`, `UNSTABLE_LIST_IDENTITY`,
+ * `FALLBACK_FLASH`, `OPTIMISTIC_REVERTED`, `GRAPH_GROWTH`,
+ * `ABANDONED_FLIGHTS`, `WIDE_SCOPE_DEPS` and `UNSTABLE_MEMO_OUTPUT`. Off are
+ * the other nine: `HOT_SCOPE_RERUNS`, `HOT_SCOPE_FANOUT`, `HOT_SCOPE_TIME`,
+ * `WASTED_RECOMPUTE`, `SILENT_HOLD`, `UNTRACKED_ASYNC_HANDLER`, `LONG_HOLD`,
+ * `ASYNC_WATERFALL` and `STACKED_HOLDS`. `fallbackFlashes` is left at its
+ * default on purpose: its 150ms window judges a fallback that was shown and
+ * taken away, which is a boundary's shape rather than the machine's speed, and
+ * it found eight real sites in this repository. DECIDED: it therefore fails
+ * both judges — `FALLBACK_FLASH` is always graded `info`, and `info` is
+ * advisory only for `EFFECT_RELAY_TEAR`, so a flash fails the unit lane's
+ * `afterEach` and the `solid-dev` e2e lane alike. That is intended: a flashed
+ * fallback is a defect to fix, not a note to print.
+ *
+ * `log: false` turns off the per-re-run console print only. Every finding
+ * still reaches `OBSERVE.diagnostics`, which is what both lanes read.
+ *
+ * THE KEYS ARE HELD TO THE ENGINE in two places, neither of them a type in
+ * this module: `default.nix`'s `mkClientDist` fails the build unless
+ * `wastedRecompute` is still an option of the installed `dev.attribution.js`
+ * (it is also the string that proves this `enable()` call never reached a
+ * shipped bundle), and `@kolu/solid-test-setup/setup` — the lane that has
+ * `solid-js` — pins every key against Solid's own `AttributionOptions`.
+ */
+export const SOLID_ATTRIBUTION_OPTIONS = {
+  log: false,
+  hotRuns: false,
+  hotTime: false,
+  wastedRecompute: false,
+  holds: false,
+  longHolds: false,
+  waterfalls: false,
+} as const;

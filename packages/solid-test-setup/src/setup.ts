@@ -52,29 +52,22 @@
  *      one is released (`dev.attribution.js:3232-3237,3126`).
  *
  *      WHICH CODES THE LANE GATES ON is `SOLID_ATTRIBUTION_OPTIONS`
- *      (`./attribution`), shared with the `solid-dev` build so both judge the
- *      same set: the runtime's own codes (with `HUGE_FAN_OUT` lowered to 250
- *      subscribers by `fanOut`), plus TEN of the engine's nineteen —
- *      `EFFECT_WRITES_OWN_SOURCE`, `EFFECT_RELAY_TEAR`,
- *      `IMMUTABLE_UPDATE_IN_STORE`, `UNSTABLE_LIST_IDENTITY`,
- *      `FALLBACK_FLASH`, `OPTIMISTIC_REVERTED`, `GRAPH_GROWTH`,
- *      `ABANDONED_FLIGHTS`, `WIDE_SCOPE_DEPS` and `UNSTABLE_MEMO_OUTPUT`.
- *      Off are the nine the clock decides: `HOT_SCOPE_RERUNS` and
- *      `HOT_SCOPE_FANOUT` (both under `hotRuns: false`), `HOT_SCOPE_TIME`,
- *      `WASTED_RECOMPUTE`, and the five that time a real wait: `SILENT_HOLD`
- *      and `UNTRACKED_ASYNC_HANDLER` (both guarded by `holds`,
- *      `dev.attribution.js:1725,2800-2802`), `LONG_HOLD`, `ASYNC_WATERFALL`
- *      and `STACKED_HOLDS` — a test that waits on a real
- *      timer would fail for its fixture's delay. The engine's diagnostics
- *      reach the collector below unchanged: it emits on the SAME
- *      `OBSERVE.diagnostics` channel.
+ *      (`kolu-common/solidDiagnostics`), shared with the `solid-dev` build so
+ *      both judge the same set. The ten engine codes that are on, the nine
+ *      that are off and the argument for each are enumerated THERE, once; the
+ *      shape of it for this lane is that nothing timing a real wait is judged,
+ *      so a test that waits on a real timer cannot fail for its fixture's
+ *      delay. The engine's diagnostics reach the collector below unchanged:
+ *      it emits on the SAME `OBSERVE.diagnostics` channel.
  */
 
-import { isLedgeredMeasurementTear } from "kolu-common/solidDiagnostics";
+import {
+  isLedgeredMeasurementTear,
+  SOLID_ATTRIBUTION_OPTIONS,
+} from "kolu-common/solidDiagnostics";
 import { type DiagnosticEvent, OBSERVE } from "solid-js";
-import { attribution } from "solid-js/attribution";
+import { type AttributionOptions, attribution } from "solid-js/attribution";
 import { afterAll, afterEach, beforeEach } from "vitest";
-import { SOLID_ATTRIBUTION_OPTIONS } from "./attribution.ts";
 
 if (OBSERVE === undefined) {
   throw new Error(
@@ -98,10 +91,24 @@ OBSERVE.diagnostics.subscribe((event) => {
   raised.push({ event, stack: new Error().stack ?? "" });
 });
 
+// SOLID'S OWN TYPE, APPLIED TO THE SHARED SET. `kolu-common` holds the judged
+// options for both lanes and takes no Solid dependency to do it — the
+// diagnostic fields beside them are declared structurally for the same
+// reason — so the key check lives in this lane, which has `solid-js`. The
+// `Record` half is what does the work: assignment alone accepts a key Solid
+// does not have, while an extra key here resolves to `never` and stops
+// compiling, so an option renamed or dropped by a Solid release cannot go on
+// silently judging nothing.
+const JUDGED_OPTIONS: AttributionOptions &
+  Record<
+    Exclude<keyof typeof SOLID_ATTRIBUTION_OPTIONS, keyof AttributionOptions>,
+    never
+  > = SOLID_ATTRIBUTION_OPTIONS;
+
 // THE WORKER-LONG HOLD, taken at load so the engine is already installed
 // while the test file's modules evaluate. Never released: the file's last
 // `afterEach` must not uninstall the engine, and the worker exits with it.
-attribution.enable(SOLID_ATTRIBUTION_OPTIONS);
+attribution.enable(JUDGED_OPTIONS);
 
 // THE PER-TEST HOLD, stacked on top of the worker-long one. It is what makes
 // every finding that remembers what it has already said start each test
@@ -113,7 +120,7 @@ attribution.enable(SOLID_ATTRIBUTION_OPTIONS);
 let release: (() => void) | undefined;
 
 beforeEach(() => {
-  release = attribution.enable(SOLID_ATTRIBUTION_OPTIONS);
+  release = attribution.enable(JUDGED_OPTIONS);
 });
 
 /**
@@ -137,44 +144,6 @@ export function takeSolidDiagnostics(): DiagnosticEvent[] {
   const events = raised.map(({ event }) => event);
   raised = [];
   return events;
-}
-
-/**
- * IS THIS FINDING ADVISORY? Exactly one shape is: an `EFFECT_RELAY_TEAR`
- * graded `info` whose relay is on the shared ledger
- * (`MEASUREMENT_RELAY_TEARS` in `kolu-common/solidDiagnostics`, read here
- * and by the e2e lane's judge `packages/tests/support/solidDevBuild.ts`, so
- * the two cannot drift). A measurement reads layout, focus or time — facts
- * no signal holds — so its reading cannot become a memo, and "the tear is
- * the cost of measuring" is Solid's own repair text for that shape
- * (`@solidjs/signals` 2.0.4 `dev.attribution.js:1222-1229`).
- *
- * `info` IS NOT A BLANKET PASS, and an `info` RELAY TEAR is not one either —
- * that is what the ledger replaced. Solid grades a relay `info` whenever it
- * declines to escalate: a copy into a signal with other writers, an apply
- * arm that ignores its argument (`dev.attribution.js:1203-1207` reads the
- * arm's ARITY, not what it reads), a tear seen fewer than three times. A
- * write deferred out of the flush therefore buys exactly the grade a real
- * measurement earns, which is how a deferral used to pass for one. An
- * unlisted relay now fails, and listing one is a decision taken in
- * `MEASUREMENT_RELAY_TEARS` with the outside-the-graph fact it reads named.
- *
- * Every other code fails at any grade too: Solid grades
- * `EFFECT_WRITES_OWN_SOURCE` by cycle length — `links.length === 1 ? "warn"
- * : "info"` (`dev.attribution.js:1054`) — so a cycle relayed through two
- * effects is `info` while Solid's own repair text says "derive them in memos
- * and drop the writes". `FALLBACK_FLASH` and `OPTIMISTIC_REVERTED` are
- * always `info`.
- *
- * `error` and `warn` fail too, and so does an event carrying NO grade: a
- * shape this file does not know is a finding it must not wave through.
- *
- * This is not a softer gate. A derivable relay is `warn` from its first
- * sighting, and a repeated one escalates to `warn` at three
- * (`dev.attribution.js:1205-1217`).
- */
-export function isAdvisorySolidDiagnostic(event: DiagnosticEvent): boolean {
-  return isLedgeredMeasurementTear(event);
 }
 
 /**
@@ -210,7 +179,7 @@ function words({ event, stack }: Raised): string {
  *  with ledgered findings alone prints and returns. */
 function judge(events: Raised[], when: string): void {
   const advisory = events.filter(({ event }) =>
-    isAdvisorySolidDiagnostic(event),
+    isLedgeredMeasurementTear(event),
   );
   if (advisory.length > 0)
     console.info(
@@ -218,7 +187,7 @@ function judge(events: Raised[], when: string): void {
         advisory.map(words).join("\n"),
     );
   const failures = events.filter(
-    ({ event }) => !isAdvisorySolidDiagnostic(event),
+    ({ event }) => !isLedgeredMeasurementTear(event),
   );
   if (failures.length === 0) return;
   throw new Error(

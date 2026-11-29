@@ -27,24 +27,14 @@
  *     build mode (this lane).
  *
  *     THE JUDGED SET IS ONE CONSTANT, `SOLID_ATTRIBUTION_OPTIONS`
- *     (`@kolu/solid-test-setup/attribution`), which the setup file and the
+ *     (`kolu-common/solidDiagnostics`), which the setup file and the
  *     `solid-dev` build both enable with, so a finding is never red in a unit
- *     test and silent here. Judged: `EFFECT_WRITES_OWN_SOURCE`,
- *     `EFFECT_RELAY_TEAR`, `IMMUTABLE_UPDATE_IN_STORE`,
- *     `UNSTABLE_LIST_IDENTITY`, `FALLBACK_FLASH`, `OPTIMISTIC_REVERTED`,
- *     `GRAPH_GROWTH`, `ABANDONED_FLIGHTS`, `WIDE_SCOPE_DEPS` and
- *     `UNSTABLE_MEMO_OUTPUT` — ten of the engine's nineteen — plus the
- *     runtime's own codes, with `HUGE_FAN_OUT` lowered to 250 subscribers by
- *     `fanOut`. Folded off are the nine the clock decides: `HOT_SCOPE_RERUNS`
- *     and `HOT_SCOPE_FANOUT` (one `hotRuns: false` turns off both),
- *     `HOT_SCOPE_TIME`, `WASTED_RECOMPUTE`, `SILENT_HOLD` and
- *     `UNTRACKED_ASYNC_HANDLER` (one `holds: false` turns off both),
- *     `LONG_HOLD`, `ASYNC_WATERFALL` and `STACKED_HOLDS` — since on this lane
- *     each of those times a daemon answering a real scenario, so they would
- *     judge the machine rather than the code. The three COUNT checks, and
- *     `GRAPH_GROWTH` (three visits to
- *     one route) and `ABANDONED_FLIGHTS` (three superseded flights of one
- *     source in a second), judge a code shape, not a clock, and stay on.
+ *     test and silent here. Which ten of the engine's nineteen codes are
+ *     judged, which nine are folded off and why each one is, are enumerated
+ *     THERE, once. What matters on this lane is the reason the nine are off:
+ *     each of them times a daemon answering a real scenario, so they would
+ *     judge the machine rather than the code, while the count checks and the
+ *     two that need a repeated shape stay on.
  *
  *     `default.nix`'s `mkClientDist` greps the dev-mode dist for one of the
  *     engine's codes, so a build that stopped carrying it fails there rather
@@ -259,50 +249,17 @@ function relayWords(event: PageDiagnostic): string {
   return parts.length === 0 ? "" : ` (${parts.join(", ")})`;
 }
 
-/** IS THIS FINDING ADVISORY? Exactly one shape is: an `EFFECT_RELAY_TEAR`
- *  graded `info` whose relay is on the shared ledger
- *  ({@link isLedgeredMeasurementTear}, `kolu-common/solidDiagnostics`), so
- *  this lane and the unit judge let through the same named measurement
- *  effects and nothing else. A measurement reads layout, focus or time —
- *  facts no signal holds — so its reading cannot become a memo, and Solid's
- *  own repair text for that shape is "the tear is the cost of measuring"
- *  (`dev.attribution.js:1222-1229`).
- *
- *  `info` IS NOT A BLANKET PASS, and this is where that used to leak: Solid
- *  grades a relay `info` whenever it declines to escalate — a non-derivable
- *  copy, an apply arm that ignores its argument
- *  (`dev.attribution.js:1203-1207` reads the arm's ARITY, not what it reads),
- *  a tear seen fewer than three times. A deferred write therefore buys the
- *  same grade a real measurement earns. The ledger is what tells them apart:
- *  an unlisted relay fails, and listing one is a decision taken in
- *  `MEASUREMENT_RELAY_TEARS` with the outside-the-graph fact it reads named.
- *
- *  Solid grades `EFFECT_WRITES_OWN_SOURCE` `info` whenever the write cycle
- *  runs through more than one effect (`links.length === 1 ? "warn" : "info"`,
- *  `dev.attribution.js:1054`), and `FALLBACK_FLASH` and `OPTIMISTIC_REVERTED`
- *  are always `info`. So every other code fails whatever its grade.
- *
- *  `error` and `warn` fail, and so does an event carrying no grade at all: a
- *  shape this harness does not know is a finding it must not wave through.
- *  This is not a softer gate — a derivable relay is `warn` from its first
- *  sighting, and a repeated one escalates to `warn` at three
- *  (`dev.attribution.js:1205-1217,1609`). */
-export function isAdvisoryDiagnostic(event: PageDiagnostic): boolean {
-  return isLedgeredMeasurementTear(event);
-}
-
 /** DOES THIS FINDING FAIL NOTHING? Either it is a measurement relay the
- *  shared ledger names ({@link isAdvisoryDiagnostic}) or it is the toaster's
- *  library memo kolu allows ({@link isSonnerToasterListMemo}). Both lists
- *  are held in `kolu-common` so this lane, the unit judge
- *  (`@kolu/solid-test-setup/setup`) and the client's own tripwire
- *  (`packages/client/src/toasterDiagnostics.test.tsx`) read the same
- *  conditions and cannot drift apart; the toaster pair goes when a
- *  `solid-sonner` release carries wobsoriano/solid-sonner#56. Both judges
- *  here — the scenario verdict and the dev-server boot — ask this one
- *  question, so neither can pass what the other fails. */
+ *  shared ledger names ({@link isLedgeredMeasurementTear} — the one question
+ *  the unit judge asks too, argued where it lives in `kolu-common`) or it is
+ *  the toaster's library memo kolu allows ({@link isSonnerToasterListMemo}),
+ *  which is THIS lane's own allowance: the unit lane fails that memo unless a
+ *  test pins it. The toaster term goes when a `solid-sonner` release carries
+ *  wobsoriano/solid-sonner#56. Both judges here — the scenario verdict and
+ *  the dev-server boot — ask this one question, so neither can pass what the
+ *  other fails. */
 export function isAllowedDiagnostic(event: PageDiagnostic): boolean {
-  return isAdvisoryDiagnostic(event) || isSonnerToasterListMemo(event);
+  return isLedgeredMeasurementTear(event) || isSonnerToasterListMemo(event);
 }
 
 /** One diagnostic with the scenario and step that were running when it

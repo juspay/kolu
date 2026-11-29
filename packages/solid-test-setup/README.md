@@ -40,7 +40,7 @@ test: {
 }
 ```
 
-It has four entries:
+It has three entries:
 
 - `./setup` (`src/setup.ts`): the setup file above. It also exports
   `takeSolidDiagnostics()`, which takes the raised diagnostics off the
@@ -60,19 +60,6 @@ It has four entries:
   ships itself under, which every DOM project must inline so the test and
   Solid share one reactive core; and `SOLID_INLINE_DEPS_SCHEDULED`, the same
   list plus `@solid-primitives/scheduled`.
-- `./attribution` (`src/attribution.ts`): `SOLID_ATTRIBUTION_OPTIONS`, the one
-  set of attribution options every kolu lane judges by — shared with the
-  client's `solid-dev` build (`packages/client/src/solidDiagnosticsExpose.ts`),
-  so a finding is never red here and silent in the browser. Judged: the
-  runtime's own always-on codes, plus ten of the engine's —
-  `EFFECT_WRITES_OWN_SOURCE`, `EFFECT_RELAY_TEAR`,
-  `IMMUTABLE_UPDATE_IN_STORE`, `UNSTABLE_LIST_IDENTITY`, `FALLBACK_FLASH`,
-  `OPTIMISTIC_REVERTED`, `GRAPH_GROWTH`, `ABANDONED_FLIGHTS`,
-  `WIDE_SCOPE_DEPS` and `UNSTABLE_MEMO_OUTPUT` — and `HUGE_FAN_OUT` at the
-  engine's lower 250-subscriber threshold. Off are the nine the clock
-  decides: `HOT_SCOPE_RERUNS`, `HOT_SCOPE_FANOUT`, `HOT_SCOPE_TIME`,
-  `WASTED_RECOMPUTE`, `SILENT_HOLD`, `UNTRACKED_ASYNC_HANDLER`, `LONG_HOLD`,
-  `ASYNC_WATERFALL` and `STACKED_HOLDS`.
 - `./fakes` (`src/fakes.ts`): the platform surfaces happy-dom does not lay
   out, faked once, underneath every library. `installResizeObserver()` puts a
   recording `ResizeObserver` on the global and returns a world that answers
@@ -92,6 +79,16 @@ It has four entries:
   with a double: the real primitive reads its target at creation, and only a
   fake beneath it keeps that timing.
 
+The one set of attribution options every kolu lane judges by,
+`SOLID_ATTRIBUTION_OPTIONS`, is NOT an entry here: it lives in
+`kolu-common/solidDiagnostics` beside the measurement ledger, because the
+client's `solid-dev` build enables with it too
+(`packages/client/src/solidDiagnosticsExpose.ts`) and a shipped module must not
+import from a test-setup package. Which codes it judges, and why each of the
+nine folded off is folded off, are enumerated there; `src/setup.ts` holds every
+key of it to Solid's own `AttributionOptions`, which is the check `kolu-common`
+cannot make without taking a Solid dependency.
+
 It is a dev dependency of every package with Solid DOM tests.
 
 The running app gets the same check from the e2e lane `ci::e2e-solid-dev`
@@ -101,9 +98,9 @@ The running app gets the same check from the e2e lane `ci::e2e-solid-dev`
 
 - Never widen the advisory list by hand, and never filter on severity alone.
   The one advisory shape is a relay tear named on the shared ledger
-  `MEASUREMENT_RELAY_TEARS` (`packages/common/src/solidDiagnostics.ts`), which
-  both predicates read — `isAdvisorySolidDiagnostic` here (`src/setup.ts`) and
-  its e2e twin `isAdvisoryDiagnostic`
+  `MEASUREMENT_RELAY_TEARS` (`packages/common/src/solidDiagnostics.ts`), and
+  both lanes ask `isLedgeredMeasurementTear` there — this setup file's
+  `afterEach` and the e2e judge
   (`packages/tests/support/solidDevBuild.ts`) — so a finding is never advisory
   in one lane and red in the other. A new row is a decision: name the relaying
   effect, the node it writes, and the fact outside the graph (layout, focus,

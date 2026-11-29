@@ -29,12 +29,13 @@
  */
 
 import {
+  isLedgeredMeasurementTear,
   MEASUREMENT_RELAY_TEARS,
   type MeasurementRelay,
 } from "kolu-common/solidDiagnostics";
 import { createEffect, createRoot, createSignal } from "solid-js";
 import { expect, it } from "vitest";
-import { isAdvisorySolidDiagnostic, takeSolidDiagnostics } from "./setup.ts";
+import { takeSolidDiagnostics } from "./setup.ts";
 
 /** The first row of the real ledger, driven as data: this file proves the
  *  predicate reads the list, not a name copied out of it. */
@@ -132,7 +133,7 @@ it("a relay tear the ledger names does not fail the test that raised it", async 
     relay: LEDGERED.relay,
     wrote: LEDGERED.wrote,
   });
-  expect(events.every(isAdvisorySolidDiagnostic)).toBe(true);
+  expect(events.every(isLedgeredMeasurementTear)).toBe(true);
 
   // NOW THE SAME FINDING AGAIN, from a second graph of its own so the
   // engine's once-per-relay memory does not swallow it — and LEFT in the
@@ -168,8 +169,8 @@ it("an info relay tear the ledger does not name is judged a failure", async () =
     relay: unlisted.relay,
     wrote: unlisted.wrote,
   });
-  expect(tear && isAdvisorySolidDiagnostic(tear)).toBe(false);
-  expect(events.filter(isAdvisorySolidDiagnostic)).toEqual([]);
+  expect(tear && isLedgeredMeasurementTear(tear)).toBe(false);
+  expect(events.filter(isLedgeredMeasurementTear)).toEqual([]);
 });
 
 // AND THE OTHER HALF OF THE PAIR: a ledgered relay earns its row for the node
@@ -187,7 +188,7 @@ it("a ledgered relay writing another node is judged a failure", async () => {
   const events = takeSolidDiagnostics();
   const tear = events.find((event) => event.code === "EFFECT_RELAY_TEAR");
   expect(tear?.severity).toBe("info");
-  expect(tear && isAdvisorySolidDiagnostic(tear)).toBe(false);
+  expect(tear && isLedgeredMeasurementTear(tear)).toBe(false);
 });
 
 it("a warn-grade finding is judged a failure", async () => {
@@ -200,9 +201,9 @@ it("a warn-grade finding is judged a failure", async () => {
   const events = takeSolidDiagnostics();
   const tear = events.find((event) => event.code === "EFFECT_RELAY_TEAR");
   expect(tear?.severity).toBe("warn");
-  expect(tear && isAdvisorySolidDiagnostic(tear)).toBe(false);
+  expect(tear && isLedgeredMeasurementTear(tear)).toBe(false);
   // And the advisory grade is not a blanket pass: every event here fails.
-  expect(events.filter(isAdvisorySolidDiagnostic)).toEqual([]);
+  expect(events.filter(isLedgeredMeasurementTear)).toEqual([]);
 });
 
 /**
@@ -247,7 +248,7 @@ it("an info-grade finding of any other code is judged a failure", async () => {
     (event) => event.code === "EFFECT_WRITES_OWN_SOURCE",
   );
   expect(cycle?.severity).toBe("info");
-  expect(cycle && isAdvisorySolidDiagnostic(cycle)).toBe(false);
+  expect(cycle && isLedgeredMeasurementTear(cycle)).toBe(false);
   // Nothing here is advisory: only a ledgered relay tear ever is.
-  expect(events.filter(isAdvisorySolidDiagnostic)).toEqual([]);
+  expect(events.filter(isLedgeredMeasurementTear)).toEqual([]);
 });

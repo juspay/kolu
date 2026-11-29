@@ -30,25 +30,13 @@
  * which boots and never clicks, is the only lane that can raise them.
  *
  * Enabled with `SOLID_ATTRIBUTION_OPTIONS`, the one judged set this lane
- * shares with the vitest setup (`@kolu/solid-test-setup/attribution`, which
- * imports nothing but a type): no console print, the four checks that read
- * the clock as a cost off (`HOT_SCOPE_RERUNS` and `HOT_SCOPE_FANOUT` under
- * `hotRuns: false`, `HOT_SCOPE_TIME`, `WASTED_RECOMPUTE`), and the five that
- * time a real wait off too — `SILENT_HOLD` and `UNTRACKED_ASYNC_HANDLER`
- * (both under `holds: false`), `LONG_HOLD`, `ASYNC_WATERFALL` and
- * `STACKED_HOLDS` would fail scenarios on this lane for a daemon's latency
- * rather than for code. The three COUNT checks stay on — `WIDE_SCOPE_DEPS`
- * (200 deps), `UNSTABLE_MEMO_OUTPUT` (four consecutive equal-but-new memo
- * outputs) and the runtime's `HUGE_FAN_OUT` at the engine's lower 250
- * threshold — since a count judges the graph a diff built. `GRAPH_GROWTH` and
- * `ABANDONED_FLIGHTS` stay at their defaults, ON: neither times a wait — one
- * wants three consecutive visits to a named route (kolu has no router, so it
- * is inert), the other three superseded flights of one source inside a
- * second. Judged here are the runtime's own codes plus the engine's
- * `EFFECT_WRITES_OWN_SOURCE`, `EFFECT_RELAY_TEAR`,
- * `IMMUTABLE_UPDATE_IN_STORE`, `UNSTABLE_LIST_IDENTITY`, `FALLBACK_FLASH`,
- * `OPTIMISTIC_REVERTED`, `GRAPH_GROWTH`, `ABANDONED_FLIGHTS`,
- * `WIDE_SCOPE_DEPS` and `UNSTABLE_MEMO_OUTPUT`. Every
+ * shares with the vitest setup. It lives in `kolu-common/solidDiagnostics`
+ * (which imports nothing), beside the measurement ledger both lanes judge
+ * with, and the codes it leaves on, the nine it folds off and the argument
+ * for each are enumerated there rather than restated here. The shape of it
+ * for this lane: no console print, nothing that times a real wait — those
+ * would fail scenarios for a daemon's latency rather than for code — and the
+ * count checks on, since a count judges the graph a diff built. Every
  * finding that stays on still reaches `OBSERVE.diagnostics`, which is what
  * the harness reads.
  *
@@ -67,13 +55,14 @@
  * is only seen if the channel was handed over, and the engine enabled, before
  * that module ran. ES modules are evaluated in import order, so this one must
  * be imported first in `index.tsx` AND must import nothing of the app's:
- * `solid-js`, its attribution entry and two constant modules that themselves
- * import nothing (`kolu-common/solidDiagnostics`,
- * `@kolu/solid-test-setup/attribution`).
+ * `solid-js`, its attribution entry and one constant module that itself
+ * imports nothing (`kolu-common/solidDiagnostics`).
  */
 
-import { SOLID_ATTRIBUTION_OPTIONS } from "@kolu/solid-test-setup/attribution";
-import { SOLID_OBSERVE_GLOBAL } from "kolu-common/solidDiagnostics";
+import {
+  SOLID_ATTRIBUTION_OPTIONS,
+  SOLID_OBSERVE_GLOBAL,
+} from "kolu-common/solidDiagnostics";
 import { OBSERVE } from "solid-js";
 import { attribution } from "solid-js/attribution";
 

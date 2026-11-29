@@ -206,6 +206,27 @@ export function installDocumentFonts(): void {
   });
 }
 
+/** Answer one computed property with its CSS initial value when happy-dom
+ *  computes it as the empty string. The mechanism is one: happy-dom's
+ *  declaration refuses `defineProperty`, so the value is answered through a
+ *  reader that forwards everything else, and each installation wraps the
+ *  reader installed before it — which is what lets the two below stack. */
+function installComputedInitial(key: string, initial: string): void {
+  const real = window.getComputedStyle.bind(window);
+  vi.stubGlobal(
+    "getComputedStyle",
+    (element: Element, pseudoElement?: string | null) =>
+      new Proxy(real(element, pseudoElement ?? undefined), {
+        get(styles, read) {
+          if (read === key && Reflect.get(styles, key, styles) === "")
+            return initial;
+          const value = Reflect.get(styles, read, styles) as unknown;
+          return typeof value === "function" ? value.bind(styles) : value;
+        },
+      }),
+  );
+}
+
 /** Answer `animation-name` with its CSS initial value, `none`, the way a
  *  browser does. happy-dom computes it as the empty string, and a presence
  *  gate that reads it (corvu's dialogs, drawers and tooltips do) then takes
@@ -214,21 +235,7 @@ export function installDocumentFonts(): void {
  *  never unmounts. Call it at module scope, before the code under test is
  *  imported, as any `vi.stubGlobal` is. */
 export function installComputedAnimationName(): void {
-  const real = window.getComputedStyle.bind(window);
-  vi.stubGlobal(
-    "getComputedStyle",
-    (element: Element, pseudoElement?: string | null) =>
-      // happy-dom's declaration refuses `defineProperty`, so the one empty
-      // value is answered through a reader that forwards everything else.
-      new Proxy(real(element, pseudoElement ?? undefined), {
-        get(styles, key) {
-          if (key === "animationName" && styles.animationName === "")
-            return "none";
-          const value = Reflect.get(styles, key, styles) as unknown;
-          return typeof value === "function" ? value.bind(styles) : value;
-        },
-      }),
-  );
+  installComputedInitial("animationName", "none");
 }
 
 /** Answer `transition-duration` with its CSS initial value, `0s`, the way a
@@ -242,19 +249,5 @@ export function installComputedAnimationName(): void {
  *  {@link installComputedAnimationName}: each wraps the reader installed
  *  before it. */
 export function installComputedTransitionDuration(): void {
-  const real = window.getComputedStyle.bind(window);
-  vi.stubGlobal(
-    "getComputedStyle",
-    (element: Element, pseudoElement?: string | null) =>
-      // happy-dom's declaration refuses `defineProperty`, so the one empty
-      // value is answered through a reader that forwards everything else.
-      new Proxy(real(element, pseudoElement ?? undefined), {
-        get(styles, key) {
-          if (key === "transitionDuration" && styles.transitionDuration === "")
-            return "0s";
-          const value = Reflect.get(styles, key, styles) as unknown;
-          return typeof value === "function" ? value.bind(styles) : value;
-        },
-      }),
-  );
+  installComputedInitial("transitionDuration", "0s");
 }

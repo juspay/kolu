@@ -941,11 +941,12 @@ let
       fi
       # THE ENABLE CALL'S OWN FINGERPRINT: one option name that
       # `solidDiagnosticsExpose.ts` passes to `attribution.enable()`
-      # (`SOLID_ATTRIBUTION_OPTIONS`, @kolu/solid-test-setup). Checked against
-      # the installed runtime the same way: the engine must still know the
-      # option, and the production tier must not carry the string, so a hit in
-      # a shipped bundle can only have come from that call.
-      attributionEnableMarker=stackedHolds
+      # (`SOLID_ATTRIBUTION_OPTIONS`, kolu-common/solidDiagnostics) — a key
+      # that set genuinely needs, so nothing is kept alive for this grep.
+      # Checked against the installed runtime the same way: the engine must
+      # still know the option, and the production tier must not carry the
+      # string, so a hit in a shipped bundle can only have come from that call.
+      attributionEnableMarker=wastedRecompute
       if ! grep -qF "$attributionEnableMarker" "$signalsDist/dev.attribution.js"; then
         echo "${label}: '$attributionEnableMarker' is not an option of $signalsDist/dev.attribution.js — Solid renamed the option the production check keys on." >&2
         exit 1
