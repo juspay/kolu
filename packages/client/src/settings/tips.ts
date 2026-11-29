@@ -118,7 +118,7 @@ export const AMBIENT_TIPS: readonly Tip[] = [
   {
     id: "amb-conductor-away",
     text: "Press Away in the conductor's header before you leave: it decides the questions it can — each one recorded on the work, tagged as decided while away — and holds the ones only you may answer. Turn it off when you are back and it writes you one summary of both",
-    doc: "conductor",
+    doc: "conductor-away",
   },
   {
     id: "amb-host-map",

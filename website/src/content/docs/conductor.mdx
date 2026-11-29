@@ -130,7 +130,7 @@ The works take the wide side of the Conductor, and the conversation is a panel o
 
 ## Read the conversation
 
-The header shows who the agent is signed in as, the **model**, the [context used](/conductor-memory) (as `148k/1M`), the **Away** switch ([below](#while-you-are-away)), **?** for the help, and the **⋯** menu. Click the model to change it, its reasoning effort or its permission mode.
+The header shows who the agent is signed in as, the **model**, the [context used](/conductor-memory) (as `148k/1M`), the [**Away**](/conductor-away) switch, **?** for the help, and the **⋯** menu. Click the model to change it, its reasoning effort or its permission mode.
 
 | ⋯ menu item | What it does |
 | --- | --- |
@@ -166,46 +166,7 @@ kolu chimes as each appears, and notifies when you are elsewhere; a reply to a m
 
 ## While you are away
 
-The **Away** switch sits in the Conductor's header. Turn it on before you leave. While it is on, the Conductor decides what it may decide, records each decision on the work with its reason, and holds the rest for you.
-
-Every question the Conductor asks about a work says what it would pick and why, or which reason makes the question yours. A question is yours only for one of six reasons:
-
-| Reason | The step… |
-| --- | --- |
-| `destructive` | cannot be undone from the work's own branch and pull request: a force-push, deleting a branch or a worktree holding unmerged work, rewriting history, deleting data. |
-| `merge` | merges or closes a pull request other than as the work's on-green answer says. |
-| `outward` | is seen outside the work's branch and pull request: a release, a deploy, a publish, a message to people, another repository, a repository's settings or secrets. |
-| `spend` | costs more than the setup and the waterfall allow: a fourth review round, an agent or terminal the setup did not name, another harness or model, a paid service. |
-| `only-you` | needs a person: a deploy trial, a manual test, a sign-in, a device, a secret, which machine. |
-| `request` | changes what you asked for, or your request turned out wrong. |
-
-Everything else is the Conductor's: a plan to approve, a tradeoff, a failing check, what is left after the third review round.
-
-A held question reaches you as any question does: the form in the chat and on the work's card, the violet count on the Conductor's tab, the chime, and the notification when you are elsewhere. Your answer wakes the Conductor.
-
-Three limits hold whatever the Conductor says. It records at most eight decisions per work while you are away, and holds the next one for you. It records only an option it offered you itself. A work it decided anything on hands its green pull request to you rather than merging it. [The work card](/work-card#what-details-hold) says how a decision made while you were away reads.
-
-A question the Conductor asks about no work, and any permission its agent asks for, is declined at once, with a line in the chat saying so. What it needs from you then stands in its reply and waits there.
-
-### What it never does on its own
-
-- Merge or close a pull request other than as the work's on-green answer reads.
-- Anything that cannot be undone from the work's own branch and pull request, or that is seen outside them.
-- Start a fourth review round, an agent or terminal the setup did not name, or a work you did not ask for, or change a harness or model.
-- Answer, re-ask or decide differently a question held for you, or stop a work that holds one.
-- Approve its own memory proposal, grant itself a permission, sign in, or guess which machine a work runs on.
-- Skip a step of the waterfall. Away changes who answers a question, never which steps run.
-
-### What stays the same
-
-- A [setup form](/conductor-setup) is still asked, and its work waits for you.
-- A question already open when you turn Away on stays yours.
-- A [memory proposal](/conductor-memory) still waits for you, and it does not ring.
-- Which machine a work runs on is asked in the reply and waits there.
-
-### Turn it off
-
-Press the switch again. kolu writes one notice in the chat: how long you were away, what it decided on which work and why, what is waiting on you now, and how many of its own questions were declined and memory proposals wait.
+Turn **Away** on in the header before you leave. The Conductor then decides what it may decide, records each decision on the work with its reason, and holds the rest for you. [While you are away](/conductor-away) has what it decides, what it holds, and what you see when you turn it off.
 
 ## Attach a file
 
@@ -251,7 +212,7 @@ A **waterfall** takes a change from request to merged PR. Ask for one, or ask th
 
 kolu, not the Conductor, offers the harness and the model, and starts each agent on exactly what you chose: see [the setup form](/conductor-setup).
 
-The Conductor never implements anything itself, never starts an agent or opens a PR without your approval, and never closes an implementor before its PR is merged or closed. Its standing instructions and memory open every new session's transcript, and come again after a restart, around each [compaction](/conductor-memory), and whenever you turn [Away](#while-you-are-away) on or off.
+The Conductor never implements anything itself, never starts an agent or opens a PR without your approval, and never closes an implementor before its PR is merged or closed. Its standing instructions and memory open every new session's transcript, and come again after a restart, around each [compaction](/conductor-memory), and whenever you turn [Away](/conductor-away) on or off.
 
 ## After a restart
 

@@ -1,0 +1,71 @@
+---
+title: While you are away
+description: "Turn Away on before you leave: the Conductor decides what it may, records each decision with its reason, and holds the rest for you."
+order: 52.51
+section: "Agents & Attention"
+---
+
+Turn on the **Away** switch in the [Conductor's](/conductor) header before you leave. While it is on, the Conductor decides what it may decide, records each decision on the work with its reason, and holds the rest for you. Turn it off when you are back to read what happened.
+
+## Turn it on
+
+Click **Away** in the Conductor's header. The switch fills, its hover says since when, and the Conductor's tab shows a hollow **◇** instead of **◆**, so you can see from a host tab that it is on. It stays on until you click it again, across a reload, a restart and **New session**.
+
+Nothing changes until the Conductor's next question. The Conductor reads whether you are away in its standing instructions, which kolu sends again each time you flip the switch.
+
+## What it decides, and what it holds for you
+
+Every question the Conductor asks about a work says what it would pick and why, or which reason makes the question yours. A question is yours only for one of six reasons:
+
+| Reason | The step… |
+| --- | --- |
+| `destructive` | cannot be undone from the work's own branch and pull request: a force-push, deleting a branch or a worktree holding unmerged work, rewriting history, deleting data. |
+| `merge` | merges or closes a pull request other than as the work's on-green answer says. |
+| `outward` | is seen outside the work's branch and pull request: a release, a deploy, a publish, a message to people, another repository, another work's branch, a repository's settings or secrets. |
+| `spend` | costs more than the setup and the waterfall allow: a fourth review round, an agent or terminal the setup did not name, another harness or model, a paid service. |
+| `only-you` | needs a person: a deploy trial, a manual test, a sign-in, a device, a secret, which machine. |
+| `request` | changes what you asked for, or your request turned out wrong. |
+
+Everything else is the Conductor's: a plan to approve, a tradeoff, a failing check, what is left after the third review round.
+
+A held question reaches you as any question does: the form in the chat and on the work's card, the violet count on the Conductor's tab, the chime, and the notification when you are elsewhere. Your answer wakes the Conductor.
+
+## What kolu holds it to
+
+These limits hold whatever the Conductor says:
+
+- It records at most eight decisions per work while you are away, and holds the next one for you.
+- It records only an option it offered you itself.
+- A work it decided anything on hands its green pull request to you rather than merging it.
+
+A question the Conductor asks about no work, and any permission its agent asks for, is declined at once, with a line in the chat saying so. What it needs from you then stands in its reply and waits there. If kolu cannot decline one, the chat says why, and the question stays open for you to answer.
+
+## What it never does on its own
+
+- Merge or close a pull request other than as the work's on-green answer reads.
+- Anything that cannot be undone from the work's own branch and pull request, or that is seen outside them.
+- Start a fourth review round, an agent or terminal the setup did not name, or a work you did not ask for, or change a harness or model.
+- Answer, re-ask or decide differently a question held for you, or stop a work that holds one.
+- Approve its own memory proposal, grant itself a permission, sign in, or guess which machine a work runs on.
+- Skip a step of the waterfall. Away changes who answers a question, never which steps run.
+
+## What stays the same
+
+- A [setup form](/conductor-setup) is still asked, and its work waits for you.
+- A question already open when you turn Away on stays yours.
+- A [memory proposal](/conductor-memory) still waits for you. It does not ring while you are away, and rings once when you turn Away off.
+- Which machine a work runs on is asked in the reply and waits there.
+
+## How a decision reads on the card
+
+A decision the Conductor made while you were away is drawn on the [work card](/work-card) like any other, with these differences:
+
+| Where | What it reads |
+| --- | --- |
+| The decision's row | The tag **decided while away**. Opened, it says **decided by the Conductor while you were away** where a row says where you answered from. |
+| The **Setup** line | **on green: hand over** when the decision changed it, with **set by kolu: the Conductor decided something here while you were away** beneath. |
+| The timeline | **Conductor, while you were away:** and what it picked, where your own answer reads **You:**. |
+
+## Turn it off
+
+Click the switch again. kolu writes one notice in the chat: how long you were away, what it decided on which work and why, what is waiting on you now, and how many of its own questions were declined and memory proposals wait. With nothing to report, it is one line saying so.

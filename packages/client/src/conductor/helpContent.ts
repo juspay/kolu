@@ -41,6 +41,7 @@
 import { formatKeybind, type Keybind } from "../input/keyboard";
 import { isMac as detectedIsMac } from "../input/platform";
 import { createDisclosure } from "../ui/createDisclosure";
+import type { DocSlug } from "../ui/DocLink";
 
 /** The sections, in the order they are read. The id is what a test and a
  *  stylesheet address a section BY, so a reworded heading is not a broken
@@ -60,11 +61,15 @@ export type HelpSectionId =
  *  - `key` — a key to press, already labelled for this platform;
  *  - `code` — something to type, verbatim;
  *  - `screen` — a word the screen itself shows (a button, a tab), so the
- *    help points at what is actually there. */
-export interface HelpPart {
-  readonly kind: "text" | "key" | "code" | "screen";
-  readonly text: string;
-}
+ *    help points at what is actually there;
+ *  - `doc` — words that open a product docs page ({@link DocSlug}), for a bullet whose whole story
+ *    lives on a page of its own. */
+export type HelpPart =
+  | {
+      readonly kind: "text" | "key" | "code" | "screen";
+      readonly text: string;
+    }
+  | { readonly kind: "doc"; readonly text: string; readonly slug: DocSlug };
 
 /** One bullet: a phrase, as a row of parts. */
 export type HelpItem = readonly HelpPart[];
@@ -78,6 +83,11 @@ export interface HelpSection {
 const text = (words: string): HelpPart => ({ kind: "text", text: words });
 const code = (typed: string): HelpPart => ({ kind: "code", text: typed });
 const screen = (word: string): HelpPart => ({ kind: "screen", text: word });
+const doc = (words: string, slug: DocSlug): HelpPart => ({
+  kind: "doc",
+  text: words,
+  slug,
+});
 
 /** The help, with every key labelled for one platform — the reader's own by
  *  default. */
@@ -146,8 +156,9 @@ export function helpSections(
         [
           screen("Away"),
           text(
-            " in the header: it decides what it can while you are gone, and holds the rest",
+            " in the header: it decides what it can while you are gone, and holds the rest — ",
           ),
+          doc("how Away works", "conductor-away"),
         ],
       ],
     },

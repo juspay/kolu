@@ -47,4 +47,13 @@ describe("the Conductor's help", () => {
     );
     expect(digits).toEqual([]);
   });
+
+  it("points the Away bullet at its own page", () => {
+    const links = helpSections().flatMap((section) =>
+      section.items.flatMap((item) =>
+        item.flatMap((part) => (part.kind === "doc" ? [part.slug] : [])),
+      ),
+    );
+    expect(links).toEqual(["conductor-away"]);
+  });
 });
