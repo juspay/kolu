@@ -66,8 +66,15 @@ An agent sends a new report when its prompt closes, and the tile follows it.
 In bash and zsh, kolu's shell prints a prompt mark at every prompt (see
 [shell integration](/shell-integration)). The mark ends any working or blocked
 report, so an agent killed while it was blocked does not leave its tile on
-Awaiting you. Fish and other shells print no mark, so such a report stays until
-something replaces it.
+Awaiting you. kolu adds no mark in other shells. A shell that prints the mark
+itself ends reports the same way, and fish's release notes say it marks its
+prompt.
+
+The mark ends only working and blocked reports. An idle, done or error report
+stays until the agent replaces or withdraws it. So if an agent dies at rest
+without withdrawing its report, and the next agent of the same kind in that
+terminal sends no reports, the old report keeps that tile on Waiting through
+the new agent's turns. A next agent that does report replaces it at once.
 
 ## What keeps a report from reaching a tile
 

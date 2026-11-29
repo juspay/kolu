@@ -17,6 +17,10 @@
  *     use, which the transcript can; `waiting` is already at rest, and a state
  *     past it (Claude Code's `running_background`) says more than `done`.
  *
+ *  A new shell prompt (OSC 133 `A`) ends only `working` and `blocked`
+ *  records, so the at-rest records this reading lowers on stay until the
+ *  agent replaces or withdraws them.
+ *
  *  Only the root record counts, and only when it names this agent's own
  *  program: a record is terminal output, which anything printed in the
  *  terminal can forge, so one that does not claim to be this agent's is not
