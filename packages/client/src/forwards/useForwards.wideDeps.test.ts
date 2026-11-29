@@ -106,7 +106,7 @@ afterEach(() => {
 });
 
 it("slices 250 doors by host and folds their local ports with no wide memo", async () => {
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   held.push(frame(ALL));
   await settle();
   flush();
@@ -147,7 +147,7 @@ it("a frame that moves ONE door's far port leaves every other row alone", async 
   held.push(frame(ALL));
   await settle();
   flush();
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   const before = forwardsForHost(HOSTS[1] as HostKey);
 
   held.push(

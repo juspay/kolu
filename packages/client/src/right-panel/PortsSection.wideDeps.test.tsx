@@ -306,7 +306,7 @@ it("groups 250 listening sockets with no wide memo", async () => {
       terminals: { use: (options: { keys: () => TerminalId[] }) => unknown };
     };
   };
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   const metadata = createRoot((disposeRoot) => {
     disposeStore = disposeRoot;
     held.scope = {

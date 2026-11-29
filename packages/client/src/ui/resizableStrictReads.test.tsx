@@ -28,16 +28,15 @@ import { controlledSizes } from "./corvuResizable";
 let dispose: (() => void) | undefined;
 afterEach(() => dispose?.());
 
-/** Findings the lane cannot name: no location, no owner path. */
-function namelessStrictReads(): string[] {
-  return takeSolidDiagnostics()
-    .filter(
-      (event) =>
-        event.code === "STRICT_READ_UNTRACKED" &&
-        event.loc === undefined &&
-        event.ownerPath === undefined,
-    )
-    .map((event) => `${event.nodeName ?? "(unnamed)"}: ${event.message}`);
+/** EVERY finding the frame raised — nothing filtered away — each one carrying
+ *  the two facts this file is about: whether Solid could place it by location
+ *  and by owner. A finding the lane cannot name has neither. */
+function drain(): string[] {
+  return takeSolidDiagnostics().map(
+    (event) =>
+      `[${event.severity}] ${event.code} ${event.nodeName ?? "(unnamed)"} ` +
+      `loc=${event.loc ?? "none"} owner=${event.ownerPath?.join(" › ") ?? "none"}: ${event.message}`,
+  );
 }
 
 it("a controlled two-panel Resizable raises no location-less strict read", () => {
@@ -80,7 +79,7 @@ it("a controlled two-panel Resizable raises no location-less strict read", () =>
   flush();
   expect(handle?.getAttribute("aria-valuenow")).toBeTruthy();
 
-  expect(namelessStrictReads()).toEqual([]);
+  expect(drain()).toEqual([]);
 });
 
 // THE PROBE'S OWN SENSITIVITY, in this file's own module graph: a clean
@@ -104,5 +103,12 @@ it("would catch a location-less strict read if the Resizable raised one", () => 
   flush();
   held.disposeRoot();
 
-  expect(namelessStrictReads().length).toBeGreaterThan(0);
+  // EXACTLY the probe's own two readings — the arm runs at creation and
+  // again on the bump — and nothing else: no `loc`, no owner, and the
+  // constructor's default name, which is the shape the lane cannot place.
+  const nameless =
+    "[warn] STRICT_READ_UNTRACKED signal loc=none owner=none: " +
+    "[STRICT_READ_UNTRACKED] Reactive value read directly in an effect callback will not update. " +
+    "Move it into a tracking scope (JSX, a memo, or an effect's compute function).";
+  expect(drain()).toEqual([nameless, nameless]);
 });

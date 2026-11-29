@@ -114,7 +114,7 @@ async function fleet() {
   };
   const [now, setNow] = createSignal(0);
   const [thresholdMs, setThresholdMs] = createSignal<number | null>(null);
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   const rows = createRoot((disposeRoot) => {
     dispose = disposeRoot;
     const terminalKeys = createReactiveSubscription(
@@ -159,7 +159,7 @@ it("publishes a 250-terminal host's switcher rows with no wide memo", async () =
 it("drops a parked row and holds the rest still", async () => {
   const { rows, mirror } = await fleet();
   const before = rows();
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
 
   mirror.pushRecord("t4" as TerminalId, recordAt(4, { state: "parked" }));
   await settle();
@@ -184,7 +184,7 @@ it("drops a parked row and holds the rest still", async () => {
 
 it("drops the rows outside the activity window with no wide memo", async () => {
   const { rows, setNow, setThresholdMs } = await fleet();
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
 
   // The window admits every terminal whose last activity is within 40 ms of
   // `now`; `lastActivityAt` descends with the index, so that is the first
@@ -205,7 +205,7 @@ it("copies 250 keys into row memos as TWO sources flat, not one per key", async 
   // same scope over this same mirror is subscribed to 502 sources, so this
   // case would fail on that spelling rather than merely count rows.
   const { rows, mirror } = await fleet();
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
 
   // The KEY LIST moves — the one input that copy is over: the last split
   // leaves and a fresh TILE joins at the end.

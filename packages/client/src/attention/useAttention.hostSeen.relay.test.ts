@@ -199,8 +199,26 @@ it("clears a visited host's dot in one chip run per switch, three times", async 
     expect(hostMarks(enc).unseenFinished()).toBe(1);
     expect(tabs[i]?.().unseen).toBe("");
   }
-  // The boot host's own pass is not this case's subject.
-  takeSolidDiagnostics();
+  // THE DOT-RAISING LEG, which is not this case's subject, TEARS — pinned
+  // here rather than thrown away. `core.observe` writes the unseen tally
+  // from the observer effect's apply arm (`useAttention.ts:436-455`), so
+  // each chip memo answers the finish twice: once for the frame, once for
+  // the mark. The tally is accumulated and persisted state, not a fold of
+  // the frame, so the repair is `attentionCore`'s, not this file's.
+  expect(
+    takeSolidDiagnostics().map(
+      (event) =>
+        `[${event.severity}] ${event.code} ${event.nodeName} ← ` +
+        `${String(event.data?.root)} relayed by ${String(event.data?.relay)} ` +
+        `writing ${String(event.data?.wrote)}`,
+    ),
+  ).toEqual(
+    HOSTS.map(
+      (enc) =>
+        `[info] EFFECT_RELAY_TEAR HostSelectorStrip.tab.${enc} ← ` +
+        "drivenHost.frame relayed by effect writing marks.unseenFinished",
+    ),
+  );
 
   for (const [round, enc] of HOSTS.entries()) {
     runs.length = 0;

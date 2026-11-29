@@ -189,7 +189,7 @@ async function dialog() {
     ...(mirror.entry as object),
   });
   held.ids = ids;
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
 
   const metadata = createRoot((disposeRoot) => {
     disposeStore = disposeRoot;

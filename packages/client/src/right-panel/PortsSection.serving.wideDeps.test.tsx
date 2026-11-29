@@ -244,7 +244,7 @@ it("names the serving terminal of each row over 250 panes with no wide memo", as
       terminals: { use: (options: { keys: () => TerminalId[] }) => unknown };
     };
   };
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   const metadata = createRoot((disposeRoot) => {
     disposeStore = disposeRoot;
     held.scope = {

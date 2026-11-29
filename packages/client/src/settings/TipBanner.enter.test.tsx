@@ -68,7 +68,7 @@ it("shows each tip in its final position, with no frame and no re-write", async 
   document.body.append(root);
   dispose = render(() => <TipBanner />, root);
   flush();
-  takeSolidDiagnostics();
+  expect(findings()).toEqual([]);
 
   /** Class writes the banner makes AFTER it is on the page — a flip from an
    *  off-screen class to an on-screen one lands here. */

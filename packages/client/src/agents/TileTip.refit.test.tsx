@@ -191,7 +191,7 @@ const diagnostics = (): string[] =>
   );
 
 const mount = (): void => {
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   host = document.createElement("div");
   document.body.append(host);
   dispose = render(() => <TileTip id={"t-1" as never} />, host);

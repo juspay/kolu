@@ -419,9 +419,15 @@ it("tears when the layout is reported from an effect's apply arm", () => {
   }
   expect(appliesPerWrite).toEqual([2, 2, 2, 2, 2]);
 
-  const tears = takeSolidDiagnostics()
+  // THE WHOLE FRAME: the deferral this case drives raises relay tears and
+  // nothing else.
+  const events = takeSolidDiagnostics();
+  expect([
+    ...new Set(events.map((event) => `[${event.severity}] ${event.code}`)),
+  ]).toEqual(["[info] EFFECT_RELAY_TEAR"]);
+  const tears = events
     .filter((event) => event.code === "EFFECT_RELAY_TEAR")
-    .map((event) => event.data as Record<string, unknown>);
+    .map((event) => event.data ?? {});
   expect(tears.length).toBeGreaterThan(0);
   expect({
     root: tears[0]?.root,

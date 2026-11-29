@@ -75,7 +75,7 @@ const findings = (): ReadonlyArray<string> =>
 describe("the landed set", () => {
   it("moves once when another package lands, though the value object never changes identity", async () => {
     const h = harness();
-    takeSolidDiagnostics();
+    expect(findings()).toEqual([]);
     h.write(ready("/nix/store/a"));
     await settle();
     const before = h.store.v;
@@ -97,7 +97,7 @@ describe("the landed set", () => {
 
   it("a newer profile build over the same package is an update too", async () => {
     const h = harness();
-    takeSolidDiagnostics();
+    expect(findings()).toEqual([]);
     h.write(ready("/nix/store/a", { profilePath: "/nix/store/p1" }));
     await settle();
     h.write(ready("/nix/store/a", { profilePath: "/nix/store/p2" }));
@@ -109,7 +109,7 @@ describe("the landed set", () => {
 
   it("a first delivery or a change of the stack is not an update", async () => {
     const h = harness();
-    takeSolidDiagnostics();
+    expect(findings()).toEqual([]);
     h.write({ kind: "downloading", profiles: [] });
     await settle();
     h.write(ready("/nix/store/a"));

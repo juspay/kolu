@@ -32,11 +32,11 @@ const diagnostics = (): string[] =>
 
 afterEach(() => {
   flush();
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
 });
 
 it("builds on a first read made from an effect's callback", () => {
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   let builds = 0;
   const shared = createSharedRoot(() => {
     builds += 1;
@@ -84,7 +84,7 @@ it("builds on a first read made from an effect's callback", () => {
 });
 
 it("keeps a detached root alive past the owner that first built it", () => {
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   const [source, setSource] = createSignal(1);
   let doubled!: () => number;
   const dispose = createRoot((disposeRoot) => {

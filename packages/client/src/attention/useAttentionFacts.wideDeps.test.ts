@@ -95,7 +95,7 @@ it("mirrors one host's 250-terminal partition with no wide scope", async () => {
     throw new Error("fixture");
   const mirror = hostWireMirror();
   held.entry = () => mirror.entry;
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   const facts = createRoot((disposeRoot) => {
     dispose = disposeRoot;
     return useAttentionFacts();

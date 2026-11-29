@@ -132,7 +132,9 @@ it("stays silent while shut, and opens knowing which tile the user is on", () =>
   );
   flush();
   // The mount itself is not the subject.
-  takeSolidDiagnostics();
+  expect(
+    takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+  ).toEqual([]);
 
   // Five activations — one past the streak the unstable-output check needs.
   for (const id of ["t1", "t2", "t3", "t1", "t2"]) {
@@ -169,7 +171,9 @@ it("stays silent while open on a query nothing matches, and paints a match", () 
     document.body,
   );
   flush();
-  takeSolidDiagnostics();
+  expect(
+    takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+  ).toEqual([]);
 
   // Six keystrokes, each extending a query no row matches: the first lands
   // the empty list, the five after it republish an equivalent one.

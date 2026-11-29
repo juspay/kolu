@@ -112,7 +112,7 @@ const cell = (): ControllableStream<HostDaemonInventory> =>
 /** The dialogs' own reading, in one scope: the scan's liveness cause beside the
  *  bound padi's socket — which is how the Padi dialog reads them. */
 async function readings() {
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   const read = createRoot((disposeRoot) => {
     dispose = disposeRoot;
     return createMemo(
@@ -159,7 +159,7 @@ it("reads a 250-daemon scan with no wide scope", async () => {
 it("holds an untouched daemon row still across a frame", async () => {
   await readings();
   const before = boundHostPadis();
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
 
   // One row's socket is rewritten; every other row is served identically.
   cell().push(

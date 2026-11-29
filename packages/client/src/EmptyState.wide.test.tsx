@@ -99,7 +99,7 @@ afterEach(() => {
 /** The card mounted over the real session cell. */
 async function card() {
   const stream = controllableStream<SavedSession | null>();
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   const saved = createRoot((disposeRoot) => {
     disposeStore = disposeRoot;
     // The member's own declared identity — see `session` in the padi surface.

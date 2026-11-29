@@ -170,7 +170,7 @@ it("opens on the row the user last visited after the list moved while shut", () 
   flush();
   setOpen(false);
   flush();
-  takeSolidDiagnostics();
+  expect(drained()).toEqual([]);
 
   // A background tick while the palette is shut — a terminal printing on the
   // canvas. The shut palette freezes its tree, so this is exactly the news the
@@ -221,7 +221,7 @@ it("opens ⌘⇧H on the host you came from, with the switch in the same flush",
   expect(highlighted()).toBe("local");
   setOpen(false);
   flush();
-  takeSolidDiagnostics();
+  expect(drained()).toEqual([]);
 
   // THE GESTURE: switch to beta and press ⌘⇧H in ONE flush. The trail's own
   // write is settled, so it lands in a LATER PASS of this same flush — which
@@ -258,7 +258,7 @@ const openOverTickableRows = (): (() => void) => {
   );
   flush();
   expect(highlighted()).toBe("one");
-  takeSolidDiagnostics();
+  expect(drained()).toEqual([]);
   return () => {
     setCommands(COMMANDS());
     flush();

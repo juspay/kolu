@@ -148,7 +148,7 @@ async function fleet() {
       terminals: { use: (options: { keys: () => TerminalId[] }) => unknown };
     };
   };
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   const built = createRoot((disposeRoot) => {
     dispose = disposeRoot;
     held.scope = {

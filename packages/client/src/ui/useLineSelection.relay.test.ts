@@ -92,7 +92,7 @@ it("reseeds across three scope changes with no viewer binding left torn", () => 
     return { sel, codeViewSelection };
   });
   flush();
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   runs.length = 0;
 
   // A selection the user made, in a file the view merely contains (a
@@ -119,7 +119,7 @@ it("reseeds across three scope changes with no viewer binding left torn", () => 
   // told to highlight the requested lines in the new file.
   built.sel.handleSelect({ start: 9, end: 9 });
   flush();
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   setInitial({ start: 10, end: 12 });
   setScope("src/c.ts");
   flush();
@@ -133,7 +133,7 @@ it("reseeds across three scope changes with no viewer binding left torn", () => 
   // does not survive. This is where an advisory tear escalates to a warning.
   built.sel.handleSelect({ start: 1, end: 1 }, "src/c.ts/old");
   flush();
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   setScope("src/d.ts");
   flush();
   expect(show(built.codeViewSelection())).toBe("src/d.ts:10-12");
