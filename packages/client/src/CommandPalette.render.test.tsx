@@ -2,23 +2,13 @@ import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { encodeHostKey } from "kolu-common/hostKey";
 import { createEffect, createMemo, createSignal, flush } from "solid-js";
 import { type JSX, render } from "@solidjs/web";
+import { installComputedAnimationName } from "@kolu/solid-test-setup/fakes";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PaletteItem } from "./CommandPalette";
 
 // Keep the palette's real navigation, list rendering, and click dispatch;
 // replace surrounding app services and row decoration with inert surfaces.
-vi.mock("@corvu-next/dialog", () => ({
-  default: {
-    Content: (props: { children: JSX.Element }) => <div>{props.children}</div>,
-  },
-}));
-vi.mock("./ui/ModalDialog", () => ({
-  default: (props: { children: JSX.Element; transparentOverlay?: boolean }) => (
-    <div data-overlay={props.transparentOverlay ? "transparent" : "dimmed"}>
-      {props.children}
-    </div>
-  ),
-}));
+
 vi.mock("./settings/useTips", () => ({
   useTips: () => ({ peekAmbientTipText: () => "" }),
 }));
@@ -53,6 +43,10 @@ vi.mock("./palette/PaletteRow", () => ({
 }));
 const totalRowWakes = (): number =>
   [...rowWakes.values()].reduce((sum, n) => sum + n, 0);
+// The real dialog's presence gate reads `animation-name` to tell a running
+// exit animation from none; happy-dom computes the empty string for it.
+installComputedAnimationName();
+
 const { default: CommandPalette } = await import("./CommandPalette");
 let dispose: (() => void) | undefined;
 afterEach(() => {
@@ -240,7 +234,9 @@ it("moving the highlight wakes exactly the old and new rows", () => {
   );
   flush();
   const before = new Map(rowWakes);
-  host
+  // The real `ModalDialog` portals its content to the body, as it does in the
+  // app: the palette's input is not under the mount host.
+  document
     .querySelector("input")!
     .dispatchEvent(
       new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
@@ -545,25 +541,27 @@ it("drops its backdrop while a row that previews behind it is highlighted", () =
     document.body,
   );
   flush();
-  const overlay = (): string | null =>
-    document.querySelector("[data-overlay]")?.getAttribute("data-overlay") ??
-    null;
-  expect(overlay()).toBe("transparent");
+  /** The real overlay's backdrop: Corvu's own element, as the app paints it. */
+  const overlay = (): string =>
+    document
+      .querySelector("[data-corvu-dialog-overlay]")
+      ?.getAttribute("class") ?? "";
+  expect(overlay()).toContain("bg-transparent");
 
   const input = document.querySelector("input")!;
   input.dispatchEvent(
     new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
   );
   flush();
-  expect(overlay()).toBe("dimmed");
+  expect(overlay()).toContain("bg-black/50");
 
   // A shut palette shows no backdrop of its own, whatever it last highlighted.
   input.dispatchEvent(
     new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }),
   );
   flush();
-  expect(overlay()).toBe("transparent");
+  expect(overlay()).toContain("bg-transparent");
   setOpen(false);
   flush();
-  expect(overlay()).toBe("dimmed");
+  expect(overlay()).toContain("bg-black/50");
 });

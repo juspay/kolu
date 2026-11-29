@@ -22,6 +22,7 @@ import type { HostKey } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
 import { createSignal, flush } from "solid-js";
 import { type JSX, render } from "@solidjs/web";
+import { installComputedAnimationName } from "@kolu/solid-test-setup/fakes";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PaletteItem } from "./CommandPalette";
 
@@ -34,14 +35,8 @@ const TILES = ["t1", "t2", "t3"];
 // writes, read through the palette's real `view.activeId()` call.
 const [activeId, setActiveId] = createSignal<string | null>(null);
 
-vi.mock("@corvu-next/dialog", () => ({
-  default: {
-    Content: (props: { children: JSX.Element }) => <div>{props.children}</div>,
-  },
-}));
-vi.mock("./ui/ModalDialog", () => ({
-  default: (props: { children: JSX.Element }) => <div>{props.children}</div>,
-}));
+
+
 vi.mock("./settings/useTips", () => ({
   useTips: () => ({ peekAmbientTipText: () => "" }),
 }));
@@ -64,6 +59,10 @@ vi.mock("./attention/useAttentionFacts", () => ({
 vi.mock("./palette/CreateIdentityPreview", () => ({ default: () => null }));
 // Imported after the mocks above so the palette's module graph is built
 // against them — a static import would be hoisted ahead of them.
+// The real dialog's presence gate reads `animation-name` to tell a running
+// exit animation from none; happy-dom computes the empty string for it.
+installComputedAnimationName();
+
 const { default: CommandPalette } = await import("./CommandPalette");
 
 /** The rows the palette ranks: three tiles on the canvas host, plus plain

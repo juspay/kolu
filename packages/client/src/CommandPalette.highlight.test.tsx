@@ -16,19 +16,14 @@
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { createSignal, flush } from "solid-js";
 import { type JSX, render } from "@solidjs/web";
+import { installComputedAnimationName } from "@kolu/solid-test-setup/fakes";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PaletteItem } from "./CommandPalette";
 
 // Keep the palette's real list, its real rows and their real highlighting;
 // replace the surrounding app services with inert surfaces.
-vi.mock("@corvu-next/dialog", () => ({
-  default: {
-    Content: (props: { children: JSX.Element }) => <div>{props.children}</div>,
-  },
-}));
-vi.mock("./ui/ModalDialog", () => ({
-  default: (props: { children: JSX.Element }) => <div>{props.children}</div>,
-}));
+
+
 vi.mock("./settings/useTips", () => ({
   useTips: () => ({ peekAmbientTipText: () => "" }),
 }));
@@ -51,6 +46,10 @@ vi.mock("./attention/useAttentionFacts", () => ({
 vi.mock("./palette/CreateIdentityPreview", () => ({ default: () => null }));
 // Imported after the mocks above so the palette's module graph is built
 // against them — a static import would be hoisted ahead of them.
+// The real dialog's presence gate reads `animation-name` to tell a running
+// exit animation from none; happy-dom computes the empty string for it.
+installComputedAnimationName();
+
 const { default: CommandPalette } = await import("./CommandPalette");
 
 const ROWS = 300;

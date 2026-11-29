@@ -25,10 +25,11 @@
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { encodeHostKey, type HostKey } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
-import { createSignal, flush } from "solid-js";
+import { createSignal, flush, untrack } from "solid-js";
 import { type JSX, render } from "@solidjs/web";
+import { installComputedAnimationName } from "@kolu/solid-test-setup/fakes";
 import { afterEach, expect, it, vi } from "vitest";
-import type { PaletteItem } from "./CommandPalette";
+import { hostSeated } from "./host/hostSeat";
 
 /** The host pool, in the order the Hosts group lists it — pool order, never
  *  warmth order, which is what makes the HIGHLIGHT (not the position) the
@@ -38,18 +39,18 @@ const ALPHA: HostKey = { kind: "remote", target: "alpha" };
 const BETA: HostKey = { kind: "remote", target: "beta" };
 
 // The canvas host is a REAL signal the test writes, read through the palette's
-// own `encActiveHost` — and through the host trail's recording effect, which is
-// the subject of the ⌘⇧H case below.
-const [activeHost, setActiveHost] = createSignal<HostKey>(LOCAL);
+// own `encActiveHost` — and through the host trail, which records the switch
+// where the host is SEATED, as `wire.seatActiveHost` does: the pref write and
+// the announcement are one act, so the trail moves in the same frame.
+const [activeHost, setActiveHostSignal] = createSignal<HostKey>(LOCAL);
+const setActiveHost = (host: HostKey): void => {
+  const enc = encodeHostKey(host);
+  const switched = enc !== encodeHostKey(untrack(activeHost));
+  setActiveHostSignal(host);
+  if (switched) hostSeated(enc);
+};
 
-vi.mock("@corvu-next/dialog", () => ({
-  default: {
-    Content: (props: { children: JSX.Element }) => <div>{props.children}</div>,
-  },
-}));
-vi.mock("./ui/ModalDialog", () => ({
-  default: (props: { children: JSX.Element }) => <div>{props.children}</div>,
-}));
+
 vi.mock("./settings/useTips", () => ({
   useTips: () => ({ peekAmbientTipText: () => "" }),
 }));
@@ -72,6 +73,10 @@ vi.mock("./attention/useAttentionFacts", () => ({
 vi.mock("./palette/CreateIdentityPreview", () => ({ default: () => null }));
 // Imported after the mocks above so both module graphs — the palette's and the
 // trail's — are built against them; a static import would be hoisted ahead.
+// The real dialog's presence gate reads `animation-name` to tell a running
+// exit animation from none; happy-dom computes the empty string for it.
+installComputedAnimationName();
+
 const { default: CommandPalette } = await import("./CommandPalette");
 const { hostRootActions } = await import("./palette/hostActions");
 

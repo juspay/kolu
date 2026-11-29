@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import { type JSX, render } from "@solidjs/web";
+import { installComputedAnimationName } from "@kolu/solid-test-setup/fakes";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   type DisplayEntry,
@@ -10,14 +11,8 @@ import {
 // Keep the palette's real list rendering; replace surrounding app services
 // and row decoration with inert surfaces (same seam as
 // CommandPalette.render.test.tsx).
-vi.mock("@corvu-next/dialog", () => ({
-  default: {
-    Content: (props: { children: JSX.Element }) => <div>{props.children}</div>,
-  },
-}));
-vi.mock("./ui/ModalDialog", () => ({
-  default: (props: { children: JSX.Element }) => <div>{props.children}</div>,
-}));
+
+
 vi.mock("./settings/useTips", () => ({
   useTips: () => ({ peekAmbientTipText: () => "" }),
 }));
@@ -37,6 +32,10 @@ vi.mock("./palette/PaletteRow", () => ({
     </button>
   ),
 }));
+// The real dialog's presence gate reads `animation-name` to tell a running
+// exit animation from none; happy-dom computes the empty string for it.
+installComputedAnimationName();
+
 const { default: CommandPalette } = await import("./CommandPalette");
 let dispose: (() => void) | undefined;
 afterEach(() => {

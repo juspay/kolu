@@ -13,6 +13,10 @@
  * - {@link installDocumentFonts}: `document.fonts`, whose `load` resolves at
  *   once. happy-dom has none, and the terminal kit awaits a face before it
  *   constructs.
+ * - {@link installComputedAnimationName}: `animation-name: none`, the value a
+ *   browser computes for an element with no animation. happy-dom computes the
+ *   empty string, which a presence gate reads as an exit animation still
+ *   running.
  */
 
 import { vi } from "vitest";
@@ -155,4 +159,29 @@ export function installDocumentFonts(): void {
     configurable: true,
     value: { load: () => Promise.resolve([]) },
   });
+}
+
+/** Answer `animation-name` with its CSS initial value, `none`, the way a
+ *  browser does. happy-dom computes it as the empty string, and a presence
+ *  gate that reads it (corvu's dialogs, drawers and tooltips do) then takes
+ *  the empty string for a RUNNING exit animation and waits forever for an
+ *  `animationend` that no engine will fire — so a closed dialog's content
+ *  never unmounts. Call it at module scope, before the code under test is
+ *  imported, as any `vi.stubGlobal` is. */
+export function installComputedAnimationName(): void {
+  const real = window.getComputedStyle.bind(window);
+  vi.stubGlobal(
+    "getComputedStyle",
+    (element: Element, pseudoElement?: string | null) =>
+      // happy-dom's declaration refuses `defineProperty`, so the one empty
+      // value is answered through a reader that forwards everything else.
+      new Proxy(real(element, pseudoElement ?? undefined), {
+        get(styles, key) {
+          if (key === "animationName" && styles.animationName === "")
+            return "none";
+          const value = Reflect.get(styles, key, styles) as unknown;
+          return typeof value === "function" ? value.bind(styles) : value;
+        },
+      }),
+  );
 }
