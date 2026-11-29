@@ -82,6 +82,8 @@ function start(
   signals: SensorSignals,
 ) {
   const states: string[] = [];
+  /** The states shown and the first pass, in the order they happened. */
+  const events: string[] = [];
   const stop = startAgentSensor(
     adapter,
     freshAgentEngineState(),
@@ -90,14 +92,16 @@ function start(
     "term-1" as TerminalId,
     signals,
     (o: TerminalEvent) => {
-      if (o.kind === "agent" && o.agent !== "unknown" && o.agent.value)
+      if (o.kind === "agent" && o.agent !== "unknown" && o.agent.value) {
         states.push(o.agent.value.info.state);
+        events.push(o.agent.value.info.state);
+      }
     },
     log,
     false,
-    () => {},
+    () => events.push("first pass"),
   );
-  return { states, stop };
+  return { states, events, stop };
 }
 
 /** A fake agent whose watcher the test drives. */
@@ -129,6 +133,71 @@ function fakeAdapter(extra: Partial<AgentAdapter<number, AgentInfoShape>>): {
 }
 
 describe("an adapter's programStatus reading", () => {
+  describe("the first pass waits for the first records frame", () => {
+    // After a redeploy padi re-reads every survivor and then says it has
+    // looked; anything after that is news. An agent already blocked on you
+    // must read as blocked BEFORE the first pass, whichever of the two
+    // streams — foreground or records — lands first.
+    it("foreground first, then a blocked report: the lift comes before the first pass", async () => {
+      const signals = signalsFor();
+      const { adapter } = fakeAdapter({ programStatus });
+      const { events, stop } = start(adapter, signals);
+      try {
+        signals.foreground.publish(agentSample);
+        await flush();
+        expect(events).toEqual(["tool_use"]);
+        signals.programStatus.publish(BLOCKED);
+        await flush();
+        expect(events).toEqual(["tool_use", "awaiting_user", "first pass"]);
+      } finally {
+        stop();
+      }
+    });
+
+    it("a blocked report first, then the foreground: the first state shown is already lifted", async () => {
+      const signals = signalsFor();
+      const { adapter } = fakeAdapter({ programStatus });
+      const { events, stop } = start(adapter, signals);
+      try {
+        signals.programStatus.publish(BLOCKED);
+        await flush();
+        signals.foreground.publish(agentSample);
+        await flush();
+        expect(events).toEqual(["awaiting_user", "first pass"]);
+      } finally {
+        stop();
+      }
+    });
+
+    it("an empty first frame ends the wait", async () => {
+      const signals = signalsFor();
+      const { adapter } = fakeAdapter({ programStatus });
+      const { events, stop } = start(adapter, signals);
+      try {
+        signals.foreground.publish(agentSample);
+        await flush();
+        signals.programStatus.publish([]);
+        await flush();
+        expect(events).toEqual(["tool_use", "first pass"]);
+      } finally {
+        stop();
+      }
+    });
+
+    it("an adapter that reads no records does not wait for them", async () => {
+      const signals = signalsFor();
+      const { adapter } = fakeAdapter({});
+      const { events, stop } = start(adapter, signals);
+      try {
+        signals.foreground.publish(agentSample);
+        await flush();
+        expect(events).toEqual(["tool_use", "first pass"]);
+      } finally {
+        stop();
+      }
+    });
+  });
+
   it("a records frame alone changes the shown agent, both ways", async () => {
     const signals = signalsFor();
     const { adapter } = fakeAdapter({ programStatus });

@@ -1232,18 +1232,30 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
     onEvent: () => reconcile(),
     onError: (err) => plog.error({ err }, "publisher subscription failed"),
   });
-  // Has this detector made its first pass over a real sample?
+  // THE FIRST PASS: this detector has read the terminal once it has reconciled
+  // over a real foreground sample AND, when its adapter reads the records,
+  // holds the first records frame. Either can arrive first — they are two
+  // streams — and an agent already blocked on you (a survivor adopted after a
+  // redeploy) must read as blocked BEFORE the first pass is said, or the
+  // attention fold takes the report it already knew as news. kaval sends a
+  // frame on subscribe, the empty set included, so the wait always ends.
+  let foregroundRead = false;
+  let recordsRead = status === undefined;
   let firstPassReported = false;
+  const reportFirstPass = (): void => {
+    if (firstPassReported || stopped || !foregroundRead || !recordsRead) return;
+    firstPassReported = true;
+    // `reconcile` and `publishShown` are synchronous and every emit they make
+    // has reached the host's fold by now.
+    onFirstPass();
+  };
   const cleanupForeground = signals.foreground.consume({
     onEvent: (fg) => {
       noteEpisode(fg);
       currentForeground = fg;
       reconcile();
-      if (firstPassReported || stopped) return;
-      firstPassReported = true;
-      // `reconcile` is synchronous and every emit it makes has reached the
-      // host's fold by now, so the first pass is done.
-      onFirstPass();
+      foregroundRead = true;
+      reportFirstPass();
     },
     onError: (err) => plog.error({ err }, "foreground subscription failed"),
   });
@@ -1260,16 +1272,24 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
   });
   // A records change re-derives the shown agent from the latest watcher info.
   // The set is kept even before a conversation is matched: `agy` reports
-  // `idle` before its first prompt, and after a padi restart the held set
-  // arrives before the watcher's first value. Subscribed only by an adapter
-  // that reads the records.
+  // `idle` before its first prompt, and the first frame (kaval's held set,
+  // after a padi restart) can land before or after the watcher's first value.
+  // Subscribed only by an adapter that reads the records. A failed
+  // subscription is loud and counts as read — "cannot tell" — so it cannot
+  // hold the terminal unread for good.
   const cleanupProgramStatus = status
     ? signals.programStatus.consume({
         onEvent: (records) => {
           latestRecords = records;
           if (latestInfo !== null) publishShown(latestInfo);
+          recordsRead = true;
+          reportFirstPass();
         },
-        onError: (err) => plog.error({ err }, "publisher subscription failed"),
+        onError: (err) => {
+          plog.error({ err }, "program status subscription failed");
+          recordsRead = true;
+          reportFirstPass();
+        },
       })
     : () => {};
   // THE PRESENCE STEP is recorded once per terminal, not here

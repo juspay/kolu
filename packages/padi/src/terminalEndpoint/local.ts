@@ -480,6 +480,20 @@ export function onForegroundTapError(
   markFirstRead(id);
 }
 
+/** The PROGRAM STATUS tap's `onError` — a NON-abort failure means kaval's
+ *  records for this terminal no longer reach padi. The tap is opened once and
+ *  never re-opened, so the agent detectors keep the last records they had, and
+ *  one still waiting for its first frame would never say its first pass. That
+ *  is said here instead, loudly, so a redeploy's attention fold is not held
+ *  closed by a terminal whose reports padi cannot see (`fleetGate.ts`). */
+export function onProgramStatusTapError(id: TerminalId, err: unknown): void {
+  log.error(
+    { err, terminal: id },
+    "pty-host program status tap failed — agents keep the last records they had (blind)",
+  );
+  markFirstRead(id);
+}
+
 /**
  * THE Effect run edge of padi's terminal-endpoint layer — one function, so the
  * crossing is countable rather than scattered.
@@ -1438,11 +1452,15 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
     );
     // The terminal's Program Status records (OSC 7501), the whole set per
     // frame. A SENSOR: only an adapter's pure `programStatus.apply` reads it,
-    // to change the state a tile shows.
+    // to change the state a tile shows. A detector whose adapter reads it says
+    // its first pass only once it holds the first frame, so a tap that fails is
+    // said loudly here and the terminal is marked read, as the foreground
+    // tap's failure does: never held unread for good.
     void bridgeStream(
       ptyHostClient.surface.programStatus.get({ id }),
       signal,
       (records) => signals.programStatus.publish(records),
+      (err) => onProgramStatusTapError(id, err),
     );
     void bridgeStream(
       ptyHostClient.surface.foreground.get({ id }),
