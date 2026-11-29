@@ -11,7 +11,7 @@ The OpenCode integration: a pure observer that matches a running `opencode` TUI 
 
 ## How it observes
 
-The TUI owns `~/.local/share/opencode/opencode.db` and serves no HTTP by default, so reading that database is the only way to see its sessions. WAL mode makes a concurrent read safe, and this package opens read-only. State comes from the latest conversational message: a user row means thinking, an assistant row with running tool parts means tool use, and `question` alone means awaiting user.
+The TUI owns `~/.local/share/opencode/opencode.db` and serves no HTTP by default, so reading that database is the only way to see its sessions. WAL mode makes a concurrent read safe, and this package opens read-only. State comes from the latest conversational message: a user row means thinking, an assistant row with running tool parts means tool use, and `question` alone means awaiting user. A permission prompt is not in the database; OpenCode reports it itself (OSC 7501, `app=opencode`, since 2.2.0), and the adapter declares `anyagent`'s `programStatusReading`.
 
 `createOpenCodeWatcher` refreshes on each WAL event, behind the shared debounce, and dispatch is gated on `agentInfoEqual`.
 

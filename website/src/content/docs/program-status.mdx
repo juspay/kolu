@@ -1,0 +1,111 @@
+---
+title: Program Status
+description: "How coding agents tell kolu's terminal whose turn it is, which agents do, and what keeps a report from reaching a tile."
+order: 81
+section: Agents
+koluHero:
+  eyebrow: in the agent's own words
+  headline: The agent says {whose turn} it is.
+---
+
+import LinkCard from "../../components/docs/LinkCard.astro";
+import CardGrid from "../../components/docs/CardGrid.astro";
+
+A **status report** is a short, invisible message an agent prints into its
+terminal to say whether it is working, done or blocked on you. kolu reads these
+reports to show **Awaiting you** on a tile when the agent's session file cannot
+say so.
+
+## What a report is
+
+The reports follow the
+[Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status)
+(OSC 7501). Some agents first ask the terminal whether it takes reports, and
+send none without an answer. kolu answers that check in every terminal.
+
+kolu reads reports on the host the terminal runs on, so they work for
+background, mobile and remote terminals too.
+
+## Which agents report
+
+| Agent | Reports from version | Asks kolu first | Names itself |
+| --- | --- | --- | --- |
+| Claude Code | 2.1.295 | yes | `claude-code` |
+| Codex | 0.163.0 | no | `codex` |
+| OpenCode | 2.2.0 | no | `opencode` |
+| Pi | 1.1.0 | yes | `pi` |
+| Oh My Pi | 18.8.7, every dialog from 18.18.9 | no | `omp` |
+| Grok Build | 1.0.52 | yes, by default | `grok` |
+| Antigravity CLI | 1.4.0 | yes | `antigravity` |
+| Xyne | does not report | | |
+
+## What kolu reads from a report
+
+kolu reads only the agent's main report, and only one that carries the name in
+the table. Reports an agent sends about its background tasks or other sessions
+are not read.
+
+| The agent reports | The tile shows |
+| --- | --- |
+| blocked, on anything or on nothing named | Awaiting you |
+| idle, done or error | Waiting, if the tile showed thinking, tool use or awaiting you |
+| working | what the session file says: thinking or tool use |
+
+A Claude Code tile working in the background keeps that state when Claude
+reports done. Antigravity CLI is narrower: its reports change only a tile that
+shows thinking or tool use, and only idle brings it back to Waiting.
+
+kolu keeps the state, what the agent is blocked on, and the name. The words a
+report carries, such as the command waiting for approval or the question
+asked, are dropped as soon as the report is read.
+
+## When a report ends
+
+An agent sends a new report when its prompt closes, and the tile follows it.
+
+In bash and zsh, kolu's shell prints a prompt mark at every prompt (see
+[shell integration](/shell-integration)). The mark ends any working or blocked
+report, so an agent killed while it was blocked does not leave its tile on
+Awaiting you. kolu adds no mark in other shells. A shell that prints the mark
+itself ends reports the same way, and fish's release notes say it marks its
+prompt.
+
+The mark ends only working and blocked reports. An idle, done or error report
+stays until the agent replaces or withdraws it. So if an agent dies at rest
+without withdrawing its report, and the next agent of the same kind in that
+terminal sends no reports, the old report keeps that tile on Waiting through
+the new agent's turns. A next agent that does report replaces it at once.
+
+## What keeps a report from reaching a tile
+
+- Inside tmux or screen, an agent's reports do not reach kolu.
+- A version older than the one in the table sends none.
+- Claude Code sends none with `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1` set, and
+  Oh My Pi none with its `terminal.programStatus` setting off.
+- Before your first message an agent has no session yet, so the tile shows
+  Starting or Ready, and a report does not change that.
+- Xyne sends no reports, so a Xyne tile never shows Awaiting you.
+
+Two things show as Awaiting you that you may not expect:
+
+- Claude Code reports blocked while a panel you opened yourself, such as a
+  slash command's, is on screen.
+- Any program printing in the terminal can print a report that names an agent.
+  It can change only what the tile shows, never what kolu runs.
+
+## Make an agent report anyway
+
+Pi and Grok Build each have a switch that makes them report even when the
+terminal's answer does not reach them:
+
+| Agent | Setting |
+| --- | --- |
+| Pi | `PI_PROGRAM_STATUS=1` in its environment |
+| Grok Build | `program_status = "on"` in its configuration |
+
+## Next
+
+<CardGrid>
+  <LinkCard title="Agent Detection" href="/agent-detection" description="how kolu finds each agent's session and reads its state from disk" />
+  <LinkCard title="Shell Integration" href="/shell-integration" description="the invisible signals your shell prints, including the prompt mark" />
+</CardGrid>

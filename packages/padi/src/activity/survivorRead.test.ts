@@ -124,10 +124,11 @@ describe("a redeploy at the fold — a survivor already idle is not news", () =>
     }
   });
 
-  it("a survivor asking on screen is asking in the first settled frame, never working", () => {
-    // Its transcript says `tool_use`; the question is on the screen, and the
-    // detector's first pass waits for that read (`startAgentSensor`). Every
-    // frame before the report is unsettled, so no reader sees it working.
+  it("a survivor whose agent reports it is asking is asking in the first settled frame, never working", () => {
+    // Its transcript says `tool_use`; the question is in the agent's own status
+    // report, and the detector's first pass waits for the first records frame
+    // (`startAgentSensor`). Every frame before the report is unsettled, so no
+    // reader sees it working.
     const padi = redeployedPadi();
     try {
       padi.fold(frame());

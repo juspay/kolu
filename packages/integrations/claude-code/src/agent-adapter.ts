@@ -22,7 +22,11 @@
  */
 
 import fs from "node:fs";
-import { type AgentAdapter, matchesAgent } from "anyagent";
+import {
+  type AgentAdapter,
+  matchesAgent,
+  programStatusReading,
+} from "anyagent";
 import {
   readSessionFile,
   SESSIONS_DIR,
@@ -30,12 +34,14 @@ import {
   subscribeSessionsDir,
 } from "./core.ts";
 import { type ClaudeCodeInfo, claudeCodeVocab } from "./schemas.ts";
-import {
-  isScreenPollable,
-  promoteFromScreen,
-  TAIL_REGION_LINES,
-} from "./screen.ts";
 import { createSessionWatcher } from "./session-watcher.ts";
+
+/** The `app` Claude Code puts on its Program Status reports (OSC 7501, since
+ *  2.1.295): the record writer in its published binary builds
+ *  `["state=…", "app=claude-code"]` (read in 2.1.332). It sends reports only
+ *  after kolu answers its support check, and never while
+ *  `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` is set. */
+const CLAUDE_CODE_STATUS_APP = "claude-code";
 
 export const claudeCodeAdapter: AgentAdapter<SessionFile, ClaudeCodeInfo> = {
   kind: "claude-code",
@@ -92,22 +98,8 @@ export const claudeCodeAdapter: AgentAdapter<SessionFile, ClaudeCodeInfo> = {
   },
 
   // The SDK buffers `AskUserQuestion` / `ExitPlanMode` off-disk while the user
-  // answers, so the JSONL classifier never sees those `tool_use` blocks; a
-  // tool-permission gate's call IS on disk (so the tail reads `tool_use`) but
-  // its approval lives only in the on-screen dialog (#905). The prompt is on the
-  // rendered screen, though — so when the host can read it
-  // (the host's `readScreenText` capability), the orchestrator polls while
-  // `isScreenPollable` holds for any of `thinking` / `tool_use` / `waiting` and
-  // promotes the active state → `awaiting_user`. Recognized prompts are
-  // `AskUserQuestion` plus the tool-permission gates; `ExitPlanMode` is buffered
-  // off-disk but has no on-screen marker yet (a deliberate follow-up). `promote`
-  // only ever lifts (never lowers); the orchestrator self-demotes when the
-  // prompt clears, because the watcher's change gate drops the
-  // structurally-identical `waiting` settle-back. Both halves of the policy live
-  // in `screen.ts` next to the detector.
-  screenScrape: {
-    tailLines: TAIL_REGION_LINES,
-    isPollable: isScreenPollable,
-    promote: promoteFromScreen,
-  },
+  // answers, and a tool-permission gate's approval lives only in its dialog
+  // (#905), so the transcript cannot see whose turn it is. Claude Code says so
+  // itself in its Program Status reports.
+  programStatus: programStatusReading(CLAUDE_CODE_STATUS_APP),
 };

@@ -45,5 +45,9 @@ dependencies.
   a caller that must ASK a shell something rather than merely spawn it (padi's
   environment capture appends `-i -c`, which only a wrapped shell takes), so
   the reading lives here once.
+- The bash and zsh wrappers print the prompt mark (OSC 133 `A`) at every
+  prompt, beside the directory (OSC 7) and title hooks. kaval drops a
+  program's `working` and `blocked` status reports on it; without it an agent
+  killed while blocked leaves its tile on "awaiting you".
 
 `src/shell.test.ts` holds the contract.

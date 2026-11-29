@@ -351,6 +351,14 @@ export function koluIdentityEnv(version: string): Record<string, string> {
 /** Shell function that emits OSC 7 with the current working directory. */
 export const OSC7_FN = `__kolu_osc7() { printf '\\033]7;file://%s%s\\033\\\\' "$(hostname)" "$PWD"; }`;
 
+/** Shell function that marks the start of a prompt — OSC 133 `A`, the
+ *  semantic-prompt mark. Printed at every prompt, so the terminal knows the
+ *  shell is back: the Program Status Protocol (OSC 7501) drops a program's
+ *  `working` and `blocked` records on it, which is what clears the report of
+ *  an agent that died without withdrawing it (killed, crashed). Only `A`:
+ *  nothing in kolu reads `B`, `C` or `D`. */
+export const PROMPT_MARK_FN = `__kolu_prompt_mark() { printf '\\033]133;A\\033\\\\'; }`;
+
 /** Shell function fired from preexec before each command.
  *
  *  Emits TWO orthogonal sequences:
@@ -705,6 +713,7 @@ const BASH_INIT: ShellInit = {
   ],
   hooks: [
     OSC7_FN,
+    PROMPT_MARK_FN,
     OSC2_PREEXEC_FN,
     PS0_PREEXEC_BASH,
     OSC2_PRECMD_BASH,
@@ -715,7 +724,7 @@ const BASH_INIT: ShellInit = {
     // history, never during the chain itself. No DEBUG trap and no arm flag:
     // preexec emission rides PS0 (see PS0_PREEXEC_BASH, #2119), which a
     // dotfile's bash-preexec/atuin cannot displace.
-    `PROMPT_COMMAND="__kolu_osc7;__kolu_title_precmd;__kolu_hist_sync\${PROMPT_COMMAND:+;$PROMPT_COMMAND}"`,
+    `PROMPT_COMMAND="__kolu_osc7;__kolu_prompt_mark;__kolu_title_precmd;__kolu_hist_sync\${PROMPT_COMMAND:+;$PROMPT_COMMAND}"`,
   ],
   plan: (rcContent, terminalId, rcDir) => {
     const name = `bashrc-${terminalId}`;
@@ -742,10 +751,12 @@ const ZSH_INIT: ShellInit = {
   ],
   hooks: [
     OSC7_FN,
+    PROMPT_MARK_FN,
     OSC2_PREEXEC_FN,
     OSC2_PRECMD_ZSH,
     `autoload -Uz add-zsh-hook`,
     `add-zsh-hook precmd __kolu_osc7`,
+    `add-zsh-hook precmd __kolu_prompt_mark`,
     `add-zsh-hook precmd __kolu_title_precmd`,
     `add-zsh-hook preexec __kolu_preexec`,
   ],

@@ -13668,6 +13668,66 @@
       "firstSeenSha": "55730e5c93b7a291d70d46b9ee2636cbe9e3cc29"
     },
     {
+      "revisionId": "revision-969f9b5e612bf928c592",
+      "scenarioKey": "scenario-f0527f1d75610f7aead7",
+      "feature": "features/attention-alerts.feature",
+      "scenario": "An agent asking you before kolu restarts is still asking after it comes back, and rings nothing",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "a39df3f01b3641d43e91847dc59db42469eaf5aafe835e78824a7c097670ac12",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "bfeb45d29d79efa92b728f54f42b6bc79d7311a1"
+    },
+    {
+      "revisionId": "revision-2eccb1964cc4a0b47df8",
+      "scenarioKey": "scenario-1572c8e36bf661fb40b7",
+      "feature": "features/claude-code.feature",
+      "scenario": "A permission prompt Claude Code reports lifts tool_use to awaiting, and its next report brings it back",
+      "kind": "scenario",
+      "tags": ["@claude-mock"],
+      "bodyHash": "4b121cbaa390b92798aa3d7a8ebeed2ee2aff610df81d040996eb34878775b2f",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "bfeb45d29d79efa92b728f54f42b6bc79d7311a1"
+    },
+    {
+      "revisionId": "revision-8ca189534c7dd1f1f804",
+      "scenarioKey": "scenario-5b1dab5e16940d0a0fb7",
+      "feature": "features/claude-code.feature",
+      "scenario": "A question Claude Code reports lifts thinking to awaiting, and its next report brings it back",
+      "kind": "scenario",
+      "tags": ["@claude-mock"],
+      "bodyHash": "9aa8967bdef92016b36ec15fdc7b7a7fe4b049d1f4a23ea20fd81c36b5075d1d",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "bfeb45d29d79efa92b728f54f42b6bc79d7311a1"
+    },
+    {
+      "revisionId": "revision-13d04eb1dc240b7e6955",
+      "scenarioKey": "scenario-c749d934e673f76562d2",
+      "feature": "features/omp.feature",
+      "scenario": "An approval omp reports lifts tool use to awaiting, and its next report brings it back",
+      "kind": "scenario",
+      "tags": ["@omp-mock"],
+      "bodyHash": "aefae02f3a0a9e8295f57fc7279d91f69fb39717bf52702d44d9bb2c5105425b",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "bfeb45d29d79efa92b728f54f42b6bc79d7311a1"
+    },
+    {
+      "revisionId": "revision-add8b1440115de225867",
+      "scenarioKey": "scenario-ae32c8201815ea582a86",
+      "feature": "features/pi.feature",
+      "scenario": "A prompt pi reports shows as awaiting you, and its next report brings the turn back",
+      "kind": "scenario",
+      "tags": ["@pi-mock"],
+      "bodyHash": "c28b50e5573d102b76e0ec9544129c717ad90b0b9ed0c428aa478b58ad4a5826",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "bfeb45d29d79efa92b728f54f42b6bc79d7311a1"
+    },
+    {
       "revisionId": "revision-fc876167ddb8473cce43",
       "scenarioKey": "scenario-811dc2dc1c8ef224c225",
       "feature": "features/conductor-away.feature",
@@ -13677,7 +13737,7 @@
       "bodyHash": "5e81ad5021421dc23abe41325fcadc03842e29d066c194d742e84a70a27055b2",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "9769488adbba05742febc8bf451adf983a399edd"
+      "firstSeenSha": "307eff45cd37c49cb7e4330fb6d6e97fbe9b7830"
     },
     {
       "revisionId": "revision-f7bcfbb4abeaa7e8ca1d",
@@ -13689,7 +13749,7 @@
       "bodyHash": "5edea6331041f515700955ae5f5dfc1b13bd22ecaec3b2b442a1650497e376f1",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "9769488adbba05742febc8bf451adf983a399edd"
+      "firstSeenSha": "307eff45cd37c49cb7e4330fb6d6e97fbe9b7830"
     },
     {
       "revisionId": "revision-598dd5477d638de8da86",
@@ -13701,7 +13761,7 @@
       "bodyHash": "5b00b536f46d493dcff8400e0467bfc163d4cdfccdfebde8774daece84e7ae20",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "9769488adbba05742febc8bf451adf983a399edd"
+      "firstSeenSha": "307eff45cd37c49cb7e4330fb6d6e97fbe9b7830"
     },
     {
       "revisionId": "revision-c306e6734e23f9d5525d",
@@ -13713,7 +13773,7 @@
       "bodyHash": "97ce5ad434d7bd43ad7698d7c7139ab253bd7395d35e03ba51ff87c37ba38c89",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "9769488adbba05742febc8bf451adf983a399edd"
+      "firstSeenSha": "307eff45cd37c49cb7e4330fb6d6e97fbe9b7830"
     },
     {
       "revisionId": "revision-e35fc2b487ba7eaa0525",
@@ -13725,7 +13785,7 @@
       "bodyHash": "b55eca5023279c3d78fd5bc57f6822d43fea17beba95a6a429be8a3aeec004bd",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "9769488adbba05742febc8bf451adf983a399edd"
+      "firstSeenSha": "307eff45cd37c49cb7e4330fb6d6e97fbe9b7830"
     },
     {
       "revisionId": "revision-7e7bd902b413fcb22c32",
@@ -13737,7 +13797,7 @@
       "bodyHash": "f163cb1a1347b07721ce2cb27dcd1a954952274c8b01b859c41bbaf939c96795",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "9769488adbba05742febc8bf451adf983a399edd"
+      "firstSeenSha": "307eff45cd37c49cb7e4330fb6d6e97fbe9b7830"
     },
     {
       "revisionId": "revision-b0ec800e4443f2025a6e",
@@ -13749,7 +13809,7 @@
       "bodyHash": "e070e3ca77a07bc57a8ddc420b0252dab599a79ce36b02561f25004682f2fdb2",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "9769488adbba05742febc8bf451adf983a399edd"
+      "firstSeenSha": "307eff45cd37c49cb7e4330fb6d6e97fbe9b7830"
     }
   ]
 }

@@ -31,11 +31,12 @@ export const PiInfoSchema = Schema.Struct({
    *    thinking, never a stale tool_use).
    *  - `waiting`: newest assistant message ended `stop` / `length` / `error`
    *    / `aborted` — the turn ended, the agent is idle at its prompt.
-   *  No `awaiting_user`: pi's permission gates and questions are TUI
-   *  dialogs that never land in the session JSONL, so there is no on-disk
-   *  signal an awaiting state could derive from. Declaring the literal here
-   *  would paint a state the fold can never produce. */
-  state: Schema.Literals(["thinking", "tool_use", "waiting"]),
+   *  - `awaiting_user`: never derived from the transcript — pi's permission
+   *    gates and questions are TUI dialogs that never land in the session
+   *    JSONL. pi reports them itself (OSC 7501, a `blocked` record), and the
+   *    adapter's `programStatus` reading lifts the transcript's state to this
+   *    while the report stands. */
+  state: Schema.Literals(["thinking", "tool_use", "waiting", "awaiting_user"]),
   /** Session UUID from the transcript filename (`<timestamp>_<uuid>.jsonl`,
    *  the same identifier pi's own session listing derives). */
   sessionId: Schema.String,

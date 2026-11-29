@@ -1,10 +1,10 @@
 ---
 title: Shell Integration
-description: "Three invisible signals your shell prints — directory, title and command — and what the dock, agent detection and resume do with them."
+description: "Four invisible signals your shell prints — directory, title, command and prompt — and what the dock, agent detection and resume do with them."
 order: 91
 section: Command Line
 koluHero:
-  eyebrow: three invisible signals
+  eyebrow: four invisible signals
   headline: Your shell tells {kolu} what's happening.
 ---
 
@@ -29,7 +29,8 @@ daemon reads them on the host the terminal runs on.
 | Working directory (OSC 7) | at every prompt | the directory and git branch on the dock and tile, repo grouping, and restoring a terminal into the directory it was in |
 | Title (OSC 0/2) | your directory at the prompt, the command while one runs, and whatever a full-screen app sets | tile and dock titles, and the nudge that the foreground process may have changed |
 | Command marks (OSC 633;E) | the exact command line, the moment you run it | [agent detection](/agent-detection) for shimmed CLIs, as a sensor only |
-| Program status (OSC 7501) | by a program about itself, such as `agy`, not by your shell | an agent's state on its tile, for an agent that reads it |
+| Prompt mark (OSC 133;A) | at every prompt, in bash and zsh | ending an agent's [status report](/program-status), so an agent killed while blocked on you leaves no stale **Awaiting you** |
+| Program status (OSC 7501) | by a program about itself, such as an agent, not by your shell | an agent's state on its tile, for an agent that reports it |
 
 The command mark carries the most, but only as a sensor. It is how kolu knows an
 agent installed through npm is `codex` and not the `node` the operating system
@@ -76,8 +77,8 @@ get launched.
   no command marks. Directory and title still work. The bash a Nix or Homebrew
   environment puts first on `PATH` is modern and fully covered.
 - fish and other shells get no wrapper. kolu still sets the environment up
-  front, but directory, title and command signals only flow if the shell or its
-  plugins emit them. Agent detection falls back to process names.
+  front, but directory, title, command and prompt signals only flow if the
+  shell or its plugins emit them. Agent detection falls back to process names.
 - An agent launched as the terminal's root process (`kaval-tui create -- codex`,
   or an agent-created terminal) needs none of this. There is no shell in that
   terminal, and kolu remembers the exact spawn command instead.

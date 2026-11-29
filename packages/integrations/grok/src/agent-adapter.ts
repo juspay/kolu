@@ -8,7 +8,11 @@
  * on the binary being foregrounded OR `~/.grok` existing.
  */
 
-import { type AgentAdapter, matchesAgent } from "anyagent";
+import {
+  type AgentAdapter,
+  matchesAgent,
+  programStatusReading,
+} from "anyagent";
 import { subscribeActiveSessions } from "./active-sessions-watcher.ts";
 import {
   grokHomePresent,
@@ -17,6 +21,13 @@ import {
 } from "./core.ts";
 import { type GrokInfo, grokVocab } from "./schemas.ts";
 import { createGrokWatcher } from "./session-watcher.ts";
+
+/** The `app` Grok Build puts on its Program Status reports (OSC 7501, since
+ *  1.0.52): its own docs, embedded in the published binary (read in 1.0.92),
+ *  say "Its reports name the program `grok`". With its default (`auto`) it
+ *  reports only once a terminal answers its support check;
+ *  `program_status = "on"` reports anyway. */
+const GROK_STATUS_APP = "grok";
 
 export const grokAdapter: AgentAdapter<GrokSession, GrokInfo> = {
   kind: "grok",
@@ -52,4 +63,8 @@ export const grokAdapter: AgentAdapter<GrokSession, GrokInfo> = {
       subscribeActiveSessions(onChange, onError, log);
     },
   },
+
+  // Grok's events show a permission card and an open question; Grok also
+  // reports a sign-in, and the moment a prompt closes.
+  programStatus: programStatusReading(GROK_STATUS_APP),
 };

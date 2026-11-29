@@ -223,8 +223,8 @@ export interface TerminalHandle {
   /** Plain text content of the terminal buffer (scrollback + viewport).
    *  `tailRows` reads only the last N buffer rows, blank viewport included —
    *  pass it instead of fetching the whole buffer when only the screen tail
-   *  matters (e.g. the screen-scrape detector), so a long scrollback isn't
-   *  allocated per read. */
+   *  matters (e.g. `agent_say`'s read of an agent's steering pane), so a long
+   *  scrollback isn't allocated per read. */
   getScreenText(
     startLine?: number,
     endLine?: number,

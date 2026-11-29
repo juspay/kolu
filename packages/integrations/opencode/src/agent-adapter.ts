@@ -11,10 +11,20 @@
  * `createOpenCodeWatcher`, not session-identity changes.
  */
 
-import { type AgentAdapter, matchesAgent } from "anyagent";
+import {
+  type AgentAdapter,
+  matchesAgent,
+  programStatusReading,
+} from "anyagent";
 import { findSessionsByDirectory, type OpenCodeSession } from "./core.ts";
 import { type OpenCodeInfo, opencodeVocab } from "./schemas.ts";
 import { createOpenCodeWatcher } from "./session-watcher.ts";
+
+/** The `app` OpenCode puts on its Program Status reports (OSC 7501, 2.x since
+ *  v2.2.0): `const APP = "opencode"` in
+ *  `packages/tui/src/context/program-status.ts`. OpenCode sends them without
+ *  waiting for kolu's answer. */
+const OPENCODE_STATUS_APP = "opencode";
 
 export const opencodeAdapter: AgentAdapter<OpenCodeSession, OpenCodeInfo> = {
   kind: "opencode",
@@ -37,4 +47,8 @@ export const opencodeAdapter: AgentAdapter<OpenCodeSession, OpenCodeInfo> = {
   },
 
   // subscribeExternalChanges: intentionally omitted.
+
+  // OpenCode's database sees the `question` tool, not a permission prompt
+  // (`ctx.ask`); OpenCode reports a session that needs input.
+  programStatus: programStatusReading(OPENCODE_STATUS_APP),
 };

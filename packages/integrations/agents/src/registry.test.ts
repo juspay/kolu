@@ -3,8 +3,14 @@
  *  "adding an agent is one package plus one row" safe: a mis-wired row fails
  *  here rather than in the field. */
 
+import {
+  applyProgramStatusReport,
+  NO_PROGRAM_STATUS,
+  type ProgramStatusRecord,
+  parseProgramStatus,
+} from "@kolu/terminal-protocol/programStatus";
 import { Result, Schema } from "effect";
-import { buildCliRegistry } from "anyagent";
+import { type AgentInfoShape, buildCliRegistry } from "anyagent";
 import type { OmpInfo } from "kolu-omp/schemas";
 import type { PiInfo } from "kolu-pi/schemas";
 import { describe, expect, it } from "vitest";
@@ -152,5 +158,67 @@ describe("AGENT_DIR_ENV_KEYS", () => {
       expect(pluginKeys.length).toBeGreaterThan(0);
       for (const key of pluginKeys) expect(keys).toContain(key);
     }
+  });
+});
+
+describe("program status — each agent's own report reaches its tile", () => {
+  /** A report body per agent, in the shape that agent's own source or docs
+   *  show (key order, `kind`, a base64 `msg`). The `app` is the fact that, if
+   *  wrong, silently switches the whole reading off for that agent. */
+  const REPORTS: readonly [AgentKind, string][] = [
+    ["claude-code", "state=blocked:app=claude-code:kind=question"],
+    ["codex", "state=blocked:app=codex:kind=permission"],
+    ["opencode", "state=blocked:kind=permission:app=opencode"],
+    ["pi", "state=blocked:app=pi:kind=permission:msg=QWxsb3cgYmFzaD8="],
+    [
+      "omp",
+      "state=blocked:kind=permission:app=omp:msg=QXBwcm92ZSB0aGUgY29tbWFuZD8=",
+    ],
+    ["grok", "state=blocked:kind=permission:app=grok"],
+  ];
+
+  /** A kind's reading, over the fields every agent's info shares. */
+  const readingOf = (
+    kind: AgentKind,
+  ):
+    | {
+        apply(
+          info: AgentInfoShape,
+          records: readonly ProgramStatusRecord[],
+        ): AgentInfoShape;
+      }
+    | undefined => AGENT_PLUGINS[kind].adapter.programStatus;
+
+  const thinking = (kind: AgentKind): AgentInfoShape => ({
+    kind,
+    state: "thinking",
+    sessionId: "00000000-0000-4000-8000-000000000000",
+    model: null,
+    summary: "A title",
+    taskProgress: null,
+    contextTokens: null,
+    startedAt: 1,
+  });
+
+  // One test with a fixed name, so the e2e coverage ledger can cite it; each
+  // agent's row is its own soft assertion, so every wrong name is reported.
+  it("a blocked report in each agent's own shape shows awaiting_user through its adapter", () => {
+    for (const [kind, body] of REPORTS) {
+      const report = parseProgramStatus(body);
+      if (report === null || report.type === "check")
+        throw new Error(`not a report: ${body}`);
+      const records = applyProgramStatusReport(NO_PROGRAM_STATUS, report);
+      const reading = readingOf(kind);
+      if (reading === undefined) throw new Error(`${kind} has no reading`);
+      expect
+        .soft(reading.apply(thinking(kind), records).state, kind)
+        .toBe("awaiting_user");
+    }
+  });
+
+  it("Xyne, which sends no report, is the only kind without a reading", () => {
+    expect(KINDS.filter((kind) => readingOf(kind) === undefined)).toEqual([
+      "xyne",
+    ]);
   });
 });

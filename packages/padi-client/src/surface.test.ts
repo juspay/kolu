@@ -187,7 +187,9 @@ describe("padiSurface contract", () => {
     // older padi omits it — a field on an emitted value: a minor.
     // 7.13 ADDS the `branchCheckout` stream — where a branch is checked out,
     // asked by repository and branch: a member added, a minor.
-    expect(PADI_SURFACE_VERSION).toBe("7.13");
+    // 7.14 ADDS `awaiting_user` to the pi agent arm's `state` — pi reports
+    // its own dialogs — a value added to an emitted union: a minor.
+    expect(PADI_SURFACE_VERSION).toBe("7.14");
     expect(DEFAULT_PADI_VERSION.contractVersion).toBe(PADI_SURFACE_VERSION);
     expect(
       Schema.decodeUnknownSync(PadiVersionSchema)(DEFAULT_PADI_VERSION),
