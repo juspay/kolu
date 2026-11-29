@@ -299,8 +299,11 @@ export function enumerateHostDaemons(
     Effect.suspend(() => {
       const startedAt = Date.now();
       return deps.probe(socket).pipe(
-        Effect.onError((cause) =>
-          Effect.sync(() => {
+        Effect.onError((cause) => {
+          // A read that was INTERRUPTED (the poll cell closing) was never waited
+          // for; logging it would report a failure nobody observed.
+          if (Cause.hasInterruptsOnly(cause)) return Effect.void;
+          return Effect.sync(() => {
             log.warn(
               {
                 probe: "inventory",
@@ -311,8 +314,8 @@ export function enumerateHostDaemons(
               },
               "host inventory: kaval probe failed — holding the last reading",
             );
-          }),
-        ),
+          });
+        }),
       );
     });
 

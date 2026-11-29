@@ -651,6 +651,9 @@ describeDaemon("padi the process — dial acceptance", () => {
     );
 
     let slowDown = true;
+    // The catch is attached HERE, where the loop is created: if the kaval dies
+    // mid-test its `process.kill` rejects, and an unhandled rejection would
+    // replace the assertion that says what went wrong.
     const throttle = (async () => {
       while (slowDown) {
         process.kill(kavalPid, "SIGSTOP");
@@ -658,7 +661,7 @@ describeDaemon("padi the process — dial acceptance", () => {
         process.kill(kavalPid, "SIGCONT");
         await sleep(300);
       }
-    })();
+    })().catch(() => {});
 
     try {
       const deadline = Date.now() + 75_000;
@@ -670,7 +673,7 @@ describeDaemon("padi the process — dial acceptance", () => {
       }
     } finally {
       slowDown = false;
-      await throttle.catch(() => {});
+      await throttle;
       try {
         process.kill(kavalPid, "SIGCONT");
       } catch {

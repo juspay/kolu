@@ -367,8 +367,11 @@ export function startKavalSupervision(opts: {
   readonly log: Logger;
   /** Stamp the proven recovery for the client's one-shot toast, with why. */
   readonly onRecovered: (why: "no-answer" | "not-listening") => void;
-  /** Report when this daemon starts answering slowly (padi's clock), and that
-   *  it stopped (`undefined`). Called only on a CHANGE of the value. */
+  /** Report this daemon's current slowness (padi's clock), or `undefined` when
+   *  it answers on time. Called on EVERY tick (and from the sampling-deadline
+   *  timer, while a probe is still outstanding), so a consumer must be
+   *  idempotent: the stamp that publishes to the client (`setKavalSlow`) is what
+   *  drops repeats. */
   readonly onSlow: (since: number | undefined) => void;
   /** Poll cadence override, in ms — a TEST seam (like `daemonMain`'s
    *  `anchorPollMs`); production omits it and uses the inventory cadence. */
