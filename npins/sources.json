@@ -35,9 +35,9 @@
       },
       "branch": "main",
       "submodules": false,
-      "revision": "bda3ccce64e781b587315f5776277d4d3070159c",
-      "url": "https://github.com/opencenter-cloud/corvu-next/archive/bda3ccce64e781b587315f5776277d4d3070159c.tar.gz",
-      "hash": "sha256-0D2U61afrVRy8AvsUwxfsZZ1fwf87UepVzOL+Cu/3Dw=",
+      "revision": "ed58334604705aa637702a26186c61a2a59dc1c8",
+      "url": "https://github.com/opencenter-cloud/corvu-next/archive/ed58334604705aa637702a26186c61a2a59dc1c8.tar.gz",
+      "hash": "sha256-IVKnfSm3LGyHjI31S3D1A/tCRo38hjaGz9qHQonBWyU=",
       "frozen": true
     },
     "iTerm2-Color-Schemes": {
