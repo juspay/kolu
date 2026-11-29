@@ -184,7 +184,7 @@ it("measures the decided box in the open: the consumer runs twice, once reported
   // primitive, which is what makes a later re-layout a re-fit.
   expect(world.isObserved(container)).toBe(true);
   // The mount's own frame is not what this pins.
-  takeSolidDiagnostics();
+  expect(findings()).toEqual([]);
 
   const drive = (next: boolean, width: number) => {
     const before = ranFor("fitDecidedConsumer");

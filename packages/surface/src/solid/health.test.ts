@@ -133,7 +133,9 @@ describe("createSurfaceHealthRegistry", () => {
 // holds those and nothing else.
 describe("the fold's home owner", () => {
   it("builds on a first read made from an effect's callback", () => {
-    takeSolidDiagnostics();
+    expect(
+      takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+    ).toEqual([]);
     const [live, setLive] = createSignal(true);
     const [pending, setPending] = createSignal(true);
     // Built with NO owner — `buildSurfaceClient` runs outside any root.

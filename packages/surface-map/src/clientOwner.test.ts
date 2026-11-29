@@ -77,7 +77,9 @@ function connect() {
 
 describe("a map client built with no owner", () => {
   it("builds a per-key client first touched from an effect's callback", async () => {
-    takeSolidDiagnostics();
+    expect(
+      takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+    ).toEqual([]);
     const { client, addSession } = connect();
     addSession(
       A,
@@ -124,7 +126,9 @@ describe("a map client built with no owner", () => {
   });
 
   it("ends the membership fold and its view on dispose", async () => {
-    takeSolidDiagnostics();
+    expect(
+      takeSolidDiagnostics().map((e) => `[${e.severity}] ${e.code} ${e.message}`),
+    ).toEqual([]);
     const { client, addSession, open } = connect();
     addSession(
       A,

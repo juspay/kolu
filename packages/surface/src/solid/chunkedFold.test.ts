@@ -17,7 +17,7 @@ const diagnostics = (): string[] =>
   );
 
 it("folds 1000 rows of three leaves each into one list, with no wide memo", () => {
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   const ids = Array.from({ length: 1000 }, (_, at) => `t${at}`);
   const [state, setState] = createStore<{
     keys: string[];
@@ -62,7 +62,7 @@ it("folds 1000 rows of three leaves each into one list, with no wide memo", () =
 });
 
 it("joins 1000 positions read by range into one list, with no wide memo", () => {
-  takeSolidDiagnostics();
+  expect(diagnostics()).toEqual([]);
   // The shape `health()` and the map's membership keyset have: no row memo at
   // all, a length and a reading of a range of an indexable source — here a
   // store array, whose every indexed read is a source of its own.

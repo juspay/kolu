@@ -33,7 +33,7 @@ async function settle(ticks = 4): Promise<void> {
 }
 
 it("reports no change for a fresh input's immediate first frame, three times", async () => {
-  takeSolidDiagnostics();
+  expect(drained()).toEqual([]);
 
   const later = new Map<string, ControllableStream<string>>();
   const [input, setInput] = createSignal("A");

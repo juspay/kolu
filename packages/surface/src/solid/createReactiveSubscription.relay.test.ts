@@ -40,7 +40,7 @@ async function settle(ticks = 4): Promise<void> {
 }
 
 it("resets on three input changes without relaying them into a reader that folds the input", async () => {
-  takeSolidDiagnostics();
+  expect(drained()).toEqual([]);
 
   const streams = new Map<string, ControllableStream<string>>();
   const streamFor = (input: string) => {
