@@ -110,9 +110,11 @@ function defaultSerialize<T>(value: T): string {
  *  `localStorage` is one store per origin, and the address a page shows does
  *  not change what it reads.
  *
- *  WHY THIS STEPS AROUND THE LIBRARY instead of fixing it there: no released
- *  version removes that check (every release through 5.0.1 carries it). Kept
- *  here by decision until a release drops it.
+ *  WHY THIS STEPS AROUND THE LIBRARY instead of fixing it there: the check is
+ *  the library's defect, reported upstream as
+ *  solidjs-community/solid-primitives#1149, and no released version removes
+ *  it (every release through 5.0.1 carries it). Delete this, and pass the
+ *  library's own `storageSync`, on the release that fixes #1149.
  *
  *  The subscribe half returns its unsubscribe, which `makePersisted` calls from
  *  the disposer it hands back (see {@link persistedPref}). */
