@@ -187,11 +187,8 @@ const WorkCard: Component<{
   /** The open questions' boxes, by ask — what a route onto one scrolls to. */
   const askBoxes = new Map<string, HTMLElement>();
   const onScreen = useShown();
-  const [flash, setFlash] = createSignal(false);
-  let unflash: number | undefined;
   let frame: number | undefined;
   onCleanup(() => {
-    clearTimeout(unflash);
     if (frame !== undefined) cancelAnimationFrame(frame);
   });
   createEffect(
@@ -203,19 +200,23 @@ const WorkCard: Component<{
       // one is the cards' own cursor, not the request going away.
       if (!cardWaiting(want.seq)) return;
       cardShown(want.seq);
-      // A second ask while the first still flashes starts it over: the mark
-      // comes off now and goes back on in the next frame.
-      setFlash(false);
-      clearTimeout(unflash);
       if (frame !== undefined) cancelAnimationFrame(frame);
       // After the frame that laid the card out: a card the listing has just
-      // opened, or a band that has just come out, has no box until then.
+      // opened, or a band that has just come out, has no box until then. What
+      // happens in that frame is DOM end to end — the box is measured, and the
+      // mark is an attribute the stylesheet animates once
+      // (`index.css`, `.work-card[data-flash]`), so the ring ends with the
+      // animation instead of with a timer. A second ask restarts it the way a
+      // CSS animation is restarted: off, let the layout notice, on again.
       frame = requestAnimationFrame(() => {
         frame = undefined;
         const question = want.ask === null ? undefined : askBoxes.get(want.ask);
         (question ?? card).scrollIntoView({ block: "nearest" });
-        setFlash(true);
-        unflash = window.setTimeout(() => setFlash(false), 1200);
+        if (card.hasAttribute("data-flash")) {
+          card.removeAttribute("data-flash");
+          void card.offsetWidth;
+        }
+        card.setAttribute("data-flash", "");
       });
     },
     // An effect takes no name from the compiler, and its findings are
@@ -502,7 +503,6 @@ const WorkCard: Component<{
       data-who={at().who}
       data-open={isOpen() ? "" : undefined}
       data-view={isOpen() ? shownView() : undefined}
-      data-flash={flash() ? "" : undefined}
       data-state={props.work.state.kind}
       data-outcome={
         props.work.state.kind === "ended"

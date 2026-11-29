@@ -206,12 +206,7 @@ export const DEFERRAL_ALLOWLIST: readonly DeferralAllowance[] = [
   {
     path: "packages/client/src/conductor/WorkCard.tsx",
     deferral: "requestAnimationFrame",
-    why: "the frame that lays the card out — a card the listing has just opened has no box to scroll to until then.",
-  },
-  {
-    path: "packages/client/src/conductor/WorkCard.tsx",
-    deferral: "setTimeout",
-    why: "the flash's own duration. The mark comes off when the time is up.",
+    why: "the frame that lays the card out — a card the listing has just opened has no box to scroll to until then. What the frame does is DOM end to end: it measures the box to scroll to and sets the `data-flash` attribute the stylesheet animates once (`index.css`), so no reactive state is written there and the ring ends with the animation rather than with a timer.",
   },
   {
     path: "packages/client/src/conductor/WorkColumn.tsx",
@@ -222,11 +217,6 @@ export const DEFERRAL_ALLOWLIST: readonly DeferralAllowance[] = [
     path: "packages/client/src/host/dragClickGuard.ts",
     deferral: "requestAnimationFrame",
     why: "the one frame in which the browser delivers the click that ends a drag. The guard disarms when that frame has passed.",
-  },
-  {
-    path: "packages/client/src/settings/TipBanner.tsx",
-    deferral: "requestAnimationFrame",
-    why: "the CSS transition. The off-screen position must be painted before the on-screen one is set, or the browser snaps instead of animating.",
   },
   {
     path: "packages/client/src/terminal/useSessionRestore.ts",

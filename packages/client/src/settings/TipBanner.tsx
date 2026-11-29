@@ -1,43 +1,26 @@
 /** Top-center tip banner — a distinct surface for tips so they don't
  *  blend into the bottom-right toast stream (success / error / warning
  *  notifications). Pure animation surface; `useTips` owns when a tip
- *  becomes active and when it auto-dismisses. */
+ *  becomes active and when it auto-dismisses.
+ *
+ *  The entrance is the stylesheet's (`index.css`, `.tip-banner-in`): a tip
+ *  is mounted where it belongs and the browser plays the one-shot keyframes,
+ *  so this component holds no state of its own and writes nothing. */
 
-import { type Component, createEffect, createSignal, Show } from "solid-js";
+import { type Component, Show } from "solid-js";
 import { Portal } from "@solidjs/web";
 import DocLink from "../ui/DocLink";
 import { CloseIcon } from "../ui/Icons";
 import { activeTip, dismissTip } from "./useTips";
 
 const TipBanner: Component = () => {
-  const [visible, setVisible] = createSignal(false);
-
-  createEffect(
-    () => activeTip(),
-    (tip) => {
-      // <Show> unmounts the DOM when tip is null — nothing to animate out.
-      if (!tip) return;
-      // Start off-screen, then flip on next frame so the CSS transition
-      // runs instead of snapping straight to the final position.
-      setVisible(false);
-      const raf = requestAnimationFrame(() => setVisible(true));
-      return () => cancelAnimationFrame(raf);
-    },
-  );
-
   return (
     <Show when={activeTip()}>
       {(tip) => (
         <Portal>
           <div
             data-testid="tip-banner"
-            class={[
-              "fixed top-3 left-1/2 z-50 -translate-x-1/2 pointer-events-none transition-all duration-300 ease-out",
-              {
-                "opacity-0 -translate-y-6": !visible(),
-                "opacity-100 translate-y-0": visible(),
-              },
-            ]}
+            class="tip-banner-in fixed top-3 left-1/2 z-50 -translate-x-1/2 pointer-events-none"
           >
             <div
               class="pointer-events-auto flex items-center gap-3 pl-4 pr-2 py-2 bg-surface-1 border border-accent/50 rounded-full max-w-[min(560px,calc(100vw-2rem))]"
