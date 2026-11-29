@@ -2758,7 +2758,7 @@ The fact answers what is true. The readout (`@kolu/surface/solid`) is the one ve
 `presentingDown` is the graced down-state, the bit a full-screen overlay gates on.
 
 - It is `false` while `status` is `live` or `degraded`.
-- Once `status` has been continuously not-live for `DISCONNECT_OVERLAY_GRACE_MS` (1 s), it turns `true`. A recovery flips it back instantly, with no second window.
+- Once `status` has been continuously not-live for `DISCONNECT_OVERLAY_GRACE_MS` (1 s), it turns `true`. A recovery flips it back in the same flush as the `status` that recovered — the fall is derived from the status, not written a pass later, so a reader folding both never sees a live link under the overlay.
 - `createSurfaceReadout` derives it once, from the same window, for `connectSurface` / `connectSurfaces` and every consumer of a readout, so the policy cannot be forgotten.
 - A `retired` readout presents immediately. A retired wire never re-dials, so there is nothing a grace window could hold back.
 - The frozen `retired` readout a disposed connection hands back is `true` for the same reason, so the two cannot disagree.

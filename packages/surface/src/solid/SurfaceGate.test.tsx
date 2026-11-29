@@ -231,4 +231,18 @@ describe("<SurfaceGate> — the rendered policy", () => {
       "terminals",
     );
   });
+
+  it("DEFAULT policy: the first-paint latch holds across LATER non-ready statuses", () => {
+    // The latch is a memo folding its own previous value. It must keep the
+    // forward bit over any number of later verdicts — including a pass where
+    // the gate answers from `degraded` without consulting the latch.
+    const { container, setHealth } = mount(ready);
+    const body = () => container.querySelector('[data-testid="body"]');
+    expect(body()?.textContent).toBe("terminals");
+    for (const later of [connectingDead, degraded, connectingPending]) {
+      setHealth(later);
+      flush();
+      expect(body()?.textContent).toBe("terminals");
+    }
+  });
 });

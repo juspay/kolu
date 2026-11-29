@@ -16,7 +16,13 @@
  * callback, so its value is readable after the next flush.
  */
 
-import { type Accessor, createRoot, createSignal, flush } from "solid-js";
+import {
+  type Accessor,
+  createEffect,
+  createRoot,
+  createSignal,
+  flush,
+} from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { gracedDown } from "./gracedDown";
 
@@ -108,5 +114,68 @@ describe("gracedDown", () => {
     vi.advanceTimersByTime(GRACE_MS * 5);
     flush();
     expect(shown()).toBe(false);
+  });
+
+  it("falls in the SAME flush as the source — one reader pass folds both", () => {
+    // The fall is a pure function of `source`, so a reader that folds the raw
+    // source and the graced view must see them agree in ONE pass. The old
+    // effect-written shape wrote `false` from the effect, so the reader ran a
+    // SECOND time on the write — a frame in which the source was already up
+    // while the overlay still said "down".
+    const [down, setDown] = createSignal(false);
+    const seen: Array<readonly [boolean, boolean]> = [];
+    const { dispose } = createRoot((dispose) => {
+      const shown = gracedDown(down, GRACE_MS);
+      createEffect(
+        () => [down(), shown()] as const,
+        (pair) => {
+          seen.push(pair);
+        },
+      );
+      return { dispose };
+    });
+    flush();
+    setDown(true);
+    flush();
+    vi.advanceTimersByTime(GRACE_MS);
+    flush();
+    expect(seen.at(-1)).toEqual([true, true]);
+    const before = seen.length;
+    // The source comes back up: ONE reader pass, and the overlay is already
+    // down in it.
+    setDown(false);
+    flush();
+    expect(seen.length).toBe(before + 1);
+    expect(seen.at(-1)).toEqual([false, false]);
+    dispose();
+  });
+
+  it("arms a fresh window per down spell — three spells, each held for the grace", () => {
+    const [down, setDown] = createSignal(false);
+    const { shown, dispose } = createRoot((dispose) => {
+      const shown = gracedDown(down, GRACE_MS);
+      return { shown, dispose };
+    });
+    flush();
+    for (let spell = 0; spell < 3; spell++) {
+      setDown(true);
+      flush();
+      vi.advanceTimersByTime(GRACE_MS - 1);
+      flush();
+      expect(shown()).toBe(false);
+      vi.advanceTimersByTime(1);
+      flush();
+      expect(shown()).toBe(true);
+      setDown(false);
+      flush();
+      // An elapsed window belongs to its own spell: the next rise starts cold.
+      expect(shown()).toBe(false);
+      setDown(true);
+      flush();
+      expect(shown()).toBe(false);
+      setDown(false);
+      flush();
+    }
+    dispose();
   });
 });
