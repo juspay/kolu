@@ -88,7 +88,7 @@ vi.mock("./useHostDiagnosticsOpen", () => ({
   releaseHostDiagnosticsAnchor: () => {},
 }));
 vi.mock("../settings/useTips", () => ({
-  useTips: () => ({ showTipOnce: () => {} }),
+  useTips: () => ({ tipDue: () => false, raiseTip: () => {} }),
 }));
 vi.mock("../agents/AgentDistroHostMark", () => ({ default: () => null }));
 vi.mock("./addHost", () => ({ addHost: () => {} }));

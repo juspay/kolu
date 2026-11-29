@@ -32,7 +32,7 @@ vi.mock("./useMemory", () => ({
 }));
 vi.mock("./MemoryEditor", () => ({ editMemory: edit }));
 vi.mock("../../settings/useTips", () => ({
-  useTips: () => ({ showTipOnce: () => {} }),
+  useTips: () => ({ tipDue: () => false, raiseTip: () => {} }),
 }));
 
 const [proposals, setProposals] = createSignal<MemoryProposal[]>([]);

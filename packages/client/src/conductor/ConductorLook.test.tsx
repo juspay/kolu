@@ -17,7 +17,7 @@ vi.mock("../palette/fleetTerminals", () => ({
   fleetTerminalStanding: () => standing(),
 }));
 vi.mock("../settings/useTips", () => ({
-  useTips: () => ({ showTipOnce: () => {} }),
+  useTips: () => ({ tipDue: () => false, raiseTip: () => {} }),
 }));
 vi.mock("./peek/usePeek", () => ({
   openPeek: (t: unknown) => peek.opened.push(t),

@@ -1,22 +1,23 @@
 // @vitest-environment happy-dom
 /**
- * RAISING A TIP IS A COMMAND, answered in the turn it was raised.
+ * WHO DECIDES, WHO SHOWS, WHO MARKS.
  *
- * `showTipOnce` consults the tip policy (does this surface show tips, which
- * tips has this browser already seen) and acts: it marks the tip seen and
- * gives it the banner. Its callers are a click handler, a component's
- * `onSettled`, and the second function of an effect watching for the moment
- * worth announcing — each already reads its own cause in its own compute, and
- * the policy is plain, so there is nothing for the act to wait for and
- * nothing it may read reactively.
+ * A contextual tip is decided in the COMPUTE of the surface that knows the
+ * moment (`tipDue` beside the moment itself), shown by an arm that reads
+ * nothing (`raiseTip`), and marked seen by the LET-GO — the auto-dismiss
+ * timer or the dismiss button, both outside the reactive graph. That last
+ * split is what keeps the decision honest: the deciding effect READS the
+ * seen list, so a mark written from that same effect would be an effect
+ * feeding its own source, and a mark written from a compute-assigned mirror
+ * would be the same hiding one level down.
  *
  * The reader here is the REAL one: `<TipBanner />`, mounted, beside a reader
- * of `activeTip()` that records every value it is handed. Three raises, three
- * reader runs, each tip on the banner in the flush its raise happened in, and
- * an empty diagnostics drain — the drain is what would catch the raise
- * reading preferences in an effect callback (`STRICT_READ_UNTRACKED`) or the
- * seen mark feeding back into the compute that decided it
- * (`EFFECT_WRITES_OWN_SOURCE`).
+ * of `activeTip()` that records every value it is handed. Each case drives
+ * its source at least three times, counts the reader, and asserts an empty
+ * diagnostics drain — the drain is what would catch a reactive read in an
+ * effect callback (`STRICT_READ_UNTRACKED`), a mark feeding back into the
+ * compute that decided it (`EFFECT_WRITES_OWN_SOURCE`) or a torn frame
+ * (`EFFECT_RELAY_TEAR`).
  */
 
 import type { TerminalId } from "kolu-common/surface";
@@ -28,24 +29,20 @@ import TipBanner from "./TipBanner";
 import type { Tip } from "./tips";
 import { activeTip, dismissTip, useTips } from "./useTips";
 
-
 const TERMINAL = "11111111-1111-4111-8111-111111111111" as TerminalId;
+
 type Prefs = { seenTips: string[]; startupTips: boolean };
 
 const state = vi.hoisted(() => ({
   arrive: undefined as unknown as () => void,
   seenTips: undefined as unknown as () => string[],
   setStartupTips: undefined as unknown as (on: boolean) => void,
-  /** Every tip id this browser asked the cell to save, as it was asked. */
-  asked: [] as string[],
 }));
 
 // The saved preferences are the wire's own cell, and the fake is its shape:
 // a STORE whose leaves move (`useCell`'s local-authority arm is a
 // `createStore` a patch reconciles into), seeded once when the first server
-// frame arrives. That is what makes a mark a LEAF write — a reader of "have
-// they arrived" is not woken by one — and a fake that collapsed the cell
-// into one immutable value would invent a dependency the app does not have.
+// frame arrives.
 vi.mock("../wire", async () => {
   const { createStore } = await import("solid-js");
   const [cell, setCell] = createStore<{ saved: Prefs | undefined }>({
@@ -53,8 +50,6 @@ vi.mock("../wire", async () => {
   });
   state.arrive = () => {
     setCell((s) => {
-      // The first server frame, once. A second one would be a reconcile into
-      // the same record, not a fresh object.
       if (s.saved === undefined) s.saved = { seenTips: [], startupTips: false };
     });
   };
@@ -68,15 +63,11 @@ vi.mock("../wire", async () => {
     preferencesArrived: () => cell.saved !== undefined,
     preferences: () => cell.saved ?? { seenTips: [], startupTips: false },
     updatePreferences: (p: Partial<Prefs>) => {
-      // What the cell was ASKED for, recorded as the call lands: a store
-      // write is staged, so the store itself cannot answer "did this turn do
-      // it" — the ask can.
-      if (p.seenTips) state.asked.push(...p.seenTips);
       setCell((s) => {
         if (!s.saved) return;
         // The cell RECONCILES a patch into its store, so the fake does too:
-        // the marks this browser adds land as appended items, not as a fresh
-        // array over the same values.
+        // a mark lands as an appended item, not as a fresh array over the
+        // same values.
         for (const id of p.seenTips ?? [])
           if (!s.saved.seenTips.includes(id)) s.saved.seenTips.push(id);
         if (p.startupTips !== undefined) s.saved.startupTips = p.startupTips;
@@ -138,131 +129,156 @@ function mountTips(terminalIds: () => TerminalId[] = () => []): string[] {
   return handed;
 }
 
-// FIRST: the pre-preferences queue, which only exists before the policy is
-// seated — and the policy, once seated, stays seated for this module's life.
-it("drains tips raised before the preferences in the flush they arrive in", () => {
-  const handed = mountTips();
-  const { showTipOnce } = useTips();
-  const queued = [mintTip(), mintTip(), mintTip()];
-
-  for (const tip of queued) showTipOnce(tip);
-  flush();
-  // None could decide: the preferences had not arrived, so "seen" had no
-  // answer and nothing was shown or marked.
-  expect(onScreen()).toBe(null);
-  expect(handed).toEqual([]);
-  expect(state.seenTips()).toEqual([]);
-
-  state.arrive();
-  flush();
-  // The queue drains in the flush the preferences landed in: the first takes
-  // the banner, the others are dropped UNMARKED so their next trigger shows
-  // them. The mark that release writes is a LEAF of the preferences cell,
-  // and nothing in this module's graph reads that leaf — the policy effect
-  // takes the seen list as a one-time snapshot — so the release relays
-  // nothing and the drain is empty.
-  const [first, ...dropped] = queued;
-  expect(onScreen()).toContain(first?.text);
-  expect(handed).toEqual([first?.id]);
-  expect(state.seenTips()).toEqual([first?.id]);
-  expect(findings()).toEqual([]);
-  handed.length = 0;
-
-  // The dropped ones on their next trigger: one reader run each, still no
-  // finding — the release path runs again for every tip that waited.
-  for (const tip of dropped) {
-    showTipOnce(tip);
-    flush();
-    expect(onScreen()).toContain(tip.text);
-    expect(handed).toEqual([tip.id]);
-    expect(state.seenTips()).toContain(tip.id);
-    expect(findings()).toEqual([]);
-    handed.length = 0;
-  }
-});
-
-it("lands each raise on the banner in the turn it was raised", () => {
-  const handed = mountTips();
-  const { showTipOnce } = useTips();
-
-  // Three raises from a plain call — a click handler's shape, and the shape
-  // every command here has.
-  for (let i = 0; i < 3; i++) {
-    const tip = mintTip();
-    showTipOnce(tip);
-    // ANSWERED IN THIS TURN, before any flush: the consult ran and the mark
-    // was asked for here, not in a callback scheduled for later. (Both the
-    // cell and the banner COMMIT on the flush below, as every write does.)
-    expect(state.asked, `${tip.id} was marked where it was raised`).toContain(
-      tip.id,
-    );
-    flush();
-    expect(onScreen(), `${tip.id} is on the banner`).toContain(tip.text);
-    expect(handed, `${tip.id} ran the reader once`).toEqual([tip.id]);
-    handed.length = 0;
-  }
-  expect(findings()).toEqual([]);
-});
-
-it("lands an effect-raised tip in the flush its moment happened in", () => {
-  const handed = mountTips();
-  const { showTipOnce } = useTips();
-  const tips = [mintTip(), mintTip(), mintTip()];
-
-  // The caller shape of `ConductorLook`, `ConductorComposer`, `Dock`,
-  // `MemoryProposalCard` and the host strip: the MOMENT is the compute's, the
-  // raise is the act.
-  const [moment, setMoment] = createSignal(0);
-  const disposeCaller = createRoot((d) => {
+/** A surface that announces a moment, in the shape every one of them has:
+ *  the moment AND the tip's own "is it still due" in the compute, the show
+ *  in the arm. */
+function announcer(
+  tip: Tip,
+): { moment: (on: boolean) => void; dispose: () => void } {
+  const { tipDue, raiseTip } = useTips();
+  const [moment, setMoment] = createSignal(false);
+  const disposeRoot = createRoot((d) => {
     createEffect(
-      () => moment(),
-      (n) => {
-        const tip = tips[n - 1];
-        if (tip) showTipOnce(tip);
+      () => moment() && tipDue(tip),
+      (announce) => {
+        if (announce) raiseTip(tip);
       },
       { name: "momentWorthAnnouncing" },
     );
     return d;
   });
-  flush();
-  handed.length = 0;
+  return { moment: setMoment, dispose: disposeRoot };
+}
 
+it("announces a moment that happened too early once the preferences land", () => {
+  // No queue anywhere: the surface's compute simply has no answer yet, and
+  // re-answers when the saved preferences arrive.
+  const handed = mountTips();
+  const tip = mintTip();
+  const surface = announcer(tip);
   try {
-    for (const [i, tip] of tips.entries()) {
-      setMoment(i + 1);
+    surface.moment(true);
+    flush();
+    expect(onScreen()).toBe(null);
+    expect(handed).toEqual([]);
+
+    state.arrive();
+    flush();
+    expect(onScreen()).toContain(tip.text);
+    expect(handed).toEqual([tip.id]);
+    expect(findings()).toEqual([]);
+  } finally {
+    surface.dispose();
+  }
+});
+
+it("announces a surface's moment in the flush it happened in, three over", () => {
+  state.arrive();
+  const handed = mountTips();
+  const tips = [mintTip(), mintTip(), mintTip()];
+
+  for (const tip of tips) {
+    const surface = announcer(tip);
+    try {
+      flush();
+      expect(handed).toEqual([]);
+      surface.moment(true);
       flush();
       expect(onScreen(), `${tip.id} is announced`).toContain(tip.text);
       expect(handed, `${tip.id} ran the reader once`).toEqual([tip.id]);
-      expect(state.seenTips(), `${tip.id} was marked`).toContain(tip.id);
       handed.length = 0;
+      // Nothing is marked by the showing itself — the let-go marks.
+      expect(state.seenTips()).not.toContain(tip.id);
+      // Dismissed: the tip has had its turn, so now it is seen, and the
+      // reader runs exactly once more for the empty banner.
+      dismissTip();
+      flush();
+      expect(handed).toEqual(["none"]);
+      expect(state.seenTips()).toContain(tip.id);
+      handed.length = 0;
+    } finally {
+      surface.dispose();
     }
-  } finally {
-    disposeCaller();
   }
   expect(findings()).toEqual([]);
 });
 
-it("shows a tip once, ever — a repeated moment announces nothing", () => {
+it("announces once, ever — the moment returning after the let-go says nothing", () => {
+  state.arrive();
+  const handed = mountTips();
+  const tip = mintTip();
+  const surface = announcer(tip);
+  try {
+    surface.moment(true);
+    flush();
+    expect(handed).toEqual([tip.id]);
+    handed.length = 0;
+    dismissTip();
+    flush();
+    handed.length = 0;
+
+    // Three more turns of the moment, and the banner is never handed it
+    // again: the let-go marked it seen, so the compute answers false.
+    for (let i = 0; i < 3; i++) {
+      surface.moment(false);
+      flush();
+      surface.moment(true);
+      flush();
+    }
+    expect(handed).toEqual([]);
+    expect(onScreen()).toBe(null);
+    expect(state.seenTips().filter((id) => id === tip.id)).toEqual([tip.id]);
+    expect(findings()).toEqual([]);
+  } finally {
+    surface.dispose();
+  }
+});
+
+it("shows a handler's raise in the turn it was raised, three over", () => {
+  state.arrive();
   const handed = mountTips();
   const { showTipOnce } = useTips();
-  const tip = mintTip();
 
-  showTipOnce(tip);
-  flush();
-  expect(handed).toEqual([tip.id]);
-  handed.length = 0;
-  dismissTip();
-  flush();
-  handed.length = 0;
-
+  // The other caller family: a click handler, a command, a body's
+  // `onSettled` — all outside the graph, so they consult and act at once.
   for (let i = 0; i < 3; i++) {
+    const tip = mintTip();
     showTipOnce(tip);
     flush();
+    expect(onScreen(), `${tip.id} is on the banner`).toContain(tip.text);
+    expect(handed, `${tip.id} ran the reader once`).toEqual([tip.id]);
+    handed.length = 0;
+    dismissTip();
+    flush();
+    expect(state.seenTips()).toContain(tip.id);
+    handed.length = 0;
   }
-  expect(handed).toEqual([]);
-  expect(onScreen()).toBe(null);
-  expect(state.seenTips().filter((id) => id === tip.id)).toEqual([tip.id]);
   expect(findings()).toEqual([]);
+});
+
+it("marks a tip seen when the banner's own wait runs out", () => {
+  vi.useFakeTimers();
+  try {
+    state.arrive();
+    const handed = mountTips();
+    const { showTipOnce } = useTips();
+    const tip = mintTip();
+
+    showTipOnce(tip);
+    flush();
+    expect(state.seenTips()).not.toContain(tip.id);
+
+    // The banner lets go on its own after the display duration, and THAT is
+    // what writes the mark — from a timer, outside the graph.
+    vi.advanceTimersByTime(8000);
+    flush();
+    expect(onScreen()).toBe(null);
+    expect(handed).toEqual([tip.id, "none"]);
+    expect(state.seenTips()).toContain(tip.id);
+    expect(findings()).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 /** THE STARTUP TIP's wait is component SETUP, not a timer an effect's arm
@@ -300,17 +316,16 @@ it("drops the startup wait when the triggers go", () => {
     const [terminals] = createSignal<TerminalId[]>([TERMINAL]);
     mountTips(terminals);
     flush();
-    const askedBefore = [...state.asked];
+    const seenBefore = state.seenTips();
 
     dispose?.();
     dispose = undefined;
     vi.advanceTimersByTime(1000);
     flush();
     // The wait was torn down with the triggers: nothing fires into a view
-    // that is gone, so no tip was shown and none was marked seen. (The ask
-    // is what answers here — the reader went with the root.)
-    expect(state.asked).toEqual(askedBefore);
+    // that is gone, so no tip took the banner and none was marked.
     expect(onScreen()).toBe(null);
+    expect(state.seenTips()).toEqual(seenBefore);
     expect(findings()).toEqual([]);
   } finally {
     vi.useRealTimers();

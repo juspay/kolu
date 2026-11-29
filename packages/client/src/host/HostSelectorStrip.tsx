@@ -728,7 +728,7 @@ const HostSelectorStrip: Component = () => {
   // chip + "+". `hostKeys` (wire.ts) is the ONE ordered host list — the
   // app-lifetime `padiMap.entries` membership folded through the `hostOrder`
   // preference, memoised there, so every surface that lists hosts agrees.
-  const { showTipOnce } = useTips();
+  const { tipDue, raiseTip } = useTips();
 
   // WHICH host's details are open is a module singleton
   // (`useHostDiagnosticsOpen`), and the panel mounts once at the shell
@@ -827,11 +827,14 @@ const HostSelectorStrip: Component = () => {
   );
   // The first strip holding two SEATED remote tabs — the first moment a drag
   // changes anything (one remote beside the pinned local tab has nowhere to
-  // go). The tip announces the gesture there, then never again.
+  // go). The tip announces the gesture there, then never again — and "never
+  // again" is `tipDue`, read HERE in the compute beside the seating, so the
+  // arm only shows what was decided.
   createEffect(
-    () => draggableVisible().length > 1,
-    (dragWorthwhile) => {
-      if (dragWorthwhile) showTipOnce(CONTEXTUAL_TIPS.hostRearrange);
+    () =>
+      draggableVisible().length > 1 && tipDue(CONTEXTUAL_TIPS.hostRearrange),
+    (announce) => {
+      if (announce) raiseTip(CONTEXTUAL_TIPS.hostRearrange);
     },
   );
   /** A drop writes the WHOLE next arrangement — every re-orderable member,

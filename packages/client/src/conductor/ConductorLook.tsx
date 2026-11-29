@@ -20,17 +20,19 @@ const ConductorLook: Component<{
   );
   const live = createMemo(() => liveArm(standing()));
   const lookable = () => live() !== undefined;
-  const { showTipOnce } = useTips();
+  const { tipDue, raiseTip } = useTips();
   const shown = useShown();
   // The first agent line with something to look at is the moment Look is
-  // worth announcing; `showTipOnce` keeps it to once per browser. A pane kept
-  // alive behind a host tab must not spend that one announcement on a toast
-  // over somebody's terminal, so it waits until the conversation is the view
+  // worth announcing, and `tipDue` is the rest of the decision — this
+  // surface shows tips, and no browser has seen this one yet. Both are the
+  // COMPUTE's, so the arm only shows what was decided. A pane kept alive
+  // behind a host tab must not spend that one announcement on a toast over
+  // somebody's terminal, so it waits until the conversation is the view
   // being read.
   createEffect(
-    () => shown() && lookable(),
+    () => shown() && lookable() && tipDue(CONTEXTUAL_TIPS.conductorLook),
     (announce) => {
-      if (announce) showTipOnce(CONTEXTUAL_TIPS.conductorLook);
+      if (announce) raiseTip(CONTEXTUAL_TIPS.conductorLook);
     },
   );
 

@@ -93,11 +93,14 @@ const MemoryProposalCard: Component<{ shown: ProposalShown }> = (props) => {
   const [open, setOpen] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const waiting = () => memory.waiting(props.shown.proposal) !== undefined;
-  const { showTipOnce } = useTips();
+  const { tipDue, raiseTip } = useTips();
+  // The moment a proposal is WAITING on the reader, beside the rest of the
+  // decision (`tipDue`: this surface shows tips and this one is unseen) —
+  // one tracked fact in the compute, so the arm only shows it.
   createEffect(
-    () => waiting(),
+    () => waiting() && tipDue(CONTEXTUAL_TIPS.conductorMemory),
     (asked) => {
-      if (asked) showTipOnce(CONTEXTUAL_TIPS.conductorMemory);
+      if (asked) raiseTip(CONTEXTUAL_TIPS.conductorMemory);
     },
   );
   const change = () => props.shown.change;

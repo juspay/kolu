@@ -60,7 +60,7 @@ vi.mock("./peek/usePeek", () => ({ openPeek: () => {} }));
 import ConductorLook from "./ConductorLook";
 import TipBanner from "../settings/TipBanner";
 import { CONTEXTUAL_TIPS } from "../settings/tips";
-import { activeTip, useTips } from "../settings/useTips";
+import { activeTip, dismissTip, useTips } from "../settings/useTips";
 import { Shown } from "../ui/shown";
 
 const findings = (): ReadonlyArray<string> =>
@@ -140,21 +140,31 @@ it("announces Look in the flush the agent line gained it, once ever", () => {
   state.arrive();
   const handed = mount();
 
-  // Three turns of the moment: it arrives, it goes, it comes back.
   setStanding(live());
   flush();
   expect(onScreen()).toContain(CONTEXTUAL_TIPS.conductorLook.text);
   expect(handed).toEqual([CONTEXTUAL_TIPS.conductorLook.id]);
+  // Shown, not yet spent: the mark is written when the banner lets go.
+  expect(state.seenTips()).toEqual([]);
+  handed.length = 0;
+
+  dismissTip();
+  flush();
+  expect(handed).toEqual(["none"]);
   expect(state.seenTips()).toEqual([CONTEXTUAL_TIPS.conductorLook.id]);
   handed.length = 0;
 
-  setStanding({ kind: "gone" });
-  flush();
-  setStanding(live());
-  flush();
-  // Spent: the tip is marked seen, so the moment's return announces nothing
-  // and the banner is never handed a second tip.
+  // Three more turns of the moment: the row loses its live arm and regains
+  // it, and the tip is never announced again — the row's own compute reads
+  // the mark its dismissal wrote.
+  for (let i = 0; i < 3; i++) {
+    setStanding({ kind: "gone" });
+    flush();
+    setStanding(live());
+    flush();
+  }
   expect(handed).toEqual([]);
+  expect(onScreen()).toBe(null);
   expect(state.seenTips()).toEqual([CONTEXTUAL_TIPS.conductorLook.id]);
   expect(findings()).toEqual([]);
 });

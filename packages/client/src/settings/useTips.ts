@@ -3,6 +3,20 @@
  * Tips render via `<TipBanner />` (top-center floating pill), kept
  * separate from the bottom-right toast stream so they don't get lost
  * among success / error notifications.
+ *
+ * WHO DECIDES AND WHO WRITES. A contextual tip has three parties, and they
+ * are deliberately three:
+ *
+ *  - the SURFACE that knows the moment worth announcing (a second dock
+ *    section, the first steerable conversation). It folds {@link tipDue} into
+ *    its own effect's COMPUTE, so the moment and "has this browser seen it"
+ *    are one tracked fact and the effect phase only acts;
+ *  - this module's {@link raiseTip}, the act: it gives the tip the banner and
+ *    reads nothing, so it is safe from an effect's second function;
+ *  - the LET-GO — the auto-dismiss timer and the dismiss button — which
+ *    writes the seen mark. A tip is seen when it has HAD the banner, and both
+ *    of those are outside the reactive graph, so the mark can never feed back
+ *    into the effect that decided to show it.
  */
 
 import type { TerminalId } from "kolu-common/surface";
@@ -11,7 +25,6 @@ import {
   createEffect,
   createSignal,
   onSettled,
-  untrack,
 } from "solid-js";
 import { showsAmbientTips } from "../capabilities";
 import { preferences, preferencesArrived, updatePreferences } from "../wire";
@@ -33,11 +46,11 @@ const [activeTipSignal, setActiveTip] = createSignal<Tip | null>(null);
 /** Reactive accessor for the tip currently displayed by `<TipBanner />`. */
 export const activeTip: Accessor<Tip | null> = activeTipSignal;
 
-/** WHICH TIP HAS THE BANNER, answered in the frame it was taken. The signal
- *  above is the rendering mirror: a write to it is staged, so a reader in the
- *  same frame — the pre-preferences queue drains in ONE synchronous loop — is
- *  served the committed value and every queued tip would believe the banner
- *  free. This plain variable is the authority those decisions read. */
+/** WHICH TIP HAS THE BANNER, as a plain fact — written by the acts below and
+ *  by nothing else (never from a compute). It is what the startup trigger's
+ *  arm asks "is a tip already showing": reading the signal there would be a
+ *  strict read, and reading the signal that same arm writes would make the
+ *  effect its own source. */
 let bannerHolder: Tip | null = null;
 
 /** How long a tip stays on screen before the banner auto-dismisses it.
@@ -58,101 +71,96 @@ function cancelAutoDismiss() {
   }
 }
 
+/** THE BANNER LETS `tip` GO — it has had its turn on screen, so it is seen.
+ *  Reached from the auto-dismiss timer and the dismiss button, both outside
+ *  the reactive graph: the mark is written where it is CAUSED (the showing
+ *  ended), never from the effect whose compute reads it. */
+function letGo(tip: Tip) {
+  bannerHolder = null;
+  setActiveTip(null);
+  markSeen(tip.id);
+}
+
+/** Give `tip` the banner. Reads nothing reactive, so an effect's second
+ *  function may call it — the decision belongs to the caller's compute
+ *  ({@link tipDue}). A tip that replaces another leaves the one it replaced
+ *  UNMARKED: it never had its turn, so its next trigger shows it. */
 function present(tip: Tip) {
   cancelAutoDismiss();
   bannerHolder = tip;
   setActiveTip(tip);
   autoDismissTimer = window.setTimeout(() => {
     autoDismissTimer = null;
-    bannerHolder = null;
-    setActiveTip(null);
+    letGo(tip);
   }, TIP_DURATION_MS);
 }
 
-/** Hide the active tip (banner slides away). */
+/** Hide the active tip (banner slides away) — the dismiss button's handler.
+ *  Dismissing IS having seen it, so it marks. */
 export const dismissTip = () => {
+  const showing = bannerHolder;
   cancelAutoDismiss();
-  bannerHolder = null;
-  setActiveTip(null);
+  if (showing === null) {
+    setActiveTip(null);
+    return;
+  }
+  letGo(showing);
 };
 
-/** THE POLICY A RAISE CONSULTS, as PLAIN FACTS: whether this surface shows
- *  tips at all, whether a startup tip is wanted, and which tips this browser
- *  has already seen. Null until the saved preferences arrive — "once, ever"
- *  has no answer before them.
- *
- *  Plain, not read off the signals, because of where a raise happens. The
- *  common caller is the second function of an effect watching for the moment
- *  worth announcing, and a reactive read there is a strict read Solid tells
- *  you to move into a tracking scope — while moving THIS read into those
- *  surfaces' compute would feed every raise back into the effect that made
- *  it (the mark is what the compute would read). So the facts are taken in
- *  the compute of the ONE effect that owns them ({@link initTipTriggers})
- *  and every raise reads the plain copy — the same split `bannerHolder`
- *  makes for "which tip has the banner". */
-let policy: {
-  shows: boolean;
-  startupTips: boolean;
-  seen: Set<TipId>;
-} | null = null;
+function seen(): Set<TipId> {
+  return new Set(preferences().seenTips);
+}
 
-/** Mark tip `id` seen — in the policy this browser answers from, and in the
- *  saved preferences behind it. Before those arrive there is no list to
- *  extend and a write built from the empty default would overwrite the
- *  user's whole list, so marking then is a caller bug, and it throws. */
+/** Mark tip `id` seen. Before the saved preferences arrive `seenTips` reads
+ *  the empty default, and a write built from it would overwrite the user's
+ *  whole list — so marking then is a caller bug, and it throws. No tip can be
+ *  shown before they arrive ({@link tipDue}), so no let-go can either. */
 function markSeen(id: TipId) {
-  if (policy === null)
+  if (!preferencesArrived())
     throw new Error(
       `markSeen(${id}) before the saved preferences arrived — it would overwrite seenTips`,
     );
-  policy.seen.add(id);
-  updatePreferences({ seenTips: [...policy.seen] });
+  const s = seen();
+  s.add(id);
+  updatePreferences({ seenTips: [...s] });
 }
 
-/** Work waiting for the saved preferences: until they arrive, "seen" cannot be
- *  answered, so a tip cannot be shown "once". Drained by `initTipTriggers`. */
-const awaitingPreferences: (() => void)[] = [];
-
-/** Run `fn` now if the saved preferences are here, else once they arrive. */
-function whenPreferencesArrive(fn: () => void) {
-  if (policy !== null) fn();
-  else awaitingPreferences.push(fn);
+/** IS `tip` STILL DUE — does this surface show tips, have the saved
+ *  preferences (which answer "seen") arrived, and is it unseen. A TRACKED
+ *  read, for a compute: a surface watching for the moment worth announcing
+ *  folds it into its own effect's compute beside the moment, so the arm has
+ *  nothing left to read. Before the preferences arrive it is simply false,
+ *  and the compute re-answers when they land — a moment that happened too
+ *  early waits by derivation, with nothing queued anywhere. */
+function tipDue(tip: Tip): boolean {
+  return showsAmbientTips() && preferencesArrived() && !seen().has(tip.id);
 }
 
-/** Raise a contextual tip: show it once, ever, and mark it seen.
- *
- *  A COMMAND, answered in the turn it was raised. Callable from ANYWHERE — a
- *  click handler, a component's `onSettled`, and (the common shape) the
- *  second function of an effect that watches for the moment worth
- *  announcing. Each of those reads its own cause in its own compute; the
- *  consult below reads no reactive state at all (see {@link policy}), so
- *  there is nothing here to defer to a later callback.
- *
- *  Raised before the saved preferences arrive it waits for them — "seen"
- *  cannot be answered yet — and if another tip is showing by the time they
- *  land it is dropped unmarked, so its next trigger shows it. */
-function showTipOnce(tip: Tip) {
-  if (policy === null) {
-    whenPreferencesArrive(() => {
-      if (bannerHolder === null) showTipOnce(tip);
-    });
-    return;
-  }
-  if (!policy.shows) return;
-  if (policy.seen.has(tip.id)) return;
-  markSeen(tip.id);
+/** Show `tip` — the act behind a due decision, for the arm of the effect
+ *  that decided it. It marks nothing: the let-go does that. */
+function raiseTip(tip: Tip) {
   present(tip);
 }
 
-/** Internal pure peek — picks a tip without marking it seen. Reads the plain
- *  policy, as every act here does: a peek can be taken from the palette's
- *  JSX, from a timer, or from an effect's second function, and the module
- *  answers all three the same way. Before the saved preferences arrive it
- *  has nothing to pick from (callers wait or peek again). */
+/** Raise a contextual tip from OUTSIDE the graph — a click handler, a
+ *  command, a component's `onSettled`. It consults {@link tipDue} itself,
+ *  which those callers may do, and shows the tip in the turn they called.
+ *
+ *  An effect's second function must NOT use this: its reads would be strict
+ *  reads there. Such a caller asks `tipDue` in its compute and calls
+ *  {@link raiseTip}. */
+function showTipOnce(tip: Tip) {
+  if (!tipDue(tip)) return;
+  present(tip);
+}
+
+/** Internal pure peek — picks a tip without marking it seen. A tracked read
+ *  (JSX, a compute); before the saved preferences arrive it has nothing to
+ *  pick from. */
 function pickAmbientTip(): Tip | null {
-  const now = policy;
-  if (now === null || !now.shows) return null;
-  const unseen = ambientPool.filter((t) => !now.seen.has(t.id));
+  if (!showsAmbientTips()) return null;
+  if (!preferencesArrived()) return null;
+  const unseen = ambientPool.filter((t) => !seen().has(t.id));
   const pool = unseen.length > 0 ? unseen : ambientPool;
   return pool[Math.floor(Math.random() * pool.length)] ?? null;
 }
@@ -164,64 +172,11 @@ function peekAmbientTipText(): string {
   return pickAmbientTip()?.text ?? "";
 }
 
-/** Atomic: pick an ambient tip, mark it seen, show it in the banner. */
-function showAmbientTip() {
-  const tip = pickAmbientTip();
-  if (!tip) return;
-  markSeen(tip.id);
-  present(tip);
-}
-
-/** Show a random tip in the banner on startup, if the setting is on — unless a
- *  tip is already showing: a contextual tip (shown once, already marked seen)
- *  must not be replaced a second after it appeared, before anyone read it. */
-function showStartupTip() {
-  if (policy === null) {
-    whenPreferencesArrive(showStartupTip);
-    return;
-  }
-  if (bannerHolder !== null) return;
-  if (policy.startupTips) showAmbientTip();
-}
-
 /**
  * Wire up state-driven tip triggers. Call once from the app root.
  * Event-driven tips (pill click, theme button) stay at their call sites.
  */
 function initTipTriggers(deps: { terminalIds: Accessor<TerminalId[]> }) {
-  // THE POLICY, TAKEN IN THIS COMPUTE and seated as the plain facts a raise
-  // consults from anywhere (see `policy`) — and with it, the tips raised
-  // before the saved preferences arrived, run in the flush they arrive in.
-  // A queued tip is a command consulting the preferences it waited for,
-  // exactly as a click-raised tip does.
-  //
-  // The ARRIVAL and the startup setting are TRACKED, so a saved frame and a
-  // settings toggle both move the policy. The SEEN LIST is a deliberate
-  // one-time snapshot: it is the seed of this browser's own record (Solid's
-  // shape for the seed of local editable state), and tracking it would put
-  // this effect downstream of the marks a raise writes — releasing a queued
-  // tip marks it, so the release would relay its own cause.
-  createEffect(
-    () => {
-      const shows = showsAmbientTips();
-      if (!preferencesArrived()) return null;
-      return {
-        shows,
-        startupTips: preferences().startupTips,
-        seed: untrack(() => [...preferences().seenTips]),
-      };
-    },
-    (taken) => {
-      if (taken === null) return;
-      policy = {
-        shows: taken.shows,
-        startupTips: taken.startupTips,
-        seen: policy?.seen ?? new Set(taken.seed),
-      };
-      for (const fn of awaitingPreferences.splice(0)) fn();
-    },
-    { name: "tipPolicy" },
-  );
   // THE STARTUP TIP waits for two facts, and neither is a deferral. The
   // first is the app's own opening second — a wait this module SETS UP and
   // tears down with the triggers, so a disposed root cancels it instead of
@@ -237,11 +192,23 @@ function initTipTriggers(deps: { terminalIds: Accessor<TerminalId[]> }) {
   });
   let startupFired = false;
   createEffect(
-    () => openingSecondPassed() && deps.terminalIds().length > 0,
-    (due) => {
-      if (startupFired || !due) return;
+    // WHICH TIP, decided here: the setting, the surface and the unseen pool
+    // are all read in the compute, so the arm only shows what it is handed.
+    () =>
+      openingSecondPassed() &&
+      deps.terminalIds().length > 0 &&
+      preferencesArrived() &&
+      preferences().startupTips
+        ? pickAmbientTip()
+        : null,
+    (tip) => {
+      if (startupFired || tip === null) return;
+      // A contextual tip that got there first keeps the banner: shown once
+      // and already on screen, it must not be replaced a second after it
+      // appeared, before anyone read it. The plain holder answers that here.
+      if (bannerHolder !== null) return;
       startupFired = true;
-      showStartupTip();
+      present(tip);
     },
     { name: "startupTip" },
   );
@@ -250,6 +217,8 @@ function initTipTriggers(deps: { terminalIds: Accessor<TerminalId[]> }) {
 export function useTips() {
   return {
     showTipOnce,
+    tipDue,
+    raiseTip,
     peekAmbientTipText,
     initTipTriggers,
     startupTips: () => preferences().startupTips,
