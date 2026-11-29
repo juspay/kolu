@@ -1,12 +1,18 @@
 /** An update landing, seen through the SAME shape a real cell subscription
  *  hands the client: one store slot written with `reconcile`, so the value
  *  object keeps its identity across the transition. A watcher keyed on that
- *  object sees nothing; this one must see the edge. */
+ *  object sees nothing; this derivation must see the edge.
+ *
+ *  The READER IS COUNTED: the landed set is a memo, and whoever announces a
+ *  landing reads it. One run per frame that moves it, and no run at all for
+ *  a frame that is not a landing — an effect relaying the edge through a
+ *  signal woke the reader a pass after the frame instead. */
 
 import type { AgentDistroStatus } from "@kolu/agent-distro/schema";
-import { createRoot, createStore, reconcile } from "solid-js";
+import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
+import { createEffect, createRoot, createStore, reconcile } from "solid-js";
 import { describe, expect, it } from "vitest";
-import { watchLanding } from "./watchLanding";
+import { landedSet } from "./watchLanding";
 
 /** Solid stages writes and runs effects on a flush; a macrotask tick drains
  *  the queue the way a frame does. */
@@ -24,16 +30,18 @@ function harness() {
       if (s.v === undefined) s.v = next;
       else reconcile(next, null)(s.v);
     });
-  const landed: string[] = [];
+  /** EVERY ANSWER THE READER SAW, in order — the real reader of the memo,
+   *  one entry per run. */
+  const seen: Array<string | undefined> = [];
   let dispose = () => {};
   createRoot((d) => {
     dispose = d;
-    watchLanding(
-      () => store.v,
-      (set) => landed.push(set),
-    );
+    const landed = landedSet(() => store.v);
+    createEffect(landed, (set) => {
+      seen.push(set);
+    });
   });
-  return { store, write, landed, dispose };
+  return { store, write, seen, dispose };
 }
 
 const JUSPAY = "github:juspay/skills";
@@ -59,9 +67,15 @@ const ready = (
 /** The set `landedFacts` names for a package and its profile builds. */
 const set = (...paths: string[]) => JSON.stringify(paths);
 
-describe("watchLanding", () => {
-  it("fires once when another package lands, though the value object never changes identity", async () => {
+const findings = (): ReadonlyArray<string> =>
+  takeSolidDiagnostics().map(
+    (event) => `[${event.severity ?? "none"}] ${event.code} ${event.message}`,
+  );
+
+describe("the landed set", () => {
+  it("moves once when another package lands, though the value object never changes identity", async () => {
     const h = harness();
+    takeSolidDiagnostics();
     h.write(ready("/nix/store/a"));
     await settle();
     const before = h.store.v;
@@ -71,29 +85,39 @@ describe("watchLanding", () => {
     await settle();
     // The premise: reconcile kept the same object across the landing.
     expect(h.store.v).toBe(before);
-    expect(h.landed).toEqual([set("/nix/store/b")]);
+    // One run at creation (nothing has landed), and one for the landing —
+    // the two frames that are not landings wake nobody.
+    expect(h.seen, "every answer the reader saw").toEqual([
+      undefined,
+      set("/nix/store/b"),
+    ]);
+    expect(findings(), "three frames").toEqual([]);
     h.dispose();
   });
 
   it("a newer profile build over the same package is an update too", async () => {
     const h = harness();
+    takeSolidDiagnostics();
     h.write(ready("/nix/store/a", { profilePath: "/nix/store/p1" }));
     await settle();
     h.write(ready("/nix/store/a", { profilePath: "/nix/store/p2" }));
     await settle();
-    expect(h.landed).toEqual([set("/nix/store/a", "/nix/store/p2")]);
+    expect(h.seen).toEqual([undefined, set("/nix/store/a", "/nix/store/p2")]);
+    expect(findings(), "two frames").toEqual([]);
     h.dispose();
   });
 
   it("a first delivery or a change of the stack is not an update", async () => {
     const h = harness();
+    takeSolidDiagnostics();
     h.write({ kind: "downloading", profiles: [] });
     await settle();
     h.write(ready("/nix/store/a"));
     await settle();
     h.write(ready("/nix/store/c", { profilePath: "/nix/store/p1" }));
     await settle();
-    expect(h.landed).toEqual([]);
+    expect(h.seen, "the reader ran once, at creation").toEqual([undefined]);
+    expect(findings(), "three frames").toEqual([]);
     h.dispose();
   });
 });

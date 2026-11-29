@@ -59,7 +59,7 @@ import {
   updateWords,
   type HostAgentStatus,
 } from "@kolu/agent-distro/status";
-import { watchLanding } from "./watchLanding";
+import { landedSet } from "./watchLanding";
 
 /** The server's identity (its hostname names the local machine), shared. */
 const serverIdentity = useServerIdentity();
@@ -129,7 +129,7 @@ const byHost = createRoot(() => {
       // Paired on the whole set (`receiptSet`, `landedFacts`' encoding), not
       // the package alone: a profile-only
       // update keeps the same package.
-      const [landed, setLanded] = createSignal<string | undefined>();
+      const landed = landedSet(() => sub.value());
       // What has already been announced, as a plain variable: consuming the
       // slot must not be a write this effect's own compute reads back. A fresh
       // receipt for the same set is a new landing and announces again.
@@ -164,7 +164,6 @@ const byHost = createRoot(() => {
           });
         },
       );
-      watchLanding(() => sub.value(), setLanded);
       // "Checking": the host is up and agents are on, but its status cell has
       // not sent its first frame. Derived here from the cell's own pending
       // state; padi has no such status.
