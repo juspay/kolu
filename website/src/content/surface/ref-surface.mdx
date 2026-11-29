@@ -1026,6 +1026,7 @@ one client per surface, and one fold face for a delta stream.
 | [`joinChunks(name, length, readRange, options?)`](#joinchunksname-length-readrange-options) | `/solid` | A list folded in chunks, so no memo in it reads more than a chunk. |
 | [`joinRows(name, rows)`](#joinrowsname-rows) | `/solid` | The same fold over rows that already exist as accessors. |
 | [`foldEach(name, keys, read, equals?)`](#foldeachname-keys-read-equals) | `/solid` | One row memo per key, joined in chunks. |
+| [`copyKeys(name, keys)`](#copykeysname-keys) | `/solid` | A subscription's key array as a plain list, read as two sources however many keys it holds. |
 | [`.streams.X.useCollection(input, descriptor)`](#streamsxusecollectioninput-descriptor) | `/solid` | A keyed, read-only collection view over a stream of snapshots and deltas. |
 | [`fold`](#fold-on-a-deltas-collection) | `/solid` | Folds a `deltas` collection's whole frames into your own accumulator. |
 | [`useCollectionDeltas`](#usecollectiondeltas) | `/solid` | The delta hook `.use()` drives, for an un-enrolled stream. |
@@ -1202,6 +1203,16 @@ One row memo per key, joined through `joinRows`:
 - `read` is one item's reading, so whatever it tracks is that row's sources alone.
 - `equals` is when two readings of one item are the same thing — for a `read` that builds a fresh value per run.
 - Memo names in dev diagnostics are `<name>` for the join, `<name>.chunk`, `<name>.byChunk`, `<name>.chunks` and `<name>.row`.
+
+### `copyKeys(name, keys)`
+
+A subscription's key array copied out as a plain list:
+`copyKeys<K>(name: string, keys: Accessor<ReadonlyArray<K>>): Accessor<ReadonlyArray<K>>`.
+
+- A keys stream hands back the store array itself. Walking a store array in your own code reads its `length` and one index per entry, so a scope that walks it carries the whole membership as sources.
+- `copyKeys` reads the container through `mapArray` instead, which is two sources however many keys there are. Readings downstream walk the plain copy.
+- The copy keeps each key by identity, so it publishes again only when the membership moves.
+- `name` names the copy in dev diagnostics.
 
 ### `NoFn<T>`
 
