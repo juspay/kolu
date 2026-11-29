@@ -114,7 +114,7 @@ function isOwnedNestedPortal(node: Node): boolean {
 /** The key list a closed or unconnected panel holds: ONE array, so the memo
  *  below has an equality gate that closes instead of minting a fresh empty
  *  list on every opening (`UNSTABLE_MEMO_OUTPUT`). */
-const NO_KEYS: ReadonlyArray<TerminalId> = [];
+const NO_KEYS: TerminalId[] = [];
 
 /** One listed terminal on this host, as the panel reads it: the live arm when
  *  it has one, the facts the port join needs as PLAIN values, and its activity

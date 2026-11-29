@@ -126,7 +126,7 @@ it("opens on the memory's own words, in one pass of its own reader", () => {
 
   // CHANGE 3 — a later frame of the SAME record lands while they are typing.
   // The box is still pointed at the same thing, so nothing is taken back.
-  setKept((draft) => {
+  setKept((draft: { body: string }) => {
     draft.body = "the server's newer words";
   });
   flush();
