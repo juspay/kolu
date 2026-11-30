@@ -5,8 +5,7 @@ import { toast } from "solid-sonner";
 import { useTerminalStore } from "../../terminal/useTerminalStore";
 
 /** Land on a terminal from a dock row, a notification or a rail chip — a
- *  handler, so the landing's reads and its writes are one step
- *  (`planFocusTerminal`, applied at once). */
+ *  handler, so it takes the store's one-step landing (`focusTerminal`). */
 export function useDockFocus(): (id: TerminalId) => void {
   const store = useTerminalStore();
   return (id) => {
@@ -17,6 +16,6 @@ export function useDockFocus(): (id: TerminalId) => void {
       toast.warning("Terminal no longer exists");
       return;
     }
-    store.planFocusTerminal(id)();
+    store.focusTerminal(id);
   };
 }

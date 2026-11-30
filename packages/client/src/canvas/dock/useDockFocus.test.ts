@@ -10,7 +10,7 @@ const h = vi.hoisted(() => ({
 vi.mock("../../terminal/useTerminalStore", () => ({
   useTerminalStore: () => ({
     getMetadata: h.getMetadata,
-    planFocusTerminal: (id: TerminalId) => () => h.landed(id),
+    focusTerminal: (id: TerminalId) => h.landed(id),
   }),
 }));
 
