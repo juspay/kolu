@@ -196,6 +196,10 @@ Feature: A picked work's terminals, live
     # Fit width is on from the start and shared by every pane, so a wide
     # terminal opens fitted rather than as a sideways scroller. Pressing it
     # gives the terminal its own size back; a view switch does not reset it.
+    # WIDE is the 80-column floor in a pane narrower than 80 base-font
+    # columns: a 1280-wide window leaves the pane about 570px, where 80
+    # columns need some 690px on macOS's fractional cell and 720px on Linux's
+    # whole-pixel one. At 1440 the pane is 730px, which 80 columns fit on macOS.
     Given a repo for the work
     When I leave the conductor for the host tab
     And I create a terminal
@@ -205,7 +209,7 @@ Feature: A picked work's terminals, live
     And I ask the conductor to join the terminal I am in to the work as its planner
     And I ask the conductor to run the implementor in the work's repo
     And I open the work card
-    And I resize the viewport to 1440x900
+    And I resize the viewport to 1280x900
     Then the "implementor" live pane should not pan
     And the "implementor" live pane's Fit width should be lit
     When I press the "implementor" live pane's Fit width
