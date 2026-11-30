@@ -40,7 +40,13 @@
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -152,7 +158,11 @@ function asEveryHost(): void {
   if (script === undefined) throw new Error("no script path in argv");
   const failed: Route[] = [];
   for (const route of ROUTES) {
-    const root = mkdtempSync(join(tmpdir(), `kolu-agent-published-${route}-`));
+    // RESOLVED: Nix refuses a store whose root or any parent is a symlink,
+    // and macOS's temp dir runs through one (`/tmp` → `/private/tmp`).
+    const root = realpathSync(
+      mkdtempSync(join(tmpdir(), `kolu-agent-published-${route}-`)),
+    );
     try {
       for (const dir of ["home", "xdg"]) mkdirSync(join(root, dir));
       const storeRoot = join(root, "store");
