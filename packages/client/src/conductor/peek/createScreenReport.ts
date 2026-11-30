@@ -10,7 +10,7 @@
  *  at another one (`../LivePane.repoint.test.tsx`); the MEASUREMENTS are the
  *  screen's font, the same whichever terminal is drawn, so they are not. */
 
-import type { TerminalGrid } from "@kolu/xterm-kit/solid";
+import { sameGrid, type TerminalGrid } from "@kolu/xterm-kit/solid";
 import { type Accessor, createSignal } from "solid-js";
 import { DEFAULT_FONT_SIZE } from "terminal-themes";
 import type { FleetTerminalStanding } from "../../palette/fleetTerminals";
@@ -64,14 +64,34 @@ export function createScreenReport(i: {
   /** That terminal's standing, for the size it already has. */
   readonly standing: Accessor<FleetTerminalStanding>;
 }): ScreenReport {
-  const [held, setHeld] = createSignal<HeldGrid>((prev) => {
-    const of = i.ref();
-    if (prev?.of === of) return prev;
-    return { of, grid: liveArm(i.standing())?.grid ?? null };
+  // HELD BY VALUE. The screen re-reports on every render and every frame that
+  // carries a grid — the same size, as a fresh object. Held by reference, every
+  // reader (a pane's natural size, its pan test, its font) re-ran on each one
+  // with an answer that had not changed.
+  const [held, setHeld] = createSignal<HeldGrid>(
+    (prev) => {
+      const of = i.ref();
+      if (prev?.of === of) return prev;
+      // A PLAIN COPY of the seed: the standing's grid is the terminal's live
+      // record, and the held size is the screen's from here on.
+      const seed = liveArm(i.standing())?.grid;
+      return { of, grid: seed ? { cols: seed.cols, rows: seed.rows } : null };
+    },
+    {
+      equals: (a, b) =>
+        a.of === b.of &&
+        (a.grid && b.grid ? sameGrid(a.grid, b.grid) : a.grid === b.grid),
+    },
+  );
+  const [cell, setCell] = createSignal<PeekCell | null>(null, {
+    equals: sameCell,
   });
-  const [cell, setCell] = createSignal<PeekCell | null>(null);
-  const [baseCell, setBaseCell] = createSignal<PeekCell | null>(null);
-  const [pad, setPad] = createSignal<PeekPad | null>(null);
+  const [baseCell, setBaseCell] = createSignal<PeekCell | null>(null, {
+    equals: sameCell,
+  });
+  const [pad, setPad] = createSignal<PeekPad | null>(null, {
+    equals: (a, b) => (a && b ? a.x === b.x && a.y === b.y : a === b),
+  });
   const [phase, setPhase] = createSignal<ScreenPhase>("reading");
   /** `ownedWrite`: this is the view's OWN internal signal, and `onReady` runs
    *  under the view's owner (the kit re-enters it with `runWithOwner` once the
@@ -106,4 +126,8 @@ export function createScreenReport(i: {
       setHandle(one);
     },
   };
+}
+
+function sameCell(a: PeekCell | null, b: PeekCell | null): boolean {
+  return a && b ? a.width === b.width && a.height === b.height : a === b;
 }
