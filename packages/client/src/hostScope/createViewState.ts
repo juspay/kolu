@@ -453,15 +453,14 @@ export function createViewState(
     // record, so a reload does not bring it back.
     if (next) attention.clearUnread(next.id);
     if (!moved) return;
-    // SAMPLED: which tile this pane belongs to, read to drive the visit this
-    // landing leaves behind. `writeFocus` is a WRITE verb — a gesture, or the
-    // hydration seed's landing, which runs in an effect CALLBACK, a strict-read
-    // window — so this lookup must never subscribe anything to the host's
-    // terminal collection. The tracked fold lives in `activeId` above, which is
-    // where a placement change is supposed to re-answer.
-    const tileId = untrack(() => activeTileOf(next, placementOf));
-    if (tileId === null) return;
-    noteVisit(tileId);
+    // The visit goes to the tile the landing LANDS IN — its `tileHint`, which
+    // every writer states as the containing tile. Not a census lookup: a
+    // landing written in the census's own change callback (the dock's drop)
+    // runs before the frame that moves the tree is written, so the census
+    // would still name the tile the terminal is leaving. It is also no read at
+    // all, which is what a write verb run from an effect callback needs.
+    if (next === null) return;
+    noteVisit(next.tileHint);
   }
 
   /** This host's trailed ids the host no longer holds — the prune an

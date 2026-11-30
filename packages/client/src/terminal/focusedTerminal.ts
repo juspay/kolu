@@ -2,8 +2,10 @@ import type { TerminalId } from "kolu-common/surface";
 import { match } from "ts-pattern";
 import { containingTileOf, type ParentEdge } from "./terminalTree";
 
-/** The one written focus value. `tileHint` bridges only the interval before a
- *  newly-created terminal's retained metadata arrives. */
+/** The one written focus value. `tileHint` is the tile the landing lands IN —
+ *  its containing tile, stated by every writer. It answers for the tile while
+ *  a newly-created terminal's retained metadata has not arrived, and it is the
+ *  tile a landing's visit is recorded against (`createViewState.writeFocus`). */
 export interface TerminalFocus {
   id: TerminalId;
   tileHint: TerminalId;
