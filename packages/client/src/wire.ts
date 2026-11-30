@@ -79,7 +79,6 @@ import {
   hostDepartedMessage,
 } from "./host/groundHostSwitch.ts";
 import { orderHostKeys } from "./host/hostOrder.ts";
-import { hostLabel } from "./host/hostChipTone.ts";
 import { hostSeated } from "./host/hostSeat.ts";
 import { persistedPref } from "./persistedPref.ts";
 import { rootProcedures } from "./rpc/rootProcedures.ts";
