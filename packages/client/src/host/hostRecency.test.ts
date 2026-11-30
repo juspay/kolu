@@ -296,4 +296,33 @@ describe("createHostRecency", () => {
     flush();
     expect(recency()).toBe(before);
   });
+
+  it("stamps a switch made in the boot visit's own millisecond after it", () => {
+    // A FAST HOST builds the trail and makes its first switch within one
+    // millisecond. The boot visit is the trail's oldest entry, so every switch
+    // after it must carry a strictly greater stamp — tied, ⌘⇧H's rank could
+    // not tell the boot host from the host you switched to, and landed on
+    // whichever painted first.
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    try {
+      const tab = bootTab();
+      const recency = freshTrail();
+      tab.seat(GPU);
+      flush();
+      tab.seat(BUILDER);
+      flush();
+      const stamps = recency().map((e) => e.switchedAt);
+      expect(keys(recency())).toEqual([
+        "remote:builder",
+        "remote:gpu-box",
+        "local",
+      ]);
+      expect(
+        stamps.every((at, i) => i === 0 || (stamps[i - 1] ?? 0) > at),
+        `stamps newest-first, strictly: ${stamps.join(" > ")}`,
+      ).toBe(true);
+    } finally {
+      now.mockRestore();
+    }
+  });
 });

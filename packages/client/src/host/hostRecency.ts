@@ -161,29 +161,37 @@ export function createHostRecency(): Accessor<readonly HostVisit[]> {
   // switch.
   // `onCleanup`, not `onSettled`: a switch can land in the flush this trail is
   // built in, and a seat handler registered after it would miss that stamp.
+  //
+  // PROMOTED OVER THE TRAIL AS IT IS SHOWN — the boot visit folded in — so the
+  // switch is stamped strictly after every visit the palette ranks, the boot
+  // one included. Over the stored trail alone the boot visit was invisible to
+  // `monotonicStamp`: a first switch in the boot visit's own millisecond (a
+  // fast host) took the same stamp, and ⌘⇧H could not tell the two apart. The
+  // boot visit is WRITTEN here, at the first switch, which is a seat and not
+  // construction; from then on the fold below is a no-op.
   onCleanup(
     onHostSeated((hostKey) => {
       const at = Date.now();
-      setMru((prev) => promoteHost(prev, hostKey, at));
+      setMru((prev) => promoteHost(withBoot(prev), hostKey, at));
     }),
   );
 
-  return createMemo(
-    () => {
-      const trail = mru();
-      if (switchedAtOf(trail, bootHost) !== 0) return trail;
-      // BY STAMP, not at the front: the trail is ordered newest-first, and the
-      // boot visit is only the newest until the first switch moves past it.
-      const boot: HostVisit = { hostKey: bootHost, switchedAt: bootAt };
-      const older = trail.findIndex((e) => e.switchedAt < bootAt);
-      const merged =
-        older === -1
-          ? [...trail, boot]
-          : [...trail.slice(0, older), boot, ...trail.slice(older)];
-      return merged.slice(0, HOST_MRU_CAP);
-    },
-    { name: "hostRecency" },
-  );
+  /** The trail with the boot visit folded in, when the trail does not carry
+   *  that host itself. BY STAMP, not at the front: the trail is ordered
+   *  newest-first, and the boot visit is only the newest until the first
+   *  switch moves past it. */
+  function withBoot(trail: readonly HostVisit[]): readonly HostVisit[] {
+    if (switchedAtOf(trail, bootHost) !== 0) return trail;
+    const boot: HostVisit = { hostKey: bootHost, switchedAt: bootAt };
+    const older = trail.findIndex((e) => e.switchedAt < bootAt);
+    const merged =
+      older === -1
+        ? [...trail, boot]
+        : [...trail.slice(0, older), boot, ...trail.slice(older)];
+    return merged.slice(0, HOST_MRU_CAP);
+  }
+
+  return createMemo(() => withBoot(mru()), { name: "hostRecency" });
 }
 
 /** App-lifetime host trail. EAGER — a module-scope `createRoot`, exactly like
