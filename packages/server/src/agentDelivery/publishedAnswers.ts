@@ -23,9 +23,12 @@
  * {@link missingPackageCalls} unless there are none.
  *
  * Each child fails unless the route its pull took is the one its Nix is for,
- * so a lane whose Nix choice went wrong cannot test one form twice. The two
- * Nixes come from kolu's pinned nixpkgs (`default.nix`'s `agent-published-nix`,
- * one directory per route).
+ * so a lane whose Nix choice went wrong cannot test one form twice. The one
+ * exception is `closureRoute`'s own: EVERY Darwin host is sent the signed
+ * package (`mach-o`), so on Darwin there is no content-addressed host to ask
+ * as, and that child says so and asks nothing. The two Nixes come from kolu's
+ * pinned nixpkgs (`default.nix`'s `agent-published-nix`, one directory per
+ * route).
  *
  * A LANE, NOT A SANDBOXED CHECK (`ci::agent-published`, `just
  * test-agent-published`): it reads an HTTPS index and pulls a closure from a
@@ -54,7 +57,11 @@ import {
   PACKAGE_ANSWERS_FILE,
   parsePackageAnswers,
 } from "@kolu/agent-distro/models";
-import { type ClosureRoute, closureRoute } from "@kolu/surface-remote";
+import {
+  type ClosureRoute,
+  closureRoute,
+  signedBecause,
+} from "@kolu/surface-remote";
 import {
   AGENT_DISTRO_DELIVERY_ENV,
   readAgentDistroDeliveryBake,
@@ -102,10 +109,20 @@ async function asHost(route: Route, storeRoot: string): Promise<void> {
   said(
     `as a ${hostNix.system} host on Nix ${hostNix.nixVersion}: latest is agent-distro ${published.rev} at ${taken.storePath} (${taken.kind})`,
   );
-  if (taken.kind !== route)
+  if (taken.kind !== route) {
+    // NO SUCH HOST HERE: the form was chosen by this machine's SYSTEM, not by
+    // the Nix this child was given — every host of it is sent this form, so
+    // the other kind of host does not exist on it.
+    if (taken.kind === "signed" && taken.because === "mach-o") {
+      said(
+        `no ${route} host exists on ${hostNix.system}: every one is sent the signed form — ${signedBecause(taken.because, hostNix)}`,
+      );
+      return;
+    }
     throw new Error(
       `a host on Nix ${hostNix.nixVersion} is sent the ${taken.kind} form, but this child asks as a ${route} host — the Nix it was given is not that kind of host's, so this run would test one form twice`,
     );
+  }
   const progress: string[] = [];
   const pulled = await ops.pull({
     ssh: "localhost",
