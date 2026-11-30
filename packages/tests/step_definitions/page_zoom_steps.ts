@@ -187,21 +187,51 @@ Then("the app root should fill the window", async function (this: KoluWorld) {
   );
 });
 
-When("I snapshot the terminal grid", async function (this: KoluWorld) {
+/** Every mounted terminal's grid, as `{ id: { cols, rows } }`. */
+async function readGrids(
+  world: KoluWorld,
+): Promise<Record<string, { cols: number; rows: number }>> {
   const [cols, rows] = await Promise.all([
-    readPerTerminal(this.page, "cols"),
-    readPerTerminal(this.page, "rows"),
+    readPerTerminal(world.page, "cols"),
+    readPerTerminal(world.page, "rows"),
   ]);
   const grid: Record<string, { cols: number; rows: number }> = {};
   for (const [id, c] of Object.entries(cols)) {
     const r = rows[id];
     if (r !== undefined) grid[id] = { cols: c, rows: r };
   }
-  assert.ok(
-    Object.keys(grid).length >= 1,
-    "No live terminal grid to snapshot — is any xterm mounted?",
-  );
-  this.savedTerminalGrid = grid;
+  return grid;
+}
+
+When("I snapshot the terminal grid", async function (this: KoluWorld) {
+  // THE GRID AFTER THE TERMINALS HAVE FITTED, not whatever they hold now. A
+  // terminal reads xterm's UNMEASURED default 80×24 until its first fit, and a
+  // snapshot of that compares against the fitted grid as a refit the
+  // magnification never caused (`preferences_steps.ts` refuses the same grid).
+  // So the snapshot waits until every mounted terminal has left 80×24 and
+  // holds one grid across two frames.
+  const deadline = Date.now() + POLL_TIMEOUT;
+  let last = "";
+  for (;;) {
+    const grid = await readGrids(this);
+    const ids = Object.keys(grid);
+    const fitted =
+      ids.length > 0 &&
+      ids.every((id) => !(grid[id]?.cols === 80 && grid[id]?.rows === 24));
+    const seen = JSON.stringify(grid);
+    if (fitted && seen === last) {
+      this.savedTerminalGrid = grid;
+      return;
+    }
+    if (Date.now() > deadline)
+      throw new Error(
+        ids.length === 0
+          ? "No live terminal grid to snapshot — is any xterm mounted?"
+          : `the terminal grid never settled on a fitted size: ${seen}`,
+      );
+    last = seen;
+    await this.waitForFrame();
+  }
 });
 
 Then(
