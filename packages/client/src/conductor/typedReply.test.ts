@@ -3,9 +3,16 @@
  *  already saw arrive, for a question that rings for itself, or for words
  *  still being written. */
 
+import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import type { ConductorRow } from "kolu-common/conductor";
+import { createRoot, flush } from "solid-js";
 import { describe, expect, it } from "vitest";
-import { finishedReplyOf } from "./typedReply";
+import {
+  finishedReplyOf,
+  provideTypedReply,
+  type TypedReply,
+  typedReply,
+} from "./typedReply";
 import { AT_THE_END } from "./replyAcrossTurns.testlib";
 
 const at = (minute: number): string =>
@@ -195,5 +202,42 @@ describe("the finished reply, when rows say which message they answer (#2420)", 
       turn: "user:3",
       text: "hello back",
     });
+  });
+});
+
+// THE HAND-IN BELONGS TO THE PANE THAT MADE IT. Two panes overlap for one
+// flush when a conversation is re-opened on another host: the arriving pane
+// settles its hand-in, then the departing one's cleanup runs. A cleanup that
+// cleared the slot blind would take the ARRIVING pane's reading away and
+// attention would go quiet for a reply that is on screen.
+describe("the pane's hand-in", () => {
+  it("keeps the arriving pane's reading when the departing pane's cleanup runs", () => {
+    const mine: TypedReply = { turn: "user:1", text: "first", work: null };
+    const theirs: TypedReply = { turn: "user:2", text: "second", work: null };
+
+    const dropA = createRoot((dispose) => {
+      provideTypedReply(() => mine);
+      return dispose;
+    });
+    flush();
+    expect(typedReply()).toEqual(mine);
+
+    // The second pane settles its hand-in while the first is still mounted.
+    const dropB = createRoot((dispose) => {
+      provideTypedReply(() => theirs);
+      return dispose;
+    });
+    flush();
+    expect(typedReply()).toEqual(theirs);
+
+    // Now the departing pane goes: its cleanup is for ITS reading only.
+    dropA();
+    flush();
+    expect(typedReply()).toEqual(theirs);
+
+    dropB();
+    flush();
+    expect(typedReply()).toBeUndefined();
+    expect(takeSolidDiagnostics()).toEqual([]);
   });
 });

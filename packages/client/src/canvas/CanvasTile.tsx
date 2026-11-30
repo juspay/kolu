@@ -12,16 +12,8 @@
  *    disabled. The maximize signal lives in `TerminalCanvas`, exposed here
  *    so chrome reflects state and double-click toggles it. */
 
-import {
-  type Component,
-  createEffect,
-  createMemo,
-  createSignal,
-  For,
-  type JSX,
-  onMount,
-  Show,
-} from "solid-js";
+import { type Component, createMemo, createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { match } from "ts-pattern";
 import { createDraggable } from "../dnd";
 import { CHROME_ICON_BUTTON_CLASS } from "../ui/chromeSpacing";
@@ -42,7 +34,7 @@ import {
 } from "./tileChrome";
 import { DEFAULT_TILE_H, DEFAULT_TILE_W } from "./tilePlacement";
 import { createHeldSeen, tileIsSeen } from "./tileSeen";
-import { prefersReducedMotion } from "./viewport/animatedPan";
+import { reducedMotion } from "./viewport/reducedMotion";
 import { tileTransformCSS } from "./viewport/coordinates";
 
 export type { TileTheme };
@@ -146,30 +138,28 @@ const CanvasTile: Component<{
       h: DEFAULT_TILE_H,
     };
 
-  // One-shot "tile lands on the plane" — armed only once on mount when the
-  // tile is already tiled + awake + motion-ok. Any cancel path (maximize,
-  // sleep, reduced-motion, animationend/cancel) spends the cue for this
-  // shell instance (not re-armed without remount).
-  const [landing, setLanding] = createSignal(false);
-  const spendLanding = () => setLanding(false);
-  onMount(() => {
-    if (prefersReducedMotion() || props.sleeping || props.mode !== "tiled")
-      return;
-    setLanding(true);
-  });
-  createEffect(() => {
-    // Mid-entrance loss of eligibility cancels CSS without animationend —
-    // spend so a later restore/wake never re-plays.
-    if (!landing()) return;
-    if (props.sleeping || props.mode !== "tiled" || prefersReducedMotion()) {
-      spendLanding();
-    }
+  // One-shot "tile lands on the plane" — armed at creation when the tile is
+  // already tiled + awake + motion-ok, and spent by whatever ends the
+  // entrance: the animation's own end/cancel, or a loss of eligibility
+  // (maximize, sleep, reduced motion).
+  //
+  // DERIVED, not watched. The cue is a function of eligibility, so a tile
+  // that loses it mid-entrance recomputes the cue in the SAME pass as the
+  // props that cancelled it: the tile's chrome spread reads `landing()`
+  // beside `props.mode` and `props.sleeping`, and sees one consistent frame.
+  // Regaining eligibility never re-arms — the compute carries the spent
+  // `prev` forward, so the entrance plays once per shell — and the
+  // animation's own spend survives the recompute for the same reason.
+  const [landing, setLanding] = createSignal<boolean>((prev) => {
+    const eligible =
+      !props.sleeping && props.mode === "tiled" && !reducedMotion();
+    return prev === undefined ? eligible : eligible && prev;
   });
   const onLandInAnim: JSX.EventHandlerUnion<HTMLDivElement, AnimationEvent> = (
     e,
   ) => {
     if (e.target === e.currentTarget && e.animationName === "tile-place-in") {
-      spendLanding();
+      setLanding(false);
     }
   };
 
@@ -242,24 +232,40 @@ const CanvasTile: Component<{
     () => aura() !== "none" && props.mode === "tiled" && onScreen(),
   );
 
-  // One-shot finished **exhale** — armed only when the tier *transitions*
-  // into finished while the motion is observable. Any cancel (off-screen
-  // Show gate, active mute, reduced motion, leave finished) spends it so
-  // a later re-show of `.tile-aura` on the same shell never re-plays.
-  // Held ring stays on `data-aura="finished"` alone.
-  const [exhale, setExhale] = createSignal(false);
-  let prevAura: TileAura = "none";
-  createEffect(() => {
-    const next = aura();
-    const enteredFinished = next === "finished" && prevAura !== "finished";
-    const eligible =
-      showAura() && props.active !== true && !prefersReducedMotion();
-    if (enteredFinished) {
-      setExhale(eligible);
-    } else if (next !== "finished" || !eligible) {
-      setExhale(false);
-    }
-    prevAura = next;
+  // The tier, whether the motion is observable, and whether this pass is the
+  // one that ENTERED finished. The entry is a transition, so the memo carries
+  // its own previous facts rather than a mutable closure variable: entering
+  // while the motion is unobservable is still an entry, and it is spent by
+  // this same pass — a later re-show of `.tile-aura` on the same shell must
+  // not find an entry waiting for it.
+  const exhaleInput = createMemo(
+    (
+      prev: { tier: TileAura; eligible: boolean; entered: boolean } | undefined,
+    ) => {
+      const tier = aura();
+      return {
+        tier,
+        eligible: showAura() && props.active !== true && !reducedMotion(),
+        entered: tier === "finished" && prev?.tier !== "finished",
+      };
+    },
+  );
+  // One-shot finished **exhale** — armed only when the tier *transitions* into
+  // finished while the motion is observable. Any cancel (off-screen Show gate,
+  // active mute, reduced motion, leave finished) spends it. Held ring stays on
+  // `data-aura="finished"` alone.
+  //
+  // DERIVED, not watched: the tile's chrome spread reads `exhale()` beside the
+  // very tier it answers, so deciding the cue in the same pass as the tier is
+  // what keeps the attribute and the tier one frame. Staying finished and
+  // observable carries `prev` forward, which is what makes it one-shot: the
+  // animation's end (`onAuraAnim`) spends it with the setter and no later
+  // recompute re-arms it.
+  const [exhale, setExhale] = createSignal<boolean>((prev) => {
+    const { tier, eligible, entered } = exhaleInput();
+    if (entered) return eligible;
+    if (tier !== "finished" || !eligible) return false;
+    return prev ?? false;
   });
   const onAuraAnim: JSX.EventHandlerUnion<HTMLDivElement, AnimationEvent> = (
     e,
@@ -427,11 +433,14 @@ const CanvasTile: Component<{
       // Clip model is tier-independent: outer shell always overflow-visible so
       // outside-paint auras (working outer rail, future rings) are free; the
       // inner shell always clips title/body. Geometry does not branch on aura.
-      class="relative border transition-shadow duration-200 overflow-visible"
       // Geometry, layer, and visibility all live in `presentation().style` (one
-      // complete box per mode); the classList carries only non-geometric,
-      // mode-specific decoration (rounded corners vs. transparent border).
-      classList={presentation().classes}
+      // complete box per mode); the second `class` entry carries only
+      // non-geometric, mode-specific decoration (rounded corners vs.
+      // transparent border).
+      class={[
+        "relative border transition-shadow duration-200 overflow-visible",
+        presentation().classes,
+      ]}
       style={presentation().style}
       onMouseDown={(event) => {
         // A live terminal owns the more precise pane landing (main vs split).
@@ -469,10 +478,10 @@ const CanvasTile: Component<{
         <div
           ref={draggable.handleRef}
           data-testid="canvas-tile-titlebar"
-          class="grid [grid-template-columns:minmax(0,1fr)_auto] items-start gap-x-2 px-3 py-1.5 shrink-0 select-none border-l-4"
-          classList={{
-            "cursor-grab active:cursor-grabbing": !isMaximized(),
-          }}
+          class={[
+            "grid [grid-template-columns:minmax(0,1fr)_auto] items-start gap-x-2 px-3 py-1.5 shrink-0 select-none border-l-4",
+            { "cursor-grab active:cursor-grabbing": !isMaximized() },
+          ]}
           style={{
             "background-color": tileTitleBarBg(props.theme),
             "border-bottom": `1px solid ${tileTitleBarBorder(props.theme)}`,

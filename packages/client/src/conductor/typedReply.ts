@@ -7,7 +7,7 @@
 
 import type { ConductorRow } from "kolu-common/conductor";
 import type { WorkId } from "kolu-work";
-import { type Accessor, createSignal, onCleanup } from "solid-js";
+import { createHandUp } from "../createHandUp";
 import { chatTurns } from "./turnWorks";
 
 /** A finished reply: the row that started its turn, and its words. */
@@ -66,17 +66,14 @@ export function finishedReplyOf(
   return { turn: done.head.id, text: said.text };
 }
 
-const [source, setSource] =
-  createSignal<Accessor<TypedReply | null | undefined>>();
+/** WHO IS READING THE OPEN CONVERSATION — the pane's own reading, lent up
+ *  for the length of its life ({@link createHandUp}), and this module is
+ *  what attention asks. */
+const reading = createHandUp<TypedReply | null | undefined>(undefined);
 
 /** The open conversation's reading — `undefined` while no conversation is
  *  open in this page, or its chat has not arrived yet. */
-export const typedReply = (): TypedReply | null | undefined => source()?.();
+export const typedReply = reading.read;
 
-/** The pane hands in its reading, for as long as it lives. */
-export function provideTypedReply(
-  read: Accessor<TypedReply | null | undefined>,
-): void {
-  setSource(() => read);
-  onCleanup(() => setSource(undefined));
-}
+/** The pane hands its reading in, for as long as it lives. */
+export const provideTypedReply = reading.offer;

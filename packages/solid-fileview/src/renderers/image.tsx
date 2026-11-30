@@ -16,7 +16,10 @@ export type ImageRendererProps = {
 export const ImageRenderer: Component<ImageRendererProps> = (props) => (
   <div
     data-testid="browse-preview-image"
-    class={`flex h-full w-full items-center justify-center overflow-auto p-4 ${props.class ?? ""}`}
+    class={[
+      "flex h-full w-full items-center justify-center overflow-auto p-4",
+      props.class,
+    ]}
   >
     <img
       src={props.url}

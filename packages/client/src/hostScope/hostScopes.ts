@@ -31,10 +31,13 @@
  *  `TerminalCanvas`) read `activeScope()` as a WINDOW onto the owner. */
 
 import { type ScopedByEntry, scopedByEntry } from "@kolu/surface-map/client";
-import type { HostKey } from "kolu-common/hostKey";
-import type { Accessor } from "solid-js";
+import { encodeHostKey, type HostKey } from "kolu-common/hostKey";
+import { type Accessor, onSettled } from "solid-js";
 import { createSharedRoot } from "../createSharedRoot";
+import { joinDerivedLandings } from "../terminal/visitRecency";
+
 import { groundedActiveHost, padiMap } from "../wire";
+import { createBootPick } from "./createBootPick";
 import { createCamera, type HostCamera } from "./createCamera";
 import { createHostPrefs, type HostPrefs } from "./createHostPrefs";
 import { createHostWire, type HostWire } from "./createHostWire";
@@ -64,13 +67,39 @@ const scopes: () => ScopedByEntry<HostKey, HostScope> = createSharedRoot(() =>
     (host: HostKey): HostScope => {
       // The focus fold reads parentId from this host's retained collection. Build
       // the wire first so `createViewState` gets a pure, host-fixed lookup rather
-      // than reaching through the active-host facade or a seeding UI store.
+      // than reaching through the active-host facade or a seeding UI store — and
+      // so the BOOT PICK, a memo over that same retained census, is the answer
+      // the focus fact falls back to instead of a value an effect seeds into it.
       const wire = createHostWire(host);
+      // …and the restore LATCH before the pick, because the pick is `null` for
+      // the whole window a restore-from-card is in flight (`restoreInFlight`):
+      // mid-restore the census is half re-spawned, and a pick taken from it —
+      // answered once, and then the tile the camera and focus follow — would be
+      // the wrong one for the rest of the session.
+      const restore = createSessionRestore(wire.terminalKeys);
+      // The wire IS the census `createViewState` takes (`HostCensus`): the
+      // key list, the authority fact over it, the placement lookup and the
+      // tile order, all off this host's own retained subscriptions.
+      const view = createViewState(host, wire, createBootPick(wire, restore));
+      // Join this host's folded landings to the trail's derived half, for as
+      // long as this owner lives. Registered from `onSettled`, NOT here in
+      // the build: `build` runs inside the keyed root's compute, where
+      // writing reactive state is REACTIVE_WRITE_IN_OWNED_SCOPE. The
+      // callback's RETURN is its cleanup, which runs on this owner's disposal
+      // — the host leaving the pool (`codeQueries`'s lease registry is the
+      // same pair).
+      onSettled(() => {
+        const leave = joinDerivedLandings(
+          encodeHostKey(host),
+          view.derivedLandings,
+        );
+        return leave;
+      });
       return {
-        view: createViewState(host, wire.placementOf),
+        view,
         prefs: createHostPrefs(host),
         camera: createCamera(),
-        restore: createSessionRestore(),
+        restore,
         // SR11: `createHostWire` no longer needs `ctx.isActive` — the retained subs'
         // active-toasts / background-logs split now lives in `interpretClientError`'s
         // `scopedSub` arm (grounded enc-compare), so the wire owner opens them bare.

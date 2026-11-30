@@ -139,9 +139,29 @@ describeDaemon("reapHolder", () => {
     // the only other place it is exercised is padi's comatose test. If the shape
     // moved, this is where it is told.
     const { pid } = await sleeper(false);
+    const reader = realReader();
     process.kill(pid, "SIGSTOP");
+    // THE STOP LANDS WHEN THE KERNEL NEXT SCHEDULES THE CHILD, not when the
+    // signal is sent. The ladder reads the state ONCE, at the moment of reap
+    // (`reapHolder.ts`), so a reap begun before the stop lands reads a sleeping
+    // holder and spends the graceful window on a SIGTERM a stopped process
+    // never acts on — this case timed out that way on a loaded CI host. The
+    // arrange step is therefore "the sleeper READS as stopped", through the
+    // same reader the ladder is handed.
+    const deadline = Date.now() + 5_000;
+    for (;;) {
+      const state = await Effect.runPromise(reader(pid));
+      if (state === "T" || state === "t") break;
+      if (Date.now() > deadline)
+        throw new Error(
+          `the SIGSTOP'd sleeper ${pid} never read as stopped (last: ${state})`,
+        );
+      const tick = Promise.withResolvers<void>();
+      setTimeout(tick.resolve, 10);
+      await tick.promise;
+    }
     const out = await Effect.runPromise(
-      reapHolder(pid, realReader(), { intervalMs: 10 }),
+      reapHolder(pid, reader, { intervalMs: 10 }),
     );
     expect(out).toMatchObject({
       kind: "reaped",

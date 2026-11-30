@@ -29,8 +29,9 @@
  * documentation is a scanner people delete.
  */
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
+import { walkSources } from "./scanText";
 
 /** One marker occurrence. */
 export interface BetaAssumption {
@@ -144,31 +145,24 @@ export const BETA_ASSUMPTION_SITES: readonly string[] = [
   "packages/surface/src/reactor.ts",
 ];
 
-const SKIPPED = new Set(["node_modules", "dist", ".astro"]);
-
 /** Named in prose and in fixtures — see the doorstep note. */
 const SKIPPED_TREE = "packages/tests/governance";
 
-function walk(dir: string, out: string[]): void {
-  for (const entry of readdirSync(dir)) {
-    if (SKIPPED.has(entry)) continue;
-    const full = path.join(dir, entry);
-    if (statSync(full).isDirectory()) walk(full, out);
-    else if (/\.(ts|tsx)$/.test(entry)) out.push(full);
-  }
+/** Every walked file under `packages/`, repo-relative, minus the tree whose
+ *  fixtures carry markers of their own. */
+function scanned(repoRoot: string): string[] {
+  return walkSources(repoRoot, { roots: ["packages"] })
+    .map((full) => path.relative(repoRoot, full).split(path.sep).join("/"))
+    .filter((file) => !file.startsWith(`${SKIPPED_TREE}/`));
 }
 
 /** Every marker under `packages/` — production, tests and examples alike. */
 export function collectBetaAssumptions(repoRoot: string): BetaAssumption[] {
-  const files: string[] = [];
-  walk(path.join(repoRoot, "packages"), files);
   const out: BetaAssumption[] = [];
-  for (const full of files.sort()) {
-    const file = path.relative(repoRoot, full).split(path.sep).join("/");
-    if (file.startsWith(`${SKIPPED_TREE}/`)) continue;
-    for (const hit of findBetaAssumptions(readFileSync(full, "utf8"))) {
+  for (const file of scanned(repoRoot)) {
+    const source = readFileSync(path.join(repoRoot, file), "utf8");
+    for (const hit of findBetaAssumptions(source))
       out.push({ ...hit, path: file });
-    }
   }
   return out;
 }
@@ -176,15 +170,11 @@ export function collectBetaAssumptions(repoRoot: string): BetaAssumption[] {
 /** Every `effect@<version>` written in prose under `packages/` — the evidence
  *  beneath the markers, gated the same way the markers are. */
 export function collectEffectVersionRefs(repoRoot: string): EffectVersionRef[] {
-  const files: string[] = [];
-  walk(path.join(repoRoot, "packages"), files);
   const out: EffectVersionRef[] = [];
-  for (const full of files.sort()) {
-    const file = path.relative(repoRoot, full).split(path.sep).join("/");
-    if (file.startsWith(`${SKIPPED_TREE}/`)) continue;
-    for (const hit of findEffectVersionRefs(readFileSync(full, "utf8"))) {
+  for (const file of scanned(repoRoot)) {
+    const source = readFileSync(path.join(repoRoot, file), "utf8");
+    for (const hit of findEffectVersionRefs(source))
       out.push({ ...hit, path: file });
-    }
   }
   return out;
 }

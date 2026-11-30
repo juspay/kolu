@@ -11,13 +11,12 @@ import type { AgentFailureCause } from "@kolu/agent-distro/status";
 import { type LogLine, LogTail } from "@kolu/solid-logtail";
 import { type Component, createMemo, Show } from "solid-js";
 import { toast } from "solid-sonner";
+import { sameEach } from "../sameItems";
 
 /** Two tails are the same when every line is — so a fold re-minted on an
  *  unrelated tick (the host details' "3m ago") neither rebuilds the rows nor
  *  snaps a reader who scrolled up back to the bottom. */
-function sameLines(a: readonly LogLine[], b: readonly LogLine[]): boolean {
-  return a.length === b.length && a.every((l, i) => l.line === b[i]?.line);
-}
+const sameLines = sameEach<LogLine>((one, other) => one.line === other.line);
 
 const FailureWords: Component<{
   words: AgentFailureCause;
@@ -32,23 +31,23 @@ const FailureWords: Component<{
     props.words.by === undefined
       ? props.words.headline
       : `${props.words.by}: ${props.words.headline}`;
-  const lines = createMemo(
-    () => props.words.detail.map((line) => ({ line })),
-    undefined,
-    { equals: sameLines },
-  );
-  const log = createMemo(() => [{ line: cause() }, ...lines()], undefined, {
+  const lines = createMemo(() => props.words.detail.map((line) => ({ line })), {
+    equals: sameLines,
+  });
+  const log = createMemo(() => [{ line: cause() }, ...lines()], {
     equals: sameLines,
   });
   return (
     <div data-testid={props.testid} class={props.class}>
       <p
         data-testid={`${props.testid}-text`}
-        class="wrap-anywhere"
-        classList={{
-          "text-warning": props.tone === "warn",
-          "text-danger": props.tone === "danger",
-        }}
+        class={[
+          "wrap-anywhere",
+          {
+            "text-warning": props.tone === "warn",
+            "text-danger": props.tone === "danger",
+          },
+        ]}
       >
         {cause()}
       </p>

@@ -37,6 +37,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
 } from "node:fs";
 import { createServer, type Server, type ServerResponse } from "node:http";
@@ -2009,7 +2010,11 @@ describe("a prompt's attachments", () => {
   let root: string;
   let dir: string;
   beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), "kolu-orch-att-"));
+    // RESOLVED, as the product spells it: the attachment store `realpathSync`s
+    // its directory for the containment guard, so the path it hands over runs
+    // through no symlink. A temp root that does (macOS's `/tmp`, `/var`) would
+    // be the same file under a spelling the store never answers.
+    root = realpathSync(mkdtempSync(join(tmpdir(), "kolu-orch-att-")));
     dir = join(root, "conductor", "attachments");
   });
 

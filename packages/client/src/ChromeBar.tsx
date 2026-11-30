@@ -25,7 +25,7 @@
  *  Mobile uses a different chrome surface — a pull-down sheet — see
  *  `MobileChromeSheet` and `MobileTileView`. */
 
-import { type Component, createMemo, Show } from "solid-js";
+import { type Component, createMemo, createSignal, Show } from "solid-js";
 import { dockExpanded, toggleRailCards } from "./canvas/dock/Dock";
 import { useViewPosture } from "./canvas/useViewPosture";
 import HostSelectorStrip from "./host/HostSelectorStrip";
@@ -46,7 +46,7 @@ import Tip from "./ui/Tip";
 
 // Shared base for the square icon toggles in the control cluster
 // (dock, inspector). Active/idle coloring is layered on via each button's own
-// `classList`. Keep ring/size tweaks here so both toggles stay in lockstep.
+// `class` array. Keep ring/size tweaks here so both toggles stay in lockstep.
 const toggleBtnClass =
   "pointer-events-auto hidden sm:flex items-center justify-center w-7 h-7 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50";
 
@@ -56,7 +56,13 @@ const ChromeBar: Component<{
 }> = (props) => {
   const rightPanel = useRightPanel();
   const posture = useViewPosture();
-  let settingsTriggerRef!: HTMLButtonElement;
+  // The trigger as a SIGNAL, passed to the popover as a READ. A bare
+  // identifier prop is compiled to a snapshot taken when the component is
+  // created, so a plain `let` would hand the popover whatever the variable
+  // held at that instant — `undefined` for any trigger built later — and the
+  // panel would anchor nowhere.
+  const [settingsTriggerEl, setSettingsTriggerEl] =
+    createSignal<HTMLButtonElement>();
 
   // True when the terminal is maximized. The header is full-width docked in
   // BOTH postures now (see the module comment), so this drives only the
@@ -124,11 +130,13 @@ const ChromeBar: Component<{
             <button
               type="button"
               data-testid="dock-toggle"
-              class={toggleBtnClass}
-              classList={{
-                "bg-surface-2 text-fg": dockExpanded(),
-                "text-fg-3 hover:bg-surface-2 hover:text-fg": !dockExpanded(),
-              }}
+              class={[
+                toggleBtnClass,
+                {
+                  "bg-surface-2 text-fg": dockExpanded(),
+                  "text-fg-3 hover:bg-surface-2 hover:text-fg": !dockExpanded(),
+                },
+              ]}
               data-active={dockExpanded() ? "" : undefined}
               onClick={toggleRailCards}
               aria-label="Toggle dock"
@@ -142,13 +150,15 @@ const ChromeBar: Component<{
             <button
               type="button"
               data-testid="inspector-toggle"
-              class={toggleBtnClass}
-              classList={{
-                "bg-surface-2 text-fg": rightPanel.panelOpen(),
-                "text-fg-3 hover:bg-surface-2 hover:text-fg":
-                  rightPanel.hasTerminals() && !rightPanel.panelOpen(),
-                "text-fg-3/40 cursor-not-allowed": !rightPanel.hasTerminals(),
-              }}
+              class={[
+                toggleBtnClass,
+                {
+                  "bg-surface-2 text-fg": rightPanel.panelOpen(),
+                  "text-fg-3 hover:bg-surface-2 hover:text-fg":
+                    rightPanel.hasTerminals() && !rightPanel.panelOpen(),
+                  "text-fg-3/40 cursor-not-allowed": !rightPanel.hasTerminals(),
+                },
+              ]}
               data-active={rightPanel.panelOpen() ? "" : undefined}
               // Dead on an empty workspace: there's no panel to reveal, so the
               // toggle joins the maximize button in being disabled until a
@@ -165,7 +175,7 @@ const ChromeBar: Component<{
           <Tip label="Settings">
             <button
               type="button"
-              ref={settingsTriggerRef}
+              ref={setSettingsTriggerEl}
               data-testid="settings-trigger"
               class="h-7 w-7 flex items-center justify-center text-fg-2 hover:text-fg hover:bg-surface-2 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
               onClick={() => setSettingsOpen(!settingsOpen())}
@@ -176,7 +186,7 @@ const ChromeBar: Component<{
           <SettingsPopover
             open={settingsOpen()}
             onOpenChange={setSettingsOpen}
-            triggerRef={settingsTriggerRef}
+            triggerRef={settingsTriggerEl()}
           />
         </div>
         <Tip label="Command palette">

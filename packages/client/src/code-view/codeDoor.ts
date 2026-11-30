@@ -49,18 +49,53 @@ export interface CodeOpenInput {
 /** Make an open request. */
 export type CodeOpen = (req: CodeOpenInput) => void;
 
-/** A Code view's door: the request pending for it, and how to make one. */
+/** A view's LANDING, seated by the controller that owns it. Run by the door
+ *  in the handler that raises the request, so an open the view can answer
+ *  off what it already holds lands in the gesture's own frame. */
+export type CodeLanding = (request: OpenInCodeTabRequest) => void;
+
+/** A Code view's door: the request pending for it, how to make one, and the
+ *  seat its view's landing takes. */
 export interface CodeDoor {
   readonly pending: Accessor<OpenInCodeTabRequest | null>;
   readonly open: CodeOpen;
+  /** Take the seat, or leave it with `null` when the view goes away. One
+   *  view per door: a second seating replaces the first. */
+  readonly seat: (landing: CodeLanding | null) => void;
 }
 
-/** The one shape of a pending-request cell. `equals: false` forces every
- *  write to notify regardless of value identity — the view re-paints the
- *  highlight on every fire, even when the same `path:line` is clicked twice
- *  in a row. */
-export function pendingRequest() {
-  return createSignal<OpenInCodeTabRequest | null>(null, { equals: false });
+/** The pending-request CELL every door is built on: the request, the raise
+ *  that writes it, and the landing seat the raise runs.
+ *
+ *  `equals: false` forces every write to notify regardless of value identity
+ *  — the view re-paints the highlight on every fire, even when the same
+ *  `path:line` is clicked twice in a row.
+ *
+ *  THE RAISE CALLS THE LANDING ITSELF, after the write and inside the same
+ *  handler: an open the view can answer off the inventory it already holds
+ *  is then one frame, the gesture's own, rather than a request frame
+ *  followed by a landing frame. A view that cannot answer yet lands later,
+ *  from the read it issues. */
+export function codeDoorCell(): {
+  pending: Accessor<OpenInCodeTabRequest | null>;
+  raise: (request: OpenInCodeTabRequest) => void;
+  seat: (landing: CodeLanding | null) => void;
+} {
+  const [pending, setPending] = createSignal<OpenInCodeTabRequest | null>(
+    null,
+    { equals: false, name: "codeDoor.pendingRequest" },
+  );
+  let landing: CodeLanding | null = null;
+  return {
+    pending,
+    raise: (request) => {
+      setPending(request);
+      landing?.(request);
+    },
+    seat: (next) => {
+      landing = next;
+    },
+  };
 }
 
 /** A Code view's OWN door. A request names the scope `scopeFor` gives for
@@ -69,11 +104,12 @@ export function pendingRequest() {
 export function createCodeDoor(
   scopeFor: (mode: CodeTabView) => CodeTabScope,
 ): CodeDoor {
-  const [pending, setPending] = pendingRequest();
+  const cell = codeDoorCell();
   return {
-    pending,
+    pending: cell.pending,
+    seat: cell.seat,
     open: (req) =>
-      setPending({
+      cell.raise({
         ref: req.ref,
         cwd: req.cwd,
         allowBasenameFallback: req.allowBasenameFallback,

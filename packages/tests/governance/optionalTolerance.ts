@@ -41,8 +41,9 @@
  * argue why the value cannot be produced as an absent key at its source.
  */
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
+import { walkSources } from "./scanText";
 import { blankNonCode } from "./runEdges";
 
 export interface OptionalToleranceSite {
@@ -88,20 +89,6 @@ const OPTIONAL_CALL = /\.optional\s*\(/g;
  *  does not match — `\b` needs a boundary right after `optional`. */
 const BARE_OPTIONAL_IMPORT = /import\s*\{[^}]*\boptional\b[^}]*\}\s*from/;
 
-/** Directories with nothing to police. `example` trees are IN scope: they are
- *  consumer code people copy, so a tolerance shim shown there without its
- *  argument teaches the wrong default. */
-const SKIPPED = new Set(["node_modules", "dist", ".astro"]);
-
-function walk(dir: string, out: string[]): void {
-  for (const entry of readdirSync(dir)) {
-    if (SKIPPED.has(entry)) continue;
-    const full = path.join(dir, entry);
-    if (statSync(full).isDirectory()) walk(full, out);
-    else if (/\.(ts|tsx)$/.test(entry)) out.push(full);
-  }
-}
-
 /** How many tolerance shims `source` really declares. Comments and string
  *  literals are blanked first — the four sites are each argued for in prose
  *  above themselves, and this file names the spelling too. */
@@ -120,10 +107,8 @@ export function hasBareOptionalImport(source: string): boolean {
 export function collectOptionalTolerance(
   repoRoot: string,
 ): Map<string, number> {
-  const files: string[] = [];
-  walk(path.join(repoRoot, "packages"), files);
   const found = new Map<string, number>();
-  for (const full of files.sort()) {
+  for (const full of walkSources(repoRoot, { roots: ["packages"] })) {
     const file = path.relative(repoRoot, full).split(path.sep).join("/");
     const source = readFileSync(full, "utf8");
     if (hasBareOptionalImport(source)) {

@@ -13,15 +13,13 @@
  *  available mode renders with no chrome (today's behaviour for code, images,
  *  and documents alike). */
 
+import type { JSX } from "@solidjs/web";
 import {
   type Accessor,
   type Component,
-  createEffect,
   createMemo,
   createSignal,
   For,
-  type JSX,
-  on,
   Show,
 } from "solid-js";
 import type {
@@ -63,24 +61,14 @@ export function FileView<TFile extends FileData = FileData>(
   const hasRendered = () => matchedRendered() != null;
   const both = () => hasSource() && hasRendered();
 
-  // The user's explicit pick for this mount; null until they touch the
-  // toggle, so the resolved mode tracks `defaultMode` reactively until then.
-  const [chosen, setChosen] = createSignal<FileViewMode | null>(null);
-
-  // A controlled `mode` assertion adopts the same `chosen` slot the toggle
-  // writes — so the host forces the surface, yet the user can still toggle
-  // away afterward (their click overwrites `chosen` in turn). A null value is
-  // a no-op (the component stays self-controlled on `defaultMode` + toggle);
-  // only a non-null value moves the surface, and it fires on the initial run
-  // too so a fresh mount whose host already names a surface (a tray jump that
-  // remounted this view) lands on it instead of falling back to `defaultMode`.
-  createEffect(
-    on(
-      () => props.mode,
-      (m) => {
-        if (m != null) setChosen(m);
-      },
-    ),
+  // THE USER'S EXPLICIT PICK FOR THIS MOUNT, and the host's assertion in the
+  // same slot: a non-null `mode` prop moves the surface, a null one leaves
+  // the component self-controlled (`defaultMode` + toggle), and the user's
+  // own click overwrites it in turn. DERIVED, so a mount whose host already
+  // names a surface (a tray jump that remounted this view) lands on it in
+  // its FIRST pass instead of painting `defaultMode` and correcting it.
+  const [chosen, setChosen] = createSignal<FileViewMode | null>(
+    (prev = null) => props.mode ?? prev,
   );
 
   const mode = createMemo<FileViewMode>(() => {
@@ -140,7 +128,7 @@ function KeepAliveMode<TFile extends FileData>(props: {
 }): JSX.Element {
   // A one-way latch: stays false until the slot is first shown, then sticks
   // true (so the appliance mounts lazily on first view and is kept alive after).
-  const visited = createMemo<boolean>((was) => was || props.show, false);
+  const visited = createMemo<boolean>((was = false) => was || props.show);
   const heldFile = createMemo<TFile>((prev) =>
     props.show || prev === undefined ? props.file : prev,
   );
@@ -156,7 +144,7 @@ function KeepAliveMode<TFile extends FileData>(props: {
           "content-visibility": props.show ? "visible" : "hidden",
         }}
         inert={!props.show}
-        aria-hidden={!props.show}
+        aria-hidden={props.show ? "false" : "true"}
       >
         {props.render(heldFile)}
       </div>
@@ -180,7 +168,7 @@ const FileViewToggle: Component<{
         <button
           type="button"
           data-testid={`fileview-toggle-${value}`}
-          aria-pressed={props.mode === value}
+          aria-pressed={props.mode === value ? "true" : "false"}
           onClick={() => props.onChange(value)}
           class="rounded px-2 py-0.5 text-[0.7rem] font-medium capitalize opacity-60 transition-colors hover:opacity-100 aria-pressed:bg-current/15 aria-pressed:opacity-100"
         >

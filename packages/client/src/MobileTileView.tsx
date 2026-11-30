@@ -20,9 +20,10 @@
  *
  *  The dock `Drawer`'s plain button drives its `open` setter directly. */
 
-import Drawer from "@corvu/drawer";
+import Drawer from "@corvu-next/drawer";
 import type { TerminalId } from "kolu-common/surface";
-import { type Component, createSignal, For, type JSX, Show } from "solid-js";
+import { type Component, createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { DockList } from "./canvas/dock/DockList";
 import { useTerminalStore } from "./terminal/useTerminalStore";
 import type { ShellPlacement } from "./terminal/WorkspaceTerminals";
@@ -35,13 +36,6 @@ const SWIPE_THRESHOLD = 60;
 /** Vertical drift cap — if the user moved more vertically than horizontally,
  *  treat the gesture as a scroll, not a swipe. */
 const VERTICAL_TOLERANCE_RATIO = 0.7;
-/** Corvu @0.2.4 defaults `snapPoints` to `[0, 1]`, but on the mouse-click
- *  open path it reads the signal before the default attaches and trips a
- *  reactive-ordering bug (#977). Passing the value explicitly sidesteps it;
- *  touch-driven opens hit a different code path and never trip the bug. Used by
- *  the dock drawer below (the chrome drawer moved to `MobilePullChrome`, which
- *  carries its own copy) — delete on the Corvu upgrade that fixes #977. */
-const CORVU_SNAP_WORKAROUND: [number, number] = [0, 1];
 
 const MobileTileView: Component<{
   /** Workspace-switcher-ordered ids — same source as the desktop dock, so
@@ -64,10 +58,12 @@ const MobileTileView: Component<{
   // Is this view the one in front? The Conductor covers it without unmounting
   // it; a tile under it stays attached but states no size (`ui/shown.ts`).
   const viewShown = useShown();
-  const [touchStart, setTouchStart] = createSignal<{
-    x: number;
-    y: number;
-  } | null>(null);
+  /** Where the finger went down. NOT a signal — nothing renders from it, and
+   *  the two halves of a gesture can arrive in one task (the browser flushes a
+   *  queued touch pair together when the main thread was busy). A signal write
+   *  is staged until the flush, so `touchend` reading one back in the same
+   *  synchronous run would get the pre-gesture `null` and drop the swipe. */
+  let touchStart: { x: number; y: number } | null = null;
   const [dockOpen, setDockOpen] = createSignal(false);
   // The dock dismiss paths (backdrop tap, drag-to-close via Corvu's
   // onOpenChange, and selecting a terminal row) funnel through this so the soft
@@ -89,12 +85,12 @@ const MobileTileView: Component<{
   function onTouchStart(e: TouchEvent) {
     const t = e.touches[0];
     if (!t) return;
-    setTouchStart({ x: t.clientX, y: t.clientY });
+    touchStart = { x: t.clientX, y: t.clientY };
   }
 
   function onTouchEnd(e: TouchEvent) {
-    const start = touchStart();
-    setTouchStart(null);
+    const start = touchStart;
+    touchStart = null;
     if (!start) return;
     const t = e.changedTouches[0];
     if (!t) return;
@@ -162,16 +158,14 @@ const MobileTileView: Component<{
         {props.bottomBar}
       </div>
 
-      {/* Dock (left swipe) drawer — terminal navigator.
-       *  Carries `CORVU_SNAP_WORKAROUND` for the same #977 reason as the chrome
-       *  drawer (now in `MobilePullChrome`). Suppressed under `hideDockDrawer`
-       *  (the compact layout's persistent rail replaces it). */}
+      {/* Dock (left swipe) drawer — terminal navigator. Suppressed under
+       *  `hideDockDrawer` (the compact layout's persistent rail replaces
+       *  it). */}
       <Show when={!props.hideDockDrawer}>
         <Drawer
           side="left"
           open={dockOpen()}
           onOpenChange={onDockOpenChange}
-          snapPoints={CORVU_SNAP_WORKAROUND}
           // See the chrome drawer above: restoreFocus={false} keeps Corvu from
           // re-summoning the keyboard, `onDockOpenChange` blurs the field to drop
           // a keyboard left lingering. Covers both dismiss paths — backdrop tap

@@ -17,23 +17,21 @@
  *  ← → (Home / End) move focus
  *  within the group, wrapping; Enter or Space picks the focused option, once.
  *  Neither Corvu nor `@solid-primitives` ships a roving-focus primitive, so it
- *  lives here, once. Buttons are keyed by `value` (`Key`), so a caller that
- *  hands in fresh option objects for the same values (a re-emitted listing)
- *  keeps the very buttons — and the focus — it had. */
+ *  lives here, once. Buttons are keyed by `value` (`<For keyed>`), so a caller
+ *  that hands in fresh option objects for the same values (a re-emitted
+ *  listing) keeps the very buttons — and the focus — it had. */
 
-import { Key } from "@solid-primitives/keyed";
 import {
   type Component,
   createMemo,
-  createRenderEffect,
   createSignal,
-  type JSX,
-  onCleanup,
-  on,
-  onMount,
+  For,
+  onSettled,
   Show,
+  untrack,
 } from "solid-js";
-import { Dynamic } from "solid-js/web";
+import { dynamic, type JSX } from "@solidjs/web";
+import { refWithRelease } from "./refWithRelease";
 
 export interface SegmentedControlOption<T extends string> {
   value: T;
@@ -107,12 +105,6 @@ export default function SegmentedControl<T extends string>(props: {
    *  the focus (or what holds it is in the same dialog), so a control that
    *  mounts late never steals it from, say, an open palette. */
   autofocus?: boolean;
-  /** Told the option in view — at mount and each time it moves: the one under
-   *  the keyboard focus while focus is in the group, else the pressed one, else
-   *  the tab stop ({@link rovingTabStop}). THE answer to "which option is in
-   *  view", so a caller that speaks about it never re-derives it — and a
-   *  resting option the keyboard has not reached never reads as the choice. */
-  onInViewChange?: (value: T | undefined) => void;
   /** Prefix for `data-testid` attributes on the group and each option. */
   testIdPrefix: string;
   /** ARIA role for the group container. `"toolbar"` opts into the rich
@@ -142,24 +134,17 @@ export default function SegmentedControl<T extends string>(props: {
       restingValue: props.restingValue,
     }),
   );
+
   const tabIndexOf = (value: T) => (tabStop() === value ? 0 : -1);
-  // In view: the tab stop while focus is in the group (or nothing offered is
-  // pressed), else the pressed option — never a resting one the keyboard has
-  // not reached.
-  const inView = createMemo(() => {
-    const pressed = props.value;
-    const offered =
-      pressed !== undefined && props.options.some((o) => o.value === pressed);
-    return focused() !== undefined || !offered ? tabStop() : pressed;
-  });
-  // A render effect, so the caller hears it before the first paint.
-  createRenderEffect(on(inView, (v) => props.onInViewChange?.(v)));
-  const keep = (value: T) => (el: HTMLButtonElement) => {
-    buttons.set(value, el);
-    onCleanup(() => {
-      if (buttons.get(value) === el) buttons.delete(value);
-    });
-  };
+  /** Hand a button its slot in the map, and release the slot when the `<For>`
+   *  item that asked for the ref goes. */
+  const keep = (value: T) =>
+    refWithRelease<HTMLButtonElement>(
+      (el) => buttons.set(value, el),
+      (el) => {
+        if (buttons.get(value) === el) buttons.delete(value);
+      },
+    );
   const onKeyDown = (value: T) => (e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
     // Enter / Space pick the focused option HERE, with the browser's own
@@ -186,10 +171,13 @@ export default function SegmentedControl<T extends string>(props: {
     )
       focusOn(undefined);
   };
-  onMount(() => {
+  onSettled(() => {
     if (!props.autofocus) return;
-    // After the frame, so a dialog's own initial focus does not win over it.
-    requestAnimationFrame(() => {
+    // After the frame, so a dialog's own initial focus does not win over it —
+    // and the frame is CANCELLED on dispose (the cleanup this returns), so a
+    // control unmounted inside that frame never reaches for the focus of the
+    // screen that replaced it.
+    const frame = requestAnimationFrame(() => {
       const stop = tabStop();
       const target = stop === undefined ? undefined : buttons.get(stop);
       if (target === undefined) return;
@@ -201,6 +189,7 @@ export default function SegmentedControl<T extends string>(props: {
         dialog?.contains(active) === true;
       if (free) target.focus();
     });
+    return () => cancelAnimationFrame(frame);
   });
   return (
     <Show
@@ -210,30 +199,39 @@ export default function SegmentedControl<T extends string>(props: {
           data-testid={`${props.testIdPrefix}-toggle`}
           class="flex rounded-lg overflow-hidden border border-edge"
         >
-          <Key each={props.options} by="value">
-            {(opt) => (
-              <button
-                type="button"
-                ref={keep(opt().value)}
-                data-testid={`${props.testIdPrefix}-${opt().value}`}
-                aria-pressed={props.value === opt().value}
-                tabIndex={tabIndexOf(opt().value)}
-                onFocus={() => focusOn(opt().value)}
-                onFocusOut={onFocusOut}
-                onKeyDown={onKeyDown(opt().value)}
-                title={opt().hint}
-                class="px-2 py-0.5 text-xs transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/50"
-                classList={{
-                  "bg-accent text-surface-0": props.value === opt().value,
-                  "bg-surface-2 text-fg-2 hover:text-fg":
-                    props.value !== opt().value,
-                }}
-                onClick={() => props.onChange(opt().value)}
-              >
-                {opt().label}
-              </button>
-            )}
-          </Key>
+          <For each={props.options} keyed={(opt) => opt.value}>
+            {(opt) => {
+              // The list is KEYED BY `value`, so this row's value cannot change
+              // for its lifetime. Read it ONCE, untracked: the top level of a
+              // `<For>` item callback is a strict-read window, and the ref and
+              // the key handler are built there, not re-built per read.
+              const value = untrack(() => opt().value);
+              return (
+                <button
+                  type="button"
+                  ref={keep(value)}
+                  data-testid={`${props.testIdPrefix}-${value}`}
+                  aria-pressed={props.value === value ? "true" : "false"}
+                  tabindex={tabIndexOf(value)}
+                  onFocus={() => focusOn(value)}
+                  onFocusOut={onFocusOut}
+                  onKeyDown={onKeyDown(value)}
+                  title={opt().hint}
+                  class={[
+                    "px-2 py-0.5 text-xs transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/50",
+                    {
+                      "bg-accent text-surface-0": props.value === value,
+                      "bg-surface-2 text-fg-2 hover:text-fg":
+                        props.value !== value,
+                    },
+                  ]}
+                  onClick={() => props.onChange(value)}
+                >
+                  {opt().label}
+                </button>
+              );
+            }}
+          </For>
         </div>
       }
     >
@@ -242,52 +240,58 @@ export default function SegmentedControl<T extends string>(props: {
         role="toolbar"
         aria-label={props.ariaLabel}
         data-mode={props.dataMode ? props.value : undefined}
-        data-touch={props.touch || undefined}
-        class="flex items-center gap-0.5 data-[touch=true]:gap-1 shrink-0 rounded bg-surface-2/40 p-0.5 data-[touch=true]:p-1"
+        data-touch={props.touch}
+        class="flex items-center gap-0.5 data-touch:gap-1 shrink-0 rounded bg-surface-2/40 p-0.5 data-touch:p-1"
       >
-        <Key each={props.options} by="value">
-          {(opt) => (
-            <>
-              <Show when={opt().dividerBefore}>
-                <div
-                  class="self-stretch w-px bg-edge/60 mx-0.5"
-                  aria-hidden="true"
-                />
-              </Show>
-              <button
-                type="button"
-                ref={keep(opt().value)}
-                data-testid={`${props.testIdPrefix}-${opt().value}`}
-                aria-pressed={props.value === opt().value}
-                tabIndex={tabIndexOf(opt().value)}
-                onFocus={() => focusOn(opt().value)}
-                onFocusOut={onFocusOut}
-                onKeyDown={onKeyDown(opt().value)}
-                data-active={props.value === opt().value ? "" : undefined}
-                data-mode={opt().value}
-                title={opt().hint}
-                data-touch={props.touch || undefined}
-                class="flex items-center gap-1.5 px-2 data-[touch=true]:px-2.5 h-5 data-[touch=true]:h-7 rounded text-[10px] data-[touch=true]:text-[11px] font-mono cursor-pointer transition-colors text-fg-2 hover:text-fg hover:bg-surface-2/60 data-active:bg-surface-0 data-active:text-fg data-active:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
-                onClick={() => props.onChange(opt().value)}
-              >
-                <Show when={opt().icon}>
-                  {(icon) => (
-                    <Dynamic component={icon()} class="w-3 h-3 opacity-70" />
-                  )}
+        <For each={props.options} keyed={(opt) => opt.value}>
+          {(opt) => {
+            // Keyed by `value`: this row's value is fixed for its lifetime, and
+            // the item callback's top level is a strict-read window.
+            const value = untrack(() => opt().value);
+            return (
+              <>
+                <Show when={opt().dividerBefore}>
+                  <div
+                    class="self-stretch w-px bg-edge/60 mx-0.5"
+                    aria-hidden="true"
+                  />
                 </Show>
-                <span>{opt().label}</span>
-                <Show when={(opt().badge ?? 0) > 0}>
-                  <span
-                    class="inline-flex items-center justify-center h-3.5 min-w-3.5 px-1 rounded-full bg-accent/20 text-fg text-[0.6rem] font-semibold tabular-nums"
-                    data-testid={`${props.testIdPrefix}-${opt().value}-count`}
-                  >
-                    {opt().badge}
-                  </span>
-                </Show>
-              </button>
-            </>
-          )}
-        </Key>
+                <button
+                  type="button"
+                  ref={keep(value)}
+                  data-testid={`${props.testIdPrefix}-${value}`}
+                  aria-pressed={props.value === value ? "true" : "false"}
+                  tabindex={tabIndexOf(value)}
+                  onFocus={() => focusOn(value)}
+                  onFocusOut={onFocusOut}
+                  onKeyDown={onKeyDown(value)}
+                  data-active={props.value === value ? "" : undefined}
+                  data-mode={value}
+                  title={opt().hint}
+                  data-touch={props.touch}
+                  class="flex items-center gap-1.5 px-2 data-touch:px-2.5 h-5 data-touch:h-7 rounded text-[10px] data-touch:text-[11px] font-mono cursor-pointer transition-colors text-fg-2 hover:text-fg hover:bg-surface-2/60 data-active:bg-surface-0 data-active:text-fg data-active:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+                  onClick={() => props.onChange(value)}
+                >
+                  <Show when={opt().icon}>
+                    {(icon) => {
+                      const Icon = dynamic(icon);
+                      return <Icon class="w-3 h-3 opacity-70" />;
+                    }}
+                  </Show>
+                  <span>{opt().label}</span>
+                  <Show when={(opt().badge ?? 0) > 0}>
+                    <span
+                      class="inline-flex items-center justify-center h-3.5 min-w-3.5 px-1 rounded-full bg-accent/20 text-fg text-[0.6rem] font-semibold tabular-nums"
+                      data-testid={`${props.testIdPrefix}-${value}-count`}
+                    >
+                      {opt().badge}
+                    </span>
+                  </Show>
+                </button>
+              </>
+            );
+          }}
+        </For>
       </div>
     </Show>
   );

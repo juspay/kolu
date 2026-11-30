@@ -31,7 +31,7 @@ import type {
   RunningKaval,
   RunningPadi,
 } from "kolu-common/surface";
-import { createRoot } from "solid-js";
+import { appCell } from "../detachedRoot";
 import { daemonTransportLive } from "../kaval/useDaemonStatus";
 import { app } from "../wire";
 
@@ -50,12 +50,9 @@ import { app } from "../wire";
 // both onto padi's own per-host `identity` cell (`useHostInventory.ts`), which genuinely
 // re-keys on `activeHost`. Only the convergence readout remains host-independent-today.
 //
-// THE LIVE-SUBSCRIPTION FIX: same class as `useMemoryUsage.ts`'s `sub` — a bare
-// module-const `.use()` is the cache's "ownerless" path, torn down a microtask after
-// load with no owner to hold its listener count above zero (the "build commit —"
-// symptom: the cell's real first value never has a live subscriber to land on).
-// Wrapped in an app-lifetime `createRoot` so it survives for the session.
-const sub = createRoot(() => app.cells.daemonInventory.use());
+// App-lifetime (`appCell`): bare, this cell's real first value would land on no
+// subscriber — the "build commit —" symptom.
+const sub = appCell(() => app.cells.daemonInventory.use());
 
 /** The ssh host kolu-server's padi is bound to (`KOLU_PADI_HOST`), or `null` for a
  *  LOCAL binding / before the first enumeration. When non-null, the machine kolu-server

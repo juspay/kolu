@@ -3,14 +3,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
   getMetadata: vi.fn(),
-  focusTerminal: vi.fn(),
+  landed: vi.fn(),
   warning: vi.fn(),
 }));
 
 vi.mock("../../terminal/useTerminalStore", () => ({
   useTerminalStore: () => ({
     getMetadata: h.getMetadata,
-    focusTerminal: h.focusTerminal,
+    focusTerminal: (id: TerminalId) => h.landed(id),
   }),
 }));
 
@@ -28,7 +28,7 @@ describe("useDockFocus", () => {
 
     useDockFocus()(ID);
 
-    expect(h.focusTerminal).not.toHaveBeenCalled();
+    expect(h.landed).not.toHaveBeenCalled();
     expect(h.warning).toHaveBeenCalledExactlyOnceWith(
       "Terminal no longer exists",
     );
@@ -39,7 +39,7 @@ describe("useDockFocus", () => {
 
     useDockFocus()(ID);
 
-    expect(h.focusTerminal).toHaveBeenCalledExactlyOnceWith(ID);
+    expect(h.landed).toHaveBeenCalledExactlyOnceWith(ID);
     expect(h.warning).not.toHaveBeenCalled();
   });
 });

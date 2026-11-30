@@ -17,7 +17,9 @@
  *  NOTHING READS WHILE NOBODY LOOKS: a set is idle unless `active` says so,
  *  and the caller's `active` includes the set's own {@link createCodeLeases}
  *  — each mounted view leases its visibility on the set it was handed, so a
- *  view shown somewhere else never wakes a set it does not read. */
+ *  view shown somewhere else never wakes a set it does not read. A view also
+ *  leases the PICK it is showing, which is what pauses the file-content read
+ *  the moment the tree stops showing that file. */
 
 import type { CodeTabView } from "@kolu/padi-client/surface";
 import type { Subscription } from "@kolu/surface/solid";
@@ -29,7 +31,7 @@ import type {
   GitDiffOutput,
   GitStatusOutput,
 } from "kolu-git/schemas";
-import { type Accessor, createSignal, onCleanup } from "solid-js";
+import { type Accessor, createSignal, onSettled } from "solid-js";
 import { toast } from "solid-sonner";
 import {
   FILE_GONE,
@@ -67,6 +69,16 @@ export interface ScopedCodePaths {
   paths: readonly string[];
 }
 
+/** A LISTING THAT HAS JUST ANSWERED, as the read's own completion hands it
+ *  over: which of the browse listings it is, and what it read. The source
+ *  matters because the three answer different questions — the tracked file
+ *  list, the gitignored overlay, and the one level a disk-listed root shows
+ *  — and only the one the shown view actually lists can answer an open. */
+export interface CodeListingLanding {
+  source: "tracked" | "ignored" | "disk";
+  answer: ScopedCodePaths;
+}
+
 type CodeQuery<T> = Subscription<T>;
 
 /** The reads a Code view is handed. */
@@ -79,40 +91,107 @@ export interface CodeQueries {
   readonly ignoredPaths: CodeQuery<ScopedCodePaths>;
   readonly diff: CodeQuery<GitDiffOutput>;
   readonly fileContent: CodeQuery<BrowseFileContent>;
-  /** Lease the mounted view's visibility on THIS set; disposal withdraws it. */
-  readonly lease: (shown: Accessor<boolean>) => void;
+  /** Lease the mounted view's visibility AND the pick it is SHOWING on THIS
+   *  set; disposal withdraws it. */
+  readonly lease: (
+    shown: Accessor<boolean>,
+    shownPick: Accessor<string | null>,
+  ) => void;
+  /** THE LISTINGS' OWN LANDINGS: run `listener` on the read's completion,
+   *  in the frame the answer is published in and BEFORE the flush, with
+   *  that answer in hand. A query set is shared by every view mounted over
+   *  it, so this is a subscription and not a seat; it returns the
+   *  unsubscribe.
+   *
+   *  What it exists for: an open raised while a listing was still pending
+   *  must land in the frame that listing arrives in, not one flush later
+   *  from an effect that read it (`codeTabOpenController.ts`'s inventory
+   *  seat). */
+  readonly listings: (
+    listener: (landing: CodeListingLanding) => void,
+  ) => () => void;
 }
 
 /** The visibility leases of ONE query set: each mounted view adds its own
- *  `shown`, and the set reads while any of them is shown. */
+ *  `shown` and its own shown pick, and the set reads while any of them is
+ *  shown. The pick rides along so a query whose subject is a FILE can ask
+ *  whether anyone is looking at that file — a read out of the view, never a
+ *  write back into it. */
 export function createCodeLeases(): {
-  readonly lease: (shown: Accessor<boolean>) => void;
+  readonly lease: (
+    shown: Accessor<boolean>,
+    shownPick: Accessor<string | null>,
+  ) => void;
   readonly shown: Accessor<boolean>;
+  readonly showsPick: (pick: string | null) => boolean;
 } {
   const [leases, setLeases] = createSignal<
-    readonly { shown: Accessor<boolean> }[]
+    readonly { shown: Accessor<boolean>; shownPick: Accessor<string | null> }[]
   >([]);
   return {
-    lease: (shown) => {
-      const lease = { shown };
-      setLeases((previous) => [...previous, lease]);
-      onCleanup(() =>
-        setLeases((previous) => previous.filter((value) => value !== lease)),
-      );
+    // Called from a view's COMPONENT BODY, where writing a signal is
+    // REACTIVE_WRITE_IN_OWNED_SCOPE. So the lease is added once the mounting
+    // frame has settled and dropped by the cleanup that `onSettled` returns,
+    // which runs on the leasing view's disposal — the lifetime the body-level
+    // `onCleanup` used to give it, and the canonical "do this once and clean
+    // it up on dispose" primitive (`CHEATSHEET.md` § Effects). The only
+    // change from the body-level pair is that the set reports itself shown
+    // from the mounting flush on, rather than from the middle of the body.
+    lease: (shown, shownPick) => {
+      const lease = { shown, shownPick };
+      onSettled(() => {
+        setLeases((previous) => [...previous, lease]);
+        return () =>
+          setLeases((previous) => previous.filter((v) => v !== lease));
+      });
     },
     shown: () => leases().some((lease) => lease.shown()),
+    showsPick: (pick) =>
+      pick !== null &&
+      leases().some((lease) => lease.shown() && lease.shownPick() === pick),
+  };
+}
+
+/** THE LISTING LANDINGS OF ONE QUERY SET — a plain fan-out, NOT reactive
+ *  state: it is run from a read's own completion, before any flush, and a
+ *  signal written there would publish the thing its listeners exist to beat.
+ *  Every view mounted over the set subscribes; `notify` is what the queries
+ *  themselves call ({@link PolledQueryConfig.onLanded}). */
+export function createCodeListings(): {
+  readonly notify: (landing: CodeListingLanding) => void;
+  readonly subscribe: (
+    listener: (landing: CodeListingLanding) => void,
+  ) => () => void;
+} {
+  const listeners = new Set<(landing: CodeListingLanding) => void>();
+  return {
+    notify: (landing) => {
+      for (const listener of [...listeners]) listener(landing);
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
   };
 }
 
 /** Build one Code view's queries. `subject` names the host every read goes
  *  to and the root it reads; `state` names the mode and the selected file;
- *  `active` is when the set may read at all. */
+ *  `active` is when the set may read at all; `showsPick` answers whether a
+ *  mounted, shown view is SHOWING a given browse pick — the leases' own
+ *  {@link createCodeLeases.showsPick}, which gates the file-content read;
+ *  `onListing` is run by each browse listing on its own landing, the
+ *  {@link createCodeListings} fan-out this set's views subscribe to. */
 export function buildCodeQueries(input: {
   subject: Accessor<CodeSubject>;
   state: Pick<CodeViewState, "codeMode" | "selectedFile">;
   active: Accessor<boolean>;
-}): Omit<CodeQueries, "lease"> {
-  const { subject, state } = input;
+  showsPick: (pick: string | null) => boolean;
+  onListing: (landing: CodeListingLanding) => void;
+}): Omit<CodeQueries, "lease" | "listings"> {
+  const { subject, state, showsPick, onListing } = input;
   const host = (): HostKey => subject().host;
   const rpc = () => padiRpcOf(host());
   const streams = () => padiMap.entry(host()).streams;
@@ -229,6 +308,9 @@ export function buildCodeQueries(input: {
           ),
         ),
     onError: (err) => toast.error(`File list stream: ${err.message}`),
+    // THE LANDING, passed on in its own frame: a view with an open waiting
+    // on this listing answers it here (`CodeTab`'s inventory seat).
+    onLanded: (answer) => onListing({ source: "tracked", answer }),
   });
 
   // The root level of a folder git cannot list (a bare repository's folder),
@@ -254,6 +336,7 @@ export function buildCodeQueries(input: {
           ),
         ),
     onError: (err) => toast.error(`Folder listing: ${err.message}`),
+    onLanded: (answer) => onListing({ source: "disk", answer }),
   });
 
   // The gitignored overlay — a SEPARATE query, idle (null input) unless the
@@ -278,6 +361,7 @@ export function buildCodeQueries(input: {
           ),
         ),
     onError: (err) => toast.error(`Ignored file list: ${err.message}`),
+    onLanded: (answer) => onListing({ source: "ignored", answer }),
   });
 
   // The active file's diff — its input reads THIS set's own `activeStatus`
@@ -303,6 +387,25 @@ export function buildCodeQueries(input: {
   // between two panes showing the same file must not blank the view — and the
   // one thing that DOES need a terminal, the binary preview URL, is built where
   // the subject's terminal is read (the view), so the URL can never go stale.
+  //
+  // IT READS ONLY WHILE A SHOWN VIEW IS SHOWING THAT PICK. The input is the
+  // stored pick, but the gate is the leases' `showsPick`: the view hands its
+  // own shown file (`codeTabShownSelection`) over the same channel it already
+  // leases its visibility on, so the query learns the view's verdict as a
+  // READ — no re-derivation here, and no clear written back into the
+  // selection store. Once the tree stops showing a condemned pick the query
+  // PAUSES, which retires the refcounted (repo, file) watcher pair
+  // (`git: file-change` = HEAD + working tree), its asker row in the Padi
+  // diagnostics panel, and the per-pulse re-read whose non-`ENOENT` failure
+  // would otherwise raise a `File content stream:` toast every frame for a
+  // file nobody is looking at. That is what master's clear retired, without
+  // master's write.
+  //
+  // A PAUSE, not a null input: the stamped answer is frozen, so a file that
+  // comes back is shown with its content already there and refreshed in place
+  // by the resumed pulse's first frame — no blank. And the gate stays OPEN in
+  // the window between a delete and the listing that proves it, because the
+  // view still shows the pick until its inventory says otherwise.
   const fileContent = createPolledQuery<
     { repoPath: string; filePath: string },
     { repoPath: string; filePath: string },
@@ -310,7 +413,10 @@ export function buildCodeQueries(input: {
     BrowseFileContent
   >({
     ...authorities,
-    active: () => authorities.active() && codeView() === "browse",
+    active: () =>
+      authorities.active() &&
+      codeView() === "browse" &&
+      showsPick(state.selectedFile("browse")),
     input: () => {
       const p = shownRepoPath();
       const s = state.selectedFile("browse");

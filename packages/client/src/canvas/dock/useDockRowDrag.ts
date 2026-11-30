@@ -19,11 +19,12 @@
 import { activeArm } from "@kolu/padi-client/surface";
 import type { TerminalMetadata } from "@kolu/padi-client/surface";
 import type { TerminalId } from "kolu-common/surface";
-import { type Accessor, createMemo } from "solid-js";
+import { type Accessor, createEffect, createMemo } from "solid-js";
 import {
   createDraggable,
   createDroppable,
-  requireDragDropScope,
+  pinnedId,
+  useDragDropScope,
 } from "../../dnd";
 import type { ParentEdge } from "../../terminal/terminalTree";
 import { useTerminalStore } from "../../terminal/useTerminalStore";
@@ -50,7 +51,7 @@ export type DockRowDrag = {
  *  not a row drag — a branch cluster, or nothing at all. The one reader is the
  *  repo card's header, which is a drop target for ROW drags only. */
 export function useDraggedRowId(): Accessor<TerminalId | null> {
-  const scope = requireDragDropScope("useDraggedRowId");
+  const scope = useDragDropScope();
   return () => rowIdOfDragId(scope.activeId() ?? "");
 }
 
@@ -74,47 +75,83 @@ export function dockDropContext(store: {
  *  themselves and the repo card's header — so "would this drop be accepted" is
  *  asked once and painted identically wherever it is asked. */
 export function useDockDropVerdict(
-  target: DockDropTarget,
+  target: Accessor<DockDropTarget>,
   isActiveTarget: Accessor<boolean>,
 ): Accessor<"over" | "invalid" | undefined> {
-  const scope = requireDragDropScope("useDockDropVerdict");
+  const scope = useDragDropScope();
   const store = useTerminalStore();
   const drop = dockDropContext(store);
-  return createMemo(() => {
-    if (!isActiveTarget()) return undefined;
-    const dragged = rowIdOfDragId(scope.activeId() ?? "");
-    // A cluster drag hovering this target is not this target's business: the
-    // verdict is about ROW drops.
-    if (dragged === null) return undefined;
-    return dropHighlightOf(drop, dragged, target);
-  });
+  return createMemo(
+    () => {
+      if (!isActiveTarget()) return undefined;
+      const dragged = rowIdOfDragId(scope.activeId() ?? "");
+      // A cluster drag hovering this target is not this target's business: the
+      // verdict is about ROW drops.
+      if (dragged === null) return undefined;
+      return dropHighlightOf(drop, dragged, target());
+    },
+    { name: "dockDropVerdict" },
+  );
 }
 
-/** One desktop dock row's drag sockets. */
-export function useDockRowDrag(id: TerminalId): DockRowDrag {
+/** One desktop dock row's drag sockets.
+ *
+ *  `id` is an ACCESSOR, read inside this hook's own derivations: the hover
+ *  verdict follows it, so a caller hands the row's id straight through
+ *  without reading it in its component body. The registration cannot follow
+ *  it, so the id is pinned — see {@link pinnedId}. */
+export function useDockRowDrag(id: Accessor<TerminalId>): DockRowDrag {
   const store = useTerminalStore();
-  const draggable = createDraggable(rowDragId(id));
-  const droppable = createDroppable(rowDragId(id));
+  const { registered, read: rowId } = pinnedId(id, "useDockRowDrag");
+  const dragId = rowDragId(registered);
+  const { isLive } = dockDropContext(store);
+  // The live gate read off the id this hook REGISTERED with, which is what
+  // the draggable below is wired from: the flag, the grip and the handle all
+  // belong to that one registration, while the hover verdict — which follows
+  // the row as the pointer moves — goes through `rowId`.
+  const live = createMemo(() => isLive(registered));
+  // A sleeping row cannot be dragged, said once and explicitly: a press that
+  // reaches this draggable starts nothing while it is disabled. The grip is the
+  // affordance, not the rule — a row that lost its grip must not become
+  // draggable by some other element, and a grip that outlived its row must not
+  // be what a press has to land on.
+  const draggable = createDraggable(dragId, { disabled: () => !live() });
+  const droppable = createDroppable(dragId);
+  // The grip exists exactly while the row is live, so when the row sleeps THAT
+  // element is gone: unbind it with it, rather than leaving a detached grip
+  // bound as the draggable's press target.
+  createEffect(
+    () => live(),
+    (nowLive) => {
+      if (!nowLive) draggable.releaseHandle();
+    },
+  );
+
   const drop = useDockDropVerdict(
-    { kind: "row", id },
+    () => ({ kind: "row", id: rowId() }),
     droppable.isActiveDroppable,
   );
   // A row whose terminal is SLEEPING is neither draggable nor a drop target:
-  // its grip is not rendered (so no gesture can start) and the drop rules refuse
-  // it (a live row must not nest under a dormant parent). Sleep freezes a whole
-  // family, so a slept parent's splits are sleeping rows beside it — a tree the
-  // dock keeps intact; only a LIVE terminal can be re-homed. The droppable stays
-  // registered so the refusal can be PAINTED — a sleeping row under the pointer
-  // reads as "no", rather than letting the drop silently resolve to some other
-  // row behind it.
-  const { isLive } = dockDropContext(store);
+  // the draggable is disabled and its grip is not rendered, and the drop rules
+  // refuse it (a live row must not nest under a dormant parent). Sleep freezes
+  // a whole family, so a slept parent's splits are sleeping rows beside it — a
+  // tree the dock keeps intact; only a LIVE terminal can be re-homed. The
+  // droppable stays registered so the refusal can be PAINTED — a sleeping row
+  // under the pointer reads as "no", rather than letting the drop silently
+  // resolve to some other row behind it.
   return {
     ref: (el) => {
       draggable.ref(el);
       droppable.ref(el);
     },
     get handle() {
-      return isLive(id) ? draggable.handleRef : undefined;
+      // The pin is checked here, the read the row makes on every render:
+      // `drop` only asks while a drag rests on this row, so without this a
+      // caller whose id moved could go a whole session unrefused. Liveness
+      // itself comes off the registration (`live`), which is what the
+      // draggable is wired from.
+      rowId();
+      return live() ? draggable.handleRef : undefined;
     },
     get drop() {
       return drop();

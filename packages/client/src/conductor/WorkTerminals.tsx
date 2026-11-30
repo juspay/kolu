@@ -27,8 +27,7 @@
  *  work nothing, and the row is where a person sees why. */
 
 import type { Work } from "kolu-work";
-import { Key } from "@solid-primitives/keyed";
-import { type Component, createMemo, Show } from "solid-js";
+import { type Component, createMemo, For, Show } from "solid-js";
 import { onHostWords, useKnownNames } from "./memberNames";
 import { openPeek } from "./peek/usePeek";
 import MemberInspector from "./MemberInspector";
@@ -86,9 +85,10 @@ const MemberRow: Component<{
       ? null
       : { standing, words: terminalStatus(standing) };
   });
-  const lookable = () =>
-    props.one.standing !== undefined &&
-    liveArm(props.one.standing) !== undefined;
+  // THERE IS A SCREEN TO WATCH, as the line already says it: read off the
+  // standing here instead, a row would read that record's leaves on its own
+  // scope and bypass `sameLine`'s own test of it (`workFacts.ts`).
+  const lookable = () => props.one.up;
   const reading = () => seen().get(ref());
   /** WHO IS DRIVING IT, from the one membership index the tile's own frame
    *  reads — nothing for a terminal nobody drives, which has no control. */
@@ -118,9 +118,12 @@ const MemberRow: Component<{
       data-role={props.one.member.role}
       data-ref={ref()}
       data-inspected={inspected() ? "" : undefined}
-      class={`col-span-full grid min-w-0 grid-cols-subgrid items-center gap-y-0.5 overflow-hidden rounded-sm text-[0.7rem] ${
-        inspected() ? "bg-surface-2 outline outline-1 outline-edge-bright" : ""
-      }`}
+      class={[
+        "col-span-full grid min-w-0 grid-cols-subgrid items-center gap-y-0.5 overflow-hidden rounded-sm text-[0.7rem]",
+        {
+          "bg-surface-2 outline outline-1 outline-edge-bright": inspected(),
+        },
+      ]}
     >
       <Show
         when={unfoldable()}
@@ -136,7 +139,7 @@ const MemberRow: Component<{
         <button
           type="button"
           data-testid="work-member-role"
-          aria-expanded={open()}
+          aria-expanded={open() ? "true" : "false"}
           aria-label={`${open() ? "Fold" : "Unfold"} ${ROLE_WORD[props.one.member.role]}`}
           class="col-start-1 flex cursor-pointer items-center gap-1 whitespace-nowrap text-start font-semibold text-fg hover:text-accent"
           onClick={() => toggleMember(ref())}
@@ -302,7 +305,7 @@ const WorkTerminals: Component<{
               afresh when its record moves, and a row keyed by the line would
               be taken down and built again — its mark, its spin, the Look
               button under the pointer — for every record change. */}
-          <Key each={props.members} by="terminal">
+          <For each={props.members} keyed={(one) => one.terminal}>
             {(one) => (
               <MemberRow
                 work={props.work}
@@ -312,7 +315,7 @@ const WorkTerminals: Component<{
                 unfolds={props.unfolds === true}
               />
             )}
-          </Key>
+          </For>
         </ul>
       </section>
     </Show>

@@ -37,9 +37,9 @@ describe("deep-link router is view-only (the negative pin)", () => {
     // deliberate edit that should be re-justified against the view-only law.
     for (const allowed of [
       "selectHostTab",
-      "store.focusTerminal",
-      "showInspector",
-      "openInCodeTab",
+      "store.planFocusTerminal",
+      "planShowInspector",
+      "planOpenInCodeTab",
       "openSettings",
     ]) {
       expect(routerSrc).toContain(allowed);
@@ -47,24 +47,49 @@ describe("deep-link router is view-only (the negative pin)", () => {
   });
 });
 
-/** The loop pin: `navigate` is a COMMAND, and its whole body must run under
- *  `untrack`. It reads reactive state (the disarm guard's `pending()`) and
- *  writes it (`setPending`) — executed inside a caller's tracking scope (the
- *  preview-bridge `createEffect` delivers hashes from exactly such a scope),
- *  those reads subscribe the delivering effect to the very signals navigate
- *  writes, and the app busy-loops re-routing forever after the first
- *  bridge-delivered link (reproduced deterministically on both CI platforms;
- *  the DL2 repeat-pill e2e leg is the felt symptom). Losing the `untrack`
- *  must fail THIS test, not resurface as a CI-only e2e red. */
+/** The loop pin: `navigate` is a COMMAND, so it must never run in a TRACKING
+ *  scope. It writes reactive state (the route arm) — run under tracking, a
+ *  read of that state subscribes the caller to the very signals navigate
+ *  writes, and the app busy-loops re-routing forever after
+ *  the first bridge-delivered link (reproduced deterministically on both CI
+ *  platforms; the DL2 repeat-pill e2e leg is the felt symptom).
+ *
+ *  The preview bridge used to be the one delivery path with a reactive
+ *  source — a signal, an effect watching it, and the command run from a
+ *  settle that effect scheduled. It is a SEAT now: the bridge's listener
+ *  calls the door, which is untracked by construction and has no reactive
+ *  source to loop through. `useDeepLinks.enact.test.ts` drives that door
+ *  three times and counts what each turn did; this pin keeps the structure
+ *  from growing one back. */
 describe("navigate is a command — it runs untracked (the loop pin)", () => {
-  it("wraps navigate's body in untrack()", () => {
+  it("routes a bridge request through a seat, never a watched signal", () => {
+    const start = routerSrc.indexOf("// (d) the preview bridge");
+    expect(start).toBeGreaterThan(-1);
+    const bridge = routerSrc.slice(
+      start,
+      routerSrc.indexOf("(c) PWA launch", start),
+    );
+    // The door is handed the router's own routing function, and nothing
+    // watches a request signal to run it later. (The slice runs to the
+    // PWA-launch arm, whose own `onSettled` opens before its comment.)
+    expect(bridge).toContain("routeExternalHash = navigateFromExternal;");
+    expect(bridge).not.toMatch(/createEffect|createSignal/);
+    expect(routerSrc).not.toContain("externalNavRequest");
+    // One door, called by the public request — no second path to drift.
+    expect(routerSrc).toMatch(
+      /export function requestDeepLinkNavigation\(hash: string\): void \{[\s\S]*?routeExternalHash\(hash\);/,
+    );
+  });
+
+  it("keeps navigate itself free of tracking scopes", () => {
     const start = routerSrc.indexOf("function navigate(");
     expect(start).toBeGreaterThan(-1);
     const body = routerSrc.slice(
       start,
       routerSrc.indexOf("stampEntryRouted();", start),
     );
-    expect(body).toContain("untrack(() => {");
+    // No memo/effect is created inside the command — it only reads and writes.
+    expect(body).not.toMatch(/create(Memo|Effect|RenderEffect)\(/);
   });
 });
 
@@ -224,22 +249,24 @@ describe("verdict-time stamping contract (#1900 R1 / codex F4)", () => {
     return routerSrc.slice(i, j);
   };
 
+  // The settle gate's compute arm REACHES a verdict; its effect arm ACTS on it,
+  // one `.with` branch per verdict — so each anchor is that branch.
   it.each([
-    ["host-mismatch supersession", "!== route.host", "store.listSub.pending()"],
+    [
+      "host-mismatch supersession",
+      '.with({ kind: "superseded" }',
+      '.with({ kind: "listError" }',
+    ],
     [
       "list-stream fault",
-      "const listError = store.listSub.error()",
-      "const id = route.terminalId",
+      '.with({ kind: "listError" }',
+      '.with({ kind: "gone" }',
     ],
-    [
-      "gone (post-authority)",
-      "if (!listIsAuthoritative()) return",
-      "no longer on",
-    ],
-    ["not a repo", 'target.git.kind === "none"', "isn't in a git repository"],
+    ["gone (post-authority)", '.with({ kind: "gone" }', "no longer on"],
+    ["not a repo", '.with({ kind: "noRepo" }', "isn't in a git repository"],
     [
       "backstop timeout",
-      "if (pending() !== route) return",
+      "if (armedRoute !== route) return",
       "Couldn't open that file",
     ],
   ])("the %s verdict stamps (disarmResolved in its own branch)", (_l, start, end) => {
@@ -250,10 +277,10 @@ describe("verdict-time stamping contract (#1900 R1 / codex F4)", () => {
     expect((routerSrc.match(/\bdisarmResolved\(\);/g) ?? []).length).toBe(5);
   });
 
-  it("stamps the ENACTED path only AFTER enact returns (retryable on throw)", () => {
-    expect(routerSrc).toMatch(
-      /enact\(route, target\);\s*stampEntryRouted\(\);/s,
-    );
+  it("stamps the ENACTED path only AFTER the enact returns (retryable on throw)", () => {
+    // The arm applies the plan the compute made, then stamps — a view seam
+    // that throws leaves the entry unstamped and the link retryable.
+    expect(routerSrc).toMatch(/apply\(\);\s*stampEntryRouted\(\);/s);
   });
 
   it("navigate's leading supersession is BARE (disarmInFlightRoute, never stamps)", () => {
@@ -282,5 +309,41 @@ describe("verdict-time stamping contract (#1900 R1 / codex F4)", () => {
       routerSrc.indexOf("function navigateFromExternal"),
     );
     expect(ext).toContain('if (hash) history.replaceState(null, "", hash);');
+  });
+});
+
+/** The work link's IDENTITY: the same work linked twice must land twice.
+ *
+ *  A work link is answered by the SIGNAL's own identity — the one effect under
+ *  `routeToWork` takes the link as its compute, and nothing clears the signal.
+ *  So a second click on the SAME work link re-triggers because the raise MINTS
+ *  A FRESH `{ work }`: a fresh object is never `Object.is`-equal to the last
+ *  one, so the signal notifies and the bound runs again.
+ *
+ *  Hoist that literal — a module constant, a per-work cache, a memo — and the
+ *  second raise writes the very object already in the signal: nobody is
+ *  notified, the bound never runs again, and nothing else in the suite would
+ *  go red. This pins the mint at the source. */
+describe("the same work linked twice lands twice (the identity pin)", () => {
+  const raise = routerSrc.slice(
+    routerSrc.indexOf("function routeToWork("),
+    routerSrc.indexOf("const workMap ="),
+  );
+
+  it("mints a fresh link inside the raise itself", () => {
+    expect(raise).toContain("setWorkLink({ work })");
+  });
+
+  it("has no other writer to raise a held link from", () => {
+    // One call site, and it is the one above — a hoisted link would have to
+    // reach the signal through some other write.
+    expect((routerSrc.match(/setWorkLink\(/g) ?? []).length).toBe(1);
+  });
+
+  it("keeps no plain copy of what was already answered", () => {
+    // The bound asks the works mirror at expiry instead: no closure variable
+    // a compute reads and its own arm writes.
+    expect(routerSrc).not.toContain("answeredWork");
+    expect(raise).toContain("useWorkAt(link.work) !== undefined");
   });
 });

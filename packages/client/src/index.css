@@ -681,6 +681,31 @@ body {
   }
 }
 
+/* ── Tip banner, arriving ───────────────────────────────────────────────────
+ * The top-centre tip slides down into place once, as a one-shot animation:
+ * a banner is mounted where it belongs and the browser plays its entrance,
+ * so nothing has to render it off-screen and move it a frame later. `both`
+ * keeps the final transform, which is the centring the utility class also
+ * states. Reduced motion skips the movement; the tip still shows. */
+@keyframes tip-banner-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -1.5rem);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+.tip-banner-in {
+  animation: tip-banner-in 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tip-banner-in {
+    animation: none;
+  }
+}
+
 /* Reduced motion: hold the rotating rails / comet still — the themed ring
  * still reads, it just stops moving. The `[data-aura]` qualifier is
  * load-bearing: the per-state animations are declared at

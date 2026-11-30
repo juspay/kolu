@@ -2955,7 +2955,7 @@ retirements:
           test: "delivery reports — what a host does with kolu-server's word > a newer landing names what changed in the history; the same set again writes no line"
           note: Human review confirmed this collected test exercises the declared defect surface; CI verifies collection, not behavioral equivalence.
       - file: packages/client/src/agents/watchLanding.test.ts
-        test: "watchLanding > fires once when another package lands, though the value object never changes identity"
+        test: "the landed set > moves once when another package lands, though the value object never changes identity"
         lane: unit
         platforms:
           - linux
@@ -2964,7 +2964,7 @@ retirements:
           - reconciled-store
         reviewEvidence:
           file: packages/client/src/agents/watchLanding.test.ts
-          test: "watchLanding > fires once when another package lands, though the value object never changes identity"
+          test: "the landed set > moves once when another package lands, though the value object never changes identity"
           note: Human review confirmed this collected test exercises the declared defect surface; CI verifies collection, not behavioral equivalence.
     survivorRevisionIds: [revision-be86d57fae51c77c4039]
     sameCodePathEvidence:
@@ -2993,7 +2993,7 @@ retirements:
           test: "delivery reports — what a host does with kolu-server's word > a newer landing names what changed in the history; the same set again writes no line"
           note: Human review confirmed this collected test exercises the declared defect surface; CI verifies collection, not behavioral equivalence.
       - file: packages/client/src/agents/watchLanding.test.ts
-        test: "watchLanding > a first delivery or a change of the stack is not an update"
+        test: "the landed set > a first delivery or a change of the stack is not an update"
         lane: unit
         platforms:
           - linux
@@ -3002,7 +3002,7 @@ retirements:
           - reconciled-store
         reviewEvidence:
           file: packages/client/src/agents/watchLanding.test.ts
-          test: "watchLanding > a first delivery or a change of the stack is not an update"
+          test: "the landed set > a first delivery or a change of the stack is not an update"
           note: Human review confirmed this collected test exercises the declared defect surface; CI verifies collection, not behavioral equivalence.
     survivorRevisionIds: [revision-be86d57fae51c77c4039]
     sameCodePathEvidence:
@@ -5144,7 +5144,7 @@ retirements:
     defectSurface: [attention-alerts, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-0ca41432f06a1827cdd0]
+    survivorRevisionIds: [revision-2cfb2b553cd818f85de7]
     sameCodePathEvidence:
       file: packages/tests/features/attention-alerts.feature
       symbol: "Scenario: A finished agent you had opened reads as read after a deploy"
@@ -5448,6 +5448,19 @@ retirements:
       file: packages/tests/features/conductor-needs-you.feature
       symbol: "Scenario: A reply to a wake stays on screen once something newer is said"
       test: The same journey — answer a work's question on its card, read the wake's reply, send a message, see that reply still — with the promise reversed on purpose, because the folded line is gone. The scenario now asserts the reply is drawn whole and stays on screen after something newer is said; the step that opened the folded line went with the fold.
+  - id: revise-xyne-badge-flaky-tag
+    revisionId: revision-5ff5cea3e93fef1e1167
+    action: revised
+    status: landed
+    promise: A mocked Xyne session lights the tile chrome with the waiting badge
+    defectSurface: [xyne, agent-status]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-83afd996fa4c09f6d23a]
+    sameCodePathEvidence:
+      file: packages/tests/features/xyne.feature
+      symbol: "Scenario: Tile chrome lights up with the Xyne badge"
+      test: Same scenario, same steps; it carries the @flaky-2440 tag that names it as the only scenario the Solid-diagnostics lane may retry (juspay/kolu#2440).
   - id: revise-be8884ea3daf7fd98484
     revisionId: revision-be8884ea3daf7fd98484
     action: revised
@@ -5539,3 +5552,55 @@ retirements:
       file: packages/tests/features/conductor-away.feature
       symbol: "Scenario: Turning Away off writes one summary of what happened"
       test: Every step of this revision is still asserted on the same journey. The survivor expects the held question in the summary by the words it was asked in, which is how every wait on the human is named, rather than by its short header.
+  - id: revise-host-strip-desktop-viewport
+    revisionId: revision-5b7fd1f78f7068f9e678
+    action: revised
+    status: landed
+    promise: Two pool hosts both seat as chips at desktop width
+    defectSurface: [hosts, layout]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-50ff9ac63318e70c7e76]
+    sameCodePathEvidence:
+      file: packages/tests/features/host-strip.feature
+      symbol: "Scenario: Two pool hosts both seat as chips at desktop width"
+      test: Same scenario, same assertions on the same journey. One arrange step is added ahead of them — the viewport is resized to 1920x1080 — so the desktop width the chip row is measured against is set by the scenario rather than inherited from the harness default the prose named.
+  - id: revise-shipped-build-terminal-input
+    revisionId: revision-d70f9e19be63c143c304
+    action: revised
+    status: landed
+    promise: Terminal accepts input
+    defectSurface: [terminal-lifecycle, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-d8db7712144dc9599af5]
+    sameCodePathEvidence:
+      file: packages/tests/features/terminal.feature
+      symbol: "Scenario: Terminal accepts input"
+      test: Same scenario, same steps, same assertions. It gains the `@shipped-build` tag, which also runs it in `ci::e2e-prod` on the production build, as the set's proof that the shipped build boots, connects and opens a terminal that takes input.
+  - id: revise-shipped-build-deploy-reload
+    revisionId: revision-0ca41432f06a1827cdd0
+    action: revised
+    status: landed
+    promise: A finished agent you had opened reads as read after a deploy
+    defectSurface: [attention-alerts, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-2cfb2b553cd818f85de7]
+    sameCodePathEvidence:
+      file: packages/tests/features/attention-alerts.feature
+      symbol: "Scenario: A finished agent you had opened reads as read after a deploy"
+      test: Same scenario, same steps, same assertions. It gains the `@shipped-build` tag, which also runs it in `ci::e2e-prod` on the production build, as the set's proof that the shipped build survives an upgrade (a deploy under the open page, then Reload onto the new build).
+  - id: revise-fit-width-wide-terminal-window
+    revisionId: revision-1c797b2a482de64364fa
+    action: revised
+    status: landed
+    promise: Fit width fits a wide terminal, and the choice survives a view switch
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-0b08d577e3df89bd524a]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-live-terminals.feature
+      symbol: "Scenario: Fit width fits a wide terminal, and the choice survives a view switch"
+      test: Same scenario, same steps, same assertions. Its window is 1280 wide instead of 1440, so the pane (about 570px) is narrower than 80 base-font columns on every renderer; at 1440 the 730px pane fit 80 columns on macOS's fractional cell, and the terminal it calls wide was not.

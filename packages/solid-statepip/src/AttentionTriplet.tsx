@@ -29,7 +29,8 @@
  *  the same discipline the retired pills followed. Segments hide at zero; the
  *  whole triplet renders nothing when all three are zero. */
 
-import { type Component, type JSX, Show } from "solid-js";
+import { type Component, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   ACTIVE_COUNT_CLASS,
   NEEDS_YOU_PILL_CLASS,
@@ -158,7 +159,7 @@ export const AttentionTriplet: Component<{
   return (
     <Show when={active() > 0 || props.asking > 0 || unseen() > 0}>
       <span
-        class={`inline-flex shrink-0 items-center gap-1${props.class ? ` ${props.class}` : ""}`}
+        class={["inline-flex shrink-0 items-center gap-1", props.class]}
         data-testid="attention-triplet"
       >
         <Show when={active() > 0}>

@@ -20,12 +20,14 @@
  *  can't give. `.testlib.ts` is test-only: dropped from the build fileset and not
  *  matched by the vitest `*.test.ts` include. */
 
+import type { PadiTerminal } from "@kolu/padi-client/surface";
 import { Stream } from "effect";
 import {
   decodeHostKey,
   encodeHostKey,
   type HostKey,
 } from "kolu-common/hostKey";
+import type { TerminalId } from "kolu-common/surface";
 import { type Accessor, createSignal, onCleanup } from "solid-js";
 import { groundActiveHost } from "../host/groundActive";
 
@@ -60,24 +62,53 @@ export function resetWireLog(): void {
   wireLog.clear();
 }
 
+/** What one host's wire SERVES, when a case seeds it ({@link seedCensus}): the
+ *  terminal ids, each a live top-level record. Empty for a host nothing seeded
+ *  — the inert default the retention cases pin. */
+const censuses = new Map<string, readonly TerminalId[]>();
+
+/** Give `host` a census: these ids, in this order, each an ACTIVE top-level
+ *  terminal, served the moment the host's wire opens. A seeded host also reads
+ *  SETTLED (`pending()` false), so its boot pick can answer — which is what
+ *  makes its view state fold a derived landing. Seed BEFORE
+ *  {@link addHost}: the keys stream serves one frame when the scope opens it.
+ *  Cleared by {@link resetHosts}. */
+export function seedCensus(host: HostKey, ids: readonly TerminalId[]): void {
+  censuses.set(encodeHostKey(host), ids);
+}
+
+/** One seeded terminal as the wire carries it — ACTIVE (not parked, so
+ *  `tileTerminalOf` keeps it) and top-level (`parentId` null, so it is a
+ *  tile). The three fields every census reading in this fixture's path
+ *  touches; the rest of `PadiTerminal` is not read here. */
+const seededRecord = (id: TerminalId): PadiTerminal =>
+  ({ id, state: "active", parentId: null }) as unknown as PadiTerminal;
+
 /** A stubbed cell/collection subscription, instrumented for lifecycle. Called
  *  during `createHostWire`, i.e. INSIDE the host's `scopedByEntry` owner, so its
  *  `onCleanup` counts a real membership-exit teardown. Carries the tiny read
- *  surface `createHostWire`'s consumers touch (`byKey`/`value`/`pending`/…), all
- *  benign no-ops — this fixture pins the retention lifecycle, not wire values. */
+ *  surface `createHostWire`'s consumers touch (`byKey`/`value`/`pending`/…):
+ *  benign no-ops for an unseeded host — this fixture pins the retention
+ *  lifecycle, not wire values — and this host's seeded census for a seeded one.
+ *
+ *  `sub` is a function carrying a `pending`, because both faces are read
+ *  through it: `wire.<member>.sub(…)` subscribes, and the boot pick asks
+ *  `wire.session.sub.pending()`. */
 function instrumentedSub(hostKey: string): Record<string, unknown> {
   wireLifecycle(decodeHostKey(hostKey)).opened++;
   onCleanup(() => {
     wireLifecycle(decodeHostKey(hostKey)).disposed++;
   });
+  const seeded = censuses.get(hostKey);
   return {
-    byKey: () => undefined,
+    byKey: (id: TerminalId) =>
+      seeded?.includes(id) === true ? () => seededRecord(id) : undefined,
     value: () => undefined,
-    sub: () => () => {},
-    pending: () => true,
+    sub: Object.assign(() => () => {}, { pending: () => seeded === undefined }),
+    pending: () => seeded === undefined,
     error: () => undefined,
     complete: () => false,
-    keys: () => [],
+    keys: () => seeded ?? [],
   };
 }
 
@@ -99,11 +130,13 @@ export const mockPadiMap = {
     const cell = { use: () => instrumentedSub(k) };
     // The `terminals` collection also exposes the un-enrolled keys-stream ref
     // `createHostWire` now reaches (`entry.collections.terminals.unenrolledKeys`,
-    // fed to `unenrolledStreamCall`) — a `Stream` that never yields, like the old
-    // `mockPadiRpcOf`'s `terminals.keys` stub it replaces.
+    // fed to `unenrolledStreamCall`) — this host's seeded census as one frame,
+    // then open forever; a `Stream` that never yields at all for a host no
+    // case seeded, like the old `mockPadiRpcOf`'s `terminals.keys` stub it
+    // replaces.
     const collection = {
       use: () => instrumentedSub(k),
-      unenrolledKeys: () => idleKeysStream(),
+      unenrolledKeys: () => keysStream(k),
     };
     return {
       cells: { session: cell, roster: cell, activityFeed: cell },
@@ -133,12 +166,18 @@ export const mockGroundedActiveHost = (active: Accessor<HostKey>) => () =>
   groundActiveHost(active(), mockPadiMap.entries.use().keys());
 
 /** The mock `terminals.keys` stream `createHostWire` opens through
- *  `unenrolledStreamCall`: it yields nothing and stays OPEN, so the subscription
- *  neither carries ids nor ENDS. Staying open matters — a stream that reached its
- *  typed end here would latch `complete` on the retained sub, which is a different
- *  fact from the one these tests pin (lifecycle: opened once, disposed on
- *  membership exit). */
-const idleKeysStream = (): Stream.Stream<never> => Stream.never;
+ *  `unenrolledStreamCall`. For a host no case seeded it yields nothing and
+ *  stays OPEN, so the subscription neither carries ids nor ENDS. Staying open
+ *  matters — a stream that reached its typed end here would latch `complete`
+ *  on the retained sub, which is a different fact from the one those tests pin
+ *  (lifecycle: opened once, disposed on membership exit). A SEEDED host gets
+ *  its census as one frame and then the same open tail. */
+const keysStream = (hostKey: string): Stream.Stream<TerminalId[]> => {
+  const seeded = censuses.get(hostKey);
+  if (seeded === undefined) return Stream.never;
+  const frame: TerminalId[] = [...seeded];
+  return Stream.concat(Stream.succeed(frame), Stream.never);
+};
 
 /** Add a host to `entries` (idempotent) — a switch's ADD-AS-MEMBER half. */
 export function addHost(host: HostKey): void {
@@ -153,8 +192,9 @@ export function removeHost(host: HostKey): void {
   setMembers((m) => m.filter((x) => x !== k));
 }
 
-/** Empty `entries` — disposes every per-host owner (membership exit). Call it in
- *  `beforeEach` for clean per-test isolation. */
+/** Empty `entries` — disposes every per-host owner (membership exit) — and drop
+ *  every seeded census. Call it in `beforeEach` for clean per-test isolation. */
 export function resetHosts(): void {
   setMembers([]);
+  censuses.clear();
 }

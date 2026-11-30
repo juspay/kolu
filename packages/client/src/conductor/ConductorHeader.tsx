@@ -15,7 +15,7 @@
  *  acts on its own press. */
 
 import type { ConductorRow, ConductorState } from "kolu-common/conductor";
-import { type Component, createEffect, createSignal, Show } from "solid-js";
+import { type Component, createSignal, Show } from "solid-js";
 import Tip from "../ui/Tip";
 import { isDesktop } from "../useMobile";
 import ConductorMenu from "./ConductorMenu";
@@ -41,10 +41,12 @@ const ConductorHeader: Component<{
   /** Opens the sign-in row from the menu's `Sign in…` / `Sign in again…`. */
   onSignIn: () => void;
 }> = (props) => {
-  let modelRef!: HTMLButtonElement;
-  let menuRef!: HTMLButtonElement;
-  const [settingsOpen, setSettingsOpen] = createSignal(false);
-  const [menuOpen, setMenuOpen] = createSignal(false);
+  // Both triggers as SIGNALS, handed to their popovers as READS: a bare
+  // identifier prop is compiled to a snapshot taken when the popover is
+  // created, so a plain `let` would anchor a panel to whatever the variable
+  // held at that instant — `undefined` for a trigger built later.
+  const [modelEl, setModelEl] = createSignal<HTMLButtonElement>();
+  const [menuEl, setMenuEl] = createSignal<HTMLButtonElement>();
   // BOTH POPOVERS WITHDRAW WHEN THE PANE GOES BEHIND A HOST TAB. They are
   // PORTALLED to the document, so they are not hidden by the pane's own
   // `content-visibility` — an open `⋯` panel would stay on screen over
@@ -52,12 +54,18 @@ const ConductorHeader: Component<{
   // is no longer the view. Closing them is the retained pane's side of the
   // bargain: everything IN the pane is kept, everything it put on top of the
   // page is taken back.
+  //
+  // Each flag is EDITABLE STATE RESET BY A SOURCE, which is what the
+  // function form of `createSignal` is: the press writes it, and the pane
+  // going behind a tab takes it back in that same flush — no effect closing
+  // them one pass later.
   const shown = useShown();
-  createEffect(() => {
-    if (shown()) return;
-    setSettingsOpen(false);
-    setMenuOpen(false);
-  });
+  const [settingsOpen, setSettingsOpen] = createSignal<boolean>(
+    (prev) => shown() && (prev ?? false),
+  );
+  const [menuOpen, setMenuOpen] = createSignal<boolean>(
+    (prev) => shown() && (prev ?? false),
+  );
   const usage = () => props.state.usage;
   const identity = () => props.state.identity;
   const conductor = useConductor();
@@ -151,7 +159,7 @@ const ConductorHeader: Component<{
           centre line. The affordance has to be free of the layout. */}
       <button
         type="button"
-        ref={modelRef}
+        ref={setModelEl}
         data-testid="conductor-model"
         class="text-fg-3 hover:text-fg underline decoration-dashed decoration-edge-bright underline-offset-[3px] cursor-pointer truncate max-w-[14rem]"
         onClick={() => setSettingsOpen(!settingsOpen())}
@@ -170,16 +178,17 @@ const ConductorHeader: Component<{
           type="button"
           role="switch"
           data-testid="conductor-away"
-          aria-checked={away() !== null}
+          aria-checked={away() === null ? "false" : "true"}
           aria-label="Away"
           // ON is the conductor's own theme token, filled; OFF is the
           // outline every quiet chip on this row wears. No hex here: a raw
           // colour is one that is wrong in one of the two themes.
-          class={`cursor-pointer rounded-full border px-2 py-px ${
+          class={[
+            "cursor-pointer rounded-full border px-2 py-px",
             away() === null
               ? "border-edge text-fg-3 hover:text-fg"
-              : "border-conductor bg-conductor font-semibold text-surface-0"
-          }`}
+              : "border-conductor bg-conductor font-semibold text-surface-0",
+          ]}
           onClick={() => conductor.setAway(away() === null)}
         >
           Away
@@ -250,10 +259,10 @@ const ConductorHeader: Component<{
       <Tip class="flex items-center" label="Conversation menu">
         <button
           type="button"
-          ref={menuRef}
+          ref={setMenuEl}
           data-testid="conductor-menu"
           aria-haspopup="menu"
-          aria-expanded={menuOpen()}
+          aria-expanded={menuOpen() ? "true" : "false"}
           class="text-fg-3 hover:text-fg cursor-pointer px-1 text-base/4"
           onClick={() => setMenuOpen(!menuOpen())}
         >
@@ -262,13 +271,13 @@ const ConductorHeader: Component<{
       </Tip>
       <ConductorSettings
         options={props.state.options}
-        triggerRef={modelRef}
+        triggerRef={modelEl()}
         open={settingsOpen()}
         onOpenChange={setSettingsOpen}
       />
       <ConductorMenu
         rows={props.rows}
-        triggerRef={menuRef}
+        triggerRef={menuEl()}
         open={menuOpen()}
         onOpenChange={setMenuOpen}
         working={props.state.phase === "working"}

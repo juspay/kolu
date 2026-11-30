@@ -12,10 +12,10 @@
  * NO live terminal.
  */
 
+import { installResizeObserver } from "@kolu/solid-test-setup/fakes";
 import type { ITheme } from "@xterm/xterm";
 import type { TerminalId } from "kolu-common/surface";
-import type { Component, JSX } from "solid-js";
-import { render } from "solid-js/web";
+import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const MAIN = "dormant-main" as TerminalId;
@@ -25,13 +25,10 @@ const SUB = "dormant-sub" as TerminalId;
  *  mounts once (metas are plain objects, so there is no reactive source to nudge). */
 const h = vi.hoisted(() => ({ dormant: new Set<string>() }));
 
-vi.mock("@corvu/resizable", () => {
-  type Bag = { children?: JSX.Element } & Record<string, unknown>;
-  const Root: Component<Bag> = (props) => <div>{props.children}</div>;
-  const Panel: Component<Bag> = (props) => <div>{props.children}</div>;
-  const Handle: Component<Bag> = () => <div data-testid="resize-handle" />;
-  return { default: Object.assign(Root, { Panel, Handle }) };
-});
+// THE REAL `@corvu-next/resizable`, over the shared recording observer: the
+// library measures its root through a `ResizeObserver` happy-dom does not
+// ship, and registers each panel in `onSettled`.
+installResizeObserver();
 
 vi.mock(import("@kolu/padi-client/surface"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -63,7 +60,6 @@ vi.mock("./useSubPanel", () => ({
       refocusNonce: 0,
     }),
     setPanelSize: vi.fn(),
-    expandPanel: vi.fn(),
     expandAndFocusPanel: vi.fn(),
     collapsePanel: vi.fn(),
     selectSubTab: vi.fn(),

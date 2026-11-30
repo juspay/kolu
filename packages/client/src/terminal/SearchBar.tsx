@@ -10,11 +10,10 @@ import {
   type Component,
   createEffect,
   createSignal,
-  type JSX,
-  on,
   onCleanup,
   Show,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { ChevronDownIcon, ChevronUpIcon, CloseIcon } from "../ui/Icons";
 import { surface } from "../ui/Surface";
 import Tip from "../ui/Tip";
@@ -59,38 +58,73 @@ const SearchBar: Component<{
    *  the owner register the jump as user scroll intent (#1272). */
   onNavigate?: () => void;
 }> = (props) => {
-  let inputRef!: HTMLInputElement;
+  // A SIGNAL-BACKED REF, not a `let`: the input lives inside the `<Show>`
+  // below, so a closed bar has no input at all — a plain binding would keep
+  // the detached one and hand it to the focus effect and to the Enter key's
+  // `activeElement` test for as long as the bar is mounted.
+  const [inputEl, setInputEl] = createSignal<HTMLInputElement>();
+  /** The input's ref, AND its clear: a ref callback may not register its own
+   *  cleanup (`CLEANUP_IN_FORBIDDEN_SCOPE` — "register it in the factory that
+   *  returns the ref"), so the factory is called where the element is built,
+   *  under the `<Show>`'s own scope, and the signal empties with it. */
+  const inputRef = (): ((el: HTMLInputElement) => void) => {
+    onCleanup(() => setInputEl(undefined));
+    return setInputEl;
+  };
   const [query, setQuery] = createSignal("");
-  const [resultIndex, setResultIndex] = createSignal(-1);
-  const [resultCount, setResultCount] = createSignal(0);
+  /** THE OPENING THE COUNTS BELONG TO: one addon, one open. */
+  const opening = () => ({ open: props.open, addon: props.searchAddon });
+  // DERIVED, never reset from an effect: a bar that reopens, and a bar whose
+  // xterm was rebuilt under it, paints "nothing found yet" in its FIRST pass
+  // instead of the dead session's numbers and a correction behind them. The
+  // live addon speaks for the label again through the subscription below,
+  // whose writes stand until the next opening.
+  const [resultIndex, setResultIndex] = createSignal<number>(() => {
+    opening();
+    return -1;
+  });
+  const [resultCount, setResultCount] = createSignal<number>(() => {
+    opening();
+    return 0;
+  });
 
-  const disposable = props.searchAddon.onDidChangeResults(
-    (e: ISearchResultChangeEvent) => {
-      setResultIndex(e.resultIndex);
-      setResultCount(e.resultCount);
+  // The addon is the tile's xterm instance's: a rebuilt xterm hands this same
+  // mounted component a NEW addon (the `<Show>` in `Terminal.tsx` is not
+  // keyed), so the result subscription follows the prop and the old one is
+  // disposed with it.
+  createEffect(
+    () => props.searchAddon,
+    (addon) => {
+      const disposable = addon.onDidChangeResults(
+        (e: ISearchResultChangeEvent) => {
+          setResultIndex(e.resultIndex);
+          setResultCount(e.resultCount);
+        },
+      );
+      return () => disposable.dispose();
     },
   );
-  onCleanup(() => disposable.dispose());
 
-  // Focus input when opened; clear decorations when closed
+  // Focus the input the opening put on screen. The ELEMENT is the compute's,
+  // so the effect waits for the `<Show>` to mount it and never reaches for a
+  // detached one; an xterm rebuild hands this same mounted bar a new addon
+  // and leaves both facts alone, so what the person has typed is not
+  // selected away under them.
   createEffect(
-    on(
-      () => props.open,
-      (open) => {
-        if (open) {
-          // rAF: input is inside <Show> and may not be in DOM yet when the effect runs
-          requestAnimationFrame(() => {
-            inputRef?.focus();
-            inputRef?.select();
-          });
-        } else {
-          props.searchAddon.clearDecorations();
-          setResultIndex(-1);
-          setResultCount(0);
-        }
-      },
-    ),
+    () => (props.open ? inputEl() : undefined),
+    (el) => {
+      el?.focus();
+      el?.select();
+    },
   );
+
+  // The decorations belong to one addon and one opening, so they are dropped
+  // whenever either fact moves — the close, and an addon swap, so a replaced
+  // xterm never shows the matches of the one it replaced. A DOM act on the
+  // addon's own overlay, writing no reactive state.
+  createEffect(opening, ({ addon }) => {
+    addon.clearDecorations();
+  });
 
   function findNext() {
     const q = query();
@@ -141,7 +175,7 @@ const SearchBar: Component<{
       }
 
       // Enter = next, Shift+Enter = previous
-      if (e.key === "Enter" && document.activeElement === inputRef) {
+      if (e.key === "Enter" && document.activeElement === inputEl()) {
         e.preventDefault();
         if (e.shiftKey) findPrevious();
         else findNext();
@@ -157,7 +191,7 @@ const SearchBar: Component<{
         class={`absolute top-1 right-3 z-10 flex items-center gap-1.5 ${chrome.class} px-2 py-1.5`}
       >
         <input
-          ref={inputRef}
+          ref={inputRef()}
           type="text"
           placeholder="Find…"
           class="bg-surface-2 text-fg text-sm rounded-lg px-2 py-1 w-48 outline-none border border-edge focus:border-accent"

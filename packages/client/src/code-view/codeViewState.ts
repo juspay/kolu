@@ -23,7 +23,7 @@ import {
   createBrowser,
   DEFAULT_MAX_ENTRIES,
 } from "@kolu/solid-browser";
-import type { Accessor } from "solid-js";
+import { type Accessor, untrack } from "solid-js";
 
 /** A spot in the Code tab's navigable space — the unit `@kolu/solid-browser`'s
  *  history records. `mode` is the All/Local/Branch sub-view, carried *inside*
@@ -116,21 +116,39 @@ export function createCodeHistories<K>(): CodeHistories<K> {
   };
 }
 
+/** A PLAN WITH NOTHING TO WRITE — what either home answers with when there
+ *  is no place to write to, or the record already says what was asked for.
+ *  One shared constant so a caller may compare against it. */
+export const NO_WRITE = (): void => {};
+
 /** The five history verbs of {@link CodeViewState}, over whichever stack is
  *  the place's NOW — `null` while there is no owner to have one (no pane),
- *  where every verb answers "nowhere to go". */
+ *  where every verb answers "nowhere to go".
+ *
+ *  `browser` MAY read reactive state, and a home keyed on focus does: the
+ *  recording verb is PLANNED, so the lookup happens where the caller asks for
+ *  the plan — a handler, or an effect's COMPUTE — and what the effect phase
+ *  runs is the write alone. That lookup is SAMPLED: a plan taken in a compute
+ *  must not enrol that computation in the place it is about to write, which
+ *  is a cycle Solid reports as EFFECT_WRITES_OWN_SOURCE. The two ENABLEMENT
+ *  accessors are read in JSX and call `browser` TRACKED, exactly as the two
+ *  navigating verbs do, so a home keyed on live focus re-reads them when the
+ *  key moves. */
 export function codeHistoryVerbs(
   browser: () => Browser<BrowserLocation> | null,
 ): Pick<
   CodeViewState,
-  | "recordNavigation"
+  | "planNavigation"
   | "navigateBack"
   | "navigateForward"
   | "canNavigateBack"
   | "canNavigateForward"
 > {
   return {
-    recordNavigation: (loc) => browser()?.navigate(loc),
+    planNavigation: (loc) => {
+      const stack = untrack(browser);
+      return () => stack?.navigate(loc);
+    },
     navigateBack: () => browser()?.back() ?? null,
     navigateForward: () => browser()?.forward() ?? null,
     canNavigateBack: () => browser()?.canBack() ?? false,
@@ -148,7 +166,26 @@ export type SelectedFiles = NonNullable<
  *  mutation: the deselect arm drops the mode's key rather than writing
  *  `undefined` into it (an optional key on the wire refuses a present-but-
  *  undefined value), and an emptied map is `undefined` — absence is the only
- *  spelling of "no selection". */
+ *  spelling of "no selection".
+ *
+ *  `files` MUST BE A PLAIN SNAPSHOT, never a store's own map: the decision
+ *  below reads the map's leaves (`mode in cur`, `cur[mode]`, the rest spread),
+ *  and both homes copy their record before handing it in
+ *  (`conductor/workCodeView.ts`'s `plainView`,
+ *  `right-panel/useRightPanel.ts`'s `plainRecord`) so the leaves a write
+ *  compares against are its own values and not a proxy it would have to read
+ *  again while writing.
+ *
+ *  The rebuilt map is the DECISION, not necessarily the write: a home whose
+ *  record lives in a store writes the one leaf it names, and reads this result
+ *  only to tell "unchanged" from "the last selection went away" (`undefined`).
+ *
+ *  ONE DIRECTION. The snapshot flows in, the decision flows out, and the
+ *  home's write callback is read DOWNSTREAM of it — snapshot → decision →
+ *  the one leaf written. Nothing reads this result back into `files`: the
+ *  next decision reads the record again, never this map. A home that fed its
+ *  own output back in would be building a cycle, which 2.0.4 does not report
+ *  — it crashes. */
 export function selectionWith(
   files: SelectedFiles | undefined,
   mode: CodeTabView,
@@ -178,11 +215,30 @@ export interface CodeViewState {
   readonly setCodeMode: (mode: CodeTabView) => void;
   /** The file selected in `mode`, repo-relative, or `null`. */
   readonly selectedFile: (mode: CodeTabView) => string | null;
-  /** Select `path` in `mode`; `null` drops the mode's selection. */
-  readonly setSelectedFile: (mode: CodeTabView, path: string | null) => void;
-  /** Record a visit — idempotent on mode+path. Records only; the selected
-   *  file stays the render truth. */
-  readonly recordNavigation: (loc: BrowserLocation) => void;
+  /** PLAN a selection: `path` in `mode`, `null` to drop the mode's. Every
+   *  read the write needs — which place this is, and the record the next one
+   *  is built from — is made HERE, and what comes back is the write alone.
+   *
+   *  Two phases reach a selection: a click, which plans and runs in one
+   *  breath, and the open controller's landing, which plans in its effect's
+   *  COMPUTE and runs the write in the effect's callback. That is why there
+   *  is no eager `setSelectedFile`: a verb that read its place in the effect
+   *  phase would be STRICT_READ_UNTRACKED, and a home holding a plain mirror
+   *  to dodge that hides the finding rather than repairing it
+   *  (`CHEATSHEET.md` § Diagnostics: "extract values in the compute phase").
+   *
+   *  A plan is a POINT-IN-TIME decision: it is made for the place as it
+   *  stands when it is planned, and running it later writes what was
+   *  decided then. Plan in the pass you mean to write in. */
+  readonly planSelectedFile: (
+    mode: CodeTabView,
+    path: string | null,
+  ) => () => void;
+  /** PLAN a visit — idempotent on mode+path. Records only; the selected file
+   *  stays the render truth. Same two phases as {@link planSelectedFile}:
+   *  which stack the visit lands in is read here, the write is what comes
+   *  back. */
+  readonly planNavigation: (loc: BrowserLocation) => () => void;
   /** Step back / forward, returning the location to re-apply, or `null`. */
   readonly navigateBack: () => BrowserLocation | null;
   readonly navigateForward: () => BrowserLocation | null;

@@ -69,7 +69,13 @@ function Shell() {
             transport status alone is how a stopped `serverStats` would render as
             a frozen panel under a green light. */}
         <span
-          class={`dot ${conn.readout().status === "live" ? "ok" : "warn"}`}
+          class={[
+            "dot",
+            {
+              ok: conn.readout().status === "live",
+              warn: conn.readout().status !== "live",
+            },
+          ]}
         />
         <span class="muted" title={statusDetail()}>
           {STATUS_LABEL[conn.readout().status]}

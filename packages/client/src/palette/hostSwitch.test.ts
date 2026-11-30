@@ -36,14 +36,30 @@ async function freshTrail(): Promise<void> {
   sessionStorage.clear();
   vi.resetModules();
   vi.doMock("../wire", async () => {
-    const { createSignal, createMemo, createRoot } = await import("solid-js");
+    const { createSignal, createMemo, createRoot, flush } = await import(
+      "solid-js"
+    );
+    // The REGISTRY of this module generation — the same instance the rebuilt
+    // trail registers with (a hoisted import would belong to the previous one).
+    const { hostSeated } = await import("../host/hostSeat");
     const [active, setActive] = createSignal<HostKey>({ kind: "local" });
-    bag.setActive = (h: HostKey) => setActive(h);
+    // THE SEAT, as wire.ts spells it: write the active-host pref, then announce
+    // the switch — synchronously, and only on a real host change.
+    bag.setActive = (h: HostKey) => {
+      const enc = encodeHostKey(h);
+      const switched = enc !== encodeHostKey(active());
+      setActive(h);
+      if (switched) hostSeated(enc);
+      flush();
+    };
     return {
-      // The trail keys on the ENCODED memo, as wire.ts exposes it.
       encActiveHost: createRoot(() =>
         createMemo(() => encodeHostKey(active())),
       ),
+      // The boot entry is seeded off THIS, as wire.ts exposes it: what the
+      // active-host pref's stored string parsed to — this tab was wiped, so
+      // the local default.
+      encBootHost: "local",
       // Every pool host reads connected — the row's status text, not the rank.
       padiMap: { entry: () => ({ state: () => ({ kind: "connected" }) }) },
     };

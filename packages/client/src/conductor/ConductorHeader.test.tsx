@@ -30,8 +30,8 @@ import {
   type ConductorState,
 } from "kolu-common/conductor";
 import { Effect } from "effect";
-import { createSignal } from "solid-js";
-import { render } from "solid-js/web";
+import { createSignal, flush } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ConductorHeader from "./ConductorHeader";
 import { compactsTip } from "./compactsTip";
@@ -93,13 +93,13 @@ function mount(
   document.body.append(root);
   dispose = render(
     () => (
-      <Shown.Provider value={shown}>
+      <Shown value={shown}>
         <ConductorHeader
           state={{ ...DEFAULT_CONDUCTOR_STATE, phase: "idle", ...over }}
           rows={ROWS}
           onSignIn={() => verbs.signIn()}
         />
-      </Shown.Provider>
+      </Shown>
     ),
     root,
   );
@@ -114,6 +114,7 @@ function mount(
 
 const open = (at: (testid: string) => HTMLElement | undefined): void => {
   at("conductor-menu")?.click();
+  flush();
 };
 
 describe("the header's ⋯", () => {
@@ -141,7 +142,45 @@ describe("the header's ⋯", () => {
     expect(at("conductor-menu-panel")).toBeDefined();
 
     setShown(false);
+    flush();
     expect(at("conductor-menu-panel")).toBeUndefined();
+  });
+
+  it("closes BOTH popovers in the hiding's own flush, three rounds over", () => {
+    // Both flags follow `shown()`: the hide is the source that resets them,
+    // so one flush of the hiding write leaves neither panel on the page —
+    // and re-showing the pane opens nothing by itself.
+    const [shown, setShown] = createSignal(true);
+    const { at } = mount({}, shown);
+    for (const round of [1, 2, 3]) {
+      at("conductor-menu")?.click();
+      at("conductor-model")?.click();
+      flush();
+      expect(at("conductor-menu-panel"), `round ${round} menu`).toBeDefined();
+      expect(at("conductor-settings"), `round ${round} settings`).toBeDefined();
+
+      setShown(false);
+      flush();
+      expect(
+        at("conductor-menu-panel"),
+        `round ${round} menu gone`,
+      ).toBeUndefined();
+      expect(
+        at("conductor-settings"),
+        `round ${round} settings gone`,
+      ).toBeUndefined();
+
+      setShown(true);
+      flush();
+      expect(
+        at("conductor-menu-panel"),
+        `round ${round} stays shut`,
+      ).toBeUndefined();
+      expect(
+        at("conductor-settings"),
+        `round ${round} stays shut`,
+      ).toBeUndefined();
+    }
   });
 
   it("wipes only after the confirm step", () => {
@@ -149,12 +188,14 @@ describe("the header's ⋯", () => {
     open(at);
 
     at("conductor-menu-new-session")?.click();
+    flush();
     // The first press ARMS. Nothing is gone yet, and the pair that can undo
     // the decision is on screen.
     expect(verbs.clearSession).not.toHaveBeenCalled();
     expect(at("conductor-menu-new-session-cancel")).toBeDefined();
 
     at("conductor-menu-new-session-confirm")?.click();
+    flush();
     expect(verbs.clearSession).toHaveBeenCalledTimes(1);
     // The WIPE, never the divider-and-carry-on verb beside it.
     expect(verbs.newSession).not.toHaveBeenCalled();
@@ -172,6 +213,7 @@ describe("the header's ⋯", () => {
     const stop = working.at("conductor-menu-stop");
     expect(stop).toBeDefined();
     stop?.click();
+    flush();
     expect(verbs.cancel).toHaveBeenCalledTimes(1);
   });
 
@@ -203,6 +245,7 @@ describe("the header's ⋯", () => {
     const door = inside.at("conductor-menu-signin");
     expect(door?.textContent).toBe("Sign in again…");
     door?.click();
+    flush();
     expect(verbs.signIn).toHaveBeenCalledTimes(1);
   });
 
@@ -210,6 +253,7 @@ describe("the header's ⋯", () => {
     const { at } = mount();
     open(at);
     at("conductor-menu-copy")?.click();
+    flush();
 
     expect(writeTextToClipboard).toHaveBeenCalledOnce();
     const text = writeTextToClipboard.mock.calls[0]?.[0] ?? "";
@@ -250,6 +294,65 @@ describe("the header's ⋯", () => {
     // whole answer to the question this section gets opened with.
     expect(rows[1]?.textContent).toContain("the token expired");
     expect(panel?.textContent).toContain("plus the agent's own");
+  });
+});
+
+/** BOTH PANELS OPEN FROM THEIR OWN TRIGGER — the element, not `undefined`.
+ *
+ *  A trigger handed to a child as a bare `let` is compiled to a SNAPSHOT
+ *  taken when the child is created, so the panel would anchor to nothing and
+ *  `useAnchoredPopover` would never write a position: the panel's style would
+ *  carry no `top`, no `left` and no `right`, and it would sit at the
+ *  viewport's origin over the conversation. Each trigger is a signal read, so
+ *  the panel is placed from that button's own box. */
+describe("the header's popovers anchor to their triggers", () => {
+  /** Lay a button out: happy-dom measures nothing, so the box is given. */
+  const box = (el: HTMLElement, rect: { left: number; top: number }): void => {
+    Object.defineProperty(el, "getBoundingClientRect", {
+      configurable: true,
+      value: () => ({
+        x: rect.left,
+        y: rect.top,
+        left: rect.left,
+        top: rect.top,
+        right: rect.left + 80,
+        bottom: rect.top + 20,
+        width: 80,
+        height: 20,
+        toJSON: () => ({}),
+      }),
+    });
+  };
+
+  it("places the ⋯ menu under the ⋯ button", () => {
+    const { at } = mount();
+    const trigger = at("conductor-menu");
+    expect(trigger).toBeDefined();
+    box(trigger as HTMLElement, { left: 300, top: 40 });
+
+    open(at);
+
+    const panel = at("conductor-menu-panel");
+    expect(panel).toBeDefined();
+    // `bottom-end`: under the trigger, right edges aligned.
+    expect(panel?.style.top).toBe("64px");
+    expect(panel?.style.right).toBe(`${window.innerWidth - 380}px`);
+  });
+
+  it("places the settings panel under the model button", () => {
+    const { at } = mount();
+    const trigger = at("conductor-model");
+    expect(trigger).toBeDefined();
+    box(trigger as HTMLElement, { left: 120, top: 40 });
+
+    trigger?.click();
+    flush();
+
+    const panel = at("conductor-settings");
+    expect(panel).toBeDefined();
+    // `bottom-start`: under the trigger, left edges aligned.
+    expect(panel?.style.top).toBe("64px");
+    expect(panel?.style.left).toBe("120px");
   });
 });
 

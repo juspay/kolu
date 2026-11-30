@@ -32,21 +32,19 @@ import type {
   ConductorToolRow,
   ConductorWorkAskRow,
 } from "kolu-common/conductor";
-import { Key } from "@solid-primitives/keyed";
 import type { WorkId } from "kolu-work";
 import {
   type Component,
-  createComputed,
   createContext,
   createEffect,
   createMemo,
   createSignal,
   For,
   Match,
-  on,
-  onMount,
+  onSettled,
   Show,
   Switch,
+  untrack,
   useContext,
 } from "solid-js";
 import ScrollToBottom from "../terminal/ScrollToBottom";
@@ -67,19 +65,21 @@ import {
   applyTranscriptScroll,
   pinTranscript,
   rememberTranscriptScroll,
-  showTranscriptDocument,
   transcriptPinned,
+  transcriptPlace,
   unpinTranscript,
-  WHOLE_TRANSCRIPT,
 } from "./transcriptScroll";
-import { type FileHolders, fileHolders } from "./namedFiles";
-import { chatScope } from "./chatScope";
+import type { FileHolders } from "./namedFiles";
+import { chatScope, shownDocument } from "./chatScope";
+import { sameFields } from "../sameItems";
+import { sameMembers } from "@kolu/surface/solid";
 import type { Turn } from "./turnWorks";
 import { useConductor } from "./useConductor";
 import { wakeHeadline, wakeWhen } from "./wake";
-import { useWorkMap } from "./useWorks";
+import { useFileHolders, useWorkMap } from "./useWorks";
 import WorkChip from "./WorkChip";
 import WorkQuestion from "./WorkQuestion";
+import { createWorkRecord } from "./workRecord";
 
 const NO_WORKS: ReadonlyArray<WorkId> = [];
 
@@ -95,19 +95,8 @@ interface Turns {
 }
 const TurnsContext = createContext<Turns>();
 
-const useTurns = (): Turns => {
-  const turns = useContext(TurnsContext);
-  if (turns === undefined)
-    throw new Error("a transcript row was drawn outside its transcript");
-  return turns;
-};
-
-/** The same works, in the same order: what keeps a row's chips from being
- *  redrawn on every streamed chunk of its turn. */
-const sameWorks = (
-  a: ReadonlyArray<WorkId>,
-  b: ReadonlyArray<WorkId>,
-): boolean => a.length === b.length && a.every((one, i) => one === b[i]);
+// `TurnsContext` has no default, so a row drawn outside its transcript throws
+// (`ContextNotFoundError`).
 
 /** A TURN'S WORKS, AS CHIPS, on a line of their own — the ones this browser
  *  has the record of. */
@@ -134,7 +123,7 @@ const TurnChips: Component<{ works: ReadonlyArray<WorkId> }> = (props) => {
  *  whether that is a row, a fold or a run of failures. A turn that starts
  *  with your message or a wake-up draws them there instead. */
 const TurnHead: Component<{ rows: ReadonlyArray<ConductorRow> }> = (props) => {
-  const turns = useTurns();
+  const turns = useContext(TurnsContext);
   const works = createMemo(
     () => {
       const first = props.rows[0];
@@ -143,8 +132,7 @@ const TurnHead: Component<{ rows: ReadonlyArray<ConductorRow> }> = (props) => {
       const turn = turns.turnOf(first.id);
       return turn.head === first.id ? turn.works : NO_WORKS;
     },
-    NO_WORKS,
-    { equals: sameWorks },
+    { equals: sameMembers },
   );
   return (
     <Show when={works().length > 0}>
@@ -162,7 +150,13 @@ const TurnHead: Component<{ rows: ReadonlyArray<ConductorRow> }> = (props) => {
  *  rather than an empty form: the row above it still says what was asked. */
 const ChatWorkQuestion: Component<{ row: ConductorWorkAskRow }> = (props) => {
   const works = useWorkMap();
-  const work = createMemo(() => works().get(props.row.work));
+  const held = createMemo(() => works().get(props.row.work), {
+    name: "chatWorkQuestion.record",
+  });
+  /** THE SNAPSHOT the form folds — the work's decisions read off the store
+   *  are a node per leaf of every one of them, and a work a conversation has
+   *  been asking about all week has hundreds. */
+  const work = createWorkRecord(held);
   return (
     <Show when={work()}>
       {(one) => (
@@ -199,10 +193,13 @@ const ConductorTranscript: Component<{
   const items = createMemo(() =>
     foldFailureRuns(foldToolRuns(foldNoticeRuns(props.rows))),
   );
-  /** Which work holds which file, built once per change of the works — what
-   *  the prose's file links read. The turns are the pane's (`props.turns`). */
+  /** The works themselves, as the re-place trigger below reads them: rows
+   *  arriving for a work are a reason to put the scroller back where it was. */
   const workMap = useWorkMap();
-  const holders = createMemo(() => fileHolders(workMap()));
+  /** Which work holds which file — what the prose's file links read. The
+   *  app's one index ({@link useFileHolders}), built work by work. The turns
+   *  are the pane's (`props.turns`). */
+  const holders = useFileHolders();
   const turns = () => props.turns;
   const turnsContext: Turns = {
     // Every row of `props.rows` has a turn, and every row drawn is one of
@@ -226,11 +223,14 @@ const ConductorTranscript: Component<{
     );
   };
 
-  // BEFORE the follow effect below, and that order is the fix: declared first,
-  // so Solid runs it first and the first follow check measures a container
-  // already at the reader's position instead of a fresh one at 0 (which it
-  // would correctly read as "scrolled far up" and refuse to move).
-  onMount(() => applyTranscriptScroll(scroller));
+  // The mount's own restore, once the first stable render has put the rows in
+  // the column. The follow effect below places the container too — on its
+  // first run, which is what a conversation that mounts with rows already in
+  // hand goes through — and both land on the same remembered place, so the
+  // two are idempotent with each other.
+  onSettled(() => {
+    applyTranscriptScroll(scroller, transcriptPlace(shownDocument()));
+  });
 
   /** New rows arrived while the reader was away from the end — what makes the
    *  pill's ring, so it says "there is something new down there" rather than
@@ -251,39 +251,72 @@ const ConductorTranscript: Component<{
     return `${rows.length}:${prose}`;
   });
 
-  /** How many times a row's prose DOM was rewritten. It matters for the one
-   *  rewrite no text change announces — a diagram landing, which grows the
-   *  row a second after its fence closed — and is harmless for the others (a
-   *  re-pin is idempotent). Its own dep of the follow effect below, and
-   *  deliberately NOT part of `signature`: the pill's "something new down
-   *  there" ring compares `signature`, and a diagram replacing its own source
-   *  is not new. Opening a **Details** writes no HTML and never bumps it, so
-   *  a press does not start re-pinning the view. */
-  const [redraws, setRedraws] = createSignal(0);
-  const noteRedrawn = () => setRedraws((n) => n + 1);
+  /** What the follow rule last ran against, as PLAIN values: the rewrite
+   *  report below is called from a user effect (`@kolu/solid-markdown`'s
+   *  `onRendered`), where reading reactive state is not allowed, and these
+   *  are the two facts it needs. Written at the top of the arm below, before
+   *  any of its exits. */
+  let following = { visible: false, pinned: false };
+  /** A row's prose DOM was rewritten — a chunk landing, a diagram growing
+   *  the row a second after its fence closed. The report RAISES A FLAG and
+   *  nothing else: one gesture rewrites every mounted prose row at once (the
+   *  reader opening marks the open file in each of them), and that is one
+   *  thing to answer, not one per row. No counter and no reactive write, so
+   *  a redraw re-runs nothing: the pill's "something new down there" ring
+   *  compares `signature`, and a diagram replacing its own source is not
+   *  new. Opening a **Details** writes no HTML and never reports, so a press
+   *  does not re-pin the view. */
+  let redrawn = false;
+  const noteRedrawn = () => {
+    redrawn = true;
+  };
+
+  /** DOM WORK ANSWERING DOM WORK, ONCE PER BATCH. The browser hands every
+   *  mutation of one checkpoint to this callback together, so the flag above
+   *  is drained — and a view that is following put back at the end of the
+   *  column the rewrites grew — with a single layout read and a single
+   *  scroll write, however many rows reported. The callback is outside the
+   *  graph: it reads and writes nothing reactive, and what it waits on is
+   *  the browser's own checkpoint (before paint), not a frame bought to hide
+   *  a tear.
+   *
+   *  THE FLAG IS WHAT KEEPS IT TO PROSE. Rows arriving, a class turning an
+   *  item on as the chat is pointed at a work and a **Details** opening all
+   *  mutate this subtree too; the follow effect below already answers the
+   *  ones that may move the view, and this must not place a second time for
+   *  them. The mount's own restore above has answered the first render, so
+   *  the flag starts clear. */
+  onSettled(() => {
+    redrawn = false;
+    const observer = new MutationObserver(() => {
+      if (!redrawn) return;
+      redrawn = false;
+      if (!placed || !following.visible || !following.pinned) return;
+      applyTranscriptScroll(scroller, null);
+    });
+    observer.observe(scroller, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+    return () => observer.disconnect();
+  });
 
   const shown = useShown();
-
-  /** WHICH DOCUMENT THE SCROLLER SHOWS — set here, above the follow effect,
-   *  and NOT behind the effect's `visible` guard: the pane showing a work's
-   *  chat is true whether or not anybody is looking at it, and the scroller's
-   *  place belongs to that document from the moment it is the one shown. */
-  createComputed(() =>
-    showTranscriptDocument(chatScope()?.id ?? WHOLE_TRANSCRIPT),
-  );
 
   /** The document the container was last put at the place of. `undefined`
    *  until the first run, so the mount's restore is not repeated. */
   let atDocument: string | undefined;
 
   createEffect(
-    // `on`, so the body's reads of the ELEMENT are not dependencies and the
-    // deps are exactly these: what was drawn, a row redrawn in place, the
-    // works, whether the reader is following, whether the conversation is the
-    // view being read, and which document it shows. The pin is a dep because
-    // the pill and a sent message re-pin with no row arriving, and the view
-    // must move then too; a redraw is one because a diagram landing grows its
-    // row with no text arriving.
+    // THE COMPUTE HOLDS EVERY READ, so the effect's reads of the ELEMENT are
+    // not dependencies and the deps are exactly these: what was drawn, the
+    // works, whether the reader is following, whether the conversation is
+    // the view being read, and which document it shows. The pin is a dep
+    // because the pill and a sent message re-pin with no row arriving, and
+    // the view must move then too. A row's prose being rewritten in place is
+    // NOT one: that is DOM work, and the mutation observer above answers it
+    // with DOM work at the checkpoint it lands in.
     //
     // THE WORKS are one because a work's record reaches this page on its own
     // stream, often after the rows that name it, and the column grows when it
@@ -297,41 +330,47 @@ const ConductorTranscript: Component<{
     // mechanism meant to preserve it. Rows that arrive while away leave the
     // remembered offset alone, and coming back re-runs this with the column
     // laid out again.
-    on(
-      [
-        signature,
-        redraws,
-        workMap,
-        transcriptPinned,
-        shown,
-        () => chatScope()?.id,
-      ],
-      ([drawn, , , pinned, visible, doc], prev) => {
-        if (!visible) return;
-        // A DOCUMENT CHANGE IS PUT AT ITS OWN PLACE, and then the run is over:
-        // `applyTranscriptScroll` opens a follower at the end and a reader who
-        // had scrolled up at their own pixel. The first run does the same for
-        // the document the transcript mounted with. Nothing else moves the
-        // view for a scope change. The rows the document shows are already
-        // revealed when this runs: the class bindings that hide and show them
-        // are render effects, which Solid runs before this one.
-        if (!placed || doc !== atDocument) {
-          atDocument = doc;
-          applyTranscriptScroll(scroller);
-          placed = scroller.scrollHeight > scroller.clientHeight;
-          return;
-        }
-        // NOT `atEnd(scroller)`. The rows are already in the column by now, so
-        // that measurement answers about the chunk that just landed, not about
-        // the reader — which is precisely how the transcript stopped following.
-        if (pinned) {
-          applyTranscriptScroll(scroller);
-          setUnseen(false);
-          return;
-        }
-        if (prev !== undefined && prev[0] !== drawn) setUnseen(true);
-      },
-    ),
+    () => {
+      const doc = shownDocument();
+      return [
+        signature(),
+        workMap(),
+        transcriptPinned(doc),
+        shown(),
+        doc,
+        // READ ONCE, not depended on: the reader's pixel is what this run
+        // puts the container at, and a scroll that only moves that pixel
+        // must not re-run the effect that would then move the view again.
+        untrack(() => transcriptPlace(doc)),
+      ] as const;
+    },
+    ([drawn, , pinned, visible, doc, place], prev) => {
+      following = { visible, pinned };
+      if (!visible) return;
+      // A DOCUMENT CHANGE IS PUT AT ITS OWN PLACE, and then the run is over:
+      // `applyTranscriptScroll` opens a follower at the end and a reader who
+      // had scrolled up at their own pixel. The first run does the same for
+      // the document the transcript mounted with. Nothing else moves the
+      // view for a scope change. The rows the document shows are already
+      // revealed when this runs: the class bindings that hide and show them
+      // are render effects, which Solid runs before this one.
+      if (!placed || doc !== atDocument) {
+        atDocument = doc;
+        applyTranscriptScroll(scroller, place);
+        placed = scroller.scrollHeight > scroller.clientHeight;
+        return;
+      }
+      // NOT `atEnd(scroller)`. The rows are already in the column by now, so
+      // that measurement answers about the chunk that just landed, not about
+      // the reader — which is precisely how the transcript stopped following.
+      if (pinned) {
+        applyTranscriptScroll(scroller, place);
+        setUnseen(false);
+        return;
+      }
+      if (prev !== undefined && prev[0] !== drawn) setUnseen(true);
+    },
+    { name: "transcriptFollow" },
   );
 
   return (
@@ -350,7 +389,9 @@ const ConductorTranscript: Component<{
         // the pin above — so there is no path that leaves the remembered
         // position behind. Recording on unmount instead would read a detached
         // element, whose scrollTop browsers are free to have already reset.
-        onScroll={(event) => rememberTranscriptScroll(event.currentTarget)}
+        onScroll={(event) =>
+          rememberTranscriptScroll(event.currentTarget, shownDocument())
+        }
         // A wheel notch UP, read before the browser has moved anything. The
         // `scroll` above is dispatched a frame later, by which time a chunk
         // may have re-pinned the view — and that event would then measure the
@@ -358,7 +399,8 @@ const ConductorTranscript: Component<{
         // transcript and loses. This decides the intent; `scroll` still
         // corrects the pixel.
         onWheel={(event) => {
-          if (event.deltaY < 0) unpinTranscript(event.currentTarget);
+          if (event.deltaY < 0)
+            unpinTranscript(event.currentTarget, shownDocument());
         }}
         // `min-w-0` + `overflow-x-hidden`: this column is a flex child of the
         // pane, and a flex child floors at its CONTENT unless told otherwise —
@@ -397,29 +439,43 @@ const ConductorTranscript: Component<{
             id; a fold's is the id of the boundary that opens its run. Both are
             stable for the thing's life, and an item never changes kind under
             its key. */}
-        <TurnsContext.Provider value={turnsContext}>
-          <Key each={items()} by={(item) => item.key}>
+        <TurnsContext value={turnsContext}>
+          <For each={items()} keyed={(item) => item.key}>
             {(item) => {
               /** A chat pointed at one work draws only the turns about it — the
                *  turn of the row this item starts at. */
               const drawn = createMemo(() =>
                 inScope((rowsOf(item())[0] as ConductorRow).id),
               );
+              /** THE ARMS OF THIS ITEM, each gated on what it SAYS. The
+               *  folds run again over the whole conversation on every chunk
+               *  and mint a fresh item — and a fresh list inside it — around
+               *  the same rows, so an ungated `<Match>` would re-run its
+               *  whole arm per chunk, for every row on screen. */
+              const fold = createMemo(() => foldRowsOf(item()), {
+                equals: sameMembers,
+              });
+              const failures = createMemo(() => failuresOf(item()), {
+                equals: sameFailures,
+              });
+              const entry = createMemo(() => entryOf(item()), {
+                equals: sameFields,
+              });
               return (
                 <>
                   {/* HIDDEN, NEVER UNMOUNTED. `display: contents` leaves the
-                      item exactly where it was in the column — its own flex
-                      child, with the column's gaps — so pointing the chat at
-                      another work is a class changing, not a `Markdown`
-                      subtree, an open `<details>` and a half-filled ask being
-                      built again when the turns come back. */}
-                  <div classList={{ contents: drawn(), hidden: !drawn() }}>
+                    item exactly where it was in the column — its own flex
+                    child, with the column's gaps — so pointing the chat at
+                    another work is a class changing, not a `Markdown`
+                    subtree, an open `<details>` and a half-filled ask being
+                    built again when the turns come back. */}
+                  <div class={{ contents: drawn(), hidden: !drawn() }}>
                     <TurnHead rows={rowsOf(item())} />
                     <Switch>
-                      <Match when={foldRowsOf(item())}>
+                      <Match when={fold()}>
                         {(rows) => <TranscriptFold rows={rows()} />}
                       </Match>
-                      <Match when={failuresOf(item())}>
+                      <Match when={failures()}>
                         {(run) => (
                           <TranscriptFailures
                             tool={run().tool}
@@ -428,11 +484,11 @@ const ConductorTranscript: Component<{
                           />
                         )}
                       </Match>
-                      <Match when={entryOf(item())}>
-                        {(entry) => (
+                      <Match when={entry()}>
+                        {(one) => (
                           <TranscriptRow
-                            row={entry().row}
-                            repeat={entry().repeat}
+                            row={one().row}
+                            repeat={one().repeat}
                             onRedrawn={noteRedrawn}
                           />
                         )}
@@ -442,8 +498,8 @@ const ConductorTranscript: Component<{
                 </>
               );
             }}
-          </Key>
-        </TurnsContext.Provider>
+          </For>
+        </TurnsContext>
       </div>
       {/* THE TERMINAL'S OWN PILL, not a second one that looks like it: the
           affordance for "you are not following, here is the way back" already
@@ -452,9 +508,9 @@ const ConductorTranscript: Component<{
           does for an arriving row, so there is no second path to the end that
           could disagree with the first. */}
       <ScrollToBottom
-        visible={!transcriptPinned()}
+        visible={!transcriptPinned(shownDocument())}
         active={unseen()}
-        onClick={pinTranscript}
+        onClick={() => pinTranscript(shownDocument())}
       />
     </div>
   );
@@ -468,6 +524,18 @@ const failuresOf = (item: TranscriptItem) =>
   item.kind === "failures" ? item : undefined;
 const entryOf = (item: TranscriptItem) =>
   item.kind === "entry" ? item.entry : undefined;
+/** Two readings of one failure run, by what its line says and which rows it
+ *  holds — the run itself is rebuilt by the fold on every chunk. */
+const sameFailures = (
+  a: Extract<TranscriptItem, { kind: "failures" }> | undefined,
+  b: Extract<TranscriptItem, { kind: "failures" }> | undefined,
+): boolean =>
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.tool === b.tool &&
+    a.reason === b.reason &&
+    sameMembers(a.rows, b.rows));
 /** The rows an item draws, in order — what its turn's head is read from. */
 const rowsOf = (item: TranscriptItem): ReadonlyArray<ConductorRow> =>
   item.kind === "entry" ? [item.entry.row] : item.rows;
@@ -492,9 +560,9 @@ function TranscriptFold(props: { rows: readonly ConductorToolRow[] }) {
         <span class="ml-1 hidden group-open:inline">⌄</span>
       </summary>
       <div class="mt-2 flex min-w-0 flex-col gap-2.5 border-l-2 border-edge pl-2.5">
-        <Key each={props.rows} by={(row) => row.id}>
+        <For each={props.rows} keyed={(row) => row.id}>
           {(row) => <TranscriptRow row={row()} repeat={1} />}
-        </Key>
+        </For>
       </div>
     </details>
   );
@@ -522,26 +590,27 @@ function TranscriptFailures(props: {
         failed {props.rows.length} times: {props.reason}
       </summary>
       <div class="mt-2 flex min-w-0 flex-col gap-2.5 border-l-2 border-danger/40 pl-2.5">
-        <Key each={props.rows} by={(row) => row.id}>
+        <For each={props.rows} keyed={(row) => row.id}>
           {(row) => <TranscriptRow row={row()} repeat={1} />}
-        </Key>
+        </For>
       </div>
     </details>
   );
 }
 
-/** One row. `onRedrawn` reaches the agent row's prose (see `redraws` in the
- *  transcript); a row inside a tool fold is never prose, so those omit it. */
+/** One row. `onRedrawn` reaches the agent row's prose (see `noteRedrawn` in
+ *  the transcript); a row inside a tool fold is never prose, so those omit
+ *  it. */
 function TranscriptRow(props: {
   row: ConductorRow;
   repeat: number;
   onRedrawn?: () => void;
 }) {
-  const turns = useTurns();
+  const turns = useContext(TurnsContext);
   /** The works this row's turn is about — the same list, by value, until the
    *  turn names another. */
-  const works = createMemo(() => turns.turnOf(props.row.id).works, NO_WORKS, {
-    equals: sameWorks,
+  const works = createMemo(() => turns.turnOf(props.row.id).works, {
+    equals: sameMembers,
   });
   return (
     <>
@@ -559,11 +628,13 @@ function TranscriptRow(props: {
         // a few blocks rather than one evenly-spaced list — which is how a
         // reply and the message it answers came to look equally far apart
         // from everything around them.
-        class="min-w-0"
-        classList={{
-          "self-end max-w-[86%]": props.row.kind === "user",
-          "mt-4": props.row.kind === "user" || props.row.kind === "wake",
-        }}
+        class={[
+          "min-w-0",
+          {
+            "self-end max-w-[86%]": props.row.kind === "user",
+            "mt-4": props.row.kind === "user" || props.row.kind === "wake",
+          },
+        ]}
       >
         <Switch>
           <Match when={props.row.kind === "user" && props.row}>
@@ -590,7 +661,7 @@ function TranscriptRow(props: {
                     <li
                       data-testid="conductor-plan-step"
                       data-status={step.status}
-                      classList={{ "text-fg": step.status === "in_progress" }}
+                      class={{ "text-fg": step.status === "in_progress" }}
                     >
                       {step.status === "completed"
                         ? "● "

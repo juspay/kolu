@@ -17,10 +17,11 @@ import {
   createContext,
   createSignal,
   getOwner,
-  type JSX,
   onCleanup,
+  onSettled,
   useContext,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   type BuildInfoDef,
   buildInfo as defaultBuildInfo,
@@ -245,8 +246,8 @@ export function createServerLifecycle<
   lifecycle: Accessor<ServerLifecycleEvent>;
   status: Accessor<ConnectionStatus>;
   serverProcessId: Accessor<string | undefined>;
-  /** Detach the wire subscription. Auto-wired to `onCleanup` under an owner;
-   *  call it directly for a module-level (owner-less) lifecycle. */
+  /** Detach the wire subscription. Auto-wired to the owner's cleanup under an
+   *  owner; call it directly for a module-level (owner-less) lifecycle. */
   dispose: () => void;
 } {
   const [lifecycle, setLifecycle] = createSignal<ServerLifecycleEvent>({
@@ -361,6 +362,9 @@ export function createServerLifecycle<
     detachWake?.();
     heartbeat?.dispose();
   };
+  // `onCleanup`, not `onSettled`: the wire subscription and the wake hook are
+  // taken before the first render, and `dispose` is handed to the caller, so a
+  // caller disposed before its first settle must detach them too.
   if (getOwner()) onCleanup(dispose);
   return {
     lifecycle,
@@ -666,14 +670,24 @@ export function SurfaceAppProvider<
   );
   if (typeof window !== "undefined") {
     const refresh = () => setInstallEnv(readInstallEnv());
-    window.addEventListener("appinstalled", refresh);
-    const mq = window.matchMedia("(display-mode: standalone)");
-    mq.addEventListener?.("change", refresh);
-    if (getOwner())
-      onCleanup(() => {
+    const bind = (): (() => void) => {
+      window.addEventListener("appinstalled", refresh);
+      const mq = window.matchMedia("(display-mode: standalone)");
+      mq.addEventListener?.("change", refresh);
+      return () => {
         window.removeEventListener("appinstalled", refresh);
         mq.removeEventListener?.("change", refresh);
+      };
+    };
+    // Bound and unbound together, once the first render has settled: an owner
+    // disposed before that never binds, so nothing is left behind. A
+    // module-level (owner-less) caller binds for the page's life.
+    if (getOwner())
+      onSettled(() => {
+        const unbind = bind();
+        return unbind;
       });
+    else bind();
   }
   const model: SurfaceAppModel<T> = {
     status,
@@ -690,7 +704,7 @@ export function SurfaceAppProvider<
     isInstalled: () => isInstalledFromEnv(installEnv()),
     canInstallPwa: () => canInstallFromEnv(installEnv()),
   };
-  return createComponent(SurfaceAppContext.Provider, {
+  return createComponent(SurfaceAppContext, {
     value: model as SurfaceAppModel,
     get children() {
       // The fault boundary sits INSIDE the context, so the app's `fault` LOOK
@@ -709,13 +723,11 @@ export function SurfaceAppProvider<
   });
 }
 
-/** Read the headless app-shell model. Must be used under `<SurfaceAppProvider>`. */
+/** Read the headless app-shell model. Must be used under `<SurfaceAppProvider>`:
+ *  the context has no default, so `useContext` throws (`ContextNotFoundError`)
+ *  anywhere else. */
 export function useSurfaceApp<
   T extends { commit: string } = { commit: string },
 >(): SurfaceAppModel<T> {
-  const model = useContext(SurfaceAppContext);
-  if (!model) {
-    throw new Error("useSurfaceApp must be used within <SurfaceAppProvider>");
-  }
-  return model as SurfaceAppModel<T>;
+  return useContext(SurfaceAppContext) as SurfaceAppModel<T>;
 }

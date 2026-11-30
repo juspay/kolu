@@ -1,11 +1,11 @@
 import type { TerminalId } from "kolu-common/surface";
-import { type Component, createEffect, createMemo, Show } from "solid-js";
+import { type Component, createMemo, Show } from "solid-js";
 import { fleetTerminalStanding } from "../palette/fleetTerminals";
 import { CONTEXTUAL_TIPS } from "../settings/tips";
 import { useTips } from "../settings/useTips";
 import { useShown } from "../ui/shown";
 import { openPeek } from "./peek/usePeek";
-import { liveArm, STATUS_DOT, terminalStatus } from "./terminalStatus";
+import { hasLiveArm, STATUS_DOT, terminalStatus } from "./terminalStatus";
 
 /** A TERMINAL'S LINE IN THE TRANSCRIPT — how it stands, in words, and
  *  **Look**, which opens the peek on it. A work's own terminal rows are drawn
@@ -18,18 +18,18 @@ const ConductorLook: Component<{
   const standing = createMemo(() =>
     fleetTerminalStanding(props.host, props.id),
   );
-  const live = createMemo(() => liveArm(standing()));
-  const lookable = () => live() !== undefined;
-  const { showTipOnce } = useTips();
+  /** IS THERE A SCREEN TO LOOK AT, right now — this line is a transcript
+   *  row and not a screen's owner, so there is nothing to hold through a
+   *  `loading` frame (`peek/lookable.ts` is that gate, for a drawn screen). */
+  const live = () => hasLiveArm(standing());
   const shown = useShown();
   // The first agent line with something to look at is the moment Look is
-  // worth announcing; `showTipOnce` keeps it to once per browser. A pane kept
+  // worth announcing; the rest of the decision — this surface shows tips,
+  // and no browser has seen this one yet — is `announceTip`'s. A pane kept
   // alive behind a host tab must not spend that one announcement on a toast
-  // over somebody's terminal, so it waits until the conversation is the view
-  // being read.
-  createEffect(() => {
-    if (shown() && lookable()) showTipOnce(CONTEXTUAL_TIPS.conductorLook);
-  });
+  // over somebody's terminal, so it waits until the conversation is the
+  // view being read.
+  useTips().announceTip(CONTEXTUAL_TIPS.conductorLook, () => shown() && live());
 
   const status = createMemo(() => terminalStatus(standing()));
 
@@ -69,7 +69,7 @@ const ConductorLook: Component<{
           </Show>
           <Show when={status().doing}>{(doing) => <> · {doing()}</>}</Show>
         </span>
-        <Show when={lookable()}>
+        <Show when={live()}>
           <button
             type="button"
             data-testid="conductor-look-toggle"

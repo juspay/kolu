@@ -8,7 +8,7 @@
  * gone. Both are asserted here, against processes this host actually starts.
  */
 
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { Hung, run, start } from "./child.ts";
 
@@ -238,5 +238,73 @@ test("process groups stop descendants that ignore SIGTERM", async () => {
     expect(close.signal).toBe("SIGTERM");
   } finally {
     child.kill("SIGKILL");
+  }
+});
+
+/** DARWIN'S ANSWER to a group signal that reaches nobody: `killpg` skips
+ *  zombies and, having signalled no member, says EPERM — not ESRCH (XNU
+ *  `killpg1`: `nfound ? 0 : EPERM`). That is a leader that has exited but is
+ *  not reaped yet, or only exited members left. Linux signals the zombie and
+ *  succeeds, so this host stands in for Darwin by answering a group signal
+ *  the way it would. */
+const darwinGroupSignal = () => {
+  const real = process.kill.bind(process);
+  return vi
+    .spyOn(process, "kill")
+    .mockImplementation((pid: number, signal?: string | number) => {
+      if (pid < 0)
+        throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+      return real(pid, signal);
+    });
+};
+
+test("stopping a group whose leader has exited is done, though Darwin answers EPERM", async () => {
+  const child = start(process.execPath, ["-e", ""], { processGroup: true });
+  await child.closed;
+  const spy = darwinGroupSignal();
+  try {
+    expect((await child.stop({ graceMs: 50 })).code).toBe(0);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test("a group EPERM before the leader's exit is seen asks the leader itself", async () => {
+  const child = start(
+    process.execPath,
+    ["-e", "process.stdout.write('ready'); setInterval(() => {}, 1000)"],
+    { processGroup: true },
+  );
+  await new Promise<void>((resolve) =>
+    child.stdout!.once("data", () => resolve()),
+  );
+  const spy = darwinGroupSignal();
+  try {
+    // The leader takes the signal by pid, and the stop ends with it.
+    expect((await child.stop({ graceMs: 2_000 })).signal).toBe("SIGTERM");
+  } finally {
+    spy.mockRestore();
+    child.kill("SIGKILL");
+  }
+});
+
+test("a leader that refuses the signal too is an EPERM that surfaces", async () => {
+  const child = start(
+    process.execPath,
+    ["-e", "process.stdout.write('ready'); setInterval(() => {}, 1000)"],
+    { processGroup: true },
+  );
+  await new Promise<void>((resolve) =>
+    child.stdout!.once("data", () => resolve()),
+  );
+  const real = process.kill.bind(process);
+  const spy = vi.spyOn(process, "kill").mockImplementation(() => {
+    throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+  });
+  try {
+    expect(() => child.kill("SIGTERM")).toThrow("EPERM");
+  } finally {
+    spy.mockRestore();
+    if (child.pid !== undefined) real(-child.pid, "SIGKILL");
   }
 });

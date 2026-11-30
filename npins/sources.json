@@ -26,6 +26,20 @@
       "url": "https://github.com/juspay/agent-distro/archive/c484767289442a956cc7681147a1b223382ab45f.tar.gz",
       "hash": "sha256-bVBeX2g3CENEk6DRbmIFVE8ABFkcc+fs1OymekaQ/kQ="
     },
+    "corvu-next": {
+      "type": "Git",
+      "repository": {
+        "type": "GitHub",
+        "owner": "opencenter-cloud",
+        "repo": "corvu-next"
+      },
+      "branch": "main",
+      "submodules": false,
+      "revision": "87e5690af0505b255ee86a71f37112c300e52f4b",
+      "url": "https://github.com/opencenter-cloud/corvu-next/archive/87e5690af0505b255ee86a71f37112c300e52f4b.tar.gz",
+      "hash": "sha256-YqSwgJvDgc9V9+vpaTNzg2mF1eUwLX0cYufCHMTX5nE=",
+      "frozen": true
+    },
     "iTerm2-Color-Schemes": {
       "type": "Git",
       "repository": {

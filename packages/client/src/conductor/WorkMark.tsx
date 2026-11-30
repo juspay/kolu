@@ -25,7 +25,7 @@
 
 import { type Component, Show } from "solid-js";
 import { workLink } from "../deepLink";
-import { useMembership } from "./useWorks";
+import { useMembershipAt } from "./useWorks";
 import { showWork } from "./workListing";
 import { ROLE_WORD } from "./workReadings";
 
@@ -35,9 +35,9 @@ const WorkMark: Component<{
    *  member of a work in progress. */
   terminal: string;
 }> = (props) => {
-  const membership = useMembership();
+  const membership = useMembershipAt(() => props.terminal);
   return (
-    <Show when={membership().get(props.terminal)}>
+    <Show when={membership()}>
       {(at) => (
         <a
           href={workLink(at().work)}
@@ -53,11 +53,12 @@ const WorkMark: Component<{
           title={`${ROLE_WORD[at().role]} of “${at().title}”${
             at().driver === "you" ? " · taken over by you" : ""
           } — go to the work`}
-          class={`inline-flex shrink-0 items-center gap-1 rounded-sm px-1 font-mono text-[0.55rem] font-semibold uppercase leading-[1.4] tracking-[0.06em] align-[0.05em] no-underline hover:underline ${
+          class={[
+            "inline-flex shrink-0 items-center gap-1 rounded-sm px-1 font-mono text-[0.55rem] font-semibold uppercase leading-[1.4] tracking-[0.06em] align-[0.05em] no-underline hover:underline",
             at().driver === "you"
               ? "bg-alert/15 text-alert"
-              : "bg-conductor/15 text-conductor"
-          }`}
+              : "bg-conductor/15 text-conductor",
+          ]}
           onClick={(event) => {
             // A plain click is the route, here and now; a modified one (a
             // new tab, a copied address) is the browser's.

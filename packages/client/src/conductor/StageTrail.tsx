@@ -18,13 +18,14 @@
  *  events, and while one is shown the others dim — never a line around it,
  *  so the only ring is where the work is.
  *
- *  `<Index>`, because a visit's POSITION is its identity — the trail only
- *  grows at its end — and the fold mints fresh objects every tick. */
+ *  `<For keyed={false}>`, because a visit's POSITION is its identity — the
+ *  trail only grows at its end — and the fold mints fresh objects every
+ *  tick. */
 
 import { compactPhrase, dualPhrase } from "@kolu/terminal-vocab/duration";
 import { Option } from "effect";
 import { type Filed, isDoubt, type Visit, visitMs } from "kolu-work";
-import { type Component, createMemo, Index } from "solid-js";
+import { type Component, createMemo, For } from "solid-js";
 import { type TrailLabel, trailLabels } from "./trailView";
 import { NOW_RING, STAGE_INK, STAGE_LABEL } from "./workReadings";
 
@@ -75,7 +76,7 @@ const StageTrail: Component<{
         aria-label="Trail"
         class="m-0 flex h-6 list-none items-stretch gap-px overflow-x-auto p-1"
       >
-        <Index each={props.trail}>
+        <For each={props.trail} keyed={false}>
           {(visit, index) => {
             const open = () => Option.isNone(visit().until);
             const shown = () => props.index.shown() === index;
@@ -90,40 +91,44 @@ const StageTrail: Component<{
                   flex: `${visitMs(visit())} 1 0`,
                   "min-width": "0.6rem",
                 }}
-                class={`flex ${isDoubt(visit().stage) ? "mx-1" : ""} ${
-                  open() ? "relative z-10" : ""
-                } ${
-                  props.index.shown() !== undefined && !shown()
-                    ? "opacity-40"
-                    : ""
-                }`}
+                class={[
+                  "flex",
+                  {
+                    "mx-1": isDoubt(visit().stage),
+                    "relative z-10": open(),
+                    "opacity-40": props.index.shown() !== undefined && !shown(),
+                  },
+                ]}
               >
                 <button
                   type="button"
                   data-testid="trail-visit-cell"
-                  aria-pressed={shown()}
+                  aria-pressed={shown() ? "true" : "false"}
                   aria-label={spokenOf(visit(), index)}
-                  class={`block h-full w-full cursor-pointer rounded-sm hover:brightness-125 ${
-                    STAGE_INK[visit().stage].fill
-                  } ${open() ? NOW_RING : ""}`}
+                  class={[
+                    "block h-full w-full cursor-pointer rounded-sm hover:brightness-125",
+                    STAGE_INK[visit().stage].fill,
+                    { [NOW_RING]: open() },
+                  ]}
                   onClick={() => props.index.show(index)}
                 />
               </li>
             );
           }}
-        </Index>
+        </For>
       </ol>
       <ul
         aria-hidden="true"
         class="m-0 mt-1 flex list-none flex-wrap gap-x-2.5 gap-y-0.5 p-0 font-mono text-[0.58rem] text-fg-3"
       >
-        <Index each={labels()}>
+        <For each={labels()} keyed={false}>
           {(label) => (
             <li
               data-testid="trail-label"
-              class={`flex items-center gap-1 whitespace-nowrap ${
-                label().now ? "text-fg" : ""
-              }`}
+              class={[
+                "flex items-center gap-1 whitespace-nowrap",
+                { "text-fg": label().now },
+              ]}
             >
               <span
                 class={`inline-block h-1.5 w-1.5 rounded-full ${
@@ -133,7 +138,7 @@ const StageTrail: Component<{
               {labelWords(label())}
             </li>
           )}
-        </Index>
+        </For>
       </ul>
     </section>
   );
