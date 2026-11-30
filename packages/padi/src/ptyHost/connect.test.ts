@@ -55,6 +55,7 @@ import {
   isSocketSquatterForeignError,
   instanceKeyFromStartedAt,
   isUnspeakableProtocolError,
+  UNSPEAKABLE_SILENCE_MS,
 } from "@kolu/surface-daemon-supervisor";
 import { createEndpointForKoluTest } from "@kolu/surface-daemon-supervisor/createEndpoint.kolu.testlib";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -535,11 +536,13 @@ describe("probeKavalForConvergence — frozen production path", () => {
         (e: unknown) => e,
       );
       for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
-      // Deliberately LESS than the frozen hello's 30 s deadline: a peer that
-      // accepts and stays mute is classified at the dial's own silence bound
-      // (D6/#9), so this probe must already have settled here. Before that
-      // bound existed this same clock had to run all the way to 30 s.
-      await vi.advanceTimersByTimeAsync(10_000);
+      // Just PAST the dial's own silence bound (D6/#9), and deliberately under
+      // the frozen hello's 30 s deadline: a peer that accepts and stays mute is
+      // classified at that bound, so this probe must already have settled here.
+      // Derived from the constant, not a literal, so a change to the bound can
+      // never leave this test waiting out the hello deadline instead.
+      expect(UNSPEAKABLE_SILENCE_MS).toBeLessThan(30_000);
+      await vi.advanceTimersByTimeAsync(UNSPEAKABLE_SILENCE_MS + 1_000);
       const result = await outcome;
       // Must reject — never resolve null, never yield an identity.
       expect(result).not.toBe("null");

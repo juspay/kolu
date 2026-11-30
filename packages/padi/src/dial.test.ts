@@ -212,6 +212,27 @@ async function startPadiWithKaval(
   return { padi, kavalGate, kavalPid };
 }
 
+/** How many terminals the kaval listening at `socket` lists, or undefined when
+ *  it did not answer — one probe of the read the supervisor uses. */
+async function kavalTerminalCount(socket: string): Promise<number | undefined> {
+  const probe = await Effect.runPromise(probeKavalStatus(socket));
+  return probe.terminalCount ?? undefined;
+}
+
+/** Wait (bounded) until that kaval lists `expected` terminals. */
+async function waitForTerminalCount(
+  socket: string,
+  expected: number,
+  ms: number,
+): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if ((await kavalTerminalCount(socket)) === expected) return;
+    await sleep(100);
+  }
+  throw new Error(`kaval at ${socket} never listed ${expected} terminal(s)`);
+}
+
 /**
  * The pid a gate file records (decimal text), or undefined if unreadable. */
 function gatePid(gatePath: string): number | undefined {
@@ -827,6 +848,12 @@ describeDaemon("padi the process — dial acceptance", () => {
       }),
     );
     await conn.dispose();
+    // The fixture must be real BEFORE the restart: "the terminal survived" is
+    // only a fact if the daemon listed one to begin with — and `create`
+    // resolves before kaval's own list has the new PTY, so this waits as any
+    // other arrange does. A shell that never came up fails here, with its own
+    // message, instead of reading as an adoption bug under CI load.
+    await waitForTerminalCount(p1.kavalSocket, 1, 15_000);
 
     p1.child.kill("SIGTERM");
     await p1.exited;
@@ -844,9 +871,19 @@ describeDaemon("padi the process — dial acceptance", () => {
       // convergence (including up to the silence bound) before it answers, so
       // this one gets a longer budget.
       const p2 = await startPadi(stateRoot, 60_000);
-      expect(gatePid(kavalGate)).toBe(kavalPid);
-      const probe = await Effect.runPromise(probeKavalStatus(p2.kavalSocket));
-      expect(probe.terminalCount).toBe(1);
+      // p2 answers `hello` before its boot reconcile has finished adopting the
+      // survivor, so the adoption is waited for (bounded) — asserting the
+      // survivor's pid on EVERY look, so a replacement is reported as itself
+      // rather than as a terminal that vanished.
+      const deadline = Date.now() + 20_000;
+      let count = 0;
+      while (Date.now() < deadline) {
+        expect(gatePid(kavalGate)).toBe(kavalPid);
+        count = (await kavalTerminalCount(p2.kavalSocket)) ?? 0;
+        if (count === 1) break;
+        await sleep(250);
+      }
+      expect(count).toBe(1);
     } finally {
       clearTimeout(continued);
       try {
