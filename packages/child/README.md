@@ -62,6 +62,10 @@ in the other repository's build.
 - **`wait` throws, it does not answer `false`.** The sentence and the child's
   own words are the whole point.
 - **`stop` escalates.** SIGTERM, then SIGKILL after the grace; ESRCH is success.
+- **A group's EPERM is excused only by its leader.** Darwin answers a group
+  signal that reaches only zombies with EPERM, not ESRCH. `kill` takes that as
+  done once the leader's exit is seen, otherwise asks the leader by pid; a
+  leader that refuses too is an EPERM that is thrown.
 - **No dependency arrives here.** A sibling or a runtime library would put a
   package between a caller and the ability to start a process.
 
