@@ -83,73 +83,18 @@ import { hostLabel } from "./host/hostChipTone.ts";
 import { hostSeated } from "./host/hostSeat.ts";
 import { persistedPref } from "./persistedPref.ts";
 import { rootProcedures } from "./rpc/rootProcedures.ts";
+import {
+  type ClientErrorInterpreter,
+  createClientErrorInterpreter,
+} from "./clientErrorPolicy.ts";
 import { runAction } from "./runAction.ts";
 import { recordProbeSettled, recordWireRetired } from "./wireProbes.ts";
 
-/** The ONE kolu client-error interpreter (SR11, fork-A) — the single place kolu's
- *  app-owned {@link ClientErrorPolicy} arms are rendered. Registered at BOTH seams
- *  (`connectSurfaces` for the root app cells — origin-free; `connectSurfaceMap` for the
- *  padi map — origin `{ key }` injected per entry), so a spec-declared `client.onError`
- *  policy reaches app code on a subscription failure without any use-site `onError`. It
- *  REPLACES the hand-rolled `surfaceSubError` (createHostWire) and `onHostMembershipError`
- *  (this module) — both folded in.
- *
- *  Arms:
- *   - `toast`     — plain `${label} error: ${msg}` (root app cells + membership);
- *   - `hostToast` — `Host ${hostLabel(origin.key)} ${label} error: ${msg}` (urgency,
- *     and — the 4C ruling — daemonStatus, whose chip now gains host attribution and
- *     whose background failure becomes a host-named toast);
- *   - `scopedSub` — the retained per-host sub split: the GROUNDED-active host toasts
- *     `${label}: ${msg}`; a background host logs (never dropped). Activeness is the
- *     GROUNDED enc-compare (`groundedActiveHost()` vs `origin.key`, both encoded — never
- *     raw `activeHost`, never ref identity), matching the retained-scope contract.
- *
- *  m6 dedup: every toast carries a deterministic `{ id }` keyed on `kind:label:host`, so
- *  daemonStatus — opened at TWO subscriptions per host (createHostWire + the chip) —
- *  collapses its identical `Host X daemon status error` to ONE (solid-sonner updates the
- *  existing toast in place) instead of stacking two. */
-export function interpretClientError(
-  p: ClientErrorPolicy,
-  err: Error,
-  origin?: { key: HostKey },
-): void {
-  const originEnc = origin ? encodeHostKey(origin.key) : "";
-  const id = `${p.kind}:${p.label}:${originEnc}`;
-  // `hostToast` and `scopedSub` ride ONLY origin-bearing (map-entry) members — a
-  // root-surface member is typed to the origin-free `toast` arm (F8). So a missing
-  // origin in either is an IMPOSSIBLE state (origin injection regressed): FAIL LOUD
-  // rather than silently emit an unattributed toast / a `for ?` background line
-  // (caught-error-must-not-collapse). `originEnc` then equals `encodeHostKey(origin.key)`.
-  const requireOrigin = (): HostKey => {
-    if (!origin)
-      throw new Error(
-        `interpretClientError: ${p.kind} "${p.label}" reached with no origin — ` +
-          "it is declared on a map-entry member; origin injection must have regressed.",
-      );
-    return origin.key;
-  };
-  match(p)
-    .with({ kind: "toast" }, (t) => {
-      toast.error(`${t.label} error: ${err.message}`, { id });
-    })
-    .with({ kind: "hostToast" }, (t) => {
-      toast.error(
-        `Host ${hostLabel(requireOrigin())} ${t.label} error: ${err.message}`,
-        { id },
-      );
-    })
-    .with({ kind: "scopedSub" }, (t) => {
-      requireOrigin();
-      const g = groundedActiveHost();
-      const active = g !== null && encodeHostKey(g) === originEnc;
-      if (active) toast.error(`${t.label}: ${err.message}`, { id });
-      else
-        console.error(
-          `createHostWire: background ${t.label} for ${originEnc}: ${err.message}`,
-        );
-    })
-    .exhaustive();
-}
+/** The ONE kolu client-error interpreter (`./clientErrorPolicy.ts` documents its
+ *  arms), bound to the GROUNDED-active host. Through a closure, because
+ *  `groundedActiveHost` is declared further down this module. */
+export const interpretClientError: ClientErrorInterpreter =
+  createClientErrorInterpreter(() => groundedActiveHost());
 
 // `connectSurfaces` is the receptacle for "multiple sibling surfaces over one
 // reconnecting wire with the half-open watchdog wired in." kolu plugs into it
