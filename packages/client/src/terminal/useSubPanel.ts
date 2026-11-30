@@ -144,16 +144,28 @@ const paneChromeStore = createSharedRoot(() => {
         // its own `focused` prop, so the count is unconditional.
         if (panes.length > 0 && held.panes.some((was) => !live.has(was)))
           held.refocusNonce += 1;
+        // The tile's panes AS THE LAST PASS LEFT THEM, read before the splice
+        // below overwrites them — what "gone" is judged against.
+        const before: readonly TerminalId[] = [...held.panes];
         if (!sameMembers(held.panes, panes))
           held.panes.splice(0, held.panes.length, ...panes);
-        // `activeSubTab` names a live pane of this tile, or nothing. A tab that
-        // is gone hands the strip to the first remaining pane; a tile that has
-        // panes and no tab takes the first one (the arrival's don't-steal rule:
-        // only a tile with NO active split adopts one).
+        // `activeSubTab` names a pane of this tile, or nothing. A tab that is
+        // GONE — it WAS a pane of this tile and is not one now — hands the
+        // strip to the first remaining pane; a tile that has panes and no tab
+        // takes the first one (the arrival's don't-steal rule: only a tile
+        // with NO active split adopts one).
+        //
+        // A tab that was never a pane here has not left: it was named AHEAD
+        // of its arrival. The create reply can beat the census, and the census
+        // lists a key before its record, so there is always a pass where the
+        // new split is listed and is not yet anyone's pane. It stands until it
+        // arrives — the focus fold's own rule for the creation gap
+        // (`createViewState`: an id the previous census never listed cannot
+        // have departed from it).
         const active = held.activeSubTab;
-        if (panes.length === 0) {
-          if (active !== null) held.activeSubTab = null;
-        } else if (active === null || !panes.includes(active)) {
+        if (active === null) {
+          if (panes.length > 0) held.activeSubTab = panes[0] ?? null;
+        } else if (before.includes(active) && !panes.includes(active)) {
           held.activeSubTab = panes[0] ?? null;
         }
       }

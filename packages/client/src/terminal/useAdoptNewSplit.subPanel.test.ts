@@ -23,6 +23,7 @@ import {
   createEffect,
   createMemo,
   createRoot,
+  createSignal,
   createStore,
   flush,
 } from "solid-js";
@@ -189,7 +190,13 @@ const rowOf = (id: string): Row | undefined =>
 const parentOf = (id: TerminalId): TerminalId | null | undefined =>
   rowOf(id)?.parentId;
 const ids = (): TerminalId[] => census.rows.map((r) => r.id);
-h.keys = ids;
+/** KEYS LISTED AHEAD OF THEIR RECORDS — the host's key stream answers a new
+ *  key before the per-key stream that carries its record has opened, so
+ *  there is always a frame where the key is listed and its record is not. */
+const [listedOnly, setListedOnly] = createRoot(() =>
+  createSignal<TerminalId[]>([]),
+);
+h.keys = () => [...ids(), ...listedOnly()];
 h.record = rowOf;
 
 /** Deliver a census frame the way the collection merges one: rows that left
@@ -764,5 +771,48 @@ it("a NESTED arrival opens the root tile, not the pane it hangs under", async ()
   expect(t.subPanel.savedSplit(tile).collapsed).toBe(false);
   await settled();
   expect(t.writes).toEqual([{ id: tile, collapsed: false, panelSize: 0.3 }]);
+  expect(diagnostics()).toEqual([]);
+});
+
+it("a tab named before its split arrives stands through the key and the record", () => {
+  // THE CREATE REPLY CAN BEAT THE CENSUS. The creator names the new split as
+  // the tile's tab when the reply lands; the census then lists its key, and
+  // only after that its record. A tab that was never a pane of this tile has
+  // not left it: the strip must keep it, and the focus with it, until the
+  // split arrives — reset to the first split, the new one held the focus
+  // while hidden and nothing on screen took it.
+  const tile = freshId();
+  const first = freshId();
+  const second = freshId();
+  const t = mount(
+    [
+      { id: tile, parentId: null, subPanel: { ...OPEN } },
+      { id: first, parentId: tile },
+    ],
+    [tile, first, second],
+  );
+  flush();
+  expect(t.subPanel.paneChrome(tile).activeSubTab).toBe(first);
+
+  t.subPanel.focusSubTab(tile, second);
+  flush();
+  expect(t.subPanel.paneChrome(tile).activeSubTab, "the reply").toBe(second);
+  expect(h.view?.focusedTerminalId(), "the reply").toBe(second);
+
+  setListedOnly([second]);
+  flush();
+  expect(t.subPanel.paneChrome(tile).activeSubTab, "key listed").toBe(second);
+  expect(h.view?.focusedTerminalId(), "key listed").toBe(second);
+
+  setListedOnly([]);
+  t.push([
+    { id: tile, parentId: null },
+    { id: first, parentId: tile },
+    { id: second, parentId: tile },
+  ]);
+  flush();
+  expect(t.subPanel.paneChrome(tile).activeSubTab, "record").toBe(second);
+  expect(t.subPanel.paneChrome(tile).panes).toEqual([first, second]);
+  expect(h.view?.focusedTerminalId(), "record").toBe(second);
   expect(diagnostics()).toEqual([]);
 });
