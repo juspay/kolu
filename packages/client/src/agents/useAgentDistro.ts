@@ -31,20 +31,15 @@ import type {
 import { agoPhrase } from "@kolu/terminal-vocab/duration";
 import { Effect } from "effect";
 import type { AgentDistroListing, AgentDistroPrefs } from "kolu-common/surface";
-import {
-  createEffect,
-  createMemo,
-  createRoot,
-  createSignal,
-  mapArray,
-} from "solid-js";
+import { createEffect, createMemo, createRoot, mapArray } from "solid-js";
 import { toast } from "solid-sonner";
+import { appCell } from "../detachedRoot";
 import { hostDisplayName } from "../host/hostChipTone";
 import { runAction } from "../runAction";
 import { useServerIdentity } from "../useServerIdentity";
 import { getNowTicker } from "../terminal/staleness";
 import { app, hostKeys, padiMap, preferences } from "../wire";
-import AgentDistroLogo from "@kolu/agent-distro/solid";
+import { agentDistroToastIcon } from "./toastMark";
 import {
   type AgentFleetGroup,
   type AgentHostDetail,
@@ -59,7 +54,7 @@ import {
   updateWords,
   type HostAgentStatus,
 } from "@kolu/agent-distro/status";
-import { watchLanding } from "./watchLanding";
+import { landedSet } from "./watchLanding";
 
 /** The server's identity (its hostname names the local machine), shared. */
 const serverIdentity = useServerIdentity();
@@ -73,16 +68,14 @@ export function agentsWhere(host: HostKey): string {
   return hostDisplayName(host, serverIdentity.hostname());
 }
 
-// App-lifetime, owned subscriptions — the `useForwards` reason: a bare module
-// `.use()` is torn down a microtask after load and its first frame lands on nobody.
-const listingSub = createRoot(() => app.cells.agentDistroListing.use());
+const listingSub = appCell(() => app.cells.agentDistroListing.use());
 
 /** The package listing, or `undefined` until its first frame. */
 export function agentDistroListing(): AgentDistroListing | undefined {
   return listingSub.value();
 }
 
-const profilesSub = createRoot(() => app.cells.agentProfiles.use());
+const profilesSub = appCell(() => app.cells.agentProfiles.use());
 
 /** Whether each profile of the setting builds, as kolu-server last answered —
  *  `undefined` until its first frame. */
@@ -99,7 +92,9 @@ export function agentDistroStored(): AgentDistroPrefs | null {
 /** The Agents setting new terminals get — the stored value through the one fold
  *  (`agentDistroSettingOf`: never chosen is off). Every other reader uses this. */
 export const agentDistroSetting = createRoot(() =>
-  createMemo(() => agentDistroSettingOf(agentDistroStored())),
+  createMemo(() => agentDistroSettingOf(agentDistroStored()), {
+    name: "agentDistroSetting",
+  }),
 );
 
 /** Per-host status reads, one subscription per pool member. */
@@ -127,24 +122,45 @@ const byHost = createRoot(() => {
       // Paired on the whole set (`receiptSet`, `landedFacts`' encoding), not
       // the package alone: a profile-only
       // update keeps the same package.
-      const [landed, setLanded] = createSignal<string | undefined>();
-      createEffect(() => {
-        const set = landed();
-        if (set === undefined) return;
-        const receipt = receiptSub.value();
-        if (receipt === undefined || receiptSet(receipt) !== set) return;
-        setLanded(undefined);
-        const run = receipt.lastRun;
-        // Not a landing this padi recorded (say, the set moved under it):
-        // there are no words to quote, so there is nothing to announce.
-        if (run?.outcome !== "updated") return;
-        const words = agentToast.updated(agentsWhere(host), updateWords(run));
-        toast.success(words.title, {
-          description: words.description,
-          icon: AgentDistroLogo({ size: 16 }),
+      const landed = landedSet(() => sub.value());
+      // The landing still owed: a memo whose EQUALITY is "already announced" —
+      // the pair (set, receipt) is the landing's identity, so a re-decide on
+      // the same pair is the same value and the arm does not run again. A
+      // fresh receipt for the same set is a new landing and announces again.
+      const landing = createMemo(
+        () => {
+          const set = landed();
+          if (set === undefined) return null;
+          const receipt = receiptSub.value();
+          if (receipt === undefined || receiptSet(receipt) !== set) return null;
+          const run = receipt.lastRun;
+          // Not a landing this padi recorded (say, the set moved under it):
+          // there are no words to quote, so there is nothing to announce.
+          return {
+            set,
+            receipt,
+            words:
+              run?.outcome === "updated"
+                ? agentToast.updated(agentsWhere(host), updateWords(run))
+                : null,
+          };
+        },
+        {
+          equals: (a, b) =>
+            a === b ||
+            (a !== null &&
+              b !== null &&
+              a.set === b.set &&
+              a.receipt === b.receipt),
+        },
+      );
+      createEffect(landing, (next) => {
+        if (next === null || next.words === null) return;
+        toast.success(next.words.title, {
+          description: next.words.description,
+          icon: agentDistroToastIcon(),
         });
       });
-      watchLanding(() => sub.value(), setLanded);
       // "Checking": the host is up and agents are on, but its status cell has
       // not sent its first frame. Derived here from the cell's own pending
       // state; padi has no such status.

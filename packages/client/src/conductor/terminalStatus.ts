@@ -55,6 +55,16 @@ export function liveArm(standing: FleetTerminalStanding) {
   return standing.kind === "here" ? activeArm(standing.meta) : undefined;
 }
 
+/** IS THERE A SCREEN RIGHT NOW — the instantaneous read of the same arm,
+ *  named because four faces take it: a pane's publish guard, the peek's
+ *  openable tabs, a member line's `up`, and the Look button. It is NOT
+ *  `createLookable` (`peek/lookable.ts`), which is this answer HELD through
+ *  a `loading` frame so an open screen is not torn down for one; a guard
+ *  that must not vouch for a PTY that has gone asks this one. */
+export function hasLiveArm(standing: FleetTerminalStanding): boolean {
+  return liveArm(standing) !== undefined;
+}
+
 /** THE WATCH'S LEVEL FOR THE WORDS THE BROWSER SHOWS — which level of kolu's
  *  own watch (`ConductorReadingLevel`) a terminal standing as it does here
  *  would be read at, or `null` where the watch has no level for it (still

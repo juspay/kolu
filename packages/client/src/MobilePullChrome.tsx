@@ -19,7 +19,7 @@
  *  host reads cleanly without a stale terminal title, and the conversation is
  *  never captioned with a terminal it is not showing. */
 
-import Drawer from "@corvu/drawer";
+import Drawer from "@corvu-next/drawer";
 import { type Component, Show } from "solid-js";
 import { useConductorBadge } from "./conductor/useConductorFacts";
 import { conductorMode } from "./conductor/useConductorMode";
@@ -39,12 +39,6 @@ import { clientStale, StaleBadge } from "./ui/StaleBadge";
  *  opening. Sits above the browser's tap-slop (≈10px) and below a casual finger
  *  jitter so a real tap still opens via the click handler. */
 const PULL_OPEN_THRESHOLD = 24;
-/** Corvu @0.2.4 defaults `snapPoints` to `[0, 1]`, but on the mouse-click open
- *  path it reads the signal before the default attaches and trips a
- *  reactive-ordering bug (#977). Passing the value explicitly sidesteps it;
- *  touch-driven opens hit a different code path and never trip the bug. Delete
- *  on the Corvu upgrade that fixes #977. */
-const CORVU_SNAP_WORKAROUND: [number, number] = [0, 1];
 
 const MobilePullChrome: Component<{
   status: WsStatus;
@@ -153,8 +147,10 @@ const MobilePullChrome: Component<{
             <span
               data-testid="mobile-handle-needs-you"
               data-waiting={badge.waiting()}
-              class="shrink-0 min-w-5 rounded-full bg-alert px-1.5 text-center text-[0.68rem] font-semibold leading-5 text-surface-0"
-              classList={{ "ml-auto": !clientStale() }}
+              class={[
+                "shrink-0 min-w-5 rounded-full bg-alert px-1.5 text-center text-[0.68rem] font-semibold leading-5 text-surface-0",
+                { "ml-auto": !clientStale() },
+              ]}
             >
               {badge.waiting()}
             </span>
@@ -162,14 +158,11 @@ const MobilePullChrome: Component<{
         </div>
       </button>
 
-      {/* Chrome (top pull-down) drawer — global controls + the host row.
-       *  Carries `CORVU_SNAP_WORKAROUND` — same #977 sidestep as the dock drawer
-       *  in `MobileTileView`, since both open via mouse-click. */}
+      {/* Chrome (top pull-down) drawer — global controls + the host row. */}
       <Drawer
         side="top"
         open={chromeOpen()}
         onOpenChange={onChromeOpenChange}
-        snapPoints={CORVU_SNAP_WORKAROUND}
         // Keep Corvu from restoring focus to the terminal textarea on close;
         // `onChromeOpenChange` then actively blurs it. restoreFocus={false}
         // stops Corvu re-summoning the keyboard, and the blur drops a keyboard

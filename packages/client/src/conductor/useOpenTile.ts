@@ -20,6 +20,7 @@
 
 import { decodeHostKey } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
+import { flush } from "solid-js";
 import { useDockFocus } from "../canvas/dock/useDockFocus";
 import { selectHostTab } from "../host/selectHostTab";
 
@@ -31,7 +32,12 @@ export function useOpenTile(): (at: {
 }) => void {
   const focus = useDockFocus();
   return (at) => {
-    selectHostTab(decodeHostKey(at.host));
+    // The focus half reads the terminal store of the host it lands on, and
+    // that store is the ACTIVE host's — so the switch is LANDED before the
+    // focus, or the gate asks the host we just left whether this tile exists
+    // and toasts "Terminal no longer exists" for a tile that does. Every
+    // caller is a click handler, where a flush is legal.
+    flush(() => selectHostTab(decodeHostKey(at.host)));
     focus(at.id);
   };
 }

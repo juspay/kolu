@@ -13,7 +13,7 @@
 import type { ConductorMemoryProposalRow } from "kolu-common/conductor";
 import type { MemoryChange, MemoryEntry } from "kolu-common/conductorMemory";
 import { Markdown } from "@kolu/solid-markdown";
-import { type Component, createEffect, createSignal, Show } from "solid-js";
+import { type Component, createSignal, Show } from "solid-js";
 import { CONTEXTUAL_TIPS } from "../../settings/tips";
 import { useTips } from "../../settings/useTips";
 import { editMemory } from "./MemoryEditor";
@@ -68,7 +68,7 @@ const Replaces: Component<{ replacing: MemoryEntry | null }> = (props) => {
               <button
                 type="button"
                 data-testid="memory-proposal-current"
-                aria-expanded={open()}
+                aria-expanded={open() ? "true" : "false"}
                 class="font-mono text-[0.62rem] text-accent cursor-pointer"
                 onClick={() => setOpen((was) => !was)}
               >
@@ -93,10 +93,10 @@ const MemoryProposalCard: Component<{ shown: ProposalShown }> = (props) => {
   const [open, setOpen] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const waiting = () => memory.waiting(props.shown.proposal) !== undefined;
-  const { showTipOnce } = useTips();
-  createEffect(() => {
-    if (waiting()) showTipOnce(CONTEXTUAL_TIPS.conductorMemory);
-  });
+  // The moment a proposal is WAITING on the reader; the rest of the
+  // decision (this surface shows tips, and this one is unseen) is
+  // `announceTip`'s.
+  useTips().announceTip(CONTEXTUAL_TIPS.conductorMemory, waiting);
   const change = () => props.shown.change;
   const text = () => {
     const now = change();
@@ -217,7 +217,7 @@ const MemoryProposalCard: Component<{ shown: ProposalShown }> = (props) => {
               <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
                 <button
                   type="button"
-                  aria-expanded={open()}
+                  aria-expanded={open() ? "true" : "false"}
                   data-testid="memory-proposal-unfold"
                   class="text-fg-3 cursor-pointer"
                   onClick={() => setOpen((was) => !was)}

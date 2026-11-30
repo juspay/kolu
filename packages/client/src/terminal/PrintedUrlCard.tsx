@@ -12,26 +12,25 @@
  * "nothing is listening" is said only when the host positively holds nothing.
  */
 
-import { createSelector } from "solid-js";
+import { createKeySelector } from "../createKeySelector";
 import { createSharedRoot } from "../createSharedRoot";
 
 import { toError } from "@kolu/surface/run-stream";
-import { parseLoopbackUrl } from "@kolu/url-shape";
 import { Effect } from "effect";
 import { hostKeysEqual as sameHost } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
 import { portReach } from "kolu-common/surface";
 import {
   type Component,
-  createEffect,
   createMemo,
   createSignal,
   Match,
   onCleanup,
+  onSettled,
   Show,
   Switch,
 } from "solid-js";
-import { Portal } from "solid-js/web";
+import { Portal } from "@solidjs/web";
 import { toast } from "solid-sonner";
 import { match } from "ts-pattern";
 import { FORWARD_PILL } from "../forwards/forwardTone";
@@ -127,7 +126,6 @@ export const PrintedUrlCard: Component<{ target: PrintedUrlCardTarget }> = (
         host: hostListeners(),
         forwards: forwardsForHost(host()),
       }),
-    undefined,
     // Structural equality: the keyed <Match> below re-creates its children on
     // every identity change, so a no-op scan tick must not re-key the card.
     { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) },
@@ -169,16 +167,22 @@ export const PrintedUrlCard: Component<{ target: PrintedUrlCardTarget }> = (
   const pos = () => clampPos(props.target.x, props.target.y, CARD_WIDTH, 160);
 
   // Terminal unmount (host switch, tile kill) drops listeners but the singleton
-  // target would survive — remount would reopen a zombie card. Clear if we own it.
+  // target would survive — remount would reopen a zombie card. Closed on the
+  // way out only when the singleton still holds THIS card's target: the mount
+  // is keyed, so a second printed URL in the same terminal disposes this card
+  // AFTER the new one's target is written, and a terminal-wide match would
+  // clear the click that just opened it. `onCleanup`: the target this card was
+  // built from is already the singleton's when the body runs, so a card
+  // disposed before its first settle must release it too.
   onCleanup(() => {
-    if (printedUrlCardTarget()?.terminalId === props.target.terminalId) {
-      closePrintedUrlCard();
-    }
+    if (printedUrlCardTarget() === props.target) closePrintedUrlCard();
   });
 
   // Outside click + Escape — same discipline as useAnchoredPopover, but the
-  // "trigger" is a coordinate rather than an element.
-  createEffect(() => {
+  // "trigger" is a coordinate rather than an element. Nothing reactive is
+  // read, so this is mount-time work: it installs once and the returned
+  // cleanup takes the listeners down with the card.
+  onSettled(() => {
     const onDown = (e: MouseEvent) => {
       const node = e.target as Node;
       if (panelEl?.contains(node)) return;
@@ -193,10 +197,10 @@ export const PrintedUrlCard: Component<{ target: PrintedUrlCardTarget }> = (
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
-    onCleanup(() => {
+    return () => {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
-    });
+    };
   });
 
   /** Compose decide · act · effect for a joined open. */
@@ -292,11 +296,6 @@ export const PrintedUrlCard: Component<{ target: PrintedUrlCardTarget }> = (
         Effect.ensuring(Effect.sync(() => setBusy(false))),
       );
     });
-
-  // External should never open the card — but if the target drifts, dismiss.
-  createEffect(() => {
-    if (parseLoopbackUrl(props.target.uri) === null) closePrintedUrlCard();
-  });
 
   return (
     <Portal>
@@ -436,8 +435,10 @@ export const PrintedUrlCard: Component<{ target: PrintedUrlCardTarget }> = (
                       )}
                     </Show>
                     <span
-                      class="min-w-0 truncate font-mono text-fg-3"
-                      classList={{ italic: j.kind === "unclaimed" }}
+                      class={[
+                        "min-w-0 truncate font-mono text-fg-3",
+                        { italic: j.kind === "unclaimed" },
+                      ]}
                       title={
                         j.kind === "unclaimed" ? undefined : listenerLabel(j)
                       }
@@ -564,7 +565,7 @@ export const PrintedUrlCard: Component<{ target: PrintedUrlCardTarget }> = (
  *  second-click crash). Terminal renders this; tests render this; there is no
  *  second copy of the mount pattern to drift. */
 const useCardTargetSelector = createSharedRoot(() =>
-  createSelector(() => printedUrlCardTarget()?.terminalId),
+  createKeySelector(() => printedUrlCardTarget()?.terminalId),
 );
 
 export const PrintedUrlCardMount: Component<{ terminalId: TerminalId }> = (

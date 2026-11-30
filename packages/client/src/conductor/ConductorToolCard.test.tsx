@@ -13,27 +13,59 @@
 import type { ConductorToolRow } from "kolu-common/conductor";
 import type { HostKey } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
-import { render } from "solid-js/web";
+import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const landed = vi.hoisted(() => ({
   hosts: [] as HostKey[],
   focused: [] as TerminalId[],
+  /** The open-tile steps in the order they ran. */
+  steps: [] as string[],
+  /** The active host as the FOCUS half read it — the fact the ordering is
+   *  about. A Solid 2 write is staged, so this is the committed value, and it
+   *  is the new host only if the switch was landed before the focus ran. */
+  activeAtFocus: [] as (HostKey | null)[],
+  /** The per-tab active-host cell this file's `selectHostTab` writes, wired
+   *  below the imports (the hoisted bag is built before any import runs). */
+  activeHost: (() => null) as () => HostKey | null,
+  setActiveHost: ((_host: HostKey | null) => {}) as (
+    host: HostKey | null,
+  ) => void,
 }));
 vi.mock("../host/selectHostTab", () => ({
-  selectHostTab: (host: HostKey) => landed.hosts.push(host),
+  // The REAL verb's one effect, in miniature: a staged write of the active
+  // host. `useOpenTile` wraps it in `flush`, which is what lands it.
+  selectHostTab: (host: HostKey) => {
+    landed.hosts.push(host);
+    landed.steps.push("select");
+    landed.setActiveHost(host);
+  },
 }));
 vi.mock("../canvas/dock/useDockFocus", () => ({
-  useDockFocus: () => (id: TerminalId) => landed.focused.push(id),
+  useDockFocus: () => (id: TerminalId) => {
+    landed.focused.push(id);
+    landed.steps.push("focus");
+    landed.activeAtFocus.push(landed.activeHost());
+  },
 }));
 // The diffs block drags in the whole code viewer (and its Nix-backed grammar
 // aliases) for a row that carries none — stub it so this file tests the card.
 vi.mock("./ConductorDiffs", () => ({ default: () => null }));
 
+import { createSignal } from "solid-js";
 import ConductorToolCard from "./ConductorToolCard";
 import { Shown } from "../ui/shown";
 
 const TERMINAL = "11111111-1111-4111-8111-111111111111" as TerminalId;
+
+// The active-host cell, now that `solid-js` has loaded.
+{
+  const [active, setActive] = createSignal<HostKey | null>(null);
+  landed.activeHost = active;
+  landed.setActiveHost = (host) => {
+    setActive(host);
+  };
+}
 
 const row = (host: string | null): ConductorToolRow =>
   ({
@@ -63,6 +95,9 @@ afterEach(() => {
   root = undefined;
   landed.hosts = [];
   landed.focused = [];
+  landed.steps = [];
+  landed.activeAtFocus = [];
+  landed.setActiveHost(null);
 });
 
 function mount(host: string | null): HTMLElement {
@@ -70,9 +105,9 @@ function mount(host: string | null): HTMLElement {
   document.body.append(root);
   dispose = render(
     () => (
-      <Shown.Provider value={() => true}>
+      <Shown value={() => true}>
         <ConductorToolCard row={row(host)} />
-      </Shown.Provider>
+      </Shown>
     ),
     root,
   );
@@ -99,6 +134,14 @@ describe("a tool card naming a terminal on another host", () => {
     )?.click();
     expect(landed.hosts).toEqual([{ kind: "remote", target: "srid@zest" }]);
     expect(landed.focused).toEqual([TERMINAL]);
+    // The switch is LANDED before the focus runs: the focus half read the
+    // host the card named, not the one the tab was on. A staged write would
+    // have shown it `null` — the committed value — and sent it to ask the
+    // host we just left whether this tile exists.
+    expect(landed.steps).toEqual(["select", "focus"]);
+    expect(landed.activeAtFocus).toEqual([
+      { kind: "remote", target: "srid@zest" },
+    ]);
   });
 
   it("offers nothing to open for a call whose ref could not be resolved", () => {
@@ -138,9 +181,9 @@ describe("a failed call", () => {
     document.body.append(root);
     dispose = render(
       () => (
-        <Shown.Provider value={() => true}>
+        <Shown value={() => true}>
           <ConductorToolCard row={one} />
-        </Shown.Provider>
+        </Shown>
       ),
       root,
     );
@@ -186,9 +229,9 @@ describe("the payload under a card kolu recognises", () => {
     document.body.append(root);
     dispose = render(
       () => (
-        <Shown.Provider value={() => true}>
+        <Shown value={() => true}>
           <ConductorToolCard row={one} />
-        </Shown.Provider>
+        </Shown>
       ),
       root,
     );

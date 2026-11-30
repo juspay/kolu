@@ -12,6 +12,7 @@
  * and *where* to anchor the card.
  */
 
+import { parseLoopbackUrl } from "@kolu/url-shape";
 import type { TerminalId } from "kolu-common/surface";
 import { createRoot, createSignal } from "solid-js";
 
@@ -31,10 +32,21 @@ export type PrintedUrlCardTarget = {
 };
 
 const [target, setTarget] = createRoot(() =>
-  createSignal<PrintedUrlCardTarget | null>(null),
+  createSignal<PrintedUrlCardTarget | null>(null, {
+    name: "printedUrlCardTarget",
+  }),
 );
 
+/** Open the card on a printed URL. REFUSED unless the URI is a loopback one:
+ *  the card is the join offer for a server on this fleet, and a target it
+ *  cannot parse has nothing to offer. The target is frozen by the mount's
+ *  keyed `<Show>`, so this is the only place the rule can be kept — a card
+ *  already open cannot discover its target drifted. */
 export function openPrintedUrlCard(next: PrintedUrlCardTarget): void {
+  if (parseLoopbackUrl(next.uri) === null)
+    throw new Error(
+      `the printed-URL card is for loopback URLs only, not ${next.uri}`,
+    );
   setTarget(next);
 }
 

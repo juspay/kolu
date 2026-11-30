@@ -28,12 +28,11 @@ import type { WorkRole } from "kolu-work";
 import { fleetTerminalRef } from "kolu-mcp/fleetRef";
 import { decodeHostKey } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
+import type { JSX } from "@solidjs/web";
 import {
   type Component,
   createMemo,
   createSignal,
-  type JSX,
-  on,
   createEffect,
   onCleanup,
   Show,
@@ -50,23 +49,16 @@ import { useMemberName } from "./memberNames";
 import { inputAllowedAt } from "./personInput";
 import { fitWidth, setFitWidth } from "./fitWidth";
 import { createPaneSize, paneGrid } from "./paneSize";
-import { createResizeOffer } from "./resizeOffer";
-import PeekTerminal, { type PeekTerminalHandle } from "./peek/PeekTerminal";
-import {
-  type PeekCell,
-  type PeekPad,
-  fitFontSize,
-  peekNatural,
-  peekPans,
-} from "./peek/peekSize";
-import {
-  type ScreenPhase,
-  TerminalControls,
-  TerminalStatusLine,
-} from "./peek/TerminalHead";
+import { createResizeOffer, plainGrid } from "./resizeOffer";
+import PeekTerminal from "./peek/PeekTerminal";
+import { fitFontSize, peekNatural, peekPans } from "./peek/peekSize";
+import { createScreenReport } from "./peek/createScreenReport";
+import { createHandOverFocus } from "./peek/handOverFocus";
+import { TerminalControls, TerminalStatusLine } from "./peek/TerminalHead";
 import { peekTarget } from "./peek/usePeek";
 import { inspectMember } from "./workListing";
-import { liveArm, terminalStatus } from "./terminalStatus";
+import { hasLiveArm, liveArm, terminalStatus } from "./terminalStatus";
+import { createLookable } from "./peek/lookable";
 import { useOpenTile } from "./useOpenTile";
 import { useMembership } from "./useWorks";
 import WorkLock from "./WorkLock";
@@ -90,32 +82,25 @@ const LivePane: Component<{
   const standing = createMemo(() =>
     fleetTerminalStanding(props.host, props.id),
   );
-  const lookable = () => liveArm(standing()) !== undefined;
+  const lookable = createLookable(standing);
   const driver = () => membership().get(ref())?.driver ?? "nobody";
   const mayType = () => inputAllowedAt(ref());
 
-  const [grid, setGrid] = createSignal<TerminalGrid | null>(
-    liveArm(standing())?.grid ?? null,
-  );
-  const [cell, setCell] = createSignal<PeekCell | null>(null);
-  const [baseCell, setBaseCell] = createSignal<PeekCell | null>(null);
-  const [pad, setPad] = createSignal<PeekPad | null>(null);
-  const [phase, setPhase] = createSignal<ScreenPhase>("reading");
-  const [held, setHeld] = createSignal(false);
-  const [handle, setHandle] = createSignal<PeekTerminalHandle | undefined>(
-    undefined,
-  );
+  /** WHAT THE SCREEN REPORTS, HELD ({@link createScreenReport}) — the size
+   *  this pane shows, its measurements, its phase and its keyboard door. The
+   *  size is seeded from the terminal the pane is pointed at, and seeded
+   *  again if the pane is ever handed another. */
+  const report = createScreenReport({ ref, standing });
+  const { grid, cell, pad, baseCell } = report;
 
-  /** TAKEN OVER, THE KEYBOARD GOES TO IT — the moment the terminal becomes
-   *  the person's, wherever Take over was pressed. Not while the peek is up:
-   *  the peek is in front of the pane, and it puts the keys in its own
-   *  screen. */
-  createEffect(
-    on(driver, (now, before) => {
-      if (now === "you" && before === "conductor" && peekTarget() === null)
-        handle()?.focus();
-    }),
-  );
+  /** TAKEN OVER, THE KEYBOARD GOES TO IT. Not while the peek is up: the peek
+   *  is in front of the pane, and it puts the keys in its own screen. */
+  createHandOverFocus({
+    name: "livePaneDriverKeyboard",
+    driver,
+    focus: () => report.screen()?.focus(),
+    suppress: () => peekTarget() !== null,
+  });
 
   const [body, setBody] = createSignal<HTMLDivElement>();
   const bodySize = createElementSize(body);
@@ -134,6 +119,11 @@ const LivePane: Component<{
       ? peekPans(peekNatural(g, c, p).width, availWidth())
       : false;
   };
+  /** THE FONT THE SCREEN DRAWS AT — Fit width's answer at the pane's base
+   *  cell, else the base font. Read where it is bound, in the screen's
+   *  `fontSize` prop: the base cell is latched from the font the screen
+   *  reports WITH its measurement, so nothing re-derives this inside a
+   *  render callback. */
   const fontSize = () => {
     const g = grid();
     const c = baseCell();
@@ -170,16 +160,20 @@ const LivePane: Component<{
         fontSize: DEFAULT_FONT_SIZE,
         fit: fitWidth(),
       }),
-    null,
     { equals: (a, b) => (a && b ? sameGrid(a, b) : a === b) },
   );
   const hostState = () => padiMap.entry(decodeHostKey(props.host)).state().kind;
   /** The pane's own publisher: the tile's settle and host-down latch, aimed at
    *  `lifecycle.resize` on the terminal's own host. */
   const publisher = createGridPublisher({
-    terminalId: props.id,
+    terminalId: () => props.id,
     hostState,
-    ptyLive: lookable,
+    // THE INSTANTANEOUS ARM, never the held gate: this guard exists for the
+    // exit race (`publishGrid.ts`) — a `loading` frame between the record
+    // leaving and the roster folding — and a gate that holds through
+    // `loading` would vouch for a PTY that has gone, raising the false
+    // resize toast the guard is there to suppress.
+    ptyLive: () => hasLiveArm(standing()),
     resize: (g) =>
       padiRpcOf(decodeHostKey(props.host)).lifecycle.resize({
         id: props.id,
@@ -190,18 +184,27 @@ const LivePane: Component<{
       runAction("publish terminal grid", action);
     },
   });
+  // `onCleanup`: the publisher is the body's own value (`paneSize` below takes
+  // its verbs), so a pane disposed before its first settle must cancel it too.
   onCleanup(publisher.cancel);
   const onScreen = () => props.connected && lookable();
   const paneSize = createPaneSize({
-    connected: onScreen,
-    desktop: isDesktop,
-    asked,
     publish: publisher.publish,
     cancelPublish: publisher.cancel,
     restateOwed: publisher.republishSuppressed,
   });
   createEffect(
-    on([onScreen, isDesktop, asked, hostState], () => paneSize.observe()),
+    () => ({
+      connected: onScreen(),
+      desktop: isDesktop(),
+      asked: asked(),
+      // The host coming back is what makes a suppressed publish worth
+      // restating, and the gate is judged against this word.
+      hostState: hostState(),
+    }),
+    ({ connected, desktop, asked: grid, hostState: host }) => {
+      paneSize.observe({ connected, desktop, asked: grid, hostState: host });
+    },
   );
   /** THE ONE PRESS (the head's readout, offered once the terminal has stayed
    *  at a size this pane would not ask for — `resizeOffer.ts`): publish that
@@ -214,16 +217,24 @@ const LivePane: Component<{
   };
   const [resizeOffered, setResizeOffered] = createSignal(false);
   /** The terminal's REAL size: its record's, never the drawn screen's, which
-   *  lags behind the scroll lock. */
-  const realGrid = () => liveArm(standing())?.grid;
+   *  lags behind the scroll lock. Taken as a PLAIN pair (`plainGrid`): the
+   *  record is a subscription store, so this is where `cols` and `rows` are
+   *  read — the offer's comparison is then plain numbers, and a resize
+   *  merged into the record in place still wakes this effect. */
+  const realGrid = () => plainGrid(liveArm(standing())?.grid);
   const offer = createResizeOffer({
-    real: realGrid,
-    asked,
     settleMs: FOREIGN_GRID_SETTLE_MS,
     show: setResizeOffered,
   });
+  // `onCleanup`: same as the publisher — the offer is built here because the
+  // body hands its verbs on, so its teardown cannot wait for a settle.
   onCleanup(offer.dispose);
-  createEffect(on([realGrid, asked], () => offer.observe()));
+  createEffect(
+    () => ({ real: realGrid(), asked: asked() }),
+    (now) => {
+      offer.observe(now);
+    },
+  );
 
   return (
     <section
@@ -264,13 +275,14 @@ const LivePane: Component<{
       </div>
       <TerminalStatusLine
         kind="live"
+        lookable={lookable()}
         host={props.host}
         id={props.id}
         terminal={ref()}
         driver={driver()}
         grid={grid()}
-        phase={phase()}
-        held={held()}
+        phase={report.phase()}
+        held={report.handle()?.held() ?? false}
         resize={{ offered: resizeOffered(), onPress: resizeToFit }}
       />
       <div
@@ -310,16 +322,11 @@ const LivePane: Component<{
                 id={props.id}
                 fontSize={fontSize()}
                 mayType={mayType}
-                onGrid={setGrid}
-                onCell={(c, p) => {
-                  setCell(c);
-                  setPad(p);
-                  if (fontSize() === DEFAULT_FONT_SIZE) setBaseCell(c);
-                }}
-                onPhase={setPhase}
-                onHeld={setHeld}
+                onGrid={report.onGrid}
+                onCell={report.onCell}
+                onPhase={report.onPhase}
                 onFocus={() => {}}
-                onHandle={setHandle}
+                onHandle={report.onHandle}
                 testId="live-screen"
               />
             </div>

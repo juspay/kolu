@@ -2,143 +2,152 @@
  *  its own, the single-answer behaviour every face shares, and THE RULE THAT
  *  TELLS AN UNTOUCHED QUESTION FROM A CLEARED ONE.
  *
- *  WHY A SEED AND A MARK. A setup question opens with what this person chose
+ *  WHY A DEFAULT AT ALL. A setup question opens with what this person chose
  *  last time on this host ({@link SetupMemory}), already selected, so that
  *  with nothing changed one press of Answer sends the whole setup. "Already
- *  selected" is not a highlight drawn over an empty draft: it IS the draft,
- *  written once, which is what makes it travel — `answers()` reads the draft
- *  and nothing has to remember a second kind of selection.
+ *  selected" has to be the ANSWER and not a highlight: `answers()` reads the
+ *  form through {@link draftOf}, so the default travels exactly as a pick
+ *  does and nothing remembers a second kind of selection.
  *
- *  Writing it once is the whole of it. A draft that merely *defaults* while
- *  empty cannot tell "nobody has touched this" from "they took the pick off
- *  on purpose", and would put the default back under their hands. So the mark
- *  ({@link seedAskDefault}) records that this question has been seeded for a
- *  given CONTEXT, and after that the draft is the person's — empty included.
+ *  IT IS READ, NOT WRITTEN. The draft holds what a person did, and nothing
+ *  else: a question with NO ENTRY is one nobody has touched, and an entry of
+ *  no values is one they cleared on purpose. That distinction is the whole
+ *  reason the default cannot be written into the draft — a write makes the
+ *  two look alike a flush later, and the writer has to carry a mark saying
+ *  which it was. Reading through the default keeps them apart for free.
  *
- *  THE CONTEXT IS WHAT THE OPTIONS ARE OF. For a model it is the harness,
- *  because a model is only ever a model of one: switching the harness in the
- *  same form does not carry the old pick across (it is not a model of the new
- *  harness), so that question seeds again, with the harness's own last model.
- *  For every other question the context is a constant and one seeding is all
- *  there ever is.
+ *  THE DEFAULT IS DERIVED BY THE FORM, ONE ROW PER QUESTION. What this
+ *  person may answer with here is a fact about the options drawn — and, for a
+ *  model, about the harness answered beside it and what the host says that
+ *  harness offers. Every reader of a default is inside the form that draws the
+ *  question (its chips, its box, and its Answer button's fold), so the form
+ *  derives it in the question's row and hands it to each reader as a value
+ *  ({@link draftOf}). Nothing is lent out of the form: a reader never asks
+ *  another form — least of all one being torn down in the same flush, whose
+ *  props a `<Show>` has already let go of — and a form opens on its default in
+ *  its first run rather than one pass later.
  *
- *  The mark lives in the ask's own draft, so it is shared by the four faces
- *  exactly as the pick is — a form half-filled on the card and finished in
- *  the reader seeds once — and `forgetAskDraft` takes it with everything else
- *  when the question is answered.
+ *  THE PICK IS SHARED; THE DEFAULT IS EACH FACE'S OWN. What a person chose is
+ *  kept per ask in `./drafts`, so a form half-filled on the card and finished
+ *  in the reader holds the same picks. Each face derives the default from the
+ *  same inputs, so two faces of one ask open on the same value unless they
+ *  have drawn different lists.
  */
 
 import { Option } from "effect";
 import type { Recalled } from "kolu-work";
-import { type Accessor, batch, createEffect, createMemo } from "solid-js";
+import { type Accessor, createMemo } from "solid-js";
 import { type AskOption, defaultFirst } from "./AskOptions";
-import { askDraft, dropAskFields, setAskDraft } from "./drafts";
+import { askDraftEntry, dropAskFields, setAskDraft } from "./drafts";
 
 /** The free-text half of a question, under its own key beside the decision's
  *  — `~` because a decision id is a uuid and never contains one. */
 export const typedKey = (decision: string): string => `${decision}~typed`;
 
-/** ... and the mark that says this question has already been seeded with its
- *  default, for the options it was seeded against. */
-const seededKey = (decision: string): string => `${decision}~seeded`;
+/** The default as values of the kind asked for: a default that was PICKED is
+ *  the pick, one that was TYPED is the words in the box, and neither is the
+ *  other. None when the question has no default to open on. */
+const defaultValues = (
+  standing: Option.Option<Recalled>,
+  chosen: Recalled["chosen"],
+): ReadonlyArray<string> =>
+  Option.toArray(
+    Option.map(
+      Option.filter(standing, (one) => one.chosen === chosen),
+      (one) => one.value,
+    ),
+  );
+
+/** Two readings of a question's default that say the same thing — the gate a
+ *  row's default memo closes with, since `SetupMemory.last` mints a fresh
+ *  record per run. */
+export const sameStanding = (
+  a: Option.Option<Recalled> | undefined,
+  b: Option.Option<Recalled> | undefined,
+): boolean => {
+  if (a === b) return true;
+  if (a === undefined || b === undefined) return false;
+  if (Option.isNone(a) || Option.isNone(b))
+    return Option.isNone(a) && Option.isNone(b);
+  return a.value.value === b.value.value && a.value.chosen === b.value.chosen;
+};
+
+/** WHAT A QUESTION'S PICK IS: what this person chose in this form, or — while
+ *  nobody has touched it — the default it opens on, which its form's row
+ *  derives (`standing`). A field they CLEARED has an entry of no values, which
+ *  is not untouched and is not defaulted. */
+export function draftOf(
+  ask: string,
+  field: string,
+  standing: Option.Option<Recalled>,
+): ReadonlyArray<string> {
+  return askDraftEntry(ask, field) ?? defaultValues(standing, "picked");
+}
+
+/** ... and the words in its box, the same way: a default that was typed goes
+ *  back in the box, so it is sent as typed again. */
+export function typedDraftOf(
+  ask: string,
+  field: string,
+  standing: Option.Option<Recalled>,
+): ReadonlyArray<string> {
+  return (
+    askDraftEntry(ask, typedKey(field)) ?? defaultValues(standing, "typed")
+  );
+}
 
 /** An option pressed on a SINGLE-answer question: it keeps the one pressed
  *  last and empties the box beside it — the options and the box are two
- *  halves of one question. */
+ *  halves of one question. Both keys are written, so the question is touched
+ *  whichever half the answer ends up in. */
 export function pickOnly(ask: string, field: string, value: string): void {
-  batch(() => {
-    setAskDraft(ask, field, [value]);
-    setAskDraft(ask, typedKey(field), []);
-  });
+  setAskDraft(ask, field, [value]);
+  setAskDraft(ask, typedKey(field), []);
 }
 
 /** Words typed beside a single-answer question's options. The first character
  *  of an own answer drops the pick, as you watch. */
 export function typeOnly(ask: string, field: string, text: string): void {
-  batch(() => {
-    setAskDraft(ask, typedKey(field), text === "" ? [] : [text]);
-    if (text !== "") setAskDraft(ask, field, []);
-  });
+  setAskDraft(ask, typedKey(field), text === "" ? [] : [text]);
+  if (text !== "") setAskDraft(ask, field, []);
 }
 
-/** SEED THE DEFAULT, ONCE PER CONTEXT — the write {@link seededChips} owns.
- *  `value` is what this person answered last time AND can be answered again
- *  here (an option that is drawn, or any word for a question that takes
- *  words) — none when there is no such answer, which seeds the question
- *  empty rather than leaving it to be seeded later by something stale. A
- *  default that was PICKED goes in as the pick; one that was TYPED goes back
- *  in the box, so it is sent as typed again.
- *
- *  It is called only once the options ARE known: a question seeded against a
- *  list that has not arrived would mark itself done and never offer the
- *  default.
- */
-function seedAskDefault(
-  ask: string,
-  field: string,
-  context: string,
-  value: Option.Option<Recalled>,
-): void {
-  if (askDraft(ask, seededKey(field))[0] === context) return;
-  const as = (chosen: Recalled["chosen"]) =>
-    Option.toArray(
-      Option.map(
-        Option.filter(value, (one) => one.chosen === chosen),
-        (one) => one.value,
-      ),
-    );
-  batch(() => {
-    setAskDraft(ask, seededKey(field), [context]);
-    setAskDraft(ask, field, as("picked"));
-    setAskDraft(ask, typedKey(field), as("typed"));
-  });
-}
-
-/** DEFAULT FIRST, SEEDED ONCE — the whole of how a question opens on what
- *  this person chose last time, in one place because every form does both
- *  halves or neither: the default leads the options drawn ({@link
- *  defaultFirst}), and the same value is written into the draft once per
- *  context ({@link seedAskDefault}) so it is also selected.
- *
- *  A context of NONE is a question with no default to seed — the options
- *  have not arrived, or this question has no memory behind it — and nothing
- *  is marked, so it seeds when they do.
- */
-export function seededChips(
-  ask: string,
-  field: string,
-  context: () => Option.Option<string>,
+/** A QUESTION'S CHIPS, DEFAULT FIRST: the default leads the options drawn
+ *  ({@link defaultFirst}), the same default its draft is read through
+ *  ({@link draftOf}). A standing answer of NONE is a question with no default
+ *  to open on — the options have not arrived, or there is no memory behind
+ *  it — and it reads as untouched until somebody touches it. */
+export function askChips(
   options: () => ReadonlyArray<AskOption>,
-  standing: () => Option.Option<Recalled>,
+  standing: Accessor<Option.Option<Recalled>>,
 ): Accessor<ReadonlyArray<AskOption>> {
-  createEffect(() => {
-    Option.match(context(), {
-      onNone: () => {},
-      onSome: (now) => seedAskDefault(ask, field, now, standing()),
-    });
-  });
-  return createMemo(() =>
-    defaultFirst(
-      options(),
-      Option.map(standing(), (one) => one.value),
-    ),
+  return createMemo(
+    () =>
+      defaultFirst(
+        options(),
+        Option.map(standing(), (one) => one.value),
+      ),
+    { name: "askChips" },
   );
 }
 
 /** THE QUESTIONS WHOSE DRAFT IS NO LONGER ANYBODY'S UNSENT TEXT — the ones
- *  the record TOOK. All three of a question's keys go together (its pick,
- *  its words, and the mark that says it was seeded), which is why the
- *  spelling of them lives here rather than at the form that sends.
+ *  the record TOOK, and the model question whose harness has just changed
+ *  under it. Both of a question's keys go together (its pick and its words),
+ *  which is why the spelling of them lives here rather than at the form that
+ *  sends.
  *
  *  A question the record did not take keeps everything: a person who filled
  *  in three of four questions and pressed Answer still has the fourth in
- *  front of them, with whatever they had started typing in it. */
+ *  front of them, with whatever they had started typing in it. A question
+ *  emptied this way is UNTOUCHED again, so it opens on whatever it now
+ *  defaults to. */
 export function forgetAskFields(
   ask: string,
   fields: ReadonlyArray<string>,
 ): void {
   dropAskFields(
     ask,
-    fields.flatMap((field) => [field, typedKey(field), seededKey(field)]),
+    fields.flatMap((field) => [field, typedKey(field)]),
   );
 }

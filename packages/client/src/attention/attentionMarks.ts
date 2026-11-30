@@ -11,9 +11,13 @@
  *  count can never disagree with the ids it summarises, and a host tab can never
  *  disagree with the pips in the dock beneath it.
  *
- *  Host facts are leased from the per-host reactive owner. Only the engine's
- *  unseen-finished tally is stored here; class/activity/liveness are read from
- *  their source accessors, never mirrored into a second store. */
+ *  NOTHING is mirrored here. The store itself holds only MEMBERSHIP — which
+ *  hosts have a record at all; every reading is leased from the per-host
+ *  reactive owner that derives it (`useAttentionFacts` for the frame,
+ *  `useAttention`'s per-host fold for the unseen-finished tally) and read
+ *  through its accessor. A tally mirrored into this store would be a WRITE
+ *  downstream of the frame it is folded from, and the host chip, which reads
+ *  both in one computation, would answer every finish twice. */
 
 import {
   emptyByClass,
@@ -23,7 +27,7 @@ import {
   type TerminalAttention,
 } from "@kolu/padi-client/attention";
 import type { AttentionClass, TerminalId } from "kolu-common/surface";
-import { createStore, produce } from "solid-js/store";
+import { createStore } from "solid-js";
 
 export interface HostMarks extends HostAttentionFrame {
   /** Finished-but-unvisited terminals on this host — the amber count. */
@@ -54,27 +58,17 @@ function emptyMarks(): HostMarks {
  *  spread that would leave `byClass` pointing at another reading's node. */
 const NO_MARKS: HostMarks = emptyMarks();
 
-const [marks, setMarks] = createStore<
-  Record<string, Pick<HostMarks, "unseenFinished">>
->({});
+const [marks, setMarks] = createStore<Record<string, true>>({});
 
-/** Record membership and the attention engine's unseen tally. Clearing deletes
- *  the key, so repeated host add/remove cannot grow the store. */
-export function writeHostMarks(
-  encHost: string,
-  value: Partial<Pick<HostMarks, "unseenFinished">> | undefined,
-): void {
-  if (value === undefined) {
-    setMarks(produce((m) => delete m[encHost]));
-    return;
-  }
-  setMarks(
-    produce((m) => {
-      const prev = m[encHost];
-      if (prev) Object.assign(prev, value);
-      else m[encHost] = { unseenFinished: 0, ...value };
-    }),
-  );
+/** Record — or drop — a host's MEMBERSHIP in the marks store. Dropping deletes
+ *  the key, so repeated host add/remove cannot grow the store. Reading a key
+ *  that is not there still tracks it, which is what lets a reader that asked
+ *  before a host's owner mounted re-run when it does. */
+export function setHostMarked(encHost: string, marked: boolean): void {
+  setMarks((m) => {
+    if (marked) m[encHost] = true;
+    else delete m[encHost];
+  });
 }
 
 /** A host's frame in INDEXED form — the same three answers `@kolu/padi-client/attention`
@@ -102,34 +96,48 @@ export interface HostAttentionIndex {
   activeCount: () => number;
 }
 
-/** Per-host indexes, keyed the same way the marks store is. Populated by
- *  `useAttentionFacts`' per-host root (the one place with a reactive owner AND a
- *  disposal path) and dropped by that root's `onCleanup`, so the map cannot
- *  outlive the memos it holds. A host with no root yet simply has no entry, and
- *  every reader below falls back to the pure fold — the honest answer computed
- *  the slow way, never a wrong one. */
-const facts = new Map<string, () => Omit<HostMarks, "unseenFinished">>();
-export function registerHostFacts(
-  encHost: string,
-  read: () => Omit<HostMarks, "unseenFinished">,
-): void {
-  facts.set(encHost, read);
+/** EVERY PER-HOST LEASE, in one entry per host, keyed the same way the marks
+ *  store is. A lease is one reading a host's own owner publishes here so a
+ *  reader on any surface can take it without opening a second subscription:
+ *
+ *  - `facts` and `index` — `useAttentionFacts`' per-host root (the one place
+ *    with a reactive owner AND a disposal path), dropped by that root's
+ *    `onCleanup`, so nothing here outlives the memos it holds;
+ *  - `unseen` — the quiet dot, from `useAttention`'s per-host fold, which
+ *    derives it from that host's frames. A number mirrored into the store
+ *    instead would be a write the host chip reads beside the frame it was
+ *    folded from.
+ *
+ *  A host whose owner has not mounted yet simply holds no slot: the readers
+ *  below fall back to the pure fold (the honest answer computed the slow way,
+ *  never a wrong one) and to 0 unseen, which is what a host nothing has been
+ *  observed on means anyway. One owner per slot, so no two writers race. */
+interface HostLease {
+  facts?: () => Omit<HostMarks, "unseenFinished">;
+  index?: HostAttentionIndex;
+  unseen?: () => number;
 }
 
-const indexes = new Map<string, HostAttentionIndex>();
+const leases = new Map<string, HostLease>();
 
-/** Publish a host's index. One root per host, so no two writers race a key. */
-export function registerHostIndex(
-  encHost: string,
-  index: HostAttentionIndex,
-): void {
-  indexes.set(encHost, index);
+/** Publish the slots an owner holds for `encHost`. */
+export function leaseHost(encHost: string, lease: HostLease): void {
+  const held = leases.get(encHost);
+  if (held) Object.assign(held, lease);
+  else leases.set(encHost, { ...lease });
 }
 
-/** Drop a host's index — its memos are about to be disposed with the root. */
-export function forgetHostIndex(encHost: string): void {
-  indexes.delete(encHost);
-  facts.delete(encHost);
+/** Give `slots` back — the owner behind them is being disposed. The entry
+ *  goes when its last slot does, so repeated host add/remove cannot grow the
+ *  map. */
+export function dropHostLease(
+  encHost: string,
+  ...slots: readonly (keyof HostLease)[]
+): void {
+  const held = leases.get(encHost);
+  if (held === undefined) return;
+  for (const slot of slots) delete held[slot];
+  if (Object.keys(held).length === 0) leases.delete(encHost);
 }
 
 /** The encoded keys of every host the store holds a record for — the membership
@@ -144,7 +152,7 @@ export function markedHosts(): readonly string[] {
  *  per-terminal metadata. */
 export function hostFrame(encHost: string): HostMarks {
   void marks[encHost]; // Membership arrival/removal invalidates an early reader.
-  const frame = facts.get(encHost)?.();
+  const frame = leases.get(encHost)?.facts?.();
   return frame
     ? {
         get byClass() {
@@ -160,7 +168,7 @@ export function hostFrame(encHost: string): HostMarks {
           return frame.reported;
         },
         get unseenFinished() {
-          return marks[encHost]?.unseenFinished ?? 0;
+          return hostUnseenFinished(encHost);
         },
       }
     : NO_MARKS;
@@ -177,9 +185,13 @@ export function hostAskingIds(encHost: string): readonly TerminalId[] {
   return hostFrame(encHost).byClass.asking;
 }
 
-/** A host's unseen-finished count as a reactive read — the amber count fodder. */
+/** A host's unseen-finished count as a reactive read — the amber count fodder.
+ *  Reads the host's own fold through {@link registerHostUnseen}; the membership
+ *  key is touched so a reader that asked before that fold existed re-runs when
+ *  the host's record lands. */
 export function hostUnseenFinished(encHost: string): number {
-  return marks[encHost]?.unseenFinished ?? 0;
+  void marks[encHost];
+  return leases.get(encHost)?.unseen?.() ?? 0;
 }
 
 /** All of a host's attention marks as reactive accessors in one call — the
@@ -204,7 +216,7 @@ export function hostMarks(encHost: string): {
     // tick. The index memoizes the identical fold; the fallback is that same
     // fold, so a host whose root has not mounted yet is slow, never wrong.
     active: () =>
-      indexes.get(encHost)?.activeCount() ??
+      leases.get(encHost)?.index?.activeCount() ??
       hostActiveIds(hostFrame(encHost)).length,
     asking: () => hostAsking(encHost),
     unseenFinished: () => hostUnseenFinished(encHost),
@@ -234,7 +246,7 @@ export function terminalAttention(
   // Two SEPARATE index legs, not one fused lookup: the pair a caller receives
   // is one value, but the two dependencies must stay apart so `terminalClass`
   // below can take the class leg alone without dragging `liveIds` in.
-  const index = indexes.get(encHost);
+  const index = leases.get(encHost)?.index;
   if (index) return { klass: index.classOf(id), live: index.isLive(id) };
   const frame = hostFrame(encHost);
   return {
@@ -257,7 +269,8 @@ export function terminalAttention(
  *  quietly acquire a dependency on the live set. */
 export function terminalClass(encHost: string, id: TerminalId): AttentionClass {
   return (
-    indexes.get(encHost)?.classOf(id) ?? frameClassOf(hostFrame(encHost), id)
+    leases.get(encHost)?.index?.classOf(id) ??
+    frameClassOf(hostFrame(encHost), id)
   );
 }
 

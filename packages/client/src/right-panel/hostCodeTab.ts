@@ -70,6 +70,7 @@ import {
   buildCodeQueries,
   type CodeQueries,
   createCodeLeases,
+  createCodeListings,
 } from "../code-view/codeQueries";
 import type { CodeGit, CodeSubject } from "../code-view/codeSubject";
 import { type CodeOwner, codeOwner } from "../code-view/codeTabOpenController";
@@ -118,10 +119,13 @@ export function codeSubjectOf(
  *  history reset (`RightPanel`) all read this. */
 const rightPanelSubject = createSharedRoot(() => {
   const store = useTerminalStore();
-  return createMemo((): CodeSubject => {
-    const pane = store.focused();
-    return codeSubjectOf(activeHost(), pane.id, pane.meta);
-  });
+  return createMemo(
+    (): CodeSubject => {
+      const pane = store.focused();
+      return codeSubjectOf(activeHost(), pane.id, pane.meta);
+    },
+    { name: "rightPanelSubject" },
+  );
 });
 export const rightPanelCodeSubject: Accessor<CodeSubject> = () =>
   rightPanelSubject()();
@@ -129,6 +133,14 @@ export const rightPanelCodeSubject: Accessor<CodeSubject> = () =>
 /** The Right panel's leases: its one Code view leases here, and every host's
  *  set reads only while that view is shown AND its host is the shown one. */
 const leases = createCodeLeases();
+
+/** The listing landings of every host's set, fanned out to the panel's own
+ *  Code view. One bus across the hosts for the same reason the leases are
+ *  one: the view is one, and the window below is what decides which host's
+ *  answers it is looking at — an answer from a host that is not the shown
+ *  one carries that host's repo, so the view's own landing refuses it on the
+ *  slot it names. */
+const listings = createCodeListings();
 
 // The parallel per-host owner — see the header for WHY this is its own owner and not a
 // `hostScopes` member. `createSharedRoot`: a lazy-once value inside the never-disposed
@@ -140,6 +152,8 @@ const codeTabScopes = createSharedRoot(() =>
       subject: rightPanelCodeSubject,
       state: useRightPanel().code,
       active: () => ctx.isActive() && leases.shown(),
+      showsPick: leases.showsPick,
+      onListing: listings.notify,
     }),
   ),
 );
@@ -195,4 +209,5 @@ export const rightPanelCodeQueries: CodeQueries = {
     undefined,
   ),
   lease: leases.lease,
+  listings: listings.subscribe,
 };

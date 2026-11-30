@@ -22,11 +22,10 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  type JSX,
-  on,
+  omit,
   onCleanup,
-  splitProps,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { BIRTH_GRID } from "../birthGrid";
 import { gridForBox, sameGrid, type TerminalGrid } from "./grid";
 import { clearWriteQueue } from "../internals";
@@ -163,7 +162,24 @@ interface XtermOwnProps {
   >;
   /** Keystrokes out (query-response filtering / sticky modifiers are policy). */
   onData: (data: string) => void;
-  /** The live handle, inside the reactive owner — wire policy here. */
+  /** The live handle — wire policy here.
+   *
+   *  WHICH OWNER this runs under, because Solid 2 makes the answer decide what
+   *  is legal inside it: THIS COMPONENT'S OWN OWNER, the one its body ran in.
+   *  Construction is asynchronous (the font is awaited before the terminal can
+   *  be measured), so the owner is captured before the await and re-entered
+   *  with `runWithOwner` after it — see `createXtermLifecycle`. It is NOT an
+   *  effect callback and not a `ref` callback, so `onCleanup`, `createEffect`,
+   *  `createMemo` and `onSettled` are all valid here and tear down with the
+   *  component; `onCleanup` in particular registers on a live owner rather
+   *  than warning NO_OWNER_CLEANUP or throwing CLEANUP_IN_FORBIDDEN_SCOPE.
+   *
+   *  What that owner also means: a reactive read here is UNTRACKED (the
+   *  re-entry restores the owner, not a tracking scope), so a value that must
+   *  follow its source is read inside an effect's compute, not here; and a
+   *  signal write here is a write in an owned scope, which dev REFUSES unless
+   *  the signal declares `ownedWrite` (the kit's two grid signals do, and say
+   *  why). */
   onReady: (handle: XtermHandle) => void;
   /** Touch tap resolver: return true if the tap was consumed (e.g. a ref was
    *  followed), else the soft keyboard is summoned. */
@@ -201,9 +217,46 @@ export const Xterm: Component<
   // shadows) spreads onto the div.
   XtermOwnProps & Omit<JSX.HTMLAttributes<HTMLDivElement>, keyof XtermOwnProps>
 > = (props) => {
-  const [own, rest] = splitProps(props, OWN_KEYS);
+  // The kit's own props are read off `props`; everything else is the host
+  // div's attribute bag.
+  const rest = omit(props, ...OWN_KEYS);
+  // THE MOUNT ELEMENT, kept twice over because the two readers want it in two
+  // different shapes, and one writer — the `ref` below — sets both.
+  //
+  // `containerRef` is the REACTIVE one: `createResizeObserver` reads its target
+  // in an effect compute at creation, so a target that is a plain `let` is read
+  // whenever that creation happens to run and never again. A signal makes the
+  // target a source, so the observer follows the element however late it lands.
+  //
+  // `container` is the same element as a PLAIN reference, for the readers that
+  // run inside an effect's apply arm (the measurement): a signal read there is
+  // `STRICT_READ_UNTRACKED` — it is exactly the "reads a plain ref" half of a
+  // measuring effect.
+  const [containerRef, setContainerRef] = createSignal<HTMLDivElement>();
   let container!: HTMLDivElement;
+  const mountContainer = (el: HTMLDivElement) => {
+    container = el;
+    setContainerRef(el);
+  };
   let fitRaf = 0;
+
+  // The renderer fact, bound by the KIT on its own div (`data-renderer`) rather
+  // than handed to a consumer to put back through the spread.
+  //
+  // `hasWebgl` is written from the WebGL attach/detach effect (`./webgl`), so a
+  // consumer attribute derived from it lands a flush AFTER the box change that
+  // caused the re-attach. Riding the shared spread, that late write re-ran the
+  // ONE render effect that also carries every layout-derived attribute, so a
+  // single box measurement painted the div twice and the first frame showed the
+  // new layout with the stale renderer (`EFFECT_RELAY_TEAR`). Bound here it is
+  // its own small effect over its own source: it applies once, in the flush its
+  // write lands in, and the spread reads nothing an effect writes.
+  //
+  // Written in the ready callback — an owned scope — hence `ownedWrite`.
+  const [webglFacts, setWebglFacts] = createSignal<WebglHandle | null>(null, {
+    name: "xtermWebglFacts",
+    ownedWrite: true,
+  });
 
   // The two grids this component keeps apart, and the whole of why it does.
   //
@@ -219,10 +272,20 @@ export const Xterm: Component<
   // Value-compared so a fit that lands on the same cols×rows doesn't notify —
   // consumers gate real work on this, and a re-fit that measured nothing new is
   // not an event.
+  //
+  // `ownedWrite`: both are this component's OWN internal signals, and the one
+  // path that seeds them runs inside this component's owner — the lifecycle
+  // re-enters it with `runWithOwner` after the font await, and the ready
+  // callback below takes the pane's first measurement and the terminal's birth
+  // size there, BEFORE handing the handle to the consumer (see `applyFit`'s
+  // call site). That in-scope write is the intent, not an accident: the
+  // alternative is a consumer that receives a handle whose grids are still
+  // empty and has to wait a flush to learn its own pane's size.
   const gridEquals = (a: TerminalGrid | null, b: TerminalGrid | null) =>
     a && b ? sameGrid(a, b) : a === b;
   const [wantedGrid, setWantedGrid] = createSignal<TerminalGrid | null>(null, {
     equals: gridEquals,
+    ownedWrite: true,
   });
   // Seeded with the constructor's invented 80×24 (`BIRTH_GRID`) and corrected
   // the moment a terminal exists — honest, because an unmeasured xterm really
@@ -231,7 +294,7 @@ export const Xterm: Component<
   // answer, and this is not it.
   const [termGrid, setTermGrid] = createSignal<TerminalGrid>(
     { ...BIRTH_GRID },
-    { equals: sameGrid },
+    { equals: sameGrid, ownedWrite: true },
   );
 
   /** Measure the container's current box and record what it could HOLD —
@@ -256,17 +319,27 @@ export const Xterm: Component<
    *  which they do. kolu's canvas tiles render under a transform, so gating on
    *  a quantity the measurement never reads would let the guard and the
    *  measurement disagree. */
-  const applyFit = () => {
-    if (!core) return;
+  const measureFit = (decided: boolean): TerminalGrid | null => {
+    if (!core) return null;
     // The OWNER's gate, read first: a box its layout has not decided is a
     // stand-in, and a measurement of it is a size this pane would go on to
-    // state. See {@link XtermOwnProps.boxDecided}.
-    if (!own.boxDecided) return;
-    if (container.clientWidth <= 0 || container.clientHeight <= 0) return;
+    // state. See {@link XtermOwnProps.boxDecided}. Every caller hands the gate
+    // in — the box-decided effect the fact its own memo derived, the others
+    // the prop read at the moment they fit — because an effect callback is a
+    // strict-read window where the prop must not be read.
+    if (!decided) return null;
+    if (container.clientWidth <= 0 || container.clientHeight <= 0) return null;
     const box = measureGridBox(core.terminal, container);
-    const next = box && gridForBox(box);
-    if (!next) return;
-    setWantedGrid(next);
+    return (box && gridForBox(box)) || null;
+  };
+
+  /** {@link measureFit}, published straight away. THE ONE WRITER of
+   *  `wantedGrid` from a measurement: the rAF path, the initial in-scope fit
+   *  and the decided-box effect all land here, so a reading reaches the
+   *  consumer by one path with one timing whichever of the three took it. */
+  const applyFit = (decided: boolean) => {
+    const next = measureFit(decided);
+    if (next) setWantedGrid(next);
   };
 
   /** Apply a grid the STREAM stated, at this point in the stream — the ONE
@@ -295,7 +368,7 @@ export const Xterm: Component<
   };
   const refit = () => {
     cancelAnimationFrame(fitRaf);
-    fitRaf = requestAnimationFrame(applyFit);
+    fitRaf = requestAnimationFrame(() => applyFit(props.boxDecided));
   };
 
   // See `XtermHandle.onceMeasured`. The one-shot-ness is latched in the DATA,
@@ -306,10 +379,14 @@ export const Xterm: Component<
     const first = createMemo<TerminalGrid | null>(
       (prev) => prev ?? wantedGrid(),
     );
+    // Named by hand: the compiler names no effect, so every effect under this
+    // component otherwise reports at its owner's `<Xterm>` JSX site alone.
     createEffect(
-      on(first, (measured) => {
+      first,
+      (measured) => {
         if (measured) fn(measured);
-      }),
+      },
+      { name: "xtermOnceMeasured" },
     );
   };
 
@@ -339,7 +416,12 @@ export const Xterm: Component<
   });
 
   // The scroll lock is solid-reactive, so it's created in the component owner.
-  const scrollLock = createScrollLock(own.scrollLockEnabled);
+  // The gate goes in as a THUNK over the prop, not the prop's own value: a
+  // component body is a strict-read window, so `props.scrollLockEnabled` is read
+  // where the lock calls it (an effect compute, a scroll handler) rather than
+  // here. Same shape as `fullRate` below, and it also means a host that swaps
+  // the accessor is followed instead of pinned to the one read at mount.
+  const scrollLock = createScrollLock(() => props.scrollLockEnabled());
 
   createXtermLifecycle(
     () => container,
@@ -347,20 +429,21 @@ export const Xterm: Component<
     // so a `theme`/`fontSize` that changed mid-load builds with the latest value.
     () => ({
       terminalOptions: {
-        ...(own.terminalOptions ?? {}),
-        theme: own.theme,
-        fontSize: own.fontSize,
-        fontFamily: own.fontFamily,
+        ...(props.terminalOptions ?? {}),
+        theme: props.theme,
+        fontSize: props.fontSize,
+        fontFamily: props.fontFamily,
       },
-      webLinkHandler: own.webLinkHandler,
+      webLinkHandler: props.webLinkHandler,
     }),
     (c: XtermCore) => {
       core = c;
       const term = c.terminal;
 
-      const webgl = attachWebGL(term, own.webgl, own.webglHooks);
+      const webgl = attachWebGL(term, props.webgl, props.webglHooks);
+      setWebglFacts(webgl);
       clearAtlas = webgl.clearTextureAtlas;
-      const recovery = createRenderRecovery(term, () => own.visible);
+      const recovery = createRenderRecovery(term, () => props.visible);
       // App-switch return fires `focus` (not `visibilitychange`); force a sync
       // repaint so a parked-rAF frame doesn't stay frozen.
       makeEventListener(window, "focus", () => recovery.recover());
@@ -373,7 +456,7 @@ export const Xterm: Component<
       // Bytes and stream resizes BOTH go through it, in the order they arrived
       // — which is what makes a resize mean "the pty's mirror moved HERE"
       // rather than "the pty's mirror moved, roughly, around now".
-      const fullRate = () => own.fullRate();
+      const fullRate = () => props.fullRate();
       const outputCoalesce = createOutputCoalesce(fullRate, {
         write: (data, onParsed) => scrollLock.writeData(term, data, onParsed),
         resize: (cols, rows) => scrollLock.resizeInOrder(cols, rows),
@@ -392,13 +475,11 @@ export const Xterm: Component<
         coalesce = null;
       });
       createEffect(
-        on(
-          fullRate,
-          (fr) => {
-            if (fr) outputCoalesce.flush();
-          },
-          { defer: true },
-        ),
+        fullRate,
+        (fr) => {
+          if (fr) outputCoalesce.flush();
+        },
+        { defer: true, name: "xtermFullRateFlush" },
       );
 
       // Touch: xterm 6.0 ships no touch path. The soft-keyboard input surface is
@@ -407,7 +488,7 @@ export const Xterm: Component<
       const screen = enableSoftKeyboardInput(term);
       if (screen) {
         wireTouchTaps(screen, {
-          onTap: (...args) => own.onTap?.(...args),
+          onTap: (...args) => props.onTap?.(...args),
           onFocus: () => term.focus(),
         });
       }
@@ -425,11 +506,11 @@ export const Xterm: Component<
       );
 
       // Keystrokes out — the consumer's callback owns any filtering/rewriting.
-      term.onData((data) => own.onData(data));
-      // No `own.visible` gate: `applyFit` already declines an unmeasurable box
+      term.onData((data) => props.onData(data));
+      // No `props.visible` gate: `applyFit` already declines an unmeasurable box
       // (a detached or zero-size host cannot fit), so a second, weaker predicate
       // for the same question could only ever disagree with the real one.
-      createResizeObserver(() => container, refit);
+      createResizeObserver(containerRef, refit);
 
       const handle: XtermHandle = {
         terminal: term,
@@ -461,47 +542,41 @@ export const Xterm: Component<
       // imperatively: the signal is the one door this fact leaves through, so
       // the consumer's own effect over it covers the initial sizing and every
       // later one with no ordering to get right.
-      applyFit();
+      applyFit(props.boxDecided);
 
-      own.onReady(handle);
+      props.onReady(handle);
     },
   );
 
   // Live theme switching.
   createEffect(
-    on(
-      () => own.theme,
-      (theme) => {
-        if (!core) return;
-        core.terminal.options.theme = theme;
-        clearAtlas?.();
-      },
-      { defer: true },
-    ),
+    () => props.theme,
+    (theme) => {
+      if (!core) return;
+      core.terminal.options.theme = theme;
+      clearAtlas?.();
+    },
+    { defer: true, name: "xtermThemeApply" },
   );
   // Live font-size: apply + refit + clear atlas.
   createEffect(
-    on(
-      () => own.fontSize,
-      (size) => {
-        if (!core) return;
-        core.terminal.options.fontSize = size;
-        refit();
-        clearAtlas?.();
-      },
-      { defer: true },
-    ),
+    () => props.fontSize,
+    (size) => {
+      if (!core) return;
+      core.terminal.options.fontSize = size;
+      refit();
+      clearAtlas?.();
+    },
+    { defer: true, name: "xtermFontSizeApply" },
   );
   // Re-fit against current geometry on reveal without changing the user's scroll position.
   createEffect(
-    on(
-      () => own.visible,
-      (visible) => {
-        if (!visible || !core) return;
-        refit();
-      },
-      { defer: true },
-    ),
+    () => props.visible,
+    (visible) => {
+      if (!visible || !core) return;
+      refit();
+    },
+    { defer: true, name: "xtermRefitOnReveal" },
   );
   // The box became DECIDED: measure it NOW, in this update, rather than on the
   // next animation frame `refit` would wait for.
@@ -514,16 +589,48 @@ export const Xterm: Component<
   // can ever hold is that reading. A debounced re-fit would instead leave a
   // frame in which the gate is open and the measurement is still the stand-in's
   // — exactly the window this gate exists to close.
+  //
+  // A MEASURING effect, in the shape Solid grades `info`: the decision is
+  // derived upstream (the memo below, which advances only when the box is
+  // decided), the apply arm takes no value, reads the plain `container` ref
+  // and writes the reading inline through `applyFit` — the same one writer the
+  // rAF path uses. A consumer whose own gate reads the posture and
+  // `wantedGrid()` together does re-run for the measurement, and Solid says
+  // so: one `info` `EFFECT_RELAY_TEAR` naming `xtermFitDecidedBox`, the cost of
+  // measuring. It is reported and listed, never deferred away — a layout read
+  // cannot be a memo, and a settle would only strip the origin Solid names it
+  // by while the consumer ran exactly as often.
+  const decidedFits = createMemo<number>(
+    (taken = 0) => (props.boxDecided ? taken + 1 : taken),
+    { name: "xtermDecidedFits" },
+  );
   createEffect(
-    on(
-      () => own.boxDecided,
-      (decided) => {
-        if (!decided || !core) return;
-        cancelAnimationFrame(fitRaf);
-        applyFit();
-      },
-      { defer: true },
-    ),
+    decidedFits,
+    () => {
+      cancelAnimationFrame(fitRaf);
+      // `true` is the memo's own shape, not a value carried in from the
+      // compute: the count advances on no box other than a decided one.
+      applyFit(true);
+    },
+    { defer: true, name: "xtermFitDecidedBox" },
+  );
+
+  // `data-renderer`, applied from its OWN effect rather than as one more
+  // attribute in the JSX below: an element that carries a spread has every
+  // other dynamic attribute MERGED into that one spread effect, so a binding
+  // written there would read `hasWebgl` in the same effect that reads every
+  // layout-derived attribute a consumer passes — the relay tear this attribute
+  // moved here to leave. On its own source it applies once, in the flush the
+  // WebGL attach/detach effect's write lands in.
+  createEffect(
+    () => ({
+      el: containerRef(),
+      has: webglFacts()?.hasWebgl() ?? false,
+    }),
+    ({ el, has }) => {
+      if (el) el.dataset.renderer = has ? "webgl" : "dom";
+    },
+    { name: "xtermRendererAttr" },
   );
 
   // The mount box and the terminal inside it are now two different HEIGHTS for a
@@ -558,7 +665,7 @@ export const Xterm: Component<
   // `style` may quietly override.
   return (
     <div
-      ref={container}
+      ref={mountContainer}
       {...rest}
       style={{
         display: "flex",

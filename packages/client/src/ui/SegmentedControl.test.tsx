@@ -4,14 +4,13 @@
  * roving tabindex) — the caller's `restingValue` when it gives one, else the
  * pressed option — and ← → / Home / End move focus within the group without
  * picking; Enter or Space on the focused option picks it once, as does a
- * click. With no value, nothing is pressed. The option in view is the focused
- * one while focus is in the group, else the pressed one, else the tab stop.
+ * click. With no value, nothing is pressed.
  * Re-emitted options for the same values keep their buttons and the focus, and
  * autofocus never steals focus from something else.
  */
 
-import { createSignal } from "solid-js";
-import { render } from "solid-js/web";
+import { createSignal, flush } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it } from "vitest";
 import SegmentedControl, {
   rovingMove,
@@ -38,13 +37,12 @@ afterEach(() => {
 function mount(
   initial: V | undefined,
   restingValue?: V,
-  extra: { autofocus?: boolean } = {},
+  extra: { autofocus?: boolean; touch?: boolean; toolbar?: boolean } = {},
 ) {
   const [value, setValue] = createSignal<V | undefined>(initial);
   const [options, setOptions] =
     createSignal<readonly { value: V; label: string }[]>(OPTIONS);
   const picks: V[] = [];
-  const viewTrail: (V | undefined)[] = [];
   host = document.createElement("div");
   document.body.append(host);
   dispose = render(
@@ -54,7 +52,9 @@ function mount(
         value={value()}
         restingValue={restingValue}
         autofocus={extra.autofocus}
-        onInViewChange={(v) => viewTrail.push(v)}
+        touch={extra.touch}
+        ariaRole={extra.toolbar ? "toolbar" : undefined}
+        ariaLabel={extra.toolbar ? "Scope" : undefined}
         onChange={(v) => {
           picks.push(v);
           setValue(() => v);
@@ -64,6 +64,12 @@ function mount(
     ),
     host,
   );
+  // The render's attribute writes land on the flush after creation; every
+  // interaction below is followed by the flush the
+  // browser's next frame would bring.
+  flush();
+  const toolbar = () =>
+    host?.querySelector<HTMLElement>(`[data-testid="seg-toggle"]`) ?? undefined;
   const button = (v: V) =>
     host?.querySelector<HTMLButtonElement>(`[data-testid="seg-${v}"]`) ??
     undefined;
@@ -73,11 +79,40 @@ function mount(
     OPTIONS.map((o) => o.value).filter(
       (v) => button(v)?.getAttribute("aria-pressed") === "true",
     );
-  const key = (k: string) =>
+  const key = (k: string) => {
     document.activeElement?.dispatchEvent(
       new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }),
     );
-  return { button, tabStops, pressed, key, picks, setOptions, viewTrail };
+    flush();
+  };
+  const focus = (v: V) => {
+    button(v)?.focus();
+    flush();
+  };
+  const blur = (v: V) => {
+    button(v)?.blur();
+    flush();
+  };
+  const click = (v: V) => {
+    button(v)?.click();
+    flush();
+  };
+  const emitOptions = (next: readonly { value: V; label: string }[]) => {
+    setOptions(next);
+    flush();
+  };
+  return {
+    toolbar,
+    button,
+    tabStops,
+    pressed,
+    key,
+    focus,
+    blur,
+    click,
+    picks,
+    setOptions: emitOptions,
+  };
 }
 
 describe("SegmentedControl — the roving tab stop", () => {
@@ -99,7 +134,7 @@ describe("SegmentedControl — the roving tab stop", () => {
 
   it("arrows move focus (and the stop) without picking; a click picks", () => {
     const c = mount(undefined, "vanilla");
-    c.button("vanilla")?.focus();
+    c.focus("vanilla");
     c.key("ArrowRight");
     expect(document.activeElement).toBe(c.button("juspay"));
     expect(c.tabStops()).toEqual(["juspay"]);
@@ -113,7 +148,7 @@ describe("SegmentedControl — the roving tab stop", () => {
     expect(document.activeElement).toBe(c.button("juspay"));
     expect(c.picks).toEqual([]);
     expect(c.pressed()).toEqual([]);
-    c.button("juspay")?.click();
+    c.click("juspay");
     expect(c.picks).toEqual(["juspay"]);
     expect(c.pressed()).toEqual(["juspay"]);
   });
@@ -123,17 +158,17 @@ describe("SegmentedControl — the roving tab stop", () => {
     const c = mount("off", "vanilla");
     expect(c.pressed()).toEqual(["off"]);
     expect(c.tabStops()).toEqual(["vanilla"]);
-    c.button("vanilla")?.focus();
+    c.focus("vanilla");
     c.key("Enter");
     expect(c.picks).toEqual(["vanilla"]);
   });
 
   it("leaving the group hands the stop back to the pressed option", () => {
     const c = mount("off");
-    c.button("off")?.focus();
+    c.focus("off");
     c.key("ArrowRight");
     expect(c.tabStops()).toEqual(["vanilla"]);
-    c.button("vanilla")?.blur();
+    c.blur("vanilla");
     expect(c.tabStops()).toEqual(["off"]);
   });
 });
@@ -141,7 +176,7 @@ describe("SegmentedControl — the roving tab stop", () => {
 describe("SegmentedControl — picking from the keyboard", () => {
   it("Enter picks the focused option, once", () => {
     const c = mount(undefined, "vanilla");
-    c.button("vanilla")?.focus();
+    c.focus("vanilla");
     c.key("Enter");
     expect(c.picks).toEqual(["vanilla"]);
     expect(c.pressed()).toEqual(["vanilla"]);
@@ -149,43 +184,26 @@ describe("SegmentedControl — picking from the keyboard", () => {
 
   it("Space picks the focused option, once", () => {
     const c = mount("off");
-    c.button("off")?.focus();
+    c.focus("off");
     c.key("ArrowRight");
     c.key("ArrowRight");
     c.key(" ");
     expect(c.picks).toEqual(["juspay"]);
   });
 
-  it("tells the host the option in view — at mount, as the keyboard moves, and back when it leaves", () => {
+  it("the stop follows the keyboard and returns to the pressed option", () => {
     const c = mount("juspay");
-    c.button("juspay")?.focus();
+    c.focus("juspay");
     c.key("ArrowLeft");
-    c.button("vanilla")?.blur();
-    expect(c.viewTrail).toEqual(["juspay", "vanilla", "juspay"]);
-    expect(c.tabStops()).toEqual([c.viewTrail.at(-1)]);
-  });
-
-  it("with no focus in the group, the pressed option is in view — not the resting one", () => {
-    // Off pressed, the keyboard resting on a profile: the line under the
-    // control must say what Off means until focus enters the group.
-    const c = mount("off", "vanilla");
-    expect(c.viewTrail).toEqual(["off"]);
     expect(c.tabStops()).toEqual(["vanilla"]);
-    c.button("vanilla")?.focus();
-    expect(c.viewTrail).toEqual(["off", "vanilla"]);
-    c.button("vanilla")?.blur();
-    expect(c.viewTrail).toEqual(["off", "vanilla", "off"]);
+    c.blur("vanilla");
+    expect(c.tabStops()).toEqual(["juspay"]);
   });
 
-  it("with nothing pressed, the tab stop is in view", () => {
-    expect(mount(undefined, "vanilla").viewTrail).toEqual(["vanilla"]);
-  });
-
-  it("reports the resting option, not a pressed value the options do not hold", () => {
-    // An unknown stored choice: nothing it names is on offer, so the stop — and
-    // what the host is told — is the resting option.
+  it("rests on the resting option, not on a pressed value the options do not hold", () => {
+    // An unknown stored choice: nothing it names is on offer, so the stop is
+    // the resting option.
     const c = mount("gone" as V, "vanilla");
-    expect(c.viewTrail).toEqual(["vanilla"]);
     expect(c.tabStops()).toEqual(["vanilla"]);
   });
 });
@@ -221,6 +239,23 @@ describe("SegmentedControl — autofocus", () => {
     expect(document.activeElement).toBe(other);
     expect(c.button("vanilla")).not.toBe(document.activeElement);
     other.remove();
+  });
+});
+
+describe("SegmentedControl — the touch mark", () => {
+  // The mark is PRESENCE, the rule Solid 2 gives a boolean attribute, and
+  // `data-touch:` is how the roomier coarse-pointer sizing reads it in the
+  // class.
+  it("writes data-touch on the toolbar and every option", () => {
+    const c = mount("juspay", undefined, { touch: true, toolbar: true });
+    expect(c.toolbar()?.getAttribute("data-touch")).toBe("");
+    expect(c.button("juspay")?.getAttribute("data-touch")).toBe("");
+  });
+
+  it("leaves data-touch off a fine pointer", () => {
+    const c = mount("juspay", undefined, { toolbar: true });
+    expect(c.toolbar()?.hasAttribute("data-touch")).toBe(false);
+    expect(c.button("juspay")?.hasAttribute("data-touch")).toBe(false);
   });
 });
 

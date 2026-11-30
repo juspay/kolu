@@ -1,19 +1,49 @@
+import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
+import { Effect } from "effect";
+import { LOCAL_HOST } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
-import { batch, createRoot, createSignal } from "solid-js";
-import { describe, expect, it, vi } from "vitest";
+import { createRoot, createSignal, flush } from "solid-js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  createViewState,
+  type HostViewState,
+} from "../hostScope/createViewState";
+import { pickAutoSwitchTarget } from "./autoSwitchTarget";
 import {
   createEvictionDedup,
-  evictTerminal,
-  pickAutoSwitchTarget,
+  planEviction,
   type TerminalEvictionPorts,
   useActiveReconcile,
 } from "./useActiveReconcile";
 
+/** The ids the per-host view reported to its host as active, in order — the
+ *  real `chrome.setActive` call `createViewState` makes, which is one of the
+ *  two things a close owes and the one a reload reads back. */
+const reported = vi.hoisted(() => [] as string[]);
+
+vi.mock("../wire", () => ({
+  padiRpcOf: () => ({
+    chrome: {
+      setActive: (arg: { id: string }) =>
+        Effect.sync(() => {
+          reported.push(arg.id);
+        }),
+    },
+  }),
+}));
+
+// RED AT THE FIRST SIGHTING. The cases below drive writes out of the
+// reconcile's apply arm, so an `info EFFECT_RELAY_TEAR` is this suite's
+// subject, not something to let the suite-wide judge wave through until it
+// escalates on its third repeat.
+afterEach(() => {
+  expect(takeSolidDiagnostics()).toEqual([]);
+});
+
 const T = (s: string) => s as TerminalId;
 
-/** Let SolidJS flush the queued reactive effects (they don't run inside the
- *  synchronous `createRoot` batch). After this, signal writes made OUTSIDE the
- *  batch flush the reconcile effect synchronously. */
+/** Let Solid flush the queued reactive effects (they run on a microtask, not
+ *  inside the synchronous `createRoot` call). */
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 describe("pickAutoSwitchTarget", () => {
@@ -38,46 +68,49 @@ describe("pickAutoSwitchTarget", () => {
   });
 });
 
-/** Spy ports for `evictTerminal`. `activeId` / `focusedTerminalId` /
- *  `activeSubTab` are supplied per-test; the mutating seams are spies. The
- *  census is NOT a port — it always arrives as the required `RemovalGraph`. */
+/** A `plan…` port's spy. The port hands back an ACTOR, and the spy records
+ *  when that actor RUNS — the moment a consumer observes the write. Recording
+ *  at plan time would count a plan the reconcile discards (a claimed id's
+ *  eviction is planned, then skipped) as a cleanup that happened. */
+const planSpy = <A extends unknown[]>() => vi.fn<(...args: A) => void>();
+
+/** The port shape around such a spy: plan now, record on the write. */
+const planPort =
+  <A extends unknown[]>(spy: (...args: A) => void) =>
+  (...args: A) =>
+  () =>
+    spy(...args);
+
+/** Spy ports for `planEviction`. `activeId` is supplied per-test; the
+ *  mutating seams are spies. The census is NOT a port — it always arrives as
+ *  the required `RemovalGraph`. There is no tab, nonce or focus seam: the tab
+ *  strip, the DOM-focus impulse and the focus fact are derived from the
+ *  census by the modules that own them (`useSubPanel`'s chrome store,
+ *  `createViewState`'s override), and are covered against the real ones in
+ *  `useActiveReconcile.subPanel.test.ts`. */
 function makePorts(over: {
   activeId?: () => TerminalId | null;
-  focusedTerminalId?: () => TerminalId | null;
-  activeSubTab?: (parentId: TerminalId) => TerminalId | null;
+  takeAutoSwitch?: (from: TerminalId) => TerminalId | null | undefined;
 }) {
   const calls = {
-    promoteToTopLevel: vi.fn<(id: TerminalId, fromTile: TerminalId) => void>(),
+    planPromoteToTopLevel: planSpy<[id: TerminalId, fromTile: TerminalId]>(),
     rehomeUnder: vi.fn<(id: TerminalId, parent: TerminalId) => void>(),
-    activate: vi.fn<(id: TerminalId | null) => void>(),
-    dropFromMru: vi.fn<(id: TerminalId) => void>(),
-    collapsePanel: vi.fn<(id: TerminalId) => void>(),
-    collapsePanelChrome: vi.fn<(id: TerminalId) => void>(),
-    setActiveSubTab:
-      vi.fn<(parentId: TerminalId, subId: TerminalId | null) => void>(),
-    selectSubTab:
-      vi.fn<(parentId: TerminalId, subId: TerminalId | null) => void>(),
-    requestRefocus: vi.fn<(id: TerminalId) => void>(),
+    planActivate: planSpy<[id: TerminalId | null]>(),
+    noteAutoSwitch: vi.fn<(id: TerminalId) => void>(),
+    planShutPanelOnDeparture: planSpy<[id: TerminalId]>(),
     removePanel: vi.fn<(id: TerminalId) => void>(),
     removeRightPanel: vi.fn<(id: TerminalId) => void>(),
     removeSearch: vi.fn<(id: TerminalId) => void>(),
   };
   const ports: TerminalEvictionPorts = {
     activeId: over.activeId ?? (() => null),
-    focusedTerminalId: over.focusedTerminalId ?? (() => null),
-    activate: calls.activate,
-    dropFromMru: calls.dropFromMru,
-    promoteToTopLevel: calls.promoteToTopLevel,
+    planActivate: planPort(calls.planActivate),
+    takeAutoSwitch: over.takeAutoSwitch ?? (() => undefined),
+    noteAutoSwitch: calls.noteAutoSwitch,
+    planPromoteToTopLevel: planPort(calls.planPromoteToTopLevel),
     rehomeUnder: calls.rehomeUnder,
     subPanel: {
-      collapsePanel: calls.collapsePanel,
-      collapsePanelChrome: calls.collapsePanelChrome,
-      paneChrome: (id: TerminalId) => ({
-        activeSubTab: (over.activeSubTab ?? (() => null))(id),
-      }),
-      setActiveSubTab: calls.setActiveSubTab,
-      selectSubTab: calls.selectSubTab,
-      requestRefocus: calls.requestRefocus,
+      planShutPanelOnDeparture: planPort(calls.planShutPanelOnDeparture),
       removePanel: calls.removePanel,
     },
     removeRightPanel: calls.removeRightPanel,
@@ -102,272 +135,184 @@ function graph(
   };
 }
 
-describe("evictTerminal — top-level branch", () => {
+describe("planEviction — top-level branch", () => {
   it("promotes subs, sheds chrome, and auto-switches when active", () => {
     const { ports, calls } = makePorts({ activeId: () => T("P") });
-    evictTerminal(
+    planEviction(
       ports,
       T("P"),
       null,
       [T("P"), T("Q")],
       new Set([T("P")]),
       graph({ P: null, Q: null, S1: "P", S2: "P" }),
-    );
+    )();
 
-    expect(calls.promoteToTopLevel.mock.calls).toEqual([
+    expect(calls.planPromoteToTopLevel.mock.calls).toEqual([
       [T("S1"), T("P")],
       [T("S2"), T("P")],
     ]);
     expect(calls.removePanel).toHaveBeenCalledWith(T("P"));
     expect(calls.removeRightPanel).toHaveBeenCalledWith(T("P"));
     expect(calls.removeSearch).toHaveBeenCalledWith(T("P"));
-    expect(calls.dropFromMru).toHaveBeenCalledWith(T("P"));
     // Removed at index 0 of [P, Q] → survivor Q.
-    expect(calls.activate).toHaveBeenCalledWith(T("Q"));
+    expect(calls.planActivate).toHaveBeenCalledWith(T("Q"));
   });
 
   it("does not auto-switch when the removed tile was not active", () => {
     const { ports, calls } = makePorts({ activeId: () => T("Q") });
-    evictTerminal(
+    planEviction(
       ports,
       T("P"),
       null,
       [T("P"), T("Q")],
       new Set([T("P")]),
       graph({ P: null, Q: null }),
-    );
-    expect(calls.activate).not.toHaveBeenCalled();
+    )();
+    expect(calls.planActivate).not.toHaveBeenCalled();
   });
 
   it("clamps focus to null when EVERY top-level tile departs in one frame", () => {
     const { ports, calls } = makePorts({ activeId: () => T("A") });
     // A, B, C all leave this frame — no true survivor, so focus falls to null,
     // never onto a still-departing sibling.
-    evictTerminal(
+    planEviction(
       ports,
       T("A"),
       null,
       [T("A"), T("B"), T("C")],
       new Set([T("A"), T("B"), T("C")]),
       graph({ A: null, B: null, C: null }),
-    );
-    expect(calls.activate).toHaveBeenCalledWith(null);
+    )();
+    expect(calls.planActivate).toHaveBeenCalledWith(null);
   });
 
   it("skips departing siblings when picking the survivor (partial batch)", () => {
     const { ports, calls } = makePorts({ activeId: () => T("A") });
     // A and B leave together; C and D survive. A sat at index 0 → the survivor in
     // that slot is C, never the departing sibling B.
-    evictTerminal(
+    planEviction(
       ports,
       T("A"),
       null,
       [T("A"), T("B"), T("C"), T("D")],
       new Set([T("A"), T("B")]),
       graph({ A: null, B: null, C: null, D: null }),
-    );
-    expect(calls.activate).toHaveBeenCalledWith(T("C"));
+    )();
+    expect(calls.planActivate).toHaveBeenCalledWith(T("C"));
   });
 });
 
-describe("evictTerminal — sub-terminal branch", () => {
-  it("collapses, clears the tab, and focuses the parent when the focused last sub departs", () => {
-    const { ports, calls } = makePorts({
-      focusedTerminalId: () => T("S"),
-    });
-    evictTerminal(
+describe("planEviction — sub-terminal branch", () => {
+  it("shuts the tile's saved split when its last sub departs", () => {
+    const { ports, calls } = makePorts({});
+    planEviction(
       ports,
       T("S"),
       T("P"),
       [],
       new Set([T("S")]),
       graph({ P: null, S: "P" }),
+    )();
+    // The record's shut is all that is left here: the tab the strip shows
+    // and the focus that follows it are the census's own derivations.
+    expect(calls.planShutPanelOnDeparture).toHaveBeenCalledExactlyOnceWith(
+      T("P"),
     );
-    expect(calls.collapsePanel).toHaveBeenCalledWith(T("P"));
-    // The active tab is cleared so it can't dangle at the departed sub — the
-    // invariant "activeSubTab is null or a live sub" that lets adopt/restore
-    // trust a plain null-check.
-    expect(calls.setActiveSubTab).toHaveBeenCalledWith(T("P"), null);
-    expect(calls.collapsePanelChrome).not.toHaveBeenCalled();
-    expect(calls.promoteToTopLevel).not.toHaveBeenCalled();
+    expect(calls.planPromoteToTopLevel).not.toHaveBeenCalled();
   });
 
   it("sheds a departing SPLIT's own panel state", () => {
     // A split owns a tab, a code mode, per-mode selections and a back/forward
     // stack now, so it must shed them on the way out exactly as a tile does.
-    const { ports, calls } = makePorts({ focusedTerminalId: () => T("S") });
-    evictTerminal(
+    const { ports, calls } = makePorts({});
+    planEviction(
       ports,
       T("S"),
       T("P"),
       [],
       new Set([T("S")]),
       graph({ P: null, S: "P" }),
-    );
+    )();
     expect(calls.removeRightPanel).toHaveBeenCalledExactlyOnceWith(T("S"));
   });
 
   it("sheds a departing split's panel state even when NO live ancestor survives", () => {
     // R ← M ← G, and R and M depart with G: the `dest === null` early return must
     // not skip the departing split's panel cleanup.
-    const { ports, calls } = makePorts({ focusedTerminalId: () => T("OTHER") });
-    evictTerminal(
+    const { ports, calls } = makePorts({});
+    planEviction(
       ports,
       T("G"),
       T("M"),
       [],
       new Set([T("R"), T("M"), T("G")]),
       graph({ R: null, M: "R", G: "M" }),
-    );
+    )();
     expect(calls.removeRightPanel).toHaveBeenCalledExactlyOnceWith(T("G"));
   });
 
-  it("keeps a background tile's focus untouched when its last sub departs", () => {
-    const { ports, calls } = makePorts({
-      focusedTerminalId: () => T("OTHER"),
-    });
-
-    evictTerminal(
-      ports,
-      T("S"),
-      T("P"),
-      [],
-      new Set([T("S")]),
-      graph({ P: null, S: "P" }),
-    );
-
-    expect(calls.collapsePanelChrome).toHaveBeenCalledExactlyOnceWith(T("P"));
-    expect(calls.collapsePanel).not.toHaveBeenCalled();
-    expect(calls.setActiveSubTab).toHaveBeenCalledWith(T("P"), null);
-    expect(calls.requestRefocus).not.toHaveBeenCalled();
-  });
-
-  it("switches the active sub-tab to a sibling and refocuses", () => {
-    const { ports, calls } = makePorts({
-      activeSubTab: () => T("S1"),
-      focusedTerminalId: () => T("S1"),
-    });
-    evictTerminal(
+  it("leaves the tile's saved split alone while panes remain", () => {
+    const { ports, calls } = makePorts({});
+    planEviction(
       ports,
       T("S1"),
       T("P"),
       [],
       new Set([T("S1")]),
       graph({ P: null, S1: "P", S2: "P" }),
-    );
-    expect(calls.selectSubTab).toHaveBeenCalledWith(T("P"), T("S2"));
-    expect(calls.requestRefocus).toHaveBeenCalledWith(T("P"));
-    expect(calls.collapsePanel).not.toHaveBeenCalled();
-  });
-
-  it("keeps main-pane focus while repairing a departed active sub tab", () => {
-    const { ports, calls } = makePorts({
-      activeSubTab: () => T("S1"),
-      focusedTerminalId: () => T("P"),
-    });
-    evictTerminal(
-      ports,
-      T("S1"),
-      T("P"),
-      [],
-      new Set([T("S1")]),
-      graph({ P: null, S1: "P", S2: "P" }),
-    );
-    expect(calls.setActiveSubTab).toHaveBeenCalledExactlyOnceWith(
-      T("P"),
-      T("S2"),
-    );
-    expect(calls.selectSubTab).not.toHaveBeenCalled();
-    expect(calls.requestRefocus).toHaveBeenCalledExactlyOnceWith(T("P"));
-  });
-
-  it("repairs a tab dangling at a pane that departed WITH its own parent", () => {
-    // R ← M ← G, and R ← S. Close M and G in one frame; R's active tab was G.
-    // The pre-fix rule asked only "is the active tab the id being evicted?" (M)
-    // and missed G, leaving the strip pointing at a terminal that is gone —
-    // exactly the dangling state the invariant forbids.
-    const { ports, calls } = makePorts({
-      activeSubTab: () => T("G"),
-      focusedTerminalId: () => T("OTHER"),
-    });
-    evictTerminal(
-      ports,
-      T("M"),
-      T("R"),
-      [],
-      new Set([T("M"), T("G")]),
-      graph({ R: null, M: "R", G: "M", S: "R" }),
-    );
-    expect(calls.setActiveSubTab).toHaveBeenCalledExactlyOnceWith(
-      T("R"),
-      T("S"),
-    );
+    )();
+    expect(calls.planShutPanelOnDeparture).not.toHaveBeenCalled();
   });
 
   it("re-homes a middle terminal's children to the root (does not kill them)", () => {
-    // R ← M ← G; close M. G must become a child of R, chrome repaired on R.
-    const { ports, calls } = makePorts({
-      activeSubTab: () => T("M"),
-      focusedTerminalId: () => T("M"),
-    });
+    // R ← M ← G; close M. G must become a child of R.
+    const { ports, calls } = makePorts({});
     // Pre-removal graph (list-driven snapshot still has M←G after M left live keys).
-    evictTerminal(
+    planEviction(
       ports,
       T("M"),
       T("R"),
       [T("R")],
       new Set([T("M")]),
       graph({ R: null, M: "R", G: "M" }),
-    );
+    )();
     expect(calls.rehomeUnder).toHaveBeenCalledExactlyOnceWith(T("G"), T("R"));
-    // Flat remaining under R after M leaves: G (and the departed M filtered out).
-    expect(calls.selectSubTab).toHaveBeenCalledWith(T("R"), T("G"));
-    expect(calls.promoteToTopLevel).not.toHaveBeenCalled();
+    expect(calls.planShutPanelOnDeparture).not.toHaveBeenCalled();
+    expect(calls.planPromoteToTopLevel).not.toHaveBeenCalled();
   });
 
   it("promotes grandchildren when the whole ancestor chain departs in one frame", () => {
     // R and M leave together; G survives → promote G, no chrome under dead R.
-    const { ports, calls } = makePorts({
-      focusedTerminalId: () => T("M"),
-    });
-    evictTerminal(
+    const { ports, calls } = makePorts({});
+    planEviction(
       ports,
       T("M"),
       T("R"),
       [T("R")],
       new Set([T("R"), T("M")]),
       graph({ R: null, M: "R", G: "M" }),
-    );
-    expect(calls.promoteToTopLevel).toHaveBeenCalledExactlyOnceWith(
+    )();
+    expect(calls.planPromoteToTopLevel).toHaveBeenCalledExactlyOnceWith(
       T("G"),
       T("R"),
     );
     expect(calls.rehomeUnder).not.toHaveBeenCalled();
-    expect(calls.collapsePanel).not.toHaveBeenCalled();
-    expect(calls.selectSubTab).not.toHaveBeenCalled();
+    expect(calls.planShutPanelOnDeparture).not.toHaveBeenCalled();
   });
 
   it("re-homes under the root even when a middle parent survives", () => {
-    // R ← P ← M ← G; only M closes. G rehomes to R (not P); chrome on R.
-    const { ports, calls } = makePorts({
-      activeSubTab: () => T("M"),
-      focusedTerminalId: () => T("M"),
-    });
-    evictTerminal(
+    // R ← P ← M ← G; only M closes. G rehomes to R (not P).
+    const { ports, calls } = makePorts({});
+    planEviction(
       ports,
       T("M"),
       T("P"),
       [T("R")],
       new Set([T("M")]),
       graph({ R: null, P: "R", M: "P", G: "M" }),
-    );
+    )();
     expect(calls.rehomeUnder).toHaveBeenCalledExactlyOnceWith(T("G"), T("R"));
-    // Active tab was M; replacement is first remaining flat pane under R (P or G).
-    expect(calls.selectSubTab).toHaveBeenCalledWith(
-      T("R"),
-      expect.stringMatching(/^(P|G)$/),
-    );
-    expect(calls.promoteToTopLevel).not.toHaveBeenCalled();
+    expect(calls.planPromoteToTopLevel).not.toHaveBeenCalled();
   });
 });
 
@@ -375,30 +320,50 @@ const emptyGraph = graph({ P: null });
 
 describe("createEvictionDedup", () => {
   it("skips a departed id already evicted by the imperative path (no double)", () => {
+    // `runEvict` is the planner's ACTOR — the writes an eviction owes — so a
+    // claim that short-circuits the actor is what this counts.
     const runEvict = vi.fn();
-    const d = createEvictionDedup(runEvict);
+    const d = createEvictionDedup(() => runEvict);
     d.evictImperatively(T("P"), null, [T("P")], true, emptyGraph); // kill: claim + evict
-    d.evictDeparted(T("P"), null, [T("P")], new Set([T("P")]), emptyGraph); // the later list-drop
+    d.planEvictDeparted(
+      T("P"),
+      null,
+      [T("P")],
+      new Set([T("P")]),
+      emptyGraph,
+    )(); // the later list-drop
     expect(runEvict).toHaveBeenCalledTimes(1); // NOT twice
   });
 
   it("runs the cleanup for an UNCLAIMED departure (natural exit)", () => {
     const runEvict = vi.fn();
-    const d = createEvictionDedup(runEvict);
-    d.evictDeparted(T("P"), null, [T("P")], new Set([T("P")]), emptyGraph);
+    const d = createEvictionDedup(() => runEvict);
+    d.planEvictDeparted(
+      T("P"),
+      null,
+      [T("P")],
+      new Set([T("P")]),
+      emptyGraph,
+    )();
     expect(runEvict).toHaveBeenCalledTimes(1);
   });
 
   it("does not claim when no list-drop will follow (willDrop=false)", () => {
     const runEvict = vi.fn();
-    const d = createEvictionDedup(runEvict);
+    const d = createEvictionDedup(() => runEvict);
     d.evictImperatively(T("P"), null, [T("P")], false, emptyGraph); // already-gone kill
-    d.evictDeparted(T("P"), null, [T("P")], new Set([T("P")]), emptyGraph); // an unrelated later departure
+    d.planEvictDeparted(
+      T("P"),
+      null,
+      [T("P")],
+      new Set([T("P")]),
+      emptyGraph,
+    )(); // an unrelated later departure
     expect(runEvict).toHaveBeenCalledTimes(2); // not skipped → no stale claim leak
   });
 });
 
-/** Mount `useActiveReconcile` over the REAL `evictTerminal` + dedup, with spy
+/** Mount `useActiveReconcile` over the REAL `planEviction` + dedup, with spy
  *  ports and signal-backed list/parents — so a list-drop drives the full
  *  cleanup end-to-end. `getSubTerminalIds` derives from the live list, like the
  *  real store. */
@@ -443,25 +408,30 @@ function setupReconcile(init: {
     const parentOf = (id: TerminalId) => parents()[id] ?? null;
     const { ports, calls } = makePorts({
       activeId: () => state.active,
-      focusedTerminalId: () => state.focused,
-      activeSubTab: (pid) => state.activeSubTab[pid] ?? null,
     });
-    calls.activate.mockImplementation((id) => {
+    // The spy records (and now applies) the activation when its WRITE runs.
+    calls.planActivate.mockImplementation((id) => {
       state.active = id;
     });
     const eviction = createEvictionDedup(
       (id, parentId, topLevelBefore, departing, removal) =>
-        evictTerminal(ports, id, parentId, topLevelBefore, departing, removal),
+        planEviction(ports, id, parentId, topLevelBefore, departing, removal),
     );
     useActiveReconcile({
       rawList: rawIds,
       parentOf: (id) => parents()[id] ?? null,
       activeHostKey: host,
-      evictDeparted: eviction.evictDeparted,
+      planEvictDeparted: eviction.planEvictDeparted,
       listIsAuthoritative: connected,
     });
     handles = {
-      setRawIds,
+      // A list delta lands with the frame it provokes: Solid 2 stages the
+      // write, and the reconcile runs on that flush. Any `setParents` written
+      // just before rides the same frame, as a server tick does.
+      setRawIds: (v: TerminalId[]) => {
+        setRawIds(v);
+        flush();
+      },
       setParents,
       setConnected,
       setHost,
@@ -499,12 +469,12 @@ describe("useActiveReconcile — FULL cleanup driven off the list", () => {
     // NO terminalExit event fires.
     h.setRawIds([T("S"), T("Q")]);
 
-    expect(h.calls.promoteToTopLevel).toHaveBeenCalledWith(T("S"), T("P"));
+    expect(h.calls.planPromoteToTopLevel).toHaveBeenCalledWith(T("S"), T("P"));
     expect(h.calls.removePanel).toHaveBeenCalledWith(T("P"));
     expect(h.calls.removeRightPanel).toHaveBeenCalledWith(T("P"));
     expect(h.calls.removeSearch).toHaveBeenCalledWith(T("P"));
     // P was active and at index 0 of [P, Q] → focus falls to survivor Q.
-    expect(h.calls.activate).toHaveBeenCalledWith(T("Q"));
+    expect(h.calls.planActivate).toHaveBeenCalledWith(T("Q"));
     h.dispose();
   });
 
@@ -520,19 +490,17 @@ describe("useActiveReconcile — FULL cleanup driven off the list", () => {
     // edges. A live `containingTile` walk would therefore dangle and answer "S
     // itself", silently skipping the posture inheritance. The from-tile must come
     // from the pre-removal snapshot the reconcile carries.
-    batch(() => {
-      h.setParents({ S: null });
-      h.setRawIds([T("S")]);
-    });
+    h.setParents({ S: null });
+    h.setRawIds([T("S")]);
 
-    expect(h.calls.promoteToTopLevel).toHaveBeenCalledExactlyOnceWith(
+    expect(h.calls.planPromoteToTopLevel).toHaveBeenCalledExactlyOnceWith(
       T("S"),
       T("P"),
     );
     h.dispose();
   });
 
-  it("(b) natural SUB exit switches the parent's sub-panel via the captured parentId", async () => {
+  it("(b) a natural SUB exit leaves its tile's panel open and promotes nothing", async () => {
     const h = setupReconcile({
       rawIds: [T("P"), T("S1"), T("S2")],
       parents: { P: null, S1: T("P"), S2: T("P") },
@@ -542,12 +510,14 @@ describe("useActiveReconcile — FULL cleanup driven off the list", () => {
     await tick();
 
     // S1's PTY exits — the sub leaves the list; its parentId is gone from
-    // metadata but was captured in the pre-removal snapshot.
+    // metadata but was captured in the pre-removal snapshot. Which pane the
+    // strip hands itself to is the chrome store's derivation over that same
+    // list (the real one is driven in `useActiveReconcile.subPanel.test.ts`);
+    // what this path still owes while a pane remains is nothing at all.
     h.setRawIds([T("P"), T("S2")]);
 
-    expect(h.calls.selectSubTab).toHaveBeenCalledWith(T("P"), T("S2"));
-    expect(h.calls.requestRefocus).toHaveBeenCalledWith(T("P"));
-    expect(h.calls.promoteToTopLevel).not.toHaveBeenCalled();
+    expect(h.calls.planShutPanelOnDeparture).not.toHaveBeenCalled();
+    expect(h.calls.planPromoteToTopLevel).not.toHaveBeenCalled();
     h.dispose();
   });
 
@@ -562,12 +532,14 @@ describe("useActiveReconcile — FULL cleanup driven off the list", () => {
     // handleKill's imperative path evicts synchronously (subs still present),
     // claiming P.
     h.evictImperatively(T("P"), null, [T("P")], true);
-    expect(h.calls.promoteToTopLevel).toHaveBeenCalledTimes(1);
+    // The claim the kill path staged lands before the list drop arrives.
+    flush();
+    expect(h.calls.planPromoteToTopLevel).toHaveBeenCalledTimes(1);
 
     // The kill's list-drop then arrives → reconcile must skip (claimed).
     h.setRawIds([T("S")]);
 
-    expect(h.calls.promoteToTopLevel).toHaveBeenCalledTimes(1); // NOT twice
+    expect(h.calls.planPromoteToTopLevel).toHaveBeenCalledTimes(1); // NOT twice
     h.dispose();
   });
 
@@ -588,11 +560,10 @@ describe("useActiveReconcile — FULL cleanup driven off the list", () => {
     // The drain empties the whole list — parent P and its sub S both leave.
     h.setRawIds([]);
 
-    expect(h.calls.promoteToTopLevel).not.toHaveBeenCalled();
+    expect(h.calls.planPromoteToTopLevel).not.toHaveBeenCalled();
     expect(h.calls.removePanel).not.toHaveBeenCalled();
     expect(h.calls.removeRightPanel).not.toHaveBeenCalled();
-    expect(h.calls.dropFromMru).not.toHaveBeenCalled();
-    expect(h.calls.activate).not.toHaveBeenCalled();
+    expect(h.calls.planActivate).not.toHaveBeenCalled();
     h.dispose();
   });
 
@@ -606,7 +577,7 @@ describe("useActiveReconcile — FULL cleanup driven off the list", () => {
     await tick();
 
     h.setRawIds([]); // supervised drain → suppressed
-    expect(h.calls.promoteToTopLevel).not.toHaveBeenCalled();
+    expect(h.calls.planPromoteToTopLevel).not.toHaveBeenCalled();
 
     // Reconnect, then the canvas repopulates with a DIFFERENT set. A restore is no
     // longer that case — it brings every terminal back under its saved id, which is
@@ -621,9 +592,9 @@ describe("useActiveReconcile — FULL cleanup driven off the list", () => {
     h.setParents({ P2: null, S2: T("P2") });
     h.setRawIds([T("P2"), T("S2")]);
 
-    expect(h.calls.promoteToTopLevel).not.toHaveBeenCalled();
+    expect(h.calls.planPromoteToTopLevel).not.toHaveBeenCalled();
     expect(h.calls.removePanel).not.toHaveBeenCalled();
-    expect(h.calls.activate).not.toHaveBeenCalled();
+    expect(h.calls.planActivate).not.toHaveBeenCalled();
     h.dispose();
   });
 
@@ -643,9 +614,9 @@ describe("useActiveReconcile — FULL cleanup driven off the list", () => {
     h.setRawIds([]); // every top-level tile leaves at once
 
     // Focus falls to null — never to a departed id.
-    expect(h.calls.activate).toHaveBeenCalledWith(null);
-    expect(h.calls.activate).not.toHaveBeenCalledWith(T("B"));
-    expect(h.calls.activate).not.toHaveBeenCalledWith(T("C"));
+    expect(h.calls.planActivate).toHaveBeenCalledWith(null);
+    expect(h.calls.planActivate).not.toHaveBeenCalledWith(T("B"));
+    expect(h.calls.planActivate).not.toHaveBeenCalledWith(T("C"));
     h.dispose();
   });
 
@@ -662,8 +633,8 @@ describe("useActiveReconcile — FULL cleanup driven off the list", () => {
     h.setRawIds([T("C"), T("D")]);
 
     // A sat at index 0; true survivors are [C,D]; slot 0 → C.
-    expect(h.calls.activate).toHaveBeenCalledWith(T("C"));
-    expect(h.calls.activate).not.toHaveBeenCalledWith(T("B"));
+    expect(h.calls.planActivate).toHaveBeenCalledWith(T("C"));
+    expect(h.calls.planActivate).not.toHaveBeenCalledWith(T("B"));
     h.dispose();
   });
 
@@ -684,13 +655,13 @@ describe("useActiveReconcile — FULL cleanup driven off the list", () => {
 
     // Close A imperatively (claims A) → focus falls to the live survivor B.
     h.evictImperatively(T("A"), null, [T("A"), T("B")], true);
-    expect(h.calls.activate).toHaveBeenLastCalledWith(T("B"));
+    expect(h.calls.planActivate).toHaveBeenLastCalledWith(T("B"));
 
     // Close B before A's list-drop lands — the live list still holds A, but A is
     // claimed, so focus clamps to null, not back onto the dead A.
     h.evictImperatively(T("B"), null, [T("A"), T("B")], true);
-    expect(h.calls.activate).toHaveBeenLastCalledWith(null);
-    expect(h.calls.activate).not.toHaveBeenCalledWith(T("A"));
+    expect(h.calls.planActivate).toHaveBeenLastCalledWith(null);
+    expect(h.calls.planActivate).not.toHaveBeenCalledWith(T("A"));
     h.dispose();
   });
 
@@ -701,15 +672,15 @@ describe("useActiveReconcile — FULL cleanup driven off the list", () => {
       activeId: T("P"),
     });
     await tick();
-    expect(h.calls.activate).not.toHaveBeenCalled();
+    expect(h.calls.planActivate).not.toHaveBeenCalled();
 
     // A create pushes Q into the list — an arrival, not a departure.
     h.setParents({ P: null, Q: null });
     h.setRawIds([T("P"), T("Q")]);
 
-    expect(h.calls.promoteToTopLevel).not.toHaveBeenCalled();
+    expect(h.calls.planPromoteToTopLevel).not.toHaveBeenCalled();
     expect(h.calls.removePanel).not.toHaveBeenCalled();
-    expect(h.calls.activate).not.toHaveBeenCalled();
+    expect(h.calls.planActivate).not.toHaveBeenCalled();
     h.dispose();
   });
 
@@ -728,22 +699,113 @@ describe("useActiveReconcile — FULL cleanup driven off the list", () => {
     // re-key in lockstep). Every host-A id "leaves" the list, but they didn't
     // close — the tab just looked away. NONE of the departure cleanup may fire:
     // no wrong-host promote (setParent) of P's sub, no auto-switch off P.
-    batch(() => {
-      h.setParents({ B1: null, B2: null });
-      h.setRawIds([T("B1"), T("B2")]);
-      h.setHost("remote:B");
-    });
+    h.setParents({ B1: null, B2: null });
+    // The host token flips WITH the re-keyed list — one atomic switch, one
+    // frame (the list setter is what lands it).
+    h.setHost("remote:B");
+    h.setRawIds([T("B1"), T("B2")]);
 
-    expect(h.calls.promoteToTopLevel).not.toHaveBeenCalled();
-    expect(h.calls.dropFromMru).not.toHaveBeenCalled();
-    expect(h.calls.activate).not.toHaveBeenCalled();
+    expect(h.calls.planPromoteToTopLevel).not.toHaveBeenCalled();
+    expect(h.calls.planActivate).not.toHaveBeenCalled();
 
     // And a REAL close on host B still reconciles normally (baseline advanced to B).
-    batch(() => {
-      h.setParents({ B1: null });
-      h.setRawIds([T("B1")]);
-    });
-    expect(h.calls.dropFromMru).toHaveBeenCalledWith(T("B2"));
+    h.setParents({ B1: null });
+    h.setRawIds([T("B1")]);
+    expect(h.calls.removePanel).toHaveBeenCalledWith(T("B2"));
     h.dispose();
+  });
+});
+
+/** The eviction's seams over a REAL per-host view, so the one-shot under test
+ *  is the one production fills. `planActivate` is production's
+ *  pan-and-activate: it records the pan target and performs the activation
+ *  through the one focus write path. The rest are inert — this is about the
+ *  auto-switch, not the chrome. */
+function viewPorts(
+  view: HostViewState,
+  panned: (TerminalId | null)[],
+): TerminalEvictionPorts {
+  return {
+    activeId: view.activeId,
+    takeAutoSwitch: view.takeAutoSwitch,
+    noteAutoSwitch: (id: TerminalId) => {
+      panned.push(id);
+      view.clearUnread(id);
+    },
+    planActivate: (id: TerminalId | null) => () => {
+      panned.push(id);
+      view.writeFocus(id === null ? null : { id, tileHint: id });
+    },
+    planPromoteToTopLevel: () => () => {},
+    rehomeUnder: () => {},
+    subPanel: {
+      planShutPanelOnDeparture: () => () => {},
+      removePanel: () => {},
+    },
+    removeRightPanel: () => {},
+    removeSearch: () => {},
+  };
+}
+
+describe("the derived auto-switch's one-shot", () => {
+  it("is not spent by the eviction of a tile it was not armed for", () => {
+    localStorage.clear();
+    const [a, b, c] = [T("a"), T("b"), T("c")];
+    const [census, setCensus] = createSignal<TerminalId[]>([a, b, c]);
+    const held = createRoot((dispose) => ({
+      dispose,
+      view: createViewState(
+        LOCAL_HOST,
+        {
+          placementOf: () => ({ kind: "top-level" }),
+          tileIds: census,
+          terminalKeys: census,
+          // A census, as far as this host knows: the arming below is the
+          // unviewed-host shape, not a supervised drain (which the derivation
+          // now gates out).
+          listIsCensus: () => true,
+        },
+        () => null,
+      ),
+    }));
+    held.view.writeFocus({ id: c, tileHint: c });
+    flush();
+    reported.length = 0;
+
+    // THE ARMING NOBODY TAKES. The census drops the focused tile with no
+    // eviction behind it — the shape a non-authoritative drain produces (the
+    // reconcile returns `nothingToDo` while a supervised recycle empties the
+    // list), and the shape a host you are not viewing produces, since 2.0.4
+    // recomputes a writable memo with no readers at all. The focus derivation
+    // moves the selection to C's survivor and fills the one-shot.
+    setCensus([a, b]);
+    flush();
+    expect(held.view.activeId()).toBe(b);
+
+    // Now the user closes B through the SYNCHRONOUS path: the census still
+    // holds it, so the derivation has answered nothing about this departure
+    // and the close owes the activation itself.
+    const panned: (TerminalId | null)[] = [];
+    planEviction(
+      viewPorts(held.view, panned),
+      b,
+      null,
+      [a, b],
+      new Set([b]),
+      graph({ a: null, b: null }),
+    )();
+    flush();
+
+    // Both halves of the close survive: the pan to the survivor and the
+    // host's report of it, which is what a reload's restore pick reads back.
+    // Taking the stale arming instead aimed both at B — the tile that just
+    // went — and skipped the activation, leaving the host naming a dead
+    // terminal. The report also carries the DERIVATION's own landing on B,
+    // ahead of this close: the host is told about every tile that takes the
+    // selection (`createViewState`'s `reportActiveTerminal`).
+    expect(panned).toEqual([a]);
+    expect(reported).toEqual([b, a]);
+    expect(held.view.activeId()).toBe(a);
+    held.dispose();
   });
 });

@@ -1,6 +1,7 @@
 import type { TerminalId } from "kolu-common/surface";
 import type { WorkMember, WorkRole } from "kolu-work";
-import { type Accessor, batch, createSignal } from "solid-js";
+import { type Accessor, createSignal } from "solid-js";
+import { createHandUp } from "../../createHandUp";
 import { splitMemberRef } from "../memberRef";
 import { membersIn } from "../workReadings";
 
@@ -11,7 +12,13 @@ export interface PeekTarget {
 }
 
 const [target, setTarget] = createSignal<PeekTarget | null>(null);
-const [typing, setTyping] = createSignal(false);
+/** THE OPEN WINDOW'S OWN TYPING DERIVATION, not a copy of its answer: the
+ *  window lends `focused() && mayType()` up here for as long as it is up
+ *  ({@link usePeekTyping}), so a reader here is in the same flush as the
+ *  window's own readers. Relaying the VALUE through an effect would paint the
+ *  Esc hint and the dialog's Esc gate a flush behind the terminal that took
+ *  the keyboard. With no window up, nobody is typing in one. */
+const typing = createHandUp(false);
 
 export const peekTarget: Accessor<PeekTarget | null> = target;
 
@@ -20,21 +27,20 @@ export function openPeek(next: PeekTarget): void {
   setTarget(next);
 }
 
-/** Close the peek, dropping the typing lock with it. The Fit width choice is
+/** Close the peek, dropping the typing lock with it — taken back HERE and
+ *  not left to the window's own disposal, because the lock is read in the
+ *  frames the window is still being torn down in. The Fit width choice is
  *  NOT the window's: it is the one shared by every pane (`../fitWidth`). */
 export function closePeek(): void {
-  batch(() => {
-    setTarget(null);
-    setTyping(false);
-  });
+  setTarget(null);
+  typing.withdraw();
 }
 
-export const peekTyping: Accessor<boolean> = typing;
+/** Does the peek's terminal hold the keyboard? */
+export const peekTyping = typing.read;
 
-/** Record whether the terminal currently holds the keyboard. */
-export function setPeekTyping(value: boolean): void {
-  setTyping(value);
-}
+/** The window lends its typing derivation up for as long as it is up. */
+export const usePeekTyping = typing.offer;
 
 /** One tab of the peek: a member of the target's work. */
 export interface PeekTab {

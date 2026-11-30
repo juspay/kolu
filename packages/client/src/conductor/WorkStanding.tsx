@@ -64,11 +64,12 @@ const WorkStanding: Component<{
           // on a needs-you card a person has to read.
           <span
             data-testid="work-standing-what"
-            class={`min-w-0 truncate ${
+            class={[
+              "min-w-0 truncate",
               props.line.who === "you"
-                ? `font-semibold ${WAITER_INK.you.text}`
-                : "text-fg-2"
-            }`}
+                ? ["font-semibold", WAITER_INK.you.text]
+                : "text-fg-2",
+            ]}
           >
             · <PrText work={props.work} text={what()} />
           </span>

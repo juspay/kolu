@@ -3,13 +3,13 @@
  *  `Edit…` all open it; saving a proposal remembers what you wrote. Mounted
  *  once; {@link editMemory} says what it edits. */
 
-import Dialog from "@corvu/dialog";
+import Dialog from "@corvu-next/dialog";
 import {
   MEMORY_BODY_CAP,
   type MemoryEntry,
   type MemoryText,
 } from "kolu-common/conductorMemory";
-import { type Component, createEffect, createSignal, on, Show } from "solid-js";
+import { type Component, createSignal, Show } from "solid-js";
 import MarkdownField from "../../ui/MarkdownField";
 import ModalDialog from "../../ui/ModalDialog";
 import { surface } from "../../ui/Surface";
@@ -47,6 +47,38 @@ const textOf = (what: MemoryEditing): MemoryText =>
       ? what.entry
       : what.text;
 
+/** One editable field of the memory the box is pointed at, and what the
+ *  person has made of it. */
+interface HeldField {
+  readonly of: MemoryEditing | null;
+  readonly text: string;
+}
+
+const NO_FIELD: HeldField = { of: null, text: "" };
+
+/** A FIELD THE PERSON EDITS, SEEDED BY THE OPENING — the memory's own words
+ *  are taken the moment the box is pointed at it, and from then on the field
+ *  is theirs. A later frame of that record (kolu-server's store reconciles
+ *  in place, so its leaves move under a box that is already open) finds the
+ *  box pointed at the same thing and leaves what they typed alone. Three
+ *  fields, one rule. */
+function editedField(
+  read: (text: MemoryText) => string,
+): [() => string, (next: string) => void] {
+  const [held, setHeld] = createSignal<HeldField>((prev = NO_FIELD) => {
+    const what = editing();
+    if (what === null) return NO_FIELD;
+    if (prev.of === what) return prev;
+    return { of: what, text: read(textOf(what)) };
+  });
+  return [
+    () => held().text,
+    // A WRITER, never a reader of its own state: called from an input's
+    // handler, where `editing()` is a plain read.
+    (next) => setHeld({ of: editing(), text: next }),
+  ];
+}
+
 const fieldClass =
   "w-full rounded-md border border-edge bg-surface-0 px-3 py-1.5 text-[0.8rem] text-fg outline-none focus:border-accent/70 focus:ring-2 focus:ring-accent/25";
 
@@ -55,23 +87,16 @@ const labelClass =
 
 const MemoryEditor: Component = () => {
   const memory = useMemory();
-  const [title, setTitle] = createSignal("");
-  const [about, setAbout] = createSignal("");
-  const [body, setBody] = createSignal("");
-  const [refusal, setRefusal] = createSignal<string | null>(null);
+  const [title, setTitle] = editedField((text) => text.title);
+  const [about, setAbout] = editedField((text) => text.about ?? "");
+  const [body, setBody] = editedField((text) => text.body);
+  /** The last refusal, shown until the box is pointed somewhere else. */
+  const [refusal, setRefusal] = createSignal<string | null>(() => {
+    editing();
+    return null;
+  });
   const [saving, setSaving] = createSignal(false);
   const [titleRef, setTitleRef] = createSignal<HTMLInputElement>();
-
-  createEffect(
-    on(editing, (what) => {
-      if (what === null) return;
-      const text = textOf(what);
-      setTitle(text.title);
-      setAbout(text.about ?? "");
-      setBody(text.body);
-      setRefusal(null);
-    }),
-  );
 
   const close = (): void => {
     setEditing(null);
@@ -153,8 +178,10 @@ const MemoryEditor: Component = () => {
         </Show>
         <div class="mt-3 flex items-center justify-between gap-2">
           <span
-            class="font-mono text-[0.65rem] text-fg-3"
-            classList={{ "text-danger": body().length > MEMORY_BODY_CAP }}
+            class={[
+              "font-mono text-[0.65rem] text-fg-3",
+              { "text-danger": body().length > MEMORY_BODY_CAP },
+            ]}
           >
             {body().length.toLocaleString("en")} of{" "}
             {MEMORY_BODY_CAP.toLocaleString("en")} characters

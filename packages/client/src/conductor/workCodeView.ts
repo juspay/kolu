@@ -25,23 +25,69 @@ import { toError } from "@kolu/surface/run-stream";
 import { Effect } from "effect";
 import { DEFAULT_WORK_CODE_VIEW, type WorkCodeView } from "kolu-common/works";
 import type { WorkId } from "kolu-work";
-import { type Accessor, createEffect } from "solid-js";
-import { createStore, produce } from "solid-js/store";
+import { type Accessor, createEffect, createStore, untrack } from "solid-js";
 import { toast } from "solid-sonner";
 import { createSharedRoot } from "../createSharedRoot";
 import { type CodeLister, codeModeFor } from "../code-view/codeLister";
 import {
   type CodeViewState,
+  type SelectedFiles,
   codeHistoryVerbs,
   createCodeHistories,
+  NO_WRITE,
   selectionWith,
 } from "../code-view/codeViewState";
 import { runAction } from "../runAction";
 import { app } from "../wire";
-import { useWorkMap } from "./useWorks";
+import { useWorkKeys } from "./useWorks";
 
-/** The views this browser has written, by work — the layer read first. */
-const [written, setWritten] = createStore<Record<WorkId, WorkCodeView>>({});
+/** The views this browser has written, by work — the layer read first, and
+ *  a DERIVATION of which works there are.
+ *
+ *  A WORK THAT GOES TAKES ITS VIEW WITH IT, here as on kolu-server. A work's
+ *  id is its branch, so the same branch opened again later is the same id:
+ *  without this, a declined work (or one off the finished list) would come
+ *  back holding this browser's old view and write the old view back on the
+ *  next click. The view is let go of in the store's own derive, in the pass
+ *  the works move, and the writes below stand across every derive pass.
+ *
+ *  ITS HISTORY GOES TOO, but from the EFFECT below rather than from the
+ *  derive: `histories` is a plain map outside this store, and dropping an
+ *  entry is an act, not part of deriving what the store holds. A derive is
+ *  re-run whenever Solid needs the value — the act would run with it.
+ *
+ *  MEMBERSHIP ALONE ({@link useWorkKeys}): which works there are is the
+ *  whole question here, so this reads no record and nothing it holds grows
+ *  with the fleet. In a shared root, so it is built when the first view of a
+ *  work asks for it and app-lifetime from then on. */
+const views = createSharedRoot(() => {
+  const keys = useWorkKeys();
+  const store = createStore<Record<WorkId, WorkCodeView>>(
+    (draft) => {
+      const live = new Set<string>(keys());
+      for (const id of Object.keys(draft)) {
+        if (live.has(id)) continue;
+        delete draft[id as WorkId];
+      }
+    },
+    {},
+    { name: "workCodeViews" },
+  );
+  // THE DEPARTURES, ONCE EACH. The compute is the membership; the function
+  // drops each departed work's back/forward stack and writes no reactive
+  // state — `histories` is a plain map, so nothing here is a source anybody
+  // reads.
+  let known = new Set<string>();
+  createEffect(
+    () => new Set<string>(keys()),
+    (live) => {
+      for (const id of known) if (!live.has(id)) histories.forget(id as WorkId);
+      known = live;
+    },
+    { name: "workCodeViews.forgetDeparted" },
+  );
+  return store;
+});
 
 /** ... and the ones kolu-server keeps: one subscription for the app. */
 const served = createSharedRoot(() => app.collections.workCodeViews.use());
@@ -49,54 +95,59 @@ const served = createSharedRoot(() => app.collections.workCodeViews.use());
 /** Back/forward per work, with the root it was recorded under. */
 const histories = createCodeHistories<WorkId>();
 
-/** A WORK THAT GOES TAKES ITS VIEW WITH IT, here as on kolu-server. A work's
- *  id is its branch, so the same branch opened again later is the same id:
- *  without this, a declined work (or one off the finished list) would come
- *  back holding this browser's old view and history and write the old view
- *  back on the next click. Said once: every id the works mirror held and no
- *  longer holds is let go of — its write and its history. Started by the
- *  first view of a work, and app-lifetime from then on. */
-const forgetGoneWorks = createSharedRoot(() => {
-  const works = useWorkMap();
-  let held = new Set<WorkId>();
-  createEffect(() => {
-    const now = new Set(works().keys());
-    for (const id of held) {
-      if (now.has(id)) continue;
-      setWritten(produce((all) => delete all[id]));
-      histories.forget(id);
-    }
-    held = now;
-  });
-});
-
 /** The view as it stands: this browser's write, else the one kolu keeps,
  *  else where a fresh pane stands. */
 function viewOf(work: WorkId): WorkCodeView {
-  return written[work] ?? served().byKey(work)?.() ?? DEFAULT_WORK_CODE_VIEW;
+  return views()[0][work] ?? served().byKey(work)?.() ?? DEFAULT_WORK_CODE_VIEW;
 }
 
-/** Write first, report after. */
-function write(work: WorkId, next: WorkCodeView): void {
-  setWritten(
-    produce((all) => {
-      const held = all[work];
-      if (held) Object.assign(held, next);
-      else all[work] = next;
-    }),
-  );
+/** A held record AS A DRAFT: the decoded view type is readonly, and the store
+ *  write below assigns its leaves one at a time. */
+type WorkCodeDraft = {
+  -readonly [K in keyof Omit<
+    WorkCodeView,
+    "selectedFileByMode"
+  >]: WorkCodeView[K];
+} & {
+  selectedFileByMode?: {
+    -readonly [M in keyof SelectedFiles]: SelectedFiles[M];
+  };
+};
+
+/** ONE DESCRIPTION OF THE CHANGE, written and reported. ONE LEAF PER WRITE:
+ *  assigning a rebuilt `selectedFileByMode` over the map the store already
+ *  holds is `IMMUTABLE_UPDATE_IN_STORE` — two keys written, one of them
+ *  unchanged — and wakes every reader of the other modes' leaves for a
+ *  one-mode change. So `mutate` is that per-leaf write, and the whole-view
+ *  report the wire takes is THE SAME MUTATION over a plain copy of where the
+ *  view `standing` has it: a caller says the change once, and the browser
+ *  cannot come to show one thing while the server was told another. The same
+ *  rule, and the same four branches, as the Right panel's `writeFrom` arm
+ *  (`right-panel/useRightPanel.ts`), the other face of this interface. */
+function write(
+  work: WorkId,
+  standing: WorkCodeView,
+  mutate: (draft: WorkCodeDraft) => void,
+): void {
+  const reported = plainCopy(standing);
+  mutate(reported);
+  views()[1]((all) => {
+    const held = all[work];
+    if (held) mutate(held as WorkCodeDraft);
+    else all[work] = reported;
+  });
   runAction(
     "save a work's Code view",
     app.procedures.conductor
       .setWorkCodeView({
         work,
         view: {
-          codeMode: next.codeMode,
+          codeMode: reported.codeMode,
           // SPREAD, never an explicit `undefined`: the field is an optional
           // KEY on the wire, and the bound face refuses a present-but-
           // undefined one (the Right panel's report says the same).
-          ...(next.selectedFileByMode !== undefined && {
-            selectedFileByMode: next.selectedFileByMode,
+          ...(reported.selectedFileByMode !== undefined && {
+            selectedFileByMode: reported.selectedFileByMode,
           }),
         },
       })
@@ -113,29 +164,72 @@ function write(work: WorkId, next: WorkCodeView): void {
   );
 }
 
+/** A VIEW AS PLAIN VALUES — a copy, never the store's own objects, so
+ *  whoever compares against it, changes it or reports it reads no store
+ *  property. */
+function plainCopy(now: WorkCodeView): WorkCodeDraft {
+  return now.selectedFileByMode === undefined
+    ? { codeMode: now.codeMode }
+    : {
+        codeMode: now.codeMode,
+        selectedFileByMode: { ...now.selectedFileByMode },
+      };
+}
+
+/** ... for the work's view as it stands. */
+const plainView = (work: WorkId): WorkCodeView => plainCopy(viewOf(work));
+
 /** A WORK'S CODE VIEW STATE — the interface the view reads, for `work`.
- *  `lister` is who lists the work's root, for the one browse-only rule. */
+ *  `lister` is who lists the work's root, for the one browse-only rule.
+ *
+ *  THE WRITE IS PLANNED, NOT MIRRORED. A selection is reached from a click
+ *  and from the open controller's landing, and the record the next write is
+ *  built from used to be kept in a plain field here so that landing — which
+ *  runs in an effect's callback — would not raise STRICT_READ_UNTRACKED.
+ *  That hid the finding. The record is read HERE, where the plan is taken
+ *  (a handler, or the controller's effect COMPUTE), and what comes back is
+ *  the write alone. Two writes in one frame still compose: each plan reads
+ *  the store's own draft, which carries the earlier write of that frame. */
 export function workCodeState(
   work: WorkId,
   lister: Accessor<CodeLister | null>,
 ): CodeViewState {
-  forgetGoneWorks();
   return {
     codeMode: () => codeModeFor(lister(), viewOf(work).codeMode),
     setCodeMode: (mode) => {
-      const cur = viewOf(work);
-      if (cur.codeMode !== mode) write(work, { ...cur, codeMode: mode });
-    },
-    selectedFile: (mode) => viewOf(work).selectedFileByMode?.[mode] ?? null,
-    setSelectedFile: (mode, path) => {
-      const cur = viewOf(work);
-      const next = selectionWith(cur.selectedFileByMode, mode, path);
-      if (next === "unchanged") return;
-      write(work, {
-        codeMode: cur.codeMode,
-        ...(next !== undefined && { selectedFileByMode: next }),
+      const standing = plainView(work);
+      if (standing.codeMode === mode) return;
+      write(work, standing, (s) => {
+        s.codeMode = mode;
       });
     },
+    selectedFile: (mode) => viewOf(work).selectedFileByMode?.[mode] ?? null,
+    // SAMPLED: a plan is a point-in-time decision, and the caller taking it
+    // is often the computation whose callback writes this very record —
+    // tracking the read there would make that effect a reader of its own
+    // write (EFFECT_WRITES_OWN_SOURCE).
+    planSelectedFile: (mode, path) => {
+      const standing = untrack(() => plainView(work));
+      const next = selectionWith(standing.selectedFileByMode, mode, path);
+      if (next === "unchanged") return NO_WRITE;
+      return () =>
+        write(work, standing, (s) => {
+          if (next === undefined) {
+            // The last selection went away. ABSENCE — not a present
+            // `undefined` — is the only spelling of "no selection".
+            delete s.selectedFileByMode;
+          } else if (s.selectedFileByMode === undefined) {
+            s.selectedFileByMode = { ...next };
+          } else if (path === null) {
+            delete s.selectedFileByMode[mode];
+          } else {
+            s.selectedFileByMode[mode] = path;
+          }
+        });
+    },
+    // The stack is this work's own and is not keyed on anything reactive, so
+    // its plan reads nothing — the shape is shared with the Right panel's,
+    // where it is.
     ...codeHistoryVerbs(() => histories.browserFor(work)),
   };
 }

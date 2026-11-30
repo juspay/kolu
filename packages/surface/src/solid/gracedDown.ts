@@ -24,48 +24,36 @@
 import {
   type Accessor,
   createEffect,
+  createMemo,
   createSignal,
-  onCleanup,
-  untrack,
 } from "solid-js";
 
 /** A grace-windowed view of `source`: `true` only once `source()` has stayed
  *  `true` continuously for `ms`; back to `false` the instant `source()` drops.
- *  Built from a `createEffect` over `source` + a single `setTimeout`, so it works
- *  identically for any boolean accessor and disposes its pending timer with its
- *  owner. Call under a reactive owner (a component / `createRoot`). */
+ *  The result is DERIVED from `source` — a fall is a pure function of the
+ *  source, so it lands in the SAME flush as the source coming up, never a pass
+ *  later. The only state written is which down spell's window has run out; the
+ *  timer that writes it is owned by an effect and disposed with its owner. Call
+ *  under a reactive owner (a component / `createRoot`). */
 export function gracedDown(
   source: Accessor<boolean>,
   ms: number,
 ): Accessor<boolean> {
-  const [shown, setShown] = createSignal(false);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const clearTimer = (): void => {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      timer = undefined;
-    }
-  };
-  createEffect(() => {
-    if (source()) {
-      // Rising edge: arm the grace window ONCE. A repeat `true` (the predicate
-      // re-firing while still up) must not reset a pending window, and once shown
-      // there is nothing left to arm. `untrack` keeps the effect reacting to
-      // `source` alone — `shown` is this signal's OWN output, not a dependency.
-      if (timer === undefined && !untrack(shown)) {
-        timer = setTimeout(() => {
-          timer = undefined;
-          // Re-read truth at fire: only show if `source` is STILL true.
-          if (source()) setShown(true);
-        }, ms);
-      }
-    } else {
-      // Falling edge: cancel a pending show and hide INSTANTLY — the asymmetry
-      // (the grace delays only the rise) is the whole point.
-      clearTimer();
-      if (untrack(shown)) setShown(false);
-    }
+  /** Equality-gated, so a `source` that re-emits `true` is not a change. */
+  const down = createMemo(() => source());
+  /** One identity per DOWN SPELL: a fresh token each time the source rises,
+   *  and none while it is up. The window belongs to the spell it was armed in,
+   *  so a blink that resolves inside `ms` can never show — its spell is gone. */
+  const spell = createMemo<object | null>(() => (down() ? {} : null));
+  /** The spell whose grace window has elapsed. */
+  const [elapsed, setElapsed] = createSignal<object | null>(null);
+  createEffect(spell, (now) => {
+    if (now === null) return;
+    const timer = setTimeout(() => setElapsed(now), ms);
+    return () => clearTimeout(timer);
   });
-  onCleanup(clearTimer);
-  return shown;
+  return () => {
+    const now = spell();
+    return now !== null && elapsed() === now;
+  };
 }

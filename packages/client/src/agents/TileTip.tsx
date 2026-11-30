@@ -20,15 +20,13 @@
 import AgentDistroLogo from "@kolu/agent-distro/solid";
 import { activeArm } from "@kolu/padi-client/surface";
 import type { TerminalId } from "kolu-common/surface";
-import { makeEventListener } from "@solid-primitives/event-listener";
 import { createResizeObserver } from "@solid-primitives/resize-observer";
 import {
   type Component,
-  createEffect,
   createMemo,
   createSignal,
+  createStore,
   For,
-  on,
   Show,
 } from "solid-js";
 import { showsAmbientTips } from "../capabilities";
@@ -37,6 +35,7 @@ import { useTerminalCrud } from "../terminal/useTerminalCrud";
 import { useTerminalStore } from "../terminal/useTerminalStore";
 import { ChevronDownIcon, ChevronUpIcon } from "../ui/Icons";
 import { OptionMenu } from "../ui/OptionMenu";
+import { refWithRelease } from "../ui/refWithRelease";
 import Tooltip from "../ui/Tip";
 import { chipsThatFit } from "./chipFit";
 import { PLUGIN_SKILLS } from "./pluginSkills";
@@ -86,6 +85,20 @@ const CHIP_BUTTON = `${CHIP} cursor-pointer bg-accent [:root:not(.dark)_&]:bg-[c
 /** The space between two chips, px. */
 const CHIP_GAP = 6;
 
+/** A chip is measured BY ITS BORDER BOX: `CHIP` carries `px-[10px]`, and the
+ *  row it has to fit in holds the whole box, padding and all. The observer's
+ *  own `rect` argument is `contentRect`, 20px short of what a chip occupies —
+ *  enough to seat a chip that then overflows the `shrink-0` row. */
+const BORDER_BOX: ResizeObserverOptions = { box: "border-box" };
+/** The observed element's border-box width, from the entry every
+ *  `ResizeObserver` carries whichever box it watches. */
+function borderWidth(entry: ResizeObserverEntry): number {
+  const [size] = entry.borderBoxSize;
+  if (size === undefined)
+    throw new Error("TileTip: a resize entry with no border box");
+  return size.inlineSize;
+}
+
 /** The bar's open and folded motion: 220ms, ease-out, off under reduced
  *  motion. */
 const POP =
@@ -122,7 +135,6 @@ const TileTip: Component<{ id: TerminalId }> = (props) => {
         skill: PLUGIN_SKILLS[0],
       });
     },
-    quiet("not computed yet"),
     { equals: (a, b) => tipKey(a) === tipKey(b) },
   );
 
@@ -165,6 +177,27 @@ const TileTip: Component<{ id: TerminalId }> = (props) => {
     }
   };
 
+  // The tip is chrome: a press on it neither selects nor drags the tile, and
+  // does not take focus from the terminal (the chip types into it). Native
+  // listeners, so the press stops here — Solid's delegated handlers run at the
+  // document, after the tile's own listeners. The ref ATTACHES them (the press
+  // must be stopped from the first one, not a microtask later), and the
+  // component's owner takes them off again.
+  const stopPress = (e: Event) => e.stopPropagation();
+  const stopDrag = (e: Event) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const slotRef = refWithRelease<HTMLElement>(
+    (el) => {
+      el.addEventListener("pointerdown", stopPress);
+      el.addEventListener("mousedown", stopDrag);
+    },
+    (el) => {
+      el.removeEventListener("pointerdown", stopPress);
+      el.removeEventListener("mousedown", stopDrag);
+    },
+  );
   return (
     <div
       data-testid="tile-tip-slot"
@@ -175,17 +208,7 @@ const TileTip: Component<{ id: TerminalId }> = (props) => {
       // Above the terminal (the tab hangs over its top edge), below the find
       // bar (`z-10` in the body).
       class="relative z-[5] shrink-0 select-none"
-      // The tip is chrome: a press on it neither selects nor drags the tile,
-      // and does not take focus from the terminal (the chip types into it).
-      // Native listeners, so the press stops here — Solid's delegated
-      // handlers run at the document, after the tile's own listeners.
-      ref={(el) => {
-        makeEventListener(el, "pointerdown", (e) => e.stopPropagation());
-        makeEventListener(el, "mousedown", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-        });
-      }}
+      ref={slotRef}
     >
       <div
         data-testid="tile-tip"
@@ -278,44 +301,80 @@ const ChipRow: Component<{
   fill: boolean;
   onAct: (action: TipAction) => void;
 }> = (props) => {
-  let row: HTMLDivElement | undefined;
-  let measure: HTMLDivElement | undefined;
-  let more: HTMLButtonElement | undefined;
-  const [count, setCount] = createSignal(props.chips.length);
+  // EVERY MEASUREMENT ENTERS FROM A ResizeObserver CALLBACK — a browser
+  // callback, outside the graph — and the count is DERIVED from them. No
+  // effect writes a thing here, so a chip list that changes cannot leave the
+  // row showing the previous list's answer, which is what an early return on
+  // an unlaid-out row used to do.
+  //
+  // The measured elements are SIGNALS, not plain `let`s: `createResizeObserver`
+  // reads its targets inside an effect's COMPUTE, which runs while this body
+  // is still executing — before the returned JSX assigns any `ref`. A plain
+  // variable is read once as `undefined` and never revisited, so the element
+  // is never observed and a tile that narrows keeps showing chips that no
+  // longer fit.
+  const [row, setRow] = createSignal<HTMLDivElement>();
+  const [rowWidth, setRowWidth] = createSignal<number>();
+  createResizeObserver(row, (rect) => setRowWidth(rect.width));
+
+  /** Each chip's natural width, by its label — its off-screen twin's own
+   *  store leaf. A NEW chip is a NEWLY OBSERVED element, so its first size
+   *  arrives from the observer rather than from a pass over the props. */
+  const [chipWidths, setChipWidths] = createStore<Record<string, number>>({});
+  /** The twins the observer holds, as one list in one signal: a store read
+   *  per chip would put the observer's own compute a source deep per chip. */
+  const [twins, setTwins] = createSignal<readonly HTMLElement[]>([]);
+  createResizeObserver(
+    () => [...twins()],
+    (_rect, el, entry) => {
+      const label = el.dataset.chipLabel;
+      if (label !== undefined)
+        setChipWidths((widths) => {
+          widths[label] = borderWidth(entry);
+        });
+    },
+    BORDER_BOX,
+  );
+  /** The `+N` twin, measured on its own: its width is what the fit reserves
+   *  once the chips stop fitting, and it changes with the number it shows. */
+  const [plusTwin, setPlusTwin] = createSignal<HTMLElement>();
+  const [plusWidth, setPlusWidth] = createSignal<number>();
+  createResizeObserver(
+    plusTwin,
+    (_rect, _el, entry) => setPlusWidth(borderWidth(entry)),
+    BORDER_BOX,
+  );
+
+  const [moreEl, setMoreEl] = createSignal<HTMLButtonElement>();
   const [menuOpen, setMenuOpen] = createSignal(false);
+  /** How many chips fit: a memo over the measurements. `undefined` until
+   *  every chip in THIS list has been measured in a row of known width —
+   *  then every chip shows, which is also what a fresh chip list gets for
+   *  the frame before its twin is measured. */
+  const count = createMemo<number | undefined>(() => {
+    const room = rowWidth();
+    const plus = plusWidth();
+    if (room === undefined || plus === undefined) return undefined;
+    const widths: number[] = [];
+    for (const chip of props.chips) {
+      const width = chipWidths[chip.label];
+      if (width === undefined) return undefined;
+      widths.push(width);
+    }
+    return chipsThatFit(widths, plus, CHIP_GAP, room);
+  });
 
-  // Measure every chip (and a `+N`) off-screen in the same box, and keep the
-  // leading ones that fit the row's width.
-  const fit = () => {
-    // A row with no width has not been laid out yet: nothing to decide.
-    if (row === undefined || measure === undefined || row.clientWidth === 0)
-      return;
-    const boxes = Array.from(measure.children) as HTMLElement[];
-    const plus = boxes.pop();
-    if (plus === undefined)
-      throw new Error("TileTip: the measuring row has no +N chip");
-    setCount(
-      chipsThatFit(
-        boxes.map((b) => b.offsetWidth),
-        plus.offsetWidth,
-        CHIP_GAP,
-        row.clientWidth,
-      ),
-    );
-  };
-  // The row's width moves with the tile; the measured chips' with the font.
-  createResizeObserver(() => [row, measure], fit);
-  createEffect(on(() => props.chips, fit));
-
-  const visible = () => props.chips.slice(0, count());
-  const hidden = () => props.chips.slice(count());
+  const visible = () => props.chips.slice(0, count() ?? props.chips.length);
+  const hidden = () => props.chips.slice(count() ?? props.chips.length);
 
   return (
     <div
-      ref={row}
+      ref={setRow}
       data-testid="tile-tip-chips"
-      class="relative flex items-center gap-[6px]"
-      classList={{ "min-w-0 flex-1": props.fill, "shrink-0": !props.fill }}
+      class={[
+        "relative flex items-center gap-[6px]",
+        { "min-w-0 flex-1": props.fill, "shrink-0": !props.fill },
+      ]}
     >
       <For each={visible()}>
         {(chip) => (
@@ -335,12 +394,12 @@ const ChipRow: Component<{
       </For>
       <Show when={hidden().length > 0}>
         <button
-          ref={more}
+          ref={setMoreEl}
           type="button"
           data-testid="tile-tip-more"
           aria-label={`${hidden().length} more`}
           aria-haspopup="menu"
-          aria-expanded={menuOpen()}
+          aria-expanded={menuOpen() ? "true" : "false"}
           class={CHIP_BUTTON}
           onClick={(e) => {
             e.stopPropagation();
@@ -350,7 +409,7 @@ const ChipRow: Component<{
           +{hidden().length}
         </button>
         <OptionMenu
-          triggerRef={() => more}
+          triggerRef={moreEl}
           open={menuOpen}
           onDismiss={() => setMenuOpen(false)}
           anchor="bottom-end"
@@ -366,14 +425,28 @@ const ChipRow: Component<{
         />
       </Show>
       <div
-        ref={measure}
         aria-hidden="true"
         class="invisible pointer-events-none absolute left-0 top-0 flex w-max"
       >
         <For each={props.chips}>
-          {(chip) => <span class={CHIP}>{chip.label}</span>}
+          {(chip) => {
+            // The twin joins the observed list on its ref and leaves it when
+            // the item's render owner hands the element back, so a departed
+            // chip leaves no element for the measuring observer to hold.
+            const twinRef = refWithRelease<HTMLSpanElement>(
+              (el) => setTwins((els) => [...els, el]),
+              (el) => setTwins((els) => els.filter((held) => held !== el)),
+            );
+            return (
+              <span ref={twinRef} data-chip-label={chip.label} class={CHIP}>
+                {chip.label}
+              </span>
+            );
+          }}
         </For>
-        <span class={CHIP}>+{props.chips.length}</span>
+        <span ref={setPlusTwin} class={CHIP}>
+          +{props.chips.length}
+        </span>
       </div>
     </div>
   );

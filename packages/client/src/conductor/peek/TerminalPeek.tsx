@@ -1,5 +1,5 @@
 import { createWindowSize } from "@solid-primitives/resize-observer";
-import Dialog from "@corvu/dialog";
+import Dialog from "@corvu-next/dialog";
 import { fleetTerminalRef } from "kolu-mcp/fleetRef";
 import {
   type Component,
@@ -7,13 +7,10 @@ import {
   createMemo,
   createSignal,
   For,
-  on,
-  onCleanup,
-  onMount,
+  onSettled,
   Show,
 } from "solid-js";
 import { DEFAULT_FONT_SIZE, getThemeByName } from "terminal-themes";
-import type { TerminalGrid } from "@kolu/xterm-kit/solid";
 import { fleetTerminalStanding } from "../../palette/fleetTerminals";
 import ModalDialog from "../../ui/ModalDialog";
 import MobileKeyBar from "../../MobileKeyBar";
@@ -25,17 +22,13 @@ import { inputAllowedAt, personInputAt } from "../personInput";
 import WorkLock from "../WorkLock";
 import { ROLE_WORD } from "../workReadings";
 import { useMembership, useWorkMembers } from "../useWorks";
-import { liveArm, terminalStatus } from "../terminalStatus";
-import PeekTerminal, { type PeekTerminalHandle } from "./PeekTerminal";
+import { hasLiveArm, terminalStatus } from "../terminalStatus";
+import { createLookable } from "./lookable";
+import { createScreenReport } from "./createScreenReport";
+import { createHandOverFocus } from "./handOverFocus";
+import PeekTerminal from "./PeekTerminal";
 import { TerminalControls, TerminalStatusLine } from "./TerminalHead";
-import {
-  type PeekCell,
-  type PeekPad,
-  fitFontSize,
-  peekNatural,
-  peekPans,
-  peekWindowSize,
-} from "./peekSize";
+import { fitFontSize, peekNatural, peekPans, peekWindowSize } from "./peekSize";
 import {
   closePeek,
   keyRaisesLockOffer,
@@ -44,7 +37,7 @@ import {
   peekTarget,
   peekTyping,
   peekFootWords,
-  setPeekTyping,
+  usePeekTyping,
   type PeekTarget,
 } from "./usePeek";
 import { fitWidth, setFitWidth } from "../fitWidth";
@@ -54,9 +47,12 @@ const TAB_CLASS =
 
 const TerminalPeek: Component = () => {
   const shown = useShown();
-  createEffect(() => {
-    if (!shown()) closePeek();
-  });
+  createEffect(
+    () => shown(),
+    (isShown) => {
+      if (!isShown) closePeek();
+    },
+  );
   return (
     <ModalDialog
       open={peekTarget() !== null}
@@ -79,49 +75,77 @@ const PeekWindow: Component<{ target: PeekTarget }> = (props) => {
   const ref = fleetTerminalRef(props.target.host, props.target.id);
   const members = useWorkMembers();
   const tabs = createMemo(() =>
-    peekTabs(
-      members(),
-      ref,
-      (host, id) => liveArm(fleetTerminalStanding(host, id)) !== undefined,
+    peekTabs(members(), ref, (host, id) =>
+      hasLiveArm(fleetTerminalStanding(host, id)),
     ),
   );
   const standing = createMemo(() =>
     fleetTerminalStanding(props.target.host, props.target.id),
   );
   const status = createMemo(() => terminalStatus(standing()));
-  const lookable = () => liveArm(standing()) !== undefined;
+  const lookable = createLookable(standing);
   const openTileAt = useOpenTile();
-  const [grid, setGrid] = createSignal<TerminalGrid | null>(
-    liveArm(standing())?.grid ?? null,
-  );
-  const [cell, setCell] = createSignal<PeekCell | null>(null);
-  const [baseCell, setBaseCell] = createSignal<PeekCell | null>(null);
-  const [pad, setPad] = createSignal<PeekPad | null>(null);
-  const [phase, setPhase] = createSignal<"reading" | "live" | "reconnecting">(
-    "reading",
-  );
-  const [held, setHeld] = createSignal(false);
+  /** WHAT THE SCREEN REPORTS, HELD ({@link createScreenReport}) — the size
+   *  this window shows, its measurements, its phase and its keyboard door.
+   *  The size is opened on the one the terminal has NOW: the keyed `<Show>`
+   *  above already rebuilds this window for another terminal, and saying the
+   *  rule in the report means it does not rest on that `<Show>` staying
+   *  keyed. */
+  const report = createScreenReport({ ref: () => ref, standing });
+  const { grid, cell, pad, baseCell } = report;
   const [focused, setFocused] = createSignal(false);
-  const [handle, setHandle] = createSignal<PeekTerminalHandle | undefined>(
-    undefined,
-  );
   const membership = useMembership();
   const driver = () => membership().get(ref)?.driver ?? "nobody";
   const mayType = () => inputAllowedAt(ref);
+  /** The peek's typing lock IS this derivation (`usePeek.ts`): the window
+   *  lends it up rather than copying its answer into a signal, so the Esc
+   *  gate above never trails the keyboard by a flush. */
   const typing = () => focused() && mayType();
-  createEffect(() => setPeekTyping(typing()));
-  onCleanup(() => setPeekTyping(false));
-  createEffect(
-    on(driver, (now, before) => {
-      if (now === "you" && before === "conductor") handle()?.focus();
-    }),
-  );
-  createEffect(() => {
-    const h = handle();
-    if (h !== undefined && !mayType()) h.focus();
+  usePeekTyping(typing);
+  /** THE KEYBOARD FOLLOWS A HAND-OVER ({@link createHandOverFocus}). The
+   *  screen's own focus listener answers it synchronously
+   *  (`PeekTerminal.tsx`) with `onFocus(true)` → `setFocused`, and the foot
+   *  folds that with `mayType()`: the tear Solid grades `info` for as long
+   *  as it repeats. The window's first frame is nobody's hand-over, and the
+   *  mount focus below owns it. */
+  createHandOverFocus({
+    name: "peekDriverKeyboard",
+    driver,
+    focus: () => report.screen()?.focus(),
   });
+  /** THE READER'S KEYBOARD — while the terminal takes no typing the screen
+   *  keeps DOM focus, so the keys a reader uses reach it: the scrollback
+   *  keys, and the Esc xterm's key handler refuses when `mayType()` is false
+   *  (`PeekTerminal.tsx`) so it bubbles out and closes the window.
+   *
+   *  Counted the same way, and for the same reason: the act is wanted each
+   *  time the screen BECOMES the holder of the keys — its handle arriving at
+   *  a window that takes no typing, or the terminal being handed back — and
+   *  not when it stops being one. */
+  const screenKeyTurns = createMemo<{ holds: boolean; count: number }>(
+    (prev) => {
+      const holds = report.handle() !== undefined && !mayType();
+      return {
+        holds,
+        count: (prev?.count ?? 0) + (holds && prev?.holds !== true ? 1 : 0),
+      };
+    },
+    { name: "peekReadOnlyTurns" },
+  );
+  const screenKeyTurn = createMemo(() => screenKeyTurns().count, {
+    name: "peekReadOnlyTurn",
+  });
+  createEffect(
+    () => screenKeyTurn(),
+    () => {
+      report.screen()?.focus();
+    },
+    { name: "peekReadOnlyFocus" },
+  );
   let contentEl: HTMLDivElement | undefined;
-  onMount(() => contentEl?.focus());
+  onSettled(() => {
+    contentEl?.focus();
+  });
   const blurTerminal = () => contentEl?.focus();
   const onWindowKey = (e: KeyboardEvent): void => {
     const target = e.target instanceof Element ? e.target : null;
@@ -159,6 +183,11 @@ const PeekWindow: Component<{ target: PeekTarget }> = (props) => {
     const n = baseNatural();
     return n !== null && peekPans(n.width, availWidth());
   };
+  /** THE FONT THE SCREEN DRAWS AT — Fit width's answer at the window's base
+   *  cell, else the base font. Read where it is bound, in the screen's
+   *  `fontSize` prop: the base cell is latched from the font the screen
+   *  reports WITH its measurement, so nothing re-derives this inside a
+   *  render callback. */
   const fontSize = () => {
     const g = grid();
     const c = baseCell();
@@ -186,7 +215,7 @@ const PeekWindow: Component<{ target: PeekTarget }> = (props) => {
       ref={(el: HTMLDivElement) => {
         contentEl = el;
       }}
-      tabIndex={-1}
+      tabindex={-1}
       onKeyDown={onWindowKey}
       style={
         layoutMode() === "phone"
@@ -227,13 +256,14 @@ const PeekWindow: Component<{ target: PeekTarget }> = (props) => {
                   data-active={tab.ref === ref ? "" : undefined}
                   data-openable={tab.openable ? "" : undefined}
                   disabled={!tab.openable}
-                  class={`${TAB_CLASS} ${
+                  class={[
+                    TAB_CLASS,
                     tab.ref === ref
                       ? "border border-edge-bright bg-surface-0 font-semibold text-fg"
                       : tab.openable
                         ? "text-fg-2 hover:text-fg cursor-pointer"
-                        : "text-fg-3"
-                  }`}
+                        : "text-fg-3",
+                  ]}
                   onClick={() => openPeek({ host: tab.host, id: tab.id })}
                 >
                   <span class="shrink-0 rounded-sm bg-conductor/15 px-1 font-mono text-[0.52rem] font-semibold uppercase tracking-[0.08em] text-conductor">
@@ -281,13 +311,14 @@ const PeekWindow: Component<{ target: PeekTarget }> = (props) => {
       </div>
       <TerminalStatusLine
         kind="peek"
+        lookable={lookable()}
         host={props.target.host}
         id={props.target.id}
         terminal={ref}
         driver={driver()}
         grid={grid()}
-        phase={phase()}
-        held={held()}
+        phase={report.phase()}
+        held={report.handle()?.held() ?? false}
         onPointerDown={blurTerminal}
       />
       <div
@@ -327,16 +358,11 @@ const PeekWindow: Component<{ target: PeekTarget }> = (props) => {
                 id={props.target.id}
                 fontSize={fontSize()}
                 mayType={mayType}
-                onGrid={setGrid}
-                onCell={(c, p) => {
-                  setCell(c);
-                  setPad(p);
-                  if (fontSize() === DEFAULT_FONT_SIZE) setBaseCell(c);
-                }}
-                onPhase={setPhase}
-                onHeld={setHeld}
+                onGrid={report.onGrid}
+                onCell={report.onCell}
+                onPhase={report.onPhase}
                 onFocus={setFocused}
-                onHandle={setHandle}
+                onHandle={report.onHandle}
                 testId="peek-screen"
               />
             </div>

@@ -34,7 +34,8 @@
  * a composed/multi-surface app (the Leak D shape) with no API difference.
  */
 
-import { type Accessor, createMemo, type JSX, Show } from "solid-js";
+import { type Accessor, createMemo, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { type GateStatus, gateStatus, type SurfaceHealth } from "./health";
 
 // `gateStatus` / `GateStatus` now live in the JSX-free `./health` (the fact
@@ -85,23 +86,21 @@ export function SurfaceGate(props: SurfaceGateProps): JSX.Element {
   // last-good children (with a notice) rather than hard-blanking on every
   // transient socket drop — the transport analog of stale-while-degraded. Only
   // the very FIRST connect (never been ready) blanks to the connecting fallback.
-  // A plain monotonic flag, set SYNCHRONOUSLY inside the readiness memo (not an
-  // effect): it latches ONLY "has shown content" — a single forward bit — NOT
-  // any error or pending state, so the fact's un-latchable self-clearing is
-  // intact, and it needs no signal because the memo already recomputes whenever
-  // `status()` (its real dependency) changes.
-  let everReady = false;
+  // A memo of its own, so nothing is assigned inside another compute: its own
+  // previous value IS the latch (`createMemo((was = false) => …)`), a single
+  // forward bit that latches ONLY "has shown content" — NOT any error or
+  // pending state, so the fact's un-latchable self-clearing is intact.
+  const everReady = createMemo((was = false) => was || status() === "ready");
   const isReady = createMemo(() => {
     if (props.ready) return props.ready(props.health());
+    // Read the latch on EVERY default-policy pass (before the early answers),
+    // so it stays subscribed and folds each `ready` verdict as it goes by.
+    const was = everReady();
     const s = status();
-    if (s === "ready") {
-      everReady = true;
-      return true;
-    }
     // Default policy: render while degraded (stale-while-degraded), and while
     // `connecting` ONLY once we've been ready before (stale-while-reconnecting).
-    if (s === "degraded") return true;
-    return everReady;
+    if (s === "ready" || s === "degraded") return true;
+    return was;
   });
   return (
     <Show

@@ -1,136 +1,93 @@
 // @vitest-environment happy-dom
 /**
- * THE CARD'S SETUP LINE, after the Conductor decided something while the
- * human was away. They answered `merge`; kolu turned it to `hand over` beside
- * that decision. The card must say so where the answer is drawn — a line that
- * only read `on green: hand over` would tell them they chose it.
+ * A CARD'S DECISIONS SURVIVE THE RECORD BEING READ AGAIN.
+ *
+ * The rows are a fold over the work — one row object per decision, minted on
+ * every run — so the list is never the list it was. What a reader must not
+ * see is the lines being rebuilt, and their open/closed state with them,
+ * because some other leaf of the work moved.
  */
 
-import {
-  type AboutWorkQuestion,
-  answerAsk,
-  askQuestions,
-  askWhileAway,
-  openWork,
-  type Question,
-  type Work,
-} from "kolu-work";
-import { render } from "solid-js/web";
+import type { Decision, Work } from "kolu-work";
+import { render } from "@solidjs/web";
+import { createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
 import WorkDecisions from "./WorkDecisions";
 
-const at = (minute: number): string =>
-  new Date(Date.UTC(2026, 10, 20, 22, minute)).toISOString();
+const AT = "2026-01-01T00:00:00.000Z";
 
-/** A work whose setup a PERSON answered: full, merge on green. */
-const setUp = (): Work => {
-  const questions = [
-    {
-      id: "q-mode",
-      topic: "setup",
-      key: "mode",
-      question: "Which mode?",
-      options: ["full", "trivial"],
-      given: { kind: "ask" },
-    },
-    {
-      id: "q-green",
-      topic: "setup",
-      key: "on-green",
-      question: "On green?",
-      options: ["merge", "hand-over"],
-      given: { kind: "ask" },
-    },
-  ] as const satisfies ReadonlyArray<Question>;
-  return answerAsk(
-    askQuestions(
-      openWork({
-        key: {
-          kind: "branch",
-          host: "local",
-          repo: "/srv/example",
-          branch: "rename-the-badge",
-          repoBy: { kind: "git" },
-        },
-        title: "Rename the badge",
-        at: at(0),
-        request: { kind: "none" },
-      }),
-      { ask: "setup", questions, at: at(1) },
-    ),
-    {
-      ask: "setup",
-      at: at(2),
-      from: "card",
-      reply: {
-        kind: "answered",
-        values: new Map([
-          ["q-mode", ["full"]],
-          ["q-green", ["merge"]],
-        ]),
-      },
-    },
-  );
-};
-
-const plan: AboutWorkQuestion = {
-  id: "q-plan",
+const asked = (id: string, question: string): Decision => ({
+  kind: "settled",
+  id,
+  ask: `${id}-ask`,
+  at: AT,
   topic: "work",
-  question: "Approve the plan?",
-  header: { kind: "header", text: "Plan approval" },
-  options: ["Approve", "Change it"],
+  question,
+  header: { kind: "none" },
+  options: ["yes", "no"],
   multiple: false,
   file: { kind: "none" },
-  whenAway: {
-    kind: "decide",
-    picked: ["Approve"],
-    because: "It covers the request.",
+  answer: {
+    how: "answered",
+    at: AT,
+    from: "card",
+    said: { kind: "picked", picked: ["yes"] },
   },
-};
-
-let dispose: (() => void) | undefined;
-afterEach(() => {
-  dispose?.();
-  dispose = undefined;
-  document.body.innerHTML = "";
 });
 
-const mount = (work: Work): HTMLElement => {
-  const root = document.createElement("div");
-  document.body.append(root);
-  dispose = render(() => <WorkDecisions work={work} />, root);
-  return root;
-};
+const DECISIONS: ReadonlyArray<Decision> = [
+  asked("d-1", "Ship it?"),
+  asked("d-2", "Squash the commits?"),
+];
 
-describe("the Setup line", () => {
-  it("says kolu set on green, and why, after a decision made while away", () => {
-    const decided = askWhileAway(setUp(), {
-      ask: "held",
-      questions: [plan],
-      since: at(5),
-      at: at(10),
-    });
-    const card = mount(decided.work);
-    const green = card.querySelector<HTMLElement>(
-      '[data-testid="work-setup-part"][data-key="on-green"]',
-    );
-    expect(green?.textContent).toBe("on green: hand over");
-    expect(green?.dataset.from).toBe("away");
-    expect(
-      card.querySelector('[data-testid="work-setup-set-by-kolu"]')?.textContent,
-    ).toBe(
-      "set by kolu: the Conductor decided something here while you were away",
-    );
-  });
+/** The same work, read again — a fresh record around the same decisions. */
+const reread = (): Work => ({
+  key: {
+    kind: "branch",
+    host: "local",
+    repo: "/r",
+    branch: "decided",
+    repoBy: { kind: "git" },
+  },
+  title: "A work with decisions",
+  startedAt: AT,
+  decisions: [...DECISIONS],
+  events: [],
+  state: { kind: "open" },
+  worktree: { kind: "unread" },
+});
 
-  it("explains nothing about an answer the person gave", () => {
-    const card = mount(setUp());
-    expect(
-      card.querySelector('[data-testid="work-setup-part"][data-key="on-green"]')
-        ?.textContent,
-    ).toBe("on green: merge it");
-    expect(card.querySelector('[data-testid="work-setup-set-by-kolu"]')).toBe(
-      null,
-    );
+let dispose: (() => void) | undefined;
+let root: HTMLElement | undefined;
+
+afterEach(() => {
+  dispose?.();
+  root?.remove();
+  dispose = undefined;
+  root = undefined;
+});
+
+const rows = (el: HTMLElement): ReadonlyArray<HTMLElement> => [
+  ...el.querySelectorAll<HTMLElement>('[data-testid="work-decision"]'),
+];
+
+describe("a card's decisions", () => {
+  it("keeps its rows while the record is read again five times", () => {
+    const [work, setWork] = createSignal<Work>(reread());
+    root = document.createElement("div");
+    document.body.append(root);
+    const el = root;
+    dispose = render(() => <WorkDecisions work={work()} />, root);
+    const before = rows(el);
+    expect(before).toHaveLength(2);
+    // Five, not four: the diagnostic names a memo at four equal publishes.
+    for (let read = 1; read <= 5; read += 1) {
+      setWork(reread());
+      flush();
+    }
+    const after = rows(el);
+    expect(after).toHaveLength(2);
+    expect(after.every((one, at) => one === before[at])).toBe(true);
+    expect(el.textContent).toContain("Ship it?");
   });
 });

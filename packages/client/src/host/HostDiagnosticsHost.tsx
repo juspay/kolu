@@ -11,39 +11,31 @@
  *  floats is a separate signal read through `triggerRef`, so opening the same
  *  machine from another opener moves the panel instead of tearing it down
  *  (which would re-subscribe and forget a pending "remove host" confirmation).
- *
- *  It also owns the one invariant the chip used to: a key whose host has left
- *  the pool closes, so a re-add never reopens a stale panel. */
+ *  A key whose host has left the pool is not a panel. That invariant lives
+ *  with the key itself (`useHostDiagnosticsOpen`), which is a derivation of
+ *  the pool: the shell only reads it, so the departure and the panel going
+ *  are one pass, and the chip's pip answers the same thing the shell does. */
 
-import { decodeHostKey, encodeHostKey } from "kolu-common/hostKey";
-import { type Component, createEffect, Show } from "solid-js";
+import { decodeHostKey } from "kolu-common/hostKey";
+import { type Component, Show } from "solid-js";
 import { HostDiagnosticsPopover } from "./HostDiagnosticsPopover";
-import { hostKeys } from "../wire";
 import {
   closeHostDiagnostics,
   hostDiagnosticsAnchor,
   openHostDiagnosticsKey,
 } from "./useHostDiagnosticsOpen";
 
-const HostDiagnosticsHost: Component = () => {
-  createEffect(() => {
-    const key = openHostDiagnosticsKey();
-    if (key === null) return;
-    const stillMember = hostKeys().some((host) => encodeHostKey(host) === key);
-    if (!stillMember) closeHostDiagnostics();
-  });
-  return (
-    <Show when={openHostDiagnosticsKey()} keyed>
-      {(key) => (
-        <HostDiagnosticsPopover
-          host={decodeHostKey(key)}
-          triggerRef={hostDiagnosticsAnchor}
-          open={() => true}
-          onDismiss={closeHostDiagnostics}
-        />
-      )}
-    </Show>
-  );
-};
+const HostDiagnosticsHost: Component = () => (
+  <Show when={openHostDiagnosticsKey()} keyed>
+    {(key) => (
+      <HostDiagnosticsPopover
+        host={decodeHostKey(key)}
+        triggerRef={hostDiagnosticsAnchor}
+        open={() => true}
+        onDismiss={closeHostDiagnostics}
+      />
+    )}
+  </Show>
+);
 
 export default HostDiagnosticsHost;

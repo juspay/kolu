@@ -21,6 +21,7 @@ import {
 } from "kolu-common/conductor";
 import { type Accessor, createMemo } from "solid-js";
 import { createSharedRoot } from "../createSharedRoot";
+import { sameFields } from "../sameItems";
 import { app } from "../wire";
 import { useMemoryNeed } from "./memory/useMemory";
 import { useNeedsYou } from "./useWorks";
@@ -58,12 +59,17 @@ export const useConductorFacts = createSharedRoot<Accessor<ConductorState>>(
  *  drawn.
  *
  *  A memo over the cell's own field, so a tab wakes when the switch flips and
- *  not when a row lands. */
+ *  not when a row lands — gated on what the record SAYS: the cell is decoded
+ *  afresh for every frame, so its `away` is a new object each time even when
+ *  neither field moved. */
 export const useConductorAway = createSharedRoot<
   Accessor<ConductorAway | null>
 >(() => {
   const facts = useConductorFacts();
-  return createMemo(() => facts().away);
+  return createMemo(() => facts().away, {
+    name: "conductorAway",
+    equals: sameFields,
+  });
 });
 
 /** The open questions' ids, as the cell gives them — the conversation's own
@@ -71,7 +77,18 @@ export const useConductorAway = createSharedRoot<
  *  `undefined` while the server has not reported yet. The one reader that
  *  must tell those apart is the bell: the default's empty lists are not a
  *  reading, and taking them for one would make the real first frame look like
- *  questions that just arrived. */
+ *  questions that just arrived.
+ *
+ *  COPIES, never the cell's own arrays. The cell's value lives in a Solid
+ *  STORE (`createSubscription`), so `cell.openAsks` is a store proxy, and the
+ *  bell walks both lists in an effect's IMPERATIVE phase
+ *  (`useAttention.ts`'s effect hands this reading to
+ *  `createConductorBell.observe`), where a proxy read is untracked by
+ *  construction — `STRICT_READ_UNTRACKED`, a reading that cannot re-ask. The
+ *  spread here IS the tracking read, taken in the caller's compute: it
+ *  subscribes to the length and to every id, so a frame that changes what is
+ *  being asked re-runs that effect however the merge delivered it, and what
+ *  leaves this function is plain data the effect phase may walk. */
 export function conductorAsks():
   | {
       readonly ownAsks: readonly string[];
@@ -81,7 +98,7 @@ export function conductorAsks():
   const cell = useConductorCell()();
   return cell === undefined
     ? undefined
-    : { ownAsks: cell.openAsks, workAsks: cell.workAsks };
+    : { ownAsks: [...cell.openAsks], workAsks: [...cell.workAsks] };
 }
 
 /** THE ONE COUNT OF WHAT IS WAITING ON YOU, derived once for every place that
@@ -110,8 +127,9 @@ export const useConductorBadge = createSharedRoot(() => {
   const memory = useMemoryNeed();
   return {
     /** How many things are waiting on the human. */
-    waiting: createMemo(() =>
-      waitingCount(needs(), facts().openAsks, memory()),
+    waiting: createMemo(
+      () => waitingCount(needs(), facts().openAsks, memory()),
+      { name: "conductorBadge.waiting" },
     ),
   };
 });

@@ -11,8 +11,14 @@
 
 import type { AgentMark } from "kolu-agents/vocab";
 import { type Component, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
-export const ChevronDownIcon: Component<{ class?: string }> = (props) => (
+/** Every icon takes the same optional `class`: Solid's class value (a string,
+ *  an array or an object), so a caller composes conditions with the array form
+ *  instead of splicing a template literal. */
+type IconProps = { class?: JSX.HTMLAttributes<SVGSVGElement>["class"] };
+
+export const ChevronDownIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     viewBox="0 0 16 16"
@@ -26,7 +32,7 @@ export const ChevronDownIcon: Component<{ class?: string }> = (props) => (
   </svg>
 );
 
-export const ChevronRightIcon: Component<{ class?: string }> = (props) => (
+export const ChevronRightIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     viewBox="0 0 16 16"
@@ -40,7 +46,7 @@ export const ChevronRightIcon: Component<{ class?: string }> = (props) => (
   </svg>
 );
 
-export const ChevronUpIcon: Component<{ class?: string }> = (props) => (
+export const ChevronUpIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     viewBox="0 0 16 16"
@@ -55,7 +61,7 @@ export const ChevronUpIcon: Component<{ class?: string }> = (props) => (
 );
 
 /** Home glyph — the LOCAL host's tab identity (replaces the word "local"). */
-export const HomeIcon: Component<{ class?: string }> = (props) => (
+export const HomeIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     viewBox="0 0 16 16"
@@ -75,9 +81,7 @@ export const HomeIcon: Component<{ class?: string }> = (props) => (
  *  DATA (`AgentMark`: viewBox + paint + paths), so ONE component serves every
  *  agent — the hand-drawn per-agent chrome icons are deleted, and an agent's
  *  mark is declared once in its own package (also the dock pip's mark). */
-export const MarkIcon: Component<{ mark: AgentMark; class?: string }> = (
-  props,
-) => (
+export const MarkIcon: Component<IconProps & { mark: AgentMark }> = (props) => (
   <svg
     class={props.class ?? "w-3 h-3"}
     viewBox={props.mark.viewBox}
@@ -93,7 +97,7 @@ export const MarkIcon: Component<{ mark: AgentMark; class?: string }> = (
 );
 
 /** Local diff: pencil icon — uncommitted working-tree edits. */
-export const DiffLocalIcon: Component<{ class?: string }> = (props) => (
+export const DiffLocalIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     viewBox="0 0 16 16"
@@ -110,7 +114,7 @@ export const DiffLocalIcon: Component<{ class?: string }> = (props) => (
 );
 
 /** Branch diff: fork icon — what this branch adds vs the base. */
-export const DiffBranchIcon: Component<{ class?: string }> = (props) => (
+export const DiffBranchIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     viewBox="0 0 16 16"
@@ -121,7 +125,7 @@ export const DiffBranchIcon: Component<{ class?: string }> = (props) => (
   </svg>
 );
 
-export const CopyIcon: Component<{ class?: string }> = (props) => (
+export const CopyIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     viewBox="0 0 16 16"
@@ -137,7 +141,7 @@ export const CopyIcon: Component<{ class?: string }> = (props) => (
   </svg>
 );
 
-export const OpenIcon: Component<{ class?: string }> = (props) => (
+export const OpenIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     viewBox="0 0 16 16"
@@ -154,7 +158,7 @@ export const OpenIcon: Component<{ class?: string }> = (props) => (
   </svg>
 );
 
-export const CloseIcon: Component<{ class?: string }> = (props) => (
+export const CloseIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     viewBox="0 0 16 16"
@@ -168,7 +172,7 @@ export const CloseIcon: Component<{ class?: string }> = (props) => (
   </svg>
 );
 
-export const GridIcon: Component<{ class?: string }> = (props) => (
+export const GridIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-4 h-4"}
     fill="none"
@@ -187,7 +191,7 @@ export const GridIcon: Component<{ class?: string }> = (props) => (
 
 /** Crescent-moon glyph — represents the "parked" / sleeping state of stale
  *  terminals. Used as the minimap toggle for hiding parked tiles. */
-export const MoonIcon: Component<{ class?: string }> = (props) => (
+export const MoonIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-4 h-4"}
     fill="none"
@@ -204,7 +208,7 @@ export const MoonIcon: Component<{ class?: string }> = (props) => (
   </svg>
 );
 
-export const MenuIcon: Component<{ class?: string }> = (props) => (
+export const MenuIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-5 h-5"}
     fill="none"
@@ -222,7 +226,7 @@ export const MenuIcon: Component<{ class?: string }> = (props) => (
 );
 
 /** Pause icon — two vertical bars. Used inside the recording pill. */
-export const PauseIcon: Component<{ class?: string }> = (props) => (
+export const PauseIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     viewBox="0 0 16 16"
@@ -235,7 +239,7 @@ export const PauseIcon: Component<{ class?: string }> = (props) => (
 );
 
 /** Resume/play icon — right-pointing triangle. Mirrors `PauseIcon`. */
-export const ResumeIcon: Component<{ class?: string }> = (props) => (
+export const ResumeIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     viewBox="0 0 16 16"
@@ -249,7 +253,7 @@ export const ResumeIcon: Component<{ class?: string }> = (props) => (
 /** Warning triangle — small exclamation, used to flag degraded provider
  *  state (e.g. `gh` not authenticated) in the terminal metadata strip and
  *  inspector. Inherits `currentColor` so callers can tint it via `text-*`. */
-export const WarningIcon: Component<{ class?: string }> = (props) => (
+export const WarningIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     viewBox="0 0 16 16"
@@ -267,7 +271,7 @@ export const WarningIcon: Component<{ class?: string }> = (props) => (
 );
 
 /** Webcam icon — rounded rectangle with a lens. Toggles the PiP overlay. */
-export const WebcamIcon: Component<{ class?: string }> = (props) => (
+export const WebcamIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     viewBox="0 0 24 24"
@@ -285,7 +289,7 @@ export const WebcamIcon: Component<{ class?: string }> = (props) => (
 
 /** Video camera — workspace record button. Paired with `ScreenshotIcon`
  *  (still camera = snapshot, camcorder = recording). */
-export const RecordIcon: Component<{ class?: string }> = (props) => (
+export const RecordIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     viewBox="0 0 24 24"
@@ -302,7 +306,7 @@ export const RecordIcon: Component<{ class?: string }> = (props) => (
 );
 
 /** Rectangle with a horizontal divider — tile split-toggle button. */
-export const SplitToggleIcon: Component<{ class?: string }> = (props) => (
+export const SplitToggleIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     fill="none"
@@ -317,7 +321,7 @@ export const SplitToggleIcon: Component<{ class?: string }> = (props) => (
 );
 
 /** Camera icon — terminal screenshot button. */
-export const ScreenshotIcon: Component<{ class?: string }> = (props) => (
+export const ScreenshotIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     viewBox="0 0 24 24"
@@ -333,7 +337,7 @@ export const ScreenshotIcon: Component<{ class?: string }> = (props) => (
   </svg>
 );
 
-export const ScrollDownIcon: Component<{ class?: string }> = (props) => (
+export const ScrollDownIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-5 h-5"}
     fill="none"
@@ -350,7 +354,7 @@ export const ScrollDownIcon: Component<{ class?: string }> = (props) => (
   </svg>
 );
 
-export const SearchIcon: Component<{ class?: string }> = (props) => (
+export const SearchIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-4 h-4"}
     fill="none"
@@ -367,7 +371,7 @@ export const SearchIcon: Component<{ class?: string }> = (props) => (
   </svg>
 );
 
-export const EyeIcon: Component<{ class?: string }> = (props) => (
+export const EyeIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-4 h-4"}
     fill="none"
@@ -390,7 +394,7 @@ export const EyeIcon: Component<{ class?: string }> = (props) => (
   </svg>
 );
 
-export const SettingsIcon: Component<{ class?: string }> = (props) => (
+export const SettingsIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-4 h-4"}
     fill="none"
@@ -414,7 +418,7 @@ export const SettingsIcon: Component<{ class?: string }> = (props) => (
 );
 
 /** Terminal prompt icon — empty-state placeholder for "no terminal selected". */
-export const TerminalIcon: Component<{ class?: string }> = (props) => (
+export const TerminalIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     viewBox="0 0 24 24"
@@ -430,7 +434,7 @@ export const TerminalIcon: Component<{ class?: string }> = (props) => (
   </svg>
 );
 
-export const FileBrowseIcon: Component<{ class?: string }> = (props) => (
+export const FileBrowseIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     viewBox="0 0 16 16"
@@ -442,7 +446,7 @@ export const FileBrowseIcon: Component<{ class?: string }> = (props) => (
 );
 
 /** File with diff line — empty-state placeholder for "select a file". */
-export const FileDiffIcon: Component<{ class?: string }> = (props) => (
+export const FileDiffIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     viewBox="0 0 24 24"
@@ -460,7 +464,7 @@ export const FileDiffIcon: Component<{ class?: string }> = (props) => (
 );
 
 /** Git branch icon (filled) — empty-state placeholder for "not a git repo". */
-export const GitBranchIcon: Component<{ class?: string }> = (props) => (
+export const GitBranchIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     viewBox="0 0 16 16"
@@ -472,7 +476,7 @@ export const GitBranchIcon: Component<{ class?: string }> = (props) => (
 );
 
 /** Maximize — outline square for "fill the canvas with the active tile". */
-export const MaximizeIcon: Component<{ class?: string }> = (props) => (
+export const MaximizeIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     viewBox="0 0 16 16"
@@ -488,7 +492,7 @@ export const MaximizeIcon: Component<{ class?: string }> = (props) => (
 );
 
 /** Restore — nested squares for "return to the tiled canvas view". */
-export const RestoreIcon: Component<{ class?: string }> = (props) => (
+export const RestoreIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     viewBox="0 0 16 16"
@@ -505,7 +509,7 @@ export const RestoreIcon: Component<{ class?: string }> = (props) => (
 );
 
 /** Restart — a circular arrow for "recycle the kaval daemon". */
-export const RestartIcon: Component<{ class?: string }> = (props) => (
+export const RestartIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     viewBox="0 0 16 16"
@@ -560,7 +564,7 @@ export const DockToggleIcon: Component<{ active?: boolean }> = (props) => (
   </svg>
 );
 
-export const WorktreeIcon: Component<{ class?: string }> = (props) => (
+export const WorktreeIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3 h-3"}
     fill="none"
@@ -579,7 +583,7 @@ export const WorktreeIcon: Component<{ class?: string }> = (props) => (
   </svg>
 );
 
-export const PlusIcon: Component<{ class?: string }> = (props) => (
+export const PlusIcon: Component<IconProps> = (props) => (
   <svg
     class={props.class ?? "w-3.5 h-3.5"}
     fill="none"

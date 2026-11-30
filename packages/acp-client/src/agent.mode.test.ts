@@ -14,7 +14,13 @@
  */
 
 import { Effect } from "effect";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -43,7 +49,12 @@ const withAgent = async (
   }) => Promise<void>,
   required = true,
 ) => {
-  const cwd = mkdtempSync(join(tmpdir(), "acp-client-mode-"));
+  // RESOLVED, as the agent will report it: the fixture lists its stored
+  // session under `process.cwd()`, which the OS answers through no symlink,
+  // and the client keeps only a session whose directory is spelled as its own
+  // (`directory.ts`, a string match by design). Under a temp dir that runs
+  // through one (macOS's `/var`, `/tmp`) the stored session would be dropped.
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "acp-client-mode-")));
   const events: AgentEvent[] = [];
   const remembered: MemorySnapshot[] = [];
   const agent = await run(

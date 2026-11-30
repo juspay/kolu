@@ -149,11 +149,13 @@ export interface Child {
 const reasonOf = (cause: unknown): string =>
   cause instanceof Error ? cause.message : String(cause);
 
-const isEsrch = (cause: unknown): boolean =>
+const errnoIs = (cause: unknown, code: string): boolean =>
   typeof cause === "object" &&
   cause !== null &&
   "code" in cause &&
-  (cause as { readonly code: unknown }).code === "ESRCH";
+  (cause as { readonly code: unknown }).code === code;
+
+const isEsrch = (cause: unknown): boolean => errnoIs(cause, "ESRCH");
 
 const gone = (child: ChildProcess): boolean =>
   child.exitCode !== null || child.signalCode !== null;
@@ -232,10 +234,29 @@ export const start = (
     if (!options.processGroup && gone(child)) return;
     try {
       if (options.processGroup && child.pid !== undefined)
-        process.kill(-child.pid, signal);
+        signalGroup(child.pid, signal);
       else child.kill(signal);
     } catch (cause) {
       if (!isEsrch(cause)) throw cause;
+    }
+  };
+
+  /** The whole group. DARWIN answers a group signal that reaches nobody with
+   *  EPERM, not ESRCH: `killpg` skips zombies, and having signalled no member
+   *  it says EPERM (XNU `killpg1`: `nfound ? 0 : EPERM`) — a leader that has
+   *  exited but is not reaped yet, or only exited members left. Linux signals
+   *  the zombie and succeeds. EPERM is also a live member this process may not
+   *  signal, so it is excused only by the leader: its exit already seen, or
+   *  its own answer by pid — a zombie takes the signal or is ESRCH, and a live
+   *  leader the group could not reach refuses it here too, and that refusal
+   *  is thrown. */
+  const signalGroup = (pid: number, signal: NodeJS.Signals): void => {
+    try {
+      process.kill(-pid, signal);
+    } catch (cause) {
+      if (!errnoIs(cause, "EPERM")) throw cause;
+      if (gone(child)) return;
+      process.kill(pid, signal);
     }
   };
 

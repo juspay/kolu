@@ -13848,6 +13848,90 @@
       "firstSeenSha": "3341184d6be14f83375bc737ecd6741f1f5c6e54"
     },
     {
+      "revisionId": "revision-ff60d6fba3b3d1b4eb3c",
+      "scenarioKey": "scenario-bd1239f02ce8773dbcd2",
+      "feature": "features/deep-links.feature",
+      "scenario": "Following the same work link twice answers twice",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "f214645bbecabfa880ba05ee864a358847b1ae654c1833268150b3c8d28b445f",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "378292294bdd453a1faa0fde371681b304ec6056"
+    },
+    {
+      "revisionId": "revision-5b7fd1f78f7068f9e678",
+      "scenarioKey": "scenario-8bcde0122bdce589cace",
+      "feature": "features/host-strip.feature",
+      "scenario": "Two pool hosts both seat as chips at desktop width",
+      "kind": "scenario",
+      "tags": ["@guest-host"],
+      "bodyHash": "87252730c7572b293e7afa87c1b916fc480be29136e836adc429c299da8af9ea",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "378292294bdd453a1faa0fde371681b304ec6056"
+    },
+    {
+      "revisionId": "revision-83afd996fa4c09f6d23a",
+      "scenarioKey": "scenario-b9ba4e0547586de5e32b",
+      "feature": "features/xyne.feature",
+      "scenario": "Tile chrome lights up with the Xyne badge",
+      "kind": "scenario",
+      "tags": ["@flaky-2440", "@xyne-mock"],
+      "bodyHash": "203bd06466d51116ccda73b913e79105fa04816ac89407f60df71a0c3f85fca1",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "378292294bdd453a1faa0fde371681b304ec6056"
+    },
+    {
+      "revisionId": "revision-50ff9ac63318e70c7e76",
+      "scenarioKey": "scenario-8bcde0122bdce589cace",
+      "feature": "features/host-strip.feature",
+      "scenario": "Two pool hosts both seat as chips at desktop width",
+      "kind": "scenario",
+      "tags": ["@guest-host"],
+      "bodyHash": "8bcbe013617b222d9ec6044597a0f38c9771a4ce0a31e5add1ddd5c6d5833158",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "48f0de911c3447008d52770bab16708109366241"
+    },
+    {
+      "revisionId": "revision-2cfb2b553cd818f85de7",
+      "scenarioKey": "scenario-185f06a3ac13e03abcf7",
+      "feature": "features/attention-alerts.feature",
+      "scenario": "A finished agent you had opened reads as read after a deploy",
+      "kind": "scenario",
+      "tags": ["@shipped-build"],
+      "bodyHash": "c2936e2260a7dbe505010be1acd877751c50f9558d7fe85f1ac16565f82ffc6c",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "877a67eca934a06e9471021b136fac937330633d"
+    },
+    {
+      "revisionId": "revision-d8db7712144dc9599af5",
+      "scenarioKey": "scenario-eac283941f57f811f2e2",
+      "feature": "features/terminal.feature",
+      "scenario": "Terminal accepts input",
+      "kind": "scenario",
+      "tags": ["@shipped-build"],
+      "bodyHash": "47317b5389ba226dd31ad657773ca5c5b0175364ac471951287fd3fba5332418",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "877a67eca934a06e9471021b136fac937330633d"
+    },
+    {
+      "revisionId": "revision-0b08d577e3df89bd524a",
+      "scenarioKey": "scenario-8fea1e462b65dac8b7c6",
+      "feature": "features/conductor-live-terminals.feature",
+      "scenario": "Fit width fits a wide terminal, and the choice survives a view switch",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "9dd61fa5fa272f06c0e3d5653c9a2b9b01c4d7a4bfcc9b662eea80391e587d8f",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "82c9f8e285ae6d483c6d48cfbae5412e732559ca"
+    },
+    {
       "revisionId": "revision-6abc47ff53c4e1c039c2",
       "scenarioKey": "scenario-5195d140f2a898040006",
       "feature": "features/kaval-daemon.feature",
@@ -13857,7 +13941,7 @@
       "bodyHash": "d4a49a58c6a81e4c759a0250d74750cf9c41bbcad07283070791cc81eaa06acf",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "a581e1389dedd63d77da4efd81c878cca77ecbdd"
+      "firstSeenSha": "d60f618059ce1c0923c72c78316ac281010aac14"
     }
   ]
 }

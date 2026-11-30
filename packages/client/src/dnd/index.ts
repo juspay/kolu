@@ -17,7 +17,7 @@
 export {
   DragDropProvider,
   type DropEvent,
-  requireDragDropScope,
+  useDragDropScope,
 } from "./DragDropProvider";
 export {
   createDraggable,
@@ -25,6 +25,7 @@ export {
   transformCss,
   transformStyle,
 } from "./draggable";
+export { type PinnedId, pinnedId } from "./pinnedId";
 export {
   createSortable,
   type SortableHandle,

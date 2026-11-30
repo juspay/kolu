@@ -12,12 +12,12 @@
  *  chrome bar owns global controls.
  *
  *  Sheet machinery (open state, drag-to-dismiss, overlay, portal) is
- *  owned by `MobileTileView` via `@corvu/drawer`. This component only
+ *  owned by `MobileTileView` via `@corvu-next/drawer`. This component only
  *  renders the sheet's contents; `onClose` is called after a user
  *  action so the parent can close the drawer. */
 
 import { useSurfaceApp } from "@kolu/surface-app/solid";
-import { type Component, Show } from "solid-js";
+import { type Component, createSignal, Show } from "solid-js";
 import MobileHostRow from "./host/MobileHostRow";
 import { ACTIONS } from "./input/actions";
 import { formatKeybind } from "./input/keyboard";
@@ -54,7 +54,11 @@ const MobileChromeSheet: Component<{
   // ... and the same ONE away derivation: the entry is marked wherever the
   // conversation is drawn.
   const away = useConductorAway();
-  let settingsTriggerRef!: HTMLButtonElement;
+  // The trigger as a SIGNAL, passed to the popover as a READ: a bare
+  // identifier prop is a snapshot taken at creation, so a plain `let` hands
+  // the popover `undefined` whenever the button is built later.
+  const [settingsTriggerEl, setSettingsTriggerEl] =
+    createSignal<HTMLButtonElement>();
 
   return (
     <div data-testid="mobile-chrome-sheet" class="flex flex-col">
@@ -91,15 +95,17 @@ const MobileChromeSheet: Component<{
         <button
           type="button"
           data-testid="conductor-tab"
-          data-away={away() === null ? undefined : ""}
+          data-away={away() !== null}
           data-active={conductorMode() ? "" : undefined}
           aria-current={conductorMode() ? "page" : undefined}
-          class="relative flex min-h-[44px] w-full items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
-          classList={{
-            "border-accent/60 bg-accent/12 text-accent": conductorMode(),
-            "border-edge bg-surface-2 text-fg-2 active:bg-surface-3":
-              !conductorMode(),
-          }}
+          class={[
+            "relative flex min-h-[44px] w-full items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50",
+            {
+              "border-accent/60 bg-accent/12 text-accent": conductorMode(),
+              "border-edge bg-surface-2 text-fg-2 active:bg-surface-3":
+                !conductorMode(),
+            },
+          ]}
           onPointerDown={(e) => e.stopPropagation()}
           onClick={() => {
             enterConductorMode();
@@ -111,10 +117,7 @@ const MobileChromeSheet: Component<{
               one hue, whichever layout you reach it from; and hollow while
               the human is away, off the same shared derivation the desktop
               tab reads. */}
-          <span
-            aria-hidden="true"
-            classList={{ "text-accent": !conductorMode() }}
-          >
+          <span aria-hidden="true" class={{ "text-accent": !conductorMode() }}>
             {away() === null ? "◆" : "◇"}
           </span>
           <span>Conductor</span>
@@ -184,7 +187,7 @@ const MobileChromeSheet: Component<{
         <div>
           <button
             type="button"
-            ref={settingsTriggerRef}
+            ref={setSettingsTriggerEl}
             data-testid="settings-trigger"
             class="h-9 w-9 flex items-center justify-center text-fg-2 bg-surface-2 rounded-lg border border-edge active:bg-surface-3"
             onPointerDown={(e) => e.stopPropagation()}
@@ -196,7 +199,7 @@ const MobileChromeSheet: Component<{
           <SettingsPopover
             open={settingsOpen()}
             onOpenChange={setSettingsOpen}
-            triggerRef={settingsTriggerRef}
+            triggerRef={settingsTriggerEl()}
           />
         </div>
         {/* The inspector is about a host's terminal, so — as on the desktop
@@ -205,10 +208,10 @@ const MobileChromeSheet: Component<{
           <button
             type="button"
             data-testid="inspector-toggle"
-            class="h-9 w-9 flex items-center justify-center text-fg-2 bg-surface-2 rounded-lg border border-edge active:bg-surface-3"
-            classList={{
-              "bg-surface-3 text-fg": rightPanel.drawerOpen(),
-            }}
+            class={[
+              "h-9 w-9 flex items-center justify-center text-fg-2 bg-surface-2 rounded-lg border border-edge active:bg-surface-3",
+              { "bg-surface-3 text-fg": rightPanel.drawerOpen() },
+            ]}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={() => {
               // Mobile drawer is session-local — do NOT call togglePanel,
