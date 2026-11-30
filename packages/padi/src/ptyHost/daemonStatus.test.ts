@@ -28,7 +28,12 @@ import {
   setPadiSurfaceCtx,
 } from "../padiSurfaceCtx.ts";
 import type { KavalConnectionMetadata } from "./connect.ts";
-import { publishDaemonStatus, readDaemonStatus } from "./daemonStatus.ts";
+import {
+  publishDaemonStatus,
+  readDaemonStatus,
+  setAutoRecovered,
+  setKavalSlow,
+} from "./daemonStatus.ts";
 import { unreachableDispatch } from "./dispatch.testlib.ts";
 
 type Connected = EndpointStatus<
@@ -109,5 +114,57 @@ describe("publishDaemonStatus — mirrors metadata.lifetime onto the stored stat
         Schema.encodeUnknownSync(DaemonStatusSchema)(readDaemonStatus("H-4")),
       ),
     ).toContain('"lifetime":{"kind":"forever"}');
+  });
+});
+
+describe("the daemon-status stamps the client's notices read", () => {
+  afterEach(() => __resetPadiSurfaceCtxForTest());
+
+  it("setKavalSlow publishes once for a new value, and clears with undefined", () => {
+    setPadiSurfaceCtx(noopPadiSurfaceCtxForTest());
+    publishDaemonStatus("H-slow", connected(undefined));
+    setKavalSlow("H-slow", 1_234);
+    const marked = readDaemonStatus("H-slow");
+    expect(marked?.state === "connected" && marked.slowSince).toBe(1_234);
+
+    // Same value: nothing is published again.
+    const before = readDaemonStatus("H-slow");
+    setKavalSlow("H-slow", 1_234);
+    expect(readDaemonStatus("H-slow")).toBe(before);
+
+    setKavalSlow("H-slow", undefined);
+    const cleared = readDaemonStatus("H-slow");
+    expect(cleared?.state === "connected" && "slowSince" in cleared).toBe(
+      false,
+    );
+    // …and the cleared status still ENCODES (no present-undefined key).
+    expect(() =>
+      Schema.encodeUnknownSync(DaemonStatusSchema)(cleared),
+    ).not.toThrow();
+  });
+
+  it("setKavalSlow never touches a daemon that is not connected", () => {
+    setPadiSurfaceCtx(noopPadiSurfaceCtxForTest());
+    publishDaemonStatus("H-dead", { state: "dead" });
+    const before = readDaemonStatus("H-dead");
+    setKavalSlow("H-dead", 1_234);
+    expect(readDaemonStatus("H-dead")).toBe(before);
+    // The wire schema cannot even carry it there.
+    expect(() =>
+      Schema.encodeUnknownSync(DaemonStatusSchema)({
+        ...before,
+        slowSince: 1_234,
+      }),
+    ).toThrow();
+  });
+
+  it("setAutoRecovered carries the reason beside the stamp", () => {
+    setPadiSurfaceCtx(noopPadiSurfaceCtxForTest());
+    publishDaemonStatus("H-restarted", connected(undefined));
+    setAutoRecovered("H-restarted", "no-answer");
+    const stored = readDaemonStatus("H-restarted");
+    if (stored?.state !== "connected") throw new Error("expected connected");
+    expect(typeof stored.autoRecoveredAt).toBe("number");
+    expect(stored.autoRecoveredWhy).toBe("no-answer");
   });
 });

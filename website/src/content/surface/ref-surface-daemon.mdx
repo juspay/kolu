@@ -399,6 +399,16 @@ The structural logging contract, and the exit record `daemonMain` resolves. The
 classification of that record into an exit code lives inside
 `daemonProcessMain`.
 
+`stderrLogger()` writes one JSON object per line to stderr, leaving stdout to a
+daemon's own output.
+
+- Every line starts with `time` (epoch milliseconds), then the caller's fields,
+  `level` and `msg`.
+- An `Error` in a field keeps its own properties, `type`, `message` and `stack`
+  instead of serializing to `{}`.
+- A shutdown line names the signal that arrived (`signal: "SIGTERM"` or
+  `"SIGINT"`).
+
 ### `daemonLifetimeFromEnv(fallback)` · `DAEMON_BIND_PID_ENV`
 
 Resolves the lifetime from `DAEMON_BIND_PID_ENV`, which is

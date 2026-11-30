@@ -51,6 +51,9 @@ import {
   announceAutoRecovery,
   announceLinkRestored,
   announceReattach,
+  autoRecoveryMessage,
+  KAVAL_SLOW_MESSAGE,
+  KAVAL_SLOW_TOAST_ID,
 } from "./reattachAnnounce";
 
 // Re-export the pure presentation so existing `from "./useDaemonStatus"` imports
@@ -532,6 +535,10 @@ createRoot(() => {
   const [linkRestoredAnnouncedAt, setLinkRestoredAnnouncedAt] = perHostMarks(
     "kolu.kaval.linkRestoredAnnouncedAt",
   );
+  /** Whether the standing "answering slowly" notice is up. A plain variable, not
+   *  a signal: only the effect's apply half writes it, its compute half never
+   *  reads it, and nothing renders from it. */
+  let slowShown = false;
   createEffect(
     () => {
       // Scoped to the ACTIVE host's OWN mark (per-host clocks are per-host facts —
@@ -543,14 +550,17 @@ createRoot(() => {
       const status = localDaemonStatus();
       return {
         host,
-        // The stamps the three rails read, taken as PLAIN VALUES here: the
-        // announce calls run in the effect phase, where reads are untracked.
+        // The stamps the rails read, taken as PLAIN VALUES here: the announce
+        // calls run in the effect phase, where reads are untracked.
         status: status && {
           state: status.state,
           adopted: status.adopted,
           adoptedAt: status.adoptedAt,
           autoRecoveredAt: status.autoRecoveredAt,
+          autoRecoveredWhy: status.autoRecoveredWhy,
           linkRestoredAt: status.linkRestoredAt,
+          slowSince:
+            status.state === "connected" ? status.slowSince : undefined,
         },
         // The marks are this effect's OWN bookkeeping — the only writer is the
         // effect half below, which commits a proven stamp before it toasts — so
@@ -586,14 +596,19 @@ createRoot(() => {
       // probe proved the replacement serves. Same rail, same dedupe law, its OWN
       // per-host mark — an adoption and a recovery are independent facts, and one
       // shared mark would let either suppress the other.
+      //
+      // Persistent AND dismissible: a user who was away must still learn why their
+      // terminals ended, so it does not time out; the Dismiss action ends it for
+      // someone who is reading.
       announceAutoRecovery(
         status,
         autoRecoveryMark,
         markFor(setAutoRecoveryAnnouncedAt),
-        () =>
-          toast.warning(
-            "kaval was unresponsive — kolu restarted it; your session is ready to restore",
-          ),
+        (why) =>
+          toast.warning(autoRecoveryMessage(why), {
+            duration: Number.POSITIVE_INFINITY,
+            action: { label: "Dismiss", onClick: () => {} },
+          }),
       );
       // #2184's one toast, and a SUCCESS rather than a warning: the connection
       // dropped, kolu re-made it, and nothing was lost — no process was restarted
@@ -609,6 +624,21 @@ createRoot(() => {
             "lost the connection to kaval — kolu reconnected; your terminals kept running",
           ),
       );
+      // The standing "answering slowly" notice: up about five seconds into a slow
+      // spell and gone the moment the daemon answers on time, so the user sees it
+      // BEFORE anything could be restarted. One toast with a fixed id, updated in
+      // place; `slowShown` only keeps a re-run of this effect from re-issuing it.
+      const slow = status?.slowSince !== undefined;
+      if (slow && !slowShown) {
+        toast.warning(KAVAL_SLOW_MESSAGE, {
+          id: KAVAL_SLOW_TOAST_ID,
+          duration: Number.POSITIVE_INFINITY,
+          action: { label: "Dismiss", onClick: () => {} },
+        });
+      } else if (!slow && slowShown) {
+        toast.dismiss(KAVAL_SLOW_TOAST_ID);
+      }
+      slowShown = slow;
     },
   );
 });

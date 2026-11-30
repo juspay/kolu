@@ -12,7 +12,9 @@ import { describe, expect, it, vi } from "vitest";
 import { Effect } from "effect";
 import {
   classifyKavalProbe,
+  type KavalKillEvidence,
   type KavalObservation,
+  type ProbeTiming,
 } from "./kavalObservation.ts";
 import {
   KAVAL_SUPERVISION_SPEC,
@@ -26,18 +28,34 @@ const WEDGED: KavalObservation = {
 const UNREACHABLE: KavalObservation = { kind: "unreachable" };
 const HEALTHY: KavalObservation = { kind: "healthy" };
 
+const TIMING: ProbeTiming = {
+  tookMs: 1,
+  deadlineMs: 60_000,
+  slowAfterMs: 5_000,
+};
+
 function silentLog() {
   return { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 }
 
-function harness(repairImpl?: () => Effect.Effect<void, unknown>) {
-  const repair = vi.fn(repairImpl ?? (() => Effect.void));
+function harness(
+  repairImpl: (
+    evidence: KavalKillEvidence,
+  ) => Effect.Effect<void, unknown> = () => Effect.void,
+) {
+  const repair = vi.fn(repairImpl);
   const onRecovered = vi.fn();
   const log = silentLog();
   const supervisor = makeKavalSupervisor({ repair, log, onRecovered });
-  const feed = async (...observations: KavalObservation[]): Promise<void> => {
-    for (const o of observations)
-      await Effect.runPromise(supervisor.observe(o));
+  /** Feed observations with what each probe cost; the default is a fast answer's
+   *  timing, overridable per call. */
+  const feed = async (
+    ...entries: Array<KavalObservation | [KavalObservation, ProbeTiming]>
+  ): Promise<void> => {
+    for (const entry of entries) {
+      const [o, timing] = Array.isArray(entry) ? entry : [entry, TIMING];
+      await Effect.runPromise(supervisor.observe(o, timing));
+    }
   };
   return { repair, onRecovered, log, feed };
 }
@@ -128,20 +146,80 @@ describe("makeKavalSupervisor — a streak, not a blip, is what recycles a daemo
     expect(repair).toHaveBeenCalledTimes(1);
   });
 
-  it("logs ONE structured line per decision, naming the verdict and the run", async () => {
-    const { log, feed } = harness();
+  it("the decision line carries the evidence, and the repair gets the same object", async () => {
+    const { log, repair, feed } = harness();
     await feed(WEDGED, WEDGED, WEDGED);
     expect(log.error).toHaveBeenCalledTimes(1);
     const [ctx, msg] = log.error.mock.calls[0]!;
-    expect(ctx).toMatchObject({ verdict: "wedged", run: 3, ceiling: 3 });
+    expect(ctx).toMatchObject({
+      verdict: "wedged",
+      run: 3,
+      ceiling: 3,
+      deadlineMs: TIMING.deadlineMs,
+      lastProbeTookMs: TIMING.tookMs,
+    });
     expect(msg).toContain("recycling the daemon");
+    // The recycle's own lines and the UI say what this decision said.
+    expect(repair).toHaveBeenCalledTimes(1);
+    expect(repair.mock.calls[0]![0]).toEqual({
+      verdict: "wedged",
+      run: 3,
+      ceiling: 3,
+      deadlineMs: TIMING.deadlineMs,
+      lastProbeTookMs: TIMING.tookMs,
+      lastAnsweredAt: undefined,
+      silentForMs: undefined,
+    });
   });
 
-  it("says NOTHING per tick while the streak is still building", async () => {
+  it("the evidence names the last ANSWER, when there was one", async () => {
+    const { repair, feed } = harness();
+    const before = Date.now();
+    await feed(HEALTHY, WEDGED, WEDGED, WEDGED);
+    const evidence = repair.mock.calls[0]![0] as KavalKillEvidence;
+    expect(evidence.lastAnsweredAt).toBeGreaterThanOrEqual(before);
+    expect(evidence.silentForMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("every failed probe is one line, with its run", async () => {
     const { log, feed } = harness();
     await feed(WEDGED, WEDGED);
+    expect(log.warn).toHaveBeenCalledTimes(2);
+    expect(log.warn.mock.calls[1]![0]).toMatchObject({
+      probe: "supervision",
+      outcome: "unanswered",
+      run: 2,
+      ceiling: 3,
+      tookMs: TIMING.tookMs,
+      deadlineMs: TIMING.deadlineMs,
+    });
     expect(log.error).not.toHaveBeenCalled();
-    expect(log.info).not.toHaveBeenCalled();
+  });
+
+  it("a slow answer is a warning; an on-time answer is not", async () => {
+    const slow = harness();
+    await slow.feed([HEALTHY, { ...TIMING, tookMs: 9_000 }]);
+    expect(slow.log.warn).toHaveBeenCalledTimes(1);
+    expect(slow.log.warn.mock.calls[0]![0]).toMatchObject({
+      outcome: "answered-slow",
+      tookMs: 9_000,
+    });
+
+    const fast = harness();
+    await fast.feed([HEALTHY, { ...TIMING, tookMs: 1 }]);
+    expect(fast.log.warn).not.toHaveBeenCalled();
+    expect(fast.log.info).not.toHaveBeenCalled();
+  });
+
+  it("a cleared streak is said once", async () => {
+    const { log, feed } = harness();
+    await feed(WEDGED, WEDGED, HEALTHY);
+    expect(log.info).toHaveBeenCalledTimes(1);
+    expect(log.info.mock.calls[0]![0]).toMatchObject({
+      probe: "supervision",
+      outcome: "answered",
+      clearedAfterRuns: 2,
+    });
   });
 });
 
@@ -210,6 +288,17 @@ describe("makeKavalSupervisor — announcing a recovery", () => {
     expect(onRecovered).not.toHaveBeenCalled();
     await feed(HEALTHY);
     expect(onRecovered).toHaveBeenCalledTimes(1);
+    // …and it says WHY the daemon was replaced: this one accepted and answered
+    // nothing.
+    expect(onRecovered).toHaveBeenCalledWith("no-answer");
+  });
+
+  it("names 'not-listening' when the daemon had stopped", async () => {
+    const { onRecovered, feed } = harness();
+    await feed(UNREACHABLE, UNREACHABLE, UNREACHABLE);
+    expect(onRecovered).not.toHaveBeenCalled();
+    await feed(HEALTHY);
+    expect(onRecovered).toHaveBeenCalledWith("not-listening");
   });
 
   it("never announces a kaval that was healthy all along", async () => {

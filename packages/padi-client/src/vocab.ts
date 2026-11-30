@@ -775,9 +775,19 @@ const CONNECTED_ONLY_ABSENT = {
   adopted: Schema.optionalKey(Schema.Never),
   adoptedAt: Schema.optionalKey(Schema.Never),
   autoRecoveredAt: Schema.optionalKey(Schema.Never),
+  autoRecoveredWhy: Schema.optionalKey(Schema.Never),
+  slowSince: Schema.optionalKey(Schema.Never),
   linkRestoredAt: Schema.optionalKey(Schema.Never),
   lifetime: Schema.optionalKey(Schema.Never),
 };
+
+/** Why padi replaced a kaval by itself. */
+export const AutoRecoveredWhySchema = Schema.Literals([
+  "no-answer",
+  "not-listening",
+  "lost-on-reconnect",
+]);
+export type AutoRecoveredWhy = typeof AutoRecoveredWhySchema.Type;
 
 /** The live state of one host's pty-host daemon (kaval), as the supervisor's
  *  endpoint reports it — the honest-state surface that makes "the daemon is
@@ -813,8 +823,9 @@ export const DaemonStatusSchema = Schema.Union([
     /** #2101 N1: the ms-epoch padi stamped when an automatic repair REPLACED an
      *  unresponsive kaval — never on a boot, and never on the button's recycle
      *  (the user who pressed it does not need to be told). Drives the client's
-     *  one-shot "kaval was unresponsive — restarted" toast, deduped against a
-     *  persisted high-water mark exactly as `adoptedAt` is.
+     *  restart notice — worded by {@link autoRecoveredWhy}, on screen until the
+     *  user dismisses it — and is deduped against a persisted high-water mark
+     *  exactly as `adoptedAt` is.
      *
      *  TWO stampers now, and the shared word is "replaced", not "probed"
      *  (juspay/kolu#2184): the supervision arm stamps it once a probe has PROVED
@@ -826,6 +837,17 @@ export const DaemonStatusSchema = Schema.Union([
      *  sentence is the opposite one. Absent everywhere else, which is the honest
      *  reading: nothing was replaced. */
     autoRecoveredAt: Schema.optionalKey(Schema.Number),
+    /** Why the daemon was replaced, set together with {@link autoRecoveredAt}:
+     *  `no-answer` (it accepted our checks and gave none), `not-listening` (it
+     *  had stopped), or `lost-on-reconnect` (the link-loss healer found no
+     *  survivor). Absent from an older padi, and absent when nothing was
+     *  replaced. The client's restart notice words itself from this. */
+    autoRecoveredWhy: Schema.optionalKey(AutoRecoveredWhySchema),
+    /** padi's clock (ms epoch) when this daemon began answering padi's checks
+     *  slower than five seconds, or not at all; absent when it answers on time.
+     *  An IDENTITY for the client's "answering slowly" notice — never compared
+     *  with the browser's clock, because a remote host's clock is not ours. */
+    slowSince: Schema.optionalKey(Schema.Number),
     /** #2184: the ms-epoch padi stamped when the self-healing re-converge
      *  re-ADOPTED the resident kaval after the held link died mid-session — the
      *  daemon was healthy throughout, nothing was restarted, and every terminal

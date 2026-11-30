@@ -19,7 +19,7 @@
  */
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -50,6 +50,7 @@ import { DaemonContractSkewError } from "@kolu/surface-daemon-supervisor";
 import { Effect, Stream } from "effect";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { TerminalAttachFrame } from "./endpoint.ts";
+import { PADI_SOCKET_READY_MS } from "./convergencePolicy.ts";
 import { type KavalProbe, probeKavalStatus } from "./hostInventory.ts";
 import { padiKavalSocketPath } from "./stateRoot.ts";
 
@@ -187,13 +188,53 @@ async function waitForPadi(socketPath: string, ms = 15000): Promise<void> {
   throw new Error(`padi socket never came up: ${socketPath}`);
 }
 
-async function startPadi(stateRoot: string): Promise<Padi> {
+async function startPadi(stateRoot: string, waitMs?: number): Promise<Padi> {
   const p = spawnPadi(stateRoot);
-  await waitForPadi(p.socketPath);
+  await waitForPadi(p.socketPath, waitMs);
   return p;
 }
 
-/** The pid a gate file records (decimal text), or undefined if unreadable. */
+/** Start padi and wait for the kaval it spawns to claim its gate — the arrange
+ *  every kaval-facing case in this file shares. */
+async function startPadiWithKaval(
+  stateRoot: string,
+  waitMs?: number,
+): Promise<{ padi: Padi; kavalGate: string; kavalPid: number }> {
+  const padi = await startPadi(stateRoot, waitMs);
+  const kavalGate = join(dirname(padi.kavalSocket), "kaval.pid");
+  await waitUntil(
+    () => gatePid(kavalGate) !== undefined,
+    15_000,
+    "kaval never came up under the padi",
+  );
+  const kavalPid = gatePid(kavalGate);
+  if (kavalPid === undefined) throw new Error("no kaval pid");
+  return { padi, kavalGate, kavalPid };
+}
+
+/** How many terminals the kaval listening at `socket` lists, or undefined when
+ *  it did not answer — one probe of the read the supervisor uses. */
+async function kavalTerminalCount(socket: string): Promise<number | undefined> {
+  const probe = await Effect.runPromise(probeKavalStatus(socket));
+  return probe.terminalCount ?? undefined;
+}
+
+/** Wait (bounded) until that kaval lists `expected` terminals. */
+async function waitForTerminalCount(
+  socket: string,
+  expected: number,
+  ms: number,
+): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if ((await kavalTerminalCount(socket)) === expected) return;
+    await sleep(100);
+  }
+  throw new Error(`kaval at ${socket} never listed ${expected} terminal(s)`);
+}
+
+/**
+ * The pid a gate file records (decimal text), or undefined if unreadable. */
 function gatePid(gatePath: string): number | undefined {
   try {
     const pid = Number.parseInt(readFileSync(gatePath, "utf8").trim(), 10);
@@ -614,6 +655,79 @@ describeDaemon("padi the process — dial acceptance", () => {
   }, 60000);
 
   /**
+   * The field incident, with a REAL padi and a REAL kaval: **a daemon that is
+   * slow is not a daemon that is dead.**
+   *
+   * On a heavily loaded machine the kaval stayed alive and kept answering — in
+   * 8–14 s. A probe abandoned at 5 s cannot tell that from silence, so padi
+   * counted three "wedged" probes and recycled the daemon, closing every
+   * terminal on the host. The reproduction is the same shape: let the kaval run
+   * 300 ms of every 15 s and require every RPC sent through padi to be
+   * ANSWERED, while padi's own supervision keeps probing.
+   *
+   * On the fixed build this cannot fail before three probes in a row are each
+   * silent for the whole coma deadline, so it is deterministic where it matters.
+   * The claim under test is that the gate still holds the SAME pid and padi's
+   * log never says `recycle kaval`.
+   */
+  it("does NOT recycle a kaval that answers late", async () => {
+    const stateRoot = makeStateRoot();
+    const {
+      padi: p,
+      kavalGate,
+      kavalPid,
+    } = await startPadiWithKaval(stateRoot);
+
+    const conn = await connect(p.socketPath);
+    const { id } = await Effect.runPromise(
+      conn.client.padi.surface.lifecycle.create({
+        placement: TOPLEVEL_PLACEMENT,
+        cwd: makeStateRoot(),
+      }),
+    );
+
+    let slowDown = true;
+    // The catch is attached HERE, where the loop is created: if the kaval dies
+    // mid-test its `process.kill` rejects, and an unhandled rejection would
+    // replace the assertion that says what went wrong.
+    const throttle = (async () => {
+      while (slowDown) {
+        process.kill(kavalPid, "SIGSTOP");
+        await sleep(14_700);
+        process.kill(kavalPid, "SIGCONT");
+        await sleep(300);
+      }
+    })().catch(() => {});
+
+    try {
+      const deadline = Date.now() + 75_000;
+      while (Date.now() < deadline) {
+        // Every one of these must resolve: the terminal daemon was slow, never
+        // silent. A rejection here is the incident.
+        await Effect.runPromise(conn.client.padi.surface.screen.text({ id }));
+        await sleep(1_000);
+      }
+    } finally {
+      slowDown = false;
+      await throttle;
+      try {
+        process.kill(kavalPid, "SIGCONT");
+      } catch {
+        // Already gone — which, on this test, would itself be the failure the
+        // assertions below report.
+      }
+      await conn.dispose();
+    }
+
+    expect(gatePid(kavalGate)).toBe(kavalPid);
+    const recycles = readdirSync(stateRoot)
+      .filter((name) => name.startsWith("padi.log"))
+      .map((name) => readFileSync(join(stateRoot, name), "utf8"))
+      .filter((text) => text.includes("recycle kaval"));
+    expect(recycles).toEqual([]);
+  }, 150_000);
+
+  /**
    * The juspay/kolu#2101 N1 field reproduction, with a REAL padi and a REAL
    * kaval: **a comatose kaval must not be survivable.**
    *
@@ -632,21 +746,18 @@ describeDaemon("padi the process — dial acceptance", () => {
    */
   it("REPAIRS a comatose kaval by itself — SIGSTOP, no human (#2101 N1)", async () => {
     const stateRoot = makeStateRoot();
-    const p = await startPadi(stateRoot);
-    const kavalGate = join(dirname(p.kavalSocket), "kaval.pid");
-    await waitUntil(
-      () => gatePid(kavalGate) !== undefined,
-      15000,
-      "kaval never came up under the padi",
-    );
-    const comatose = gatePid(kavalGate);
-    if (comatose === undefined) throw new Error("no kaval pid to freeze");
+    const {
+      padi: p,
+      kavalGate,
+      kavalPid: comatose,
+    } = await startPadiWithKaval(stateRoot);
 
     process.kill(comatose, "SIGSTOP");
     try {
       // The DERIVED bound, summed rather than picked:
-      //   ≈45 s  three consecutive probes at the 10 s inventory cadence, each
-      //          spending its full 5 s deadline against a peer that never answers;
+      //   ≈200 s three consecutive probes, each unanswered for the whole 60 s
+      //          coma deadline, plus the two 10 s gaps between them
+      //          (3 × 60 s + 2 × 10 s);
       //   ≤10 s  the bounded drain (`restartLocal`'s killAll deadline);
       //   ≤5 s   `reapHolder`'s ladder — the graceful leg is SKIPPED here, because
       //          a SIGSTOP'd process is provably not running a shutdown handler
@@ -655,7 +766,7 @@ describeDaemon("padi the process — dial acceptance", () => {
       //          that check this leg cost the full REAP_TERM_CEILING_MS (120 s)
       //          for nothing — the #2101 incident's actual price tag;
       //   ≈10 s  respawn + the fresh daemon's handshake.
-      // ≈70 s, so 120 s is that sum with headroom on a loaded box. The claim
+      // ≈225 s, so 300 s is that sum with headroom on a loaded box. The claim
       // under test is that repair happens AT ALL with no human — the thing that
       // was false before N1, at any window.
       await waitUntil(
@@ -663,7 +774,7 @@ describeDaemon("padi the process — dial acceptance", () => {
           const now = gatePid(kavalGate);
           return now !== undefined && now !== comatose;
         },
-        120_000,
+        300_000,
         "padi never repaired the comatose kaval — the #2101 field incident, reproduced",
       );
     } finally {
@@ -707,7 +818,133 @@ describeDaemon("padi the process — dial acceptance", () => {
       }
     }
     expect(probe.contractVersion).not.toBeNull();
-  }, 180_000);
+  }, 360_000);
+
+  /**
+   * The same mistake at the other seam: padi restarts and converges on the
+   * kaval that survived it. A kaval that is silent for the whole silence bound
+   * when the probe dials is still the kaval that owns the terminals — it may be
+   * a previous-epoch daemon waiting for a greeting nobody sends, or a daemon of
+   * this epoch that has stopped answering — so the bound is what decides, and
+   * anything shorter replaces a daemon that was merely slow.
+   *
+   * SIGSTOP for 12 s is the reproduction: the daemon accepts the dial and says
+   * nothing, then answers. On the old 8 s bound this was a takeover every time;
+   * on a bound shaped by the probe's own deadline it is an adoption.
+   */
+  it("a padi restart ADOPTS a kaval that was silent for 12 s", async () => {
+    const stateRoot = makeStateRoot();
+    const {
+      padi: p1,
+      kavalGate,
+      kavalPid,
+    } = await startPadiWithKaval(stateRoot);
+
+    const conn = await connect(p1.socketPath);
+    await Effect.runPromise(
+      conn.client.padi.surface.lifecycle.create({
+        placement: TOPLEVEL_PLACEMENT,
+        cwd: makeStateRoot(),
+      }),
+    );
+    await conn.dispose();
+    // The fixture must be real BEFORE the restart: "the terminal survived" is
+    // only a fact if the daemon listed one to begin with — and `create`
+    // resolves before kaval's own list has the new PTY, so this waits as any
+    // other arrange does. A shell that never came up fails here, with its own
+    // message, instead of reading as an adoption bug under CI load.
+    await waitForTerminalCount(p1.kavalSocket, 1, 15_000);
+
+    p1.child.kill("SIGTERM");
+    await p1.exited;
+
+    process.kill(kavalPid, "SIGSTOP");
+    const continued = setTimeout(() => {
+      try {
+        process.kill(kavalPid, "SIGCONT");
+      } catch {
+        // Already gone — the assertion below reports it.
+      }
+    }, 12_000);
+    try {
+      // padi's own boot wait is 15 s by default; a front does its whole
+      // convergence (including up to the silence bound) before it answers, so
+      // this one gets a longer budget.
+      const p2 = await startPadi(stateRoot, 60_000);
+      // p2 answers `hello` before its boot reconcile has finished adopting the
+      // survivor, so the adoption is waited for (bounded) — asserting the
+      // survivor's pid on EVERY look, so a replacement is reported as itself
+      // rather than as a terminal that vanished.
+      const deadline = Date.now() + 20_000;
+      let count = 0;
+      while (Date.now() < deadline) {
+        expect(gatePid(kavalGate)).toBe(kavalPid);
+        count = (await kavalTerminalCount(p2.kavalSocket)) ?? 0;
+        if (count === 1) break;
+        await sleep(250);
+      }
+      expect(count).toBe(1);
+    } finally {
+      clearTimeout(continued);
+      try {
+        process.kill(kavalPid, "SIGCONT");
+      } catch {
+        // Already gone.
+      }
+    }
+
+    const takeovers = readdirSync(stateRoot)
+      .filter((name) => name.startsWith("padi.log"))
+      .map((name) => readFileSync(join(stateRoot, name), "utf8"))
+      .filter((text) => text.includes("TOOK OVER"));
+    expect(takeovers).toEqual([]);
+  }, 120_000);
+
+  /**
+   * padi converges its kaval BEFORE it binds its socket, so a padi started
+   * against a kaval that is silent for the whole bound can be a silence bound
+   * and a kill later than a plain daemon (measured: 27.3 s against the default
+   * 30 s). Its spawners now pass `PADI_SOCKET_READY_MS`; this asserts the
+   * budget's MARGIN, not merely that it eventually came up — on a 30-second
+   * budget the boot below would be one bad second from the spawner's timeout.
+   */
+  it("padi binds within its spawner's budget when its kaval is silent for the whole bound", async () => {
+    const stateRoot = makeStateRoot();
+    const {
+      padi: p1,
+      kavalGate,
+      kavalPid,
+    } = await startPadiWithKaval(stateRoot);
+
+    p1.child.kill("SIGTERM");
+    await p1.exited;
+
+    // Left stopped: the second padi must classify it (the full 25 s silence
+    // bound), kill it, spawn a fresh one, and only then bind.
+    process.kill(kavalPid, "SIGSTOP");
+    const spawnedAt = Date.now();
+    try {
+      const p2 = await startPadi(stateRoot, PADI_SOCKET_READY_MS);
+      const upMs = Date.now() - spawnedAt;
+      expect(gatePid(kavalGate)).not.toBe(kavalPid);
+      expect(PADI_SOCKET_READY_MS - upMs).toBeGreaterThanOrEqual(10_000);
+      // …and it serves, not merely listens.
+      const c = await connect(p2.socketPath);
+      await Effect.runPromise(c.client.control.surface.core.hello());
+      await c.dispose();
+    } finally {
+      try {
+        process.kill(kavalPid, "SIGCONT");
+      } catch {
+        // Already reaped by the takeover — the expected path.
+      }
+      try {
+        process.kill(kavalPid, "SIGKILL");
+      } catch {
+        // Already gone.
+      }
+    }
+  }, 120_000);
 });
 
 describeDaemon(

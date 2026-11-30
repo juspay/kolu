@@ -13930,6 +13930,18 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "82c9f8e285ae6d483c6d48cfbae5412e732559ca"
+    },
+    {
+      "revisionId": "revision-6abc47ff53c4e1c039c2",
+      "scenarioKey": "scenario-5195d140f2a898040006",
+      "feature": "features/kaval-daemon.feature",
+      "scenario": "A paused terminal daemon is reported as slow, and nothing is restarted",
+      "kind": "scenario",
+      "tags": ["@kaval-restart"],
+      "bodyHash": "d4a49a58c6a81e4c759a0250d74750cf9c41bbcad07283070791cc81eaa06acf",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "d60f618059ce1c0923c72c78316ac281010aac14"
     }
   ]
 }

@@ -609,6 +609,8 @@ describe("DaemonStatus anti-fields — a present value is REJECTED, not ignored"
       adopted: 1,
       adoptedAt: 1,
       lifetime: { kind: "forever" },
+      slowSince: 1,
+      autoRecoveredWhy: "no-answer",
       daemonVersion: "6.0",
       requiredVersion: "7.0",
     };
@@ -620,6 +622,33 @@ describe("DaemonStatus anti-fields — a present value is REJECTED, not ignored"
     expect(accepts(DaemonStatusSchema, { ...DOWN, socketPath: "/run/k" })).toBe(
       true,
     );
+  });
+
+  it("the connected arm round-trips the slow and restart facts, and still decodes without them", () => {
+    // An older padi omits both — the absence is what keeps the frame decodable.
+    expect(accepts(DaemonStatusSchema, CONNECTED)).toBe(true);
+
+    const marked = {
+      ...CONNECTED,
+      slowSince: 1_700_000_000_000,
+      autoRecoveredAt: 1_700_000_000_001,
+      autoRecoveredWhy: "not-listening",
+    };
+    expect(accepts(DaemonStatusSchema, marked)).toBe(true);
+    const bytes = Schema.encodeUnknownSync(DaemonStatusSchema)(
+      Schema.decodeUnknownSync(DaemonStatusSchema)(marked),
+    );
+    expect(JSON.stringify(bytes)).toContain('"slowSince":1700000000000');
+    expect(JSON.stringify(bytes)).toContain(
+      '"autoRecoveredWhy":"not-listening"',
+    );
+    // The reason is a CLOSED set, not a free string.
+    expect(
+      accepts(DaemonStatusSchema, {
+        ...CONNECTED,
+        autoRecoveredWhy: "it was slow",
+      }),
+    ).toBe(false);
   });
 
   it("BYTES: the connected arm emits its optional fields only when present", () => {

@@ -52,9 +52,8 @@
  */
 
 /** How often a link's pinger writes a ping. Kept at Effect's old default: a
- *  ping every 5s is cheap, and it is also the floor `probeDaemonIdentity`'s
- *  silence bound stands on (a peer of this epoch answers it below its
- *  handlers, so a merely slow peer has spoken within one interval). */
+ *  ping every 5s is cheap, and it is also the unit `probeDaemonIdentity`'s
+ *  silence bound is measured in (one interval under the hello deadline). */
 export const RPC_PING_INTERVAL_MS = 5_000;
 
 /** How long a link may go with NO decoded frame before its pinger ends it.

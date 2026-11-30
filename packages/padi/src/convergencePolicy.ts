@@ -27,7 +27,24 @@ import { PADI_SURFACE_VERSION } from "@kolu/padi-client/surface";
 import {
   type ConvergencePolicy,
   daemonBuild,
+  DEFAULT_SOCKET_READY_MS,
+  REAP_KILL_CEILING_MS,
+  UNSPEAKABLE_SILENCE_MS,
 } from "@kolu/surface-daemon-supervisor";
+
+/**
+ * How long a spawner must wait for padi's socket, because padi converges its
+ * KAVAL before it binds: one silence bound (it may find a mute kaval, classify
+ * it, and take it over) plus one kill window (the SIGKILL that follows), on top
+ * of the plain daemon's 30 s.
+ *
+ * The 120-second graceful window is deliberately NOT covered — it was not
+ * covered before either. A kaval that is stopped is killed at once; one that
+ * runs its own shutdown is a rarity a spawner's budget should not hold open for
+ * two minutes.
+ */
+export const PADI_SOCKET_READY_MS =
+  DEFAULT_SOCKET_READY_MS + UNSPEAKABLE_SILENCE_MS + REAP_KILL_CEILING_MS;
 
 /**
  * How many BUILD-axis drains one supervisor instance may spend on one padi

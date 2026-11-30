@@ -189,7 +189,9 @@ describe("padiSurface contract", () => {
     // asked by repository and branch: a member added, a minor.
     // 7.14 ADDS `awaiting_user` to the pi agent arm's `state` — pi reports
     // its own dialogs — a value added to an emitted union: a minor.
-    expect(PADI_SURFACE_VERSION).toBe("7.14");
+    // 7.15 ADDS `slowSince` and `autoRecoveredWhy` to the `connected` daemon
+    // status — two optional keys on one arm: a minor.
+    expect(PADI_SURFACE_VERSION).toBe("7.15");
     expect(DEFAULT_PADI_VERSION.contractVersion).toBe(PADI_SURFACE_VERSION);
     expect(
       Schema.decodeUnknownSync(PadiVersionSchema)(DEFAULT_PADI_VERSION),

@@ -77,6 +77,7 @@ import {
   getLocalSocketPath,
   publishDaemonStatus,
   setAutoRecovered,
+  setKavalSlow,
   setLinkRestored,
   setPadiServeSocketPath,
 } from "../ptyHost/daemonStatus.ts";
@@ -561,7 +562,10 @@ function bootLocalEndpoint(params: {
       onRecovered: (verdict) =>
         verdict === "adopted"
           ? setLinkRestored(encodeHostLocation(LOCAL_LOCATION))
-          : setAutoRecovered(encodeHostLocation(LOCAL_LOCATION)),
+          : setAutoRecovered(
+              encodeHostLocation(LOCAL_LOCATION),
+              "lost-on-reconnect",
+            ),
       onBootSettled: (signal) => {
         startInventoryReconciler(signal);
         // #2101 N1. Convergence was an event — a boot-time adopt-or-spawn — and
@@ -570,11 +574,15 @@ function bootLocalEndpoint(params: {
         // starts at the same edge the inventory reconciler does (boot settled: the
         // endpoint has reported its first status, so a probe is about a daemon
         // that has had its chance) and rides the same process-lifetime signal.
+        const localHost = encodeHostLocation(LOCAL_LOCATION);
         const stopSupervision = startKavalSupervision({
           stateRoot: params.stateRoot,
-          log: params.log,
-          onRecovered: () =>
-            setAutoRecovered(encodeHostLocation(LOCAL_LOCATION)),
+          log: padiLog,
+          // The reason travels with the stamp: the client's notice words itself
+          // from it, and "stopped answering" and "had stopped" are different
+          // things to a reader.
+          onRecovered: (why) => setAutoRecovered(localHost, why),
+          onSlow: (since) => setKavalSlow(localHost, since),
         });
         signal.addEventListener("abort", stopSupervision, { once: true });
       },

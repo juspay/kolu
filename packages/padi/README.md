@@ -131,7 +131,10 @@ peer either speaks first in a framing nothing here can decode or waits forever
 for a hello nobody sends any more. The supervisor names that third fact
 (`unspeakable-protocol`) at the transport instead of guessing a version, and acts
 on it only after corroborating that it owns the gate at this rendezvous and has
-verified the pid the gate names. The dispositions differ by daemon: a pre-epoch
+verified the pid the gate names. Silence for the whole bound is treated the same
+whichever daemon it comes from: a daemon of this epoch whose event loop has
+stalled is silent too, so the bound bounds the wait rather than proving an age.
+The dispositions differ by daemon: a pre-epoch
 **kaval** is recycled (it cannot drain), a pre-epoch **padi** is **taken over** —
 stopped by signal, the in-process shutdown a drain verb would have asked for, and
 replaced by a daemon of this epoch that seeds from the same state-root on disk. A

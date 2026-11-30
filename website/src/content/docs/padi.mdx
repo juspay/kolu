@@ -72,19 +72,20 @@ The browser talks to `kolu-server`, the server binds `padi`, and padi supervises
 
 ## When kaval stops answering
 
-padi supervises its kaval continuously, not only at boot. Every ten seconds it asks three read-only questions over the socket, and a kaval that cannot answer them within five seconds counts as stuck.
+padi supervises its kaval continuously, not only at boot. Every ten seconds it asks three read-only questions over the socket and waits up to a minute for the answers. A slow answer is an answer, so a kaval that is only busy is left alone.
 
 | What padi sees | What it does |
 | --- | --- |
-| three stuck answers in a row, about half a minute | runs what the **Restart kaval** button runs: saves the session, stops the daemon, starts a fresh one, and offers your terminals back for restore |
+| answers, but slower than five seconds | shows a notice that the terminal daemon is answering slowly, and restarts nothing |
+| three checks in a row with no answer at all, a little over three minutes | runs what the **Restart kaval** button runs: saves the session, stops the daemon, starts a fresh one, and offers your terminals back for restore. A notice says why it restarted, and that the terminals it was running ended. |
 | three restarts that still produce no answering daemon | stops restarting, and leaves the card and the button for you |
 | the connection drops while the daemon still answers | re-makes the line about a second later, backing off to once every half-minute, for as long as it takes |
 
 A re-made connection is the ordinary outcome, and it takes the daemon back over. Your terminals and the agents in them keep running, there is nothing to restore, and kolu says so once before the card clears itself.
 
-Two narrower cases end differently, and kolu says which you got. If the daemon exits between the check and the re-connect, the re-connect starts a fresh one. If a re-connected daemon holds terminals kolu cannot account for, kolu replaces it. Both show the restart message, _"kaval was unresponsive — kolu restarted it; your session is ready to restore"_, and your session comes back through the restore card.
+Two narrower cases end differently, and kolu says which you got. If the daemon exits between the check and the re-connect, the re-connect starts a fresh one. If a re-connected daemon holds terminals kolu cannot account for, kolu replaces it. Both show _"kolu lost its connection to the terminal daemon and had to start a fresh one. The terminals it was running ended; your session is ready to restore."_, and your session comes back through the restore card.
 
-kaval also watches itself from the other side of the wire. It asks its own address a trivial question on the same cadence, and three unanswered self-checks in a row make it exit non-zero rather than accept connections it cannot serve.
+kaval also watches itself from the other side of the wire. It asks its own address a trivial question on the same cadence, waiting as long for the answer, and three unanswered self-checks in a row make it exit non-zero rather than accept connections it cannot serve.
 
 While a host's kaval is down, [that host's dot is amber, not green](/remote-hosts).
 

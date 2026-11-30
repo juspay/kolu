@@ -32,6 +32,7 @@ export {
   type ReadProcessIdentityAsync,
   ENDPOINT_STATES,
   createEndpoint,
+  DEFAULT_SOCKET_READY_MS,
   isContractSkewError,
   isSocketProbeIndeterminateError,
   isSocketSquatterForeignError,

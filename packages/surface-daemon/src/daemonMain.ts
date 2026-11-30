@@ -477,7 +477,10 @@ function waitForShutdown(opts: {
     };
 
     for (const sig of ["SIGTERM", "SIGINT"] as const) {
-      const handler = (): void => finish("signal");
+      const handler = (): void => {
+        log.info({ signal: sig }, "shutdown signal received");
+        finish("signal");
+      };
       process.on(sig, handler);
       cleanups.push(() => {
         process.off(sig, handler);

@@ -68,7 +68,10 @@ import {
 import { fromAsync, testStartUnixUs } from "./createEndpoint.testlib.ts";
 import { createEndpointForKoluTest as createEndpoint } from "./createEndpoint.kolu.testlib.ts";
 import type { EndpointStatus } from "./endpoint.ts";
-import { probeDaemonIdentity } from "./probeDaemonIdentity.ts";
+import {
+  probeDaemonIdentity,
+  UNSPEAKABLE_SILENCE_MS,
+} from "./probeDaemonIdentity.ts";
 
 const silent: Logger = { debug() {}, info() {}, warn() {}, error() {} };
 
@@ -329,7 +332,10 @@ describeDaemon("unspeakable-protocol — the TAKEOVER disposition (padi)", () =>
             socketPath: path,
             gatePath,
             pid: classifiedPid,
-            evidence: { trigger: "silence", silentForMs: 8_000 },
+            evidence: {
+              trigger: "silence",
+              silentForMs: UNSPEAKABLE_SILENCE_MS,
+            },
           }),
         ),
       driver: {
@@ -375,14 +381,14 @@ describeDaemon(
   () => {
     it("a merely SLOW daemon of this epoch is adopted, never stopped", async () => {
       // The safety the unconditional takeover rests on. Reaching `enactUnspeakable`
-      // requires the corroborated peer error and nothing else, and the dial can
-      // only raise it past a bound that sits ABOVE the protocol's own liveness
-      // floor — a peer of this epoch answers pings beneath its handlers, so
-      // slowness always still yields an IDENTITY. (That bound is pinned at the
-      // dial itself, in `probeDaemonIdentity.test.ts`, with a hello that answers
-      // only at 6 s.) Here we pin the consequence at the DISPOSITION seam: an
-      // identity — however late it arrives — folds through `decide`, and the live
-      // survivor is alive at the end.
+      // requires the corroborated peer error and nothing else — raised only at
+      // the dial's two triggers, a frame this epoch cannot decode or silence for
+      // the whole bound — so a peer that answers at all always yields an
+      // IDENTITY, however late. (That is pinned at the dial itself, in
+      // `probeDaemonIdentity.test.ts`: a hello that answers only after 12 s is
+      // identified, not classified.) Here we pin the consequence at the
+      // DISPOSITION seam: an identity — however late it arrives — folds through
+      // `decide`, and the live survivor is alive at the end.
       const survivor = await plantYesterdayDaemon({
         gateFile: "daemon.pid",
         socketFile: "daemon.sock",
@@ -525,7 +531,7 @@ describeDaemon("unspeakable-protocol — the recycle disposition (kaval)", () =>
  * An old-epoch daemon does not babble at us: its server waits for a greeting in
  * a protocol we no longer speak, so it accepts, takes our frames, and answers
  * nothing. There is no first frame to fail decoding, the connection dies of the
- * RPC protocol's own ping timeout ~10 s later, and — before the silence bound —
+ * RPC protocol's own ping timeout a minute later, and — before the silence bound —
  * the whole thing degraded to `probe-failed` ⇒ refuse, leaving the survivor
  * holding the rendezvous. `previousRelease.e2e` measured exactly that.
  *
@@ -591,7 +597,7 @@ describeDaemon(
       expect(spawned).toBe(1);
       // Mutate-to-prove: the survivor that would have kept the rendezvous is gone.
       expect(() => process.kill(survivorPid, 0)).toThrow();
-    }, 40_000);
+    }, 60_000);
 
     it("FOREIGN: a silent squatter with no gate of ours is still only probe-failed", async () => {
       // Same silence, no gate — so the corroboration fails and the disposition
@@ -632,7 +638,7 @@ describeDaemon(
         throw new Error(`expected unconverged, got ${anomaly?.kind}`);
       }
       expect(anomaly.cause.kind).toBe("probe-failed");
-    }, 40_000);
+    }, 60_000);
   },
 );
 

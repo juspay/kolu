@@ -44,6 +44,7 @@ import {
   unfreezeAutosave,
 } from "../session/autosaveGate.ts";
 import { log } from "../log.ts";
+import type { KavalKillEvidence } from "../kavalObservation.ts";
 import { setSavedSessionFromSnapshot } from "../session/session.ts";
 import { parkSavedSession } from "../terminalEndpoint/reattach.ts";
 import { killAllTerminals, snapshotSession } from "../terminals.ts";
@@ -95,14 +96,13 @@ export function restartLocalDaemon(): Effect.Effect<void, unknown> {
           // that that daemon ACCEPTS and never answers. Unbounded, this step waits
           // forever on a comatose peer and the recycle never reaches the reap
           // ladder that would have fixed it: the repair deadlocks on the fault.
-          // The deadline is the SAME baked constant the handshake read uses, and
-          // for the same reason — a kaval that has not answered one RPC in ten
-          // seconds is not busy, it is wedged — reused rather than re-derived.
+          // The deadline is the SAME baked constant the handshake read uses.
           // Losing the race abandons the WAIT, not the work: the underlying
           // promise settles whenever it settles, and it is moot either way
-          // because `reapHolder`'s SIGTERM→SIGKILL takes the PTYs next. Skipping
-          // the courtesy drain costs a less graceful shell teardown; waiting on it
-          // forever costs the entire repair.
+          // because `reapHolder`'s SIGTERM→SIGKILL takes the PTYs next. The race
+          // is won or lost inside a recycle that is ALREADY decided, so losing it
+          // only costs a less graceful shell teardown; waiting on it forever
+          // costs the entire repair.
           //
           // The deadline is a PROMISE race, not `Effect.timeout`: `killAllTerminals`
           // is a bare promise with no `AbortSignal`, so the effect wrapping it is
@@ -110,6 +110,7 @@ export function restartLocalDaemon(): Effect.Effect<void, unknown> {
           // thing it was meant to give up on. (Observed: the recycle parked on this
           // line for the whole life of a SIGSTOP'd kaval, with `Effect.timeoutOrElse`
           // in place.) Racing the promise abandons the WAIT for real.
+          const drainStartedAt = Date.now();
           const drained = yield* Effect.promise(() =>
             Promise.race([
               killAllTerminals().then(() => true as const),
@@ -122,7 +123,12 @@ export function restartLocalDaemon(): Effect.Effect<void, unknown> {
               }),
             ]),
           );
-          if (!drained) {
+          if (drained) {
+            log.info(
+              { tookMs: Date.now() - drainStartedAt },
+              "session-trace restart: drain (killAll) finished",
+            );
+          } else {
             log.warn(
               { deadlineMs: HANDSHAKE_READ_DEADLINE_MS },
               "session-trace restart: drain (killAll) did not answer within the deadline — the daemon is unserving; proceeding to the recycle, which takes the PTYs anyway",
@@ -181,9 +187,14 @@ export type KavalRecycleTrigger =
  */
 export function recycleLocalKaval(
   trigger: KavalRecycleTrigger,
+  evidence?: KavalKillEvidence,
 ): Effect.Effect<void, unknown> {
   return Effect.gen(function* () {
-    log.info({ trigger }, `recycle kaval (${trigger})`);
+    const startedAt = Date.now();
+    log.info(
+      { trigger, ...(evidence === undefined ? {} : { evidence }) },
+      `recycle kaval (${trigger})`,
+    );
     yield* Effect.catch(restartLocalDaemon(), (err) => {
       // A failed restart otherwise surfaces ONLY as a client toast — padi's
       // journal would show the "recycle kaval" start line and then an
@@ -199,5 +210,9 @@ export function recycleLocalKaval(
       );
       return Effect.fail(err);
     });
+    log.info(
+      { trigger, tookMs: Date.now() - startedAt },
+      `recycle kaval (${trigger}) finished`,
+    );
   });
 }

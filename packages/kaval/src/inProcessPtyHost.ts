@@ -488,7 +488,27 @@ export function servePtyHost(deps: InProcessPtyHostDeps) {
             // killAll is the reset boundary used by test setup and operators:
             // reporting success while old PTYs still occupy inventory makes the
             // next world race residue.
-            return Effect.as(terminate(ids), { killed: ids.length });
+            //
+            // It is also the moment every terminal on this host is ended at a
+            // client's request, and it was invisible: two lines, because "when
+            // did the terminals end, and how long did it take" is what pairs
+            // with the client-side recycle that asks for it.
+            const startedAt = Date.now();
+            log.info(
+              { count: ids.length },
+              "terminal.killAll: ending every terminal at a client's request",
+            );
+            return Effect.as(
+              Effect.tap(terminate(ids), () =>
+                Effect.sync(() => {
+                  log.info(
+                    { count: ids.length, tookMs: Date.now() - startedAt },
+                    "terminal.killAll finished",
+                  );
+                }),
+              ),
+              { killed: ids.length },
+            );
           }),
         write: ({ input }) =>
           Effect.sync(() => {

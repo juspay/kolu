@@ -19,6 +19,7 @@
 
 import { isNoListenerError } from "@kolu/surface-daemon-supervisor";
 import { Effect } from "effect";
+import { KAVAL_COMA_DEADLINE_MS } from "kaval";
 import {
   heldKaval,
   type KavalProbe,
@@ -35,14 +36,34 @@ import {
  *  that accepted the dial, and both mean the same thing — this daemon cannot
  *  serve. Splitting them would split a budget without splitting a decision. */
 export type KavalObservation =
-  /** The probe answered all three read-only verbs inside its deadline. */
+  /** The probe answered all three read-only verbs before the coma deadline. */
   | { readonly kind: "healthy" }
-  /** The dial was accepted and then the probe timed out, errored, or the peer
-   *  answered unspeakably. The field shape. */
+  /** The dial was accepted and then the probe gave no answer for the whole coma
+   *  deadline, errored, or the peer answered unspeakably. The field shape. */
   | { readonly kind: "wedged"; readonly err: unknown }
   /** Nothing is listening at the held address — the dial was refused, or the
    *  socket inode is gone. */
   | { readonly kind: "unreachable" };
+
+/** What one probe cost, for the log and for the "slow" fact. */
+export interface ProbeTiming {
+  readonly tookMs: number;
+  readonly deadlineMs: number;
+  /** An answered probe slower than this is worth a warning. */
+  readonly slowAfterMs: number;
+}
+
+/** Everything the supervisor knew when it decided to replace the daemon. */
+export interface KavalKillEvidence {
+  readonly verdict: Exclude<KavalObservation["kind"], "healthy">;
+  readonly run: number;
+  readonly ceiling: number;
+  readonly deadlineMs: number;
+  readonly lastProbeTookMs: number;
+  /** ms epoch of the last probe that got an answer; undefined if none ever did. */
+  readonly lastAnsweredAt: number | undefined;
+  readonly silentForMs: number | undefined;
+}
 
 /** Classify one settled probe of the held kaval.
  *
@@ -55,8 +76,8 @@ export type KavalObservation =
  *  (`isNoListenerError`) rather than a second, drifting one.
  *
  *  Everything else that failed is `wedged`: the socket was there, the dial was
- *  accepted, and the daemon behind it did not answer — by timeout, by error, or
- *  by unspeakable bytes. */
+ *  accepted, and the daemon behind it gave no answer for the whole coma
+ *  deadline — by silence, by error, or by unspeakable bytes. */
 export function classifyKavalProbe(
   outcome:
     | { readonly ok: true; readonly probe: KavalProbe }
@@ -89,7 +110,7 @@ export function observeHeldKaval(
   stateRoot: string,
 ): Effect.Effect<KavalObservation> {
   return Effect.suspend(() =>
-    probeKavalStatus(heldKaval(stateRoot).socket).pipe(
+    probeKavalStatus(heldKaval(stateRoot).socket, KAVAL_COMA_DEADLINE_MS).pipe(
       Effect.match({
         onSuccess: (probe) => ({ ok: true, probe }) as const,
         onFailure: (err) => ({ ok: false, err }) as const,
