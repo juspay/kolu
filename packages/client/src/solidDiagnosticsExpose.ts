@@ -6,7 +6,7 @@
  *
  * `OBSERVE` is Solid's diagnostics channel, present only in its development
  * runtime — which both the `solid-dev` Vite mode builds against (the dist the
- * `ci::e2e-solid-dev` lane serves) and the plain Vite dev server serves
+ * `ci::e2e` lane serves) and the plain Vite dev server serves
  * (`@solidjs/vite-plugin` replaces the runtime with the dev one for `serve`),
  * so both are let through. The e2e harness subscribes from an init script to
  * get each finding's code, owner path and location, which the console cannot

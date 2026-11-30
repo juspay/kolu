@@ -5144,7 +5144,7 @@ retirements:
     defectSurface: [attention-alerts, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-0ca41432f06a1827cdd0]
+    survivorRevisionIds: [revision-2cfb2b553cd818f85de7]
     sameCodePathEvidence:
       file: packages/tests/features/attention-alerts.feature
       symbol: "Scenario: A finished agent you had opened reads as read after a deploy"
@@ -5565,3 +5565,29 @@ retirements:
       file: packages/tests/features/host-strip.feature
       symbol: "Scenario: Two pool hosts both seat as chips at desktop width"
       test: Same scenario, same assertions on the same journey. One arrange step is added ahead of them — the viewport is resized to 1920x1080 — so the desktop width the chip row is measured against is set by the scenario rather than inherited from the harness default the prose named.
+  - id: revise-shipped-build-terminal-input
+    revisionId: revision-d70f9e19be63c143c304
+    action: revised
+    status: landed
+    promise: Terminal accepts input
+    defectSurface: [terminal-lifecycle, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-d8db7712144dc9599af5]
+    sameCodePathEvidence:
+      file: packages/tests/features/terminal.feature
+      symbol: "Scenario: Terminal accepts input"
+      test: Same scenario, same steps, same assertions. It gains the `@shipped-build` tag, which also runs it in `ci::e2e-prod` on the production build, as the set's proof that the shipped build boots, connects and opens a terminal that takes input.
+  - id: revise-shipped-build-deploy-reload
+    revisionId: revision-0ca41432f06a1827cdd0
+    action: revised
+    status: landed
+    promise: A finished agent you had opened reads as read after a deploy
+    defectSurface: [attention-alerts, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-2cfb2b553cd818f85de7]
+    sameCodePathEvidence:
+      file: packages/tests/features/attention-alerts.feature
+      symbol: "Scenario: A finished agent you had opened reads as read after a deploy"
+      test: Same scenario, same steps, same assertions. It gains the `@shipped-build` tag, which also runs it in `ci::e2e-prod` on the production build, as the set's proof that the shipped build survives an upgrade (a deploy under the open page, then Reload onto the new build).

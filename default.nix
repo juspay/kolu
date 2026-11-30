@@ -798,7 +798,7 @@ let
   # mode, which `packages/client/vite.config.ts` maps to `@solidjs/vite-plugin`'s
   # `dev: true` — Solid's DEVELOPMENT runtime in a `vite build`, so every Solid
   # dev diagnostic is live in the bundle. Built only for the e2e lane that
-  # fails on any Solid diagnostic (`ci::e2e-solid-dev`, through
+  # fails on any Solid diagnostic (`ci::e2e`, through
   # `koluBinSolidDev`); nothing ships it. Its own derivation beside `kolu`
   # rather than a variant of it, so the production tree is untouched and this
   # one holds only the bundle.
@@ -1102,7 +1102,7 @@ let
   #
   # `clientDist` is the client it serves: `koluClientDist` for `koluBin`, and
   # the dev-mode `koluClientSolidDevDist` for `koluBinSolidDev`, the server the
-  # Solid-diagnostics e2e lane runs (`ci::e2e-solid-dev`). Nothing else differs
+  # Solid-diagnostics e2e lane runs (`ci::e2e`). Nothing else differs
   # — which is why `name` is an argument too: two wrappers sharing one store
   # path name left a lane log unable to say which binary it booted.
   mkKoluBin = { name, clientDist }: pkgs.runCommand name

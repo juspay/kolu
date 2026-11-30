@@ -91,7 +91,7 @@ cannot make without taking a Solid dependency.
 
 It is a dev dependency of every package with Solid DOM tests.
 
-The running app gets the same check from the e2e lane `ci::e2e-solid-dev`
+The running app gets the same check from the e2e lane `ci::e2e`
 (see `packages/tests/support/solidDevBuild.ts`).
 
 ## What not to break

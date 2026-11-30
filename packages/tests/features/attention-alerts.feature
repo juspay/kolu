@@ -152,6 +152,10 @@ Feature: Attention Alerts
   # padi to list the agent finished, and for the row to show it, before
   # checking what did not happen.
 
+  # `@shipped-build`: one of the scenarios `ci::e2e-prod` runs on the
+  # production build — the upgrade half (a deploy under the open page, then
+  # Reload onto the new build).
+  @shipped-build
   Scenario: A finished agent you had opened reads as read after a deploy
     When I stub the notification sound
     And I create a terminal

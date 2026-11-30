@@ -1,12 +1,12 @@
 /**
- * THE SOLID-DIAGNOSTICS LANE'S FIRST-ATTEMPT BAR, as two executable facts.
+ * THE E2E LANES' FIRST-ATTEMPT BAR, as executable facts.
  *
- * `ci::e2e-solid-dev` runs the whole browser suite against a client built on
- * Solid's development runtime and fails any scenario whose pages raise a dev
- * diagnostic. A retry is the one thing that can hide one: the verdict is
- * thrown from an `After` hook on a per-attempt World, so a scenario that
- * raises a finding on attempt one and not on attempt two would pass. Two
- * gates close that, and this file is what keeps them closed:
+ * `ci::e2e` runs the whole browser suite against a client built on Solid's
+ * development runtime and fails any scenario that fails a step or whose pages
+ * raise a dev diagnostic. A retry is the one thing that can hide either: the
+ * diagnostics verdict is thrown from an `After` hook on a per-attempt World,
+ * so a scenario that fails on attempt one and not on attempt two would pass.
+ * Two gates close that, and this file is what keeps them closed:
  *
  *  1. **The lane retries nothing but one named scenario.** `cucumber.js`
  *     emits a `retryTagFilter` when `KOLU_E2E_SOLID_DEV=1`, and Cucumber's
@@ -19,12 +19,14 @@
  *     World, keyed by pickle id because every attempt of one pickle runs in
  *     the same worker.
  *
- * The plain `ci::e2e` lane is unchanged: with no `KOLU_E2E_SOLID_DEV` the
- * config emits no filter, so its budget still applies to every scenario.
+ * `ci::e2e-prod` drives the PRODUCTION build through a short tagged set, and
+ * retries nothing at all: its recipe sets no budget, and the set is exactly
+ * the scenarios named below.
  */
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { test } from "node:test";
@@ -113,7 +115,7 @@ const head = execFileSync("git", ["rev-parse", "HEAD"], {
 }).trim();
 const suite = readCurrentSuite(packageRoot, head);
 
-test("the dev lane retries exactly one named scenario, and nothing else", async () => {
+test("the e2e lane retries exactly one named scenario, and nothing else", async () => {
   const ui = await profile({ KOLU_E2E_SOLID_DEV: "1", CUCUMBER_RETRY: "1" });
   assert.equal(ui.retry, 1);
   assert.equal(ui.retryTagFilter, "@flaky-2440");
@@ -126,17 +128,44 @@ test("the dev lane retries exactly one named scenario, and nothing else", async 
   assert.ok(suite.pickles.length > 100, `only ${suite.pickles.length} pickles`);
 });
 
-test("the plain e2e lane's retry budget still applies to every scenario", async () => {
+/** The production set, by name: the fewest scenarios that prove the shipped
+ *  build boots, connects, opens a terminal that takes input, and survives an
+ *  upgrade. */
+const SHIPPED_BUILD = [
+  "A finished agent you had opened reads as read after a deploy",
+  "Terminal accepts input",
+];
+
+/** `ci/mod.just`'s `e2e-prod` recipe line — the command the lane runs. */
+const prodLaneCommand = (): string => {
+  const lines = readFileSync(
+    path.resolve(packageRoot, "../../ci/mod.just"),
+    "utf8",
+  ).split("\n");
+  const header = lines.findIndex((line) => /^e2e-prod\s*:/.test(line));
+  assert.ok(header >= 0, "ci/mod.just has no e2e-prod recipe");
+  const body = lines[header + 1] ?? "";
+  assert.match(body, /^\s+\S/, "the e2e-prod recipe has a one-line body");
+  return body.trim();
+};
+
+test("the production set is the tagged scenarios, run once each", async () => {
+  const command = prodLaneCommand();
+  assert.match(command, /CUCUMBER_TAGS='@shipped-build and not @skip'/);
+  assert.doesNotMatch(command, /CUCUMBER_RETRY/);
   const ui = await profile({
     KOLU_E2E_SOLID_DEV: undefined,
-    CUCUMBER_RETRY: "1",
+    CUCUMBER_RETRY: undefined,
   });
-  assert.equal(ui.retry, 1);
-  assert.equal(ui.retryTagFilter, undefined);
-  const notRetryable = suite.pickles.filter(
-    (pickle) => retriesFor(pickle, ui) === 0,
-  );
-  assert.deepEqual(notRetryable, []);
+  assert.equal(ui.retry, undefined);
+
+  const tagged = suite.pickles
+    .filter((pickle) =>
+      pickle.tags.some((tag) => tag.name === "@shipped-build"),
+    )
+    .map((pickle) => pickle.name)
+    .sort();
+  assert.deepEqual(tagged, SHIPPED_BUILD);
 });
 
 // Cucumber refuses a filter with no budget, so a local run (`just

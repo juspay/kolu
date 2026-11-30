@@ -13894,6 +13894,30 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "48f0de911c3447008d52770bab16708109366241"
+    },
+    {
+      "revisionId": "revision-2cfb2b553cd818f85de7",
+      "scenarioKey": "scenario-185f06a3ac13e03abcf7",
+      "feature": "features/attention-alerts.feature",
+      "scenario": "A finished agent you had opened reads as read after a deploy",
+      "kind": "scenario",
+      "tags": ["@shipped-build"],
+      "bodyHash": "c2936e2260a7dbe505010be1acd877751c50f9558d7fe85f1ac16565f82ffc6c",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "877a67eca934a06e9471021b136fac937330633d"
+    },
+    {
+      "revisionId": "revision-d8db7712144dc9599af5",
+      "scenarioKey": "scenario-eac283941f57f811f2e2",
+      "feature": "features/terminal.feature",
+      "scenario": "Terminal accepts input",
+      "kind": "scenario",
+      "tags": ["@shipped-build"],
+      "bodyHash": "47317b5389ba226dd31ad657773ca5c5b0175364ac471951287fd3fba5332418",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "877a67eca934a06e9471021b136fac937330633d"
     }
   ]
 }

@@ -27,8 +27,8 @@
 # ci/protect never grows a shard name. Our darwin pool is a single host, so
 # nothing is ever free to borrow there and every darwin lane resolves to TOTAL=1.
 #
-# Three leaves are sharded today: `e2e` and `e2e-solid-dev` (cucumber owns the
-# split, and they share one translation in `_e2e-suite`) and `daemon` (vitest
+# Two leaves are sharded today: `e2e` (cucumber owns the split, translated in
+# `_e2e-suite`) and `daemon` (vitest
 # `--shard`, which is what makes a leaf whose wall time is a handful of
 # expensive files — not one long suite — divide at all). `daemon` owns its own
 # translation of the zero-based `ODU_SHARD_*` pair; see the recipes below.
@@ -60,7 +60,7 @@ nix_shell := if env('IN_NIX_SHELL', '') != '' { '' } else { 'nix develop --accep
 #     Their nodes depend on `nix` so Nix builds do not fight over CPU, memory,
 #     and store locks; each remains a separate status and source boundary.
 #   * Every other node that invokes `nix build` depends on `nix`: e2e's
-#     `.#koluBin`, e2e-solid-dev's `.#koluBin-solid-dev`, smoke's `.#default`,
+#     `.#koluBin-solid-dev`, e2e-prod's `.#koluBin`, smoke's `.#default`,
 #     and the pnpm hash rebuild. Their
 #     commands remain self-contained, but start from a warmed store after the
 #     root evaluator/build process has exited instead of competing with it for
@@ -70,21 +70,16 @@ nix_shell := if env('IN_NIX_SHELL', '') != '' { '' } else { 'nix develop --accep
 # The remaining edges intentionally trade critical-path length for lower peak
 # contention.
 #
-# ONE `default` PER PLATFORM, because a Linux-only node cannot be named on
-# Darwin: `just` resolves an enabled recipe's dependencies when it parses the
-# file, so a `[macos]` default listing the `[linux]` `e2e-solid-dev` fails
-# every Darwin command with "unknown dependency" before any recipe runs. The
-# Darwin list is the Linux one minus its Linux-only nodes; odu reads the same
-# DAG either way (the Linux default on the coordinator, pruned by `os`).
+# ONE ROOT FOR BOTH PLATFORMS, and every node it names must be enabled on each
+# of them: `just` resolves an enabled recipe's dependencies when it parses the
+# file, so a root naming a `[linux]`-only recipe on Darwin fails every Darwin
+# command with "unknown dependency" before any recipe runs
+# (`packages/tests/governance/ciDefaultLists.test.ts` holds that).
 [linux]
-[parallel]
-[metadata("ci")]
-default: nix agent-flake-nix agent-bake agent-models agent-published website-nix website-pnpm-hash-fresh surface-examples-nix solid-browser-example-nix odu-nix home-manager e2e e2e-solid-dev e2e-governance dev-smoke smoke fmt biome unit daemon upgrade-window surface-example-build surface-app-example-build pnpm-hash-fresh
-
 [macos]
 [parallel]
 [metadata("ci")]
-default: nix agent-flake-nix agent-bake agent-models agent-published website-nix website-pnpm-hash-fresh surface-examples-nix solid-browser-example-nix odu-nix home-manager e2e e2e-governance dev-smoke smoke fmt biome unit daemon upgrade-window surface-example-build surface-app-example-build pnpm-hash-fresh
+default: nix agent-flake-nix agent-bake agent-models agent-published website-nix website-pnpm-hash-fresh surface-examples-nix solid-browser-example-nix odu-nix home-manager e2e e2e-prod e2e-governance dev-smoke smoke fmt biome unit daemon upgrade-window surface-example-build surface-app-example-build pnpm-hash-fresh
 
 # Single per-platform `pnpm install`. The runner fans every recipe out into
 # its own process and starts them all in parallel as soon as setup completes,
@@ -293,30 +288,16 @@ agent-models: install nix
 agent-published: install nix
     {{ nix_shell }} just --no-deps test-agent-published
 
-# `just test` builds `.#koluBin` itself (justfile `test` recipe). Depend on
-# `nix` as well as the shared pnpm install so that build is an already-realized
-# lookup, not a concurrent Nix build.
-#
-# The sharded browser leaf (the shard contract is at the top of this file):
-# the browser suite is the longest pole on the Linux lane and dwarfs the burst
-# `install`+`nix` copies a borrowed box pays, so it is worth up to four slots.
-# Cucumber owns the actual split (`CUCUMBER_SHARD`, packages/tests/cucumber.js);
-# `_e2e-suite` only translates odu's zero-based index into Cucumber's one-based
-# one, and refuses a pair that does not parse. With neither variable set — a
-# local `just ci::e2e`, and every darwin lane — this is the command it has
-# always been.
-[metadata("odu:shard=4")]
-e2e: install nix
-    just --no-deps ci::_e2e-suite
-
-# THE SOLID-DIAGNOSTICS LANE: the same full suite, sharded the same way, run
-# against a server whose client is built on Solid's DEVELOPMENT runtime
-# (`.#koluBin-solid-dev`, default.nix `koluBinSolidDev`), and failing any
-# scenario whose pages print a Solid dev diagnostic or warning
-# (packages/tests/support/solidDevBuild.ts). Unit and component tests already
-# fail on any diagnostic; this lane covers what only the running app reaches.
-# A deploy mid-scenario lands on the dev-mode client too
-# (`.#koluBin-solid-dev-next-padi-build`).
+# THE E2E LANE: the whole browser suite, run against a server whose client is
+# built on Solid's DEVELOPMENT runtime (`.#koluBin-solid-dev`, default.nix
+# `koluBinSolidDev`), failing any scenario whose pages print a Solid dev
+# diagnostic or warning (packages/tests/support/solidDevBuild.ts). One run
+# gives both verdicts: every step's functional assertion, and the diagnostics
+# only the running app reaches (unit and component tests already fail on
+# theirs). The diagnostic codes do not exist in Solid's production engine at
+# all, so this is the only build that can report them. A deploy mid-scenario
+# lands on the dev-mode client too (`.#koluBin-solid-dev-next-padi-build`).
+# The shipped build is driven by `e2e-prod` below.
 #
 # IT PASSES ON THE FIRST ATTEMPT. `KOLU_E2E_SOLID_DEV=1` below does more than
 # assert the server: `packages/tests/cucumber.js` reads it and emits a
@@ -325,17 +306,24 @@ e2e: install nix
 # Xyne session). And a diagnostic raised on any attempt fails the scenario for
 # good — the verdict is carried across attempts by `SolidVerdictLedger`
 # (packages/tests/support/solidDevBuild.ts) — so even that scenario cannot
-# retry a finding away. `packages/tests/governance/devLaneRetry.test.ts` holds
-# both halves to the real suite.
+# retry a finding away. A retry is what hid a real defect behind a green lane
+# when the full suite also ran on the production build with a budget for
+# every scenario. `packages/tests/governance/devLaneRetry.test.ts` holds both
+# halves to the real suite.
 #
-# `[linux]` per this file's platform rule (:12-15): the brief scopes the lane to
-# x86_64-linux, and darwin's single host would otherwise run a second full,
-# unsharded e2e suite.
+# Depends on `nix` as well as the shared pnpm install, so the two server
+# builds are already-realized lookups, not concurrent Nix builds.
 #
-# Permanent, so later code stays free of diagnostics.
-[linux]
+# The sharded browser leaf (the shard contract is at the top of this file):
+# the browser suite is the longest pole on the Linux lane and dwarfs the burst
+# `install`+`nix` copies a borrowed box pays, so it is worth up to four slots.
+# Cucumber owns the actual split (`CUCUMBER_SHARD`, packages/tests/cucumber.js);
+# `_e2e-suite` only translates odu's zero-based index into Cucumber's one-based
+# one, and refuses a pair that does not parse. With neither variable set — a
+# local `just ci::e2e`, and every darwin lane — the whole suite runs in one
+# process.
 [metadata("odu:shard=4")]
-e2e-solid-dev: install nix
+e2e: install nix
     #!/usr/bin/env bash
     set -euo pipefail
     export KOLU_SERVER="$(nix build .#koluBin-solid-dev --no-link --print-out-paths)/bin/kolu"
@@ -347,10 +335,29 @@ e2e-solid-dev: install nix
     export KOLU_E2E_SOLID_DEV=1
     just --no-deps ci::_e2e-suite
 
-# The browser suite one e2e lane runs: odu's shard pair translated for
+# THE SHIPPED BUILD, IN A BROWSER: a short set of scenarios against the
+# production server (`.#koluBin`, which `just test` builds when no
+# `KOLU_SERVER` is given) and its deploy build (`.#koluBin-next-padi-build`).
+# The production engine is a different file from the development one — it
+# lacks the dev engine's checks and its attribution memory — and nothing else
+# on the gate loads the shipped client in a browser (`smoke` boots the binary
+# and reads `/api/health`). The set is the scenarios tagged `@shipped-build`:
+# the fewest that prove the shipped build boots, connects, opens a terminal
+# that takes input, and survives an upgrade (a deploy under the open page,
+# then Reload onto the new build). What the full suite asserts on the
+# development build is NOT re-asserted on the production one; that is the
+# trade this lane makes.
+#
+# FIRST ATTEMPT ONLY: no `CUCUMBER_RETRY`, so a failure is a failure.
+# `CUCUMBER_TAGS` replaces cucumber.js's default filter, so `@skip` is
+# excluded here explicitly. `packages/tests/governance/devLaneRetry.test.ts`
+# holds the tag, the set and the missing retry budget to this recipe.
+e2e-prod: install nix
+    CUCUMBER_TAGS='@shipped-build and not @skip' {{ nix_shell }} just --no-deps test
+
+# The browser suite the e2e lane runs: odu's shard pair translated for
 # Cucumber, then the root `test` recipe, which takes `KOLU_SERVER` /
-# `KOLU_SERVER_NEXT_BUILD` from the caller when set and builds `.#koluBin`
-# otherwise.
+# `KOLU_SERVER_NEXT_BUILD` from the caller.
 [private]
 _e2e-suite:
     #!/usr/bin/env bash
@@ -368,20 +375,13 @@ _e2e-suite:
       export CUCUMBER_SHARD="$((ODU_SHARD_INDEX + 1))/$ODU_SHARD_TOTAL"
       echo "e2e: shard=$CUCUMBER_SHARD (odu index=$ODU_SHARD_INDEX of $ODU_SHARD_TOTAL)"
     fi
-    # CUCUMBER_RETRY is the residual safety net for darwin-runner-load flakes
-    # that survive the structural fixes in #955. Darwin runs at 2, linux at 1:
-    # the darwin residual is an fs-event-drop class (e.g. the live-reload
-    # edit→preview refresh whose single FSEvents notification the kernel
-    # occasionally drops under the post-koluBin-build storm) that can lose two
-    # attempts; the third absorbs that tail. Linux's filesystem watch is
-    # reliable, so it stays at 1. Local `just test-quick` leaves it unset
-    # (0 = off) so real failures surface on the first attempt.
-    #
-    # THE SOLID-DIAGNOSTICS LANE NARROWS THIS BUDGET TO ONE SCENARIO. It
-    # exports KOLU_E2E_SOLID_DEV=1 before calling this recipe, and
-    # `packages/tests/cucumber.js` answers that with a `retryTagFilter`, so
-    # only `@flaky-2440` is retried there and every other scenario has to pass
-    # on its first attempt. See the `e2e-solid-dev` comment above.
+    # CUCUMBER_RETRY: 2 on darwin, 1 on linux — the residual budget for the
+    # darwin fs-event-drop flake class (#955). The lane NARROWS it to one
+    # scenario: `e2e` exports KOLU_E2E_SOLID_DEV=1 before calling this recipe,
+    # and `packages/tests/cucumber.js` answers that with a `retryTagFilter`,
+    # so only `@flaky-2440` is retried and every other scenario has to pass on
+    # its first attempt. See the `e2e` comment above. Local `just test-quick`
+    # leaves it unset (0 = off).
     # `--no-deps`: ci::install already installed the workspace; without it the
     # `test: install` dep re-runs `pnpm install` concurrently with the unit lane
     # and the two races corrupt the shared node_modules/.bin (vitest exit 126).

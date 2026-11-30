@@ -227,7 +227,7 @@ export function isLedgeredMeasurementTear(
  * `attribution.enable()` is what turns the engine's 19 codes on at all, and
  * each lane has its own caller — `@kolu/solid-test-setup/setup` under vitest,
  * `packages/client/src/solidDiagnosticsExpose.ts` in the `solid-dev` build
- * that `ci::e2e-solid-dev` serves. They must judge the SAME set, or a finding
+ * that `ci::e2e` serves. They must judge the SAME set, or a finding
  * is a red unit test on one machine and a silent pass in the browser, so the
  * options live here, in the module both sides already share, rather than in
  * either caller's package. This is also the ONE place the judged set is

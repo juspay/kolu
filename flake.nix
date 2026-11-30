@@ -83,7 +83,7 @@
       # `deployKoluServer`). Not a package: `ci/flake-build` builds, and odu
       # pushes, every package, and this is nothing a kolu user installs.
       #
-      # THE SOLID-DIAGNOSTICS LANE'S SERVERS (`ci::e2e-solid-dev`): the same two
+      # THE E2E LANE'S SERVERS (`ci::e2e`): the same two
       # builds serving the client built on Solid's development runtime
       # (`koluBinSolidDev`, default.nix), so a deploy mid-scenario lands on a
       # dev-mode client too. Test artifacts, not packages, for the same reason.

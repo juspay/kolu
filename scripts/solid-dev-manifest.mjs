@@ -1,6 +1,6 @@
 /**
  * THE ONE SOURCE for every string the Solid-diagnostics lane keys on
- * (`ci::e2e-solid-dev`), extracted from the INSTALLED Solid development runtime
+ * (`ci::e2e`), extracted from the INSTALLED Solid development runtime
  * at build time so no copy of these strings is ever typed by hand.
  *
  * Run as `node scripts/solid-dev-manifest.mjs <client-package-dir> <out.json>`,

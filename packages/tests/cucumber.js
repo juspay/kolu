@@ -16,7 +16,7 @@ const cliHasFeatureArgs = process.argv
 // `@recording` (the marketing screencasts in recordings.feature) is also
 // excluded by default: those scenarios launch the REAL claude/codex agents and
 // only make sense under X11 capture (`just record`, which sets KOLU_X11CAP).
-// In the plain `ci::e2e` lane they have no reason to resolve and flake (#1226),
+// In the `ci::e2e` lane they have no reason to resolve and flake (#1226),
 // so gate them behind KOLU_X11CAP — present only via `just record`.
 const X11CAP = !!process.env.KOLU_X11CAP;
 const baseTags =
@@ -43,12 +43,12 @@ const tags =
 // only; the two coexist.
 const retry = parseInt(process.env.CUCUMBER_RETRY || "0", 10);
 
-// THE SOLID-DIAGNOSTICS LANE'S FIRST-ATTEMPT BAR. That lane
-// (`ci::e2e-solid-dev`, which is the only run that sets
-// `KOLU_E2E_SOLID_DEV=1`) exists to prove the app raises no Solid dev
-// diagnostic, and a retry is the one thing that can hide one: a scenario
-// whose pages raise a finding on attempt one and not on attempt two would
-// pass. Two gates close that, and this is the first — the lane retries
+// THE E2E LANE'S FIRST-ATTEMPT BAR. That lane (`ci::e2e`, the one run that
+// sets `KOLU_E2E_SOLID_DEV=1`) proves the app raises no Solid dev
+// diagnostic as well as that every step passes, and a retry can hide either:
+// a scenario that fails, or raises a finding, on attempt one and not on
+// attempt two would pass. Two gates close that, and this is the first — the
+// lane retries
 // NOTHING but the scenarios tagged below. Cucumber's own `retryTagFilter`
 // is the mechanism: `retriesForPickle` gives the budget only to pickles the
 // expression matches and 0 to every other

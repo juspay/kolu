@@ -53,7 +53,7 @@ if (!rhaiGrammarPath) {
  *  `vite build`), so every Solid dev diagnostic is live in a built bundle.
  *  Only the Nix derivation that builds the dev-mode client passes it
  *  (`koluClientSolidDevBuild` in default.nix), for the e2e lane that fails on
- *  any Solid diagnostic (`ci::e2e-solid-dev`). Every other build and `vite`
+ *  any Solid diagnostic (`ci::e2e`). Every other build and `vite`
  *  dev server keeps the plugin's default. */
 const SOLID_DEV_MODE = "solid-dev";
 
@@ -174,7 +174,7 @@ export default defineConfig(({ mode }) => ({
   build: {
     target: "esnext",
     // The dev-mode dist (`mode === SOLID_DEV_MODE`) also emits a sourcemap, so
-    // the `ci::e2e-solid-dev` lane's diagnostic stacks — minified `index-*.js`
+    // the `ci::e2e` lane's diagnostic stacks — minified `index-*.js`
     // line:column pairs — resolve back to source. A map is a side channel: the
     // only change to the emitted JS is the trailing `sourceMappingURL` comment,
     // so bundle positions are unaffected. The production build is untouched.

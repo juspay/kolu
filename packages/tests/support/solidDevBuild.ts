@@ -1,5 +1,5 @@
 /**
- * **The Solid-diagnostics check's harness half** (`ci::e2e-solid-dev`).
+ * **The Solid-diagnostics check's harness half** (`ci::e2e`).
  *
  * That lane runs the whole suite against a server whose client is built on
  * Solid's DEVELOPMENT runtime (`koluBinSolidDev`, default.nix), so every Solid
@@ -83,7 +83,7 @@ import {
 } from "kolu-common/solidDiagnostics";
 
 /** Is this run the Solid-diagnostics lane? `KOLU_E2E_SOLID_DEV=1` is set by
- *  `ci::e2e-solid-dev` beside the dev-mode `KOLU_SERVER`; any other value is a
+ *  `ci::e2e` beside the dev-mode `KOLU_SERVER`; any other value is a
  *  caller bug and fails rather than quietly running the ordinary suite. Read
  *  where it is used — the flag asserts a fact about the server this worker just
  *  started, so it is checked when that server is asked, not at import — and
