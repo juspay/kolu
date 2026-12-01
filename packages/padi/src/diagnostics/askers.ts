@@ -9,6 +9,8 @@
  * widening the wire.
  */
 
+import type { PullRequestAsk } from "@kolu/padi-client/surface";
+
 export const askerLabel = {
   /** A terminal's git sensor (HEAD, config, or `.git` appearing in its cwd). */
   terminal: (id: string): string => `terminal ${id}`,
@@ -17,9 +19,12 @@ export const askerLabel = {
   /** A client's open-file pulse. */
   fileChangeStream: (filePath: string): string =>
     `stream subscribeFileChange (${filePath})`,
-  /** A branch's pull-request watch — how a Conductor work follows its PR. */
-  pullRequestStream: (branch: string): string =>
-    `stream pullRequest (branch ${branch})`,
+  /** A work's pull-request watch — the branch it asks about, or the number of
+   *  the pull request it holds. */
+  pullRequestStream: (ask: PullRequestAsk): string =>
+    ask.kind === "of-branch"
+      ? `stream pullRequest (branch ${ask.branch})`
+      : `stream pullRequest (#${ask.number})`,
   /** A branch's checkout watch — how a Conductor work follows its folder. */
   branchCheckoutStream: (branch: string): string =>
     `stream branchCheckout (branch ${branch})`,

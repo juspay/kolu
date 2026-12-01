@@ -106,7 +106,7 @@ export function branchPrStream(
     // of those touches the repository; waiting out the thirty-second poll for
     // news that is already on disk is half a minute of a card saying the old
     // thing. A re-resolve that finds the same answer emits nothing.
-    const asker = askerLabel.pullRequestStream(named);
+    const asker = askerLabel.pullRequestStream(at.ask);
     const unwatch = subscribeRepoChange(
       at.repoPath,
       asker,

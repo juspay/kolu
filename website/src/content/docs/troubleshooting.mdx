@@ -245,7 +245,7 @@ padi's log, naming the request, its time and its child processes.
 | `terminal <id>` | That terminal, following the git repository it sits in. |
 | `stream subscribeRepoChange` | A browser's **Code** tab, following a repository. |
 | `stream subscribeFileChange (<file>)` | A file open in a browser's **Code** tab. |
-| `stream pullRequest (branch <b>)` | A [Conductor](/conductor) work following the pull request of branch `<b>`. |
+| `stream pullRequest (branch <b>)` or `stream pullRequest (#<n>)` | A [Conductor](/conductor) work following the pull request of branch `<b>`, or the pull request `<n>` it holds. |
 | `grok session detection` | kolu itself, following Grok's list of running sessions. One watch serves every terminal running `grok`. |
 | `git: repo-change (no subscriber; retiring within 30 s)`, or the same for `git: file-change` | Nobody, for now. Whoever followed this repository or file stopped, and the watch waits 30 seconds in case they come back. |
 
@@ -265,7 +265,7 @@ Each `gh pr view` row says why each run happened:
 
 | Cause | What asked |
 | --- | --- |
-| `context` | A terminal or a work moved to a new repository, branch or remote. |
+| `context` | A terminal or a work moved to a new repository, branch, remote or pull request. |
 | `poll` | The 30-second recheck of a pull request kolu already follows. |
 | `refresh` | The repository changed on disk, so kolu asked again at once. |
 
