@@ -50,7 +50,7 @@ thing that does it.
 | `workStore.ts` | the works and their members as ONE value, assigned only through `kolu-work`'s `parseStore`, KEYED BY `WorkId`: idempotent `openFor` (an ended work reopens; an open work kept under its old key answers its branch), join/leave/save, `stop`/`reopen` (refused while another work runs the branch), `rekey` (`kolu-work`'s `rekeyed`, with the Code view, live PR and kept files carried along — never a removal), ending (drop the members and the open questions in the same write → keep files → cap at `FINISHED_KEPT` → sweep), the driver lock, restore, and publish-what-moved (one helper, an equivalence per collection) |
 | `memberStore.ts` | what kolu knows about each member terminal, by fleet ref — ONE location; the watch's six fields are listed at the write (`members.ts`'s `saved`), because the row carries the model's half too |
 | `members.ts` | pure: what a reading MEANS for a member (`MemberWatchSchema`, `observed`, `spokenTo`) |
-| `observation.ts` | the observation vocabulary alone (`WatchObservation`, `WatchGit`, `WatchPr`, `BranchWatch`) — a leaf both rule modules read |
+| `observation.ts` | the observation vocabulary alone (`WatchObservation`, `WatchGit`, `WatchPr` with its `WatchPrState` and `WatchEnded`, `BranchWatch` with its `WatchedPr`) — a leaf both rule modules read |
 | `readings.ts` | pure: a host's frames → one `WatchObservation` per member terminal |
 | `observing.ts` | pure `ringEvent` / `prEvents` / `fileEvents` / `toldEvents` + the ONE pass per reading that applies them |
 | `wakes.ts` | when news reaches a turn: the held queue (`@kolu/acp-harness`'s `holding`, the slot discipline both products share), the one-flight flush, the failure episode, the `told` write-back |
@@ -236,14 +236,21 @@ appending what it observes.
   member's `.waterfall/`, at any depth (`kolu-common/workFiles`' one walk,
   first 200 entries), that `filesSeen` does not already hold becomes a
   `file` event, listed off a level change rather than a timer; and the PR —
-  ONE per work, read ONCE from the work's own branch (`observedPr`, fed by
-  kolu-server's per-work leg over padi's `pullRequest` stream) — is compared
-  with the TIMELINE and never with the last reading: `prOf(work)` for the
-  number, its state and what it last said about the checks and the merge at
-  which commit. A check event is recorded when the rollup's word CHANGES for
-  that PR at that commit (the real CI run turning a passed rollup pending
-  again is news; the next poll of the same word is not), and a PR recorded
-  before kolu kept addresses learns its own (`linkPr`). So a poll that says
+  ONE per work, HELD by number: `takesPr` is the one rule for whether a
+  reading is this work's (the branch only FINDS a pull request; while an open
+  one is held only its number can move the work, and one that ended is taken
+  up only when the forge says it ended at or after `openSince`), and `heldPr`
+  is that reading of none / open / ended. The watch asks by number once a work
+  holds one (`BranchWatch.pr`). A reading (`observedPr`, fed by kolu-server's
+  per-work leg over padi's `pullRequest` stream) is compared with the
+  TIMELINE and never with the last reading: `prOf(work)` for the number, its
+  state and what it last said about the checks and the merge at which commit.
+  A check event is recorded when the rollup's word CHANGES for that PR at that
+  commit (the real CI run turning a passed rollup pending again is news; the
+  next poll of the same word is not), and a PR recorded before kolu kept
+  addresses learns its own (`linkPr`). A reading of a pull request this work
+  does not take is published as "the work has no PR", so another piece of
+  work's history never reaches the card. So a poll that says
   what kolu already knows records nothing, a restart records nothing twice,
   and a push — a new head — records a run of its own. A work with NO terminals is still watched,
   which is what makes a Conductor-merged work end: the script merges and

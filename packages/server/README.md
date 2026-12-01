@@ -106,9 +106,10 @@ member terminal's own record — and hands the frames to `kolu-conductor`'s
 (`observe`), which decides what is news, holds it while a turn runs, and sends
 everything waiting as ONE wake when the turn ends. Beside those, each branch
 work in progress gets two legs keyed by the work's own key, never a member:
-padi's `pullRequest` for the branch (the card's live PR, and the timeline's
-PR facts) and `branchCheckout` (where git says the branch is checked out,
-the one writer of the work's folder).
+padi's `pullRequest` — asked by number once the work holds one, about its
+branch until then (the card's live PR, and the timeline's PR facts) — and
+`branchCheckout` (where git says the branch is checked out, the one writer of
+the work's folder).
 
 Following the hosts themselves is not written here either: `kolu-mcp`'s
 `overConnectedHosts` is the one implementation of "a leg per connected host,
