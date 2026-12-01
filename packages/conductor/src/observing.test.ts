@@ -94,8 +94,9 @@ const checksOf = (one: Work): Option.Option<PrReading["checks"]> =>
 
 /** When the forge says a PR ended. */
 const endedAt_ = (at: string): WatchEnded => ({ kind: "at", at });
-/** An hour after the work these tests open (`AT`). */
+/** An hour after the work these tests open (`AT`), and a day before it. */
 const LATER = "2026-02-01T11:00:00.000Z";
+const EARLIER = "2026-01-31T10:00:00.000Z";
 
 /** One reading of the PR. `draft` picks the readiness arm; `merge` is the
  *  forge's answer, which only a PR that is not a draft carries. */
@@ -559,6 +560,128 @@ describe("the PR the work's own watch reads", () => {
             settled = prEvents(settled, one, AT);
             expect(prEvents(settled, one, AT)).toBe(settled);
           }
+  });
+});
+
+describe("which pull request is a work's", () => {
+  /** The branch name's last PR: merged a day before this work was opened. */
+  const old = (over: Parameters<typeof pr>[0] = {}): WatchPr =>
+    pr({
+      number: 41,
+      title: "An old change",
+      state: "merged",
+      checks: rolled("pass"),
+      ended: endedAt_(EARLIER),
+      ...over,
+    });
+  /** The work, holding PR #7 open. */
+  const holding = (): Work => prEvents(work(), pr(), AT);
+
+  it("takes no PR that merged before the work was opened", () => {
+    const fresh = work();
+    expect(prEvents(fresh, old(), AT)).toBe(fresh);
+  });
+
+  it("takes none that was closed before it, either", () => {
+    const fresh = work();
+    expect(prEvents(fresh, old({ state: "closed" }), AT)).toBe(fresh);
+  });
+
+  it("concludes nothing from an ended PR the forge does not time", () => {
+    const fresh = work();
+    expect(prEvents(fresh, old({ ended: { kind: "unreported" } }), AT)).toBe(
+      fresh,
+    );
+  });
+
+  it("counts a reopening as the opening", () => {
+    // Merged an hour after the work STARTED, but two hours before it was
+    // reopened: it was not open during this stretch of the work.
+    const again = reopenWork(
+      endWork(work(), { outcome: { kind: "stopped", by: "you" }, at: AT }),
+      "2026-02-01T12:00:00.000Z",
+    );
+    expect(
+      prEvents(
+        again,
+        old({ ended: endedAt_(LATER) }),
+        "2026-02-01T12:00:30.000Z",
+      ),
+    ).toBe(again);
+  });
+
+  it("holds its PR: another open PR from the same head does not replace it", () => {
+    const held = holding();
+    expect(prEvents(held, pr({ number: 9, title: "Other" }), AT)).toBe(held);
+  });
+
+  it("is not ended by another PR's ending", () => {
+    const held = holding();
+    expect(prEvents(held, pr({ number: 9, state: "merged" }), AT)).toBe(held);
+  });
+
+  it("takes a PR that merged after the work was opened, never seen open", () => {
+    const ended = prEvents(work(), pr({ number: 181, state: "merged" }), AT);
+    expect(outcomeOf(ended)).toEqual(Option.some({ kind: "merged", pr: 181 }));
+    expect(kinds(ended)).toContain("pr-opened");
+  });
+
+  it("takes a PR that ended at the instant the work was opened", () => {
+    const ended = prEvents(work(), old({ ended: endedAt_(AT) }), AT);
+    expect(outcomeOf(ended)).toEqual(Option.some({ kind: "merged", pr: 41 }));
+  });
+
+  it("takes up an open PR however old", () => {
+    const open = prEvents(work(), pr(), AT);
+    expect(kinds(open).filter((kind) => kind === "pr-opened")).toHaveLength(1);
+    expect(Option.map(prOf(open), (one) => one.state)).toEqual(
+      Option.some("open"),
+    );
+  });
+
+  it("follows the PR it holds to its end, whatever the forge says of when", () => {
+    const ended = prEvents(
+      holding(),
+      pr({ state: "merged", ended: { kind: "unreported" } }),
+      AT,
+    );
+    expect(outcomeOf(ended)).toEqual(Option.some({ kind: "merged", pr: 7 }));
+  });
+
+  it("takes up the branch's own PR once it has one", () => {
+    // The old PR on the reused name was never taken up (the case above), so
+    // the work is still fresh when its own branch gets a PR.
+    const took = prEvents(work(), pr({ number: 42 }), AT);
+    expect(Option.map(prOf(took), (one) => one.number)).toEqual(
+      Option.some(42),
+    );
+    const ended = prEvents(took, pr({ number: 42, state: "merged" }), AT);
+    expect(outcomeOf(ended)).toEqual(Option.some({ kind: "merged", pr: 42 }));
+  });
+
+  it("takes a PR that ended after the reopening", () => {
+    const again = reopenWork(
+      endWork(work(), { outcome: { kind: "stopped", by: "you" }, at: AT }),
+      "2026-02-01T12:00:00.000Z",
+    );
+    const ended = prEvents(
+      again,
+      old({ ended: endedAt_("2026-02-01T13:00:00.000Z") }),
+      "2026-02-01T13:00:30.000Z",
+    );
+    expect(outcomeOf(ended)).toEqual(Option.some({ kind: "merged", pr: 41 }));
+  });
+
+  it("takes up the next open PR once the one it held has ended and it was reopened", () => {
+    const again = reopenWork(
+      prEvents(holding(), pr({ state: "merged" }), AT),
+      "2026-02-01T12:00:00.000Z",
+    );
+    const took = prEvents(again, pr({ number: 9 }), AT);
+    expect(Option.map(prOf(took), (one) => one.number)).toEqual(Option.some(9));
+    expect(Option.map(prOf(took), (one) => one.state)).toEqual(
+      Option.some("open"),
+    );
   });
 });
 

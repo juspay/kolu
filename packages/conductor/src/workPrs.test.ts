@@ -106,3 +106,31 @@ describe("a work's live pull request", () => {
     expect(r.published).toEqual([]);
   });
 });
+
+describe("a pull request that is not the work's", () => {
+  it("does not end a work just opened, is not published as its own, and its first terminal joins", () => {
+    const r = rig();
+    const merged = reading(3, "merged");
+    if (merged.kind !== "ok") throw new Error("a resolved reading");
+    // The branch name's last PR, merged long before this work was opened.
+    const old: PrResult = {
+      kind: "ok",
+      value: { ...merged.value, number: 41, closedAt: "2020-01-01T00:00:00Z" },
+    };
+    r.watch.observedPr(r.id, old);
+
+    const found = r.works.get(r.id);
+    if (Option.isNone(found)) throw new Error("no work");
+    expect(found.value.state.kind).toBe("open");
+    expect(found.value.events.map((one) => one.kind)).toEqual(["requested"]);
+
+    // A work still open takes its first terminal — the old PR's ending left
+    // nothing behind that would refuse one.
+    expect(() =>
+      r.works.join(r.id, "local/aaaa", "implementor", "created"),
+    ).not.toThrow();
+    expect(r.works.memberRefs()).toEqual(["local/aaaa"]);
+    expect(r.errors).toEqual([]);
+    expect(r.published.at(-1)).toEqual({ id: r.id, pr: { kind: "absent" } });
+  });
+});
