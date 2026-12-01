@@ -566,7 +566,7 @@ function startPrSensor(
         git
           ? {
               repoRoot: git.repoRoot,
-              branch: git.branch,
+              ask: { kind: "checked-out", branch: git.branch },
               remoteUrl: git.remoteUrl,
             }
           : null,

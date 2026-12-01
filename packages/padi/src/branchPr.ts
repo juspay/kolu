@@ -104,7 +104,7 @@ export function branchPrStream(
         if (signal.aborted) return;
         watcher.setGit({
           repoRoot: at.repoPath,
-          branch: at.branch,
+          ask: { kind: "checked-out", branch: at.branch },
           remoteUrl: git.ok ? git.value.remoteUrl : null,
         });
       })
@@ -113,7 +113,7 @@ export function branchPrStream(
         if (!signal.aborted)
           watcher.setGit({
             repoRoot: at.repoPath,
-            branch: at.branch,
+            ask: { kind: "checked-out", branch: at.branch },
             remoteUrl: null,
           });
       });

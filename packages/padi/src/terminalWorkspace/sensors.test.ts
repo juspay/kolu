@@ -65,7 +65,7 @@ describe("dispatchingForgeAdapter", () => {
     const result = await dispatchingForgeAdapter.resolve(
       {
         repoRoot: "/tmp/repo",
-        branch: "main",
+        ask: { kind: "checked-out", branch: "main" },
         remoteUrl: "https://codeberg.org/owner/repo.git",
       },
       "context",

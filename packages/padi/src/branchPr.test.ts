@@ -149,12 +149,11 @@ describe("the pull request of a branch", () => {
         headSha: HEAD,
       },
     });
-    // ASKED ABOUT THE BRANCH BY NAME, not about whatever `repoPath` happens
-    // to have checked out: a work's repository is usually a main checkout
-    // sitting on master, and gh asked there without a branch answers about
-    // master (#2376).
+    // ASKED FROM THE BRANCH'S OWN FOLDER WITH NO BRANCH NAMED: gh applies
+    // git's push configuration, so the answer is about the remote branch this
+    // folder would push to — not about the local name.
     expect(fs.readFileSync(path.join(repo, ".kolu-gh-argv"), "utf8")).toMatch(
-      /^pr view fix-the-parser --json /,
+      /^pr view --json /,
     );
   });
 
@@ -177,22 +176,18 @@ describe("the pull request of a branch", () => {
     });
   });
 
-  it("answers the name's old pull request for a branch that does not exist", async () => {
-    // THE FAULT, pinned at the lookup: a branch name that an old, long-merged
-    // pull request had used is answered with that pull request, even though no
-    // branch of that name exists here. A later stage turns this over.
+  it("asks nothing about a branch the folder is not on", async () => {
+    // THE FAULT, turned over at the lookup: a branch name that an old,
+    // long-merged pull request had used is not asked about at all while the
+    // folder is on another branch. gh is never run, so nothing can answer
+    // with that old pull request.
     statePr({
       number: 41,
       state: "MERGED",
       closedAt: "2026-09-11T23:15:28Z",
     });
-    expect(await firstFrame("reused-name")).toMatchObject({
-      kind: "ok",
-      value: { number: 41, state: "merged" },
-    });
-    expect(fs.readFileSync(path.join(repo, ".kolu-gh-argv"), "utf8")).toMatch(
-      /^pr view reused-name --json /,
-    );
+    expect(await firstFrame("reused-name")).toEqual({ kind: "absent" });
+    expect(fs.existsSync(path.join(repo, ".kolu-gh-argv"))).toBe(false);
   });
 
   it("says UNSUPPORTED for a remote no adapter serves, without asking gh", async () => {

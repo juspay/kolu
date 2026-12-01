@@ -16,7 +16,12 @@
  *  `startAgentSensor` takes one `AgentAdapter`. */
 
 import type { Logger } from "@kolu/log";
-import type { ForgeAdapter, PrGitContext, PrResolveCause } from "./adapter.ts";
+import type {
+  ForgeAdapter,
+  PrAsk,
+  PrGitContext,
+  PrResolveCause,
+} from "./adapter.ts";
 import {
   type PrResult,
   prResultEqual,
@@ -54,9 +59,23 @@ function gitContextEqual(
   // stale forge selection stuck until a branch/repo switch.
   return (
     a.repoRoot === b.repoRoot &&
-    a.branch === b.branch &&
+    askEqual(a.ask, b.ask) &&
     a.remoteUrl === b.remoteUrl
   );
+}
+
+/** WHICH PULL REQUEST is asked about is the context's own axis: a work that
+ *  takes a pull request up stops asking about its branch and asks about that
+ *  one by number, and that must re-resolve. */
+function askEqual(a: PrAsk, b: PrAsk): boolean {
+  switch (a.kind) {
+    case "checked-out":
+      return b.kind === "checked-out" && a.branch === b.branch;
+    case "number":
+      return b.kind === "number" && a.number === b.number;
+    default:
+      return a satisfies never;
+  }
 }
 
 /** Subscribe to PR changes for a terminal. `adapter` is the single
@@ -114,7 +133,7 @@ export function subscribePr<S extends PrUnavailableSourceBase>(
   function setGit(git: PrGitContext | null): void {
     if (gitContextEqual(git, lastGit)) return;
     log?.debug(
-      { from: lastGit?.branch ?? null, to: git?.branch ?? null },
+      { from: lastGit?.ask ?? null, to: git?.ask ?? null },
       "git context changed, re-resolving",
     );
     lastGit = git;
@@ -127,7 +146,7 @@ export function subscribePr<S extends PrUnavailableSourceBase>(
 
   const pollTimer = setInterval(() => {
     if (lastGit) {
-      log?.debug({ branch: lastGit.branch }, "poll tick");
+      log?.debug({ ask: lastGit.ask }, "poll tick");
       void fetchAndEmit(lastGit, "poll");
     }
   }, POLL_INTERVAL_MS);
@@ -140,7 +159,7 @@ export function subscribePr<S extends PrUnavailableSourceBase>(
     stop: () => {
       stopped = true;
       clearInterval(pollTimer);
-      log?.debug({ branch: lastGit?.branch ?? null }, "stopped");
+      log?.debug({ ask: lastGit?.ask ?? null }, "stopped");
     },
   };
 }
