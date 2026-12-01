@@ -196,7 +196,9 @@ export function prInfoFromGhView(data: GhPrViewJson): PrInfo {
     // Strict, like the merge state: a `gh` answer that does not say whether
     // the PR is a draft throws rather than reading as "ready".
     isDraft: decodeIsDraft(data.isDraft),
-    // WHEN IT ENDED, in the forge's own spelling; `null` while it is open.
+    // WHEN IT ENDED, in the forge's own spelling; `null` while it is open,
+    // and for a `gh` older than the field, which omits it — the same
+    // rolling-deploy tolerance `headSha` spells above.
     closedAt: data.closedAt ?? null,
   };
 }

@@ -81,9 +81,7 @@ export function branchPrStream(
   log: Logger,
 ): Stream.Stream<PrResult> {
   return streamFromAbortableSource<PrResult>((signal) => {
-    const named =
-      at.ask.kind === "of-branch" ? at.ask.branch : `#${at.ask.number}`;
-    const plog = log.child({ provider: "pr", repo: at.repoPath, ask: named });
+    const plog = log.child({ provider: "pr", repo: at.repoPath, ask: at.ask });
     // The channel is SUBSCRIBED before the watcher is started, so a reading
     // that resolves before the consumer's first pull is queued rather than
     // dropped — the first frame is the snapshot by construction.

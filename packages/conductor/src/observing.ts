@@ -587,18 +587,15 @@ export const observing = (deps: {
       // A work that HOLDS an open one keeps the mark and check count it has —
       // a stray frame (one in flight across a re-scope) publishes nothing. A
       // work that holds none is saying "it has none" honestly.
-      const foreign =
+      const held = Option.getOrNull(found);
+      if (
         read.kind === "pr" &&
-        Option.exists(
-          found,
-          (work) => work.state.kind === "open" && !takesPr(work, read.pr),
-        );
-      if (foreign) {
-        const holdsOpen = Option.exists(
-          found,
-          (work) => heldPr(work).kind === "open",
-        );
-        if (!holdsOpen) deps.store.prRead(id, { kind: "absent" });
+        held !== null &&
+        held.state.kind === "open" &&
+        !takesPr(held, read.pr)
+      ) {
+        if (heldPr(held).kind !== "open")
+          deps.store.prRead(id, { kind: "absent" });
         return;
       }
       deps.store.prRead(id, reading);
