@@ -43,6 +43,7 @@ import {
   filesSeen,
   finished,
   handBack as handBackRecord,
+  heldPr,
   inProgress,
   joinWork,
   keepFailed,
@@ -79,7 +80,7 @@ import {
   memberView,
   restoredAll,
 } from "./memberStore.ts";
-import type { BranchWatch } from "./observation.ts";
+import type { BranchWatch, WatchedPr } from "./observation.ts";
 import type {
   PersistedMembers,
   PersistedWorkCodeViews,
@@ -650,7 +651,12 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
    *  record. Git is asked in the root it said for the key (`rootOf`: a HELD
    *  work's is not its old folder); a key whose root git has not said is
    *  asked in the folder it was written with, which is how git comes to say
-   *  one. */
+   *  one.
+   *
+   *  WHICH PULL REQUEST is asked about follows what the work HOLDS: while it
+   *  holds an open one, that number and nothing else, so another pull request
+   *  on the same head cannot answer for it; otherwise its branch's, which is
+   *  how it finds the next one. */
   const branchWatches = (): ReadonlyArray<BranchWatch> => {
     const watches: BranchWatch[] = [];
     for (const [id, work] of value.works) {
@@ -659,11 +665,17 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
       // a branch.
       const key = work.key;
       if (key.kind !== "branch") continue;
+      const held = heldPr(work);
+      const pr: WatchedPr =
+        held.kind === "open"
+          ? { kind: "number", number: held.pr.number }
+          : { kind: "of-branch" };
       watches.push({
         work: id,
         host: key.host,
         repo: Option.getOrElse(rootOf(key), () => key.repo),
         branch: key.branch,
+        pr,
       });
     }
     return watches;

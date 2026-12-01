@@ -131,6 +131,14 @@ export const PrInfoSchema = Schema.Struct({
    *  as if the PR were ready), so a reading that does not say is refused,
    *  never guessed. */
   isDraft: Schema.Boolean,
+  /** WHEN THE PR STOPPED BEING OPEN — merged or closed — as the forge spells
+   *  the instant (ISO 8601). `null` while it is open, and for a reading from
+   *  a sender older than the field: the rolling-deploy tolerance `headSha`
+   *  spells above. A merged or closed reading without it says nothing about
+   *  when. Encoding never omits. */
+  closedAt: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
 });
 export type PrInfo = typeof PrInfoSchema.Type;
 
@@ -254,7 +262,10 @@ export function prResultEqual<S extends PrUnavailableSourceBase>(
           a.value.headSha === bv.headSha &&
           // MARKING A PR READY often moves nothing else: without this, the
           // dedup gate swallows the one change a consumer waits for.
-          a.value.isDraft === bv.isDraft
+          a.value.isDraft === bv.isDraft &&
+          // WHEN IT ENDED is part of the reading: a merged PR's closing time
+          // is what tells a work whether it was open during that work.
+          a.value.closedAt === bv.closedAt
         );
       })
       .with({ kind: "unavailable" }, (a) => {

@@ -110,11 +110,11 @@ What wakes cannot tell it:
 
 ## What it is working on
 
-A **piece of work is a branch**: one machine, one repository, one branch, or a terminal you asked kolu to watch. Opening it again gives that work back, reopened if ended, so a branch never has a second card. Its PR and files are its branch's, wherever its terminals stand. The Conductor asks which host first.
+A **piece of work is a branch**: one machine, one repository, one branch, or a terminal you asked kolu to watch. Opening it again gives that work back, reopened if ended, so a branch never has a second card. Its files are its branch's, wherever its terminals stand. The Conductor asks which host first.
 
 Every terminal joins with a **role**: planner, implementor, or other. It is in one work at a time, and the Conductor can adopt one you point it at, re-join one that left, or drop one whose part is done. The tools are on [the MCP page](/mcp#the-conductors-pieces-of-work).
 
-Losing terminals never ends a work: the card says **no terminals** and the Conductor is told once. kolu reads the branch's pull request from the work's host even with no terminal left, so a merge or close still ends it; an unreachable host concludes nothing.
+Losing terminals never ends a work: the card says **no terminals** and the Conductor is told once. A work holds one pull request, by number, taking one up only if it was open on its branch during the work. kolu reads it with no terminal left, so a merge or close still ends the work; an unreachable host concludes nothing.
 
 ### What a work holds
 

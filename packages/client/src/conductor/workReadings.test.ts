@@ -1308,6 +1308,7 @@ describe("a PR's checks", () => {
         mergeStateStatus: "UNKNOWN",
         headSha: null,
         isDraft: false,
+        closedAt: null,
       },
     });
     expect(pr._tag).toBe("Some");

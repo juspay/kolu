@@ -31,6 +31,7 @@ describe("PrPip", () => {
       mergeStateStatus: "UNKNOWN",
       headSha: null,
       isDraft: false,
+      closedAt: null,
     });
     try {
       const link = host.querySelector<HTMLAnchorElement>(
@@ -56,6 +57,7 @@ describe("PrMarks", () => {
     mergeStateStatus: "UNKNOWN",
     headSha: null,
     isDraft: false,
+    closedAt: null,
   };
 
   it("draws the pip's own marks, with no link and no tooltip round them", () => {

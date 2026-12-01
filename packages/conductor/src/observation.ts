@@ -44,7 +44,8 @@ export interface WatchGit {
  *
  *  Read from the WORK, not from a member: a work is a branch on a machine, so
  *  kolu asks that host for the pull request of that branch in that repository
- *  for as long as the work is open, whether or not any terminal is left
+ *  for as long as the work is open, and once it holds one, for that pull
+ *  request by number, whether or not any terminal is left
  *  (`readings.ts`'s {@link prReading} folds padi's reading into this). What
  *  becomes an EVENT is decided against the work's own timeline (`kolu-work`'s
  *  `prOf`: what it last said about this PR at this commit), never against the
@@ -56,7 +57,9 @@ export interface WatchPr {
    *  prReading} refuses a reading without one) — recorded on `pr-opened`, so
    *  a finished work's PR is still a link. */
   readonly url: string;
-  readonly state: "open" | "closed" | "merged";
+  /** WHERE IT STANDS: open, or merged or closed WITH when it ended — so "open,
+   *  and closed at" is not a value. */
+  readonly state: WatchPrState;
   /** How its checks stand — none reported, or the forge's rollup over the
    *  ones that have. Two arms rather than a nullable word: "the forge
    *  reported no checks" is a reading, not a hole. `kolu-work`'s `CHECK_STEP`
@@ -77,6 +80,17 @@ export interface WatchPr {
    *  reading of a source that cannot say which commit it meant. */
   readonly head: CheckHead;
 }
+
+/** WHEN A PULL REQUEST ENDED, on the forge's clock, in kolu's own spelling
+ *  of an instant — or `unreported`, from a padi older than the field. */
+export type WatchEnded =
+  | { readonly kind: "unreported" }
+  | { readonly kind: "at"; readonly at: string };
+
+/** A PULL REQUEST'S STATE as the forge reports it. */
+export type WatchPrState =
+  | { readonly kind: "open" }
+  | { readonly kind: "merged" | "closed"; readonly ended: WatchEnded };
 
 /** HOW A PULL REQUEST'S CHECKS STAND — none reported, or the forge's own
  *  rollup over the checks that have reported. */
@@ -103,6 +117,13 @@ export type WatchReadiness =
   | { readonly kind: "draft" }
   | { readonly kind: "ready"; readonly merge: WatchMerge };
 
+/** WHICH PULL REQUEST A WORK'S WATCH ASKS ITS HOST ABOUT: the one of its
+ *  branch, for a work that holds no open one — or the ONE it holds, by
+ *  number, so no other pull request can answer for it. */
+export type WatchedPr =
+  | { readonly kind: "of-branch" }
+  | { readonly kind: "number"; readonly number: number };
+
 /** A BRANCH KOLU WATCHES — one per piece of work in progress that is keyed by
  *  a branch. The watch asks the host two things about that branch in that
  *  repository, by the work's own key: its pull request, and where it is
@@ -118,6 +139,9 @@ export interface BranchWatch {
   readonly host: string;
   readonly repo: string;
   readonly branch: string;
+  /** THE PULL REQUEST TO ASK ABOUT — the work's own, by number, once it holds
+   *  an open one; its branch's otherwise. */
+  readonly pr: WatchedPr;
 }
 
 /** One reading of one member terminal, for refs on CONNECTED hosts only — a

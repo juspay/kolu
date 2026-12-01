@@ -105,6 +105,10 @@ export function statePullRequest(repoRoot: string, pr: PrFixture): void {
     // gh's own boolean; GitHub still answers `mergeStateStatus` for a draft
     // as if it were ready, so the two are set apart here as they are there.
     isDraft: pr.draft ?? false,
+    // When it stopped being open: gh answers it on every view, `null` while
+    // the PR is open. A fixture that says a PR closed gets a closing instant,
+    // which a work reads against when it was opened.
+    closedAt: pr.state === "open" ? null : new Date().toISOString(),
   };
   fs.writeFileSync(
     path.join(repoRoot, PR_FIXTURE_FILE),
@@ -119,11 +123,11 @@ function source(nodeBin: string): string {
   return `#!${nodeBin}
 "use strict";
 // The fake \`gh\` (see support/fake-gh.ts). Answers ONE invocation —
-// \`pr view [<branch>] --json <fields>\` — and refuses anything else loudly
+// \`pr view [<number>] --json <fields>\` — and refuses anything else loudly
 // rather than pretending: a sensor that started asking gh a different question
-// must not read as "no PR". The BRANCH is optional because kolu names it (a
-// work asks about its own branch in a repository checked out on another one);
-// this stand-in answers from the repo it is run in either way.
+// must not read as "no PR". The optional word is a pull request's NUMBER, for a
+// work that already holds one; kolu otherwise asks about the branch checked out
+// in this folder, naming none.
 const fs = require("node:fs");
 const path = require("node:path");
 const argv = process.argv.slice(2);

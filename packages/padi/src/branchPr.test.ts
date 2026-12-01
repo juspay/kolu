@@ -26,6 +26,8 @@ import {
   it,
 } from "vitest";
 import { branchPrStream } from "./branchPr.ts";
+import type { PullRequestAsk } from "@kolu/padi-client/surface";
+import { githubForgeAdapter } from "kolu-github";
 
 const log = {
   debug: () => {},
@@ -50,6 +52,13 @@ if (argv[0] !== "pr" || argv[1] !== "view" || json < 2 || json > 3) {
   process.stderr.write("fake gh: unexpected call: " + argv.join(" ") + "\\n");
   process.exit(2);
 }
+if (fs.existsSync(path.join(process.cwd(), ".kolu-switch"))) {
+  require("node:child_process").execFileSync(
+    "git",
+    ["checkout", "-q", "-b", "elsewhere"],
+    { cwd: process.cwd() },
+  );
+}
 fs.writeFileSync(path.join(process.cwd(), ".kolu-gh-argv"), argv.join(" "));
 const fixture = path.join(process.cwd(), ".kolu-pr.json");
 if (!fs.existsSync(fixture)) {
@@ -67,14 +76,19 @@ const git = (...args: string[]): void => {
   execFileSync("git", args, { cwd: repo, stdio: "ignore" });
 };
 
-/** State the pull request this repo's `gh` answers with. */
-const statePr = (over: {
-  number: number;
-  state: "OPEN" | "CLOSED" | "MERGED";
-  checks?: ReadonlyArray<{ name: string; conclusion: string }>;
-}): void => {
+/** State the pull request `gh` answers with, in `where` (this repo by
+ *  default — a fixture for a branch checked out elsewhere goes there). */
+const statePr = (
+  over: {
+    number: number;
+    state: "OPEN" | "CLOSED" | "MERGED";
+    checks?: ReadonlyArray<{ name: string; conclusion: string }>;
+    closedAt?: string;
+  },
+  where = repo,
+): void => {
   fs.writeFileSync(
-    path.join(repo, ".kolu-pr.json"),
+    path.join(where, ".kolu-pr.json"),
     JSON.stringify({
       number: over.number,
       title: "fix the parser",
@@ -90,15 +104,16 @@ const statePr = (over: {
       mergeStateStatus: "UNKNOWN",
       headRefOid: HEAD,
       isDraft: false,
+      closedAt: over.closedAt ?? null,
     }),
   );
 };
 
 /** The first frame this subscription yields — the snapshot, which is the
- *  branch's pull request as it stands. */
-const firstFrame = (branch: string): Promise<unknown> =>
+ *  pull request as it stands. */
+const firstFrame = (ask: PullRequestAsk): Promise<unknown> =>
   Effect.runPromise(
-    Stream.runHead(branchPrStream({ repoPath: repo, branch }, log)).pipe(
+    Stream.runHead(branchPrStream({ repoPath: repo, ask }, log)).pipe(
       Effect.map((head) => (head._tag === "Some" ? head.value : null)),
     ),
   );
@@ -138,7 +153,9 @@ describe("the pull request of a branch", () => {
       state: "MERGED",
       checks: [{ name: "build", conclusion: "SUCCESS" }],
     });
-    expect(await firstFrame("fix-the-parser")).toMatchObject({
+    expect(
+      await firstFrame({ kind: "of-branch", branch: "fix-the-parser" }),
+    ).toMatchObject({
       kind: "ok",
       value: {
         number: 181,
@@ -147,12 +164,11 @@ describe("the pull request of a branch", () => {
         headSha: HEAD,
       },
     });
-    // ASKED ABOUT THE BRANCH BY NAME, not about whatever `repoPath` happens
-    // to have checked out: a work's repository is usually a main checkout
-    // sitting on master, and gh asked there without a branch answers about
-    // master (#2376).
+    // ASKED FROM THE BRANCH'S OWN FOLDER WITH NO BRANCH NAMED: gh applies
+    // git's push configuration, so the answer is about the remote branch this
+    // folder would push to — not about the local name.
     expect(fs.readFileSync(path.join(repo, ".kolu-gh-argv"), "utf8")).toMatch(
-      /^pr view fix-the-parser --json /,
+      /^pr view --json /,
     );
   });
 
@@ -160,7 +176,144 @@ describe("the pull request of a branch", () => {
     // No fixture: the stand-in answers exactly what gh answers, and the
     // adapter classifies it as "no PR can exist here" rather than as a
     // failure — which is a reading a work's timeline learns nothing from.
-    expect(await firstFrame("fix-the-parser")).toEqual({ kind: "absent" });
+    expect(
+      await firstFrame({ kind: "of-branch", branch: "fix-the-parser" }),
+    ).toEqual({ kind: "absent" });
+  });
+
+  it("says when a merged pull request closed", async () => {
+    statePr({
+      number: 181,
+      state: "MERGED",
+      closedAt: "2026-09-11T23:15:28Z",
+    });
+    expect(
+      await firstFrame({ kind: "of-branch", branch: "fix-the-parser" }),
+    ).toMatchObject({
+      kind: "ok",
+      value: { number: 181, closedAt: "2026-09-11T23:15:28Z" },
+    });
+  });
+
+  it("asks nothing about a branch that is checked out nowhere", async () => {
+    // THE FAULT, turned over at the lookup: a branch name that an old,
+    // long-merged pull request had used is not asked about at all while it is
+    // checked out nowhere here. gh is never run, so nothing can answer with
+    // that old pull request.
+    statePr({
+      number: 41,
+      state: "MERGED",
+      closedAt: "2026-09-11T23:15:28Z",
+    });
+    expect(
+      await firstFrame({ kind: "of-branch", branch: "reused-name" }),
+    ).toEqual({ kind: "pending" });
+    expect(fs.existsSync(path.join(repo, ".kolu-gh-argv"))).toBe(false);
+  });
+
+  it("asks from the folder the branch is checked out in", async () => {
+    git(
+      "-c",
+      "user.name=kolu",
+      "-c",
+      "user.email=kolu@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "base",
+    );
+    const elsewhere = fs.mkdtempSync(
+      path.join(os.tmpdir(), "kolu-branch-pr-wt-"),
+    );
+    git("worktree", "add", "-b", "topic", elsewhere);
+    try {
+      statePr({ number: 181, state: "OPEN" }, elsewhere);
+      expect(
+        await firstFrame({ kind: "of-branch", branch: "topic" }),
+      ).toMatchObject({ kind: "ok", value: { number: 181 } });
+      // ASKED IN THE FOLDER THE BRANCH IS CHECKED OUT IN — a worktree cut off
+      // the repository the work names — because that is where git's push
+      // configuration for this branch lives.
+      expect(
+        fs.readFileSync(path.join(elsewhere, ".kolu-gh-argv"), "utf8"),
+      ).toMatch(/^pr view --json /);
+      expect(fs.existsSync(path.join(repo, ".kolu-gh-argv"))).toBe(false);
+    } finally {
+      fs.rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  it("asks about ONE pull request by number", async () => {
+    statePr({ number: 181, state: "OPEN" });
+    expect(await firstFrame({ kind: "number", number: 181 })).toMatchObject({
+      kind: "ok",
+      value: { number: 181 },
+    });
+    expect(fs.readFileSync(path.join(repo, ".kolu-gh-argv"), "utf8")).toMatch(
+      /^pr view 181 --json /,
+    );
+  });
+
+  it("keeps no answer once the folder has left the branch", async () => {
+    statePr({ number: 181, state: "OPEN" });
+    fs.writeFileSync(path.join(repo, ".kolu-switch"), "");
+    const frame = (await firstFrame({
+      kind: "of-branch",
+      branch: "fix-the-parser",
+    })) as { kind: string };
+    // Which of the two depends on whether the repository-change refresh or the
+    // checkout answer lands first; both say kolu has no pull request to report.
+    expect(["pending", "absent"]).toContain(frame.kind);
+  });
+
+  it("a detached HEAD has no pull request, and gh is not run", async () => {
+    git(
+      "-c",
+      "user.name=kolu",
+      "-c",
+      "user.email=kolu@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "base",
+    );
+    git("checkout", "--detach");
+    statePr({ number: 181, state: "OPEN" });
+    expect(
+      await githubForgeAdapter.resolve(
+        {
+          repoRoot: repo,
+          ask: { kind: "checked-out", branch: "fix-the-parser" },
+          remoteUrl: null,
+        },
+        "context",
+        undefined,
+      ),
+    ).toEqual({ kind: "absent" });
+    expect(fs.existsSync(path.join(repo, ".kolu-gh-argv"))).toBe(false);
+  });
+
+  it("a folder git cannot read is unavailable, not absent", async () => {
+    // git failing to answer is a FAILURE, not "this folder is on another
+    // branch": a missing git, a timeout or a folder that is no repository must
+    // never read as "there is no pull request".
+    const notARepository = fs.mkdtempSync(
+      path.join(os.tmpdir(), "kolu-branch-pr-plain-"),
+    );
+    try {
+      const result = await githubForgeAdapter.resolve(
+        {
+          repoRoot: notARepository,
+          ask: { kind: "checked-out", branch: "fix-the-parser" },
+          remoteUrl: null,
+        },
+        "context",
+        undefined,
+      );
+      expect(result.kind).toBe("unavailable");
+    } finally {
+      fs.rmSync(notARepository, { recursive: true, force: true });
+    }
   });
 
   it("says UNSUPPORTED for a remote no adapter serves, without asking gh", async () => {
@@ -169,7 +322,9 @@ describe("the pull request of a branch", () => {
     // stand-in exit 2 and this read `unavailable` instead).
     git("remote", "set-url", "origin", "https://codeberg.org/kolu/kolu.git");
     statePr({ number: 181, state: "OPEN" });
-    expect(await firstFrame("fix-the-parser")).toEqual({
+    expect(
+      await firstFrame({ kind: "of-branch", branch: "fix-the-parser" }),
+    ).toEqual({
       kind: "unsupported",
     });
   });

@@ -29,6 +29,9 @@ import { describe, expect, it } from "vitest";
 import { joined } from "./memberStore.ts";
 import { workRig as rig } from "./workRig.testlib.ts";
 
+/** An instant after any work these tests open. */
+const CLOSED_LATER = "2999-01-01T00:00:00Z";
+
 /** The forge's answer for a branch. */
 const forge = (number: number, state: "open" | "merged" | "closed") =>
   ({
@@ -44,6 +47,7 @@ const forge = (number: number, state: "open" | "merged" | "closed") =>
       mergeStateStatus: "UNKNOWN",
       headSha: null,
       isDraft: false,
+      closedAt: state === "open" ? null : CLOSED_LATER,
     },
   }) satisfies PrResult;
 

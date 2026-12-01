@@ -34,6 +34,10 @@ The Inspector reads top to bottom, most urgent first:
 | under the chips | The pull request's title and the working directory. |
 | the last line | The foreground process and the terminal's colour theme. |
 
+The pull request is the one of the branch that folder is on, found the way git pushes that branch. A branch pushed to a fork shows its pull request; so does one git is set to push under another name. A detached HEAD shows none.
+
+A work in the Conductor is asked the same way, from the folder its branch is checked out in. A branch checked out nowhere is not asked about.
+
 Detail folds away until it is interesting: the per-check list, the repo's root
 and worktree paths, and the terminal CLI sit behind expandable summaries. The
 CI list opens itself when a check **fails or is still running**, with the

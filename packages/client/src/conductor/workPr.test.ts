@@ -119,6 +119,7 @@ const pr = (
   mergeStateStatus: null,
   headSha: null,
   isDraft,
+  closedAt: null,
 });
 
 /** A terminal standing in `/repo/.worktrees/<branch>`, carrying `value`. */

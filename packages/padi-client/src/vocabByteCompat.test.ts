@@ -407,7 +407,10 @@ describe("SavedSession — the conf store + the exported kolu-session.json", () 
       '"checkRuns":[],"reviewDecision":null,"mergeStateStatus":"CLEAN",' +
       '"headSha":"4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3"}}';
     /** The same PR as this release writes it. */
-    const NEW_OK_PR = OLD_OK_PR.replace("}}", ',"isDraft":true}}');
+    const NEW_OK_PR = OLD_OK_PR.replace(
+      "}}",
+      ',"isDraft":true,"closedAt":null}}',
+    );
     const withPr = (record: string, pr: string) =>
       record.replace('"pr":{"kind":"absent"}', `"pr":${pr}`);
     const stored = (...terminals: string[]) =>
@@ -453,7 +456,7 @@ describe("SavedSession — the conf store + the exported kolu-session.json", () 
         ),
       ).toBe(current);
       expect(roundTrip(current)).toContain(
-        '"headSha":"4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3","isDraft":true}}',
+        '"headSha":"4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3","isDraft":true,"closedAt":null}}',
       );
     });
   });

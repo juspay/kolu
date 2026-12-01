@@ -68,6 +68,7 @@ function activeSnapshot(): TerminalSnapshot {
         mergeStateStatus: "UNKNOWN",
         headSha: null,
         isDraft: false,
+        closedAt: null,
       },
     },
     agent: null,

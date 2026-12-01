@@ -104,6 +104,9 @@ import { transcriptFilePath, transcriptFileStore } from "./transcriptFile.ts";
 
 const HOME = "/home/tester";
 
+/** An instant after any work these tests open. */
+const CLOSED_LATER = "2999-01-01T00:00:00Z";
+
 /** One terminal this conversation was working with — a FLEET REF, because one
  *  conversation reaches every host and the half before the slash is what says
  *  which. The record keeps it verbatim. */
@@ -1392,6 +1395,7 @@ describe("the human's real store, one observation later", () => {
           mergeStateStatus: "UNKNOWN",
           headSha: "4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3",
           isDraft: false,
+          closedAt: CLOSED_LATER,
         },
       });
 

@@ -196,11 +196,13 @@ describe("startKavalSelfLiveness — the daemon proves it can serve, or exits", 
     await sleep(POLL_MS * SELF_PROBE_CEILING * 4);
     expect(onExhausted).toHaveBeenCalledTimes(1);
     // A REFUSED dial is "nothing is listening", not "accepted and mute": the
-    // journal must not call a gone listener unanswered (item 6).
-    expect(warn.mock.calls[0]![0]).toMatchObject({
-      probe: "self",
-      outcome: "not-listening",
-    });
+    // journal must not call a gone listener unanswered (item 6). A probe that
+    // was already IN FLIGHT when the listener closed fails first with the
+    // broken connection — an accepted dial, so `unanswered` is the true word
+    // for it — and then the loop's next dial is refused. What is pinned is
+    // that the refused dials are classified, not which failure came first.
+    const outcomes = warn.mock.calls.map((call) => call[0].outcome as string);
+    expect(outcomes).toContain("not-listening");
   });
 
   it("a DISARMED loop never fires — a clean shutdown cannot race a fault exit", async () => {

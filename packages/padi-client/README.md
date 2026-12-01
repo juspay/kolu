@@ -239,17 +239,22 @@ padi) decodes as settled.
 
 ## A branch's two streams — `pullRequest` and `branchCheckout`
 
-Two stream members are about a BRANCH, not a terminal: they take
-`{ repoPath, branch }` and need no terminal to exist, which is how kolu's
-Conductor reads a piece of work's facts from the work's own key.
+Two stream members are about a BRANCH, not a terminal: they need no terminal
+to exist, which is how kolu's Conductor reads a piece of work's facts from
+the work's own key.
 
-- `pullRequest` — the branch's pull request, snapshot then changes.
-- `branchCheckout` (since 7.13) — what git on the host says about the
-  branch: `repository` with the repository's `root` and where the branch is
-  checked out (`at` a folder, or `none`), `not-a-repository`, or
-  `unavailable` with git's reason. The last two conclude nothing about the
-  branch. A worktree cut or removed, or a branch switched in one, is a new
-  frame.
+- `pullRequest` — the pull request of `ask`: a branch
+  (`{ kind: "of-branch", branch }`), asked from the folder that branch is
+  checked out in so the forge's own tool maps it to its remote counterpart,
+  or one pull request by number (`{ kind: "number", number }`). Snapshot then
+  changes. A branch checked out nowhere answers `pending`, and a resolved
+  reading says when the pull request closed (`closedAt`).
+- `branchCheckout` (since 7.13) — `{ repoPath, branch }`, what git on the
+  host says about the branch: `repository` with the repository's `root` and
+  where the branch is checked out (`at` a folder, or `none`),
+  `not-a-repository`, or `unavailable` with git's reason. The last two
+  conclude nothing about the branch. A worktree cut or removed, or a branch
+  switched in one, is a new frame.
 
 ## Docs
 

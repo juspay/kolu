@@ -103,7 +103,8 @@ export const PadiWatcherRowSchema = Schema.Struct({
   kind: Schema.String,
   /** The directory watched — recursively for `git: working-tree`. */
   root: Schema.String,
-  /** Who asked: `terminal <id>`, `stream pullRequest (branch <b>)`, … */
+  /** Who asked: `terminal <id>`, `stream pullRequest (branch <b>)`,
+   *  `stream pullRequest (#<n>)`, … */
   askers: Schema.Array(Schema.String),
   state: PadiWatcherStateSchema,
   directories: measuredSchema(Schema.Number),

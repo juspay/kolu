@@ -29,6 +29,9 @@ function rig() {
   return { ...r, id };
 }
 
+/** An instant after any work these tests open. */
+const CLOSED_LATER = "2999-01-01T00:00:00Z";
+
 /** The forge's answer for the branch: PR #7, open, with `landed` of three
  *  checks passed and the rest still running. */
 const reading = (
@@ -50,6 +53,7 @@ const reading = (
     mergeStateStatus: "UNKNOWN",
     headSha: "4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3",
     isDraft: false,
+    closedAt: state === "open" ? null : CLOSED_LATER,
   },
 });
 
@@ -95,10 +99,82 @@ describe("a work's live pull request", () => {
     expect(r.published.at(-1)).toEqual({ id: r.id, pr: null });
   });
 
+  it("is not erased by a reading of another pull request while it holds an open one", () => {
+    const r = rig();
+    r.watch.observedPr(r.id, reading(1));
+    const one = reading(1);
+    if (one.kind !== "ok") throw new Error("a resolved reading");
+    const work = r.works.get(r.id);
+
+    // A stray frame — one in flight across a re-scope — is not about this
+    // work's pull request at all.
+    r.watch.observedPr(r.id, {
+      kind: "ok",
+      value: { ...one.value, number: 9, title: "Another" },
+    });
+
+    expect(r.works.get(r.id)).toEqual(work);
+    expect(r.published.at(-1)).toEqual({ id: r.id, pr: reading(1) });
+  });
+
   it("is never kept for a work that is not open", () => {
     const r = rig();
     r.works.stop(r.id, "you");
     r.watch.observedPr(r.id, reading(1));
     expect(r.published).toEqual([]);
+  });
+});
+
+describe("a pull request that is not the work's", () => {
+  it("does not end a work just opened, is not published as its own, and its first terminal joins", () => {
+    const r = rig();
+    const merged = reading(3, "merged");
+    if (merged.kind !== "ok") throw new Error("a resolved reading");
+    // The branch name's last PR, merged long before this work was opened.
+    const old: PrResult = {
+      kind: "ok",
+      value: { ...merged.value, number: 41, closedAt: "2020-01-01T00:00:00Z" },
+    };
+    r.watch.observedPr(r.id, old);
+
+    const found = r.works.get(r.id);
+    if (Option.isNone(found)) throw new Error("no work");
+    expect(found.value.state.kind).toBe("open");
+    expect(found.value.events.map((one) => one.kind)).toEqual(["requested"]);
+
+    // A work still open takes its first terminal — the old PR's ending left
+    // nothing behind that would refuse one.
+    expect(() =>
+      r.works.join(r.id, "local/aaaa", "implementor", "created"),
+    ).not.toThrow();
+    expect(r.works.memberRefs()).toEqual(["local/aaaa"]);
+    expect(r.errors).toEqual([]);
+    expect(r.published.at(-1)).toEqual({ id: r.id, pr: { kind: "absent" } });
+  });
+});
+
+describe("which pull request the watch asks about", () => {
+  it("asks about the branch for a work that holds none", () => {
+    const r = rig();
+    expect(r.works.branchWatches()[0]?.pr).toEqual({ kind: "of-branch" });
+  });
+
+  it("asks by number once it holds an open one, and says the scope moved", () => {
+    const r = rig();
+    r.watch.observedPr(r.id, reading(1));
+    expect(r.works.branchWatches()[0]?.pr).toEqual({
+      kind: "number",
+      number: 7,
+    });
+    expect(r.scope.moves).toBeGreaterThanOrEqual(1);
+  });
+
+  it("asks about the branch again once that one ended and the work was reopened", () => {
+    const r = rig();
+    r.watch.observedPr(r.id, reading(1));
+    r.watch.observedPr(r.id, reading(3, "merged"));
+    expect(r.works.branchWatches()).toEqual([]);
+    r.works.reopen(r.id);
+    expect(r.works.branchWatches()[0]?.pr).toEqual({ kind: "of-branch" });
   });
 });

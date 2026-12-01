@@ -29,7 +29,7 @@ function stubAdapter(result: PrResult): ForgeAdapter {
 function ctx(overrides: Partial<PrGitContext> = {}): PrGitContext {
   return {
     repoRoot: "/repo",
-    branch: "feature",
+    ask: { kind: "checked-out", branch: "feature" },
     remoteUrl: null,
     ...overrides,
   };
@@ -118,7 +118,9 @@ describe("subscribePr", () => {
       // pending emit through the throwing consumer.
       shouldThrow = true;
       expect(() =>
-        watcher.setGit(ctx({ branch: "other-branch" })),
+        watcher.setGit(
+          ctx({ ask: { kind: "checked-out", branch: "other-branch" } }),
+        ),
       ).not.toThrow();
 
       await settle();
@@ -171,15 +173,18 @@ describe("subscribePr", () => {
       kind: "github",
       resolve: (g) =>
         new Promise<PrResult>((resolve) => {
-          deferred.set(g.branch, resolve);
+          deferred.set(
+            g.ask.kind === "checked-out" ? g.ask.branch : String(g.ask.number),
+            resolve,
+          );
         }),
     };
     const seen: PrResult[] = [];
     const watcher = subscribePr(adapter, (pr) => seen.push(pr));
 
     try {
-      watcher.setGit(ctx({ branch: "A" })); // floats resolve(A), still pending
-      watcher.setGit(ctx({ branch: "B" })); // floats resolve(B), still pending
+      watcher.setGit(ctx({ ask: { kind: "checked-out", branch: "A" } })); // floats resolve(A), still pending
+      watcher.setGit(ctx({ ask: { kind: "checked-out", branch: "B" } })); // floats resolve(B), still pending
       await settle();
 
       // B resolves first with a real PR, then the stale A resolves.
@@ -196,6 +201,7 @@ describe("subscribePr", () => {
           mergeStateStatus: "UNKNOWN",
           headSha: null,
           isDraft: false,
+          closedAt: null,
         },
       };
       deferred.get("B")?.({ ...prB });
@@ -213,6 +219,7 @@ describe("subscribePr", () => {
           mergeStateStatus: "UNKNOWN",
           headSha: null,
           isDraft: false,
+          closedAt: null,
         },
       });
       await settle();
@@ -263,6 +270,7 @@ describe("subscribePr", () => {
           mergeStateStatus: "UNKNOWN",
           headSha: null,
           isDraft: false,
+          closedAt: null,
         },
       });
       await settle();
@@ -348,6 +356,7 @@ describe("subscribePr", () => {
           mergeStateStatus: "UNKNOWN",
           headSha: null,
           isDraft: false,
+          closedAt: null,
         },
       };
       deferred.get(remoteB)?.({ ...prB });
@@ -365,6 +374,7 @@ describe("subscribePr", () => {
           mergeStateStatus: "UNKNOWN",
           headSha: null,
           isDraft: false,
+          closedAt: null,
         },
       });
       await settle();
@@ -391,6 +401,34 @@ describe("subscribePr", () => {
       await settle();
 
       expect(resolves).toHaveBeenCalledTimes(1);
+    } finally {
+      watcher.stop();
+    }
+  });
+
+  it("asks again when the pull request asked about changes", async () => {
+    const seen: PrGitContext[] = [];
+    const watcher = subscribePr(
+      {
+        kind: "github",
+        resolve: async (git) => {
+          seen.push(git);
+          return { kind: "absent" };
+        },
+      },
+      () => {},
+    );
+
+    try {
+      watcher.setGit(ctx());
+      await settle();
+      // Same repo and remote: only WHICH pull request is asked about moved —
+      // a work that took one up asks about that number from now on.
+      watcher.setGit(ctx({ ask: { kind: "number", number: 7 } }));
+      await settle();
+
+      expect(seen).toHaveLength(2);
+      expect(seen[1]?.ask).toEqual({ kind: "number", number: 7 });
     } finally {
       watcher.stop();
     }

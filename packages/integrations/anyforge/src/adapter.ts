@@ -10,11 +10,24 @@
 import type { Logger } from "@kolu/log";
 import type { PrResult, PrUnavailableSourceBase } from "./schemas.ts";
 
+/** WHICH PULL REQUEST a resolve asks about.
+ *
+ *  - `checked-out`: the pull request of the branch checked out in
+ *    `repoRoot`. The adapter asks the forge from that folder, so the forge's
+ *    own tool maps the local branch to its remote counterpart (tracking, a
+ *    push remote, a fork). `branch` is what the caller saw checked out; an
+ *    answer is kept only while the folder is still on it.
+ *  - `number`: that pull request and nothing else — for a caller that
+ *    already holds one. */
+export type PrAsk =
+  | { readonly kind: "checked-out"; readonly branch: string }
+  | { readonly kind: "number"; readonly number: number };
+
 /** The git state a resolve needs — handed through `PrWatcher.setGit` and
  *  passed verbatim to the adapter. */
 export type PrGitContext = {
   repoRoot: string;
-  branch: string;
+  ask: PrAsk;
   /** The repo's `origin` remote URL (credentials stripped), or null when the
    *  repo has no remote. Carried so an upstream dispatcher can pick the forge
    *  adapter from the host; the gh adapter ignores it (gh derives the remote
@@ -40,7 +53,9 @@ export interface ForgeAdapter<
    *  are classified into the `PrResult` variants (`absent` for "no PR can
    *  exist here", `unavailable` with this adapter's typed source `S` for
    *  everything actionable). A concrete forge resolver's outcomes are thus
-   *  `ok` / `absent` / `unavailable`; the `unsupported` member is reserved
+   *  `ok` / `absent` / `pending` / `unavailable` — a checked-out ask answers
+   *  `pending` when the folder left the branch while it was asked; the
+   *  `unsupported` member is reserved
    *  for the dispatch layer ("no adapter for this remote") and must never be
    *  returned by a real adapter's `resolve`. */
   resolve(

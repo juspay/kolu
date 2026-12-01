@@ -31,6 +31,7 @@ import {
   type PadiTerminal,
   type PadiUrgency,
   padiSurfaceSibling,
+  type PullRequestAsk,
 } from "@kolu/padi-client/surface";
 import {
   composeTerminalMetadata,
@@ -145,8 +146,8 @@ interface FakePadi {
   /** Where this host says the branch it is asked about is checked out — the
    *  `branchCheckout` stream, one cell like `pr`. */
   readonly checkout: Cell<BranchCheckout>;
-  /** Every `(repoPath, branch)` a leg asked this host about. */
-  prAsked(): ReadonlyArray<{ repoPath: string; branch: string }>;
+  /** Every `(repoPath, ask)` a leg asked this host about. */
+  prAsked(): ReadonlyArray<{ repoPath: string; ask: PullRequestAsk }>;
   /** How many times anything asked the `terminals` collection for its KEYS.
    *  Zero, for every leg: the census is the roster's. */
   keysRead(): number;
@@ -184,7 +185,7 @@ function fakePadi(
   let keysRead = 0;
   const pr = cell<PrResult>({ kind: "pending" });
   const checkout = cell<BranchCheckout>({ kind: "not-a-repository" });
-  const prAsked: Array<{ repoPath: string; branch: string }> = [];
+  const prAsked: Array<{ repoPath: string; ask: PullRequestAsk }> = [];
   const at = (member: string, verb: string): string =>
     surfaceTag(padiSurfaceSibling.tagPrefix, member, verb);
   const handlers = {
@@ -205,7 +206,7 @@ function fakePadi(
     // this repository? Asked of the HOST, with no terminal in it.
     [at("pullRequest", "get")]: (input: {
       repoPath: string;
-      branch: string;
+      ask: PullRequestAsk;
     }) => {
       prAsked.push(input);
       return pr.stream();
@@ -610,6 +611,7 @@ describe("the conductor's watch, as wiring", () => {
         host: LOCAL,
         repo: "/srv/repo",
         branch: "fix-the-parser",
+        pr: { kind: "of-branch" },
       },
     ]);
     const watcher = startConductorWatcher({
@@ -620,7 +622,10 @@ describe("the conductor's watch, as wiring", () => {
     try {
       await vi.waitFor(() => {
         expect(local.prAsked()).toEqual([
-          { repoPath: "/srv/repo", branch: "fix-the-parser" },
+          {
+            repoPath: "/srv/repo",
+            ask: { kind: "of-branch", branch: "fix-the-parser" },
+          },
         ]);
       });
       local.pr.set({ kind: "unsupported" });
@@ -650,7 +655,13 @@ describe("the conductor's watch, as wiring", () => {
     const fleet = fakeHosts({ [LOCAL]: local.client });
     const work = "branch:local/%2Fsrv%2Frepo/fix-the-parser" as WorkId;
     const conductor = fakeConductor([], undefined, [
-      { work, host: LOCAL, repo: "/srv/repo", branch: "fix-the-parser" },
+      {
+        work,
+        host: LOCAL,
+        repo: "/srv/repo",
+        branch: "fix-the-parser",
+        pr: { kind: "of-branch" },
+      },
     ]);
     const watcher = startConductorWatcher({
       hosts: fleet.hosts,
@@ -686,12 +697,14 @@ describe("the conductor's watch, as wiring", () => {
       host: LOCAL,
       repo: "/srv/repo",
       branch: "here",
+      pr: { kind: "of-branch" },
     };
     const away: BranchWatch = {
       work: "branch:remote%3Abox/%2Fsrv%2Frepo/away" as WorkId,
       host: BOX,
       repo: "/srv/repo",
       branch: "away",
+      pr: { kind: "of-branch" },
     };
     const conductor = fakeConductor([], undefined, [here, away]);
     const watcher = startConductorWatcher({
@@ -719,7 +732,7 @@ describe("the conductor's watch, as wiring", () => {
       fleet.connect(BOX, box.client);
       await vi.waitFor(() => {
         expect(box.prAsked()).toEqual([
-          { repoPath: "/srv/repo", branch: "away" },
+          { repoPath: "/srv/repo", ask: { kind: "of-branch", branch: "away" } },
         ]);
       });
     } finally {
@@ -746,6 +759,7 @@ describe("the conductor's watch, as wiring", () => {
       host: LOCAL,
       repo: "/srv/repo",
       branch: "fix-the-parser",
+      pr: { kind: "of-branch" },
     };
     try {
       // Nothing in flight, nobody on the host: no leg, which is what makes
@@ -757,7 +771,10 @@ describe("the conductor's watch, as wiring", () => {
 
       await vi.waitFor(() => {
         expect(local.prAsked()).toEqual([
-          { repoPath: "/srv/repo", branch: "fix-the-parser" },
+          {
+            repoPath: "/srv/repo",
+            ask: { kind: "of-branch", branch: "fix-the-parser" },
+          },
         ]);
       });
       local.pr.set({ kind: "pending" });
@@ -768,6 +785,89 @@ describe("the conductor's watch, as wiring", () => {
         });
       });
       expect(conductor.seen).toEqual([]);
+    } finally {
+      await watcher.dispose();
+    }
+  });
+
+  it("asks by number for a work that holds a pull request", async () => {
+    const local = fakePadi({});
+    const fleet = fakeHosts({ [LOCAL]: local.client });
+    const conductor = fakeConductor([]);
+    const watcher = startConductorWatcher({
+      hosts: fleet.hosts,
+      conductor: conductor.host,
+      log,
+    });
+    try {
+      conductor.setWatches([
+        {
+          work: "branch:local/%2Fsrv%2Frepo/fix-the-parser" as WorkId,
+          host: LOCAL,
+          repo: "/srv/repo",
+          branch: "fix-the-parser",
+          pr: { kind: "number", number: 7 },
+        },
+      ]);
+      watcher.scopeMoved();
+
+      await vi.waitFor(() => {
+        expect(local.prAsked().at(-1)).toEqual({
+          repoPath: "/srv/repo",
+          ask: { kind: "number", number: 7 },
+        });
+      });
+    } finally {
+      await watcher.dispose();
+    }
+  });
+
+  it("re-opens the leg when the pull request asked about changes", async () => {
+    const local = fakePadi({});
+    const fleet = fakeHosts({ [LOCAL]: local.client });
+    const conductor = fakeConductor([]);
+    const watcher = startConductorWatcher({
+      hosts: fleet.hosts,
+      conductor: conductor.host,
+      log,
+    });
+    const work = "branch:local/%2Fsrv%2Frepo/fix-the-parser" as WorkId;
+    try {
+      conductor.setWatches([
+        {
+          work,
+          host: LOCAL,
+          repo: "/srv/repo",
+          branch: "fix-the-parser",
+          pr: { kind: "of-branch" },
+        },
+      ]);
+      watcher.scopeMoved();
+      await vi.waitFor(() => {
+        expect(local.prAsked()).toHaveLength(1);
+      });
+
+      // The work took a pull request up: the SAME host, repository and branch,
+      // and a different question. The watch must re-open the leg for it.
+      conductor.setWatches([
+        {
+          work,
+          host: LOCAL,
+          repo: "/srv/repo",
+          branch: "fix-the-parser",
+          pr: { kind: "number", number: 7 },
+        },
+      ]);
+      watcher.scopeMoved();
+      await vi.waitFor(() => {
+        expect(local.prAsked()).toEqual([
+          {
+            repoPath: "/srv/repo",
+            ask: { kind: "of-branch", branch: "fix-the-parser" },
+          },
+          { repoPath: "/srv/repo", ask: { kind: "number", number: 7 } },
+        ]);
+      });
     } finally {
       await watcher.dispose();
     }

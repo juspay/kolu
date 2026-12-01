@@ -141,6 +141,7 @@ describe("TerminalSnapshot — the persisted + served producer emission", () => 
           mergeStateStatus: "CLEAN",
           headSha: "4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3",
           isDraft: false,
+          closedAt: null,
         },
       },
       agent: {
@@ -178,7 +179,8 @@ describe("TerminalSnapshot — the persisted + served producer emission", () => 
         '"url":"https://github.com/juspay/kolu/pull/2100","state":"open","checks":"pass",' +
         '"checkRuns":[{"name":"unit","outcome":"pass"}],' +
         '"reviewDecision":"APPROVED","mergeStateStatus":"CLEAN",' +
-        '"headSha":"4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3","isDraft":false}},' +
+        '"headSha":"4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3","isDraft":false,' +
+        '"closedAt":null}},' +
         '"agent":{"kind":"claude-code","state":"thinking",' +
         '"sessionId":"f47ac10b-58cc-4372-a567-0e02b2c3d479","model":"claude-opus-5",' +
         '"summary":null,"taskProgress":null,"workflow":null,"contextTokens":47000,' +
@@ -236,6 +238,7 @@ describe("TerminalSnapshot — the persisted + served producer emission", () => 
         mergeStateStatus: null,
         headSha: null,
         isDraft: false,
+        closedAt: null,
       },
     });
   });

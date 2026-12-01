@@ -11,6 +11,7 @@ export { parseRemoteHost } from "./detect.ts";
 export { logPrResolveFailure } from "./log-helper.ts";
 export type {
   ForgeAdapter,
+  PrAsk,
   PrGitContext,
   PrResolveCause,
 } from "./adapter.ts";

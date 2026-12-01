@@ -755,11 +755,11 @@ export function buildPadiSurfaceDeps(deps: {
       ...fsGit.streams,
       // THE PULL REQUEST OF A BRANCH (7.4) — the same `subscribePr` watcher the
       // per-terminal PR sensor runs, asked about a repository and a branch
-      // instead of about a terminal. One implementation, two callers: see
+      // instead of about a terminal, or asked about one pull request by number
+      // for a work that already holds one. One implementation, two callers: see
       // `./branchPr.ts` for why a branch needs a door of its own.
       pullRequest: {
-        source: ({ repoPath, branch }) =>
-          branchPrStream({ repoPath, branch }, log),
+        source: ({ repoPath, ask }) => branchPrStream({ repoPath, ask }, log),
       },
       // WHERE A BRANCH IS CHECKED OUT (7.13) — git's answer for a repository
       // and a branch, followed as worktrees come and go and checkouts switch.

@@ -33,6 +33,10 @@
  * read by the Conductor when it decides to look, and a wake carries how
  * something STANDS rather than what it printed.
  *
+ * The PULL REQUEST IS ASKED BY NUMBER once the work holds one, and about the
+ * branch until then — so a numbered question carries the work's own pull
+ * request and no other.
+ *
  * THE PULL REQUEST IS THE WORK'S, not a terminal's. It used to arrive on each
  * member's record, which meant the one fact that ENDS a work — the merge — had
  * no observer from the moment its terminals were closed, and a Conductor-run
@@ -324,7 +328,7 @@ export function startConductorWatcher(deps: {
   const scopeOf = (): string =>
     JSON.stringify([
       memberRefs(),
-      branchWatches().map((one) => [one.host, one.repo, one.branch]),
+      branchWatches().map((one) => [one.host, one.repo, one.branch, one.pr]),
     ]);
 
   /** The moves that are actually a different watch. The FIRST one always
@@ -411,7 +415,10 @@ export function startConductorWatcher(deps: {
           Stream.map(
             padi.surface.pullRequest.get({
               repoPath: one.repo,
-              branch: one.branch,
+              ask:
+                one.pr.kind === "number"
+                  ? one.pr
+                  : { kind: "of-branch", branch: one.branch },
             }),
             (pr): WatchFrame => ({ kind: "pr", work: one.work, pr }),
           ),
