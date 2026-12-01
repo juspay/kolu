@@ -20,6 +20,7 @@ import {
   givenAnswersOf,
   handBack,
   handOverOnGreen,
+  heldPr,
   hostOf,
   harnessForModel,
   InvalidWorkStore,
@@ -42,8 +43,10 @@ import {
   openAsks,
   openSetupQuestions,
   openWork,
+  openSince,
   parseStore,
   policyOf,
+  prEnded,
   prOf,
   type Question,
   recordEvent,
@@ -1241,6 +1244,61 @@ describe("opening, ending, reopening", () => {
     expect(again.events.at(-1)?.kind).toBe("reopened");
     expect(reopenWork(again, T(11))).toBe(again);
     expect(WAITER_OF[standing(again, policyOf(again)).why]).not.toBe("done");
+  });
+
+  it("is open since it started, until it is reopened", () => {
+    expect(openSince(opened())).toBe(T(0));
+    const ended = endWork(setUp(opened()), {
+      outcome: { kind: "stopped", by: "conductor" },
+      at: T(9),
+    });
+    expect(openSince(reopenWork(ended, T(10)))).toBe(T(10));
+  });
+
+  it("is open since its LAST reopening", () => {
+    const once = reopenWork(
+      endWork(setUp(opened()), {
+        outcome: { kind: "stopped", by: "you" },
+        at: T(9),
+      }),
+      T(10),
+    );
+    const twice = reopenWork(
+      endWork(once, { outcome: { kind: "stopped", by: "you" }, at: T(11) }),
+      T(12),
+    );
+    expect(openSince(twice)).toBe(T(12));
+  });
+
+  it("holds no pull request until one is taken up", () => {
+    expect(heldPr(opened())).toEqual({ kind: "none" });
+  });
+
+  it("holds an open one, then an ended one, across a reopening", () => {
+    const withPr = recordEvent(opened(), {
+      at: T(4),
+      by: "agent",
+      kind: "pr-opened",
+      about: aboutMember("local/a"),
+      pr: 181,
+      title: "The docs are 24 pages",
+      url: { kind: "link", href: "https://github.com/juspay/kolu/pull/181" },
+      draft: "ready",
+    });
+    expect(heldPr(withPr)).toMatchObject({
+      kind: "open",
+      pr: { number: 181 },
+    });
+    const merged = prEnded(withPr, "merged", T(5));
+    expect(heldPr(merged)).toMatchObject({
+      kind: "ended",
+      pr: { number: 181, state: "merged" },
+    });
+    // A reopened work keeps its past pull request until it takes up another.
+    expect(heldPr(reopenWork(merged, T(12)))).toMatchObject({
+      kind: "ended",
+      pr: { number: 181, state: "merged" },
+    });
   });
 });
 

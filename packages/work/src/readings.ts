@@ -344,6 +344,31 @@ export const prLinks = (work: Work): ReadonlyMap<number, string> => {
   return links;
 };
 
+/** THE PULL REQUEST A WORK HOLDS — the one its timeline last took up. None
+ *  yet; one that is still open; or one that has ended, which a reopened work
+ *  keeps as its past pull request until it takes up another. The one reading
+ *  of "which pull request is this work's": what a forge reading is checked
+ *  against, and what the watch asks about. */
+export type HeldPr =
+  | { readonly kind: "none" }
+  | { readonly kind: "open"; readonly pr: PrReading }
+  | { readonly kind: "ended"; readonly pr: PrReading };
+
+export const heldPr = (work: Work): HeldPr =>
+  Option.match(prOf(work), {
+    onNone: (): HeldPr => ({ kind: "none" }),
+    onSome: (pr): HeldPr =>
+      pr.state === "open" ? { kind: "open", pr } : { kind: "ended", pr },
+  });
+
+/** SINCE WHEN THE WORK HAS BEEN OPEN THIS TIME — the instant it was last
+ *  reopened, or the instant it started when it never ended. */
+export const openSince = (work: Work): string =>
+  work.events.reduce(
+    (since, one) => (one.kind === "reopened" ? one.at : since),
+    work.startedAt,
+  );
+
 /** WHO HOLDS THE WORK, as the timeline has said it so far — the ONE
  *  statement of the hand-off rule, read by the folds (the stage a stretch is
  *  in), by the bound on agent states (`./record.ts`: a stop that lets go is

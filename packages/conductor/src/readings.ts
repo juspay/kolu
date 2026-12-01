@@ -213,9 +213,10 @@ export const mergeOf = (value: PrValue): WatchMerge => {
  *  Pure, and the ONE translation: the watcher subscribes, this says what the
  *  frame means, and `./observing.ts` decides what the work learns from it.
  *  Three answers ({@link PrRead}): nothing known, the PR, or a BROKEN reading
- *  — a resolved PR with no address, which the forge always spells. A broken
- *  reading is said loudly by the one work it was about, and never thrown into
- *  the watch that serves every other work. */
+ *  — a resolved PR with no address, or an ending kolu cannot read as an
+ *  instant — either of which the forge always spells. A broken reading is
+ *  said loudly by the one work it was about, and never thrown into the watch
+ *  that serves every other work. */
 export type PrRead =
   | { readonly kind: "unknown" }
   | { readonly kind: "pr"; readonly pr: WatchPr }
@@ -229,13 +230,41 @@ export const prReading = (pr: PrResult): PrRead => {
       kind: "broken",
       why: `the forge's reading of PR #${value.number} carries no address`,
     };
+  // AN ENDING KOLU CANNOT READ is a broken reading, not a PR that ended
+  // `unreported`: the forge said when, in words kolu cannot hold as an
+  // instant, and reading it as "it did not say" would lose the one fact that
+  // decides whether the PR was open during this work.
+  if (
+    value.state !== "open" &&
+    value.closedAt !== null &&
+    Number.isNaN(Date.parse(value.closedAt))
+  )
+    return {
+      kind: "broken",
+      why: `the forge's reading of PR #${value.number} says it ended at "${value.closedAt}", which is not an instant kolu can read`,
+    };
   return {
     kind: "pr",
     pr: {
       number: value.number,
       title: value.title,
       url: value.url,
-      state: value.state,
+      // ONE SUM: a pull request is open, or it ended — merged or closed — at
+      // an instant. A merged reading with no closing time is `unreported`,
+      // the padi older than the field, never "open and closed at".
+      state:
+        value.state === "open"
+          ? { kind: "open" }
+          : {
+              kind: value.state,
+              ended:
+                value.closedAt === null
+                  ? { kind: "unreported" }
+                  : {
+                      kind: "at",
+                      at: new Date(value.closedAt).toISOString(),
+                    },
+            },
       checks:
         value.checks === null
           ? { kind: "unreported" }

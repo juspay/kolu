@@ -72,10 +72,12 @@ export {
 } from "./members.ts";
 export type {
   BranchWatch,
+  WatchEnded,
   WatchGit,
   WatchLevel,
   WatchObservation,
   WatchPr,
+  WatchPrState,
 } from "./observation.ts";
 export {
   fileEvents,

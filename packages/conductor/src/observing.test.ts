@@ -36,7 +36,12 @@ import {
   ringEvent,
   toldEvents,
 } from "./observing.ts";
-import type { WatchChecks, WatchMerge, WatchPr } from "./observation.ts";
+import type {
+  WatchChecks,
+  WatchEnded,
+  WatchMerge,
+  WatchPr,
+} from "./observation.ts";
 import { prReading } from "./readings.ts";
 
 const AT = "2026-02-01T10:00:00.000Z";
@@ -87,20 +92,31 @@ const rolled = (rollup: "pending" | "pass" | "fail"): WatchChecks => ({
 const checksOf = (one: Work): Option.Option<PrReading["checks"]> =>
   Option.map(prOf(one), (pr) => pr.checks);
 
+/** When the forge says a PR ended. */
+const endedAt_ = (at: string): WatchEnded => ({ kind: "at", at });
+/** An hour after the work these tests open (`AT`). */
+const LATER = "2026-02-01T11:00:00.000Z";
+
 /** One reading of the PR. `draft` picks the readiness arm; `merge` is the
  *  forge's answer, which only a PR that is not a draft carries. */
 const pr = ({
   merge = { kind: "unsettled" },
   draft = false,
+  state = "open",
+  ended = endedAt_(LATER),
   ...over
-}: Omit<Partial<WatchPr>, "readiness"> & {
+}: Omit<Partial<WatchPr>, "readiness" | "state"> & {
   readonly merge?: WatchMerge;
   readonly draft?: boolean;
+  readonly state?: "open" | "merged" | "closed";
+  /** When a PR that is not open ended: after the work opened, unless a test
+   *  says otherwise. */
+  readonly ended?: WatchEnded;
 } = {}): WatchPr => ({
   number: 7,
   title: "Fix the parser",
   url: "https://github.com/kolu-e2e/parser/pull/7",
-  state: "open",
+  state: state === "open" ? { kind: "open" } : { kind: state, ended },
   checks: { kind: "unreported" },
   readiness: draft ? { kind: "draft" } : { kind: "ready", merge },
   failing: [],

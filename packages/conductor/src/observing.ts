@@ -220,7 +220,7 @@ export const prEvents = (work: Work, pr: WatchPr, at: string): Work => {
   // the word learns it here too. BEFORE the reading below: the check and merge
   // comparisons must see the merge answer the flip forgot.
   if (
-    pr.state === "open" &&
+    pr.state.kind === "open" &&
     Option.exists(prOf(next), (one) => one.draft !== pr.readiness.kind)
   ) {
     next = recordEvent(next, {
@@ -271,7 +271,7 @@ export const prEvents = (work: Work, pr: WatchPr, at: string): Work => {
   // and the timeline reads it as `cannot: draft` on its own. A reading with
   // no merge state at all (`unreported`) is a padi older than the field: it
   // says nothing, and the card says GitHub has not answered.
-  if (pr.state === "open" && pr.readiness.kind === "ready") {
+  if (pr.state.kind === "open" && pr.readiness.kind === "ready") {
     const merge = pr.readiness.merge;
     if (
       merge.kind !== "unreported" &&
@@ -294,12 +294,12 @@ export const prEvents = (work: Work, pr: WatchPr, at: string): Work => {
   // THE FORGE SAYS IT MERGED, OR WAS CLOSED: the event and the ending in one
   // step (`prEnded`), naming the number the timeline reads.
   if (
-    pr.state === "merged" &&
+    pr.state.kind === "merged" &&
     !Option.exists(prOf(next), (one) => one.state === "merged")
   )
     next = prEnded(next, "merged", at);
   if (
-    pr.state === "closed" &&
+    pr.state.kind === "closed" &&
     !Option.exists(prOf(next), (one) => one.state === "closed")
   )
     next = prEnded(next, "closed", at);

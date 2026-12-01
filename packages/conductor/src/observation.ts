@@ -56,7 +56,9 @@ export interface WatchPr {
    *  prReading} refuses a reading without one) — recorded on `pr-opened`, so
    *  a finished work's PR is still a link. */
   readonly url: string;
-  readonly state: "open" | "closed" | "merged";
+  /** WHERE IT STANDS: open, or merged or closed WITH when it ended — so "open,
+   *  and closed at" is not a value. */
+  readonly state: WatchPrState;
   /** How its checks stand — none reported, or the forge's rollup over the
    *  ones that have. Two arms rather than a nullable word: "the forge
    *  reported no checks" is a reading, not a hole. `kolu-work`'s `CHECK_STEP`
@@ -77,6 +79,17 @@ export interface WatchPr {
    *  reading of a source that cannot say which commit it meant. */
   readonly head: CheckHead;
 }
+
+/** WHEN A PULL REQUEST ENDED, on the forge's clock, in kolu's own spelling
+ *  of an instant — or `unreported`, from a padi older than the field. */
+export type WatchEnded =
+  | { readonly kind: "unreported" }
+  | { readonly kind: "at"; readonly at: string };
+
+/** A PULL REQUEST'S STATE as the forge reports it. */
+export type WatchPrState =
+  | { readonly kind: "open" }
+  | { readonly kind: "merged" | "closed"; readonly ended: WatchEnded };
 
 /** HOW A PULL REQUEST'S CHECKS STAND — none reported, or the forge's own
  *  rollup over the checks that have reported. */

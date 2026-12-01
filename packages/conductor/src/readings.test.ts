@@ -22,6 +22,7 @@ import { type AgentPresence, agentPresence } from "kolu-agents/vocab";
 import { describe, expect, it } from "vitest";
 import {
   type HostView,
+  type PrRead,
   prReading,
   readingsOf,
   recordName,
@@ -459,5 +460,59 @@ describe("what a pull request reading says about checks and merging", () => {
     expect(resolved("pass", "CLEAN").url).toBe(
       "https://github.com/juspay/kolu/pull/2388",
     );
+  });
+
+  /** A reading of `state`, with `closedAt` as the forge spells it. */
+  const ending = (
+    state: "open" | "closed" | "merged",
+    closedAt: string | null,
+  ): PrRead =>
+    prReading({
+      kind: "ok",
+      value: {
+        number: 2388,
+        title: "Mermaid diagrams",
+        url: "https://github.com/juspay/kolu/pull/2388",
+        state,
+        checks: null,
+        checkRuns: [],
+        reviewDecision: null,
+        mergeStateStatus: null,
+        headSha: null,
+        isDraft: false,
+        closedAt,
+      },
+    });
+
+  it("says a merged PR ended when the forge says, in kolu's spelling", () => {
+    expect(ending("merged", "2026-09-11T23:15:28Z")).toMatchObject({
+      kind: "pr",
+      pr: {
+        state: {
+          kind: "merged",
+          ended: { kind: "at", at: "2026-09-11T23:15:28.000Z" },
+        },
+      },
+    });
+  });
+
+  it("says an open PR is open whatever closing time rides with it", () => {
+    expect(ending("open", "2026-09-11T23:15:28Z")).toMatchObject({
+      kind: "pr",
+      pr: { state: { kind: "open" } },
+    });
+  });
+
+  it("says unreported for a host that did not say", () => {
+    expect(ending("merged", null)).toMatchObject({
+      kind: "pr",
+      pr: { state: { kind: "merged", ended: { kind: "unreported" } } },
+    });
+  });
+
+  it("answers an ending it cannot read as broken, not as a PR", () => {
+    expect(ending("merged", "last Tuesday")).toMatchObject({
+      kind: "broken",
+    });
   });
 });
