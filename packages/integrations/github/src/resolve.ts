@@ -21,8 +21,20 @@ const execFileAsync = promisify(execFile);
 
 const GH_TIMEOUT_MS = 5_000;
 
-/** Whether the folder is on this branch right now. A detached HEAD is on
- *  none. */
+/** The exit code of a failed child, or `null` when the failure is not one the
+ *  command itself reported: a missing binary, a timeout, a signal. */
+const exitCodeOf = (err: unknown): number | null => {
+  if (typeof err !== "object" || err === null) return null;
+  const e = err as { code?: unknown; killed?: unknown };
+  return typeof e.code === "number" && e.killed !== true ? e.code : null;
+};
+
+/** Whether the folder is on this branch right now — asked of git. A detached
+ *  HEAD is on none: `symbolic-ref --quiet` exits 1 for it and that alone is
+ *  the "no such branch" answer. Every other failure is a FAILURE and is
+ *  thrown, named with the command and carrying its cause: no git, a timeout
+ *  on a busy machine, a folder git cannot read. A plain `Error`, with no
+ *  `code` and no `killed`, so it is never mistaken for a `gh` failure. */
 const isOn = async (repoRoot: string, branch: string): Promise<boolean> => {
   try {
     const { stdout } = await execFileAsync(
@@ -31,8 +43,12 @@ const isOn = async (repoRoot: string, branch: string): Promise<boolean> => {
       { cwd: repoRoot, timeout: GH_TIMEOUT_MS },
     );
     return stdout.trim() === branch;
-  } catch {
-    return false;
+  } catch (err) {
+    if (exitCodeOf(err) === 1) return false;
+    throw new Error(
+      "git symbolic-ref --quiet --short HEAD failed in the branch's folder",
+      { cause: err },
+    );
   }
 };
 
@@ -80,13 +96,13 @@ export async function resolveGitHubPr(
   git: PrGitContext,
   log?: Logger,
 ): Promise<PrResult<GhUnavailableSource>> {
-  if (
-    git.ask.kind === "checked-out" &&
-    !(await isOn(git.repoRoot, git.ask.branch))
-  ) {
-    return { kind: "absent" };
-  }
   try {
+    if (
+      git.ask.kind === "checked-out" &&
+      !(await isOn(git.repoRoot, git.ask.branch))
+    ) {
+      return { kind: "absent" };
+    }
     const { stdout } = await execFileAsync(
       getGhBin(),
       git.ask.kind === "number"

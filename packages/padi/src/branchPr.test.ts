@@ -27,6 +27,7 @@ import {
 } from "vitest";
 import { branchPrStream } from "./branchPr.ts";
 import type { PullRequestAsk } from "@kolu/padi-client/surface";
+import { githubForgeAdapter } from "kolu-github";
 
 const log = {
   debug: () => {},
@@ -263,6 +264,56 @@ describe("the pull request of a branch", () => {
     // Which of the two depends on whether the repository-change refresh or the
     // checkout answer lands first; both say kolu has no pull request to report.
     expect(["pending", "absent"]).toContain(frame.kind);
+  });
+
+  it("a detached HEAD has no pull request, and gh is not run", async () => {
+    git(
+      "-c",
+      "user.name=kolu",
+      "-c",
+      "user.email=kolu@example.invalid",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "base",
+    );
+    git("checkout", "--detach");
+    statePr({ number: 181, state: "OPEN" });
+    expect(
+      await githubForgeAdapter.resolve(
+        {
+          repoRoot: repo,
+          ask: { kind: "checked-out", branch: "fix-the-parser" },
+          remoteUrl: null,
+        },
+        "context",
+        undefined,
+      ),
+    ).toEqual({ kind: "absent" });
+    expect(fs.existsSync(path.join(repo, ".kolu-gh-argv"))).toBe(false);
+  });
+
+  it("a folder git cannot read is unavailable, not absent", async () => {
+    // git failing to answer is a FAILURE, not "this folder is on another
+    // branch": a missing git, a timeout or a folder that is no repository must
+    // never read as "there is no pull request".
+    const notARepository = fs.mkdtempSync(
+      path.join(os.tmpdir(), "kolu-branch-pr-plain-"),
+    );
+    try {
+      const result = await githubForgeAdapter.resolve(
+        {
+          repoRoot: notARepository,
+          ask: { kind: "checked-out", branch: "fix-the-parser" },
+          remoteUrl: null,
+        },
+        "context",
+        undefined,
+      );
+      expect(result.kind).toBe("unavailable");
+    } finally {
+      fs.rmSync(notARepository, { recursive: true, force: true });
+    }
   });
 
   it("says UNSUPPORTED for a remote no adapter serves, without asking gh", async () => {
