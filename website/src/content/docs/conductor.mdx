@@ -52,6 +52,8 @@ Leaving it does not close it: you come back to everything as you left it, includ
 | `/` | Completes one of the agent's own commands. |
 | <kbd>Alt</kbd> + <kbd>Enter</kbd> | Steers the running turn (see below). |
 
+When the Conductor puts a choice to you, it arrives as a form: one button per option and a box for your own answer.
+
 `@` offers pieces of work before terminals: those needing you, then the rest in progress, then the finished ones still listed. Type part of a title to find one. A terminal in an open work reads as its part in it, such as **planner of «fix the login error»**.
 
 What you name reaches the Conductor above your words: a work by its title and id, a terminal by its name and `host/id`.
@@ -75,6 +77,8 @@ The line above the message box says what the Conductor is doing:
 | **N pieces of work · M need you** | what it has in flight, and how many need you: each work waiting on you, plus any question asked outside a work. Hidden at zero. On a phone, tap it to open the **Work** tab. |
 | waiting | how many wakes are held until the turn ends |
 | **↯ Alt+⏎ steers** | shown while you can steer |
+
+A **piece of work** is one kolu is storing and has not finished, so a waterfall on three terminals counts once.
 
 ## What wakes it
 
@@ -106,13 +110,11 @@ What wakes cannot tell it:
 
 ## What it is working on
 
-A **piece of work is a branch**: one machine, one repository, one branch, or a terminal you asked kolu to watch. Opening it again gives that work back, reopened if ended, so a branch never has a second card. Its PR and files are its branch's, wherever its terminals stand. The Conductor asks which host first.
+A **piece of work is a branch**: one machine, one repository, one branch, or a terminal you asked kolu to watch. Opening it again gives that work back, reopened if ended, so a branch never has a second card. Its files are its branch's, wherever its terminals stand. The Conductor asks which host first.
 
 Every terminal joins with a **role**: planner, implementor, or other. It is in one work at a time, and the Conductor can adopt one you point it at, re-join one that left, or drop one whose part is done. The tools are on [the MCP page](/mcp#the-conductors-pieces-of-work).
 
-Losing terminals never ends a work: the card says **no terminals** and the Conductor is told once. kolu keeps reading the work's pull request on its host, so a merge or close still ends it; an unreachable host concludes nothing.
-
-A work holds one pull request and follows it by number. It takes one up only if that PR was open on its branch while the work was open. Its branch means the remote branch git pushes it to, so a differently named or forked branch is found, and a branch checked out nowhere is not asked about.
+Losing terminals never ends a work: the card says **no terminals** and the Conductor is told once. It holds one pull request, by number, taking one up only if it was open on its branch during the work. kolu reads it with no terminal left, so a merge or close still ends the work; an unreachable host concludes nothing.
 
 ### What a work holds
 
@@ -210,7 +212,7 @@ A **waterfall** takes a change from request to merged PR. Ask for one, or ask th
 
 kolu, not the Conductor, offers the harness and the model, and starts each agent on exactly what you chose: see [the setup form](/conductor-setup).
 
-The Conductor never implements anything itself, and never starts an agent or opens a PR without your approval. Its standing instructions and memory open every new session's transcript, and come again after a restart, around each [compaction](/conductor-memory), and whenever you turn [Away](/conductor-away) on or off.
+The Conductor never implements anything itself, never starts an agent or opens a PR without your approval, and never closes an implementor before its PR is merged or closed. Its standing instructions and memory open every new session's transcript, and come again after a restart, around each [compaction](/conductor-memory), and whenever you turn [Away](/conductor-away) on or off.
 
 ## After a restart
 
