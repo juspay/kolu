@@ -639,9 +639,9 @@ describe("which pull request is a work's", () => {
   });
 
   it("takes up the branch's own PR once it has one", () => {
-    // The old PR on the reused name was never taken up (the case above), so
-    // the work is still fresh when its own branch gets a PR.
-    const took = prEvents(work(), pr({ number: 42 }), AT);
+    // The old PR on the reused name is refused (the case above), so the work
+    // is still as it was when its own branch gets a PR.
+    const took = prEvents(prEvents(work(), old(), AT), pr({ number: 42 }), AT);
     expect(Option.map(prOf(took), (one) => one.number)).toEqual(
       Option.some(42),
     );

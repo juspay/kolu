@@ -1277,9 +1277,9 @@ describe("opening, ending, reopening", () => {
   it("holds an open one, then an ended one, across a reopening", () => {
     const withPr = recordEvent(opened(), {
       at: T(4),
-      by: "agent",
+      by: "kolu",
       kind: "pr-opened",
-      about: aboutMember("local/a"),
+      about: ABOUT_WORK,
       pr: 181,
       title: "The docs are 24 pages",
       url: { kind: "link", href: "https://github.com/juspay/kolu/pull/181" },
