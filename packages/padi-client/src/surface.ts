@@ -2432,7 +2432,7 @@ export const PadiBackupsRestoreInputSchema = Schema.Struct({
 export const PullRequestAskSchema = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("of-branch"),
-    branch: Schema.String,
+    branch: Schema.NonEmptyString,
   }),
   Schema.Struct({ kind: Schema.Literal("number"), number: Schema.Int }),
 ]);
