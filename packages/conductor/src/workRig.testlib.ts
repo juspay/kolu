@@ -48,6 +48,8 @@ export interface WorkRig {
   readonly publishedWorks: Array<{ id: WorkId; work: Work | null }>;
   readonly files: FilesRig;
   readonly views: WorkCodeViewStore;
+  /** How many times the observer said the watch's SCOPE may have moved. */
+  readonly scope: { moves: number };
   /** Everything the store and the observer logged at error level — a
    *  defect they caught to keep going, which a test must not miss. */
   readonly errors: Array<unknown>;
@@ -86,6 +88,7 @@ export function workRig(): WorkRig {
     records: records<"workCodeViews">(),
     publish: () => {},
   });
+  const scope = { moves: 0 };
   const works = workStore({
     workFiles,
     publishWork: (id, work) => publishedWorks.push({ id, work }),
@@ -112,9 +115,20 @@ export function workRig(): WorkRig {
     publishState: () => false,
     rekey: (id, root) => works.rekey(id, root),
     worksMoved: () => {},
-    watchScopeMoved: () => {},
+    watchScopeMoved: () => {
+      scope.moves += 1;
+    },
     flush: () => {},
     log,
   });
-  return { works, watch, published, publishedWorks, files, views, errors };
+  return {
+    works,
+    watch,
+    published,
+    publishedWorks,
+    files,
+    views,
+    scope,
+    errors,
+  };
 }

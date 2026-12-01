@@ -616,6 +616,9 @@ export const observing = (deps: {
       // are dropped, and the files are kept.
       deps.store.save(id, next);
       deps.store.changed();
+      // TAKING UP A PULL REQUEST CHANGES THE QUESTION the watch asks: by number
+      // from now on. The watch compares its scope itself.
+      deps.watchScopeMoved();
       if (deps.publishState()) deps.flush();
     },
     observedCheckout: (watched, reading) => {

@@ -72,6 +72,7 @@ export {
 } from "./members.ts";
 export type {
   BranchWatch,
+  WatchedPr,
   WatchEnded,
   WatchGit,
   WatchLevel,

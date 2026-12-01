@@ -4814,7 +4814,13 @@ describe("the timeline a reading writes", () => {
     // A work with no members is still watched: its branch is what kolu asks
     // about.
     expect(r.host.branchWatches()).toEqual([
-      { work, host: "local", repo: "/srv/repo", branch: "fix-the-parser" },
+      {
+        work,
+        host: "local",
+        repo: "/srv/repo",
+        branch: "fix-the-parser",
+        pr: { kind: "of-branch" },
+      },
     ]);
 
     r.host.observedPr(work, forgeSays({ number: 181, state: "merged" }));

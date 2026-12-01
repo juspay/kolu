@@ -134,3 +134,29 @@ describe("a pull request that is not the work's", () => {
     expect(r.published.at(-1)).toEqual({ id: r.id, pr: { kind: "absent" } });
   });
 });
+
+describe("which pull request the watch asks about", () => {
+  it("asks about the branch for a work that holds none", () => {
+    const r = rig();
+    expect(r.works.branchWatches()[0]?.pr).toEqual({ kind: "of-branch" });
+  });
+
+  it("asks by number once it holds an open one, and says the scope moved", () => {
+    const r = rig();
+    r.watch.observedPr(r.id, reading(1));
+    expect(r.works.branchWatches()[0]?.pr).toEqual({
+      kind: "number",
+      number: 7,
+    });
+    expect(r.scope.moves).toBeGreaterThanOrEqual(1);
+  });
+
+  it("asks about the branch again once that one ended and the work was reopened", () => {
+    const r = rig();
+    r.watch.observedPr(r.id, reading(1));
+    r.watch.observedPr(r.id, reading(3, "merged"));
+    expect(r.works.branchWatches()).toEqual([]);
+    r.works.reopen(r.id);
+    expect(r.works.branchWatches()[0]?.pr).toEqual({ kind: "of-branch" });
+  });
+});

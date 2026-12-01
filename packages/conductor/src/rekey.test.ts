@@ -298,7 +298,13 @@ describe("a re-key whose root another work holds", () => {
     });
     // Its branch is asked about in the root git said, not its old folder.
     expect(r.works.branchWatches()).toEqual([
-      { work: OLD, host: "local", repo: ROOT, branch: expect.any(String) },
+      {
+        work: OLD,
+        host: "local",
+        repo: ROOT,
+        branch: expect.any(String),
+        pr: { kind: "of-branch" },
+      },
     ]);
     await drain();
     expect(r.files.ops).toEqual([]);
