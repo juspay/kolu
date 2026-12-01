@@ -99,6 +99,24 @@ describe("a work's live pull request", () => {
     expect(r.published.at(-1)).toEqual({ id: r.id, pr: null });
   });
 
+  it("is not erased by a reading of another pull request while it holds an open one", () => {
+    const r = rig();
+    r.watch.observedPr(r.id, reading(1));
+    const one = reading(1);
+    if (one.kind !== "ok") throw new Error("a resolved reading");
+    const work = r.works.get(r.id);
+
+    // A stray frame — one in flight across a re-scope — is not about this
+    // work's pull request at all.
+    r.watch.observedPr(r.id, {
+      kind: "ok",
+      value: { ...one.value, number: 9, title: "Another" },
+    });
+
+    expect(r.works.get(r.id)).toEqual(work);
+    expect(r.published.at(-1)).toEqual({ id: r.id, pr: reading(1) });
+  });
+
   it("is never kept for a work that is not open", () => {
     const r = rig();
     r.works.stop(r.id, "you");

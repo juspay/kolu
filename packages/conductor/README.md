@@ -249,8 +249,8 @@ appending what it observes.
   commit (the real CI run turning a passed rollup pending again is news; the
   next poll of the same word is not), and a PR recorded before kolu kept
   addresses learns its own (`linkPr`). A reading of a pull request this work
-  does not take is published as "the work has no PR", so another piece of
-  work's history never reaches the card. So a poll that says
+  does not take never reaches the card: a work holding an open one keeps its
+  own, and one holding none is published as having none. So a poll that says
   what kolu already knows records nothing, a restart records nothing twice,
   and a push — a new head — records a run of its own. A work with NO terminals is still watched,
   which is what makes a Conductor-merged work end: the script merges and

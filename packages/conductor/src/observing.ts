@@ -583,22 +583,31 @@ export const observing = (deps: {
     observedPr: (id, reading) => {
       const read = prReading(reading);
       const found = deps.store.get(id);
-      // THE WORK'S LIVE PR IS ITS OWN, OR IT IS NOT PUBLISHED AS ONE: a
-      // reading of a pull request this work does not take says the work has
-      // none, rather than lending the work another piece of work's history.
+      // A READING THE WORK DOES NOT TAKE IS NOT ABOUT ITS PULL REQUEST AT ALL.
+      // A work that HOLDS an open one keeps the mark and check count it has —
+      // a stray frame (one in flight across a re-scope) publishes nothing. A
+      // work that holds none is saying "it has none" honestly.
       const foreign =
         read.kind === "pr" &&
         Option.exists(
           found,
           (work) => work.state.kind === "open" && !takesPr(work, read.pr),
         );
-      deps.store.prRead(id, foreign ? { kind: "absent" } : reading);
-      if (foreign || read.kind === "unknown") return;
+      if (foreign) {
+        const holdsOpen = Option.exists(
+          found,
+          (work) => heldPr(work).kind === "open",
+        );
+        if (!holdsOpen) deps.store.prRead(id, { kind: "absent" });
+        return;
+      }
+      deps.store.prRead(id, reading);
       // WHAT THE FORGE SAID, or nothing. Every arm but `ok` is "kolu does not
       // know" — a resolve in flight, a remote no adapter serves, a `gh` that
       // would not answer — and a work must never learn its PR closed because
       // the forge stopped answering. A BROKEN reading is refused for this
       // one work, as an error: the watch goes on serving every other.
+      if (read.kind === "unknown") return;
       if (read.kind === "broken") {
         deps.log.error({ work: id, why: read.why }, "refused a PR reading");
         return;
