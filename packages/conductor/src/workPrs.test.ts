@@ -29,6 +29,9 @@ function rig() {
   return { ...r, id };
 }
 
+/** An instant after any work these tests open. */
+const CLOSED_LATER = "2999-01-01T00:00:00Z";
+
 /** The forge's answer for the branch: PR #7, open, with `landed` of three
  *  checks passed and the rest still running. */
 const reading = (
@@ -50,6 +53,7 @@ const reading = (
     mergeStateStatus: "UNKNOWN",
     headSha: "4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3",
     isDraft: false,
+    closedAt: state === "open" ? null : CLOSED_LATER,
   },
 });
 

@@ -171,6 +171,7 @@ describe("prInfoFromGhView", () => {
     mergeStateStatus: "UNKNOWN",
     headRefOid: "4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3",
     isDraft: false,
+    closedAt: null,
   };
 
   it("asks gh for review, merge state, the head commit and draft on the same view call", () => {
@@ -182,6 +183,15 @@ describe("prInfoFromGhView", () => {
     expect(GH_PR_VIEW_JSON_FIELD_LIST).toContain("headRefOid");
     // Whether it is a draft: GitHub's merge state no longer says.
     expect(GH_PR_VIEW_JSON_FIELD_LIST).toContain("isDraft");
+    // When it stopped being open — what a work reads to know it was open then.
+    expect(GH_PR_VIEW_JSON_FIELD_LIST).toContain("closedAt");
+  });
+
+  it("carries when gh says the PR closed, and null while it is open", () => {
+    expect(
+      prInfoFromGhView({ ...base, closedAt: "2026-09-11T23:15:28Z" }).closedAt,
+    ).toBe("2026-09-11T23:15:28Z");
+    expect(prInfoFromGhView(base).closedAt).toBe(null);
   });
 
   it("carries gh's isDraft through verbatim", () => {
@@ -224,6 +234,7 @@ describe("prInfoFromGhView", () => {
       mergeStateStatus: "CLEAN",
       headSha: "4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3",
       isDraft: false,
+      closedAt: null,
     });
   });
 

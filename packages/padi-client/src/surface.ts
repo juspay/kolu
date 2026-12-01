@@ -881,8 +881,16 @@ export * from "./transcriptSchema.ts";
  *  and `autoRecoveredWhy` (`no-answer` / `not-listening` /
  *  `lost-on-reconnect`), set together with `autoRecoveredAt`. Two optional keys
  *  on one arm: an older padi omits both, and a newer reader treats their
- *  absence as it always did. */
-export const PADI_SURFACE_VERSION = "7.15";
+ *  absence as it always did.
+ *
+ *  7.16 (additive · minor) — A PULL REQUEST SAYS WHEN IT CLOSED. The forge's
+ *  `PrInfo` gains `closedAt`: the instant it stopped being open, as the forge
+ *  spells it, or `null` while it is open. It is what tells a work whether a
+ *  merged or closed pull request was open during that work. A decoding
+ *  default of `null`: a 7.15 frame, and an older saved session, read as "not
+ *  said", so no state rung is needed. A new field on an emitted value with a
+ *  decoding default — the 7.12 class: a minor. */
+export const PADI_SURFACE_VERSION = "7.16";
 
 /** The `version` cell payload — padi's self-declared surface contract version. */
 export const PadiVersionSchema = Schema.Struct({

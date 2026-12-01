@@ -51,6 +51,7 @@ const PR = (): PrInfo => ({
   mergeStateStatus: "UNKNOWN",
   headSha: null,
   isDraft: false,
+  closedAt: null,
 });
 
 /** THE TOOLTIP A PERSON READS, built from the fixture's own numbers. */

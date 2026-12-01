@@ -65,6 +65,7 @@ const PR: PrInfo = {
   mergeStateStatus: "UNKNOWN",
   headSha: null,
   isDraft: false,
+  closedAt: null,
 };
 
 /** A terminal in the same repository on the same branch, as the Dock sees it. */

@@ -19,7 +19,7 @@ describe("PrInfo wire format", () => {
   const decode = Schema.decodeUnknownSync(PrInfoSchema);
   const encode = Schema.encodeSync(PrInfoSchema);
 
-  it("encodes number/title/url/state/checks/checkRuns/reviewDecision/mergeStateStatus/headSha/isDraft in that key order", () => {
+  it("encodes number/title/url/state/checks/checkRuns/reviewDecision/mergeStateStatus/headSha/isDraft/closedAt in that key order", () => {
     const pr: PrInfo = {
       number: 148,
       title: "Decomplect PR resolution state",
@@ -34,6 +34,7 @@ describe("PrInfo wire format", () => {
       mergeStateStatus: "BLOCKED",
       headSha: "4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3",
       isDraft: true,
+      closedAt: null,
     };
     expect(JSON.stringify(encode(pr))).toBe(
       '{"number":148,"title":"Decomplect PR resolution state",' +
@@ -42,7 +43,8 @@ describe("PrInfo wire format", () => {
         '{"name":"ci::biome@x86_64-linux","outcome":"fail"},' +
         '{"name":"ci::unit@x86_64-linux","outcome":"pass"}],' +
         '"reviewDecision":"CHANGES_REQUESTED","mergeStateStatus":"BLOCKED",' +
-        '"headSha":"4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3","isDraft":true}',
+        '"headSha":"4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3","isDraft":true,' +
+        '"closedAt":null}',
     );
   });
 
@@ -61,12 +63,13 @@ describe("PrInfo wire format", () => {
       mergeStateStatus: "UNKNOWN",
       headSha: null,
       isDraft: false,
+      closedAt: null,
     };
     expect(JSON.stringify(encode(pr))).toBe(
       '{"number":1,"title":"t","url":"https://example.invalid/pull/1",' +
         '"state":"merged","checks":null,"checkRuns":[],' +
         '"reviewDecision":null,"mergeStateStatus":"UNKNOWN","headSha":null,' +
-        '"isDraft":false}',
+        '"isDraft":false,"closedAt":null}',
     );
   });
 
@@ -94,6 +97,7 @@ describe("PrInfo wire format", () => {
       mergeStateStatus: null,
       headSha: null,
       isDraft: false,
+      closedAt: null,
     });
   });
 
@@ -111,7 +115,7 @@ describe("PrInfo wire format", () => {
         '"url":"https://example.invalid/pull/7","state":"open",' +
         '"checks":"pending","checkRuns":[],' +
         '"reviewDecision":null,"mergeStateStatus":null,"headSha":null,' +
-        '"isDraft":false}',
+        '"isDraft":false,"closedAt":null}',
     );
   });
 
@@ -144,12 +148,14 @@ describe("PrInfo wire format", () => {
       mergeStateStatus: "CLEAN",
       headSha: "4f21a9c",
       isDraft: true,
+      closedAt: "2026-09-11T23:15:28Z",
     });
     expect(decoded.checkRuns).toEqual([{ name: "gate", outcome: "pass" }]);
     expect(decoded.reviewDecision).toBe("APPROVED");
     expect(decoded.mergeStateStatus).toBe("CLEAN");
     expect(decoded.headSha).toBe("4f21a9c");
     expect(decoded.isDraft).toBe(true);
+    expect(decoded.closedAt).toBe("2026-09-11T23:15:28Z");
   });
 
   it("rejects an unknown state / outcome rather than defaulting it", () => {
@@ -298,6 +304,7 @@ describe("prResultEqual", () => {
     mergeStateStatus: "UNKNOWN",
     headSha: "4f21a9c",
     isDraft: true,
+    closedAt: null,
   };
   const ok: PrResult = { kind: "ok", value: pr };
 
@@ -334,6 +341,9 @@ describe("prResultEqual", () => {
     // MARKED READY: often the only thing that moves, and the news a
     // consumer waiting for review must not lose to the dedup.
     { field: "isDraft", value: false },
+    // WHEN IT ENDED is news of its own: a work reads it to decide whether the
+    // pull request was open during that work.
+    { field: "closedAt", value: "2026-09-11T23:15:28Z" },
   ] as const)("detects different $field", ({ field, value }) => {
     expect(
       prResultEqual(ok, { kind: "ok", value: { ...pr, [field]: value } }),

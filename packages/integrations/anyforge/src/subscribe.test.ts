@@ -196,6 +196,7 @@ describe("subscribePr", () => {
           mergeStateStatus: "UNKNOWN",
           headSha: null,
           isDraft: false,
+          closedAt: null,
         },
       };
       deferred.get("B")?.({ ...prB });
@@ -213,6 +214,7 @@ describe("subscribePr", () => {
           mergeStateStatus: "UNKNOWN",
           headSha: null,
           isDraft: false,
+          closedAt: null,
         },
       });
       await settle();
@@ -263,6 +265,7 @@ describe("subscribePr", () => {
           mergeStateStatus: "UNKNOWN",
           headSha: null,
           isDraft: false,
+          closedAt: null,
         },
       });
       await settle();
@@ -348,6 +351,7 @@ describe("subscribePr", () => {
           mergeStateStatus: "UNKNOWN",
           headSha: null,
           isDraft: false,
+          closedAt: null,
         },
       };
       deferred.get(remoteB)?.({ ...prB });
@@ -365,6 +369,7 @@ describe("subscribePr", () => {
           mergeStateStatus: "UNKNOWN",
           headSha: null,
           isDraft: false,
+          closedAt: null,
         },
       });
       await settle();

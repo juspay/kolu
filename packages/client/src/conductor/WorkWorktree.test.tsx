@@ -69,6 +69,7 @@ const INFO: PrInfo = {
   mergeStateStatus: "UNKNOWN",
   headSha: null,
   isDraft: false,
+  closedAt: null,
 };
 
 /** #412 as the work's own PR — its timeline names it. */

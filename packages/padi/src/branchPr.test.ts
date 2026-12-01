@@ -72,6 +72,7 @@ const statePr = (over: {
   number: number;
   state: "OPEN" | "CLOSED" | "MERGED";
   checks?: ReadonlyArray<{ name: string; conclusion: string }>;
+  closedAt?: string;
 }): void => {
   fs.writeFileSync(
     path.join(repo, ".kolu-pr.json"),
@@ -90,6 +91,7 @@ const statePr = (over: {
       mergeStateStatus: "UNKNOWN",
       headRefOid: HEAD,
       isDraft: false,
+      closedAt: over.closedAt ?? null,
     }),
   );
 };
@@ -161,6 +163,36 @@ describe("the pull request of a branch", () => {
     // adapter classifies it as "no PR can exist here" rather than as a
     // failure — which is a reading a work's timeline learns nothing from.
     expect(await firstFrame("fix-the-parser")).toEqual({ kind: "absent" });
+  });
+
+  it("says when a merged pull request closed", async () => {
+    statePr({
+      number: 181,
+      state: "MERGED",
+      closedAt: "2026-09-11T23:15:28Z",
+    });
+    expect(await firstFrame("fix-the-parser")).toMatchObject({
+      kind: "ok",
+      value: { number: 181, closedAt: "2026-09-11T23:15:28Z" },
+    });
+  });
+
+  it("answers the name's old pull request for a branch that does not exist", async () => {
+    // THE FAULT, pinned at the lookup: a branch name that an old, long-merged
+    // pull request had used is answered with that pull request, even though no
+    // branch of that name exists here. A later stage turns this over.
+    statePr({
+      number: 41,
+      state: "MERGED",
+      closedAt: "2026-09-11T23:15:28Z",
+    });
+    expect(await firstFrame("reused-name")).toMatchObject({
+      kind: "ok",
+      value: { number: 41, state: "merged" },
+    });
+    expect(fs.readFileSync(path.join(repo, ".kolu-gh-argv"), "utf8")).toMatch(
+      /^pr view reused-name --json /,
+    );
   });
 
   it("says UNSUPPORTED for a remote no adapter serves, without asking gh", async () => {

@@ -87,6 +87,7 @@ const PR = (): PrInfo => ({
   mergeStateStatus: "UNKNOWN",
   headSha: null,
   isDraft: false,
+  closedAt: null,
 });
 
 const CWD = "/code/r";

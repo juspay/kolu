@@ -497,7 +497,7 @@ describe("padi's own migration ladder", () => {
     };
     const saysDraft = {
       kind: "ok",
-      value: { ...oldOk.value, number: 8, isDraft: true },
+      value: { ...oldOk.value, number: 8, isDraft: true, closedAt: null },
     };
     const unavailable = {
       kind: "unavailable",

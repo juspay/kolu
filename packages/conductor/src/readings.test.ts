@@ -369,6 +369,7 @@ describe("what a pull request reading says about checks and merging", () => {
         mergeStateStatus,
         headSha: "4c3f17ea2",
         isDraft,
+        closedAt: null,
       },
     });
     if (read.kind !== "pr") throw new Error(`no PR: ${read.kind}`);

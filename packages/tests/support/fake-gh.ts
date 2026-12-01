@@ -105,6 +105,10 @@ export function statePullRequest(repoRoot: string, pr: PrFixture): void {
     // gh's own boolean; GitHub still answers `mergeStateStatus` for a draft
     // as if it were ready, so the two are set apart here as they are there.
     isDraft: pr.draft ?? false,
+    // When it stopped being open: gh answers it on every view, `null` while
+    // the PR is open. A fixture that says a PR closed gets a closing instant,
+    // which a work reads against when it was opened.
+    closedAt: pr.state === "open" ? null : new Date().toISOString(),
   };
   fs.writeFileSync(
     path.join(repoRoot, PR_FIXTURE_FILE),

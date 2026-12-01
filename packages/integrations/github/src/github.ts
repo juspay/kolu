@@ -122,6 +122,9 @@ export const GH_PR_VIEW_JSON_FIELD_LIST = [
   // WHETHER THE PR IS A DRAFT. GitHub retired `mergeStateStatus: DRAFT` in
   // 2021 for this field: a draft with green checks now answers `CLEAN`.
   "isDraft",
+  // WHEN IT STOPPED BEING OPEN. The forge's instant is the only evidence a
+  // work has that a merged or closed PR was open during that work.
+  "closedAt",
 ] as const;
 
 export const GH_PR_VIEW_JSON_FIELDS = GH_PR_VIEW_JSON_FIELD_LIST.join(",");
@@ -141,6 +144,9 @@ export type GhPrViewJson = {
   headRefOid: string;
   /** gh's own boolean. Required: a `gh` answer without it is refused. */
   isDraft: boolean;
+  /** When the PR stopped being open, as gh spells the instant — JSON `null`
+   *  while it is open. */
+  closedAt: string | null;
 };
 
 type GhPrViewJsonKeysMatch =
@@ -190,6 +196,8 @@ export function prInfoFromGhView(data: GhPrViewJson): PrInfo {
     // Strict, like the merge state: a `gh` answer that does not say whether
     // the PR is a draft throws rather than reading as "ready".
     isDraft: decodeIsDraft(data.isDraft),
+    // WHEN IT ENDED, in the forge's own spelling; `null` while it is open.
+    closedAt: data.closedAt ?? null,
   };
 }
 

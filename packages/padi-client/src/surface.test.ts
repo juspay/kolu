@@ -191,7 +191,9 @@ describe("padiSurface contract", () => {
     // its own dialogs — a value added to an emitted union: a minor.
     // 7.15 ADDS `slowSince` and `autoRecoveredWhy` to the `connected` daemon
     // status — two optional keys on one arm: a minor.
-    expect(PADI_SURFACE_VERSION).toBe("7.15");
+    // 7.16 ADDS `closedAt` to the forge's `PrInfo`, decoding to `null` when an
+    // older padi omits it — a field on an emitted value: a minor.
+    expect(PADI_SURFACE_VERSION).toBe("7.16");
     expect(DEFAULT_PADI_VERSION.contractVersion).toBe(PADI_SURFACE_VERSION);
     expect(
       Schema.decodeUnknownSync(PadiVersionSchema)(DEFAULT_PADI_VERSION),

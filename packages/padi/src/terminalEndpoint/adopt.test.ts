@@ -66,6 +66,7 @@ const sentinel: SavedActiveTerminal = {
       mergeStateStatus: "UNKNOWN",
       headSha: null,
       isDraft: false,
+      closedAt: null,
     },
   },
   restoreTarget: {

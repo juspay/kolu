@@ -287,6 +287,7 @@ describe("the PR the work's own watch reads", () => {
           mergeStateStatus: null,
           headSha: null,
           isDraft: false,
+          closedAt: null,
         },
       }).kind,
     ).toBe("broken");

@@ -2639,6 +2639,7 @@ const forgeSays = (over: {
   checks?: "pending" | "pass" | "fail" | null;
   failing?: ReadonlyArray<string>;
   head?: string | null;
+  closedAt?: string | null;
 }): PrResult => ({
   kind: "ok",
   value: {
@@ -2656,8 +2657,17 @@ const forgeSays = (over: {
     mergeStateStatus: "CLEAN",
     headSha: over.head === undefined ? HEAD : over.head,
     isDraft: false,
+    closedAt:
+      over.closedAt !== undefined
+        ? over.closedAt
+        : (over.state ?? "open") === "open"
+          ? null
+          : CLOSED_LATER,
   },
 });
+
+/** An instant after any work these tests open. */
+const CLOSED_LATER = "2999-01-01T00:00:00Z";
 
 /** The commit a check reading is about. */
 const HEAD = "4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3";

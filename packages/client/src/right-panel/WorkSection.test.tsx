@@ -375,6 +375,7 @@ describe("WorkSection PR and CI", () => {
         mergeStateStatus: "CLEAN",
         headSha: null,
         isDraft: false,
+        closedAt: null,
       },
     },
   });
@@ -402,6 +403,7 @@ describe("WorkSection PR and CI", () => {
         mergeStateStatus: "BLOCKED",
         headSha: null,
         isDraft: false,
+        closedAt: null,
       },
     },
   });
@@ -487,6 +489,7 @@ describe("WorkSection PR and CI", () => {
           mergeStateStatus: "CLEAN",
           headSha: null,
           isDraft: false,
+          closedAt: null,
         },
       },
     });
