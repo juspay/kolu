@@ -44,7 +44,8 @@ export interface WatchGit {
  *
  *  Read from the WORK, not from a member: a work is a branch on a machine, so
  *  kolu asks that host for the pull request of that branch in that repository
- *  for as long as the work is open, whether or not any terminal is left
+ *  for as long as the work is open, and once it holds one, for that pull
+ *  request by number, whether or not any terminal is left
  *  (`readings.ts`'s {@link prReading} folds padi's reading into this). What
  *  becomes an EVENT is decided against the work's own timeline (`kolu-work`'s
  *  `prOf`: what it last said about this PR at this commit), never against the

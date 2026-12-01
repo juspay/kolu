@@ -3,10 +3,10 @@
  * which know nothing about terminals or streams. The one place their format is
  * spelled, so the diagnostics answer names every asker the same way.
  *
- * A Conductor work is named by its BRANCH: padi cannot see a work id (it stops
- * at kolu-server), and a work is keyed `(host, repo, branch)`, so the
- * `pullRequest` and `branchCheckout` streams' branch identifies it without
- * widening the wire.
+ * A Conductor work is named by its BRANCH, or by the NUMBER of the pull
+ * request it holds: padi cannot see a work id (it stops at kolu-server), and a
+ * work is keyed `(host, repo, branch)`, so its branch — and the number it asks
+ * when it holds one — identifies it without widening the wire.
  */
 
 import type { PullRequestAsk } from "@kolu/padi-client/surface";

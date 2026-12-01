@@ -1,9 +1,10 @@
 /** A WORK'S PULL REQUEST, LIVE — and the one module in the conductor's faces
  *  that may unwrap a forge reading.
  *
- *  A work's PR is its branch's. kolu-server's watch asks the host for the PR
- *  of the work's own `(repo, branch)` and publishes the answer under the
- *  work's id (the `workPrs` collection). Nothing here reads a member
+ *  A work's PR is its own. kolu-server's watch asks the host for the pull
+ *  request of the work's branch, or the one the work holds by number, and
+ *  publishes the work's own pull request under its id (the `workPrs`
+ *  collection), or that it has none. Nothing here reads a member
  *  terminal's record: a terminal may stand on any branch, and the PR it
  *  carries is that branch's.
  *

@@ -53,7 +53,9 @@ export interface ForgeAdapter<
    *  are classified into the `PrResult` variants (`absent` for "no PR can
    *  exist here", `unavailable` with this adapter's typed source `S` for
    *  everything actionable). A concrete forge resolver's outcomes are thus
-   *  `ok` / `absent` / `unavailable`; the `unsupported` member is reserved
+   *  `ok` / `absent` / `pending` / `unavailable` — a checked-out ask answers
+   *  `pending` when the folder left the branch while it was asked; the
+   *  `unsupported` member is reserved
    *  for the dispatch layer ("no adapter for this remote") and must never be
    *  returned by a real adapter's `resolve`. */
   resolve(
