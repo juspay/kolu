@@ -513,16 +513,6 @@ describe("the PR the work's own watch reads", () => {
     expect(prEvents(stopped, pr({ state: "open" }), AT)).toBe(stopped);
   });
 
-  it("follows the branch: a number the timeline has not got is an opening", () => {
-    // One reader, asking the forge about THIS branch — so a different number
-    // is not a second opinion, it is the next pull request on the branch.
-    const first = prEvents(work(), pr(), AT);
-    const next = prEvents(first, pr({ number: 9, title: "Other" }), AT);
-    expect(Option.map(prOf(next), (one) => one.number)).toEqual(Option.some(9));
-    expect(kinds(next).filter((kind) => kind === "pr-opened")).toHaveLength(2);
-    expect(prEvents(next, pr({ number: 9, title: "Other" }), AT)).toBe(next);
-  });
-
   // THE PROPERTY: an observation is a question about what the timeline
   // already says, so a reading the timeline already says adds nothing — the
   // next poll, or the first look after a restart. A deterministic sweep

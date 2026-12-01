@@ -44,7 +44,9 @@ import {
   holdingOf,
   handsOver,
   hostOf,
+  heldPr,
   type MergeState,
+  openSince,
   prEnded,
   prOf,
   type PrReading,
@@ -160,16 +162,66 @@ const sameMerge = (a: MergeState, b: MergeState): boolean => {
   }
 };
 
+/** WHETHER A WORK THAT HOLDS NO OPEN PULL REQUEST TAKES THIS ONE UP: one
+ *  that is open on its branch; or one that is merged or closed and that the
+ *  forge says ended at or after the work was last opened — it was open
+ *  during this work, and nobody happened to be looking. One that ended
+ *  before is another piece of work's history; one the reading does not time
+ *  says nothing. */
+const takesUp = (work: Work, pr: WatchPr): boolean => {
+  switch (pr.state.kind) {
+    case "open":
+      return true;
+    case "merged":
+    case "closed":
+      return (
+        pr.state.ended.kind === "at" &&
+        Date.parse(pr.state.ended.at) >= Date.parse(openSince(work))
+      );
+    default:
+      return pr.state satisfies never;
+  }
+};
+
+/** WHETHER THIS READING IS ABOUT THE WORK'S PULL REQUEST.
+ *
+ *  A work HOLDS one pull request, by number. A branch identifies a pull
+ *  request only while that pull request is open: once it is merged or
+ *  closed the name is free, and the forge still answers the old one for it.
+ *  So the branch is used to FIND a pull request, never to keep one:
+ *
+ *  - while the one it holds is open, only that number is its own;
+ *  - one it held that has ended is still its own, as its past;
+ *  - otherwise it takes one up by {@link takesUp}. */
+const takesPr = (work: Work, pr: WatchPr): boolean => {
+  const held = heldPr(work);
+  switch (held.kind) {
+    case "open":
+      return held.pr.number === pr.number;
+    case "ended":
+      return held.pr.number === pr.number || takesUp(work, pr);
+    case "none":
+      return takesUp(work, pr);
+    default:
+      return held satisfies never;
+  }
+};
+
 /** THE PR, as the timeline learns it — ONE pull request, observed ONCE, by the
  *  WORK.
  *
- *  A WORK HAS ONE PULL REQUEST, and kolu reads it where it lives: the branch.
- *  The reading comes from the work's own watch (`readings.ts`'s `prReading`
- *  over padi's `pullRequest` stream for `(repo, branch)`), so there is one
- *  reader, no member has to exist for the work to learn that its PR was
- *  merged, and the ping-pong two out-of-phase terminal sensors wrote between
- *  them (juspay/kolu#2376: 429 of one real work's 465 events) has no source
- *  left.
+ *  A WORK HOLDS ONE PULL REQUEST, by number, and kolu reads it where it
+ *  lives: the branch. The reading comes from the work's own watch
+ *  (`readings.ts`'s `prReading` over padi's `pullRequest` stream for
+ *  `(repo, branch)`), so there is one reader, no member has to exist for the
+ *  work to learn that its PR was merged, and the ping-pong two out-of-phase
+ *  terminal sensors wrote between them (juspay/kolu#2376: 429 of one real
+ *  work's 465 events) has no source left.
+ *
+ *  WHICH READING IS THIS WORK'S is {@link takesPr}: the branch only FINDS a
+ *  pull request, and while one is held only its number can move the work.
+ *  Another pull request from the same head is not this work's, and neither is
+ *  an old one on a reused branch name.
  *
  *  A CHECK EVENT IS ABOUT A COMMIT, and one is recorded when the rollup's
  *  word CHANGES for that PR at that commit — the same rule the merge answer
@@ -196,13 +248,13 @@ export const prEvents = (work: Work, pr: WatchPr, at: string): Work => {
   // A finished work learns nothing from the forge: it is not even watched,
   // and Reopen is the one way back.
   if (work.state.kind === "ended") return work;
+  // NOT THIS WORK'S: nothing is recorded and nothing ends.
+  if (!takesPr(work, pr)) return work;
   let next = work;
-  // THE FORGE'S ANSWER FOR THIS BRANCH IS THIS WORK'S PULL REQUEST. A number
-  // the timeline has not got yet is a PR opening — the first one, or the next
-  // one on a branch whose last was closed while kolu was not looking. Its
-  // address is kept with it, so the number is a link for as long as the
-  // work is kept; a PR recorded before kolu kept addresses learns its own
-  // from the first reading that has it (`linkPr`).
+  // THE WORK'S OWN PULL REQUEST, taken up or already held. Its address is
+  // kept with it, so the number is a link for as long as the work is kept; a
+  // PR recorded before kolu kept addresses learns its own from the first
+  // reading that has it (`linkPr`).
   if (!Option.exists(prOf(next), (one) => one.number === pr.number)) {
     next = recordEvent(next, {
       at,
@@ -529,24 +581,28 @@ export const observing = (deps: {
       deps.flush();
     },
     observedPr: (id, reading) => {
-      // THE LIVE PR, published FIRST and whatever it says: the card's mark
-      // and its check count move with every reading, including the ones
-      // that record nothing on the timeline below (the same word, more
-      // checks landed). It is the work's own branch's answer — the one
-      // source of a work's live PR.
-      deps.store.prRead(id, reading);
+      const read = prReading(reading);
+      const found = deps.store.get(id);
+      // THE WORK'S LIVE PR IS ITS OWN, OR IT IS NOT PUBLISHED AS ONE: a
+      // reading of a pull request this work does not take says the work has
+      // none, rather than lending the work another piece of work's history.
+      const foreign =
+        read.kind === "pr" &&
+        Option.exists(
+          found,
+          (work) => work.state.kind === "open" && !takesPr(work, read.pr),
+        );
+      deps.store.prRead(id, foreign ? { kind: "absent" } : reading);
+      if (foreign || read.kind === "unknown") return;
       // WHAT THE FORGE SAID, or nothing. Every arm but `ok` is "kolu does not
       // know" — a resolve in flight, a remote no adapter serves, a `gh` that
       // would not answer — and a work must never learn its PR closed because
       // the forge stopped answering. A BROKEN reading is refused for this
       // one work, as an error: the watch goes on serving every other.
-      const read = prReading(reading);
-      if (read.kind === "unknown") return;
       if (read.kind === "broken") {
         deps.log.error({ work: id, why: read.why }, "refused a PR reading");
         return;
       }
-      const found = deps.store.get(id);
       if (Option.isNone(found)) return;
       const work = found.value;
       // A READING MOVES A WORK IN PROGRESS, and nothing else (`prEvents`).
