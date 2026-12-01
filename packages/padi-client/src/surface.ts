@@ -889,7 +889,13 @@ export * from "./transcriptSchema.ts";
  *  merged or closed pull request was open during that work. A decoding
  *  default of `null`: a 7.15 frame, and an older saved session, read as "not
  *  said", so no state rung is needed. A new field on an emitted value with a
- *  decoding default — the 7.12 class: a minor. */
+ *  decoding default — the 7.12 class: a minor.
+ *
+ *  And the `pullRequest` stream's input changes shape: the branch becomes an
+ *  `ask` — the pull request of a branch, found from its checkout, or one
+ *  pull request by number. A reshaped procedure input is the 4.5 class:
+ *  still a minor, because convergence drains the mismatched peer before it
+ *  speaks. A branch checked out nowhere on the host answers `pending`. */
 export const PADI_SURFACE_VERSION = "7.16";
 
 /** The `version` cell payload — padi's self-declared surface contract version. */
@@ -2419,6 +2425,19 @@ export const PadiBackupsRestoreInputSchema = Schema.Struct({
   ...PadiSessionRestoreInputSchema.fields,
 });
 
+/** WHICH PULL REQUEST a `pullRequest` subscription asks about: the one of a
+ *  BRANCH — found from the folder that branch is checked out in, so the
+ *  forge's tool maps it to its remote counterpart — or ONE pull request by
+ *  number, for a subscriber that already holds one. */
+export const PullRequestAskSchema = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("of-branch"),
+    branch: Schema.String,
+  }),
+  Schema.Struct({ kind: Schema.Literal("number"), number: Schema.Int }),
+]);
+export type PullRequestAsk = typeof PullRequestAskSchema.Type;
+
 // ── The surface ───────────────────────────────────────────────────────────
 
 export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
@@ -2686,23 +2705,31 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
       inputSchema: FsFileInputSchema,
       outputSchema: RepoChangePulseSchema,
     },
-    /** THE PULL REQUEST OF A BRANCH, as this host reads it — the forge reading
-     *  for `branch` in the repository at `repoPath`, snapshot-then-changes: the
-     *  first frame is the reading as it stands, every later frame is a reading
-     *  that CHANGED (a check that went green, a merge, a close).
+    /** WHICH PULL REQUEST a `pullRequest` subscription asks about.
      *
-     *  The same value a terminal's record carries in its `pr` field, from the
-     *  same watcher (`anyforge`'s `subscribePr` over the host's forge dispatch,
-     *  30 s), because it is the same question — only asked about the branch
-     *  rather than about whoever happens to be sitting in it. A reading that is
-     *  not `ok` is padi saying it does not know (`pending` while a resolve is in
-     *  flight, `unsupported` for a remote no adapter serves, `unavailable` with
-     *  the forge's own reason), never "there is no pull request". VALUE-forwarded:
-     *  each frame is the whole current reading, so a rebind replays it. */
+     *  `of-branch`: the pull request of a BRANCH in a REPOSITORY on this host —
+     *  asked from the folder that branch is checked out in, so the forge's own
+     *  tool maps the local branch to its remote counterpart (tracking, a push
+     *  remote, a fork). A branch checked out nowhere here answers `pending`:
+     *  there is no folder to ask from, so kolu does not know.
+     *
+     *  `number`: one pull request, from the repository, for a subscriber that
+     *  already holds one — no branch name can answer for it.
+     *
+     *  Snapshot-then-changes either way: the first frame is the reading as it
+     *  stands, every later frame a reading that CHANGED (a check that went
+     *  green, a merge, a close). The same value a terminal's record carries in
+     *  its `pr` field, from the same watcher (`anyforge`'s `subscribePr` over
+     *  the host's forge dispatch, 30 s). A reading that is not `ok` is padi
+     *  saying it does not know (`pending` while a resolve is in flight or the
+     *  branch is checked out nowhere, `unsupported` for a remote no adapter
+     *  serves, `unavailable` with the forge's own reason), never "there is no
+     *  pull request". VALUE-forwarded: each frame is the whole current reading,
+     *  so a rebind replays it. */
     pullRequest: {
       inputSchema: Schema.Struct({
         repoPath: Schema.String,
-        branch: Schema.String,
+        ask: PullRequestAskSchema,
       }),
       outputSchema: PrResultSchema,
     },

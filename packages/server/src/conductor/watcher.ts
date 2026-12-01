@@ -411,7 +411,7 @@ export function startConductorWatcher(deps: {
           Stream.map(
             padi.surface.pullRequest.get({
               repoPath: one.repo,
-              branch: one.branch,
+              ask: { kind: "of-branch", branch: one.branch },
             }),
             (pr): WatchFrame => ({ kind: "pr", work: one.work, pr }),
           ),
