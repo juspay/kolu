@@ -66,6 +66,16 @@
  * rather than an attempt count: a host that is down is retried forever,
  * quietly, because the terminal being watched is still there when it comes back.
  *
+ * THE WATCH ITSELF CANNOT END while kolu-server runs. A leg's retry sees only
+ * failures, and a stream can also end with an INTERRUPT nobody downstream
+ * asked for — a held-open stream over a link kolu cycled on purpose did exactly
+ * that, and the whole watch went with it, silently, for hours. So the watch is
+ * a loop whose only exit is {@link ConductorWatcher.dispose}: any other ending —
+ * success, failure, defect or interrupt — is said at `error` with its cause, and
+ * the whole watch re-opens after the same delay, re-reading the scope and every
+ * leg. The re-open leads with snapshots and a member rings on its level, not on
+ * an edge, so an agent that stopped while the watch was down is found.
+ *
  * ## What it refuses to say
  *
  * A reading is produced ONLY for a ref on a CONNECTED host. A host that is not
@@ -256,9 +266,9 @@ export function startConductorWatcher(deps: {
 }): ConductorWatcher {
   const { hosts, conductor, log } = deps;
 
-  /** Pushes a scope move into the stream below — `null` until the stream is
-   *  running. A move that lands in that gap is not lost: the stream's first
-   *  act is to READ the scope, so it opens on whatever it says by then. */
+  /** Pushes a scope move into the stream that is running NOW — `null` between
+   *  generations. A move that lands in that gap is not lost: each generation's
+   *  first act is to READ the scope, so it opens on whatever it says by then. */
   let moved: (() => void) | null = null;
   const moves = Stream.callback<void>((queue) =>
     Effect.gen(function* () {
@@ -266,12 +276,15 @@ export function startConductorWatcher(deps: {
       // reason the roster's own stream states: a stream that only spoke on
       // CHANGE would never open a leg at boot.
       Queue.offerUnsafe(queue, undefined);
-      moved = () => {
+      const mine = (): void => {
         Queue.offerUnsafe(queue, undefined);
       };
+      moved = mine;
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
-          moved = null;
+          // Only this generation's own trigger is withdrawn — never one a
+          // newer generation has armed since.
+          if (moved === mine) moved = null;
         }),
       );
     }),
@@ -282,14 +295,13 @@ export function startConductorWatcher(deps: {
    *  `memberRefs` reads the saved works, and a store this build cannot decode
    *  raises `UnreadablePersisted` (round 3's recovery screen is what answers
    *  that, elsewhere). Every read below runs inside the stream that IS the
-   *  watch, where a throw is a DEFECT: it killed the whole fiber, and nothing
-   *  re-opens it — "nothing will wake the Conductor until kolu-server
-   *  restarts", observed in an e2e whose store was deliberately seeded
-   *  unreadable. An unreadable store means kolu does not know who the members
-   *  are, which is exactly a watch with nothing to watch: no legs, no readings,
-   *  nothing concluded about anybody's terminals. Said once per generation
-   *  rather than swallowed, and it re-reads on the next membership move — so
-   *  the recovery that fixes the store also revives the watch. */
+   *  watch, where a throw is a DEFECT that ends a whole generation of it —
+   *  observed in an e2e whose store was deliberately seeded unreadable. An
+   *  unreadable store means kolu does not know who the members are, which is
+   *  exactly a watch with nothing to watch: no legs, no readings, nothing
+   *  concluded about anybody's terminals. Said once per generation rather than
+   *  swallowed, and it re-reads on the next membership move — so the recovery
+   *  that fixes the store also revives the watch. */
   const memberRefs = (): readonly string[] => {
     try {
       return conductor().memberRefs();
@@ -331,9 +343,9 @@ export function startConductorWatcher(deps: {
       branchWatches().map((one) => [one.host, one.repo, one.branch, one.pr]),
     ]);
 
-  /** The moves that are actually a different watch. The FIRST one always
-   *  passes — nothing has been opened yet, and `moves` leads with the current
-   *  scope so a boot opens its legs. */
+  /** The moves that are actually a different watch. The FIRST one of each
+   *  generation always passes — `openedScope` is reset when a generation
+   *  opens, and `moves` leads with the current scope so its legs open. */
   let openedScope: string | null = null;
   const scopeMoves = Stream.filter(moves, () => {
     const now = scopeOf();
@@ -476,48 +488,55 @@ export function startConductorWatcher(deps: {
   // pull request). A reading about a ref that has just left its work — or
   // about a work that has just ended — is ordinary: the legs re-open
   // asynchronously, and the conversation drops it.
-  //
-  // A leg's own failure is retried above, so the only way this fiber ends on
-  // its own is a DEFECT — a throw out of `observe` or the fold. Nothing re-opens
-  // it after that, and a watch that is gone means a Conductor nobody wakes, so
-  // it is said at `error` with its cause rather than ending in silence.
+  const generation = Stream.runForEach(legs, ([, frame]) =>
+    Effect.sync(() => {
+      if (frame.kind === "pr") {
+        conductor().observedPr(frame.work, frame.pr);
+        return;
+      }
+      if (frame.kind === "checkout") {
+        conductor().observedCheckout(frame.work, frame.checkout);
+        return;
+      }
+      const seen = readingsOf(frame.view);
+      if (seen.length > 0) conductor().observe(seen);
+    }),
+  );
+
+  // THE LOOP WHOSE ONLY EXIT IS `dispose()`. Each generation runs in a CHILD
+  // fiber whose exit is awaited, so an interrupt that comes UP through a stream
+  // (a held-open read over a link that was cycled) and one aimed AT the child
+  // are both an exit this loop reads, rather than one that ends it. `dispose`
+  // interrupts the loop itself, which takes the child with it.
+  let disposing = false;
   const fiber = Effect.runFork(
-    Effect.onExit(
-      Stream.runForEach(legs, ([, frame]) =>
-        Effect.sync(() => {
-          if (frame.kind === "pr") {
-            conductor().observedPr(frame.work, frame.pr);
-            return;
-          }
-          if (frame.kind === "checkout") {
-            conductor().observedCheckout(frame.work, frame.checkout);
-            return;
-          }
-          const seen = readingsOf(frame.view);
-          if (seen.length > 0) conductor().observe(seen);
-        }),
-      ),
-      (exit) =>
-        Effect.sync(() => {
-          if (exit._tag === "Success" || Cause.hasInterruptsOnly(exit.cause))
-            return;
-          log.error(
-            { err: Cause.squash(exit.cause) },
-            "kolu-server: the conductor's watch died — nothing will wake the Conductor until kolu-server restarts",
-          );
-        }),
-    ),
+    Effect.gen(function* () {
+      for (;;) {
+        openedScope = null;
+        const child = yield* Effect.forkChild(generation);
+        const exit = yield* Fiber.await(child);
+        if (disposing) return;
+        log.error(
+          exit._tag === "Success"
+            ? { ended: "with no error" }
+            : { cause: Cause.pretty(exit.cause) },
+          `kolu-server: the conductor's watch stopped though nobody asked it to — re-opening every host's reads in ${REOPEN_DELAY_MS}ms`,
+        );
+        yield* Effect.sleep(REOPEN_DELAY_MS);
+      }
+    }),
   );
 
   return {
     scopeMoved: () => moved?.(),
     dispose: async () => {
-      // One interrupt for the whole watch: every leg and the host-map
-      // subscription under them are this fiber's scope. It is AWAITED
-      // so a shutdown does not race the streams it is ending, and an interrupt
-      // that itself FAILS is said out loud — the process is on its way out and
-      // there is nobody left to throw at, so the log is the only place a
-      // teardown that did not go cleanly can be read afterwards.
+      // One interrupt for the whole watch: the loop, the generation it is
+      // running, every leg and the host-map subscription under them. It is
+      // AWAITED so a shutdown does not race the streams it is ending, and an
+      // interrupt that itself FAILS is said out loud — the process is on its
+      // way out and there is nobody left to throw at, so the log is the only
+      // place a teardown that did not go cleanly can be read afterwards.
+      disposing = true;
       await Effect.runPromise(Fiber.interrupt(fiber)).catch((err: unknown) => {
         log.warn(
           { err },
