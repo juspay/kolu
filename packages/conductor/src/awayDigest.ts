@@ -1,10 +1,13 @@
 /**
  * WHAT HAPPENED WHILE THE HUMAN WAS AWAY — the one notice kolu writes in the
- * chat when they turn Away off, read off the record rather than written by
- * the Conductor, so it cannot leave anything out and costs no turn.
+ * chat when Away ENDS, by the person or by the clock, read off the record
+ * rather than written by the Conductor, so it cannot leave anything out and
+ * costs no turn.
  *
- *  - a first line with how long they were away (a duration: the server does
- *    not know the browser's time zone) and the counts;
+ *  - a first line saying which ending it was — how long they were away, from
+ *    their own press to their return, or the length the clock ran to — with
+ *    the counts (a duration: the server does not know the browser's time
+ *    zone);
  *  - one "Decided" line per question the Conductor decided itself since
  *    then, oldest first;
  *  - one "Waiting on you" line per thing that needs them now (`needsYou`),
@@ -12,8 +15,8 @@
  *  - a last line for the Conductor's own questions kolu declined and the
  *    memory proposals waiting, when there are any.
  *
- * With nothing decided and nothing waiting it is still one line, so turning
- * Away off always answers.
+ * With nothing decided and nothing waiting it is still one line, so an
+ * ending always answers.
  */
 
 import type { ConductorAway } from "kolu-common/conductor";

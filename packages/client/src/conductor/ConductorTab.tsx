@@ -47,6 +47,7 @@ import { type Component, Show } from "solid-js";
 import { ACTIONS } from "../input/actions";
 import { formatKeybind } from "../input/keyboard";
 import Tip from "../ui/Tip";
+import { awayEndsAt } from "./awayClock";
 import { useConductorAway, useConductorBadge } from "./useConductorFacts";
 import { enterConductorMode, conductorMode } from "./useConductorMode";
 
@@ -60,19 +61,17 @@ const ConductorTab: Component = () => {
   // goes hollow and the tip says so — off the one shared derivation, the
   // same one the phone's entry reads.
   const away = useConductorAway();
+  /** The tab's tip — and, while Away is on, until when: a tab marked away
+   *  always carries the end, so this narrows rather than defaulting. */
+  const awayTip = (): string => {
+    const on = away();
+    return on === null
+      ? ""
+      : ` · away until ${awayEndsAt(on.until)}: it decides what it can for you`;
+  };
   return (
     <Tip
-      label={`Conductor (${formatKeybind(ACTIONS.toggleConductor.keybind)})${
-        away() === null
-          ? ""
-          : ` · away until ${new Date(away()?.until ?? "").toLocaleTimeString(
-              undefined,
-              {
-                hour: "numeric",
-                minute: "2-digit",
-              },
-            )}: it decides what it can for you`
-      }`}
+      label={`Conductor (${formatKeybind(ACTIONS.toggleConductor.keybind)})${awayTip()}`}
     >
       <button
         type="button"

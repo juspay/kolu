@@ -51,12 +51,12 @@ export const useConductorFacts = createSharedRoot<Accessor<ConductorState>>(
   },
 );
 
-/** IS THE HUMAN AWAY, and since when — the ONE derivation every surface that
- *  marks the conversation from outside it reads: the chrome bar's tab, the
- *  phone's sheet entry and the bell. (The header's switch reads the same
- *  field off the state its pane hands in, as it does the model.) A mode that
- *  changes who answers a question must say the same thing wherever it is
- *  drawn.
+/** IS THE HUMAN AWAY, and since and until when — the ONE derivation every
+ *  surface that marks the conversation from outside it reads: the chrome
+ *  bar's tab, the phone's sheet entry and the bell. (The header's switch
+ *  reads the same field off the state its pane hands in, as it does the
+ *  model.) A mode that changes who answers a question must say the same thing
+ *  wherever it is drawn.
  *
  *  A memo over the cell's own field, so a tab wakes when the switch flips and
  *  not when a row lands — gated on what the record SAYS: the cell is decoded

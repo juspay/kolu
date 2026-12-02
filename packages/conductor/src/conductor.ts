@@ -1685,8 +1685,12 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
     // the session's `taught` would overwrite.
     if (record.away !== null) {
       state = { ...state, away: record.away };
-      if (Date.parse(record.away.until) <= Date.now()) endAway("time");
-      else startAwayWatch(record.away.until);
+      // THE SAME READER THE DOORS USE: it ends an Away whose time has passed
+      // (writing the summary here, where the rows and `taught` are already
+      // restored) and hands back what is left, which is what the watch is
+      // started for.
+      const away = awayNow();
+      if (away !== null) startAwayWatch(away.until);
       publishState();
     }
     // ... and the files go with them. This is the one edge where the set of
@@ -2963,11 +2967,18 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
     },
     setAway: (to) => {
       remembered();
+      // A DOOR LIKE THE OTHER TWO: in the minute after a sleep, or after a
+      // timer that has not looked yet, the clock may already be past `until`.
+      // Away ends here first, so "back" writes the summary the clock owed and
+      // "away" begins a fresh Away rather than being dropped against a dead
+      // one and then ended under the person.
+      const was = awayNow();
       if (to.kind === "back") {
+        if (was === null) return;
         endAway("you");
         return;
       }
-      if (state.away !== null) return;
+      if (was !== null) return;
       // ONE READING OF THE CLOCK FOR BOTH STAMPS: `until` is always exactly
       // `hours` after `since`, whatever the clock does between two calls.
       const since = Date.now();

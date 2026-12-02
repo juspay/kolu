@@ -5917,7 +5917,7 @@ describe("the rows kolu writes itself, while a second message waits (#2420)", ()
 
 describe("the Away switch", () => {
   const AWAY_SINCE = "2026-11-20T23:02:00.000Z";
-  const AWAY_UNTIL = "2026-12-21T11:02:00.000Z";
+  const AWAY_UNTIL = "2026-11-21T11:02:00.000Z";
 
   /** The agent's own question tool, open — the state a harness publishes
    *  while an elicitation holds the turn. */
@@ -6109,26 +6109,103 @@ describe("the Away switch", () => {
     });
   });
 
-  it("comes back after a restart, also when the home moved", () => {
-    for (const cwd of [HOME, "/somewhere/else"]) {
-      const r = rig({
-        record: {
-          ...EMPTY_PERSISTED_CONDUCTOR,
-          cwd,
-          away: {
-            since: AWAY_SINCE,
-            until: AWAY_UNTIL,
-            turnedAway: 2,
-          },
-        },
-      });
+  it("a back after a sleep writes the summary the clock owed, not a longer one", async () => {
+    await withFakeClock(async () => {
+      vi.setSystemTime(new Date("2026-11-20T23:00:00.000Z"));
+      const r = rig();
       r.host.watch(() => {});
+      r.host.setAway({ kind: "away", hours: 8 });
+      // The machine slept nine hours: the clock moved, no timer ran. "Back"
+      // is a door too, so it asks the clock before it writes anything.
+      vi.setSystemTime(Date.now() + 9 * 3_600_000);
+      r.host.setAway({ kind: "back" });
+      expect(r.host.state().away).toBeNull();
+      expect(notices(r)).toEqual([
+        expect.stringMatching(
+          /^Away turned itself off after 8 h\. While you were away: /,
+        ),
+      ]);
+      await r.host.dispose();
+    });
+  });
+
+  it("an away after a sleep starts a fresh Away rather than being dropped", async () => {
+    await withFakeClock(async () => {
+      vi.setSystemTime(new Date("2026-11-20T23:00:00.000Z"));
+      const r = rig();
+      r.host.watch(() => {});
+      r.host.setAway({ kind: "away", hours: 8 });
+      const start = Date.now() + 9 * 3_600_000;
+      vi.setSystemTime(start);
+      r.host.setAway({ kind: "away", hours: 2 });
       expect(r.host.state().away).toEqual({
-        since: AWAY_SINCE,
-        until: AWAY_UNTIL,
-        turnedAway: 2,
+        since: new Date(start).toISOString(),
+        until: new Date(start + 2 * 3_600_000).toISOString(),
+        turnedAway: 0,
       });
-    }
+      // The old Away ended with the summary it had earned on the way.
+      expect(notices(r)).toEqual([
+        expect.stringMatching(/^Away turned itself off after 8 h\./),
+      ]);
+      await r.host.dispose();
+    });
+  });
+
+  it("the agent's own question, arriving after a sleep, ends Away and is not declined", async () => {
+    await withFakeClock(async () => {
+      vi.setSystemTime(new Date("2026-11-20T23:00:00.000Z"));
+      const r = rig();
+      await r.host.prompt("hello", [], [], false);
+      const agent = r.spawns[0];
+      if (agent === undefined) throw new Error("the host spawned nothing");
+      r.host.setAway({ kind: "away", hours: 1 });
+      expect(agent.taughtAgain()).toBe(1);
+      // The machine slept two hours: the clock moved, no timer ran. The
+      // question is the FIRST thing to notice — no work question comes first.
+      vi.setSystemTime(Date.now() + 2 * 3_600_000);
+      ownQuestion(agent, ["el-1"]);
+      await drained();
+      expect(agent.answered()).toEqual([]);
+      expect(r.host.state().openAsks).toEqual(["el-1"]);
+      expect(r.host.state().away).toBeNull();
+      expect(notices(r)).toEqual([
+        expect.stringMatching(
+          /^Away turned itself off after 1 h\. While you were away: /,
+        ),
+      ]);
+      // ... and the rules are owed again, as they are on any ending.
+      expect(agent.taughtAgain()).toBe(2);
+      await r.host.dispose();
+    });
+  });
+
+  it("comes back after a restart, also when the home moved", async () => {
+    await withFakeClock(async () => {
+      // A clock BEFORE the saved end: this test is about what a restart
+      // brings back, not about an Away running out, so no real date decides
+      // whether it passes.
+      vi.setSystemTime(new Date(AWAY_SINCE));
+      for (const cwd of [HOME, "/somewhere/else"]) {
+        const r = rig({
+          record: {
+            ...EMPTY_PERSISTED_CONDUCTOR,
+            cwd,
+            away: {
+              since: AWAY_SINCE,
+              until: AWAY_UNTIL,
+              turnedAway: 2,
+            },
+          },
+        });
+        r.host.watch(() => {});
+        expect(r.host.state().away).toEqual({
+          since: AWAY_SINCE,
+          until: AWAY_UNTIL,
+          turnedAway: 2,
+        });
+        await r.host.dispose();
+      }
+    });
   });
 
   it("keeps a saved notice when a later process writes one of its own", () => {

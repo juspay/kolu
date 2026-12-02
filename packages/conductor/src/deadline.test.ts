@@ -71,7 +71,7 @@ describe("the end watch", () => {
     expect(fired).toBe(1);
   });
 
-  it("fires at once for an instant already past", () => {
+  it("treats an instant already past as due on the first wake, never inside the call", () => {
     const time = clock();
     let fired = 0;
     watchDeadline(
@@ -81,7 +81,27 @@ describe("the end watch", () => {
       },
       time,
     );
+    // The caller has its handle before anything runs.
+    expect(fired).toBe(0);
+    expect(time.armed()).toBe(1);
+    time.runNext();
     expect(fired).toBe(1);
+  });
+
+  it("refuses an instant that is not a time", () => {
+    const time = clock();
+    let fired = 0;
+    expect(() =>
+      watchDeadline(
+        Number.NaN,
+        () => {
+          fired += 1;
+        },
+        time,
+      ),
+    ).toThrow(RangeError);
+    expect(time.armed()).toBe(0);
+    expect(fired).toBe(0);
   });
 
   it("cancels: nothing armed afterwards, and no call", () => {

@@ -1,12 +1,13 @@
 /**
  * WAITING FOR ONE INSTANT — a chained, capped, `unref`'d `setTimeout` that
- * re-reads the wall clock every time it wakes.
+ * asks the wall clock every time it wakes.
  *
- * The penultimate stay for an end that must not be missed: a node timer counts
- * on the monotonic clock, which stands still while the machine sleeps, so a
- * single timer armed eight hours out fires hours after waking. Waiting at most
- * {@link MAX_WAIT_MS} at a time and asking the wall clock on each wake means a
- * machine that slept through the instant notices within a minute of waking.
+ * A node timer counts on the monotonic clock, which stands still while the
+ * machine sleeps, so a single timer armed eight hours out fires hours after
+ * waking. Waiting at most {@link MAX_WAIT_MS} at a time and asking the wall
+ * clock on each wake means a machine that slept through the instant notices
+ * within a minute of waking. The first wait is armed before this function
+ * returns, so `onDue` never runs inside the call that set the watch.
  *
  * A leaf in this package, not a shared one: it is a bounded algorithm (one
  * instant, one callback), and `kolu-conductor` cannot import `kolu-server`'s
@@ -34,20 +35,24 @@ function nodeTimer(fn: () => void, ms: number): () => void {
 /**
  * Wait until `at` (epoch ms), then call `onDue` ONCE. Returns the cancel —
  * after it, nothing is armed and `onDue` never runs. An instant already past
- * is due at once.
+ * is due on the first wake, one timer turn after the call returns.
+ *
+ * Throws at once when `at` is not a finite number: an instant that is not a
+ * time cannot be waited for, and arming a timer for it would wake for ever.
  */
 export function watchDeadline(
   at: number,
   onDue: () => void,
   deps: DeadlineDeps = {},
 ): () => void {
-  const now = deps.now ?? Date.now;
+  if (!Number.isFinite(at))
+    throw new RangeError(`a deadline must be a finite instant, not ${at}`);
   const setTimer = deps.setTimer ?? nodeTimer;
   let cancel: (() => void) | undefined;
   let ended = false;
   const look = (): void => {
     if (ended) return;
-    const left = at - now();
+    const left = at - (deps.now?.() ?? Date.now());
     if (left <= 0) {
       ended = true;
       cancel = undefined;
@@ -56,7 +61,12 @@ export function watchDeadline(
     }
     cancel = setTimer(look, Math.min(left, MAX_WAIT_MS));
   };
-  look();
+  // The FIRST wait is armed here rather than by running `look` — so `onDue`
+  // cannot run before the caller holds the handle that stops it.
+  cancel = setTimer(
+    look,
+    Math.min(Math.max(0, at - (deps.now?.() ?? Date.now())), MAX_WAIT_MS),
+  );
   return () => {
     ended = true;
     cancel?.();

@@ -937,9 +937,11 @@ export const ConductorStateSchema = Schema.Struct({
    *  cell's: a work outlives the conversation that opened it. */
   held: Schema.Array(Schema.String),
   /** WHETHER THE HUMAN IS AWAY — `null` while they are here. Authored by
-   *  this server (the `conductor.setAway` switch), saved with the
-   *  conversation's record and kept across a restart and `New session`:
-   *  it is about the person, not about which conversation is running. */
+   *  this server: the `conductor.setAway` switch turns it on for a fixed
+   *  time, and the same server's clock turns it off when that time runs out.
+   *  Saved with the conversation's record and kept across a restart and
+   *  `New session`: it is about the person, not about which conversation is
+   *  running. */
   away: Schema.NullOr(ConductorAwaySchema),
 });
 export type ConductorState = typeof ConductorStateSchema.Type;

@@ -22,6 +22,7 @@ import { OptionMenu } from "../ui/OptionMenu";
 import { getClockNow } from "../time/clock";
 import { remainingUntil } from "../time/duration";
 import { isDesktop } from "../useMobile";
+import { awayEndsAt } from "./awayClock";
 import ConductorMenu from "./ConductorMenu";
 import ConductorSettings from "./ConductorSettings";
 import MemoryChip from "./memory/MemoryChip";
@@ -90,15 +91,22 @@ const ConductorHeader: Component<{
     value: String(hours),
     label: hours === 1 ? "1 hour" : `${hours} hours`,
   }));
+  /** The browser's clock, once — every readout below ticks off this one
+   *  shared interval rather than starting a second. */
+  const now = getClockNow();
+  /** WHAT THE PILL SAYS: the time left while it is on, on that clock. The
+   *  ladder draws its dash if the clock has run past the end and no frame
+   *  has arrived yet. */
+  const awayPill = (): string => {
+    const on = away();
+    return on === null ? "Away" : `Away · ${remainingUntil(on.until, now())}`;
+  };
   /** WHAT THE SWITCH DOES, and — while it is on — until when. */
   const awayTip = (): string => {
     const on = away();
     return on === null
       ? "Pick how long you will be gone: the Conductor decides what it can and holds the rest for you."
-      : `Away until ${new Date(on.until).toLocaleTimeString(undefined, {
-          hour: "numeric",
-          minute: "2-digit",
-        })}. Press when you are back.`;
+      : `Away until ${awayEndsAt(on.until)}. Press when you are back.`;
   };
   /** KNOWN signed in — which only changes what the menu's door is CALLED. The
    *  cell's rule is that silence is not logged out, so `null` reads as
@@ -218,9 +226,7 @@ const ConductorHeader: Component<{
               : conductor.setAway({ kind: "back" })
           }
         >
-          {away() === null
-            ? "Away"
-            : `Away · ${remainingUntil(away()?.until ?? "", getClockNow()())}`}
+          {awayPill()}
         </button>
       </Tip>
       <OptionMenu
@@ -232,7 +238,13 @@ const ConductorHeader: Component<{
         options={awayOptions}
         onSelect={(value) => {
           const hours = AWAY_HOURS.find((one) => String(one) === value);
-          if (hours === undefined) return;
+          // The rows are built from this same list, so a value outside it can
+          // only mean the two have drifted apart — say so rather than
+          // swallowing a pick.
+          if (hours === undefined)
+            throw new Error(
+              `the Away menu offered ${JSON.stringify(value)}, which is not one of the lengths kolu offers`,
+            );
           conductor.setAway({ kind: "away", hours });
         }}
         testIdPrefix="conductor-away"
