@@ -2668,6 +2668,40 @@ export function workFactsAreTheWorks_1_68_0(store: Conf<PersistedState>): void {
     );
 }
 
+/** The twelve hours {@link awayHasAnEnd_1_69_0} gives an Away saved without
+ *  an end — frozen under this rung's own number, so the live list of lengths
+ *  a person may pick never changes what it wrote. */
+const AWAY_LENGTH_1_69_0_HOURS = 12;
+
+/** The 1.69.0 rung — EVERY AWAY HAS AN END. A saved `conductor.away` is
+ *  `{ since, turnedAway }` and gains `until`: twelve hours after `since`
+ *  ({@link AWAY_LENGTH_1_69_0_HOURS}, this rung's own frozen constant), as
+ *  an ISO string. Only an object whose `since` is a string that parses as a
+ *  time and that has no `until` is touched — `null`, an absent key and
+ *  anything else are left exactly as they are, so a rung run twice changes
+ *  nothing more. Only `conductor` moves; the transcript file is untouched,
+ *  so TRANSCRIPT_FILE_VERSION stays at 1.63.0. Exported for
+ *  `stateMigration.test.ts`. */
+export function awayHasAnEnd_1_69_0(store: Conf<PersistedState>): void {
+  const record = recordOf(store.get("conductor"));
+  if (record === null) return;
+  const away = recordOf(record.away);
+  if (away === null) return;
+  if (typeof away.since !== "string") return;
+  const since = Date.parse(away.since);
+  if (Number.isNaN(since)) return;
+  if ("until" in away) return;
+  store.set("conductor", {
+    ...record,
+    away: {
+      ...away,
+      until: new Date(
+        since + AWAY_LENGTH_1_69_0_HOURS * 3_600_000,
+      ).toISOString(),
+    },
+  } as unknown as PersistedState["conductor"]);
+}
+
 /** The migration ladder — hoisted so {@link decodeStateBackup}'s scratch
  *  store walks the REAL ladder on a backup snapshot (which may predate any
  *  rung), never a parallel re-implementation of it. */
@@ -3454,4 +3488,8 @@ export const CONF_MIGRATIONS = {
   // (`workFactsAreTheWorks_1_68_0` argues each step). The transcript file is
   // untouched, so TRANSCRIPT_FILE_VERSION stays at 1.63.0.
   "1.68.0": workFactsAreTheWorks_1_68_0,
+  // EVERY AWAY HAS AN END: a saved `conductor.away` gains `until`, twelve
+  // hours after its `since` (`awayHasAnEnd_1_69_0`). The transcript file is
+  // untouched, so TRANSCRIPT_FILE_VERSION stays at 1.63.0.
+  "1.69.0": awayHasAnEnd_1_69_0,
 };

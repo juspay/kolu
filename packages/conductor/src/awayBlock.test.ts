@@ -12,6 +12,7 @@ describe("the away block", () => {
   it("says since when the human is away, under the same heading", () => {
     const block = awayBlock({
       since: "2026-11-20T23:02:00.000Z",
+      until: "2026-11-21T11:02:00.000Z",
       turnedAway: 0,
     });
     expect(block.startsWith(`${AWAY_HEADING}\n\n`)).toBe(true);

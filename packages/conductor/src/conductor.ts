@@ -129,6 +129,7 @@ import {
   type ConductorReadingLevel,
   type ConductorRow,
   type ConductorMention,
+  type ConductorSetAwayInput,
   type ConductorSignInResult,
   type ConductorState,
   ConductorStateSchema,
@@ -636,14 +637,15 @@ export interface ConductorHost {
   /** ... and gives them back. Refused `not-driven`, or `already-conductors`
    *  when nobody had taken it over. */
   readonly handBack: (terminal: string) => void;
-  /** THE AWAY SWITCH. On: the human is away from now, the rules the
-   *  Conductor reads say so on its next message, and every question its own
-   *  tool holds open is declined. Off: kolu writes one notice in the chat
-   *  saying what was decided and what waits on them. Setting the value it
-   *  already has does nothing. Saved with the conversation's record, kept
-   *  across a restart and `New session`, and never through the agent: it
-   *  works while the conversation is down, signed out or busy. */
-  readonly setAway: (on: boolean) => void;
+  /** THE AWAY SWITCH. Away: the human is away until a fixed time, the rules
+   *  the Conductor reads say so on its next message, and every question its
+   *  own tool holds open is declined. Back: kolu writes one notice in the
+   *  chat saying what was decided and what waits on them. Turning Away on
+   *  while it is already on does nothing, and so does coming back while they
+   *  are here. Saved with the conversation's record, kept across a restart
+   *  and `New session`, and never through the agent: it works while the
+   *  conversation is down, signed out or busy. */
+  readonly setAway: (to: ConductorSetAwayInput) => void;
   /** EVERY WORK, REPLACED — a restored backup of the server's store.
    *
    *  The snapshot has already been decoded through the migration ladder, so
@@ -1032,6 +1034,9 @@ const NO_FLEET_MCP =
  *  transcript row is reconstructible from the agent's own replay in a way a
  *  terminal layout is not, so it is the cheaper thing to trail. */
 const PERSIST_THROTTLE_MS = 1_000;
+
+/** An hour in milliseconds — the unit Away's end is stamped in. */
+const MS_PER_HOUR = 3_600_000;
 
 /** How long a teardown STANDS THERE for a bring-up that is still in flight.
  *
@@ -2898,17 +2903,11 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
       }
       handover(ref, "handed-back");
     },
-    setAway: (on) => {
+    setAway: (to) => {
       remembered();
       const was = state.away;
-      if (on === (was !== null)) return;
-      if (was === null) {
-        state = { ...state, away: { since: nowIso(), turnedAway: 0 } };
-        // WHAT IS ALREADY HOLDING THE TURN OPEN goes now, as anything that
-        // arrives later will: a question left on screen would freeze the
-        // Conductor until morning.
-        declineOwnAsks();
-      } else {
+      if (to.kind === "back") {
+        if (was === null) return;
         state = { ...state, away: null };
         declining.clear();
         undeclinable.clear();
@@ -2920,6 +2919,23 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
             memories.read().proposals.length,
           ),
         );
+      } else {
+        if (was !== null) return;
+        // ONE READING OF THE CLOCK FOR BOTH STAMPS: `until` is always exactly
+        // `hours` after `since`, whatever the clock does between two calls.
+        const since = Date.now();
+        state = {
+          ...state,
+          away: {
+            since: new Date(since).toISOString(),
+            until: new Date(since + to.hours * MS_PER_HOUR).toISOString(),
+            turnedAway: 0,
+          },
+        };
+        // WHAT IS ALREADY HOLDING THE TURN OPEN goes now, as anything that
+        // arrives later will: a question left on screen would freeze the
+        // Conductor until morning.
+        declineOwnAsks();
       }
       rulesChanged();
       publishState();

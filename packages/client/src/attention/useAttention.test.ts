@@ -496,6 +496,7 @@ describe("while the human is away", () => {
     conductor.inMode = () => false;
     conductor.away = () => ({
       since: "2026-01-01T23:02:00.000Z",
+      until: "2026-01-02T11:02:00.000Z",
       turnedAway: 0,
     });
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
@@ -537,8 +538,13 @@ describe("while the human is away", () => {
     wire.alerts = () => true;
     const [gone, setGone] = createSignal<{
       since: string;
+      until: string;
       turnedAway: number;
-    } | null>({ since: "2026-01-01T23:02:00.000Z", turnedAway: 0 });
+    } | null>({
+      since: "2026-01-01T23:02:00.000Z",
+      until: "2026-01-02T11:02:00.000Z",
+      turnedAway: 0,
+    });
     conductor.away = gone;
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const chimes = vi

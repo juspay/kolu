@@ -378,16 +378,20 @@ describe("the Away switch", () => {
     expect(switchOff?.textContent).toContain("Away");
     // No confirm: one press, and it asks for the opposite of what is.
     switchOff?.click();
-    expect(verbs.setAway).toHaveBeenCalledWith(true);
+    expect(verbs.setAway).toHaveBeenCalledWith({ kind: "away", hours: 12 });
   });
 
   it("reads as on, and the press asks for off", () => {
     const on = mount({
-      away: { since: "2026-01-01T23:02:00.000Z", turnedAway: 0 },
+      away: {
+        since: "2026-01-01T23:02:00.000Z",
+        until: "2026-01-02T11:02:00.000Z",
+        turnedAway: 0,
+      },
     });
     const switchOn = on.at("conductor-away");
     expect(switchOn?.getAttribute("aria-checked")).toBe("true");
     switchOn?.click();
-    expect(verbs.setAway).toHaveBeenCalledWith(false);
+    expect(verbs.setAway).toHaveBeenCalledWith({ kind: "back" });
   });
 });

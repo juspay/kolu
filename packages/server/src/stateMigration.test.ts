@@ -57,6 +57,7 @@ import {
 // themselves come from `stateLadder.ts`, which opens nothing.
 import { decodeStateBackup } from "./state.ts";
 import {
+  awayHasAnEnd_1_69_0,
   collapseFlappingChecks_1_51_0,
   CONF_MIGRATIONS,
   dropKoluChoiceOptions_1_54_0,
@@ -3937,5 +3938,43 @@ describe("the 1.68.0 rung — a work's facts are the work's (T24)", () => {
       }
     }
     expect(tried).toBe(200);
+  });
+});
+
+describe("the 1.69.0 rung — every Away has an end", () => {
+  const SINCE = "2026-11-20T23:02:00.000Z";
+
+  it("gives a saved Away an end twelve hours after it began", () => {
+    const conf = makeStore({
+      conductor: { away: { since: SINCE, turnedAway: 2 } },
+    });
+    awayHasAnEnd_1_69_0(conf as never);
+    expect(conf.get("conductor")).toEqual({
+      away: {
+        since: SINCE,
+        until: "2026-11-21T11:02:00.000Z",
+        turnedAway: 2,
+      },
+    });
+  });
+
+  it("leaves an Away that is off, and a record with none, exactly as they were", () => {
+    const off = makeStore({ conductor: { away: null } });
+    awayHasAnEnd_1_69_0(off as never);
+    expect(off.get("conductor")).toEqual({ away: null });
+
+    const none = makeStore({ conductor: { sessionId: null } });
+    awayHasAnEnd_1_69_0(none as never);
+    expect(none.get("conductor")).toEqual({ sessionId: null });
+  });
+
+  it("changes nothing more when it runs twice", () => {
+    const conf = makeStore({
+      conductor: { away: { since: SINCE, turnedAway: 0 } },
+    });
+    awayHasAnEnd_1_69_0(conf as never);
+    const once = conf.get("conductor");
+    awayHasAnEnd_1_69_0(conf as never);
+    expect(conf.get("conductor")).toEqual(once);
   });
 });

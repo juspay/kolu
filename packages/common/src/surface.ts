@@ -1509,11 +1509,15 @@ export const koluSurface = defineSurfaceWithPolicy<ToastOnlyPolicy>()({
         input: ConductorWorkInputSchema,
         error: Schema.Union([ConductorRefused]),
       },
-      /** THE AWAY SWITCH — the person is leaving, or back. While on, the
-       *  Conductor decides the questions about a work it can and holds the
-       *  rest for them; turning it off writes one summary in the chat.
-       *  Saved, and kept across a restart and `New session`. Setting the
-       *  value it already has does nothing.
+      /** THE AWAY SWITCH — the person is leaving for a fixed time, or back.
+       *  `away` turns it on for one of {@link AWAY_HOURS} hours and it stays
+       *  on until that time runs out, whatever they write in between;
+       *  `back` ends it early. While it is on, the Conductor decides the
+       *  questions about a work it can and holds the rest for them; the end
+       *  — by them or by the clock — writes one summary in the chat. Saved,
+       *  and kept across a restart and `New session`. Turning it on while
+       *  it is already on does nothing, and so does `back` while they are
+       *  here.
        *
        *  No declared error, and never through the agent: it moves kolu's own
        *  state and asks the conversation nothing, so it works while the

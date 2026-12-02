@@ -5917,6 +5917,7 @@ describe("the rows kolu writes itself, while a second message waits (#2420)", ()
 
 describe("the Away switch", () => {
   const AWAY_SINCE = "2026-11-20T23:02:00.000Z";
+  const AWAY_UNTIL = "2026-12-21T11:02:00.000Z";
 
   /** The agent's own question tool, open — the state a harness publishes
    *  while an elicitation holds the turn. */
@@ -5942,7 +5943,7 @@ describe("the Away switch", () => {
   it("publishes and saves the switch without starting the agent", async () => {
     const r = rig();
     r.host.watch(() => {});
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     expect(r.spawns).toEqual([]);
     expect(r.published().at(-1)?.away).toMatchObject({ turnedAway: 0 });
     await r.host.dispose();
@@ -5952,12 +5953,12 @@ describe("the Away switch", () => {
   it("does nothing when set to the value it already has", () => {
     const r = rig();
     r.host.watch(() => {});
-    r.host.setAway(false);
+    r.host.setAway({ kind: "back" });
     expect(notices(r)).toEqual([]);
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     const frames = r.published().length;
     const since = r.host.state().away?.since;
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     expect(r.published()).toHaveLength(frames);
     expect(r.host.state().away?.since).toBe(since);
   });
@@ -5968,12 +5969,17 @@ describe("the Away switch", () => {
         record: {
           ...EMPTY_PERSISTED_CONDUCTOR,
           cwd,
-          away: { since: AWAY_SINCE, turnedAway: 2 },
+          away: {
+            since: AWAY_SINCE,
+            until: AWAY_UNTIL,
+            turnedAway: 2,
+          },
         },
       });
       r.host.watch(() => {});
       expect(r.host.state().away).toEqual({
         since: AWAY_SINCE,
+        until: AWAY_UNTIL,
         turnedAway: 2,
       });
     }
@@ -5993,8 +5999,8 @@ describe("the Away switch", () => {
       ],
     });
     r.host.watch(() => {});
-    r.host.setAway(true);
-    r.host.setAway(false);
+    r.host.setAway({ kind: "away", hours: 12 });
+    r.host.setAway({ kind: "back" });
     const notices = served(r.host).filter((one) => one.kind === "notice");
     expect(notices.map((one) => one.id)).toContain("kolu:notice:1");
     expect(notices).toHaveLength(2);
@@ -6009,7 +6015,7 @@ describe("the Away switch", () => {
       rows: [row("user:1", 1, "hello"), row("agent:2", 2, "hello back")],
     });
     r.host.watch(() => {});
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     await r.host.clearSession();
     expect(r.host.state().away).not.toBeNull();
     expect(r.record.value().away).not.toBeNull();
@@ -6028,7 +6034,7 @@ describe("the Away switch", () => {
     expect(here.indexOf("# [kolu] Away")).toBeLessThan(
       here.indexOf("# [kolu] What you remember"),
     );
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     expect(agent.taughtAgain()).toBe(1);
     expect(wordsOf(agent.options.teaching)).toContain(
       "The human is away since",
@@ -6040,7 +6046,7 @@ describe("the Away switch", () => {
       record: { ...EMPTY_PERSISTED_CONDUCTOR, cwd: HOME, taught: true },
     });
     r.host.watch(() => {});
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     await r.host.dispose();
     expect(r.record.value().taught).toBe(false);
   });
@@ -6050,7 +6056,7 @@ describe("the Away switch", () => {
     await r.host.prompt("hello", [], [], false);
     const agent = r.spawns[0];
     if (agent === undefined) throw new Error("the host spawned nothing");
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     const from = r.published().length;
     ownQuestion(agent, ["el-1"]);
     ownQuestion(agent, ["el-1"]);
@@ -6073,7 +6079,7 @@ describe("the Away switch", () => {
     if (agent === undefined) throw new Error("the host spawned nothing");
     ownQuestion(agent, ["el-1"]);
     expect(r.host.state().openAsks).toEqual(["el-1"]);
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     await drained();
     expect(agent.answered()).toEqual([{ askId: "el-1", answers: null }]);
     expect(r.host.state().openAsks).toEqual([]);
@@ -6086,7 +6092,7 @@ describe("the Away switch", () => {
     const agent = r.spawns[0];
     if (agent === undefined) throw new Error("the host spawned nothing");
     agent.answerWith(false);
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     ownQuestion(agent, ["el-1"]);
     await drained();
     expect(agent.answered()).toEqual([{ askId: "el-1", answers: null }]);
@@ -6100,7 +6106,7 @@ describe("the Away switch", () => {
     const agent = r.spawns[0];
     if (agent === undefined) throw new Error("the host spawned nothing");
     agent.answerWith(new Error("the adapter went away mid-answer"));
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     ownQuestion(agent, ["el-1"]);
     await drained();
     expect(r.host.state().away?.turnedAway).toBe(0);
@@ -6117,9 +6123,9 @@ describe("the Away switch", () => {
   it("writes one summary when it turns off", () => {
     const r = rig();
     r.host.watch(() => {});
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     expect(notices(r)).toEqual([]);
-    r.host.setAway(false);
+    r.host.setAway({ kind: "back" });
     expect(notices(r)).toHaveLength(1);
     expect(notices(r)[0]).toMatch(
       /^While you were away for .*: the Conductor decided nothing, and nothing is waiting on you\.$/,
@@ -6131,7 +6137,7 @@ describe("the Away switch", () => {
     const r = rig();
     r.host.watch(() => {});
     const work = await watchWork(r);
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     const put = r.host.askAboutWork(work, [
       {
         header: { kind: "header", text: "Failing check" },
