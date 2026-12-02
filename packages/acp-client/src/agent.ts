@@ -2416,6 +2416,10 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
                   // returning a pair would make every message that changed one of
                   // them look like news about both.
                   readLiveServers(context.params);
+                  // ... and whether the agent is in a turn, which is the one
+                  // reading a turn NOBODY prompted has (`RawMessages.activityIn`).
+                  const activity = raw.activityIn(context.params);
+                  if (activity !== null) emit({ _tag: "activity", activity });
                 },
               )
         )

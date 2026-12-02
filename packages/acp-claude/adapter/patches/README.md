@@ -128,6 +128,45 @@ of never offering a control that hangs the conversation. It goes when the
 adapter is fixed, which is not the same as when the pin moves — re-measure it
 at each bump and record the result here, as olai's copy does.
 
+## A turn the agent starts by itself, and a prompt sent into it
+
+When a background task the agent armed finishes, the CLI starts a turn of its
+own about it. Nobody prompted that turn, so no `session/prompt` of kolu's is
+waiting on it. Measured at this pin (adapter 0.81.2 over agent-distro's
+`claude` 2.1.325) by `packages/server/src/conductor/ownTurn.live.test.ts`:
+a scratch home, a fake Messages API on loopback that holds the reply to the
+agent's own turn, and every raw CLI message recorded with its time.
+
+1. **A prompt sent during that turn is swallowed, when the turn is inside a
+   tool call.** The CLI queues it (`command_lifecycle queued`) and, at the
+   next tool result, takes it INTO the running turn ("The user sent a new
+   message while you were working"). That turn's `result` carries
+   `origin: task-notification`, which the adapter files as autonomous, so the
+   prompt is never answered. It ends `end_turn` the moment the NEXT prompt is
+   echoed. A prompt sent while the turn is only waiting on the model is not
+   taken in: it runs as its own turn right after the agent's ends, and is
+   answered.
+2. **What brackets the agent's own turn.** `system`/`session_state_changed`
+   goes `running` when it starts, and its `result` has
+   `origin: task-notification` when it ends. `idle` follows unless a queued
+   prompt starts at once, in which case `running` simply carries on.
+3. **A background task that is only ARMED is `idle`.** Between the turn that
+   launched a background shell command and the command's notice, the CLI said
+   `idle` and nothing else. The state does not stay `running` for an armed task.
+4. **`session/cancel` does not release a swallowed prompt.** Sent while the
+   agent is idle, it leaves the prompt unanswered; the NEXT prompt then ends it
+   as `cancelled` instead of `end_turn`. A turn the adapter holds open for a
+   background subagent is different: the CLI stays `running` (no `idle`) for
+   the whole hold, and a cancel then ends that turn `cancelled` and stops the
+   subagent.
+
+So `@kolu/acp-claude`'s leg asks for `session_state_changed` too
+(`OPEN_SESSION_META`), and `@kolu/acp-harness` reads `running` with no turn of
+its own in flight as a turn of the agent's: nothing is sent into it. A swallowed
+prompt can still happen in the moment between a prompt leaving and the agent's
+own turn starting, so the harness says one that stays unanswered while the
+agent is idle. It does not cancel it, because (4) shows a cancel does not end it.
+
 ## Bumping the pin
 
 Move the version in `../shim/package.json`, regenerate the lockfile

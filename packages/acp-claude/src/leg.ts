@@ -37,6 +37,7 @@
 
 import {
   allowingOurs,
+  type Activity,
   type Background,
   type CompactionPoint,
   type Leg,
@@ -510,12 +511,18 @@ export const listedIn = (meta: Meta): ListedFacts | null => {
 
 // ── which model a turn is running on ───────────────────────────────────
 
-/** What OPENING a session asks the Claude Code adapter to forward, and why: the
- *  adapter handles a `/model` slash command inside the wrapped CLI, so it never
- *  sees a config change and its `configOptions` keep naming the model the
- *  session started on. The CLI's own `system`/`init` message carries the live
- *  one. An agent that is not that adapter ignores `_meta` and nothing changes —
- *  the config option is still read, and still enough.
+/** What OPENING a session asks the Claude Code adapter to forward, and why.
+ *
+ *  `init`: the adapter handles a `/model` slash command inside the wrapped CLI,
+ *  so it never sees a config change and its `configOptions` keep naming the
+ *  model the session started on. The CLI's own `system`/`init` message carries
+ *  the live one.
+ *
+ *  `session_state_changed`: whether the CLI is in a turn ({@link activityIn}).
+ *  A turn it starts by itself answers no prompt, and this is the only message
+ *  that says it is running — measured in `../adapter/patches/README.md`.
+ *
+ *  An agent that is not that adapter ignores `_meta` and nothing changes.
  *
  *  Sent with `session/load` as well as `session/new`, and that is not
  *  belt-and-braces: the adapter reads this off the `_meta` of whichever call
@@ -525,7 +532,10 @@ export const listedIn = (meta: Meta): ListedFacts | null => {
  *  conversation — which is every conversation after a restart. */
 export const OPEN_SESSION_META = {
   claudeCode: {
-    emitRawSDKMessages: [{ type: "system", subtype: "init" }],
+    emitRawSDKMessages: [
+      { type: "system", subtype: "init" },
+      { type: "system", subtype: "session_state_changed" },
+    ],
   },
 };
 
@@ -614,21 +624,41 @@ export const liveServersIn = (
  *  are not there is the direction it may not. */
 const CONNECTED = "connected";
 
-/** The CLI's own `system`/`init` out of a forwarded message, or `undefined` for
- *  any other message — the adapter forwards what it was asked for and nothing
- *  says a future version will not be asked for more. Both readers above start
- *  by asking for it, so the shape test is written once: two copies of "is this
- *  the init message" is one place for a subtype to be checked and another for
- *  it to be forgotten. */
-const initIn = (
+/**
+ * WHETHER THE CLI IS IN A TURN, out of its own `session_state_changed` — or
+ * `null` for any other message.
+ *
+ * `requires_action` is a turn waiting on a person's permission, which is a
+ * turn all the same. Any other word is `null`: a state this file has never
+ * seen is not evidence either way.
+ */
+export const activityIn = (params: unknown): Activity | null => {
+  const state = systemIn(params, "session_state_changed")?.state;
+  if (state === "idle") return "idle";
+  if (state === "running" || state === "requires_action") return "running";
+  return null;
+};
+
+/** The CLI's own `system` message of one `subtype` out of a forwarded
+ *  message, or `undefined` for any other — the adapter forwards what it was
+ *  asked for and nothing says a future version will not be asked for more.
+ *  Every reader above starts by asking for one, so the shape test is written
+ *  once. */
+const systemIn = (
   params: unknown,
+  subtype: string,
 ): { readonly [key: string]: unknown } | undefined => {
   const message = (params as { readonly message?: unknown } | null)?.message;
   if (typeof message !== "object" || message === null) return undefined;
   const shape = message as { readonly [key: string]: unknown };
-  if (shape.type !== "system" || shape.subtype !== "init") return undefined;
+  if (shape.type !== "system" || shape.subtype !== subtype) return undefined;
   return shape;
 };
+
+/** ... the `init` one, which the model and server readers both read. */
+const initIn = (
+  params: unknown,
+): { readonly [key: string]: unknown } | undefined => systemIn(params, "init");
 
 // ── the first title a call carries is not its name ─────────────────────
 
@@ -878,6 +908,7 @@ const RAW_MESSAGES: RawMessages = {
   method: SDK_MESSAGE,
   modelIn: liveModelIn,
   serversIn: liveServersIn,
+  activityIn,
 };
 
 // ── the leg ────────────────────────────────────────────────────────────

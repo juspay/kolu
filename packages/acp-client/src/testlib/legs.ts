@@ -196,6 +196,9 @@ export const FORWARDS: Leg = {
           : [];
       });
     },
+    // This bench is about the model and the servers; its agent says nothing
+    // about whether it is in a turn.
+    activityIn: () => null,
   },
 };
 

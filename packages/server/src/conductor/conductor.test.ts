@@ -4355,6 +4355,36 @@ describe("the news a member terminal makes", () => {
     expect(agent.wakes()[0]?.events.map((one) => one.ref)).toEqual([A]);
   });
 
+  it("WAITS through a turn the AGENT started by itself, and leaves when that turn ends", async () => {
+    // THE LIVE FAILURE, 2026-12-02: a background command in the Conductor's
+    // own session finished, the agent started a turn about it, and a wake sent
+    // nineteen seconds in was taken into that turn and never answered. No
+    // prompt of kolu's is in flight here — the conversation is `working` on
+    // the agent's own word, which `@kolu/acp-harness` counts as a turn.
+    const r = rig();
+    await r.host.prompt("hello", [], [], false);
+    const agent = r.spawns[0];
+    if (agent === undefined) throw new Error("the host spawned nothing");
+    idle(agent);
+    const work = await watchWork(r);
+    r.host.joinWork(work, A, "implementor", "created");
+    r.host.saidTo(A);
+
+    working(agent);
+    r.host.observe([seeing(A, "stopped")]);
+    await vi.waitFor(() => {
+      expect(r.host.state().held).toEqual([A]);
+    });
+    expect(agent.wakes()).toEqual([]);
+
+    idle(agent);
+    await vi.waitFor(() => {
+      expect(agent.wakes()).toHaveLength(1);
+    });
+    expect(agent.wakes()[0]?.events.map((one) => one.ref)).toEqual([A]);
+    expect(r.host.state().held).toEqual([]);
+  });
+
   it("WITHDRAWS what a terminal was going to say once it is working again", async () => {
     const r = rig();
     const agent = await busyWatching(r);

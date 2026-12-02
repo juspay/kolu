@@ -33,6 +33,7 @@ import type {
   Usage,
 } from "@kolu/acp/wire";
 import type { CompactionStatus } from "@kolu/acp";
+import type { Activity } from "@kolu/acp/engine";
 import type { Schema } from "effect";
 
 /**
@@ -436,6 +437,13 @@ export type AgentEvent =
    *  Arrives several times a turn — the agent revises both halves as it goes —
    *  and the panel holds the newest. */
   | { readonly _tag: "usage"; readonly usage: Usage }
+  /**
+   * WHETHER THE AGENT IS IN A TURN, by its own word — a turn this end asked
+   * for or one it started by itself — as its leg reads it off the agent's
+   * forwarded messages (`RawMessages.activityIn`). Said each time the agent
+   * says it; an agent that never does never sends this.
+   */
+  | { readonly _tag: "activity"; readonly activity: Activity }
   /** Where the agent's compaction of this conversation is, as it last
    *  reported it. `summary` is every chunk and replacement folded so far,
    *  `null` until one arrives; a duplicate terminal report repeats it. */

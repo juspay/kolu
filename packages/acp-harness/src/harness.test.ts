@@ -24,6 +24,7 @@ import {
 } from "@kolu/acp/engine";
 import { afterEach, describe, expect, test } from "vitest";
 import {
+  type Clock,
   type Compaction,
   type Harness,
   type HarnessChange,
@@ -87,6 +88,12 @@ const RAW = {
           ]
         : [];
     });
+  },
+  /** `{ activity: "running" | "idle" }` — the fixture's stand-in for the
+   *  pinned CLI's `session_state_changed`. */
+  activityIn: (params: unknown): "running" | "idle" | null => {
+    const activity = meta(params)?.activity;
+    return activity === "running" || activity === "idle" ? activity : null;
   },
 };
 
@@ -248,6 +255,8 @@ const open = async (
      *  takes the difference on its command line rather than in a second copy
      *  of sixty lines of JSON-RPC. */
     args?: ReadonlyArray<string>;
+    clock?: Clock;
+    log?: HarnessOptions<FixtureRow>["log"];
   } = {},
 ): Promise<Running> => {
   const rows = new Map<string, FixtureRow>();
@@ -296,7 +305,8 @@ const open = async (
     ...(extra.onCompaction === undefined
       ? {}
       : { onCompaction: extra.onCompaction }),
-    log: silent,
+    log: extra.log ?? silent,
+    ...(extra.clock === undefined ? {} : { clock: extra.clock }),
     opens:
       extra.resume === undefined || extra.resume === null
         ? { kind: "fresh" }
@@ -2528,6 +2538,64 @@ describe("a turn the AGENT started — nobody prompted it", () => {
     expect(textOfKind(running, "agent").join("")).toContain("hello back");
     const row = rowOf(running, rowId);
     expect(row.kind === "rung" ? row.queued : "n/a").toBeUndefined();
+  }, 20_000);
+
+  test("a prompt it took in and the agent is idle over is said, once, a minute on — and the next message releases it", async () => {
+    // A CLOCK THIS TEST MOVES: the watch's minute is fixed, its clock is not.
+    let now = 0;
+    const due: Array<{ at: number; then: () => void; off: boolean }> = [];
+    const clock: Clock = {
+      now: () => now,
+      after: (ms, then) => {
+        const one = { at: now + ms, then, off: false };
+        due.push(one);
+        return () => {
+          one.off = true;
+        };
+      },
+    };
+    const advance = (ms: number): void => {
+      now += ms;
+      for (const one of due.splice(0)) {
+        if (one.off) continue;
+        if (one.at <= now) one.then();
+        else due.push(one);
+      }
+    };
+    const warned: string[] = [];
+    const running = await open("agent.ts", {
+      clock,
+      log: { ...silent, warn: (_o, m) => warned.push(m ?? "") },
+    });
+    // THE ONE WINDOW holding back cannot close: the agent's own turn starts
+    // a moment after its last answer, before it says it is running, and the
+    // wake sent then is taken into that turn and never answered.
+    await running.harness.prompt(typed("ownTurnUnsaid", []), false);
+    await settled(running, "the first turn never ended");
+    const { rowId } = await running.harness.hostTurn(rung("hello"), "hello");
+    const until = Date.now() + 10_000;
+    while (!due.some((one) => !one.off)) {
+      if (Date.now() > until) throw new Error("the watch never armed");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(running.harness.state().phase).toBe("working");
+
+    advance(59_000);
+    expect(warned).toEqual([]);
+    advance(1_000);
+    expect(warned).toHaveLength(1);
+    const said = running
+      .rows()
+      .filter((row) => row.kind === "notice" && row.turn === rowId);
+    expect(said.map((row) => ("text" in row ? row.text : ""))).toEqual([
+      "the agent says it is idle, and has not answered this message in 60s",
+    ]);
+    // ONCE per stuck prompt.
+    advance(120_000);
+    expect(warned).toHaveLength(1);
+
+    await running.harness.prompt(typed("hi", []), false);
+    await settled(running, "the next message did not release the stuck one");
   }, 20_000);
 });
 

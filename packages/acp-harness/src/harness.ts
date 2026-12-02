@@ -10,6 +10,7 @@
  */
 
 export {
+  type Clock,
   type Compaction,
   type Harness,
   type HarnessChange,

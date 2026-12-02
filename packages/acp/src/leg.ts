@@ -142,7 +142,24 @@ export interface RawMessages {
    * direction (`@kolu/acp-harness`'s `harness.ts`, where the roster lives).
    */
   readonly serversIn: (params: unknown) => ReadonlyArray<Reported> | null;
+  /**
+   * WHETHER THE AGENT IS IN A TURN, as the agent itself says — `running` or
+   * `idle` out of one of those messages, or `null` for a message that says
+   * nothing about it.
+   *
+   * THE ONLY WITNESS TO A TURN NOBODY PROMPTED. A turn the agent starts by
+   * itself (a background task it armed has finished, and it reacts) answers
+   * no `session/prompt`, so nothing on the protocol says it is running — and
+   * a prompt sent into it can be taken into that turn and never answered
+   * (`@kolu/acp-claude`'s `adapter/patches/README.md`, measured). It is a
+   * LEVEL, not an edge: each message says where the agent stands now.
+   */
+  readonly activityIn: (params: unknown) => Activity | null;
 }
+
+/** Where the agent says it stands: in a turn — its own or one it was asked
+ *  for — or not. */
+export type Activity = "running" | "idle";
 
 /**
  * A tool frame as needed for display; programmatic names take precedence.
