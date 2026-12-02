@@ -507,19 +507,21 @@ export function startConductorWatcher(deps: {
   // fiber whose exit is awaited, so an interrupt that comes UP through a stream
   // (a held-open read over a link that was cycled) and one aimed AT the child
   // are both an exit this loop reads, rather than one that ends it. `dispose`
-  // interrupts the loop itself, which takes the child with it.
-  let disposing = false;
+  // interrupts the loop itself while it waits here, which takes the child with
+  // it and never reaches the line below.
   const fiber = Effect.runFork(
     Effect.gen(function* () {
       for (;;) {
         openedScope = null;
         const child = yield* Effect.forkChild(generation);
         const exit = yield* Fiber.await(child);
-        if (disposing) return;
         log.error(
-          exit._tag === "Success"
-            ? { ended: "with no error" }
-            : { cause: Cause.pretty(exit.cause) },
+          {
+            err:
+              exit._tag === "Success"
+                ? new Error("the watch's stream ended with no error")
+                : Cause.squash(exit.cause),
+          },
           `kolu-server: the conductor's watch stopped though nobody asked it to — re-opening every host's reads in ${REOPEN_DELAY_MS}ms`,
         );
         yield* Effect.sleep(REOPEN_DELAY_MS);
@@ -536,7 +538,6 @@ export function startConductorWatcher(deps: {
       // interrupt that itself FAILS is said out loud — the process is on its
       // way out and there is nobody left to throw at, so the log is the only
       // place a teardown that did not go cleanly can be read afterwards.
-      disposing = true;
       await Effect.runPromise(Fiber.interrupt(fiber)).catch((err: unknown) => {
         log.warn(
           { err },

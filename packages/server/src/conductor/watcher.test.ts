@@ -591,10 +591,16 @@ describe("the conductor's watch, as wiring", () => {
       `${LOCAL}/${PLANNER}`,
       `${LOCAL}/${SPLIT}`,
     ]);
+    const errors: string[] = [];
     const watcher = startConductorWatcher({
       hosts: fleet.hosts,
       conductor: conductor.host,
-      log,
+      log: {
+        ...log,
+        error: (_fields: unknown, message: string) => {
+          errors.push(message);
+        },
+      } as unknown as Logger,
     });
     local.urgency.set({ ...QUIET, workingIds: [SPLIT] });
     await vi.waitFor(() => {
@@ -610,6 +616,8 @@ describe("the conductor's watch, as wiring", () => {
     await vi.waitFor(() => {
       expect(local.held()).toBe(0);
     });
+    // A shutdown is the one ending nobody is told about.
+    expect(errors).toEqual([]);
   });
 
   it("watches a work's BRANCH on its host, with no member terminal at all", async () => {
