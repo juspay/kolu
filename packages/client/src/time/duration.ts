@@ -8,7 +8,11 @@
  *  formatter with a rule of its own (the connect overlay's live timer), and
  *  the one reading of an ISO stamp as an elapsed figure that every surface
  *  drawing a wire stamp goes through. */
-import { compactDelta, dualOf } from "@kolu/terminal-vocab/duration";
+import {
+  compactDelta,
+  dualOf,
+  dualPhrase,
+} from "@kolu/terminal-vocab/duration";
 import { DASH } from "kolu-common/surface";
 
 /** A compact elapsed readout for a LIVE, seconds-granularity timer — `"45s"` under a
@@ -58,4 +62,14 @@ export function formatElapsedShort(ms: number): string {
 export function elapsedSince(iso: string, now: number): string {
   const at = Date.parse(iso);
   return Number.isNaN(at) ? DASH : formatElapsedShort(now - at);
+}
+
+/** HOW LONG UNTIL AN ISO STAMP, in that same compact readout — the other
+ *  direction of {@link elapsedSince}, for an end the server stamped ("Away
+ *  until 7:30"). The delta is handed over UNCLAMPED for the same reason: a
+ *  stamp already past is the shared ladder's dash rather than a confident
+ *  `0s`. A stamp that is not a time at all is the same dash. */
+export function remainingUntil(iso: string, now: number): string {
+  const at = Date.parse(iso);
+  return Number.isNaN(at) ? DASH : dualPhrase(at - now);
 }

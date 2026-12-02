@@ -368,30 +368,65 @@ describe("the context meter's line about compaction", () => {
 });
 
 describe("the Away switch", () => {
-  it("is a switch that says which way it is, and asks for the OTHER way", () => {
-    // OFF: an outlined, unchecked switch, and a tip that says what turning
-    // it on does rather than naming a mode.
+  it("asks for a length first, and asks the server nothing until one is picked", () => {
     const off = mount({ away: null });
     const switchOff = off.at("conductor-away");
     expect(switchOff?.getAttribute("role")).toBe("switch");
     expect(switchOff?.getAttribute("aria-checked")).toBe("false");
+    expect(switchOff?.getAttribute("aria-haspopup")).toBe("menu");
+    expect(switchOff?.getAttribute("aria-expanded")).toBe("false");
     expect(switchOff?.textContent).toContain("Away");
-    // No confirm: one press, and it asks for the opposite of what is.
+    // Nothing opens before the press.
+    expect(off.at("conductor-away-menu")).toBeUndefined();
+
     switchOff?.click();
-    expect(verbs.setAway).toHaveBeenCalledWith({ kind: "away", hours: 12 });
+    flush();
+
+    expect(off.at("conductor-away-menu")).toBeDefined();
+    expect(switchOff?.getAttribute("aria-expanded")).toBe("true");
+    expect(off.at("conductor-away-option-1")?.textContent).toContain("1 hour");
+    expect(off.at("conductor-away-option-8")?.textContent).toContain("8 hours");
+    // The press itself performed nothing: only a pick asks.
+    expect(verbs.setAway).not.toHaveBeenCalled();
   });
 
-  it("reads as on, and the press asks for off", () => {
+  it("turns Away on for the length that was picked", () => {
+    const { at } = mount({ away: null });
+    at("conductor-away")?.click();
+    flush();
+    at("conductor-away-option-8")?.click();
+    flush();
+    expect(verbs.setAway).toHaveBeenCalledWith({ kind: "away", hours: 8 });
+  });
+
+  it("takes the length menu off the page when the pane stops being the shown view", () => {
+    // Portalled to the document, so hiding the pane hides everything except
+    // exactly this — the same bargain the two menus above make.
+    const [shown, setShown] = createSignal(true);
+    const { at } = mount({ away: null }, shown);
+    at("conductor-away")?.click();
+    flush();
+    expect(at("conductor-away-menu")).toBeDefined();
+    setShown(false);
+    flush();
+    expect(at("conductor-away-menu")).toBeUndefined();
+  });
+
+  it("reads the time left while it is on, and the press asks for back", () => {
     const on = mount({
       away: {
-        since: "2026-01-01T23:02:00.000Z",
-        until: "2026-01-02T11:02:00.000Z",
+        since: SINCE,
+        until: new Date(Date.now() + (7 * 60 + 42) * 60_000).toISOString(),
         turnedAway: 0,
       },
     });
     const switchOn = on.at("conductor-away");
     expect(switchOn?.getAttribute("aria-checked")).toBe("true");
+    expect(switchOn?.textContent).toMatch(/^Away · 7h 4[12]m$/);
+    // No menu while it is on: there is nothing to pick.
+    expect(switchOn?.getAttribute("aria-haspopup")).toBeNull();
     switchOn?.click();
+    flush();
     expect(verbs.setAway).toHaveBeenCalledWith({ kind: "back" });
   });
 });

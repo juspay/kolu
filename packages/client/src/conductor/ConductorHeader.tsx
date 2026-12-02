@@ -15,8 +15,12 @@
  *  acts on its own press. */
 
 import type { ConductorRow, ConductorState } from "kolu-common/conductor";
+import { AWAY_HOURS } from "kolu-common/conductor";
 import { type Component, createSignal, Show } from "solid-js";
 import Tip from "../ui/Tip";
+import { OptionMenu } from "../ui/OptionMenu";
+import { getClockNow } from "../time/clock";
+import { remainingUntil } from "../time/duration";
 import { isDesktop } from "../useMobile";
 import ConductorMenu from "./ConductorMenu";
 import ConductorSettings from "./ConductorSettings";
@@ -72,14 +76,26 @@ const ConductorHeader: Component<{
   /** Away, as this row draws it — off the state the pane already hands in,
    *  the same field every other face reads. */
   const away = () => props.state.away;
-  /** WHAT THE SWITCH DOES, and — while it is on — since when, on the
-   *  BROWSER'S clock: the server stamps an instant and knows nothing of the
-   *  time zone the person reads it in. */
+  const [awayEl, setAwayEl] = createSignal<HTMLButtonElement>();
+  // THE MENU THE PRESS OPENS, while Away is OFF — a length has to be picked
+  // before it can be on. Same function-form flag as the two above, and closed
+  // by the same two sources: the pane going behind a tab, and Away no longer
+  // being off (the server turned it on, or the frame says it ended).
+  const [awayOpen, setAwayOpen] = createSignal<boolean>(
+    (prev) => shown() && away() === null && (prev ?? false),
+  );
+  /** The five lengths, as menu rows — the very list the server decodes, so
+   *  the menu cannot offer a length it would refuse. */
+  const awayOptions = AWAY_HOURS.map((hours) => ({
+    value: String(hours),
+    label: hours === 1 ? "1 hour" : `${hours} hours`,
+  }));
+  /** WHAT THE SWITCH DOES, and — while it is on — until when. */
   const awayTip = (): string => {
     const on = away();
     return on === null
-      ? "Turn on before you leave: the Conductor decides what it can and holds the rest for you."
-      : `Away since ${new Date(on.since).toLocaleTimeString(undefined, {
+      ? "Pick how long you will be gone: the Conductor decides what it can and holds the rest for you."
+      : `Away until ${new Date(on.until).toLocaleTimeString(undefined, {
           hour: "numeric",
           minute: "2-digit",
         })}. Press when you are back.`;
@@ -170,16 +186,23 @@ const ConductorHeader: Component<{
       {/* THE AWAY SWITCH — the one control on this row that changes WHO
           ANSWERS a question, so it stands on the row a person reads before
           they speak, and it says which way it is at rest rather than only in
-          its tip. One press each way, no confirm: nothing happens until the
-          next question, and every decision it leads to is recorded and
-          marked on the work. */}
+          its tip. Off, the press opens the five lengths and asks the server
+          nothing; a pick turns Away on. On, the pill reads the time left and
+          one press turns it off at once, with no confirm: nothing happens
+          until the next question, and every decision it leads to is recorded
+          and marked on the work. */}
       <Tip class="flex items-center" label={awayTip()}>
         <button
           type="button"
+          ref={setAwayEl}
           role="switch"
           data-testid="conductor-away"
           aria-checked={away() === null ? "false" : "true"}
           aria-label="Away"
+          aria-haspopup={away() === null ? "menu" : undefined}
+          aria-expanded={
+            away() === null ? (awayOpen() ? "true" : "false") : undefined
+          }
           // ON is the conductor's own theme token, filled; OFF is the
           // outline every quiet chip on this row wears. No hex here: a raw
           // colour is one that is wrong in one of the two themes.
@@ -190,14 +213,30 @@ const ConductorHeader: Component<{
               : "border-conductor bg-conductor font-semibold text-surface-0",
           ]}
           onClick={() =>
-            conductor.setAway(
-              away() === null ? { kind: "away", hours: 12 } : { kind: "back" },
-            )
+            away() === null
+              ? setAwayOpen(!awayOpen())
+              : conductor.setAway({ kind: "back" })
           }
         >
-          Away
+          {away() === null
+            ? "Away"
+            : `Away · ${remainingUntil(away()?.until ?? "", getClockNow()())}`}
         </button>
       </Tip>
+      <OptionMenu
+        triggerRef={() => awayEl()}
+        open={awayOpen}
+        onDismiss={() => setAwayOpen(false)}
+        anchor="bottom-end"
+        heading="Away for"
+        options={awayOptions}
+        onSelect={(value) => {
+          const hours = AWAY_HOURS.find((one) => String(one) === value);
+          if (hours === undefined) return;
+          conductor.setAway({ kind: "away", hours });
+        }}
+        testIdPrefix="conductor-away"
+      />
       <MemoryChip />
       <Show when={usage()}>
         {(u) => (

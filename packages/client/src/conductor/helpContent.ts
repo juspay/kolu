@@ -157,7 +157,9 @@ export function helpSections(
         // whole on a laptop, and a wrapped bullet pushes it past the bottom.
         [
           screen("Away"),
-          text(" in the header decides what it can while you are gone — "),
+          text(
+            " in the header: pick how long — it decides what it can while you are gone — ",
+          ),
           doc("how", "conductor-away"),
         ],
       ],

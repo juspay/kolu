@@ -63,7 +63,15 @@ const ConductorTab: Component = () => {
   return (
     <Tip
       label={`Conductor (${formatKeybind(ACTIONS.toggleConductor.keybind)})${
-        away() === null ? "" : " · away: it decides what it can for you"
+        away() === null
+          ? ""
+          : ` · away until ${new Date(away()?.until ?? "").toLocaleTimeString(
+              undefined,
+              {
+                hour: "numeric",
+                minute: "2-digit",
+              },
+            )}: it decides what it can for you`
       }`}
     >
       <button
