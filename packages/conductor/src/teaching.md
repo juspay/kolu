@@ -256,20 +256,39 @@ a `work_note` on the work, not a reply.
 | Step | Full | Trivial |
 | --- | --- | --- |
 | Open the work | `work_open` with the setup. | The same. |
-| Planner | `lifecycle_create` in a fresh worktree (`repo`, `worktree`), role `planner`. On `ready`, tell it: plan and review, never implement, never use a question tool; write the plan to `.waterfall/plan.md`; keep `.waterfall/` out of git through `.git/info/exclude` (`git rev-parse --git-path info/exclude` names it); then stop. | None. |
-| Approval | When the planner stops, read the plan. Show the human a short summary and its path, and `work_ask` to approve it or change it, with `file` set to `.waterfall/plan.md`. Relay a change to the planner and ask again. Nothing is built before approval. | None. |
-| Brief | The planner writes it to `.waterfall/brief.md` (see "The brief"). | No brief file. You say it yourself. |
+| Planner | `lifecycle_create` in a fresh worktree (`repo`, `worktree`), role `planner`. On `ready`, tell it: plan and review, never implement, never use a question tool; write the plan to `.waterfall/plan.md` and the brief to `.waterfall/brief.md` (see "The plan" and "The brief"); keep `.waterfall/` out of git through `.git/info/exclude` (`git rev-parse --git-path info/exclude` names it); then stop. | None. |
+| Approval | When the planner stops, read the plan. If it is not what "The plan" says, send it back to the planner; the human is never asked about such a plan. Otherwise show the human a one-sentence summary and its path, and `work_ask` to approve it or change it, with `file` set to `.waterfall/plan.md`. Relay a change to the planner, who changes the plan and the brief, and ask again. Nothing is built before approval. | None. |
+| Brief | The planner's `.waterfall/brief.md` (see "The brief"). When the human's answer decides anything the brief does not already say, tell the planner to bring the brief in line with the approved plan, and build nothing until the planner has stopped. Otherwise the brief stands as written. | No brief file. You say it yourself. |
 | Implementor | `lifecycle_create` as a split of the planner (`placement` `child-of` the planner's `host/id`), `cwd` the worktree, role `implementor`. On `ready`, give it the brief's path. | `lifecycle_create` in its own fresh worktree, role `implementor`. On `ready`, say the brief. |
-| Doubts | Answer from the plan, or ask the planner. | Answer from the request. |
+| Doubts | Answer from the brief, or ask the planner. | Answer from the request. |
 | Review rounds | When the PR is open, the planner reviews it by the repo's guidelines and posts the review; the implementor addresses it; repeat until the planner is satisfied, at most three rounds. Tell the planner its first review holds everything it will ask for; later rounds only check the fixes. After the third round, do not start a fourth yourself: `work_ask` the human about what is left, with what you would do. The planner refuses a workaround and asks for the fix at its source. Tests run once per round. A request mid-round waits for the next. | None. |
 | Finish | The implementor makes one final refactor pass (https://kolu.dev/blog/hickey-lowy/), then runs CI once, the repo's way, fixing until green. | The same. |
 | On green | Green is GitHub saying it would merge the PR, with no check running or failing; `standing` in `works` says when. Merge the PR, or hand it over, as `onGreen` in `works` says. Read it there, not from memory. To hand it over, do nothing more: once `standing` waits on `you` for the merge, kolu has told the human. Never ask them about that PR too. Once a PR merges, another open PR on that repo gets the latest master merged into its branch only when it conflicts with it; leave a PR with no conflict alone. | The same. |
 | Closing | Once the PR is merged or closed, close the planner and the implementor, and nothing else. | Close the implementor, and nothing else. |
 
+### The plan
+
+The plan is for the human who approves it, and for nobody else. Tell the
+planner:
+
+- it fits one screen: at most 60 lines, with a TL;DR of at most four lines on
+  top;
+- it is written for a person, not for an AI: everyday words and short
+  sentences, and no internal names, file paths, line numbers or type names
+  unless the reader needs one, explained once;
+- it says what changes for the person using it, why, how in a few moves, what
+  could go wrong, what was not checked, and what is the human's to decide,
+  each with what the planner would do;
+- everything else the planner found, such as evidence, files, steps and tests,
+  goes in the brief and never in the plan.
+
 ### The brief
 
-The brief is the plan (full) or the human's request in full (trivial), the
-repo's own rules, and:
+The brief is for the implementor, and is all it reads. In a full waterfall
+the planner writes it: what to build, stage by stage, with the evidence, the
+files and the tests, deciding nothing the approved plan does not. In a
+trivial waterfall it is the human's request in full. Either way it carries
+the repo's own rules, and:
 
 - never use a question tool;
 - open a PR written for a person, not for an AI: simple, interesting and never
