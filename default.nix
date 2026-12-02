@@ -643,7 +643,7 @@ let
   # THE ENVIRONMENT A CLIENT BUILD RUNS IN: every shared var except the
   # adapter. Nothing at build time spawns the Conductor's ACP adapter — it is a
   # runtime fact of the wrapper a person runs — and naming it here is not free:
-  # `KOLU_ACP_AGENT` resolves `pkgs.kolu-acp-adapter`, which drives
+  # `KOLU_ACP_AGENT` resolves `pkgs.kolu-conductor-agent`, which drives
   # agent-distro's floor `claude`, whose own `package.nix` `fetchTarball`s
   # UPSTREAM'S locked nixpkgs at EVAL time. That turned a `nix eval` of
   # `padi-agent` into a download, and the one machine that evaluates it with no
@@ -1094,11 +1094,12 @@ let
   # adapter — see `mkKoluWrapper`, which bakes it only on the LOCAL arm. This
   # derivation is shared: `koluRemote` wraps it too, and `koluRemote` is a
   # member of `padi-agent`, the closure every remote host is provisioned with.
-  # A reference here therefore shipped the ACP adapter and agent-distro's
-  # `claude` to every remote — and to every adoption VM, whose 1 GB guests then
-  # OOMed and whose offline provisioning timed out shipping a closure that had
-  # no business being that large. The Conductor runs in kolu-server, on the
-  # machine a person is looking at; a remote host hosts no conversation.
+  # A reference here therefore shipped the Conductor's agent — the ACP adapter
+  # and agent-distro's `claude` — to every remote, and to every adoption VM,
+  # whose 1 GB guests then OOMed and whose offline provisioning timed out
+  # shipping a closure that had no business being that large. The Conductor
+  # runs in kolu-server, on the machine a person is looking at; a remote host
+  # hosts no conversation.
   #
   # `clientDist` is the client it serves: `koluClientDist` for `koluBin`, and
   # the dev-mode `koluClientSolidDevDist` for `koluBinSolidDev`, the server the
@@ -1704,6 +1705,8 @@ in
   # Claude Code's ACP adapter (nix/packages/acp-adapter.nix), exposed so CI
   # builds it and the cache carries it: it is a fixed-output npm fetch plus two
   # patches, and a host that had to realise it from scratch would need the
-  # network padi's whole arrangement exists to avoid.
+  # network padi's whole arrangement exists to avoid. This is the BARE adapter,
+  # which carries no Claude Code; the pair kolu-server runs is
+  # `kolu-conductor-agent`, which reaches the cache with `koluBin`.
   acp-adapter = pkgs.kolu-acp-adapter;
 }

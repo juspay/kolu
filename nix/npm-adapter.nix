@@ -13,17 +13,18 @@
 #     third file in the shim dir does not move the store path);
 #   - `dontNpmBuild` (a shim has nothing to compile),
 #     `--ignore-scripts` (no package here runs an install step),
-#     `dontStrip` and `dontPatchELF` (the Claude Agent SDK ships `claude` as a
-#     bun-compiled executable; anything that moves its offsets breaks it —
-#     only the interpreter may be touched);
+#     `dontStrip` and `dontPatchELF` (npm here installs JavaScript; any
+#     compiled binary an adapter ships — a bun-built CLI — must keep its
+#     offsets, so an adapter that keeps one patches its interpreter itself, in
+#     its own `postInstall`);
 #   - a `makeWrapper` over `nodejs` for the entry point;
 #   - the SORTED `patchesFor` over a `patches/` directory, applied with
 #     `patch -p1 -F0` (see below).
 #
 # The CALLER supplies the per-adapter facts: the shim directory, the npm hash,
 # the package/entry/bin names, the wrapper's `env` lines, and a `postInstall`
-# for anything beyond that (the patchelf of a bun binary — which wants a tool
-# `extraNativeBuildInputs` adds).
+# for anything beyond that (removing a CLI the adapter must not carry, or the
+# patchelf of a bun binary — which wants a tool `extraNativeBuildInputs` adds).
 #
 # Patches are read from `patches/`, sorted by name, because the order patches
 # apply in is a fact somebody depends on the moment two of them touch one file

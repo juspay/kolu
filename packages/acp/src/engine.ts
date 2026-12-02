@@ -32,9 +32,10 @@ export * from "./leg.ts";
 /**
  * Which executable speaks ACP, and what "none" means.
  *
- * **The default is the pinned Claude Code adapter, on every documented way of
- * starting kolu** — `nix/packages/acp-adapter.nix` builds it and `nix/env.nix`
- * puts the path in `koluEnv`, from which padi's wrapper bakes it with
+ * **The default is the pinned Conductor agent, on every documented way of
+ * starting kolu** — `nix/packages/acp-adapter.nix` builds the adapter, kolu's
+ * `kolu-conductor-agent` pairs it with the floor's `claude`, and `nix/env.nix`
+ * puts that path in `koluEnv`, from which padi's wrapper bakes it with
  * `--set-default`. So a person who follows any documented path gets a working
  * orchestrator and never has to know this variable exists.
  *
