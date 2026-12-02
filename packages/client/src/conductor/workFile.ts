@@ -1,14 +1,15 @@
 /** A WORK'S FILES — where they are read from, what they are called, and the
  *  bytes behind the one that is open.
  *
- *  TWO PLACES, one shape. While a work is in flight its files are in a
- *  member's worktree on that member's host, read through the same padi
- *  procedures the Code tab reads a repo with. When it has ended, kolu has
- *  copied them into its own state directory and serves them over
- *  `/api/works/<work>/files/<path>` — the worktree may be gone by then, and a
- *  plan nobody can open is a plan nobody kept.
+ *  TWO PLACES, one shape — and a third answer that is neither. While a work
+ *  is in flight its files are in a member's worktree on that member's host,
+ *  read through the same padi procedures the Code tab reads a repo with. When
+ *  it has ended, kolu has copied them into its own state directory and serves
+ *  them over `/api/works/<work>/files/<path>` — the worktree may be gone by
+ *  then, and a plan nobody can open is a plan nobody kept. An open work whose
+ *  folder kolu does not know yet reads from NEITHER, and says so.
  *
- *  WHICH OF THE TWO IS CHOSEN ONCE, HERE. The card's list, the reader's tabs,
+ *  WHICH ONE IS CHOSEN ONCE, HERE. The card's list, the reader's tabs,
  *  the reader's document and its comments used to branch on `place === null`
  *  at five sites, with the list derivation written out twice; now
  *  {@link workFileSource} picks the strategy and every face holds the source
@@ -82,17 +83,21 @@ export interface WorkFilesRead {
   readonly more: boolean;
 }
 
-/** WHERE A WORK'S FILES COME FROM — the live worktree, or kolu's own copy.
+/** WHERE A WORK'S FILES COME FROM — the live worktree, kolu's own copy, or
+ *  nowhere yet.
  *
  *  `at` is the terminal the bytes are fetched through, `null` when no
  *  terminal serves them (a kept copy, or a live folder nobody stands in).
- *  `comments` is whose comments they are: the work's own queue for the live
- *  folder, `null` for a kept copy, which has no tree to anchor a comment to.
+ *  `comments` is whose comments they are: the work's own queue while it is
+ *  open, `null` for a kept copy, which has no tree to anchor a comment to.
  *  Two facts, because they are: a work's comments never depend on which
- *  terminal is up. */
+ *  terminal is up. `nowhere` is the line a face says INSTEAD of files, for an
+ *  open work whose folder kolu does not know ({@link WORKTREE_UNREAD},
+ *  {@link WORKTREE_ABSENT}) — `null` whenever there is somewhere to read. */
 export interface WorkFileSource {
   readonly at: { host: string; terminalId: TerminalId } | null;
   readonly comments: CommentQueue | null;
+  readonly nowhere: string | null;
   readonly list: () => Promise<WorkFilesRead>;
   readonly read: (path: string) => Promise<FileWithSource | FileWithUrl>;
 }
@@ -142,8 +147,15 @@ export function workPlaceOf(
   members: ReadonlyArray<MemberLine>,
 ): WorkPlace | null {
   if (work.state.kind !== "open" || work.worktree.kind !== "at") return null;
-  const host = hostOf(work);
-  const path = work.worktree.path;
+  return placeAt(hostOf(work), work.worktree.path, members);
+}
+
+/** The live folder `path` on `host`, and the terminal serving it if any. */
+function placeAt(
+  host: string,
+  path: string,
+  members: ReadonlyArray<MemberLine>,
+): WorkPlace {
   // The terminal a picture's address hangs on: one serving the folder.
   const serving = terminalServing(host, path, members);
   return {
@@ -161,22 +173,22 @@ export function workFileUrl(work: WorkId, path: string): string {
   return `/api/works/${encodeURIComponent(work)}/files/${encodePreviewPath(path)}`;
 }
 
-/** THE SOURCE FOR ONE WORK, chosen once: the worktree it keeps while it is
- *  in progress, kolu's kept copy once it has ended. */
+/** THE SOURCE FOR ONE WORK, chosen once and by the work's STATE first: an
+ *  ended work reads kolu's kept copy and nothing else; an open one reads its
+ *  live folder — or, while kolu does not know that folder, nothing at all and
+ *  says so. An open work never reads a kept copy: copies are made when a work
+ *  ENDS, so asking for one of an open work is a 404 dressed as an answer. */
 export function workFileSource(
   id: WorkId,
   work: Work,
   members: ReadonlyArray<MemberLine>,
 ): WorkFileSource {
-  const place = workPlaceOf(work, members);
-  if (place === null) {
-    // THE KEPT COPY, which only a work that has ENDED has. A work still in
-    // progress whose worktree kolu has not read yet has nowhere to read from
-    // at all — that is the `none` arm, not an empty kept copy. Read HERE,
-    // while the caller's memo is tracking, not inside `list`: the work is a
-    // live record that is updated in place, so the copy landing a moment
-    // after the work ended must re-choose the source, or the card says
-    // "Nothing was written" over files kolu has just kept.
+  if (work.state.kind !== "open") {
+    // THE KEPT COPY. Read HERE, while the caller's memo is tracking, not
+    // inside `list`: the work is a live record that is updated in place, so
+    // the copy landing a moment after the work ended must re-choose the
+    // source, or the card says "Nothing was written" over files kolu has
+    // just kept.
     const rows = Option.match(keptOf(work), {
       onNone: (): ReadonlyArray<WorkFileRow> => [],
       onSome: (kept) =>
@@ -190,18 +202,35 @@ export function workFileSource(
       // A kept copy has nothing to anchor a comment to once its worktree is
       // gone.
       comments: null,
+      nowhere: null,
       list: () => Promise.resolve({ rows, more: false }),
       read: (path) => readKeptFile(id, path),
     };
   }
+  // THE WORK'S OWN QUEUE: which member serves the bytes, whether any does,
+  // or whether the folder is known yet has nothing to do with whose comments
+  // these are.
+  const comments: CommentQueue = { kind: "work", id };
+  if (work.worktree.kind !== "at") {
+    // NOWHERE YET: the same line the Worktree part says, and no request.
+    const line =
+      work.worktree.kind === "unread" ? WORKTREE_UNREAD : WORKTREE_ABSENT;
+    return {
+      at: null,
+      comments,
+      nowhere: line,
+      list: () => Promise.resolve({ rows: [], more: false }),
+      read: () => Promise.reject(new Error(line)),
+    };
+  }
+  const place = placeAt(hostOf(work), work.worktree.path, members);
   return {
     at:
       place.terminalId === null
         ? null
         : { host: place.host, terminalId: place.terminalId },
-    // THE WORK'S OWN QUEUE: which member serves the bytes, or whether any
-    // does, has nothing to do with whose comments these are.
-    comments: { kind: "work", id },
+    comments,
+    nowhere: null,
     list: () => listLiveFiles(place),
     read: (path) => readWorkFile(place, path),
   };

@@ -12,7 +12,8 @@
  *
  *  WHERE THE ROWS COME FROM IS NOT THIS COMPONENT'S QUESTION. `workFile.ts`
  *  chooses the source once — the member's worktree while a work is in flight,
- *  kolu's own copy once it has ended — and this draws whatever it answers,
+ *  kolu's own copy once it has ended, or the Worktree part's own line while
+ *  kolu does not know the folder — and this draws whatever it answers,
  *  through the one chip list the reader's tabs draw too (`WorkFileList.tsx`).
  *  The card does not tell you which, which is the point of keeping them.
  *
@@ -79,17 +80,18 @@ const WorkFiles: Component<{
                 {props.kept ? "Nothing was written." : "Nothing written yet."}
               </p>
             </Show>
-          }
-        >
-          <WorkFileList
-            rows={files.rows()}
-            more={files.more()}
-            openTo={openTo()}
-            layout="wrap"
-            onOpen={(path) => openReader({ work: props.id, path })}
-          />
-        </Show>
-      </Errored>
+          </Errored>
+        }
+      >
+        {(line) => (
+          <p
+            data-testid="work-files-nowhere"
+            class="m-0 mt-1 font-mono text-[0.62rem] text-fg-3"
+          >
+            {line()}
+          </p>
+        )}
+      </Show>
       <Show when={props.notKept}>
         {(why) => (
           <p

@@ -343,36 +343,59 @@ const WorkReader: Component<{
             data-testid="reader-doc"
             class="reader-doc flex min-h-0 flex-1 flex-col"
           >
-            {/* THE BYTES THROW their failure at whoever reads them, as does
-                the vault listing beside them — a worktree kolu cannot read is
-                a worktree it cannot list — so the viewer's own error face is
-                this boundary's fallback. */}
-            <Errored
-              fallback={(why) => (
-                <Viewer file={null} error={toError(why())} vault={NO_VAULT} />
-              )}
-            >
-              {/* THE VIEWER STAYS MOUNTED and says for itself when it has no
-                  bytes yet. A `Loading` boundary here would draw that same
-                  line as a fallback — the viewer's own pre-bytes line,
-                  restated — and would put it up and take it down again for a
-                  read that answers in milliseconds.
+            {/* NOWHERE TO READ FROM YET — an open work whose folder kolu has
+                not read, or whose branch is checked out nowhere — is the
+                sentence the Worktree part says, drawn plainly: it is not a
+                failure to read a file, it is no file to read. */}
+            <Show
+              when={source()?.nowhere ?? null}
+              fallback={
+                /* THE BYTES THROW their failure at whoever reads them, as
+                   does the vault listing beside them — a worktree kolu
+                   cannot read is a worktree it cannot list — so the viewer's
+                   own error face is this boundary's fallback. */
+                <Errored
+                  fallback={(why) => (
+                    <Viewer
+                      file={null}
+                      error={toError(why())}
+                      vault={NO_VAULT}
+                    />
+                  )}
+                >
+                  {/* THE VIEWER STAYS MOUNTED and says for itself when it has
+                      no bytes yet. A `Loading` boundary here would draw that
+                      same line as a fallback — the viewer's own pre-bytes
+                      line, restated — and would put it up and take it down
+                      again for a read that answers in milliseconds.
 
-                  What it is handed is the file for the path that is OPEN: the
-                  document that was on screen is withheld under a NEW tab's
-                  name, and kept while the SAME path is read again. */}
-              <Viewer
-                file={shown()}
-                error={undefined}
-                // The work's OWN files are the vault a `[[wikilink]]` in a
-                // plan resolves against — the list a plan's links actually
-                // point into.
-                vault={{
-                  paths: files.rows().map((file) => file.path),
-                  pending: files.pending(),
-                }}
-              />
-            </Errored>
+                      What it is handed is the file for the path that is OPEN:
+                      the document that was on screen is withheld under a NEW
+                      tab's name, and kept while the SAME path is read
+                      again. */}
+                  <Viewer
+                    file={shown()}
+                    error={undefined}
+                    // The work's OWN files are the vault a `[[wikilink]]` in
+                    // a plan resolves against — the list a plan's links
+                    // actually point into.
+                    vault={{
+                      paths: files.rows().map((file) => file.path),
+                      pending: files.pending(),
+                    }}
+                  />
+                </Errored>
+              }
+            >
+              {(line) => (
+                <p
+                  data-testid="reader-nowhere"
+                  class="m-0 px-4 py-3 font-mono text-[0.7rem] text-fg-3"
+                >
+                  {line()}
+                </p>
+              )}
+            </Show>
           </div>
           {/* SELECTING TEXT TAKES A COMMENT, as on the Code tab — the pill is
           the surface's own, and this is the popover it opens. One per
