@@ -16,8 +16,9 @@
  *   - a loaded session reports no usage until its first turn, which is why
  *     kolu sends the rules when it does not know the count;
  *   - Claude Code's own memory is OFF for the Conductor (kolu keeps its
- *     memory), and its attribution stays off, as agent-distro's launcher
- *     sets it, although the session's settings replace the launcher's.
+ *     memory), and its attribution stays off by the launcher's own default,
+ *     which the launcher adds to the session's settings; a person who sets
+ *     attribution themselves decides.
  *
  * NO REAL MODEL, NO CREDENTIAL, NO REAL HOME: the spawn is handed a scratch
  * `$HOME` and a `CLAUDE_CONFIG_DIR` under it, a key the fake never checks,
@@ -56,6 +57,9 @@ const DEADLINE = 240_000;
 const compacting = conductorCompactingAt(200_000);
 const TEACHING = "# [kolu] live test — RULES-CANARY";
 const SUMMARY_CANARY = "SUMMARY-CANARY";
+/** The commit trailer a case puts in the person's own `settings.json`, and
+ *  then looks for in what the CLI sends the API. */
+const PERSON_TRAILER = "Trailer: person";
 
 const silent = { info: () => {}, warn: () => {}, error: () => {} };
 
@@ -66,6 +70,9 @@ interface Asked {
   /** Whether anything in the request carries Claude Code's own co-author
    *  instructions — what its attribution setting adds. */
   readonly coAuthored: boolean;
+  /** Whether anything in the request carries the attribution a person set in
+   *  their own settings ({@link PERSON_TRAILER}). */
+  readonly trailer: boolean;
 }
 
 /**
@@ -131,6 +138,7 @@ const fakeApi = () => {
         messages,
         summary,
         coAuthored: /Co-Authored-By/i.test(raw),
+        trailer: raw.includes(PERSON_TRAILER),
       });
       const text = summary
         ? `<summary>\n${SUMMARY_CANARY} the earlier talk.\n</summary>`
@@ -330,6 +338,20 @@ describe.skipIf(!LIVE)(
         : asked.slice(at + 1).find((one) => !one.summary);
     };
 
+    /** A scratch home of this case's own, holding a person's own Claude Code
+     *  settings — what both settings cases arrange before they start. */
+    const homeWithSettings = async (
+      settings: Readonly<Record<string, unknown>>,
+    ): Promise<void> => {
+      home = await mkdtemp(path.join(tmpdir(), "kolu-compacting-"));
+      const configDir = conductorConfigDir({}, home);
+      await mkdir(configDir, { recursive: true });
+      await writeFile(
+        path.join(configDir, "settings.json"),
+        JSON.stringify(settings),
+      );
+    };
+
     test(
       "does not compact at 190k, compacts at 205k, and keeps the message it compacted before",
       async () => {
@@ -358,13 +380,7 @@ describe.skipIf(!LIVE)(
     test(
       "compacts all the same when the person's own settings turn it off",
       async () => {
-        home = await mkdtemp(path.join(tmpdir(), "kolu-compacting-"));
-        const configDir = conductorConfigDir({}, home);
-        await mkdir(configDir, { recursive: true });
-        await writeFile(
-          path.join(configDir, "settings.json"),
-          JSON.stringify({ autoCompactEnabled: false }),
-        );
+        await homeWithSettings({ autoCompactEnabled: false });
         const { compactions, say } = await started();
         await say("first", 1_000);
         await say("second", 205_000);
@@ -433,6 +449,20 @@ describe.skipIf(!LIVE)(
         const asked = api.asked.slice(from);
         expect(asked.length).toBeGreaterThan(0);
         expect(asked.filter((one) => one.coAuthored)).toEqual([]);
+      },
+      DEADLINE,
+    );
+
+    test(
+      "leaves a person's own attribution setting alone",
+      async () => {
+        await homeWithSettings({ attribution: { commit: PERSON_TRAILER } });
+        const { say } = await started();
+        const from = api.asked.length;
+        await say("first", 1_000);
+        const asked = turnsFrom(from);
+        expect(asked.length).toBeGreaterThan(0);
+        expect(asked.some((one) => one.trailer)).toBe(true);
       },
       DEADLINE,
     );

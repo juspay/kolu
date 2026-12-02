@@ -956,36 +956,13 @@ export const CLAUDE: Leg = {
 };
 
 /**
- * How far below the window it is given Claude Code compacts. Measured on the
- * pinned pair (adapter 0.81.2, claude-code 2.1.325) against a fake Messages
- * API: a window of 100k fired between 66k and 68k, 200k between 166k and
- * 168k, 233k between 198k and 201k. On a model whose own window is smaller
- * than the one given, that smaller window is the one it fires under.
+ * How far below the window it is given Claude Code compacts. Measured on
+ * adapter 0.81.2 with claude-code 2.1.325 against a fake Messages API: a window
+ * of 100k fired between 66k and 68k, 200k between 166k and 168k, 233k between
+ * 198k and 201k. On a model whose own window is smaller than the one given,
+ * that smaller window is the one it fires under.
  */
 const COMPACT_RESERVE = 33_000;
-
-/**
- * WHAT THE LAUNCHER IN FRONT OF THIS ADAPTER SETS, said again as
- * {@link compactingAt}'s `launched`, whose doc says why a session has to say
- * it again. Kolu's build pairs this adapter with agent-distro's `claude`,
- * which launches the CLI with `--settings` holding its session defaults:
- * Claude Code's own attribution off. This restates those defaults
- * (`SESSION_DEFAULTS` in agent-distro's `src/harness/claude.ts`) at the
- * revision this repository pins.
- *
- * NOT THE SAME RULE AS THE LAUNCHER'S. The launcher drops a default the person
- * has decided for themselves: someone whose own settings set `attribution` gets
- * no `--settings` for it. This constant is sent regardless, so a person who
- * turned attribution on is overridden in every session opened through
- * {@link compactingAt}.
- *
- * A COPY, and nothing compares it with its origin: agent-distro does not export
- * the value, so no test here can read it. Re-read it against agent-distro
- * whenever that pin moves.
- */
-export const LAUNCHER_SETTINGS = {
-  attribution: { commit: "", pr: "" },
-} as const;
 
 /**
  * {@link CLAUDE}, asking for the protocol's compaction reports and opening
@@ -1002,15 +979,13 @@ export const LAUNCHER_SETTINGS = {
  * compaction off, and the session's win over theirs.
  *
  * MEASURED: session settings REPLACE a `--settings` the CLI was launched
- * with, they do not merge. So whatever the launcher in front of this adapter
- * set is lost unless it is said again, and `launched` is that. Which launcher
- * this adapter runs behind is whoever names the `claude` it drives — kolu's
- * build pairs it with agent-distro's launcher (`kolu-conductor-agent`) — so
- * what it sets is {@link LAUNCHER_SETTINGS}, in this package.
+ * with, they do not merge. These settings are therefore that one flag, and a
+ * launcher in front of this adapter must add its own defaults to it or lose
+ * them. agent-distro's `claude` does exactly that at the revision kolu pins,
+ * so this says only what is kolu's: how full is full enough to compact.
  */
 export const compactingAt = (
   tokens: number,
-  launched: { readonly [setting: string]: unknown },
 ): { readonly leg: Leg; readonly compacts: CompactionPoint } => ({
   leg: {
     ...CLAUDE,
@@ -1023,7 +998,6 @@ export const compactingAt = (
           ...OPEN_SESSION_META.claudeCode,
           options: {
             settings: {
-              ...launched,
               autoCompactEnabled: true,
               autoCompactWindow: tokens + COMPACT_RESERVE,
             },
