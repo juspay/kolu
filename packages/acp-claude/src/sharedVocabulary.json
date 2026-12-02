@@ -4,7 +4,6 @@
       "CLAUDE",
       "COMPACTION_OVERRIDES",
       "compactingAt",
-      "LAUNCHER_SETTINGS",
       "NAME",
       "REMOTE_SIGNALS",
       "spelling"
@@ -12,7 +11,7 @@
     "members": []
   },
   "leg.ts": {
-    "exports": ["CLAUDE", "compactingAt", "LAUNCHER_SETTINGS", "spelling"],
+    "exports": ["CLAUDE", "compactingAt", "spelling"],
     "members": []
   },
   "env.ts": {
