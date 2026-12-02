@@ -375,7 +375,7 @@ Given(
     // that turned it on left every later one away: their own questions
     // declined, their plan approvals decided. Turning it off writes its
     // summary into the chat, which the wipe below takes with the rest.
-    await surfaceCall("surface/kolu/conductor/setAway", { on: false });
+    await surfaceCall("surface/kolu/conductor/setAway", { kind: "back" });
     // The conversation has to be ON SCREEN to be read — the wipe below opens
     // it anyway, and this step is where a scenario asks for it.
     await enterConductor(this);
@@ -5571,6 +5571,12 @@ When(
  *  some other page's switch as this one. */
 const AWAY_CONTROL = '[data-testid="conductor-away"]';
 const AWAY = `${PANE} ${AWAY_CONTROL}`;
+/** The lengths menu and its rows. Both are PORTALLED to the document, beside
+ *  the mount point rather than inside the pane, so they are matched on the
+ *  whole page. */
+const AWAY_MENU = '[data-testid="conductor-away-menu"]';
+const awayOption = (hours: number): string =>
+  `[data-testid="conductor-away-option-${hours}"]`;
 
 When("I turn Away {word}", async function (this: KoluWorld, to: string) {
   assert.ok(to === "on" || to === "off", `Away is turned on or off, not ${to}`);
@@ -5579,15 +5585,73 @@ When("I turn Away {word}", async function (this: KoluWorld, to: string) {
   await away.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
   // ONE PRESS EACH WAY, and only when it would change something: the
   // procedure is idempotent, but a step that pressed regardless would read
-  // as "turn it on" while actually turning it off.
+  // as "turn it on" while actually turning it off. Turning it ON is a choice
+  // of how long, so the press opens the menu and a pick ends the step.
   const checked = (await away.getAttribute("aria-checked")) === "true";
-  if (checked !== (to === "on")) await away.click();
+  if (to === "on" && !checked) {
+    await away.click();
+    const menu = this.page.locator(AWAY_MENU);
+    await menu.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    await this.page.locator(awayOption(8)).click();
+  } else if (to === "off" && checked) {
+    await away.click();
+  }
   await waitForValue(
     "the Away switch's aria-checked",
     async () => (await away.getAttribute("aria-checked")) ?? "absent",
     to === "on" ? "true" : "false",
   );
 });
+
+When("I press the Away switch", async function (this: KoluWorld) {
+  await enterConductor(this);
+  const away = this.page.locator(AWAY);
+  await away.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+  await away.click();
+});
+
+Then(
+  "the Away menu should offer each length",
+  async function (this: KoluWorld) {
+    await this.page
+      .locator(AWAY_MENU)
+      .waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    for (const hours of [1, 2, 4, 8, 12]) {
+      const option = this.page.locator(awayOption(hours));
+      await option.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+      const label = ((await option.textContent()) ?? "").trim();
+      assert.equal(label, hours === 1 ? "1 hour" : `${hours} hours`);
+    }
+  },
+);
+
+When(
+  "I pick {int} hours from the Away menu",
+  async function (this: KoluWorld, hours: number) {
+    const option = this.page.locator(awayOption(hours));
+    await option.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    await option.click();
+  },
+);
+
+Then(
+  "the Away switch should show the time left",
+  async function (this: KoluWorld) {
+    // THE FORM, never a number: the server stamps the end from its own clock
+    // at the moment of the press, so the exact minutes are not the page's to
+    // know. `8h 0m` is a real answer in the first seconds of an Away.
+    await pollFor({
+      observe: async () =>
+        ((await this.page.locator(AWAY).textContent()) ?? "").trim(),
+      isDone: (seen) => /^Away · \d+h \d+m$/.test(seen),
+      timeoutMs: POLL_TIMEOUT,
+      onTimeout: (last, elapsedMs) =>
+        new Error(
+          `the Away switch's time left: last saw ${JSON.stringify(last)} after ${elapsedMs}ms`,
+        ),
+    });
+  },
+);
 
 Then(
   "the Away switch should be {word}",
