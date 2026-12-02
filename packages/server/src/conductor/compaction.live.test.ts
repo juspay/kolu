@@ -338,6 +338,20 @@ describe.skipIf(!LIVE)(
         : asked.slice(at + 1).find((one) => !one.summary);
     };
 
+    /** A scratch home of this case's own, holding a person's own Claude Code
+     *  settings — what both settings cases arrange before they start. */
+    const homeWithSettings = async (
+      settings: Readonly<Record<string, unknown>>,
+    ): Promise<void> => {
+      home = await mkdtemp(path.join(tmpdir(), "kolu-compacting-"));
+      const configDir = conductorConfigDir({}, home);
+      await mkdir(configDir, { recursive: true });
+      await writeFile(
+        path.join(configDir, "settings.json"),
+        JSON.stringify(settings),
+      );
+    };
+
     test(
       "does not compact at 190k, compacts at 205k, and keeps the message it compacted before",
       async () => {
@@ -366,13 +380,7 @@ describe.skipIf(!LIVE)(
     test(
       "compacts all the same when the person's own settings turn it off",
       async () => {
-        home = await mkdtemp(path.join(tmpdir(), "kolu-compacting-"));
-        const configDir = conductorConfigDir({}, home);
-        await mkdir(configDir, { recursive: true });
-        await writeFile(
-          path.join(configDir, "settings.json"),
-          JSON.stringify({ autoCompactEnabled: false }),
-        );
+        await homeWithSettings({ autoCompactEnabled: false });
         const { compactions, say } = await started();
         await say("first", 1_000);
         await say("second", 205_000);
@@ -448,13 +456,7 @@ describe.skipIf(!LIVE)(
     test(
       "leaves a person's own attribution setting alone",
       async () => {
-        home = await mkdtemp(path.join(tmpdir(), "kolu-compacting-"));
-        const configDir = conductorConfigDir({}, home);
-        await mkdir(configDir, { recursive: true });
-        await writeFile(
-          path.join(configDir, "settings.json"),
-          JSON.stringify({ attribution: { commit: PERSON_TRAILER } }),
-        );
+        await homeWithSettings({ attribution: { commit: PERSON_TRAILER } });
         const { say } = await started();
         const from = api.asked.length;
         await say("first", 1_000);
