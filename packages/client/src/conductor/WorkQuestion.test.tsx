@@ -968,22 +968,19 @@ describe("a form over a work that is read again", () => {
     const el = document.createElement("div");
     document.body.append(el);
     root = el;
-    dispose = render(
-      () => {
-        const record = createWorkRecord(() => held.work);
-        return (
-          <Shown value={() => true}>
-            <WorkQuestion
-              work={record()}
-              id="branch:remote:build.example/src/now"
-              ask={ASK}
-              from="card"
-            />
-          </Shown>
-        );
-      },
-      el,
-    );
+    dispose = render(() => {
+      const record = createWorkRecord(() => held.work);
+      return (
+        <Shown value={() => true}>
+          <WorkQuestion
+            work={record()}
+            id="branch:remote:build.example/src/now"
+            ask={ASK}
+            from="card"
+          />
+        </Shown>
+      );
+    }, el);
     await settle();
     chip(el, "ask-harness", "omp").click();
     await settle();

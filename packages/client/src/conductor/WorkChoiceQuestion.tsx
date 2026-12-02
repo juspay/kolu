@@ -70,6 +70,7 @@ import {
   createMemo,
   isPending,
   Match,
+  onCleanup,
   Show,
   Switch,
 } from "solid-js";
@@ -415,21 +416,29 @@ export function createChoiceField(input: {
    *  would reach every reader of this question's offer — including the form's
    *  Answer fold, which sits outside any boundary this question could put
    *  around itself, and which an escalated error halts. An offer that carries
-   *  its failure is a value like any other. */
+   *  its failure is a value like any other.
+   *
+   *  EACH RUN OWNS THE CALL IT MAKES: the controller below drives this run's
+   *  read and its cleanup aborts it, so an ask replaced by a new question — or
+   *  gone with its row — ends rather than outlives the question. That is the
+   *  CALL; a padi procedure carries no cancellation over the wire, so the
+   *  host's own listing is not said to stop. */
   const models = createMemo<Listed | undefined>(
     () => {
       const one = subject();
-      return one.kind === "unasked"
-        ? undefined
-        : runActionPromise(
-            padiRpcOf(decodeHostKey(one.where.host)).agentDistro.models({
-              harness: one.where.harness,
-              cwd: one.where.cwd,
-            }),
-          ).then(
-            (answer): Listed => ({ kind: "read", answer }),
-            (why): Listed => ({ kind: "unread", why: toError(why).message }),
-          );
+      if (one.kind === "unasked") return undefined;
+      const controller = new AbortController();
+      onCleanup(() => controller.abort());
+      return runActionPromise(
+        padiRpcOf(decodeHostKey(one.where.host)).agentDistro.models({
+          harness: one.where.harness,
+          cwd: one.where.cwd,
+        }),
+        controller.signal,
+      ).then(
+        (answer): Listed => ({ kind: "read", answer }),
+        (why): Listed => ({ kind: "unread", why: toError(why).message }),
+      );
     },
     { loadingValue: undefined },
   );
