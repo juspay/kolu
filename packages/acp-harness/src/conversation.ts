@@ -1169,8 +1169,17 @@ export const startHarness = async <Row extends AnyRow>(
    */
   let agentActivity: Activity | null = null;
   /** Whether this conversation is at work: a turn of ours in flight, or one of
-   *  the agent's own. */
-  const busy = (): boolean => turns.busy || agentActivity === "running";
+   *  the agent's own. ({@link turns}' own `busy` is only the first.) */
+  const working = (): boolean => turns.busy || agentActivity === "running";
+  /** EITHER FACT MOVED: the clock every reader counts "working · 2m" from
+   *  starts with the first of them and stops with the last — a message sent
+   *  behind a running turn does not restart it — and both watches re-arm or
+   *  disarm on what is true now. */
+  const atWork = (): void => {
+    busyAt = working() ? (busyAt ?? clock.now()) : null;
+    watchUnanswered();
+    watchOwnTurn();
+  };
   /** The unanswered-prompt watch's pending check, the rows it has already
    *  spoken about — once per stuck prompt — and the host turns it cancelled,
    *  whose endings say so ({@link TurnEnded.stuck}). */
@@ -1448,14 +1457,8 @@ export const startHarness = async <Row extends AnyRow>(
         return;
       case "activity":
         agentActivity = event.activity;
-        if (event.activity === "running") {
-          if (busyAt === null) busyAt = Date.now();
-        } else {
-          if (!turns.busy) busyAt = null;
-          ownTurnSaid = false;
-        }
-        watchUnanswered();
-        watchOwnTurn();
+        if (event.activity !== "running") ownTurnSaid = false;
+        atWork();
         publish();
         return;
       case "usage":
@@ -1743,7 +1746,7 @@ export const startHarness = async <Row extends AnyRow>(
         ? "offline"
         : openAsks.length > 0
           ? "asking"
-          : busy()
+          : working()
             ? "working"
             : sessionId === null
               ? "starting"
@@ -1823,14 +1826,10 @@ export const startHarness = async <Row extends AnyRow>(
     // the end of one it was never in.
     if (sessionId === null) return;
     agentActivity = null;
-    if (!turns.busy) busyAt = null;
     saidUnanswered.clear();
     cancelledStuck.clear();
-    unansweredCheck?.();
-    unansweredCheck = null;
-    ownTurnCheck?.();
-    ownTurnCheck = null;
     ownTurnSaid = false;
+    atWork();
     sessionId = null;
     // ... and the agent's name for it goes with it: a title standing over the
     // next conversation names a chat nobody is in.
@@ -2182,9 +2181,7 @@ export const startHarness = async <Row extends AnyRow>(
       const last = turns.leave(ticket);
       // ... and the clock stops with the last of them: an idle conversation
       // counting up from a turn that ended is a panel saying work is going on.
-      if (!busy()) busyAt = null;
-      watchUnanswered();
-      watchOwnTurn();
+      atWork();
       // A turn that ends while ANOTHER is still running has nothing true left
       // to say about the conversation, and saying it anyway marks a working
       // panel idle. Its paragraph is still finished — unless the next turn's
@@ -2216,14 +2213,10 @@ export const startHarness = async <Row extends AnyRow>(
     }
   };
 
-  /** A turn is STARTING, and the clock every reader counts "working · 2m"
-   *  from starts with the FIRST of them: a message sent behind a running turn
-   *  does not restart the stopwatch on work that has been going for a minute. */
+  /** A turn is STARTING. */
   const openTurn = (key: string): Turn<NoPayload> => {
-    if (busyAt === null) busyAt = Date.now();
     const ticket = turns.open(key);
-    watchUnanswered();
-    watchOwnTurn();
+    atWork();
     return ticket;
   };
 
@@ -2263,14 +2256,7 @@ export const startHarness = async <Row extends AnyRow>(
     const since = clock.now();
     unansweredCheck = clock.after(UNANSWERED_AFTER_MS, () => {
       unansweredCheck = null;
-      if (
-        stopped ||
-        agentActivity !== "idle" ||
-        turns.head !== stuck ||
-        saidUnanswered.has(stuck.key)
-      ) {
-        return;
-      }
+      if (stopped || agentActivity !== "idle" || turns.head !== stuck) return;
       saidUnanswered.add(stuck.key);
       const waitedMs = clock.now() - since;
       const waited = Math.round(waitedMs / 1000);
@@ -2351,7 +2337,7 @@ export const startHarness = async <Row extends AnyRow>(
     // still in flight: one of its own, or one the agent started by itself. A
     // fact about this conversation, not a queue: the message goes out now, on
     // the wire, exactly as it would have.
-    const waiting = busy();
+    const waiting = working();
     // ... AND THE INTERRUPTION IS WITHDRAWN FROM THIS CONVERSATION from this
     // moment on ({@link queuedHere}): the pinned adapter cannot settle a turn
     // it steers once a session has queued, and a control that hangs the

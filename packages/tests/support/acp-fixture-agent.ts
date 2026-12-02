@@ -475,9 +475,19 @@ const enqueue = (run: () => Promise<void>): void => {
   })();
 };
 
+/** A MESSAGE OF THE WRAPPED CLI'S, forwarded the way the pinned Claude
+ *  adapter forwards every one kolu asked for: over `_claude/sdkMessage`. */
+const sdkMessage = (message: object): void => {
+  write({
+    jsonrpc: "2.0",
+    method: "_claude/sdkMessage",
+    params: { sessionId: session, message },
+  });
+};
+
 /** WHAT THE CLI SAYS ABOUT THE SERVERS IT WAS HANDED, in the one message kolu's
- *  Claude leg reads it from — the adapter forwards the CLI's `system`/`init`
- *  over `_claude/sdkMessage`, and `liveServersIn` reads `mcp_servers` off it.
+ *  Claude leg reads it from — the CLI's `system`/`init`, whose `mcp_servers`
+ *  `liveServersIn` reads.
  *
  *  Sent at the START OF EVERY TURN, which is where the real CLI sends it and
  *  therefore the only moment the roster can ever leave `handed`. A conversation
@@ -488,17 +498,10 @@ const enqueue = (run: () => Promise<void>): void => {
  *  rendezvous before it hands the path over, so a conversation that opened at
  *  all is one whose kolu server was there. */
 const reportServers = (): void => {
-  write({
-    jsonrpc: "2.0",
-    method: "_claude/sdkMessage",
-    params: {
-      sessionId: session,
-      message: {
-        type: "system",
-        subtype: "init",
-        mcp_servers: [{ name: "kolu", status: "connected" }],
-      },
-    },
+  sdkMessage({
+    type: "system",
+    subtype: "init",
+    mcp_servers: [{ name: "kolu", status: "connected" }],
   });
 };
 
@@ -577,18 +580,7 @@ let swallowed: Incoming | null = null;
 /** WHETHER THE WRAPPED CLI IS IN A TURN, in the one message kolu's Claude leg
  *  reads it from ({@link activityIn} in `@kolu/acp-claude`'s `leg.ts`). */
 const activity = (state: "running" | "idle"): void => {
-  write({
-    jsonrpc: "2.0",
-    method: "_claude/sdkMessage",
-    params: {
-      sessionId: session,
-      message: {
-        type: "system",
-        subtype: "session_state_changed",
-        state,
-      },
-    },
-  });
+  sdkMessage({ type: "system", subtype: "session_state_changed", state });
 };
 
 /** The agent goes off on its own, having answered the prompt that asked it

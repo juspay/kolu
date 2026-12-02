@@ -23,18 +23,13 @@ out="$patches/turn-settles-on-its-folded-prompt.patch"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-version="$(jq -r '.packages["node_modules/@agentclientprotocol/claude-agent-acp"].version' "$here/../shim/package-lock.json")"
-if [[ -z "$version" || "$version" == "null" ]]; then
-  echo "no pin found in adapter/shim/package-lock.json" >&2
-  exit 1
-fi
-curl -sfSL "https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claude-agent-acp-$version.tgz" -o "$work/pkg.tgz"
-mkdir -p "$work/pkg" "$work/a/dist" "$work/b/dist"
-tar -xzf "$work/pkg.tgz" -C "$work/pkg" package/dist/acp-agent.js
-echo "source bundle: pristine claude-agent-acp $version"
+# shellcheck source=../pristine-bundle.sh
+source "$here/../pristine-bundle.sh"
+bundle="$(pristine_bundle "$here/.." "$work")"
+mkdir -p "$work/a/dist" "$work/b/dist"
 
 # THE PATCHES THAT SORT BEFORE THIS ONE, applied as the build applies them.
-cp "$work/pkg/package/dist/acp-agent.js" "$work/a/dist/acp-agent.js"
+cp "$bundle" "$work/a/dist/acp-agent.js"
 for p in $(cd "$patches" && ls ./*.patch | sort); do
   name="$(basename "$p")"
   [[ "$name" < "$(basename "$out")" ]] || continue

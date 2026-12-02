@@ -16,7 +16,7 @@ import type {
   ConductorWakeLevel,
 } from "kolu-common/conductor";
 import type { Logger } from "pino";
-import { type Held, holding } from "@kolu/acp-harness";
+import { type Held, holding, type Slot } from "@kolu/acp-harness";
 import type { MemberState } from "./members.ts";
 import type { WatchObservation } from "./observation.ts";
 import {
@@ -89,6 +89,14 @@ export interface Wakes {
   readonly turnEnded: (row: string, stuck: boolean) => void;
 }
 
+/** What one wake took off the three lists — what goes back on them when it
+ *  did not reach the agent. */
+interface Carried {
+  readonly slots: ReadonlyArray<Slot<ConductorWakeEvent>>;
+  readonly said: ReadonlyArray<Slot<AnsweredNews>>;
+  readonly empty: ReadonlyArray<Slot<NoTerminalsNews>>;
+}
+
 export const wakes = (deps: {
   /** Bring the conversation up and say whether it can take a turn. */
   readonly turn: () => Promise<WakeTurn>;
@@ -142,19 +150,7 @@ export const wakes = (deps: {
    *  what each carried, and what `told` said before its delivery wrote it. */
   const inFlight = new Map<
     string,
-    {
-      readonly slots: ReadonlyArray<{
-        readonly from: string;
-        readonly value: ConductorWakeEvent;
-      }>;
-      readonly said: ReadonlyArray<{
-        readonly from: string;
-        readonly value: AnsweredNews;
-      }>;
-      readonly empty: ReadonlyArray<{
-        readonly from: string;
-        readonly value: NoTerminalsNews;
-      }>;
+    Carried & {
       readonly told: ReadonlyArray<{
         readonly ref: string;
         readonly level: ConductorWakeLevel;
@@ -243,7 +239,7 @@ export const wakes = (deps: {
         events,
       );
     } catch (err) {
-      putBack(slots, said, empty);
+      putBack({ slots, said, empty });
       deps.changed();
       throw err;
     }
@@ -278,20 +274,7 @@ export const wakes = (deps: {
    *  terminal that has rung AGAIN since, whose newer news is the truth and
    *  must not be overwritten by this one. An ask settles once and a work
    *  empties once per emptying, so nothing newer can have taken those slots. */
-  const putBack = (
-    slots: ReadonlyArray<{
-      readonly from: string;
-      readonly value: ConductorWakeEvent;
-    }>,
-    said: ReadonlyArray<{
-      readonly from: string;
-      readonly value: AnsweredNews;
-    }>,
-    empty: ReadonlyArray<{
-      readonly from: string;
-      readonly value: NoTerminalsNews;
-    }>,
-  ): void => {
+  const putBack = ({ slots, said, empty }: Carried): void => {
     for (const slot of slots) {
       if (!held.has(HERE, slot.from))
         held.hold(HERE, slot.from, slot.value, slot.from);
@@ -351,7 +334,7 @@ export const wakes = (deps: {
       if (wake === undefined) return;
       inFlight.delete(row);
       if (!stuck) return;
-      putBack(wake.slots, wake.said, wake.empty);
+      putBack(wake);
       // ... and `told` goes back to what it said before — only where this
       // wake's write is still the last word on it.
       for (const one of wake.told) {
