@@ -63,10 +63,8 @@ export function watchDeadline(
   };
   // The FIRST wait is armed here rather than by running `look` — so `onDue`
   // cannot run before the caller holds the handle that stops it.
-  cancel = setTimer(
-    look,
-    Math.min(Math.max(0, at - (deps.now?.() ?? Date.now())), MAX_WAIT_MS),
-  );
+  const first = at - (deps.now?.() ?? Date.now());
+  cancel = setTimer(look, Math.min(Math.max(0, first), MAX_WAIT_MS));
   return () => {
     ended = true;
     cancel?.();

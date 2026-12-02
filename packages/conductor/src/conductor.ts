@@ -1904,8 +1904,7 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
    *  for a machine that slept through the end. */
   const awayNow = (): ConductorAway | null => {
     const away = state.away;
-    if (away !== null && !(Date.parse(away.until) > Date.now()))
-      endAway("time");
+    if (away !== null && Date.parse(away.until) <= Date.now()) endAway("time");
     return state.away;
   };
 
@@ -2974,7 +2973,8 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
       // one and then ended under the person.
       const was = awayNow();
       if (to.kind === "back") {
-        if (was === null) return;
+        // `endAway` is the one place that knows whether there is an Away to
+        // end, so coming back while here is its own no-op.
         endAway("you");
         return;
       }

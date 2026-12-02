@@ -14,8 +14,11 @@
  *  and the `⋯` opens what kolu can do to the conversation itself. Neither
  *  acts on its own press. */
 
-import type { ConductorRow, ConductorState } from "kolu-common/conductor";
-import { AWAY_HOURS } from "kolu-common/conductor";
+import {
+  AWAY_HOURS,
+  type ConductorRow,
+  type ConductorState,
+} from "kolu-common/conductor";
 import { type Component, createSignal, Show } from "solid-js";
 import Tip from "../ui/Tip";
 import { OptionMenu } from "../ui/OptionMenu";
