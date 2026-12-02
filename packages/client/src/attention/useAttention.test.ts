@@ -20,7 +20,7 @@ const conductor = vi.hoisted(() => ({
   asks: (): { ownAsks: string[]; workAsks: string[] } | undefined => undefined,
   inMode: (): boolean => false,
   popups: [] as string[],
-  away: (): { since: string; turnedAway: number } | null => null,
+  away: (): { since: string; until: string; turnedAway: number } | null => null,
   memory: (): {
     identity: string;
     count: number;

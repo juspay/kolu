@@ -323,8 +323,8 @@ export const useConductor = createSharedRoot<Conductor>(() => {
     // A request of the CONVERSATION'S OWN RECORD, not of the agent: the
     // switch has to answer while the agent is down, which is exactly when a
     // person is leaving for the night.
-    setAway: (on) =>
-      ask("Could not change Away", app.procedures.conductor.setAway({ on })),
+    setAway: (to) =>
+      ask("Could not change Away", app.procedures.conductor.setAway(to)),
     // STOP and REOPEN — requests of the RECORD, like the two hand-over verbs
     // beside them: a person must be able to put a piece of work down (and
     // pick it back up) while the conversation is down. The card has already

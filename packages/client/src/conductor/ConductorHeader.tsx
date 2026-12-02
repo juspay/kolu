@@ -189,7 +189,11 @@ const ConductorHeader: Component<{
               ? "border-edge text-fg-3 hover:text-fg"
               : "border-conductor bg-conductor font-semibold text-surface-0",
           ]}
-          onClick={() => conductor.setAway(away() === null)}
+          onClick={() =>
+            conductor.setAway(
+              away() === null ? { kind: "away", hours: 12 } : { kind: "back" },
+            )
+          }
         >
           Away
         </button>
