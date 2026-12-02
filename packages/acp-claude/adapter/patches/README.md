@@ -161,11 +161,13 @@ agent's own turn, and every raw CLI message recorded with its time.
    subagent.
 
 So `@kolu/acp-claude`'s leg asks for `session_state_changed` too
-(`OPEN_SESSION_META`), and `@kolu/acp-harness` reads `running` with no turn of
-its own in flight as a turn of the agent's: nothing is sent into it. A swallowed
+(`OPEN_SESSION_META`), and `@kolu/acp-harness` counts `running` as a turn, its
+own or the agent's: nothing is sent into a turn of the agent's own. A swallowed
 prompt can still happen in the moment between a prompt leaving and the agent's
 own turn starting, so the harness says one that stays unanswered while the
 agent is idle. It does not cancel it, because (4) shows a cancel does not end it.
+The live test's two CONTROL cases leave the agent's word unread, which is how
+the swallow in (1) and the cancel in (4) are still measured.
 
 ## Bumping the pin
 

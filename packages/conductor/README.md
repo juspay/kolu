@@ -294,7 +294,9 @@ appending what it observes.
   work, so this is the record it is read from.
 - **The hold** (`@kolu/acp-harness`'s `holding`) — while a turn runs, news
   WAITS: one slot per terminal, newest only, kept in the position the first one
-  took, withdrawn when that terminal goes back to working. On every turn
+  took, withdrawn when that terminal goes back to working. A turn the agent
+  started by itself counts: the harness's `phase` is `working` through it, by
+  the agent's own word. On every turn
   boundary — however the turn ended, a cancel included — everything waiting
   leaves as ONE wake, which is one `harness.hostTurn(...)`: one row with N
   events, in the Conductor's own voice rather than a person's. Held news is

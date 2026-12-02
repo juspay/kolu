@@ -62,10 +62,12 @@ What you name reaches the Conductor above your words: a work by its title and id
 
 The message box never locks. While a turn is running:
 
-- <kbd>Enter</kbd> queues your message at the agent: it waits last in the chat, marked _queued_, below the reply in progress, and runs when that turn ends. **Stop** cancels the turn, and queued messages still run.
+- <kbd>Enter</kbd> queues your message: it waits last in the chat, marked _queued_, and runs when the turn ends. **Stop** cancels the turn; queued messages still run.
 - <kbd>Alt</kbd> + <kbd>Enter</kbd> steers: your words go into the running turn and the Conductor reads them now. The status line shows **↯ Alt+⏎ steers** when you can.
 
 A steer the agent cannot take is queued instead. A message with attachments is always queued, and so is every message after a queued one.
+
+If the agent goes idle leaving your message unanswered for a minute, a line says so; your next message releases it.
 
 ## The status line
 
@@ -73,7 +75,7 @@ The line above the message box says what the Conductor is doing:
 
 | Part | What it says |
 | --- | --- |
-| state | **working** (on what, and for how long), **asking you**, or **idle** |
+| state | **working** (on what, and for how long, including a turn the agent starts by itself, such as after a background command finishes), **asking you**, or **idle** |
 | **N pieces of work · M need you** | what it has in flight, and how many need you: each work waiting on you, plus any question asked outside a work. Hidden at zero. On a phone, tap it to open the **Work** tab. |
 | waiting | how many wakes are held until the turn ends |
 | **↯ Alt+⏎ steers** | shown while you can steer |
@@ -86,7 +88,7 @@ The Conductor does not sit waiting, on a terminal or on you. It says what it has
 
 | Wake | What happened |
 | --- | --- |
-| `ready` | An agent has started and has not been prompted. Also an idle agent the Conductor has never spoken to, such as a resumed session. [How kolu knows](/agent-detection#before-the-first-prompt). |
+| `ready` | An agent has started and has not been prompted: the Conductor briefs it now. Also an idle agent the Conductor has never spoken to, such as a resumed session. [How kolu knows](/agent-detection#before-the-first-prompt). |
 | `stopped` | An agent the Conductor has spoken to finished its turn. |
 | `asking` | The agent stopped to ask a question. |
 | `gone` | The terminal was really closed, or its host left. A host still starting up says nothing. |
@@ -98,9 +100,7 @@ The Conductor does not sit waiting, on a terminal or on you. It says what it has
 
 An answer of yours wakes it too. Nothing wakes it because time passed, and a terminal in no work never wakes it.
 
-An agent can take minutes to start, so the Conductor creates a terminal, ends its turn, and briefs it when it reports `ready`.
-
-A wake is a line starting with **kolu**. News during a turn is held, newest state per terminal, and arrives as one wake when the turn ends. Your own messages are never held.
+A wake is a line starting with **kolu**. News during a turn is held, newest state per terminal, and arrives as one wake when the turn ends.
 
 What wakes cannot tell it:
 
