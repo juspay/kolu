@@ -5979,6 +5979,30 @@ describe("the Away switch", () => {
     }
   });
 
+  it("keeps a saved notice when a later process writes one of its own", () => {
+    const r = rig({
+      record: { ...EMPTY_PERSISTED_CONDUCTOR, cwd: HOME },
+      rows: [
+        {
+          id: "kolu:notice:1",
+          seq: 1,
+          since: T0,
+          kind: "notice",
+          text: "the older sentence",
+        },
+      ],
+    });
+    r.host.watch(() => {});
+    r.host.setAway(true);
+    r.host.setAway(false);
+    const notices = served(r.host).filter((one) => one.kind === "notice");
+    expect(notices.map((one) => one.id)).toContain("kolu:notice:1");
+    expect(notices).toHaveLength(2);
+    expect(notices.find((one) => one.id === "kolu:notice:1")?.text).toBe(
+      "the older sentence",
+    );
+  });
+
   it("is kept by New session", async () => {
     const r = rig({
       record: { ...EMPTY_PERSISTED_CONDUCTOR, sessionId: "sess-1", cwd: HOME },

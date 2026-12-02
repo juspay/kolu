@@ -1808,25 +1808,23 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
     publishState();
   };
 
-  /** How many notices THIS HOST has written, for the row ids it mints. */
-  let notices = 0;
-
   /** KOLU'S OWN SENTENCE IN THE TRANSCRIPT — a `notice` row this module
    *  writes rather than one the agent's harness reported.
    *
    *  Minted HERE and not through the harness because the failure that needs
    *  saying most is the one where there IS no harness: a wake that could not
    *  go because the conversation would not come up has nobody to mint it. The
-   *  id is this host's own (`kolu:notice:N`) so it cannot collide with the
-   *  harness's (`user:N`, `agent:N`), and the seq follows the last row there
-   *  is — the same fence a replacement harness resumes from. */
+   *  id is this host's own (`kolu:notice:<uuid>`) so it cannot collide with
+   *  the harness's (`user:N`, `agent:N`) — nor with a notice an EARLIER
+   *  process wrote and left in the saved transcript, which an upsert by the
+   *  same id would replace. The seq follows the last row there is — the same
+   *  fence a replacement harness resumes from. */
   const sayNotice = (text: string): void => {
-    notices += 1;
     applyRows({
       upserts: [
         {
           kind: "notice",
-          ...headOf(`kolu:notice:${notices}`),
+          ...headOf(`kolu:notice:${crypto.randomUUID()}`),
           text,
         },
       ],
