@@ -35,10 +35,12 @@
  *  (`WorkQuestion.tsx`), because the form's Answer fold reads the default too
  *  and must never ask another form for it. The component only draws a field.
  *
- *  The host read is owned by the field's row, so a question that goes off
- *  screen takes its in-flight call with it, and a harness changed in the same
- *  form re-asks for that harness's models ({@link harnessForModel} is what
- *  reads the pair out of the draft).
+ *  The host read is owned by the field's row, and each run of its memo owns
+ *  the call it made: a question that goes off screen ends its in-flight call,
+ *  and a harness, folder or host changed in the same form ends the ask it
+ *  replaces as the new one is made ({@link harnessForModel} is what reads the
+ *  pair out of the draft). That is the CALL here — a padi procedure carries no
+ *  cancellation over the wire, so the host's own listing is not said to stop.
  */
 
 import type { AgentModels } from "@kolu/agent-distro/models";
@@ -133,10 +135,11 @@ type Listed =
   | { readonly kind: "unread"; readonly why: string };
 
 /** WHERE AND WHAT A MODEL QUESTION IS ASKED OF — the harness it is a model
- *  of, and the checkout to ask it in. */
+ *  of, the checkout to ask it in, and the host that runs it. */
 interface Where {
   readonly harness: string;
   readonly cwd: string;
+  readonly host: string;
 }
 
 /** ... and that, or nothing to ask of, WITH WHY: a harness question (and a
@@ -319,10 +322,17 @@ export function createChoiceField(input: {
       : Option.none<string>();
   });
 
-  /** WHAT THIS QUESTION IS BEING ASKED OF — the harness and the checkout, or
-   *  nothing to ask of and why. Compared by value for the same reason as
-   *  {@link harness}, and ONE value rather than a nullable because it is what
-   *  the model read below is made from and what all its content reads. */
+  /** THE HOST THIS WORK LIVES ON — a string, so a fresh record around the same
+   *  work is not news. Read by {@link subject} and by no other reactive
+   *  reader. */
+  const host = createMemo(() => hostOf(work()));
+
+  /** WHAT THIS QUESTION IS BEING ASKED OF — the harness, the checkout and the
+   *  host, or nothing to ask of and why. Compared by value for the same reason
+   *  as {@link harness}, and ONE value rather than a nullable because it is the
+   *  model read's ONLY source: a read of anything else — the work's record,
+   *  which is new whenever any event, decision, state or worktree of the work
+   *  moves — would ask the host again for a question that did not change. */
   const subject = createMemo<Subject>(
     () => {
       const one = Option.getOrUndefined(harness());
@@ -330,14 +340,18 @@ export function createChoiceField(input: {
       const cwd = Option.getOrUndefined(repo());
       if (cwd === undefined)
         return { kind: "unasked", why: "no-checkout", harness: one };
-      return { kind: "asked", where: { harness: one, cwd } };
+      return {
+        kind: "asked",
+        where: { harness: one, cwd, host: host() },
+      };
     },
     {
       equals: (a, b) =>
         a.kind === "asked"
           ? b.kind === "asked" &&
             a.where.harness === b.where.harness &&
-            a.where.cwd === b.where.cwd
+            a.where.cwd === b.where.cwd &&
+            a.where.host === b.where.host
           : b.kind === "unasked" &&
             a.why === b.why &&
             (a.why === "no-harness" ||
@@ -408,9 +422,10 @@ export function createChoiceField(input: {
       return one.kind === "unasked"
         ? undefined
         : runActionPromise(
-            padiRpcOf(decodeHostKey(hostOf(work()))).agentDistro.models(
-              one.where,
-            ),
+            padiRpcOf(decodeHostKey(one.where.host)).agentDistro.models({
+              harness: one.where.harness,
+              cwd: one.where.cwd,
+            }),
           ).then(
             (answer): Listed => ({ kind: "read", answer }),
             (why): Listed => ({ kind: "unread", why: toError(why).message }),
