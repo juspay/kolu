@@ -47,39 +47,29 @@ let
   # path is resolved where the adapter happens to start rather than where the
   # `claude` is, so both are refused here too.
   refusal = ''
-    value="''${${cliVariable}:-}"
-    if [ -z "$value" ]; then
-      echo "claude-agent-acp: this adapter carries no Claude Code; whoever starts it sets ${cliVariable} to an absolute path to the claude it drives" >&2
+    refuse() {
+      echo "claude-agent-acp: $*" >&2
       exit 78
-    fi
+    }
+    value="''${${cliVariable}:-}"
+    [ -n "$value" ] || refuse "this adapter carries no Claude Code; whoever starts it sets ${cliVariable} to an absolute path to the claude it drives"
     case "$value" in
       /*) ;;
-      *)
-        echo "claude-agent-acp: ${cliVariable} is not an absolute path: $value" >&2
-        exit 78
-        ;;
+      *) refuse "${cliVariable} is not an absolute path: $value" ;;
     esac
-    if [ ! -f "$value" ] || [ ! -x "$value" ]; then
-      echo "claude-agent-acp: ${cliVariable} is not an executable file: $value" >&2
-      exit 78
-    fi
+    { [ -f "$value" ] && [ -x "$value" ]; } || refuse "${cliVariable} is not an executable file: $value"
   '';
 
   # Remove every per-platform CLI the SDK installed as an optional dependency.
   # The SDK package itself has no suffix (`claude-agent-sdk`) and stays; these
   # carry a compiled `claude` and must not be left behind to stand in silence.
-  mods = "$out/lib/node_modules/${adapter.shimName}/node_modules";
   dropBundledClis = ''
-    removed=""
-    for candidate in ${mods}/@anthropic-ai/claude-agent-sdk-*; do
-      [ -e "$candidate" ] || continue
-      removed="$candidate"
-      rm -rf "$candidate"
-    done
-    if [ -z "$removed" ]; then
+    set -- "$out"/lib/node_modules/${adapter.shimName}/node_modules/@anthropic-ai/claude-agent-sdk-*
+    if [ ! -e "$1" ]; then
       echo "FAIL: no @anthropic-ai/claude-agent-sdk-* package was installed; this adapter is supposed to carry none, and the build must notice a pin that stops shipping one rather than skipping the removal" >&2
       exit 1
     fi
+    rm -rf "$@"
     if find "$out" -type f -name claude | grep -q .; then
       echo "FAIL: a regular file named \`claude\` remains under \$out:" >&2
       find "$out" -type f -name claude >&2
@@ -148,9 +138,12 @@ bare.overrideAttrs (finalAttrs: old: {
     # `overrideAttrs` must hand back a pair around the changed one, or another
     # repository building on this file would silently wrap the old store path.
     driving = claude:
-      pkgs.runCommand "${finalAttrs.finalPackage.name}-driving" { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
+      let
+        final = finalAttrs.finalPackage;
+      in
+      pkgs.runCommand "${final.name}-driving" { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
         mkdir -p $out/bin
-        makeWrapper ${finalAttrs.finalPackage}/bin/claude-agent-acp $out/bin/claude-agent-acp \
+        makeWrapper ${final}/bin/claude-agent-acp $out/bin/claude-agent-acp \
           --set ${cliVariable} ${lib.escapeShellArg claude}
         HOME=$TMPDIR $out/bin/claude-agent-acp --cli --version
       '';
