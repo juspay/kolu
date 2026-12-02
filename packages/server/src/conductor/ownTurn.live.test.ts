@@ -12,19 +12,24 @@
  * adapter forwards is recorded with its time (`emitRawSDKMessages: true`), and
  * the whole timeline is printed after each case.
  *
- * What only the two binaries can answer, recorded in
+ * What only the two binaries can answer, recorded with its frames in
  * `../../../acp-claude/adapter/patches/README.md`:
  *
- *   1. a prompt sent while that own turn runs a tool is taken INTO the turn
- *      and never answered — until the next prompt; a cancel alone does not
- *      release it (the two CONTROL cases, whose leg does not read the agent's
- *      word, which is how kolu behaved before);
+ *   1. a prompt sent while that own turn runs a tool is taken INTO the turn;
+ *      with kolu's third adapter patch its result answers that prompt as the
+ *      turn ends;
  *   2. `session_state_changed` brackets the agent's own turn, and a background
  *      task that is only armed reads `idle`;
- *   3. kolu, reading that word, holds the prompt back instead — and it is
- *      answered once the agent's own turn ends;
+ *   3. a cancel of the agent's own turn mid-run ends it, and the CLI says
+ *      `idle`;
  *   4. a turn held open for a background subagent stays `running` with no
- *      `idle`, and a cancel ends it.
+ *      `idle` — the unanswered-prompt guard's condition never holds there —
+ *      and a cancel ends it, after which the CLI says `idle`.
+ *
+ * And the defect itself, only when `KOLU_ACP_UNPATCHED_AGENT` names an adapter
+ * built WITHOUT the third patch: the prompt taken in is never answered, and a
+ * cancel releases it `cancelled` when the adapter's force-cancel grace (thirty
+ * seconds) runs out, with nothing else sent.
  *
  * NO REAL MODEL, NO CREDENTIAL, NO REAL HOME — the scratch environment and
  * the list of variables removed are `compaction.live.test.ts`'s, kept whole.
@@ -54,6 +59,9 @@ import {
 import type { ConductorRow } from "kolu-common/conductor";
 
 const LIVE = process.env.KOLU_ACP_LIVE === "1" && process.env.KOLU_ACP_AGENT;
+/** An adapter built WITHOUT kolu's third patch, for the one case that shows
+ *  the defect it fixes. Unset, that case is skipped. */
+const UNPATCHED = process.env.KOLU_ACP_UNPATCHED_AGENT;
 
 const DEADLINE = 240_000;
 const silent = { info: () => {}, warn: () => {}, error: () => {} };
@@ -295,25 +303,35 @@ const describeRaw = (params: unknown): string => {
     ?.message;
   if (message === undefined) return "?";
   const origin = (message["origin"] as { kind?: string } | undefined)?.kind;
+  // WHICH SEND a frame is about, by the first eight characters of its uuid:
+  // a prompt's echo, its lifecycle and the result that consumed it name the
+  // same one.
+  const short = (uuid: unknown): string =>
+    typeof uuid === "string" ? uuid.slice(0, 8) : "-";
+  const consumed = message["user_message_uuids"];
   return [
     message["type"],
     message["subtype"],
     message["state"],
     origin === undefined ? undefined : `origin=${origin}`,
     message["type"] === "result" ? `stop=${message["stop_reason"]}` : undefined,
+    message["type"] === "user" ? `uuid=${short(message["uuid"])}` : undefined,
+    message["type"] === "command_lifecycle"
+      ? `cmd=${short(message["command_uuid"])}`
+      : undefined,
+    message["type"] === "result"
+      ? `consumed=[${Array.isArray(consumed) ? consumed.map(short).join(",") : "-"}]`
+      : undefined,
   ]
     .filter((one) => one !== undefined)
     .join(" ");
 };
 
 /** The leg kolu seats the Conductor with, asking for EVERY raw message and
- *  recording each one, and allowing the shell commands the script runs.
- *  `readsActivity: false` is the CONTROL: the agent's word about its own turn
- *  goes unread, which is how kolu behaved before it read it. */
+ *  recording each one, and allowing the shell commands the script runs. */
 const recording = (
   leg: Leg,
   record: (kind: "raw", what: string) => void,
-  readsActivity: boolean,
 ): Leg => {
   const raw = leg.rawMessages;
   if (raw === null) throw new Error("the engine's leg forwards no messages");
@@ -328,7 +346,6 @@ const recording = (
         record("raw", describeRaw(params));
         return raw.modelIn(params);
       },
-      activityIn: readsActivity ? raw.activityIn : () => null,
     },
   };
 };
@@ -392,12 +409,16 @@ describe.skipIf(!LIVE)(
       await closed.promise;
     });
 
-    const started = async (readsActivity: boolean) => {
+    /** `unpatched`: the adapter `KOLU_ACP_UNPATCHED_AGENT` names, seated the
+     *  same way — the defect the third patch fixes, still in place. */
+    const started = async (unpatched = false) => {
       frames = [];
       began = Date.now();
       home = await mkdtemp(path.join(tmpdir(), "kolu-own-turn-"));
       const seating = CONDUCTOR_SEAT.at({
-        env: process.env,
+        env: unpatched
+          ? { ...process.env, KOLU_ACP_AGENT: UNPATCHED }
+          : process.env,
         cwd: home,
         found: () => null,
       });
@@ -409,11 +430,7 @@ describe.skipIf(!LIVE)(
       let phase = "";
       const harness = await startHarness<ConductorRow>({
         agent: CONDUCTOR_SEAT.id,
-        leg: recording(
-          conductorCompactingAt(200_000).leg,
-          record,
-          readsActivity,
-        ),
+        leg: recording(conductorCompactingAt(200_000).leg, record),
         adapter: {
           ...seated,
           unset: [...(seated.unset ?? []), ...ELSEWHERE],
@@ -480,8 +497,8 @@ describe.skipIf(!LIVE)(
      *  stretch while it is only armed; then the agent's OWN turn on its notice,
      *  running its own command — and a wake sent while that command runs, with
      *  the own turn then held open at the fake for eight seconds and released. */
-    const ownTurnWithWake = async (readsActivity: boolean) => {
-      const one = await started(readsActivity);
+    const ownTurnWithWake = async (unpatched = false) => {
+      const one = await started(unpatched);
       api.holdOwn(true);
       const start = await one.send("START-CANARY run the command");
       await until("the first turn ends", () => one.ended.has(start), 60_000);
@@ -517,50 +534,14 @@ describe.skipIf(!LIVE)(
       return { ...one, wake, armed, whileHeld, afterOwn };
     };
 
-    test(
-      "CONTROL: a wake sent into the agent's own turn is taken in and never answered — until the next prompt",
-      async () => {
-        const run = await ownTurnWithWake(false);
-        expect(run.apis().some((one) => one.includes("WAKE TAKEN IN"))).toBe(
-          true,
-        );
-        expect(run.whileHeld).toBe("unanswered");
-        expect(run.afterOwn).toBe("unanswered");
-        const next = await run.send("NEXT-CANARY anything new?");
-        await until(
-          "the next prompt is answered",
-          () => run.ended.has(next),
-          60_000,
-        );
-        expect(run.ended.get(run.wake)?.outcome).toBe("ended");
-      },
-      DEADLINE,
-    );
+    /** Where in the timeline a frame is, by a test of its words. */
+    const at = (check: (frame: Frame) => boolean): number =>
+      frames.findIndex(check);
 
     test(
-      "CONTROL: a cancel does not release a swallowed wake — the next prompt does, as cancelled",
+      "a wake taken into the agent's own turn is answered as that turn ends, and the CLI brackets the turn",
       async () => {
-        const run = await ownTurnWithWake(false);
-        expect(run.afterOwn).toBe("unanswered");
-        await run.harness.cancel();
-        record("test", "sent session/cancel");
-        await sleep(5_000);
-        expect(run.ended.has(run.wake)).toBe(false);
-        const next = await run.send("NEXT-CANARY anything new?");
-        await until(
-          "the next prompt is answered",
-          () => run.ended.has(next),
-          60_000,
-        );
-        expect(run.ended.get(run.wake)?.outcome).toBe("cancelled");
-      },
-      DEADLINE,
-    );
-
-    test(
-      "kolu holds the wake through the agent's own turn, which the CLI brackets, and it is answered after",
-      async () => {
-        const run = await ownTurnWithWake(true);
+        const run = await ownTurnWithWake();
         // A BACKGROUND TASK ONLY ARMED IS IDLE: between the turn that launched
         // the command and its notice, the CLI says `idle` and nothing else.
         const armedStates = run.armed.filter((one) =>
@@ -568,33 +549,70 @@ describe.skipIf(!LIVE)(
         );
         expect(armedStates[0]).toBe("system session_state_changed idle");
         expect(armedStates).toContain("system session_state_changed running");
-        // THE BRACKET: `running` when the agent's own turn starts, and its
-        // result carries `origin: task-notification`.
-        expect(
-          run.raws().some((one) => one.includes("origin=task-notification")),
-        ).toBe(true);
-        // HELD, not sent: never taken into the turn, marked queued, and
-        // answered once the turn is over.
+        // TAKEN IN at the command's result, queued until then, and answered by
+        // the result of the turn that consumed it — origin task-notification.
         expect(run.apis().some((one) => one.includes("WAKE TAKEN IN"))).toBe(
-          false,
+          true,
         );
         expect(run.queued.has(run.wake)).toBe(true);
         expect(run.whileHeld).toBe("unanswered");
         expect(run.afterOwn).toBe("ended");
+        const result = at(
+          (f) =>
+            f.kind === "raw" &&
+            f.what.startsWith("result success origin=task-notification"),
+        );
+        const answered = at(
+          (f) => f.kind === "turn" && f.what === `${run.wake} ended`,
+        );
+        expect(result).toBeGreaterThan(-1);
+        expect(answered).toBeGreaterThan(result);
+        expect(
+          (frames[answered]?.t ?? Infinity) - (frames[result]?.t ?? 0),
+        ).toBeLessThan(1_000);
       },
       DEADLINE,
     );
 
     test(
-      "a turn held open for a background subagent stays running, and a cancel ends it",
+      "a cancel of the agent's own turn mid-run ends it, and the CLI says idle",
       async () => {
-        const run = await started(true);
+        const run = await started();
+        api.holdOwn(true);
+        const start = await run.send("START-CANARY run the command");
+        await until("the first turn ends", () => run.ended.has(start), 60_000);
+        await until(
+          "the own turn's command result is held",
+          () => api.held() > 0,
+          30_000,
+        );
+        expect(run.harness.state().phase).toBe("working");
+        const cancelledAt = frames.length;
+        await run.harness.cancel();
+        record("test", "sent session/cancel");
+        await until(
+          "the CLI says idle after the cancel",
+          () =>
+            run.raws(cancelledAt).includes("system session_state_changed idle"),
+          45_000,
+        );
+        expect(run.harness.state().phase).toBe("idle");
+      },
+      DEADLINE,
+    );
+
+    test(
+      "a turn held open for a background subagent stays running, and a cancel ends it and says idle",
+      async () => {
+        const run = await started();
         api.holdSub(true);
         const spawn = await run.send("SPAWN-CANARY start a subagent");
         await until("the subagent is held", () => api.held() > 0, 60_000);
         await sleep(5_000);
         // The spawning turn's result has arrived, and the adapter holds the
-        // prompt open for the subagent: no answer, and the CLI never says idle.
+        // prompt open for the subagent: no answer, and the CLI never says
+        // idle — so the unanswered-prompt guard, which needs `idle`, cannot
+        // fire on it.
         expect(run.ended.has(spawn)).toBe(false);
         const resultAt = run
           .raws()
@@ -606,10 +624,43 @@ describe.skipIf(!LIVE)(
             .slice(resultAt)
             .includes("system session_state_changed idle"),
         ).toBe(false);
+        expect(run.harness.state().phase).toBe("working");
+        const cancelledAt = frames.length;
         await run.harness.cancel();
         record("test", "sent session/cancel");
         await until("the held turn ends", () => run.ended.has(spawn), 30_000);
         expect(run.ended.get(spawn)?.outcome).toBe("cancelled");
+        await until(
+          "the CLI says idle after the cancel",
+          () =>
+            run.raws(cancelledAt).includes("system session_state_changed idle"),
+          30_000,
+        );
+      },
+      DEADLINE,
+    );
+
+    test.skipIf(UNPATCHED === undefined)(
+      "WITHOUT the third patch: the wake taken in is never answered, and a cancel releases it after the adapter's 30s grace",
+      async () => {
+        const run = await ownTurnWithWake(true);
+        expect(run.apis().some((one) => one.includes("WAKE TAKEN IN"))).toBe(
+          true,
+        );
+        expect(run.afterOwn).toBe("unanswered");
+        const sentAt = Date.now();
+        await run.harness.cancel();
+        record("test", "sent session/cancel");
+        await sleep(25_000);
+        expect(run.ended.has(run.wake)).toBe(false);
+        await until(
+          "the wake is released",
+          () => run.ended.has(run.wake),
+          20_000,
+        );
+        record("test", `released ${Date.now() - sentAt}ms after the cancel`);
+        expect(run.ended.get(run.wake)?.outcome).toBe("cancelled");
+        expect(Date.now() - sentAt).toBeGreaterThanOrEqual(29_000);
       },
       DEADLINE,
     );

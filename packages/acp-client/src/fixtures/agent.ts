@@ -224,30 +224,40 @@ let talkingTurn: unknown = null;
  * the pinned Claude adapter forwarding its CLI's `session_state_changed`).
  *
  * A prompt that arrives DURING it is taken INTO it — as the wrapped CLI takes
- * pushed input into the turn it is on at a tool call — and is then answered by
- * nobody. MEASURED against the pinned pair (`@kolu/acp-claude`'s
- * `adapter/patches/README.md`): the NEXT prompt releases it, `end_turn`; a
- * cancel alone does not, and makes the next prompt release it `cancelled`.
- * `swallowed` is that prompt. Left alone the turn ends on its own a moment
- * later, which is the one clock in this file: an own turn is by definition one
- * nothing here can trigger.
+ * pushed input into the turn it is on at a tool round — and the turn ends.
+ * What then becomes of that prompt is the pinned adapter's, MEASURED
+ * (`@kolu/acp-claude`'s `adapter/patches/README.md`):
+ *
+ *   - with kolu's third patch (this fixture's default), the turn's result
+ *     answers it, `end_turn`, as the turn ends;
+ *   - without it (`--swallows`), it is answered by nobody until the NEXT
+ *     prompt's echo (`end_turn`) or a cancel's force-cancel grace
+ *     (`cancelled`, thirty seconds on the real adapter, at once here).
+ *     `swallowed` is that prompt.
+ *
+ * Left alone the turn ends on its own a moment later, which is the one clock
+ * in this file: an own turn is by definition one nothing here can trigger.
  *
  * `ownTurnUnsaid` is the same turn starting a moment AFTER the prompt that
- * preceded it was answered, before the agent said it was running — the one
- * window holding a message back for the agent's own turn cannot close.
+ * preceded it was answered, before the agent said it was running.
  */
 let ownTurn: ReturnType<typeof setTimeout> | null = null;
 let swallowed: Message | null = null;
-let swallowedCancelled = false;
+const swallows = process.argv.includes("--swallows");
 const OWN_TURN_MS = 1_500;
 
-function endOwnTurn(said: string): void {
+function endOwnTurn(said: string, tookIn: Message | null = null): void {
   clearTimeout(ownTurn ?? undefined);
   ownTurn = null;
   update(session, {
     sessionUpdate: "agent_message_chunk",
     content: { type: "text", text: said },
   });
+  // The turn's result answers the prompt it took in — or, unpatched, nobody.
+  if (tookIn !== null) {
+    if (swallows) swallowed = tookIn;
+    else respond(tookIn.id, { stopReason: "end_turn" });
+  }
   write({ jsonrpc: "2.0", method: "_test/raw", params: { activity: "idle" } });
 }
 /**
@@ -272,18 +282,13 @@ const quietLoad = process.argv.includes("--quiet-load");
 
 function enqueue(message: Message): void {
   if (swallowed !== null) {
-    // THE NEXT PROMPT is what drains a swallowed one — as `cancelled` when a
-    // cancel came between.
+    // THE NEXT PROMPT is one of the two things that drains a swallowed one.
     const stuck = swallowed;
     swallowed = null;
-    respond(stuck.id, {
-      stopReason: swallowedCancelled ? "cancelled" : "end_turn",
-    });
-    swallowedCancelled = false;
+    respond(stuck.id, { stopReason: "end_turn" });
   }
   if (ownTurn !== null) {
-    swallowed = message;
-    endOwnTurn(" own-turn: took that in, and done");
+    endOwnTurn(" own-turn: took that in, and done", message);
     return;
   }
   if (busy && noQueue) {
@@ -872,9 +877,10 @@ function handle(message: Message): void {
       // hardest case reachable: a turn a person stopped answers a steer aimed
       // at it the same way a turn that merely finished does.
       if (swallowed !== null) {
-        // ... and a CANCEL does not drain it: it only changes how the next
-        // prompt will.
-        swallowedCancelled = true;
+        // ... and a CANCEL is the other, as `cancelled`.
+        const stuck = swallowed;
+        swallowed = null;
+        respond(stuck.id, { stopReason: "cancelled" });
         return;
       }
       if (openTurn !== null) {

@@ -36,10 +36,12 @@ import {
  *  idleness against a conversation that is not the one it then wakes. */
 export interface WakeTurn {
   readonly idle: boolean;
+  /** Put the words into the conversation as a turn, answering the row it is
+   *  drawn as — the key its ending is reported under. */
   readonly wake: (
     text: string,
     events: ReadonlyArray<ConductorWakeEvent>,
-  ) => Promise<unknown>;
+  ) => Promise<{ readonly rowId: string }>;
 }
 
 export interface Wakes {
@@ -75,6 +77,16 @@ export interface Wakes {
   readonly handoverHeld: (ref: string) => boolean;
   readonly clear: () => void;
   readonly flush: () => Promise<void>;
+  /**
+   * A WAKE'S TURN ENDED. `stuck` is the one ending that changes anything:
+   * the conversation cancelled it because the agent said it was idle and had
+   * not answered it (`@kolu/acp-harness`'s `TurnEnded.stuck`), so what it
+   * carried was never acted on. That news goes back on the list — except a
+   * terminal that has rung again since, whose newer news stands — and the
+   * `told` its delivery wrote is taken back, so a restart before the next
+   * wake still owes it. Every other ending only forgets the wake.
+   */
+  readonly turnEnded: (row: string, stuck: boolean) => void;
 }
 
 export const wakes = (deps: {
@@ -86,8 +98,11 @@ export const wakes = (deps: {
   readonly changed: () => void;
   /** What a member terminal IS, for the wording. */
   readonly membership: (ref: string) => WakeMembership | null;
-  /** ... and the write-back: this level HAS been told. */
-  readonly told: (ref: string, level: ConductorWakeLevel) => void;
+  /** ... the write-back: this level HAS been told (`null`: nothing has) ... */
+  readonly told: (ref: string, level: ConductorWakeLevel | null) => void;
+  /** ... and what it says now, read before a delivery writes it, so a wake
+   *  whose turn was cancelled unanswered can put it back. */
+  readonly toldOf: (ref: string) => ConductorWakeLevel | null;
   /** Whether the host has been torn down. */
   readonly stopped: () => boolean;
   readonly log: Logger;
@@ -123,6 +138,30 @@ export const wakes = (deps: {
    *  dropped edge is re-run when that flush ends, so news that landed in the
    *  window does not wait for an edge that has already passed. */
   let missedEdge = false;
+  /** THE WAKES WHOSE TURNS ARE STILL RUNNING, by the row each is drawn as —
+   *  what each carried, and what `told` said before its delivery wrote it. */
+  const inFlight = new Map<
+    string,
+    {
+      readonly slots: ReadonlyArray<{
+        readonly from: string;
+        readonly value: ConductorWakeEvent;
+      }>;
+      readonly said: ReadonlyArray<{
+        readonly from: string;
+        readonly value: AnsweredNews;
+      }>;
+      readonly empty: ReadonlyArray<{
+        readonly from: string;
+        readonly value: NoTerminalsNews;
+      }>;
+      readonly told: ReadonlyArray<{
+        readonly ref: string;
+        readonly level: ConductorWakeLevel;
+        readonly before: ConductorWakeLevel | null;
+      }>;
+    }
+  >();
 
   const sentenceOf = (err: unknown): string => {
     if (typeof err === "object" && err !== null && "why" in err) {
@@ -197,30 +236,14 @@ export const wakes = (deps: {
     answers.took(HERE, said);
     emptied.took(HERE, empty);
     deps.changed();
+    let delivered: { readonly rowId: string };
     try {
-      await conversation.wake(
+      delivered = await conversation.wake(
         wakeText(events, deps.membership, answered, noTerminals),
         events,
       );
     } catch (err) {
-      // The words never went. They go back on the list — except for a
-      // terminal that has rung AGAIN since, whose newer news is the truth
-      // and must not be overwritten by this one.
-      for (const slot of slots) {
-        if (!held.has(HERE, slot.from))
-          held.hold(HERE, slot.from, slot.value, slot.from);
-      }
-      // An ask settles once, so nothing newer can have taken its slot: an
-      // answer that could not be delivered goes back exactly as it was.
-      for (const slot of said) {
-        if (!answers.has(HERE, slot.from))
-          answers.hold(HERE, slot.from, slot.value, slot.from);
-      }
-      // ... and a work empties once per emptying, for the same reason.
-      for (const slot of empty) {
-        if (!emptied.has(HERE, slot.from))
-          emptied.hold(HERE, slot.from, slot.value, slot.from);
-      }
+      putBack(slots, said, empty);
       deps.changed();
       throw err;
     }
@@ -229,6 +252,11 @@ export const wakes = (deps: {
     // TOLD is set when the wake was DELIVERED — its turn started — and not a
     // moment before: news that waited through a turn and then failed to go
     // is still owed, and a restart must ring about it again.
+    const told: Array<{
+      ref: string;
+      level: ConductorWakeLevel;
+      before: ConductorWakeLevel | null;
+    }> = [];
     for (const event of events) {
       // A HAND-OVER IS NOT A STANDING. `told` is what stops kolu ringing
       // twice about the same agent state, and "the person took this one
@@ -236,7 +264,45 @@ export const wakes = (deps: {
       // real stop look like news already delivered.
       if (event.level === "taken-over" || event.level === "handed-back")
         continue;
+      told.push({
+        ref: event.ref,
+        level: event.level,
+        before: deps.toldOf(event.ref),
+      });
       deps.told(event.ref, event.level);
+    }
+    inFlight.set(delivered.rowId, { slots, said, empty, told });
+  };
+
+  /** NEWS THAT DID NOT REACH THE AGENT goes back on its lists — except a
+   *  terminal that has rung AGAIN since, whose newer news is the truth and
+   *  must not be overwritten by this one. An ask settles once and a work
+   *  empties once per emptying, so nothing newer can have taken those slots. */
+  const putBack = (
+    slots: ReadonlyArray<{
+      readonly from: string;
+      readonly value: ConductorWakeEvent;
+    }>,
+    said: ReadonlyArray<{
+      readonly from: string;
+      readonly value: AnsweredNews;
+    }>,
+    empty: ReadonlyArray<{
+      readonly from: string;
+      readonly value: NoTerminalsNews;
+    }>,
+  ): void => {
+    for (const slot of slots) {
+      if (!held.has(HERE, slot.from))
+        held.hold(HERE, slot.from, slot.value, slot.from);
+    }
+    for (const slot of said) {
+      if (!answers.has(HERE, slot.from))
+        answers.hold(HERE, slot.from, slot.value, slot.from);
+    }
+    for (const slot of empty) {
+      if (!emptied.has(HERE, slot.from))
+        emptied.hold(HERE, slot.from, slot.value, slot.from);
     }
   };
 
@@ -280,6 +346,23 @@ export const wakes = (deps: {
 
   return {
     flush,
+    turnEnded: (row, stuck) => {
+      const wake = inFlight.get(row);
+      if (wake === undefined) return;
+      inFlight.delete(row);
+      if (!stuck) return;
+      putBack(wake.slots, wake.said, wake.empty);
+      // ... and `told` goes back to what it said before — only where this
+      // wake's write is still the last word on it.
+      for (const one of wake.told) {
+        if (deps.toldOf(one.ref) === one.level) deps.told(one.ref, one.before);
+      }
+      deps.log.warn(
+        { row, terminals: wake.slots.map((slot) => slot.from) },
+        "kolu-server: a wake's turn was cancelled unanswered — its news goes out again",
+      );
+      deps.changed();
+    },
     hold: (ref, event) => {
       held.hold(HERE, ref, event, ref);
     },

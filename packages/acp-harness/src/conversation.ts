@@ -651,6 +651,12 @@ export interface TurnEnded {
   readonly outcome: "ended" | "cancelled" | "refused" | "unanswered";
   readonly why: string | null;
   readonly silent: boolean;
+  /** THIS END CANCELLED IT, because the agent said it was idle and had not
+   *  answered it for a minute ({@link Harness.hostTurn}'s guard). Only ever on
+   *  a turn this end started; what that turn carried was never acted on, so
+   *  the product that started it owes it again. Absent on every other
+   *  ending. */
+  readonly stuck?: true;
 }
 
 export interface Harness<Row extends AnyRow> {
@@ -813,10 +819,10 @@ const PROMPT_CAP = 20 * 1024 * 1024;
  *  anything near this is not a slow agent but one that has dropped the prompt. */
 const UNANSWERED_AFTER_MS = 60_000;
 
-/** What a message held for the agent's own turn is told when the
- *  conversation ends before that turn did. */
-const NOT_SENT_CONVERSATION_ENDED =
-  "the conversation ended before the agent was free to take this message";
+/** How long the agent may be in a turn of its OWN, with none of ours in
+ *  flight, before that is said in the log. Wakes wait behind such a turn, so
+ *  one that never ends is a Conductor nobody can wake — said once per turn. */
+const OWN_TURN_LONG_MS = 10 * 60_000;
 
 /** A CLOCK: what time it is, and a call after so long that can be called off.
  *  {@link HarnessOptions.clock}. */
@@ -1150,30 +1156,31 @@ export const startHarness = async <Row extends AnyRow>(
    *
    * IT IS WHAT SEES A TURN NOBODY PROMPTED. {@link turns} holds only the
    * prompts this end sent, and a turn the agent starts by itself (a background
-   * task it armed has finished) answers none of them. A prompt sent into such a
-   * turn can be taken INTO it and never answered — measured, in
-   * `@kolu/acp-claude`'s `adapter/patches/README.md` — so while this says
-   * `running` with no turn of ours ahead, nothing is sent ({@link heldForAgent}).
+   * task it armed has finished) answers none of them — so `phase` and
+   * `busySince` read this too, and a product that waits for the conversation
+   * to be idle waits for that turn as well. A message sent during it goes on
+   * the wire as one sent behind a turn of ours does: the agent's own queue
+   * holds it, and the row is marked `queued` until the agent is on it.
    *
    * WHAT CLEARS IT, so it can never say `running` for ever: the agent's own
    * `idle`; and {@link leaving} — a new or loaded conversation, the agent
-   * process gone, and {@link stop}.
+   * process gone, and {@link stop}. A `running` that lasts is said in the log
+   * ({@link OWN_TURN_LONG_MS}).
    */
   let agentActivity: Activity | null = null;
-  /** The messages waiting for the agent's own turn to end — in the order they
-   *  were sent, each on screen and marked queued, none on the wire. */
-  const heldForAgent: Array<{
-    readonly key: string;
-    readonly body: string;
-    readonly blocks: ReadonlyArray<ContentBlock>;
-  }> = [];
   /** Whether this conversation is at work: a turn of ours in flight, or one of
    *  the agent's own. */
   const busy = (): boolean => turns.busy || agentActivity === "running";
-  /** The unanswered-prompt watch's pending check, and the rows it has already
-   *  spoken about — once per stuck prompt. */
+  /** The unanswered-prompt watch's pending check, the rows it has already
+   *  spoken about — once per stuck prompt — and the host turns it cancelled,
+   *  whose endings say so ({@link TurnEnded.stuck}). */
   let unansweredCheck: (() => void) | null = null;
   const saidUnanswered = new Set<string>();
+  const cancelledStuck = new Set<string>();
+  /** The long-own-turn watch's pending check, and whether the turn it is
+   *  about has been said already. */
+  let ownTurnCheck: (() => void) | null = null;
+  let ownTurnSaid = false;
   const clock = options.clock ?? REAL_CLOCK;
   /** Whether THIS press of cancel has been said yet: one press stops every
    *  turn in flight, and each of them answering `cancelled` is still one
@@ -1343,7 +1350,12 @@ export const startHarness = async <Row extends AnyRow>(
    * same turn has no business ending.
    */
   const onTheWire = (turn: string | null | undefined): void => {
-    if (turn !== undefined) report(transcript.answering(turn));
+    if (turn === undefined) return;
+    report(transcript.answering(turn));
+    // THE AGENT IS ON IT: a message that waited — behind a turn of ours, or
+    // one of the agent's own — stops saying so the moment its turn's frames
+    // arrive.
+    if (turn !== null) report(transcript.taken(turn));
   };
 
   /**
@@ -1440,10 +1452,10 @@ export const startHarness = async <Row extends AnyRow>(
           if (busyAt === null) busyAt = Date.now();
         } else {
           if (!turns.busy) busyAt = null;
-          // THE AGENT'S OWN TURN IS OVER: what was held for it goes now.
-          sendHeld();
+          ownTurnSaid = false;
         }
         watchUnanswered();
+        watchOwnTurn();
         publish();
         return;
       case "usage":
@@ -1810,27 +1822,15 @@ export const startHarness = async <Row extends AnyRow>(
     // was in none — so acting on it here would be this conversation reporting
     // the end of one it was never in.
     if (sessionId === null) return;
-    // WHAT WAS HELD FOR THE AGENT'S OWN TURN never went, and the conversation
-    // it was for is over: each row says it was not delivered, and keeps its
-    // words for a send again.
-    for (const held of heldForAgent.splice(0)) {
-      report(transcript.taken(held.key));
-      report(transcript.refused(held.key, {}, held.body));
-      if (!stopped) {
-        options.onChange({
-          kind: "turn",
-          row: held.key,
-          outcome: "refused",
-          why: NOT_SENT_CONVERSATION_ENDED,
-          silent: true,
-        });
-      }
-    }
     agentActivity = null;
     if (!turns.busy) busyAt = null;
     saidUnanswered.clear();
+    cancelledStuck.clear();
     unansweredCheck?.();
     unansweredCheck = null;
+    ownTurnCheck?.();
+    ownTurnCheck = null;
+    ownTurnSaid = false;
     sessionId = null;
     // ... and the agent's name for it goes with it: a title standing over the
     // next conversation names a chat nobody is in.
@@ -2184,6 +2184,7 @@ export const startHarness = async <Row extends AnyRow>(
       // counting up from a turn that ended is a panel saying work is going on.
       if (!busy()) busyAt = null;
       watchUnanswered();
+      watchOwnTurn();
       // A turn that ends while ANOTHER is still running has nothing true left
       // to say about the conversation, and saying it anyway marks a working
       // panel idle. Its paragraph is still finished — unless the next turn's
@@ -2209,6 +2210,7 @@ export const startHarness = async <Row extends AnyRow>(
           outcome,
           why,
           silent: heard === quietAt,
+          ...(cancelledStuck.delete(ticket.key) ? { stuck: true } : {}),
         });
       }
     }
@@ -2221,33 +2223,28 @@ export const startHarness = async <Row extends AnyRow>(
     if (busyAt === null) busyAt = Date.now();
     const ticket = turns.open(key);
     watchUnanswered();
+    watchOwnTurn();
     return ticket;
-  };
-
-  /**
-   * WHAT WAS HELD FOR THE AGENT'S OWN TURN, sent now that it is over — in the
-   * order it was sent here. The first goes out ahead of nothing, so its row
-   * stops waiting; the rest go out behind it the ordinary way.
-   */
-  const sendHeld = (): void => {
-    for (const held of heldForAgent.splice(0)) {
-      if (!turns.busy) report(transcript.taken(held.key));
-      send(held.key, held.body, held.blocks);
-    }
   };
 
   /**
    * A PROMPT THE AGENT SAYS IT IS IDLE OVER, still unanswered.
    *
-   * The pinned Claude adapter can take a prompt into a turn the agent started
-   * by itself and then never answer it (measured: `@kolu/acp-claude`'s
-   * `adapter/patches/README.md`). Holding a message back while the agent says
-   * it is running closes most of that door, not the moment between a prompt
-   * leaving and the agent's own turn starting. So when the agent has said
-   * `idle` and the oldest prompt of ours is still unanswered
-   * {@link UNANSWERED_AFTER_MS} later, that is said — once per prompt, in the
-   * log and as a line in the chat. Nothing is cancelled: a cancel does not
-   * release such a prompt (measured), the next message does.
+   * The pinned Claude adapter carries a patch for the one way this was
+   * measured to happen (a prompt folded into a turn the agent started by
+   * itself, `@kolu/acp-claude`'s `adapter/patches/README.md`), and this is the
+   * guard for the next one: when the agent has said `idle` and the oldest
+   * prompt of ours is still unanswered {@link UNANSWERED_AFTER_MS} later, that
+   * is said — once per prompt, in the log and as a line in the chat.
+   *
+   * A TURN THIS END STARTED is then ended by this end: `session/cancel`, once.
+   * The adapter answers it `cancelled` when its force-cancel grace runs out
+   * (measured: thirty seconds), and the ending carries
+   * {@link TurnEnded.stuck} so the product that started it can send its words
+   * again. Safe because the condition is `idle`: a turn the adapter holds open
+   * for a background subagent reads `running` for the whole hold (measured),
+   * so it never meets it. A PERSON'S message is never cancelled for them —
+   * only said, since their next message releases it.
    *
    * Re-armed on every move of either fact, and disarmed the moment they stop
    * holding: the agent going back to work, or the turn ending.
@@ -2273,13 +2270,63 @@ export const startHarness = async <Row extends AnyRow>(
       }
       saidUnanswered.add(stuck.key);
       const waitedMs = clock.now() - since;
+      const waited = Math.round(waitedMs / 1000);
+      if (!hostRows.has(stuck.key)) {
+        log.warn(
+          { row: stuck.key, waitedMs },
+          "the agent says it is idle and has not answered this prompt",
+        );
+        notice(
+          `the agent says it is idle, and has not answered this message in ${waited}s — sending another message releases it`,
+          stuck.key,
+        );
+        return;
+      }
       log.warn(
         { row: stuck.key, waitedMs },
-        "the agent says it is idle and has not answered this prompt",
+        "the agent says it is idle and has not answered a turn this end started — cancelling it",
       );
       notice(
-        `the agent says it is idle, and has not answered this message in ${Math.round(waitedMs / 1000)}s`,
+        `the agent says it is idle, and has not answered this in ${waited}s — kolu cancelled it, and what it carried goes out again`,
         stuck.key,
+      );
+      // ITS OWN ENDING says the rest: no second "the turn was cancelled".
+      stuck.stopped = true;
+      cancelSaid = true;
+      cancelledStuck.add(stuck.key);
+      void run(agent.cancel).catch((err: unknown) => {
+        log.warn(
+          { err, row: stuck.key },
+          "could not cancel a turn the agent left unanswered",
+        );
+      });
+    });
+  };
+
+  /**
+   * A TURN OF THE AGENT'S OWN THAT DOES NOT END, said in the log.
+   *
+   * While the agent is in a turn it started, with none of ours in flight,
+   * every wake waits behind it — and a `running` that never clears is the
+   * stall this conversation exists to say out loud. After
+   * {@link OWN_TURN_LONG_MS} of it, one `warn`, once per such turn.
+   */
+  const watchOwnTurn = (): void => {
+    const long = agentActivity === "running" && !turns.busy && !ownTurnSaid;
+    if (!long) {
+      ownTurnCheck?.();
+      ownTurnCheck = null;
+      return;
+    }
+    if (ownTurnCheck !== null) return;
+    const since = clock.now();
+    ownTurnCheck = clock.after(OWN_TURN_LONG_MS, () => {
+      ownTurnCheck = null;
+      if (stopped || agentActivity !== "running" || turns.busy) return;
+      ownTurnSaid = true;
+      log.warn(
+        { runningMs: clock.now() - since },
+        "the agent has been in a turn of its own for ten minutes — anything waiting for the conversation to be idle is still waiting",
       );
     });
   };
@@ -2297,21 +2344,11 @@ export const startHarness = async <Row extends AnyRow>(
     body: string,
     blocks: ReadonlyArray<ContentBlock>,
   ): void => {
-    // AT THE AGENT, NEXT IN LINE — this end sent a prompt while a turn of its
-    // own was still in flight. A fact about this conversation, not a queue:
-    // the message goes out now, on the wire, exactly as it would have.
-    const waiting = turns.busy;
-    // ... AND NOT AT ALL while the agent is in a turn of its OWN with none of
-    // ours ahead of it: a prompt sent into such a turn can be taken into it and
-    // never answered ({@link agentActivity}). The row waits here, marked
-    // queued, and goes out when the agent says it is idle ({@link sendHeld}).
-    // Behind a turn of ours, the agent's own queue holds it, as before.
-    if (!waiting && agentActivity === "running") {
-      report(transcript.queued(key));
-      heldForAgent.push({ key, body, blocks });
-      publish();
-      return;
-    }
+    // AT THE AGENT, NEXT IN LINE — this end sent a prompt while a turn was
+    // still in flight: one of its own, or one the agent started by itself. A
+    // fact about this conversation, not a queue: the message goes out now, on
+    // the wire, exactly as it would have.
+    const waiting = busy();
     // ... AND THE INTERRUPTION IS WITHDRAWN FROM THIS CONVERSATION from this
     // moment on ({@link queuedHere}): the pinned adapter cannot settle a turn
     // it steers once a session has queued, and a control that hangs the
