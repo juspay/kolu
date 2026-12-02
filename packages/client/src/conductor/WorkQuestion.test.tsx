@@ -29,13 +29,14 @@ import type {
   Asked,
   Chosen,
   Decision,
+  EventOf,
   KoluChoiceKey,
   Said,
   Work,
   WorkId,
   WorkMode,
 } from "kolu-work";
-import { WORK_MODES } from "kolu-work";
+import { ABOUT_WORK, WORK_MODES } from "kolu-work";
 import { createSignal, createStore, flush } from "solid-js";
 import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -304,6 +305,31 @@ const settle = async (): Promise<void> => {
     await promise;
   }
 };
+
+/** A host whose list answers only when the test says so, counting the asks
+ *  that were interrupted instead of answered — how an ask that is replaced or
+ *  abandoned is observed. */
+function slowHost() {
+  const answers = new Map<string, (answer: unknown) => void>();
+  let interrupted = 0;
+  return {
+    reply: (harness: string) => {
+      const one = Promise.withResolvers<unknown>();
+      answers.set(harness, one.resolve);
+      return Effect.promise(() => one.promise).pipe(
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            interrupted += 1;
+          }),
+        ),
+      );
+    },
+    interrupted: () => interrupted,
+    answer: (harness: string, answer: unknown): void => {
+      answers.get(harness)?.(answer);
+    },
+  };
+}
 
 afterEach(() => {
   dispose?.();
@@ -688,19 +714,8 @@ describe("the model question", () => {
   });
 
   it("ends the ask a harness press replaces, and draws the new harness's list", async () => {
-    const claudeReply = Promise.withResolvers<unknown>();
-    const codexReply = Promise.withResolvers<unknown>();
-    let stopped = 0;
-    host.reply = (harness: string) =>
-      Effect.promise(
-        () => (harness === "claude" ? claudeReply : codexReply).promise,
-      ).pipe(
-        Effect.onInterrupt(() =>
-          Effect.sync(() => {
-            stopped += 1;
-          }),
-        ),
-      );
+    const slow = slowHost();
+    host.reply = slow.reply;
     const el = mount(
       workOf("now", [
         koluAsked("ask-harness", "planner.harness"),
@@ -716,32 +731,21 @@ describe("the model question", () => {
     // A second harness, while the first harness's list is still on its way.
     chip(el, "ask-harness", "codex").click();
     flush();
-    codexReply.resolve({
+    slow.answer("codex", {
       launch: { kind: "flag", flag: "--model" },
       models: { kind: "listed", ids: ["gpt-5-codex"] },
     });
     await settle();
 
     // The ask for claude was ended, not merely outrun.
-    expect(stopped).toBe(1);
+    expect(slow.interrupted()).toBe(1);
     expect(host.asked.map((one) => one.harness)).toEqual(["claude", "codex"]);
     expect(options(el, "ask-model")).toEqual(["gpt-5-codex"]);
   });
 
   it("does not draw an ended ask as the host failing to list", async () => {
-    const first = Promise.withResolvers<unknown>();
-    const second = Promise.withResolvers<unknown>();
-    let stopped = 0;
-    host.reply = (harness: string) =>
-      Effect.promise(
-        () => (harness === "claude" ? first : second).promise,
-      ).pipe(
-        Effect.onInterrupt(() =>
-          Effect.sync(() => {
-            stopped += 1;
-          }),
-        ),
-      );
+    const slow = slowHost();
+    host.reply = slow.reply;
     const el = mount(
       workOf("now", [
         koluAsked("ask-harness", "planner.harness"),
@@ -758,7 +762,7 @@ describe("the model question", () => {
 
     // The claude ask was ended and its interruption is not a list failure:
     // the question is still asking, for the harness now on screen.
-    expect(stopped).toBe(1);
+    expect(slow.interrupted()).toBe(1);
     expect(el.querySelector('[data-testid="conductor-ask-failed"]')).toBeNull();
     expect(
       el.querySelector('[data-testid="conductor-ask-waiting"]')?.textContent,
@@ -766,16 +770,8 @@ describe("the model question", () => {
   });
 
   it("ends the ask its question's row leaves the screen with", async () => {
-    const slow = Promise.withResolvers<unknown>();
-    let stopped = 0;
-    host.reply = () =>
-      Effect.promise(() => slow.promise).pipe(
-        Effect.onInterrupt(() =>
-          Effect.sync(() => {
-            stopped += 1;
-          }),
-        ),
-      );
+    const slow = slowHost();
+    host.reply = slow.reply;
     const el = mount(
       workOf("now", [
         koluAsked("ask-harness", "planner.harness"),
@@ -792,7 +788,7 @@ describe("the model question", () => {
     dispose = undefined;
     await settle();
 
-    expect(stopped).toBe(1);
+    expect(slow.interrupted()).toBe(1);
   });
 });
 
@@ -962,7 +958,7 @@ describe("a form over a work that is read again", () => {
     const [held, setHeld] = createStore<{ work: Work }>({
       work: {
         ...base,
-        key: { ...base.key, host: "remote:build.example" } as Work["key"],
+        key: { ...base.key, host: "remote:build.example" },
       },
     });
     const el = document.createElement("div");
@@ -1006,16 +1002,17 @@ describe("a form over a work that is read again", () => {
       waiting: null,
       staysOpen: null,
     };
-    /** The work's timeline gains one event — nothing about the question. */
+    /** One timeline event — nothing about the question, which is the point. */
+    const fileEvent = (n: number): EventOf<"file"> => ({
+      at: AT,
+      by: "agent",
+      about: ABOUT_WORK,
+      kind: "file",
+      path: `.waterfall/note-${n}.md`,
+    });
     const append = (n: number): void => {
       setHeld((draft) => {
-        (draft.work.events as Work["events"][number][]).push({
-          at: AT,
-          by: "agent",
-          about: { kind: "work" },
-          kind: "file",
-          path: `.waterfall/note-${n}.md`,
-        } as Work["events"][number]);
+        (draft.work.events as Work["events"][number][]).push(fileEvent(n));
       });
       flush();
     };
