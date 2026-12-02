@@ -17,6 +17,6 @@ export function awayBlock(away: ConductorAway | null): string {
     AWAY_HEADING,
     away === null
       ? "The human is here. Ask them as usual."
-      : `The human is away since ${away.since}. Every \`work_ask\` question you can decide is recorded as your decision; the rest are held for them. Follow "While the human is away" in your rules until this block says they are here.`,
+      : `The human is away since ${away.since}, until ${away.until} unless they come back sooner. Every \`work_ask\` question you can decide is recorded as your decision; the rest are held for them. Follow "While the human is away" in your rules until this block says they are here.`,
   ].join("\n\n");
 }

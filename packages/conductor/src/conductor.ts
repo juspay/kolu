@@ -124,6 +124,7 @@ import {
   COMPACTION_SUMMARY_CAP,
   type ConductorAnswerWorkOutcome,
   type ConductorAttachment,
+  type ConductorAway,
   type ConductorCompactsAt,
   type ConductorFrame,
   type ConductorReadingLevel,
@@ -215,6 +216,7 @@ import { aboutBlock } from "./aboutBlock.ts";
 import { askMessage, asking } from "./asking.ts";
 import { awayBlock } from "./awayBlock.ts";
 import { awayDigest } from "./awayDigest.ts";
+import { watchDeadline } from "./deadline.ts";
 import { attachments } from "./attachments.ts";
 import { Fleet, koluCallOf, refineKoluCall } from "./kolu.ts";
 import type { WatchJoin } from "./members.ts";
@@ -1651,12 +1653,6 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
       worksMoved();
       watchScopeMoved();
     }
-    // WHETHER THE HUMAN IS AWAY COMES BACK WHATEVER HAPPENED TO THE
-    // CONVERSATION: it is about the person, not about which session resumes.
-    if (record.away !== null) {
-      state = { ...state, away: record.away };
-      publishState();
-    }
     // A state-root whose `$HOME` moved cannot resume: a stored session id is
     // scoped to the directory it was opened in, and asking the agent for one
     // it cannot find is a refusal with nothing to do about it. Opening fresh
@@ -1679,6 +1675,18 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
       for (const row of transcript.rows) byId.set(row.id, row);
       rowsCache = null;
       state = { ...state, sessionId: record.sessionId, fleet: record.fleet };
+      publishState();
+    }
+    // WHETHER THE HUMAN IS AWAY COMES BACK WHATEVER HAPPENED TO THE
+    // CONVERSATION: it is about the person, not about which session resumes.
+    // It comes back HERE, after the session, the rows and `taught` are back —
+    // ending an Away whose time passed writes a summary row, which rows
+    // loaded later would bury, and marks the rules as owed, which restoring
+    // the session's `taught` would overwrite.
+    if (record.away !== null) {
+      state = { ...state, away: record.away };
+      if (Date.parse(record.away.until) <= Date.now()) endAway("time");
+      else startAwayWatch(record.away.until);
       publishState();
     }
     // ... and the files go with them. This is the one edge where the set of
@@ -1847,6 +1855,56 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
    *  chat, and not tried again on every frame that still names them. */
   const undeclinable = new Set<string>();
 
+  /** THE WATCH ON AWAY'S END, while it is on — see `./deadline.ts`. */
+  let endWatch: (() => void) | null = null;
+
+  const stopAwayWatch = (): void => {
+    endWatch?.();
+    endWatch = null;
+  };
+
+  const startAwayWatch = (until: string): void => {
+    stopAwayWatch();
+    endWatch = watchDeadline(Date.parse(until), () => endAway("time"));
+  };
+
+  /** AWAY ENDS IN ONE PLACE, whatever ended it: the person pressing back, the
+   *  clock reaching `until`, or a decision door noticing it has. Clears the
+   *  switch and the decline bookkeeping, stops the watch, writes the one
+   *  summary — ending at the moment it actually ended, which is `until` when
+   *  the clock did it — marks the rules as changed so the next message says
+   *  "the human is here", publishes and saves. Away already off: nothing. */
+  const endAway = (by: "you" | "time"): void => {
+    const was = state.away;
+    if (was === null) return;
+    stopAwayWatch();
+    state = { ...state, away: null };
+    declining.clear();
+    undeclinable.clear();
+    sayNotice(
+      awayDigest(
+        works.all(),
+        was,
+        { by, at: by === "time" ? new Date(was.until) : new Date() },
+        memories.read().proposals.length,
+      ),
+    );
+    rulesChanged();
+    publishState();
+    records.schedule("record");
+  };
+
+  /** WHETHER THE HUMAN IS AWAY RIGHT NOW — the one reading the decision doors
+   *  go through, so nothing is decided for them after the end. The watch ends
+   *  Away within a minute; this checks the clock itself for that minute, and
+   *  for a machine that slept through the end. */
+  const awayNow = (): ConductorAway | null => {
+    const away = state.away;
+    if (away !== null && !(Date.parse(away.until) > Date.now()))
+      endAway("time");
+    return state.away;
+  };
+
   /** WHILE THE HUMAN IS AWAY, THE AGENT'S OWN QUESTIONS ARE DECLINED AT ONCE
    *  — its question tool and its permission requests alike. Either holds the
    *  turn open until a person answers, and while it is open no wake goes out,
@@ -1859,7 +1917,7 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
    *  a failure is said in the chat with its reason, and the question is
    *  published open again so the badge and the bell see it. */
   const declineOwnAsks = (): void => {
-    if (state.away === null) return;
+    if (awayNow() === null) return;
     for (const id of state.openAsks) {
       if (declining.has(id) || undeclinable.has(id)) continue;
       declining.add(id);
@@ -2683,7 +2741,7 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
           "not-offered",
           `${faults.map(faultWords).join("; ")}. A \`decide\` names the question's own options (several only with \`multiple\`), with \`because\` in one line. Nothing was recorded.`,
         );
-      const away = state.away;
+      const away = awayNow();
       if (away === null)
         return {
           kind: "here",
@@ -2905,38 +2963,24 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
     },
     setAway: (to) => {
       remembered();
-      const was = state.away;
       if (to.kind === "back") {
-        if (was === null) return;
-        state = { ...state, away: null };
-        declining.clear();
-        undeclinable.clear();
-        sayNotice(
-          awayDigest(
-            works.all(),
-            was,
-            new Date(),
-            memories.read().proposals.length,
-          ),
-        );
-      } else {
-        if (was !== null) return;
-        // ONE READING OF THE CLOCK FOR BOTH STAMPS: `until` is always exactly
-        // `hours` after `since`, whatever the clock does between two calls.
-        const since = Date.now();
-        state = {
-          ...state,
-          away: {
-            since: new Date(since).toISOString(),
-            until: new Date(since + to.hours * MS_PER_HOUR).toISOString(),
-            turnedAway: 0,
-          },
-        };
-        // WHAT IS ALREADY HOLDING THE TURN OPEN goes now, as anything that
-        // arrives later will: a question left on screen would freeze the
-        // Conductor until morning.
-        declineOwnAsks();
+        endAway("you");
+        return;
       }
+      if (state.away !== null) return;
+      // ONE READING OF THE CLOCK FOR BOTH STAMPS: `until` is always exactly
+      // `hours` after `since`, whatever the clock does between two calls.
+      const since = Date.now();
+      const until = new Date(since + to.hours * MS_PER_HOUR).toISOString();
+      state = {
+        ...state,
+        away: { since: new Date(since).toISOString(), until, turnedAway: 0 },
+      };
+      // WHAT IS ALREADY HOLDING THE TURN OPEN goes now, as anything that
+      // arrives later will: a question left on screen would freeze the
+      // Conductor until morning.
+      declineOwnAsks();
+      startAwayWatch(until);
       rulesChanged();
       publishState();
       records.schedule("record");
@@ -3147,6 +3191,7 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
       }),
     dispose: async () => {
       disposed = true;
+      stopAwayWatch();
       sinks.clear();
       const pending = starting;
       const running = harness;

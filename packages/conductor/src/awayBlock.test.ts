@@ -16,7 +16,9 @@ describe("the away block", () => {
       turnedAway: 0,
     });
     expect(block.startsWith(`${AWAY_HEADING}\n\n`)).toBe(true);
-    expect(block).toContain("The human is away since 2026-11-20T23:02:00.000Z");
+    expect(block).toContain(
+      "The human is away since 2026-11-20T23:02:00.000Z, until 2026-11-21T11:02:00.000Z unless they come back sooner.",
+    );
     expect(block).not.toContain("The human is here.");
   });
 });

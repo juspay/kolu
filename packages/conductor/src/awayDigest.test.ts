@@ -110,7 +110,7 @@ describe("the summary when Away turns off", () => {
       awayDigest(
         works,
         { since: SINCE, until: UNTIL, turnedAway: 1 },
-        NOW,
+        { by: "you", at: NOW },
         2,
       ).split("\n"),
     ).toEqual([
@@ -128,7 +128,7 @@ describe("the summary when Away turns off", () => {
     const text = awayDigest(
       [[id, decided(earlier, 5, "New", "Approve", "Now.")]],
       { since: SINCE, until: UNTIL, turnedAway: 0 },
-      NOW,
+      { by: "you", at: NOW },
       0,
     );
     expect(text).toContain("decided 1 thing on 1 piece of work");
@@ -142,11 +142,27 @@ describe("the summary when Away turns off", () => {
       awayDigest(
         [row],
         { since: SINCE, until: UNTIL, turnedAway: 0 },
-        new Date(T0 + 90_000),
+        { by: "you", at: new Date(T0 + 90_000) },
         0,
       ),
     ).toBe(
       "While you were away for 1 min: the Conductor decided nothing, and nothing is waiting on you.",
+    );
+  });
+
+  it("says when the time ran out, and for the length that was picked", () => {
+    const row = opened("badge", "rename the badge");
+    // The end instant is `until`, not the moment kolu noticed — a machine that
+    // slept is not an Away that lasted longer.
+    expect(
+      awayDigest(
+        [row],
+        { since: SINCE, until: at(480), turnedAway: 0 },
+        { by: "time", at: new Date(at(480)) },
+        0,
+      ),
+    ).toBe(
+      "Away turned itself off after 8 h. While you were away: the Conductor decided nothing, and nothing is waiting on you.",
     );
   });
 });

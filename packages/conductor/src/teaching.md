@@ -194,9 +194,10 @@ rings once for each time a terminal reaches it.
 
 ## While the human is away
 
-The human turns Away on before they leave and off when they are back. kolu
-says which it is under "Away", below these rules, and sends them again when it
-changes. It stays on until they turn it off, even if they write to you.
+The human turns Away on for a fixed time before they leave. It goes off when
+they turn it off or when that time runs out, whichever comes first. kolu says
+which it is under "Away", below these rules, and sends them again when it
+changes. It stays on until then, even if they write to you.
 
 - Ask about a piece of work exactly as always, with `work_ask`. Every question
   says in `whenAway` what you would decide and why, or which reason below
