@@ -62,11 +62,32 @@ auto-approval, an MCP answer, the model row, what a sign-in runs — moved with
 the code that keeps them, and are in [`@kolu/acp-client`](../acp-client)'s
 README.
 
-- **A message sent mid-turn is marked `queued`, and nothing is held here.** The
-  queue is the AGENT'S: the client sends the prompt immediately and it waits
-  there, and this end only marks the row until the agent picks it up — which is
-  also why `cancel` has nothing to throw away. Writing that row does not end
-  the running turn's paragraph: the reply goes on growing above it.
+- **A message sent mid-turn is marked `queued`, and nothing is held here.**
+  The queue is the AGENT'S: the client sends the prompt immediately and it
+  waits there, and this end only marks the row until the agent picks it up —
+  the turn ahead of it ends, or its own turn's frames arrive. Writing that row
+  does not end the running turn's paragraph: the reply goes on growing above
+  it.
+- **A turn the agent started by itself is a turn.** The leg's optional
+  `RawMessages.activityIn` reads the agent's own word for whether it is in a
+  turn; `phase` is `working` and `busySince` counts while a turn of ours OR the
+  agent's own is running, and a message sent during the agent's own turn is
+  marked `queued` as one behind a turn of ours is. The fact clears on the
+  agent's `idle`, a new or loaded conversation, the agent's exit and `stop`; a
+  turn of the agent's own that runs ten minutes with none of ours in flight is
+  said once in the log.
+- **A prompt the agent is idle over is said — and one this end started is
+  ended.** When the agent has said `idle` and the oldest prompt of ours is
+  still unanswered a minute later, one log warning and one notice row say so,
+  once per prompt. A person's message is only said: their next message
+  releases it. A `hostTurn` that is the ONLY turn in flight is then cancelled
+  by this end, once, and its `TurnEnded` carries `stuck: true` so the product
+  can send what it carried again; with a turn behind it, it is only said,
+  since `session/cancel` ends every turn in flight. Safe because it needs
+  `idle`: a turn the adapter holds open for a background subagent reads
+  `running` throughout (measured, `@kolu/acp-claude`'s
+  `adapter/patches/README.md`). The clock is `HarnessOptions.clock`, real time
+  unless a test moves it.
 - **Every row says which message it answers.** `turn` (in `@kolu/acp/wire`'s
   `rowHead`) is the id of the message row whose turn the agent was on when the
   row was first written, kept for good like `seq`. It comes from where the

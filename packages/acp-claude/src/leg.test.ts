@@ -20,6 +20,7 @@ import { describe, expect, test } from "vitest";
 
 import {
   accountRefusalIn,
+  activityIn,
   allowedWithoutAsking,
   asksThroughForm,
   backgroundTaskIn,
@@ -694,6 +695,50 @@ describe("which model a turn is running on", () => {
     expect(liveModelIn({ message: null })).toBeNull();
     expect(liveModelIn(null)).toBeNull();
     expect(liveModelIn(undefined)).toBeNull();
+  });
+});
+
+describe("whether the CLI is in a turn", () => {
+  /** The CLI's own `session_state_changed`, as the adapter forwards it. */
+  const changed = (state: unknown) => ({
+    sessionId: "s1",
+    message: { type: "system", subtype: "session_state_changed", state },
+  });
+
+  test("`running` and `idle` say so", () => {
+    expect(activityIn(changed("running"))).toBe("running");
+    expect(activityIn(changed("idle"))).toBe("idle");
+  });
+
+  test("`requires_action` is a turn waiting on a person, and still a turn", () => {
+    expect(activityIn(changed("requires_action"))).toBe("running");
+  });
+
+  test("a state word this file has never seen is not evidence either way", () => {
+    expect(activityIn(changed("draining"))).toBeNull();
+    expect(activityIn(changed(undefined))).toBeNull();
+  });
+
+  test("another message of the CLI's says nothing about it", () => {
+    expect(
+      activityIn({
+        message: { type: "system", subtype: "init", state: "running" },
+      }),
+    ).toBeNull();
+    expect(
+      activityIn({ message: { type: "result", state: "idle" } }),
+    ).toBeNull();
+    expect(activityIn({ message: null })).toBeNull();
+    expect(activityIn(null)).toBeNull();
+  });
+
+  test("what we asked to be forwarded is what is read", () => {
+    const subscribed = OPEN_SESSION_META.claudeCode.emitRawSDKMessages.find(
+      (one) => one.subtype === "session_state_changed",
+    );
+    expect(activityIn({ message: { ...subscribed, state: "idle" } })).toBe(
+      "idle",
+    );
   });
 });
 

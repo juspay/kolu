@@ -45,6 +45,7 @@ vi.mock("../workFile", () => ({
     fixture.revision();
     return {
       at: null,
+      nowhere: null,
       list: () => Promise.resolve({ rows: [], more: false }),
       read: (path: string) => {
         // A read answers the file WITH THE PATH it was read for, as both of

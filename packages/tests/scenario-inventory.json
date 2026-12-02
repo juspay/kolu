@@ -13954,6 +13954,54 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "41ad958a3e7043dbf1e911f6cedc9c7b1ac4c71d"
+    },
+    {
+      "revisionId": "revision-654d666ea0846eca60e5",
+      "scenarioKey": "scenario-a271ba2acc0215c952c6",
+      "feature": "features/conductor-own-turn.feature",
+      "scenario": "A message sent during the agent's own turn waits, and is taken up",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "45791a0b85b64a586d97c664f39218db70c8e96a261f14c45154af5ce5f1c9cc",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "9707ec5118d531a1b55e89fe8d3a1bd54d431a07"
+    },
+    {
+      "revisionId": "revision-58cc6e4a8df9d47b8ecc",
+      "scenarioKey": "scenario-eb8059dc160a189ab8e7",
+      "feature": "features/conductor-own-turn.feature",
+      "scenario": "A message the agent says it is idle over is said in the chat",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "0ea326d357812cf39eeda6a2ed54d86859ee9970d6fa8770b119417f08620acc",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "9707ec5118d531a1b55e89fe8d3a1bd54d431a07"
+    },
+    {
+      "revisionId": "revision-8d428945cd155fbe50b9",
+      "scenarioKey": "scenario-afa524b97055872e2f85",
+      "feature": "features/conductor-unread-folder.feature",
+      "scenario": "A file of that work opens in the reader and says where it would be read from",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "cb7ed9358deddb70c1cd05d8b649671527ab25f0b2286cfc8e114eac8f358548",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "9707ec5118d531a1b55e89fe8d3a1bd54d431a07"
+    },
+    {
+      "revisionId": "revision-22cddcd7fa88703887f2",
+      "scenarioKey": "scenario-d7b2302bc2f75082c2c0",
+      "feature": "features/conductor-unread-folder.feature",
+      "scenario": "The card says the unread folder once, and draws no Files part",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "fb208242cefb09faf31b11c6b569fd5701e6ca69974721ae29cb15bf8a4febf3",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "9707ec5118d531a1b55e89fe8d3a1bd54d431a07"
     }
   ]
 }

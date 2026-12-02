@@ -1545,6 +1545,7 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
       members.set(ref, { ...member, told: level });
       records.schedule("members");
     },
+    toldOf: (ref) => members.at(ref)?.told ?? null,
     stopped: () => disposed,
     log,
   });
@@ -2296,9 +2297,14 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
             return;
           }
           // A TURN'S ENDING IS NOT A ROW. kolu reads what a turn did off the
-          // rows it moved and the state that follows it; the typed ending is
-          // for a product that draws its own notice about one.
+          // rows it moved and the state that follows it — except a WAKE'S turn
+          // the conversation cancelled unanswered, whose news is still owed:
+          // it goes back on the list, and out with the next wake.
           if (change.kind === "rows") applyRows(change);
+          if (change.kind === "turn") {
+            wake.turnEnded(change.row, change.stuck === true);
+            if (change.stuck === true) void wake.flush();
+          }
         },
       });
     })();
