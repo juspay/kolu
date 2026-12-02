@@ -80,10 +80,12 @@ README.
   ended.** When the agent has said `idle` and the oldest prompt of ours is
   still unanswered a minute later, one log warning and one notice row say so,
   once per prompt. A person's message is only said: their next message
-  releases it. A `hostTurn` is then cancelled by this end, once, and its
-  `TurnEnded` carries `stuck: true` so the product can send what it carried
-  again. Safe because it needs `idle`: a turn the adapter holds open for a
-  background subagent reads `running` throughout (measured, `@kolu/acp-claude`'s
+  releases it. A `hostTurn` that is the ONLY turn in flight is then cancelled
+  by this end, once, and its `TurnEnded` carries `stuck: true` so the product
+  can send what it carried again; with a turn behind it, it is only said,
+  since `session/cancel` ends every turn in flight. Safe because it needs
+  `idle`: a turn the adapter holds open for a background subagent reads
+  `running` throughout (measured, `@kolu/acp-claude`'s
   `adapter/patches/README.md`). The clock is `HarnessOptions.clock`, real time
   unless a test moves it.
 - **Every row says which message it answers.** `turn` (in `@kolu/acp/wire`'s

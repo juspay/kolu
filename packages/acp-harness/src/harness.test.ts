@@ -2675,6 +2675,47 @@ describe("a turn the AGENT started — nobody prompted it", () => {
     expect(warned).toHaveLength(1);
   }, 20_000);
 
+  // `session/cancel` ends EVERY turn in flight: one sent for a stuck host turn
+  // would end a person's message behind it too, cancelled by nobody.
+  test("a host turn it is idle over, with a person's message behind it, is said — and nothing is cancelled", async () => {
+    const moved = movableClock();
+    const warned: string[] = [];
+    const running = await open("agent.ts", {
+      args: ["--swallows", "--keeps-swallowed"],
+      clock: moved.clock,
+      log: { ...silent, warn: (_o, m) => warned.push(m ?? "") },
+    });
+    await running.harness.prompt(typed("ownTurnUnsaid", []), false);
+    await settled(running, "the first turn never ended");
+    const { rowId } = await running.harness.hostTurn(rung("hello"), "hello");
+    await until("the watch arms", moved.armed);
+    const behind = await running.harness.prompt(typed("slow", []), false);
+
+    moved.advance(60_000);
+    expect(warned).toEqual([
+      "the agent says it is idle and has not answered this prompt",
+    ]);
+    const said = running
+      .rows()
+      .filter((row) => row.kind === "notice" && row.turn === rowId)
+      .map((row) => ("text" in row ? row.text : ""));
+    expect(said).toEqual([
+      "the agent says it is idle, and has not answered this message in 60s — sending another message releases it",
+    ]);
+    moved.advance(120_000);
+    expect(warned).toHaveLength(1);
+    expect(running.ended.find((one) => one.row === rowId)).toBeUndefined();
+    // The next message lets the person's go (the fixture's `slow`); a cancel
+    // sent before it would already have ended it `cancelled`.
+    await running.harness.prompt(typed("hi", []), false);
+    await until("the person's message ends", () =>
+      running.ended.some((one) => one.row === behind.rowId),
+    );
+    expect(running.ended.find((one) => one.row === behind.rowId)?.outcome).toBe(
+      "ended",
+    );
+  }, 20_000);
+
   test("a turn of the agent's own that lasts ten minutes is said in the log, once", async () => {
     const moved = movableClock();
     const warned: string[] = [];

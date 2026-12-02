@@ -2237,14 +2237,17 @@ export const startHarness = async <Row extends AnyRow>(
    * prompt of ours is still unanswered {@link UNANSWERED_AFTER_MS} later, that
    * is said — once per prompt, in the log and as a line in the chat.
    *
-   * A TURN THIS END STARTED is then ended by this end: `session/cancel`, once.
-   * The adapter answers it `cancelled` when its force-cancel grace runs out
-   * (measured: thirty seconds), and the ending carries
-   * {@link TurnEnded.stuck} so the product that started it can send its words
-   * again. Safe because the condition is `idle`: a turn the adapter holds open
-   * for a background subagent reads `running` for the whole hold (measured),
-   * so it never meets it. A PERSON'S message is never cancelled for them —
-   * only said, since their next message releases it.
+   * A TURN THIS END STARTED, when it is the ONLY turn in flight, is then ended
+   * by this end: `session/cancel`, once. The adapter answers it `cancelled`
+   * when its force-cancel grace runs out (measured: thirty seconds), and the
+   * ending carries {@link TurnEnded.stuck} so the product that started it can
+   * send its words again. Safe because the condition is `idle`: a turn the
+   * adapter holds open for a background subagent reads `running` for the
+   * whole hold (measured), so it never meets it. Only when it is the only
+   * one, because `session/cancel` ends EVERY turn in flight: a person's
+   * message behind it would end too, cancelled by nobody. A PERSON'S message
+   * is never cancelled for them — only said, since their next message
+   * releases it — and neither is a turn of ours with one behind it.
    *
    * Re-armed on every move of either fact, and disarmed the moment they stop
    * holding: the agent going back to work, or the turn ending.
@@ -2271,7 +2274,7 @@ export const startHarness = async <Row extends AnyRow>(
       saidUnanswered.add(stuck.key);
       const waitedMs = clock.now() - since;
       const waited = Math.round(waitedMs / 1000);
-      if (!hostRows.has(stuck.key)) {
+      if (!hostRows.has(stuck.key) || turns.size > 1) {
         log.warn(
           { row: stuck.key, waitedMs },
           "the agent says it is idle and has not answered this prompt",

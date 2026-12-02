@@ -233,7 +233,10 @@ let talkingTurn: unknown = null;
  *   - without it (`--swallows`), it is answered by nobody until the NEXT
  *     prompt's echo (`end_turn`) or a cancel's force-cancel grace
  *     (`cancelled`, thirty seconds on the real adapter, at once here).
- *     `swallowed` is that prompt.
+ *     `swallowed` is that prompt. `--keeps-swallowed` is an adapter whose
+ *     next prompt does NOT release it (the CLI has not taken that one in),
+ *     which leaves a cancel as the only way out — one that ends the prompt
+ *     behind it too.
  *
  * Left alone the turn ends on its own a moment later, which is the one clock
  * in this file: an own turn is by definition one nothing here can trigger.
@@ -244,6 +247,7 @@ let talkingTurn: unknown = null;
 let ownTurn: ReturnType<typeof setTimeout> | null = null;
 let swallowed: Message | null = null;
 const swallows = process.argv.includes("--swallows");
+const keepsSwallowed = process.argv.includes("--keeps-swallowed");
 const OWN_TURN_MS = 1_500;
 
 function endOwnTurn(said: string, tookIn: Message | null = null): void {
@@ -281,7 +285,7 @@ const cancelEndsAll = process.argv.includes("--cancel-ends-all");
 const quietLoad = process.argv.includes("--quiet-load");
 
 function enqueue(message: Message): void {
-  if (swallowed !== null) {
+  if (swallowed !== null && !keepsSwallowed) {
     // THE NEXT PROMPT is one of the two things that drains a swallowed one.
     const stuck = swallowed;
     swallowed = null;
@@ -877,11 +881,11 @@ function handle(message: Message): void {
       // hardest case reachable: a turn a person stopped answers a steer aimed
       // at it the same way a turn that merely finished does.
       if (swallowed !== null) {
-        // ... and a CANCEL is the other, as `cancelled`.
+        // ... and a CANCEL is the other way out of a swallowed prompt, as
+        // `cancelled` — and it does not stop there.
         const stuck = swallowed;
         swallowed = null;
         respond(stuck.id, { stopReason: "cancelled" });
-        return;
       }
       if (openTurn !== null) {
         finish(openTurn, "cancelled");

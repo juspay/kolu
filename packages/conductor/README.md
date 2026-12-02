@@ -312,8 +312,8 @@ appending what it observes.
   the next time the conversation goes idle, the next time the agent comes up,
   or the next reading from the watcher. One notice per failure episode.
 - **A wake whose turn was ended unanswered** — the conversation cancels a turn
-  of kolu's that the agent said it was idle over for a minute
-  (`TurnEnded.stuck`, `@kolu/acp-harness`). Its news goes back on the list
+  of kolu's that the agent said it was idle over for a minute, when nothing
+  else is in flight (`TurnEnded.stuck`, `@kolu/acp-harness`). Its news goes back on the list
   (a terminal that rang again since keeps its newer news), the `told` its
   delivery wrote is taken back, and the next wake carries it — once.
 

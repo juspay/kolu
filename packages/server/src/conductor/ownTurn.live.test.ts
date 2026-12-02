@@ -18,11 +18,14 @@
  *   1. a prompt sent while that own turn runs a tool is taken INTO the turn;
  *      with kolu's third adapter patch its result answers that prompt as the
  *      turn ends;
- *   2. `session_state_changed` brackets the agent's own turn, and a background
+ *   2. two prompts taken into that turn are both answered, and the turns after
+ *      it end normally — a patch that changes how a result is filed must not
+ *      upset the turns that follow it;
+ *   3. `session_state_changed` brackets the agent's own turn, and a background
  *      task that is only armed reads `idle`;
- *   3. a cancel of the agent's own turn mid-run ends it, and the CLI says
+ *   4. a cancel of the agent's own turn mid-run ends it, and the CLI says
  *      `idle`;
- *   4. a turn held open for a background subagent stays `running` with no
+ *   5. a turn held open for a background subagent stays `running` with no
  *      `idle` — the unanswered-prompt guard's condition never holds there —
  *      and a cancel ends it, after which the CLI says `idle`.
  *
@@ -570,6 +573,67 @@ describe.skipIf(!LIVE)(
         expect(
           (frames[answered]?.t ?? Infinity) - (frames[result]?.t ?? 0),
         ).toBeLessThan(1_000);
+      },
+      DEADLINE,
+    );
+
+    test(
+      "two prompts taken into the agent's own turn are both answered, and the turns after it end normally",
+      async () => {
+        const run = await started();
+        api.holdOwn(true);
+        const start = await run.send("START-CANARY run the command");
+        await until("the first turn ends", () => run.ended.has(start), 60_000);
+        await until(
+          "the agent's own turn is running its command",
+          () =>
+            frames.some(
+              (f) => f.kind === "api" && f.what.includes("(task notice)"),
+            ),
+          30_000,
+        );
+        const first = await run.send("WAKE-CANARY a terminal stopped");
+        const second = await run.send("WAKE-CANARY another terminal stopped");
+        await until(
+          "the own turn's command result is held",
+          () => api.held() > 0,
+          30_000,
+        );
+        api.holdOwn(false);
+        api.release();
+        record("test", "released the agent's own turn");
+        await until(
+          "both prompts are answered",
+          () => run.ended.has(first) && run.ended.has(second),
+          30_000,
+        );
+        expect(run.ended.get(first)?.outcome).toBe("ended");
+        expect(run.ended.get(second)?.outcome).toBe("ended");
+        // ONE RESULT consumed both: the CLI took them in together.
+        expect(
+          run
+            .raws()
+            .some((one) =>
+              /^result success origin=task-notification .*consumed=\[[^\],]+,[^\]]+\]/.test(
+                one,
+              ),
+            ),
+        ).toBe(true);
+        await until(
+          "the conversation is idle",
+          () => run.harness.state().phase === "idle",
+          30_000,
+        );
+        for (const text of ["NEXT-CANARY one", "NEXT-CANARY two"]) {
+          const row = await run.send(text);
+          await until(`\`${text}\` ends`, () => run.ended.has(row), 60_000);
+          expect(run.ended.get(row)?.outcome).toBe("ended");
+          await until(
+            "the conversation is idle after it",
+            () => run.harness.state().phase === "idle",
+            30_000,
+          );
+        }
       },
       DEADLINE,
     );
