@@ -967,11 +967,11 @@ const COMPACT_RESERVE = 33_000;
 /**
  * WHAT THE LAUNCHER IN FRONT OF THIS ADAPTER SETS, said again as
  * {@link compactingAt}'s `launched`, whose doc says why a session has to say
- * it again. The adapter drives agent-distro's `claude`, which launches the CLI
- * with `--settings` holding its session defaults: Claude Code's own
- * attribution off. This restates those defaults (`SESSION_DEFAULTS` in
- * agent-distro's `src/harness/claude.ts`) at the revision this repository
- * pins.
+ * it again. Kolu's build pairs this adapter with agent-distro's `claude`,
+ * which launches the CLI with `--settings` holding its session defaults:
+ * Claude Code's own attribution off. This restates those defaults
+ * (`SESSION_DEFAULTS` in agent-distro's `src/harness/claude.ts`) at the
+ * revision this repository pins.
  *
  * NOT THE SAME RULE AS THE LAUNCHER'S. The launcher drops a default the person
  * has decided for themselves: someone whose own settings set `attribution` gets
@@ -1004,8 +1004,9 @@ export const LAUNCHER_SETTINGS = {
  * MEASURED: session settings REPLACE a `--settings` the CLI was launched
  * with, they do not merge. So whatever the launcher in front of this adapter
  * set is lost unless it is said again, and `launched` is that. Which launcher
- * this adapter runs behind is `nix/packages/acp-adapter.nix`'s answer, so what
- * it sets is {@link LAUNCHER_SETTINGS}, in this package.
+ * this adapter runs behind is whoever names the `claude` it drives — kolu's
+ * build pairs it with agent-distro's launcher (`kolu-conductor-agent`) — so
+ * what it sets is {@link LAUNCHER_SETTINGS}, in this package.
  */
 export const compactingAt = (
   tokens: number,

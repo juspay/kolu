@@ -1772,9 +1772,9 @@ describe("the settings a conversation advertises", () => {
     // `claude-fable-5-2` — a model the conductor's picker did not offer
     // while the adapter drove the CLI bundled in the Claude Agent SDK, whose
     // own picker has five rows and no Fable 5.2 at all. The fix was the floor
-    // (`nix/packages/acp-adapter.nix` now drives agent-distro's `claude`), and
-    // this is the half of it that can be asserted without a real CLI: nothing
-    // between the wire and the panel drops a row because it does not
+    // (`kolu-conductor-agent` pairs the adapter with agent-distro's `claude`),
+    // and this is the half of it that can be asserted without a real CLI:
+    // nothing between the wire and the panel drops a row because it does not
     // recognise its id.
     const running = await open("agent.ts");
     await running.harness.prompt(typed("recorded", []), false);

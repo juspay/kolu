@@ -60,8 +60,8 @@ export const OWN_MEMORY_OFF: Readonly<Record<string, string>> = {
  *
  * The CLI under the adapter reads `$CLAUDE_CONFIG_DIR` when one is exported
  * and `$HOME/.claude` otherwise — and MEASURED on the pair this build pins,
- * agent-distro's launcher (the `claude` `./adapter/default.nix` feeds kolu's
- * adapter build as `CLAUDE_CODE_EXECUTABLE`) does NOT redirect it: it prepends
+ * agent-distro's launcher (the `claude` kolu's `kolu-conductor-agent` drives
+ * as `CLAUDE_CODE_EXECUTABLE`) does NOT redirect it: it prepends
  * `--plugin-dir` flags and sets `LITELLM_BASE_URL`, `AGENT_DISTRO_CWD` and
  * `PATH`, and nothing else. So the conductor's agent reads the same store as
  * every `claude` the person runs in their own terminals.

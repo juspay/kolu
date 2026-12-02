@@ -39,6 +39,13 @@ products cannot disagree about which adapter is pinned or what its wire means.
 - **The shim is kolu's own lockfile.** Its `name` and `overrides` (zod's 4.6.7
   over the adapter's 4.6.5 pin) are part of the npm cache key, which is why
   `npmDepsHash` is kolu's value and not olai's, for the same pinned adapter.
+- **The adapter carries no Claude Code.** `nix/packages/acp-adapter.nix`
+  installs the adapter and nothing to run it with: it drops the SDK's
+  per-platform `claude` and refuses to start unless `CLAUDE_CODE_EXECUTABLE` is
+  an absolute path to a regular executable file. Whoever starts it says which
+  `claude` it drives — kolu's build pairs the two through `driving`
+  (`kolu-conductor-agent`) — so the refusal and `driving` must keep spelling
+  that one variable the same way.
 
 ## Not here
 

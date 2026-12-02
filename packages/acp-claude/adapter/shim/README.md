@@ -4,7 +4,7 @@ The npm shim the Claude ACP adapter derivation builds from. It is a manifest and
 
 ## Who reads it
 
-`nix/packages/acp-adapter.nix` builds the adapter from this directory. It takes the adapter version out of `dependencies` here, so the pin in this file is the version kolu ships, and it applies the patches in `../patches/` to the installed bundle. `../README.md` explains the adapter as a whole, and `../patches/README.md` explains each patch. `nix/consumer-closure.json` lists this directory, so an outside consumer copies it too.
+`nix/packages/acp-adapter.nix` builds the adapter from this directory. It takes the adapter version out of `dependencies` here, so the pin in this file is the version kolu ships, and it applies the patches in `../patches/` to the installed bundle. The adapter it builds carries no Claude Code: whoever starts it names the `claude` it drives (`driving` is the build-time way), and started without one it refuses. `../README.md` explains the adapter as a whole, and `../patches/README.md` explains each patch. `nix/consumer-closure.json` lists this directory, so an outside consumer copies it too.
 
 ## What not to break
 
