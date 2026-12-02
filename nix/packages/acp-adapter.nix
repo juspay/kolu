@@ -9,8 +9,10 @@
 # IT RUNS NOTHING ALONE. This package is the adapter and the protocol it
 # speaks — node, the patched npm package, ripgrep, procps — and carries no
 # Claude Code at all. Whoever starts it says which `claude` it drives, in
-# `CLAUDE_CODE_EXECUTABLE`; started without one, `bin/claude-agent-acp` says
-# so on stderr and exits before node runs. `driving "<path to claude>"` is the
+# `CLAUDE_CODE_EXECUTABLE`, and that value must be an ABSOLUTE PATH TO A
+# REGULAR FILE WITH THE EXECUTE BIT. Anything else — unset, empty, a relative
+# path, a directory, a file that is not executable — gets one sentence on
+# stderr and exit 78 before node runs. `driving "<path to claude>"` is the
 # build-time way to say it: this adapter plus that one `claude`, fixed with
 # `--set`, which is what kolu's `KOLU_ACP_AGENT` names.
 #
@@ -38,11 +40,30 @@ let
   # way or the pair would disagree about what was supplied.
   cliVariable = "CLAUDE_CODE_EXECUTABLE";
 
-  # SAID BEFORE NODE STARTS. A missing CLI must not surface as an ACP session
-  # that fails once someone tries to talk to it — and least of all in the SDK's
-  # own words, which advise reinstalling an npm package that is not how this
-  # adapter is delivered.
-  refusal = ''if [ -z "''${${cliVariable}:-}" ]; then echo "claude-agent-acp: this adapter carries no Claude Code; whoever starts it sets ${cliVariable} to the claude it drives" >&2; exit 78; fi; if [ ! -x "''${${cliVariable}}" ]; then echo "claude-agent-acp: ${cliVariable} is not an executable file: ''${${cliVariable}}" >&2; exit 78; fi'';
+  # SAID BEFORE NODE STARTS. A missing or unusable CLI must not surface as an
+  # ACP session that fails once someone tries to talk to it — and least of all
+  # in the SDK's own words, which advise reinstalling an npm package that is
+  # not how this adapter is delivered. A directory passes `-x`, and a relative
+  # path is resolved where the adapter happens to start rather than where the
+  # `claude` is, so both are refused here too.
+  refusal = ''
+    value="''${${cliVariable}:-}"
+    if [ -z "$value" ]; then
+      echo "claude-agent-acp: this adapter carries no Claude Code; whoever starts it sets ${cliVariable} to an absolute path to the claude it drives" >&2
+      exit 78
+    fi
+    case "$value" in
+      /*) ;;
+      *)
+        echo "claude-agent-acp: ${cliVariable} is not an absolute path: $value" >&2
+        exit 78
+        ;;
+    esac
+    if [ ! -f "$value" ] || [ ! -x "$value" ]; then
+      echo "claude-agent-acp: ${cliVariable} is not an executable file: $value" >&2
+      exit 78
+    fi
+  '';
 
   # Remove every per-platform CLI the SDK installed as an optional dependency.
   # The SDK package itself has no suffix (`claude-agent-sdk`) and stays; these
@@ -69,6 +90,10 @@ let
   # Prove the refusal, from the wrapper a person runs, without a `claude`.
   proveRefusal = ''
     touch "$TMPDIR/not-an-executable"
+    mkdir "$TMPDIR/a-directory"
+    mkdir "$TMPDIR/relative-cwd"
+    printf '#!/bin/sh\nexit 0\n' > "$TMPDIR/relative-cwd/claude"
+    chmod +x "$TMPDIR/relative-cwd/claude"
     refuse() {
       expected="$1"
       shift
@@ -77,7 +102,7 @@ let
       status=$?
       set -e
       if [ "$status" -ne 78 ]; then
-        echo "FAIL: the wrapper exited $status without a usable $expected, expected 78" >&2
+        echo "FAIL: the wrapper exited $status for $expected, expected 78" >&2
         exit 1
       fi
       case "$message" in
@@ -91,6 +116,8 @@ let
     }
     refuse ${cliVariable} env -i "$out/bin/claude-agent-acp"
     refuse "$TMPDIR/not-an-executable" env -i ${cliVariable}="$TMPDIR/not-an-executable" "$out/bin/claude-agent-acp"
+    refuse "$TMPDIR/a-directory" env -i ${cliVariable}="$TMPDIR/a-directory" "$out/bin/claude-agent-acp"
+    refuse "./claude" env -i ${cliVariable}=./claude ${pkgs.bash}/bin/sh -c 'cd "$1" && exec "$2"' sh "$TMPDIR/relative-cwd" "$out/bin/claude-agent-acp"
   '';
 
   bare = npmAdapter (adapter // {
@@ -105,22 +132,26 @@ let
       "--set DISABLE_INSTALLATION_CHECKS 1"
       "--set USE_BUILTIN_RIPGREP 0"
       ''--prefix PATH : "${lib.makeBinPath [ ripgrep procps ]}"''
-      "--run '${refusal}'"
+      "--run ${lib.escapeShellArg refusal}"
     ];
     postInstall = dropBundledClis + proveRefusal;
   });
 in
-bare.overrideAttrs (old: {
+bare.overrideAttrs (finalAttrs: old: {
   passthru = (old.passthru or { }) // {
     # THE PAIR, AT BUILD TIME: this adapter with exactly one `claude`, fixed so
     # nothing ambient can swap it. The build runs the CLI through the adapter's
     # own lookup, so a `claude` this adapter cannot start fails here rather than
     # on the first conversation someone opens.
+    #
+    # `finalAttrs.finalPackage`, not `bare`: an adapter changed with
+    # `overrideAttrs` must hand back a pair around the changed one, or another
+    # repository building on this file would silently wrap the old store path.
     driving = claude:
-      pkgs.runCommand "${bare.name}-driving" { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
+      pkgs.runCommand "${finalAttrs.finalPackage.name}-driving" { nativeBuildInputs = [ pkgs.makeWrapper ]; } ''
         mkdir -p $out/bin
-        makeWrapper ${bare}/bin/claude-agent-acp $out/bin/claude-agent-acp \
-          --set ${cliVariable} "${claude}"
+        makeWrapper ${finalAttrs.finalPackage}/bin/claude-agent-acp $out/bin/claude-agent-acp \
+          --set ${cliVariable} ${lib.escapeShellArg claude}
         HOME=$TMPDIR $out/bin/claude-agent-acp --cli --version
       '';
   };
