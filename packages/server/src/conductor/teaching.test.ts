@@ -805,9 +805,8 @@ describe("the waterfall", () => {
     const { full, trivial } = step("Brief");
     for (const said of [
       /`\.waterfall\/brief\.md`/,
-      /in line with the approved plan/,
       /decides anything the brief does not already say/,
-      /bring it in line with the approved plan/,
+      /bring the brief in line with the approved plan/,
       /build nothing until the planner has stopped/,
       /stands as written/,
     ])
