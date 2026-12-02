@@ -50,9 +50,10 @@ in
   # carries no Claude Code and refuses to start. Same footing as KOLU_GH_BIN /
   # KOLU_OSFACTS_BIN: a required absolute path baked by Nix, with no PATH search
   # and no `npx` fallback — a conductor that resolved some ambient agent would
-  # speak a protocol version this build never proved. `koluBin`'s wrapper bakes
-  # this value too (default.nix), which is what pulls the pair into
-  # kolu-server's closure. A REMOTE host no longer carries it: padi hosts no
-  # conversation, so the agent left padi's closure with the hosting.
+  # speak a protocol version this build never proved. The wrapper a person runs
+  # (`default`'s `mkKoluWrapper` floor arm) bakes this value too, which is what
+  # pulls the pair into kolu-server's closure. A REMOTE host no longer carries
+  # it: padi hosts no conversation, so the agent left padi's closure with the
+  # hosting.
   KOLU_ACP_AGENT = "${pkgs.kolu-conductor-agent}/bin/claude-agent-acp";
 }

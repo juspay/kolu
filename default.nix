@@ -1707,6 +1707,7 @@ in
   # patches, and a host that had to realise it from scratch would need the
   # network padi's whole arrangement exists to avoid. This is the BARE adapter,
   # which carries no Claude Code; the pair kolu-server runs is
-  # `kolu-conductor-agent`, which reaches the cache with `koluBin`.
+  # `kolu-conductor-agent`, which the wrapper a person runs (`default`) bakes
+  # and the cache carries with it.
   acp-adapter = pkgs.kolu-acp-adapter;
 }

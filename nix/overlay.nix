@@ -27,11 +27,11 @@ final: _prev:
   # See ./packages/acp-adapter.nix.
   kolu-acp-adapter = final.callPackage ./packages/acp-adapter.nix { };
   # THE CONDUCTOR'S AGENT: that adapter driving the floor's `claude` — the
-  # very launcher this machine's terminals run. One store path, complete on
+  # Claude Code kolu ships with its terminals. One store path, complete on
   # its own, because the adapter refuses to start without a CLI and this is
   # where kolu says which one. `nix/env.nix` reads it into `koluEnv` as
-  # KOLU_ACP_AGENT, so the build, the devShell and `koluBin`'s wrapper name
-  # ONE path.
+  # KOLU_ACP_AGENT, so the build, the devShell and the wrapper a person runs
+  # name ONE path.
   kolu-conductor-agent =
     final.kolu-acp-adapter.driving "${final.agent-distro}/bin/claude";
   # corvu-next's ten packages, BUILT from its npins pin — the graft consumed as
