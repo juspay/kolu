@@ -89,6 +89,7 @@
   },
   "leg.ts": {
     "exports": [
+      "Activity",
       "Background",
       "Leg",
       "ListedFacts",
@@ -107,6 +108,7 @@
     ],
     "members": [
       "_meta",
+      "activityIn",
       "advertised",
       "allowedWithoutAsking",
       "asksThroughForm",

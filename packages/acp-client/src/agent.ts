@@ -2418,7 +2418,7 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
                   readLiveServers(context.params);
                   // ... and whether the agent is in a turn, which is the one
                   // reading a turn NOBODY prompted has (`RawMessages.activityIn`).
-                  const activity = raw.activityIn(context.params);
+                  const activity = raw.activityIn?.(context.params) ?? null;
                   if (activity !== null) emit({ _tag: "activity", activity });
                 },
               )

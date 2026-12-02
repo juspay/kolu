@@ -153,8 +153,12 @@ export interface RawMessages {
    * a prompt sent into it can be taken into that turn and never answered
    * (`@kolu/acp-claude`'s `adapter/patches/README.md`, measured). It is a
    * LEVEL, not an edge: each message says where the agent stands now.
+   *
+   * OPTIONAL, because a new required member breaks every leg written before
+   * it: a leg that does not declare it says nothing about turns, which is
+   * read as `null` on every message.
    */
-  readonly activityIn: (params: unknown) => Activity | null;
+  readonly activityIn?: (params: unknown) => Activity | null;
 }
 
 /** Where the agent says it stands: in a turn — its own or one it was asked

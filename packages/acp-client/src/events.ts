@@ -443,7 +443,10 @@ export type AgentEvent =
    * forwarded messages (`RawMessages.activityIn`). Said each time the agent
    * says it; an agent that never does never sends this.
    */
-  | { readonly _tag: "activity"; readonly activity: Activity }
+  | {
+      readonly _tag: "activity";
+      readonly activity: Activity;
+    }
   /** Where the agent's compaction of this conversation is, as it last
    *  reported it. `summary` is every chunk and replacement folded so far,
    *  `null` until one arrives; a duplicate terminal report repeats it. */
