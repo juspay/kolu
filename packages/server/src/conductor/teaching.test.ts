@@ -101,6 +101,7 @@ const AWAY = section("While the human is away");
 const WATERFALL = section("The waterfall");
 const SETUP = section("Setup");
 const STEPS = table(section("Steps"));
+const PLAN = section("The plan");
 const BRIEF = section("The brief");
 const NEVER = section("Rules you never break");
 
@@ -767,7 +768,7 @@ describe("the waterfall", () => {
     ).toBe(true);
   });
 
-  it("R79, R80, R78: the planner — a fresh worktree; plan and review; plan file; out of git; no question tool", () => {
+  it("R79, R80, R78: the planner — a fresh worktree; plan and review; plan and brief files; out of git; no question tool", () => {
     const { full } = step("Planner");
     for (const said of [
       /fresh worktree/,
@@ -776,16 +777,18 @@ describe("the waterfall", () => {
       /never implement/,
       /never use a question tool/,
       /`\.waterfall\/plan\.md`/,
+      /`\.waterfall\/brief\.md`/,
       /`\.git\/info\/exclude`/,
       /then stop/,
     ])
       expect(full).toMatch(said);
   });
 
-  it("R81: approval — a summary, `work_ask` with the plan as `file`, nothing built before", () => {
+  it("R81: approval — the plan is checked and sent back, then a summary, `work_ask` with the plan as `file`, nothing built before", () => {
     const { full } = step("Approval");
     for (const said of [
       /read the plan/,
+      /send it back/,
       /summary/,
       /`work_ask`/,
       /`file`/,
@@ -796,9 +799,24 @@ describe("the waterfall", () => {
       expect(full).toMatch(said);
   });
 
-  it("R82, R84: the brief is the planner's file in full and said aloud in trivial", () => {
+  it("R82, R84: the brief is the planner's file, in line with the approved plan, and said aloud in trivial", () => {
     expect(step("Brief").full).toMatch(/`\.waterfall\/brief\.md`/);
+    expect(step("Brief").full).toMatch(/approved plan/);
     expect(step("Brief").trivial).toMatch(/No brief file/);
+  });
+
+  it("the plan is the human's: one screen, plain words, and every detail in the brief", () => {
+    for (const said of [
+      /human who approves it, and for nobody else/,
+      /60 lines/,
+      /TL;DR of at most four lines/,
+      /written for a person, not for an AI/,
+      /file paths/,
+      /what was not checked/,
+      /human's to decide/,
+      /goes in the brief/,
+    ])
+      expect(PLAN).toMatch(said);
   });
 
   it("R83, R84: the implementor — a split of the planner in full, its own worktree in trivial, briefed on `ready`", () => {
@@ -810,8 +828,10 @@ describe("the waterfall", () => {
     expect(trivial).toMatch(/On `ready`, say the brief/);
   });
 
-  it("R85, R78: the brief carries the rules and the PR's shape, and trivial adds the finish", () => {
+  it("R85, R78: the brief is all the implementor reads, carries the rules and the PR's shape, and trivial adds the finish", () => {
     for (const said of [
+      /all it reads/,
+      /stage by stage/,
       /plan/,
       /request in full/,
       /repo's own rules/,
@@ -831,8 +851,8 @@ describe("the waterfall", () => {
       expect(BRIEF).toMatch(said);
   });
 
-  it("R86: doubts are answered from the plan or the request", () => {
-    expect(step("Doubts").full).toMatch(/plan/);
+  it("R86: doubts are answered from the brief or the request", () => {
+    expect(step("Doubts").full).toMatch(/from the brief/);
     expect(step("Doubts").trivial).toMatch(/request/);
   });
 
