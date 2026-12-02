@@ -13,12 +13,14 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { PACKAGE_ANSWERS_FILE } from "@kolu/agent-distro/models";
 import { agentsTooOldWords } from "@kolu/agent-distro/status";
 import { STAND_IN_ANSWERS, standInModels } from "@kolu/agent-distro/testing";
@@ -26,16 +28,25 @@ import {
   AgentLaunchUnavailable,
   AgentModelsUnavailable,
 } from "@kolu/padi-client/surface";
-import { Effect } from "effect";
+import { shellJoin } from "@kolu/shell-quote";
+import { Effect, Fiber } from "effect";
 import type { PtyHostSystemInfo } from "kaval";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { composeSpawnInput, setSpawnServerVersion } from "../ptyHost/index.ts";
 import { readShellEnv, ShellEnvUnreadable } from "../ptyHost/shellEnv.ts";
 import { agentDistroSettingStore } from "./agentDistro.ts";
-import { __setAgentDistroBakeForTest } from "./bake.ts";
+import { __setAgentDistroBakeForTest, type AgentDistroBake } from "./bake.ts";
 import { listAgentModels, runAgentLaunch, runAgentModels } from "./models.ts";
 
 setSpawnServerVersion("9.9.9-test");
+
+/** The environment capture is kaval's to answer, and this file is about the
+ *  list run that follows it: the capture answers with none. */
+vi.mock("../ptyHost/index.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../ptyHost/index.ts")>();
+  const { Effect: effect } = await import("effect");
+  return { ...actual, terminalShellEnv: () => effect.succeed({}) };
+});
 
 /** The daemon's log, as a record of what was handed to it: what a run printed
  *  is capped BEFORE it reaches a file that outlives the question, and that is
@@ -106,6 +117,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   __setAgentDistroBakeForTest(undefined);
+  agentDistroSettingStore.set({ enabled: false, profiles: [] });
   vi.unstubAllEnvs();
 });
 
@@ -226,6 +238,116 @@ describe("listAgentModels", () => {
       "built without agent-distro",
     );
   });
+});
+
+/** A bake as padi's reader makes it: the local floor is this test's package. */
+function floorBake(): AgentDistroBake {
+  return {
+    floor: { dir: bundle, bin: join(bundle, "bin") },
+    plugins: join(bundle, "plugins"),
+    stateDir: join(bundle, "state"),
+    historyFile: join(bundle, "history.log"),
+    landedFile: join(bundle, "landed.json"),
+    gcRootsDir: join(bundle, "gc-roots"),
+  };
+}
+
+/** Whether signalling `target` says there is nobody there — a pid, or (when
+ *  negative) a whole process group. */
+function absent(target: number): boolean {
+  try {
+    process.kill(target, 0);
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
+
+/** NOTHING OF THE LIST RUN IS LEFT: neither the picker nor the command it
+ *  started. Real time against real processes — the reap is the kernel's. */
+async function gone(pid: number): Promise<boolean> {
+  for (let left = 60; left > 0; left--) {
+    if (absent(pid) && absent(-pid)) return true;
+    await sleep(100);
+  }
+  return false;
+}
+
+/** The pids the list run writes, in order: the picker, then what it started. */
+async function pidsIn(file: string): Promise<[number, number]> {
+  for (let left = 200; left > 0; left--) {
+    if (existsSync(file)) {
+      const said = readFileSync(file, "utf8")
+        .trim()
+        .split("\n")
+        .filter((one) => one !== "");
+      if (said.length >= 2) return [Number(said[0]), Number(said[1])];
+    }
+    await sleep(50);
+  }
+  throw new Error("the list run never wrote both pids");
+}
+
+describe("a list run its caller withdraws", () => {
+  it("ends the run and what it started, and is not logged as a failure", async () => {
+    // A list command that starts a child of its own and waits for it, as a
+    // harness's own list does.
+    const file = join(bundle, "list-pids");
+    picker(
+      [
+        'if [ "$1" = "--models" ]; then',
+        `  echo $$ >> ${shellJoin([file])}`,
+        `  ${shellJoin([
+          process.execPath,
+          "-e",
+          "setTimeout(() => {}, 600000)",
+        ])} &`,
+        `  echo $! >> ${shellJoin([file])}`,
+        "  wait",
+        "fi",
+        "exit 2",
+      ].join("\n"),
+    );
+    __setAgentDistroBakeForTest(floorBake());
+    agentDistroSettingStore.set({ enabled: true, profiles: [] });
+
+    const fiber = Effect.runFork(
+      listAgentModels({ harness: "omp", cwd: bundle }),
+    );
+    const [leader, child] = await pidsIn(file);
+    logged.warn.mockClear();
+    logged.error.mockClear();
+    try {
+      // EXACTLY how the procedure is run: the fiber's interruption is its
+      // caller withdrawing the question (another harness picked, the form
+      // closed).
+      const interruption = Effect.runPromise(Fiber.interrupt(fiber)).then(
+        () => "interrupted" as const,
+        () => "interrupted" as const,
+      );
+      expect(
+        await Promise.race([
+          interruption,
+          sleep(5_000).then(() => "still waiting" as const),
+        ]),
+      ).toBe("interrupted");
+      expect(await gone(leader)).toBe(true);
+      expect(await gone(child)).toBe(true);
+      // A question nobody is waiting on is not a failure of the host.
+      expect(logged.warn).not.toHaveBeenCalled();
+      expect(logged.error).not.toHaveBeenCalled();
+    } finally {
+      // Whatever the tree does, this test's own processes go with it.
+      for (const pid of [leader, child])
+        for (const target of [-pid, pid]) {
+          try {
+            process.kill(target, "SIGKILL");
+          } catch {
+            // already gone
+          }
+        }
+    }
+  }, 30_000);
 });
 
 describe("the environment a list runs in", () => {
