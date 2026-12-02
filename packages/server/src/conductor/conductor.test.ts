@@ -5917,6 +5917,7 @@ describe("the rows kolu writes itself, while a second message waits (#2420)", ()
 
 describe("the Away switch", () => {
   const AWAY_SINCE = "2026-11-20T23:02:00.000Z";
+  const AWAY_UNTIL = "2026-11-21T11:02:00.000Z";
 
   /** The agent's own question tool, open — the state a harness publishes
    *  while an elicitation holds the turn. */
@@ -5942,7 +5943,7 @@ describe("the Away switch", () => {
   it("publishes and saves the switch without starting the agent", async () => {
     const r = rig();
     r.host.watch(() => {});
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     expect(r.spawns).toEqual([]);
     expect(r.published().at(-1)?.away).toMatchObject({ turnedAway: 0 });
     await r.host.dispose();
@@ -5952,31 +5953,283 @@ describe("the Away switch", () => {
   it("does nothing when set to the value it already has", () => {
     const r = rig();
     r.host.watch(() => {});
-    r.host.setAway(false);
+    r.host.setAway({ kind: "back" });
     expect(notices(r)).toEqual([]);
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     const frames = r.published().length;
     const since = r.host.state().away?.since;
-    r.host.setAway(true);
+    const until = r.host.state().away?.until;
+    r.host.setAway({ kind: "away", hours: 12 });
     expect(r.published()).toHaveLength(frames);
     expect(r.host.state().away?.since).toBe(since);
+    expect(r.host.state().away?.until).toBe(until);
   });
 
-  it("comes back after a restart, also when the home moved", () => {
-    for (const cwd of [HOME, "/somewhere/else"]) {
+  /** A clock the test owns: fake `Date` and timers, given back whatever the
+   *  body does. */
+  const withFakeClock = async (body: () => Promise<void>): Promise<void> => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "setInterval"] });
+    try {
+      await body();
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  it("on for 8 hours stamps an end 8 hours after it began, and saves it", async () => {
+    await withFakeClock(async () => {
+      const start = new Date("2026-11-20T23:00:00.000Z");
+      vi.setSystemTime(start);
+      const r = rig();
+      r.host.watch(() => {});
+      r.host.setAway({ kind: "away", hours: 8 });
+      const stamped = {
+        since: start.toISOString(),
+        until: new Date(start.getTime() + 8 * 3_600_000).toISOString(),
+        turnedAway: 0,
+      };
+      expect(r.published().at(-1)?.away).toEqual(stamped);
+      await r.host.dispose();
+      expect(r.record.value().away).toEqual(stamped);
+    });
+  });
+
+  it("at the end of its time, ends itself, says so, and tells the Conductor", async () => {
+    await withFakeClock(async () => {
+      vi.setSystemTime(new Date("2026-11-20T23:00:00.000Z"));
+      const r = rig();
+      await r.host.prompt("hello", [], [], false);
+      const agent = r.spawns[0];
+      if (agent === undefined) throw new Error("the host spawned nothing");
+      r.host.setAway({ kind: "away", hours: 8 });
+      await vi.advanceTimersByTimeAsync(8 * 3_600_000);
+      expect(r.host.state().away).toBeNull();
+      expect(notices(r)).toHaveLength(1);
+      expect(notices(r)[0]).toMatch(
+        /^Away turned itself off after 8 h\. While you were away: /,
+      );
+      expect(wordsOf(agent.options.teaching)).toContain("The human is here.");
+      await r.host.dispose();
+    });
+  });
+
+  it("a restart before the end keeps the time left, and ends at that same time", async () => {
+    await withFakeClock(async () => {
+      const start = new Date("2026-11-20T23:00:00.000Z");
+      const until = new Date(start.getTime() + 9 * 3_600_000).toISOString();
+      vi.setSystemTime(start);
       const r = rig({
         record: {
           ...EMPTY_PERSISTED_CONDUCTOR,
-          cwd,
-          away: { since: AWAY_SINCE, turnedAway: 2 },
+          cwd: HOME,
+          away: { since: start.toISOString(), until, turnedAway: 0 },
         },
       });
       r.host.watch(() => {});
-      expect(r.host.state().away).toEqual({
-        since: AWAY_SINCE,
-        turnedAway: 2,
+      expect(r.host.state().away?.until).toBe(until);
+      await vi.advanceTimersByTimeAsync(9 * 3_600_000 - 60_000);
+      expect(r.host.state().away).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(r.host.state().away).toBeNull();
+      expect(notices(r)).toHaveLength(1);
+      expect(notices(r)[0]).toMatch(/^Away turned itself off after 9 h\./);
+      await r.host.dispose();
+    });
+  });
+
+  it("a restart after the end ends Away at once, after the restored rows, and owes the rules", async () => {
+    await withFakeClock(async () => {
+      const start = new Date("2026-11-20T23:00:00.000Z");
+      vi.setSystemTime(new Date(start.getTime() + 9 * 3_600_000));
+      const r = rig({
+        record: {
+          ...EMPTY_PERSISTED_CONDUCTOR,
+          cwd: HOME,
+          taught: true,
+          away: {
+            since: start.toISOString(),
+            until: new Date(start.getTime() + 8 * 3_600_000).toISOString(),
+            turnedAway: 0,
+          },
+        },
+        rows: [row("user:1", 1, "hello"), row("agent:2", 2, "hello back")],
       });
-    }
+      r.host.watch(() => {});
+      expect(r.host.state().away).toBeNull();
+      const rows = served(r.host);
+      expect(rows.map((one) => one.id).slice(0, 2)).toEqual([
+        "user:1",
+        "agent:2",
+      ]);
+      expect(rows).toHaveLength(3);
+      expect(rows[2]).toMatchObject({
+        kind: "notice",
+        text: expect.stringMatching(
+          /^Away turned itself off after 8 h\. While you were away: /,
+        ),
+      });
+      await r.host.dispose();
+      expect(r.record.value().taught).toBe(false);
+    });
+  });
+
+  it("after a sleep, a work question goes to the human and an own question stays open", async () => {
+    await withFakeClock(async () => {
+      vi.setSystemTime(new Date("2026-11-20T23:00:00.000Z"));
+      const r = rig();
+      await r.host.prompt("hello", [], [], false);
+      const agent = r.spawns[0];
+      if (agent === undefined) throw new Error("the host spawned nothing");
+      const work = await watchWork(r);
+      r.host.setAway({ kind: "away", hours: 1 });
+      // The machine slept two hours: the clock moved, no timer ran.
+      vi.setSystemTime(Date.now() + 2 * 3_600_000);
+      const put = r.host.askAboutWork(work, [
+        {
+          header: { kind: "header", text: "Failing check" },
+          question: "Fix the test or the code?",
+          options: ["the test", "the code"],
+          multiple: false,
+          file: { kind: "none" },
+          whenAway: {
+            kind: "decide",
+            picked: ["the test"],
+            because: "It asserts the old label.",
+          },
+        },
+      ]);
+      expect(put.kind).toBe("here");
+      expect(r.host.state().away).toBeNull();
+      // ... and the agent's own question arriving now is not declined.
+      ownQuestion(agent, ["el-1"]);
+      await drained();
+      expect(agent.answered()).toEqual([]);
+      expect(r.host.state().openAsks).toEqual(["el-1"]);
+      await r.host.dispose();
+    });
+  });
+
+  it("a back after a sleep writes the summary the clock owed, not a longer one", async () => {
+    await withFakeClock(async () => {
+      vi.setSystemTime(new Date("2026-11-20T23:00:00.000Z"));
+      const r = rig();
+      r.host.watch(() => {});
+      r.host.setAway({ kind: "away", hours: 8 });
+      // The machine slept nine hours: the clock moved, no timer ran. "Back"
+      // is a door too, so it asks the clock before it writes anything.
+      vi.setSystemTime(Date.now() + 9 * 3_600_000);
+      r.host.setAway({ kind: "back" });
+      expect(r.host.state().away).toBeNull();
+      expect(notices(r)).toEqual([
+        expect.stringMatching(
+          /^Away turned itself off after 8 h\. While you were away: /,
+        ),
+      ]);
+      await r.host.dispose();
+    });
+  });
+
+  it("an away after a sleep starts a fresh Away rather than being dropped", async () => {
+    await withFakeClock(async () => {
+      vi.setSystemTime(new Date("2026-11-20T23:00:00.000Z"));
+      const r = rig();
+      r.host.watch(() => {});
+      r.host.setAway({ kind: "away", hours: 8 });
+      const start = Date.now() + 9 * 3_600_000;
+      vi.setSystemTime(start);
+      r.host.setAway({ kind: "away", hours: 2 });
+      expect(r.host.state().away).toEqual({
+        since: new Date(start).toISOString(),
+        until: new Date(start + 2 * 3_600_000).toISOString(),
+        turnedAway: 0,
+      });
+      // The old Away ended with the summary it had earned on the way.
+      expect(notices(r)).toEqual([
+        expect.stringMatching(/^Away turned itself off after 8 h\./),
+      ]);
+      await r.host.dispose();
+    });
+  });
+
+  it("the agent's own question, arriving after a sleep, ends Away and is not declined", async () => {
+    await withFakeClock(async () => {
+      vi.setSystemTime(new Date("2026-11-20T23:00:00.000Z"));
+      const r = rig();
+      await r.host.prompt("hello", [], [], false);
+      const agent = r.spawns[0];
+      if (agent === undefined) throw new Error("the host spawned nothing");
+      r.host.setAway({ kind: "away", hours: 1 });
+      expect(agent.taughtAgain()).toBe(1);
+      // The machine slept two hours: the clock moved, no timer ran. The
+      // question is the FIRST thing to notice — no work question comes first.
+      vi.setSystemTime(Date.now() + 2 * 3_600_000);
+      ownQuestion(agent, ["el-1"]);
+      await drained();
+      expect(agent.answered()).toEqual([]);
+      expect(r.host.state().openAsks).toEqual(["el-1"]);
+      expect(r.host.state().away).toBeNull();
+      expect(notices(r)).toEqual([
+        expect.stringMatching(
+          /^Away turned itself off after 1 h\. While you were away: /,
+        ),
+      ]);
+      // ... and the rules are owed again, as they are on any ending.
+      expect(agent.taughtAgain()).toBe(2);
+      await r.host.dispose();
+    });
+  });
+
+  it("comes back after a restart, also when the home moved", async () => {
+    await withFakeClock(async () => {
+      // A clock BEFORE the saved end: this test is about what a restart
+      // brings back, not about an Away running out, so no real date decides
+      // whether it passes.
+      vi.setSystemTime(new Date(AWAY_SINCE));
+      for (const cwd of [HOME, "/somewhere/else"]) {
+        const r = rig({
+          record: {
+            ...EMPTY_PERSISTED_CONDUCTOR,
+            cwd,
+            away: {
+              since: AWAY_SINCE,
+              until: AWAY_UNTIL,
+              turnedAway: 2,
+            },
+          },
+        });
+        r.host.watch(() => {});
+        expect(r.host.state().away).toEqual({
+          since: AWAY_SINCE,
+          until: AWAY_UNTIL,
+          turnedAway: 2,
+        });
+        await r.host.dispose();
+      }
+    });
+  });
+
+  it("keeps a saved notice when a later process writes one of its own", () => {
+    const r = rig({
+      record: { ...EMPTY_PERSISTED_CONDUCTOR, cwd: HOME },
+      rows: [
+        {
+          id: "kolu:notice:1",
+          seq: 1,
+          since: T0,
+          kind: "notice",
+          text: "the older sentence",
+        },
+      ],
+    });
+    r.host.watch(() => {});
+    r.host.setAway({ kind: "away", hours: 12 });
+    r.host.setAway({ kind: "back" });
+    const notices = served(r.host).filter((one) => one.kind === "notice");
+    expect(notices.map((one) => one.id)).toContain("kolu:notice:1");
+    expect(notices).toHaveLength(2);
+    expect(notices.find((one) => one.id === "kolu:notice:1")?.text).toBe(
+      "the older sentence",
+    );
   });
 
   it("is kept by New session", async () => {
@@ -5985,7 +6238,7 @@ describe("the Away switch", () => {
       rows: [row("user:1", 1, "hello"), row("agent:2", 2, "hello back")],
     });
     r.host.watch(() => {});
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     await r.host.clearSession();
     expect(r.host.state().away).not.toBeNull();
     expect(r.record.value().away).not.toBeNull();
@@ -6004,7 +6257,7 @@ describe("the Away switch", () => {
     expect(here.indexOf("# [kolu] Away")).toBeLessThan(
       here.indexOf("# [kolu] What you remember"),
     );
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     expect(agent.taughtAgain()).toBe(1);
     expect(wordsOf(agent.options.teaching)).toContain(
       "The human is away since",
@@ -6016,7 +6269,7 @@ describe("the Away switch", () => {
       record: { ...EMPTY_PERSISTED_CONDUCTOR, cwd: HOME, taught: true },
     });
     r.host.watch(() => {});
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     await r.host.dispose();
     expect(r.record.value().taught).toBe(false);
   });
@@ -6026,7 +6279,7 @@ describe("the Away switch", () => {
     await r.host.prompt("hello", [], [], false);
     const agent = r.spawns[0];
     if (agent === undefined) throw new Error("the host spawned nothing");
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     const from = r.published().length;
     ownQuestion(agent, ["el-1"]);
     ownQuestion(agent, ["el-1"]);
@@ -6049,7 +6302,7 @@ describe("the Away switch", () => {
     if (agent === undefined) throw new Error("the host spawned nothing");
     ownQuestion(agent, ["el-1"]);
     expect(r.host.state().openAsks).toEqual(["el-1"]);
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     await drained();
     expect(agent.answered()).toEqual([{ askId: "el-1", answers: null }]);
     expect(r.host.state().openAsks).toEqual([]);
@@ -6062,7 +6315,7 @@ describe("the Away switch", () => {
     const agent = r.spawns[0];
     if (agent === undefined) throw new Error("the host spawned nothing");
     agent.answerWith(false);
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     ownQuestion(agent, ["el-1"]);
     await drained();
     expect(agent.answered()).toEqual([{ askId: "el-1", answers: null }]);
@@ -6076,7 +6329,7 @@ describe("the Away switch", () => {
     const agent = r.spawns[0];
     if (agent === undefined) throw new Error("the host spawned nothing");
     agent.answerWith(new Error("the adapter went away mid-answer"));
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     ownQuestion(agent, ["el-1"]);
     await drained();
     expect(r.host.state().away?.turnedAway).toBe(0);
@@ -6093,9 +6346,9 @@ describe("the Away switch", () => {
   it("writes one summary when it turns off", () => {
     const r = rig();
     r.host.watch(() => {});
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     expect(notices(r)).toEqual([]);
-    r.host.setAway(false);
+    r.host.setAway({ kind: "back" });
     expect(notices(r)).toHaveLength(1);
     expect(notices(r)[0]).toMatch(
       /^While you were away for .*: the Conductor decided nothing, and nothing is waiting on you\.$/,
@@ -6107,7 +6360,7 @@ describe("the Away switch", () => {
     const r = rig();
     r.host.watch(() => {});
     const work = await watchWork(r);
-    r.host.setAway(true);
+    r.host.setAway({ kind: "away", hours: 12 });
     const put = r.host.askAboutWork(work, [
       {
         header: { kind: "header", text: "Failing check" },

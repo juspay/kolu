@@ -23,7 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const cell = vi.hoisted(() => ({
   waiting: 0,
-  away: null as { since: string; turnedAway: number } | null,
+  away: null as { since: string; until: string; turnedAway: number } | null,
 }));
 vi.mock("./useConductorFacts", () => ({
   useConductorBadge: () => ({ waiting: () => cell.waiting }),
@@ -154,7 +154,11 @@ describe("the conductor's tab", () => {
     // Away: a mode that changes who answers a question is readable from the
     // chrome bar, without entering the conversation.
     remount();
-    cell.away = { since: "2026-01-01T23:02:00.000Z", turnedAway: 0 };
+    cell.away = {
+      since: "2026-01-01T23:02:00.000Z",
+      until: "2026-01-02T11:02:00.000Z",
+      turnedAway: 0,
+    };
     const gone = entryOf(mount());
     expect(gone.textContent).toContain("◇");
     expect(gone.textContent).not.toContain("◆");

@@ -581,12 +581,13 @@ describe("asking the human", () => {
 });
 
 describe("while the human is away", () => {
-  it("R101: the human turns Away on and off; kolu says which under Away and sends the rules again on a change", () => {
+  it("R101: the human turns Away on for a fixed time; it goes off when they turn it off or when the time runs out", () => {
     expect(
       says(
         AWAY,
-        /turns Away on/,
-        /off when they are back/,
+        /turns Away on for a fixed time/,
+        /off when\s+they turn it off or when that time runs out/,
+        /whichever comes first/,
         /under "Away"/,
         /sends them again when it\s+changes/,
         /even if they write to you/,

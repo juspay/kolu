@@ -13942,6 +13942,18 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "d60f618059ce1c0923c72c78316ac281010aac14"
+    },
+    {
+      "revisionId": "revision-41ca61483147cf778b4b",
+      "scenarioKey": "scenario-2df28685b8788e30de92",
+      "feature": "features/conductor-away.feature",
+      "scenario": "Pressing Away offers the five lengths, and a pick turns it on",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "91e23e2b9b39fe75ad788eba64b0bf3e5458f3fb3a6f852f50ec8c3233b5bf70",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "41ad958a3e7043dbf1e911f6cedc9c7b1ac4c71d"
     }
   ]
 }

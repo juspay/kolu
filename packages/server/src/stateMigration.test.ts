@@ -31,6 +31,7 @@ import Conf from "conf";
 import { Option, Result, Schema } from "effect";
 import { DEFAULT_PREFERENCES } from "kolu-common/surface";
 import {
+  PersistedConductorSchema,
   PersistedWorksSchema,
   readPersistedTranscript,
   workDirOf,
@@ -57,6 +58,7 @@ import {
 // themselves come from `stateLadder.ts`, which opens nothing.
 import { decodeStateBackup } from "./state.ts";
 import {
+  awayHasAnEnd_1_69_0,
   collapseFlappingChecks_1_51_0,
   CONF_MIGRATIONS,
   dropKoluChoiceOptions_1_54_0,
@@ -3937,5 +3939,107 @@ describe("the 1.68.0 rung — a work's facts are the work's (T24)", () => {
       }
     }
     expect(tried).toBe(200);
+  });
+});
+
+describe("the 1.69.0 rung — every Away has an end", () => {
+  const SINCE = "2026-11-20T23:02:00.000Z";
+
+  it("gives a saved Away an end twelve hours after it began", () => {
+    const conf = makeStore({
+      conductor: { away: { since: SINCE, turnedAway: 2 } },
+    });
+    awayHasAnEnd_1_69_0(conf as never);
+    expect(conf.get("conductor")).toEqual({
+      away: {
+        since: SINCE,
+        until: "2026-11-21T11:02:00.000Z",
+        turnedAway: 2,
+      },
+    });
+  });
+
+  it("leaves an Away that is off, and a record with none, exactly as they were", () => {
+    const off = makeStore({ conductor: { away: null } });
+    awayHasAnEnd_1_69_0(off as never);
+    expect(off.get("conductor")).toEqual({ away: null });
+
+    const none = makeStore({ conductor: { sessionId: null } });
+    awayHasAnEnd_1_69_0(none as never);
+    expect(none.get("conductor")).toEqual({ sessionId: null });
+  });
+
+  it("changes nothing more when it runs twice", () => {
+    const conf = makeStore({
+      conductor: { away: { since: SINCE, turnedAway: 0 } },
+    });
+    awayHasAnEnd_1_69_0(conf as never);
+    const once = conf.get("conductor");
+    awayHasAnEnd_1_69_0(conf as never);
+    expect(conf.get("conductor")).toEqual(once);
+  });
+});
+
+describe("the 1.69.0 rung — walked by the real ladder", () => {
+  const SINCE = "2026-11-20T23:02:00.000Z";
+
+  /** A real store stamped 1.68.0 — the version before this rung — holding an
+   *  Away in the old shape on a conductor record that is otherwise this
+   *  build's, reopened at the live head through the SHIPPED ladder. */
+  const walk = (away: unknown): Record<string, unknown> => {
+    const dir = mkdtempSync(join(tmpdir(), "kolu-away-end-"));
+    dirs.push(dir);
+    writeFileSync(
+      join(dir, "config.json"),
+      JSON.stringify({
+        preferences: DEFAULT_PREFERENCES,
+        hosts: [],
+        viewerMode: "dark",
+        conductor: {
+          sessionId: "sess-live",
+          cwd: "/home/tester",
+          model: null,
+          fleet: [],
+          taught: false,
+          away,
+        },
+        works: {},
+        members: {},
+        workCodeViews: {},
+        __internal__: { migrations: { version: "1.68.0" } },
+      }),
+    );
+    const store = new Conf<Record<string, unknown>>({
+      cwd: dir,
+      projectVersion: SCHEMA_VERSION,
+      defaults: CONF_DEFAULTS as unknown as Record<string, unknown>,
+      migrations: CONF_MIGRATIONS as never,
+    });
+    return readJson(store.path).conductor as Record<string, unknown>;
+  };
+
+  it("takes a 1.68.0 store to the head, and head decodes what it wrote", () => {
+    const conductor = walk({ since: SINCE, turnedAway: 2 });
+    expect(conductor.away).toEqual({
+      since: SINCE,
+      until: "2026-11-21T11:02:00.000Z",
+      turnedAway: 2,
+    });
+    expect(
+      Result.isSuccess(
+        Schema.decodeUnknownResult(PersistedConductorSchema)(conductor),
+      ),
+    ).toBe(true);
+  });
+
+  it("leaves an Away that already has an end, and one whose start is not a time, exactly as they were", () => {
+    const held = {
+      since: SINCE,
+      until: "2027-01-01T00:00:00.000Z",
+      turnedAway: 0,
+    };
+    expect(walk(held).away).toEqual(held);
+    const unreadable = { since: "not a time", turnedAway: 0 };
+    expect(walk(unreadable).away).toEqual(unreadable);
   });
 });

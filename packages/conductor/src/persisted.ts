@@ -61,10 +61,11 @@
  *    (`host/id`). Membership only; every live fact about those terminals is
  *    read from that host's `terminals` collection, so a stale row cannot
  *    outlive the terminal it names.
- *  - `away` — whether the human is away, and since when. About the person,
- *    not the session: restored whatever happened to the conversation, and
- *    kept across `New session`. A decoding default (`null`), so a record
- *    written before it existed reads as "here" and needs no rung.
+ *  - `away` — whether the human is away, since when and until when. About
+ *    the person, not the session: restored whatever happened to the
+ *    conversation, and kept across `New session`. A decoding default
+ *    (`null`), so a record written before it existed reads as "here" and
+ *    needs no rung; the end inside it did need one, which 1.69.0 wrote.
  *
  * WHAT IS DELIBERATELY NOT HERE: the phase, the usage, the roster, the open
  * asks, the sign-in attempt. Every one of them is a fact about a subprocess
@@ -121,8 +122,8 @@ export const PersistedConductorSchema = Schema.Struct({
    *  taught a chat already in progress again — the standing prompt, in the
    *  middle of the conversation, on every upgrade and every crash. */
   taught: Schema.Boolean,
-  /** Whether the human is away, and since when — `null` while they are
-   *  here, and for a record saved before Away existed. */
+  /** Whether the human is away, since when and until when — `null` while
+   *  they are here, and for a record saved before Away existed. */
   away: Schema.NullOr(ConductorAwaySchema).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(null)),
   ),

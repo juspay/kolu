@@ -151,7 +151,11 @@ describe("the persisted state file — aggregate bytes", () => {
       model: "claude-sonnet-4",
       fleet: ["local/11111111-1111-4111-8111-111111111111"],
       taught: true,
-      away: { since: "2026-01-01T23:00:00.000Z", turnedAway: 1 },
+      away: {
+        since: "2026-01-01T23:00:00.000Z",
+        until: "2026-01-02T11:00:00.000Z",
+        turnedAway: 1,
+      },
     });
     // ... and the terminals kolu wakes it about: their own key since 1.50.0,
     // keyed by fleet ref — which work the terminal is in and what part it
@@ -218,15 +222,18 @@ describe("the persisted state file — aggregate bytes", () => {
     );
     expect(JSON.stringify(onDisk.viewerMode)).toBe('"light"');
     // The record's own bytes, pinned: the two halves of a resume, the model a
-    // person chose, whether the session has been taught and whether the human
-    // is away — with the fleet as a list of `host/id` strings. The rows left
-    // for the transcript FILE at 1.50.0, the watch list became the `works` and
-    // `members` keys beside this one, `taught` joined at 1.60.0, and `away`
-    // joined with a decoding default (no rung).
+    // person chose, whether the session has been taught and whether (and
+    // until when) the human is away — with the fleet as a list of `host/id`
+    // strings. The rows left for the transcript FILE at 1.50.0, the watch
+    // list became the `works` and `members` keys beside this one, `taught`
+    // joined at 1.60.0, `away` joined with a decoding default (no rung), and
+    // `until` joined it at 1.69.0 with a rung that wrote one onto every saved
+    // Away.
     expect(JSON.stringify(onDisk.conductor)).toBe(
       '{"sessionId":"sess-live","cwd":"/home/tester","model":"claude-sonnet-4",' +
         '"fleet":["local/11111111-1111-4111-8111-111111111111"],"taught":true,' +
-        '"away":{"since":"2026-01-01T23:00:00.000Z","turnedAway":1}}',
+        '"away":{"since":"2026-01-01T23:00:00.000Z",' +
+        '"until":"2026-01-02T11:00:00.000Z","turnedAway":1}}',
     );
     expect(JSON.stringify(onDisk.members)).toBe(
       '{"local/11111111-1111-4111-8111-111111111111":' +

@@ -96,7 +96,10 @@ import {
 import { DAEMON_INVENTORY_SAMPLE_INTERVAL_MS } from "./padi/daemonInventory.ts";
 import { FORWARD_REAP_INTERVAL_MS } from "./portForward/forwards.ts";
 import { conductorSurfaceMembers } from "kolu-conductor/surface";
-import type { ConductorStoreKey } from "kolu-common/conductor";
+import type {
+  ConductorSetAwayInput,
+  ConductorStoreKey,
+} from "kolu-common/conductor";
 import { ConductorRefused } from "kolu-common/conductorErrors";
 import {
   EMPTY_MEMORY_VIEW,
@@ -636,8 +639,8 @@ export function implementKoluSurface(deps: KoluSurfaceDeps) {
         // kolu's own state and asks the agent nothing, so a person can leave
         // (or come back) while the conversation is down. It refuses nothing;
         // anything thrown is a defect and dies loudly.
-        setAway: ({ input }: { input: { on: boolean } }) =>
-          Effect.sync(() => liveServerConductor().setAway(input.on)),
+        setAway: ({ input }: { input: ConductorSetAwayInput }) =>
+          Effect.sync(() => liveServerConductor().setAway(input)),
         // WHERE A PERSON LEFT A WORK'S CODE VIEW, bound beside them for the
         // same reason: it writes a record and asks the agent nothing. A work
         // kolu does not hold is the work's own refusal, carried whole.

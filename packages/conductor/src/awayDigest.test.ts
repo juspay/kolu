@@ -14,6 +14,7 @@ const T0 = Date.UTC(2026, 10, 20, 23, 0, 0);
 const at = (minute: number): string =>
   new Date(T0 + minute * 60_000).toISOString();
 const SINCE = at(0);
+const UNTIL = at(12 * 60);
 const NOW = new Date(T0 + (8 * 60 + 13) * 60_000);
 
 const opened = (branch: string, title: string): WorkRow => {
@@ -106,7 +107,12 @@ describe("the summary when Away turns off", () => {
       ],
     ];
     expect(
-      awayDigest(works, { since: SINCE, turnedAway: 1 }, NOW, 2).split("\n"),
+      awayDigest(
+        works,
+        { since: SINCE, until: UNTIL, turnedAway: 1 },
+        { by: "you", at: NOW },
+        2,
+      ).split("\n"),
     ).toEqual([
       "While you were away for 8 h 13 min: the Conductor decided 2 things on 2 pieces of work. 1 thing is waiting on you.",
       "Decided — «fix the login error» · Failing check: Fix the test — It asserts the old label.",
@@ -121,8 +127,8 @@ describe("the summary when Away turns off", () => {
     const earlier = decided(work, -30, "Old", "Approve", "Earlier.", at(-40));
     const text = awayDigest(
       [[id, decided(earlier, 5, "New", "Approve", "Now.")]],
-      { since: SINCE, turnedAway: 0 },
-      NOW,
+      { since: SINCE, until: UNTIL, turnedAway: 0 },
+      { by: "you", at: NOW },
       0,
     );
     expect(text).toContain("decided 1 thing on 1 piece of work");
@@ -135,12 +141,28 @@ describe("the summary when Away turns off", () => {
     expect(
       awayDigest(
         [row],
-        { since: SINCE, turnedAway: 0 },
-        new Date(T0 + 90_000),
+        { since: SINCE, until: UNTIL, turnedAway: 0 },
+        { by: "you", at: new Date(T0 + 90_000) },
         0,
       ),
     ).toBe(
       "While you were away for 1 min: the Conductor decided nothing, and nothing is waiting on you.",
+    );
+  });
+
+  it("says when the time ran out, and for the length that was picked", () => {
+    const row = opened("badge", "rename the badge");
+    // The end instant is `until`, not the moment kolu noticed — a machine that
+    // slept is not an Away that lasted longer.
+    expect(
+      awayDigest(
+        [row],
+        { since: SINCE, until: at(480), turnedAway: 0 },
+        { by: "time", at: new Date(at(480)) },
+        0,
+      ),
+    ).toBe(
+      "Away turned itself off after 8 h. While you were away: the Conductor decided nothing, and nothing is waiting on you.",
     );
   });
 });

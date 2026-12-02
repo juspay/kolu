@@ -826,12 +826,23 @@ export const ConductorCompactsAtSchema = Schema.Union([
 ]);
 export type ConductorCompactsAt = typeof ConductorCompactsAtSchema.Type;
 
-/** THE HUMAN IS AWAY — since when (ISO), and how many of the Conductor's own
- *  questions and permission requests kolu has declined since. While Away is
- *  on, the Conductor decides the questions about a work it can, holds the
- *  rest for the human, and kolu declines its own question tool at once. */
+/** The times Away can be turned on for. The menu is drawn from this, so the
+ *  lengths a person can pick and the lengths the server accepts are one
+ *  list. */
+export const AWAY_HOURS = [1, 2, 4, 8, 12] as const;
+export const AwayHoursSchema = Schema.Literals(AWAY_HOURS);
+export type AwayHours = typeof AwayHoursSchema.Type;
+
+/** THE HUMAN IS AWAY — since when (ISO), the instant it ends (ISO), and how
+ *  many of the Conductor's own questions and permission requests kolu has
+ *  declined since. The end is a FACT stamped once, when Away was turned on,
+ *  so the time left is always `until − now` and an Away with no end cannot
+ *  be written. While Away is on, the Conductor decides the questions about a
+ *  work it can, holds the rest for the human, and kolu declines its own
+ *  question tool at once; when `until` passes, kolu ends Away itself. */
 export const ConductorAwaySchema = Schema.Struct({
   since: Schema.String,
+  until: Schema.String,
   turnedAway: Schema.Int,
 });
 export type ConductorAway = typeof ConductorAwaySchema.Type;
@@ -926,9 +937,11 @@ export const ConductorStateSchema = Schema.Struct({
    *  cell's: a work outlives the conversation that opened it. */
   held: Schema.Array(Schema.String),
   /** WHETHER THE HUMAN IS AWAY — `null` while they are here. Authored by
-   *  this server (the `conductor.setAway` switch), saved with the
-   *  conversation's record and kept across a restart and `New session`:
-   *  it is about the person, not about which conversation is running. */
+   *  this server: the `conductor.setAway` switch turns it on for a fixed
+   *  time, and the same server's clock turns it off when that time runs out.
+   *  Saved with the conversation's record and kept across a restart and
+   *  `New session`: it is about the person, not about which conversation is
+   *  running. */
   away: Schema.NullOr(ConductorAwaySchema),
 });
 export type ConductorState = typeof ConductorStateSchema.Type;
@@ -1162,10 +1175,15 @@ export const ConductorWorkInputSchema = Schema.Struct({
 });
 
 /** The Away switch, as the person turned it — the input of
- *  `conductor.setAway`. */
-export const ConductorSetAwayInputSchema = Schema.Struct({
-  on: Schema.Boolean,
-});
+ *  `conductor.setAway`. Two things can be asked for and no third: be away
+ *  for one of {@link AWAY_HOURS} hours, or come back. There is no Away with
+ *  no end, and no "off for N hours": a length always belongs to an Away
+ *  being turned ON, and the server stamps the instant it ends. */
+export const ConductorSetAwayInputSchema = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("away"), hours: AwayHoursSchema }),
+  Schema.Struct({ kind: Schema.Literal("back") }),
+]);
+export type ConductorSetAwayInput = typeof ConductorSetAwayInputSchema.Type;
 
 /** THE TWO THINGS KOLU CAN DO ABOUT A RECORD IT CANNOT READ, as one input.
  *

@@ -106,6 +106,18 @@ Feature: Away — the Conductor decides what it can while you are gone
     And the conductor tab should be marked away
     And there should be no page errors
 
+  Scenario: Pressing Away offers the five lengths, and a pick turns it on
+    # A length is part of turning it on, so the press opens the menu and the
+    # page asks the server nothing; only a pick begins an Away. While it is
+    # on, the switch reads the time left rather than the word alone.
+    When I press the Away switch
+    Then the Away menu should offer each length
+    And the Away switch should be off
+    When I pick 8 hours from the Away menu
+    Then the Away switch should be on
+    And the Away switch should show the time left
+    And there should be no page errors
+
   @mobile
   Scenario: The switch is in the header on a phone, and the row still fits
     # The header is the one part of the conversation both of the phone's tabs
