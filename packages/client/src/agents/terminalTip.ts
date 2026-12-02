@@ -98,8 +98,8 @@ export function tileTipSentence(tip: Tip): string {
  *  the agent-distro listing names it): the words on the chip, which it
  *  inserts into the agent's input (the user finishes it). Every harness
  *  agent-distro ships takes a slash command: confirmed live for claude, omp
- *  and pi; documented but not yet seen for codex and opencode, and for agy,
- *  which Google says turns every skill into `/<skill-name>`
+ *  and pi, assumed for codex and opencode, and documented but not yet seen
+ *  for agy — Google says it turns every skill into `/<skill-name>`
  *  (antigravity.google/docs/skills) while agent-distro's own notes still list
  *  "that a session offers a linked plugin's skills" as unproven
  *  (`harnesses/agy/README.md`, "Unproven still"). Exhaustive over the names
