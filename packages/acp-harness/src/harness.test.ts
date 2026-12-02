@@ -2481,6 +2481,56 @@ describe("a turn this end started — nobody typed it", () => {
   });
 });
 
+// THE LIVE FAILURE, 2026-12-02. A background command inside the Conductor's
+// own session finished, and the agent started a turn about it that nobody had
+// prompted. This end counted only the turns IT started, so it read the
+// conversation as idle and sent a wake into that turn nineteen seconds later.
+// The agent took the words in and never answered the prompt; the conversation
+// then read `working` for 98 minutes, and every wake after it waited behind
+// that one in silence.
+describe("a turn the AGENT started — nobody prompted it", () => {
+  /** The agent answered `ownTurn` and went straight on working by itself. */
+  const ownTurnRunning = async (): Promise<Running> => {
+    const running = await open("agent.ts");
+    await running.harness.prompt(typed("ownTurn", []), false);
+    const until = Date.now() + 10_000;
+    while (
+      !textOfKind(running, "agent").some((one) =>
+        one.includes("own-turn: the background command finished"),
+      )
+    ) {
+      if (Date.now() > until) throw new Error("the own turn never started");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    return running;
+  };
+
+  test("is a turn in flight: the conversation is working until the agent says it is idle", async () => {
+    const running = await ownTurnRunning();
+    // No prompt of ours is unanswered — and the agent is at work, by its own
+    // word. `idle` here is what sends a wake into a turn that is running.
+    expect(running.harness.state().phase).toBe("working");
+    expect(running.harness.state().busySince).not.toBe(null);
+
+    await settled(running, "the agent's own turn never ended");
+    expect(running.harness.state().busySince).toBe(null);
+  });
+
+  test("is waited for: a host turn sent during it gets a turn of its own, and an answer", async () => {
+    const running = await ownTurnRunning();
+    const { rowId } = await running.harness.hostTurn(rung("hello"), "hello");
+    // A prompt pushed INTO the agent's own turn is one the agent never
+    // answers: the conversation would say `working` until somebody cancelled.
+    await settled(
+      running,
+      "the host turn went into the agent's own turn and was never answered",
+    );
+    expect(textOfKind(running, "agent").join("")).toContain("hello back");
+    const row = rowOf(running, rowId);
+    expect(row.kind === "rung" ? row.queued : "n/a").toBeUndefined();
+  }, 20_000);
+});
+
 describe("the standing prompt around a compaction", () => {
   const compacts = ({ used }: { readonly used: number }): boolean =>
     used >= 200_000;

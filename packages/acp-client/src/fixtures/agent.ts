@@ -218,6 +218,32 @@ let slowTurn: unknown = null;
  *  on the wire. */
 let talkingTurn: unknown = null;
 /**
+ * ... and A TURN THE AGENT STARTED BY ITSELF (`ownTurn`). No prompt is behind
+ * it, so nothing this process owes an answer for says it is running: only the
+ * agent's own forwarded word does (`_test/raw`'s `activity`, standing in for
+ * the pinned Claude adapter forwarding its CLI's `session_state_changed`).
+ *
+ * A prompt that arrives DURING it is taken INTO it — as the wrapped CLI takes
+ * pushed input into the turn it is on — and is then answered by nobody: the
+ * pinned adapter leaves such a prompt unanswered "until cancel or the next
+ * prompt" (its own words, at its idle handler). `swallowed` is that prompt.
+ * Left alone the turn ends on its own a moment later, which is the one clock
+ * in this file: an own turn is by definition one nothing here can trigger.
+ */
+let ownTurn: ReturnType<typeof setTimeout> | null = null;
+let swallowed: Message | null = null;
+const OWN_TURN_MS = 1_500;
+
+function endOwnTurn(said: string): void {
+  clearTimeout(ownTurn ?? undefined);
+  ownTurn = null;
+  update(session, {
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: said },
+  });
+  write({ jsonrpc: "2.0", method: "_test/raw", params: { activity: "idle" } });
+}
+/**
  * ONE TURN AT A TIME, with the rest behind it — which is what every agent kolu
  * talks to does with a prompt sent while it is busy, and what the harness's
  * `queued` mark is a claim about. A fixture that answered its prompts in
@@ -238,6 +264,17 @@ const cancelEndsAll = process.argv.includes("--cancel-ends-all");
 const quietLoad = process.argv.includes("--quiet-load");
 
 function enqueue(message: Message): void {
+  if (swallowed !== null) {
+    // THE NEXT PROMPT is one of the two things that drains a swallowed one.
+    const stuck = swallowed;
+    swallowed = null;
+    respond(stuck.id, { stopReason: "end_turn" });
+  }
+  if (ownTurn !== null) {
+    swallowed = message;
+    endOwnTurn(" own-turn: took that in, and done");
+    return;
+  }
   if (busy && noQueue) {
     // `refuse`, not `refuseTurn`: the turn it is busy with is still running.
     refuse(message.id, -32603, "busy: one prompt at a time");
@@ -823,6 +860,13 @@ function handle(message: Message): void {
       // A CANCEL ENDS WHATEVER IS RUNNING, which is what makes the steer's
       // hardest case reachable: a turn a person stopped answers a steer aimed
       // at it the same way a turn that merely finished does.
+      if (swallowed !== null) {
+        // ... and a CANCEL is the other.
+        const stuck = swallowed;
+        swallowed = null;
+        respond(stuck.id, { stopReason: "cancelled" });
+        return;
+      }
       if (openTurn !== null) {
         finish(openTurn, "cancelled");
         openTurn = null;
@@ -1287,6 +1331,23 @@ function turn(message: Message): void {
       _meta: { name: "mcp__kolu__lifecycle_create" },
     });
     finish(message.id, "end_turn");
+    return;
+  }
+  if (text === "ownTurn") {
+    // THE PROMPT IS ANSWERED, and the agent goes straight on working: a
+    // background command it armed has finished, and it starts a turn nobody
+    // prompted. It says so the only way an agent can — its own forwarded word.
+    says("armed");
+    finish(message.id, "end_turn");
+    write({
+      jsonrpc: "2.0",
+      method: "_test/raw",
+      params: { activity: "running" },
+    });
+    ownTurn = setTimeout(() => {
+      endOwnTurn(" own-turn: done");
+    }, OWN_TURN_MS);
+    says(" own-turn: the background command finished");
     return;
   }
   if (text === "slow") {

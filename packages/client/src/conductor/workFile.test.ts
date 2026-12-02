@@ -8,10 +8,10 @@
 
 import type { TerminalMetadata } from "@kolu/padi-client/surface";
 import { LOCAL_LOCATION } from "@kolu/padi-client/surface";
-import type { Work } from "kolu-work";
-import { describe, expect, it } from "vitest";
+import type { Work, WorkId } from "kolu-work";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MemberLine } from "./workFacts";
-import { workPlaceOf } from "./workFile";
+import { WORKTREE_UNREAD, workFileSource, workPlaceOf } from "./workFile";
 
 const WORKTREE = "/srv/code/kestrel/.worktrees/export";
 
@@ -108,5 +108,27 @@ describe("who lists a work's worktree", () => {
   it("is git with no member standing in it — never another repository's reading", () => {
     const bareElsewhere = memberIn(ELSEWHERE, "/srv/code/other-repo", true);
     expect(workPlaceOf(work, [bareElsewhere])?.lister).toBe("git");
+  });
+});
+
+describe("a work in progress whose folder kolu has not read yet", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("says so when a file of it is opened — it never asks for a kept copy no work in progress has", async () => {
+    // THE LIVE FAILURE, 2026-12-02: an approval form named a plan file, the
+    // work's folder was still unread, and the reader answered "404 reading the
+    // kept …". Copies are kept when a work ENDS; an open work has none.
+    const fetched = vi.fn(() =>
+      Promise.resolve(new Response("", { status: 404 })),
+    );
+    vi.stubGlobal("fetch", fetched);
+    const unread: Work = { ...work, worktree: { kind: "unread" } };
+    const source = workFileSource("w" as WorkId, unread, [inside]);
+    await expect(source.read(".waterfall/plan.md")).rejects.toThrow(
+      WORKTREE_UNREAD,
+    );
+    expect(fetched).not.toHaveBeenCalled();
   });
 });
