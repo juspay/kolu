@@ -39,8 +39,8 @@
  *  the call it made: a question that goes off screen ends its in-flight call,
  *  and a harness, folder or host changed in the same form ends the ask it
  *  replaces as the new one is made ({@link harnessForModel} is what reads the
- *  pair out of the draft). That is the CALL here — a padi procedure carries no
- *  cancellation over the wire, so the host's own listing is not said to stop.
+ *  pair out of the draft). Ending the call interrupts it on the host too — its
+ *  shell read and its list run end with it ({@link models}).
  */
 
 import type { AgentModels } from "@kolu/agent-distro/models";
@@ -420,9 +420,11 @@ export function createChoiceField(input: {
    *
    *  EACH RUN OWNS THE CALL IT MAKES: the controller below drives this run's
    *  read and its cleanup aborts it, so an ask replaced by a new question — or
-   *  gone with its row — ends rather than outlives the question. That is the
-   *  CALL; a padi procedure carries no cancellation over the wire, so the
-   *  host's own listing is not said to stop. */
+   *  gone with its row — ends rather than outlives the question. Ending the
+   *  call interrupts the host's handler, which ends its shell read and its
+   *  `agent-distro --models` run with the host's own SIGTERM→SIGKILL ladder
+   *  (`packages/padi/src/agentDistro/models.ts`), and a withdrawn run is not a
+   *  failure of the host. */
   const models = createMemo<Listed | undefined>(
     () => {
       const one = subject();
