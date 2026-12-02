@@ -37,7 +37,7 @@ let
 
   # The launchers are built with AGENT-DISTRO'S OWN locked nixpkgs, not kolu's:
   # any other package set hashes differently, so the cache holds nothing and
-  # every kolu build compiles five harnesses — and the floor would not be the
+  # every kolu build compiles every harness — and the floor would not be the
   # store path kolu delivers to every host. `import`ed exactly as upstream's
   # flake does it (same system, `allowUnfree` for Claude Code, no overlays),
   # because a byte off is a cache miss.

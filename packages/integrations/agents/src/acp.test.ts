@@ -36,7 +36,7 @@ describe("the Conductor's engine", () => {
     });
   });
 
-  test("opens its sessions to compact at 200k with attribution kept off, and says when it will", () => {
+  test("opens its sessions to compact at 200k and says when it will", () => {
     const { leg, compacts } = conductorCompactingAt(200_000);
     expect(leg.compaction).toBe(true);
     expect(leg.rawMessages?.openMeta).toEqual({
@@ -44,7 +44,6 @@ describe("the Conductor's engine", () => {
         emitRawSDKMessages: [{ type: "system", subtype: "init" }],
         options: {
           settings: {
-            attribution: { commit: "", pr: "" },
             autoCompactEnabled: true,
             autoCompactWindow: 233_000,
           },
