@@ -258,7 +258,7 @@ a `work_note` on the work, not a reply.
 | Open the work | `work_open` with the setup. | The same. |
 | Planner | `lifecycle_create` in a fresh worktree (`repo`, `worktree`), role `planner`. On `ready`, tell it: plan and review, never implement, never use a question tool; write the plan to `.waterfall/plan.md` and the brief to `.waterfall/brief.md` (see "The plan" and "The brief"); keep `.waterfall/` out of git through `.git/info/exclude` (`git rev-parse --git-path info/exclude` names it); then stop. | None. |
 | Approval | When the planner stops, read the plan. If it is not what "The plan" says, send it back to the planner; the human is never asked about such a plan. Otherwise show the human a one-sentence summary and its path, and `work_ask` to approve it or change it, with `file` set to `.waterfall/plan.md`. Relay a change to the planner, who changes the plan and the brief, and ask again. Nothing is built before approval. | None. |
-| Brief | The planner's `.waterfall/brief.md`, in line with the approved plan (see "The brief"). | No brief file. You say it yourself. |
+| Brief | The planner's `.waterfall/brief.md`, in line with the approved plan (see "The brief"). When the human's answer decides anything the brief does not already say, tell the planner to bring it in line with the approved plan, and build nothing until the planner has stopped. Otherwise the brief stands as written. | No brief file. You say it yourself. |
 | Implementor | `lifecycle_create` as a split of the planner (`placement` `child-of` the planner's `host/id`), `cwd` the worktree, role `implementor`. On `ready`, give it the brief's path. | `lifecycle_create` in its own fresh worktree, role `implementor`. On `ready`, say the brief. |
 | Doubts | Answer from the brief, or ask the planner. | Answer from the request. |
 | Review rounds | When the PR is open, the planner reviews it by the repo's guidelines and posts the review; the implementor addresses it; repeat until the planner is satisfied, at most three rounds. Tell the planner its first review holds everything it will ask for; later rounds only check the fixes. After the third round, do not start a fourth yourself: `work_ask` the human about what is left, with what you would do. The planner refuses a workaround and asks for the fix at its source. Tests run once per round. A request mid-round waits for the next. | None. |
@@ -284,11 +284,11 @@ planner:
 
 ### The brief
 
-The brief is for the implementor, and is all it reads. In a full waterfall the
-planner writes it: what to build, stage by stage, with the evidence, the files
-and the tests, deciding nothing the approved plan does not. In a trivial
-waterfall it is the human's request in full.
-Either way it carries the repo's own rules, and:
+The brief is for the implementor, and is all it reads. In a full waterfall
+the planner writes it: what to build, stage by stage, with the evidence, the
+files and the tests, deciding nothing the approved plan does not. In a
+trivial waterfall it is the human's request in full. Either way it carries
+the repo's own rules, and:
 
 - never use a question tool;
 - open a PR written for a person, not for an AI: simple, interesting and never

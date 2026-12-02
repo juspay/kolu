@@ -789,34 +789,77 @@ describe("the waterfall", () => {
     for (const said of [
       /read the plan/,
       /send it back/,
+      /the human is never asked about such a plan/,
       /summary/,
       /`work_ask`/,
       /`file`/,
       /`\.waterfall\/plan\.md`/,
+      /who changes the plan and the brief/,
       /ask again/,
       /Nothing is built before approval/,
     ])
       expect(full).toMatch(said);
   });
 
-  it("R82, R84: the brief is the planner's file, in line with the approved plan, and said aloud in trivial", () => {
-    expect(step("Brief").full).toMatch(/`\.waterfall\/brief\.md`/);
-    expect(step("Brief").full).toMatch(/approved plan/);
-    expect(step("Brief").trivial).toMatch(/No brief file/);
+  it("R82, R84: the brief follows the approved plan, and is said aloud in trivial", () => {
+    const { full, trivial } = step("Brief");
+    for (const said of [
+      /`\.waterfall\/brief\.md`/,
+      /in line with the approved plan/,
+      /decides anything the brief does not already say/,
+      /bring it in line with the approved plan/,
+      /build nothing until the planner has stopped/,
+      /stands as written/,
+    ])
+      expect(full).toMatch(said);
+    expect(trivial).toMatch(/No brief file/);
   });
 
   it("the plan is the human's: one screen, plain words, and every detail in the brief", () => {
-    for (const said of [
-      /human who approves it, and for nobody else/,
-      /60 lines/,
-      /TL;DR of at most four lines/,
-      /written for a person, not for an AI/,
-      /file paths/,
-      /what was not checked/,
-      /human's to decide/,
-      /goes in the brief/,
-    ])
-      expect(PLAN).toMatch(said);
+    // It fits one screen, with a very short TL;DR on top.
+    expect(
+      says(PLAN, /one screen/, /60 lines/, /TL;DR/, /four lines/, /top/),
+    ).toBe(true);
+    // Written for a person, not for an AI, and nothing internal is left in it.
+    expect(
+      says(
+        PLAN,
+        /written for a person, not for an AI/,
+        /everyday words/,
+        /short sentences/,
+        /internal names/,
+        /file paths/,
+        /line numbers/,
+        /type names/,
+        /explained once/,
+      ),
+    ).toBe(true);
+    // What changes, why, how, what could go wrong, what was not checked, and
+    // what is the human's to decide.
+    expect(
+      says(
+        PLAN,
+        /what changes for the person using it/,
+        /why/,
+        /how in a few moves/,
+        /what could go wrong/,
+        /what was not checked/,
+        /human's to decide/,
+        /what the planner would do/,
+      ),
+    ).toBe(true);
+    // Every other detail goes in the brief.
+    expect(
+      says(
+        PLAN,
+        /evidence/,
+        /files/,
+        /steps/,
+        /tests/,
+        /goes in the brief/,
+        /never in the plan/,
+      ),
+    ).toBe(true);
   });
 
   it("R83, R84: the implementor — a split of the planner in full, its own worktree in trivial, briefed on `ready`", () => {
@@ -830,8 +873,9 @@ describe("the waterfall", () => {
 
   it("R85, R78: the brief is all the implementor reads, carries the rules and the PR's shape, and trivial adds the finish", () => {
     for (const said of [
-      /all it reads/,
-      /stage by stage/,
+      /all\s+it\s+reads/,
+      /stage\s+by\s+stage/,
+      /deciding\s+nothing\s+the\s+approved\s+plan\s+does\s+not/,
       /plan/,
       /request in full/,
       /repo's own rules/,
