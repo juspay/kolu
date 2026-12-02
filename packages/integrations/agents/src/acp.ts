@@ -37,7 +37,6 @@ import {
   COMPACTION_OVERRIDES,
   compactingAt,
   configDirIn as claudeConfigDir,
-  LAUNCHER_SETTINGS,
   NAME,
   OWN_MEMORY_OFF,
   ownMemoryHint,
@@ -167,7 +166,7 @@ export function conductorCompactingAt(compactsAt: number | "model-limit"): {
 } {
   return compactsAt === "model-limit"
     ? { leg: REPORTING_COMPACTION }
-    : compactingAt(compactsAt, LAUNCHER_SETTINGS);
+    : compactingAt(compactsAt);
 }
 
 /**
