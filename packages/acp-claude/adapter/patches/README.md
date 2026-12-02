@@ -25,8 +25,9 @@ olai's. The added lines still say `olai patch (…)` in their comments:
 that is whose patch it is, and rewriting the attribution would make the two
 copies diverge for nothing. The third, `turn-settles-on-its-folded-prompt`,
 is kolu's own: it was written here, against a defect measured here, and its
-comment says `kolu patch (…)`. olai carries the same adapter and has the same
-defect, so the patch is offered to it and upstream rather than kept apart.
+comment says `kolu patch (…)`. olai pins the same adapter, so it very likely
+has the same defect; offering the patch to olai and upstream is a separate
+decision, not made in this directory.
 
 **The first two travel together, and the second one is olai's reader's.** The rule
 this directory keeps is that a patch is a cost paid at every pin bump, so it

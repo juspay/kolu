@@ -311,6 +311,11 @@ appending what it observes.
   waiting and why, the news put back, and an event-driven retry with no timer:
   the next time the conversation goes idle, the next time the agent comes up,
   or the next reading from the watcher. One notice per failure episode.
+- **A wake whose turn was ended unanswered** — the conversation cancels a turn
+  of kolu's that the agent said it was idle over for a minute
+  (`TurnEnded.stuck`, `@kolu/acp-harness`). Its news goes back on the list
+  (a terminal that rang again since keeps its newer news), the `told` its
+  delivery wrote is taken back, and the next wake carries it — once.
 
 A wake MAY start the agent (that is the feature); reading the works may not
 (`works()` is bookkeeping). kolu-server holds the subscriptions that produce

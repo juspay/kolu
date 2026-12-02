@@ -65,9 +65,9 @@ The message box never locks. While a turn is running:
 - <kbd>Enter</kbd> queues your message: it waits last in the chat, marked _queued_, and runs when the turn ends. **Stop** cancels the turn; queued messages still run.
 - <kbd>Alt</kbd> + <kbd>Enter</kbd> steers: your words go into the running turn and the Conductor reads them now. The status line shows **↯ Alt+⏎ steers** when you can.
 
-A steer the agent cannot take is queued instead. A message with attachments is always queued, and so is every message after a queued one.
+A steer the agent cannot take is queued instead, as is a message with attachments and every message after a queued one.
 
-If the agent goes idle leaving your message unanswered for a minute, a line says so; your next message releases it.
+If the agent goes idle leaving a message unanswered for a minute, a line says so. Your next message releases yours; kolu cancels and resends its wake.
 
 ## The status line
 
