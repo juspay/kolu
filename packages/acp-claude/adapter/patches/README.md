@@ -1,6 +1,6 @@
 # The patches this adapter carries
 
-Two patches apply to the pinned `@agentclientprotocol/claude-agent-acp`
+Three patches apply to the pinned `@agentclientprotocol/claude-agent-acp`
 0.81.2 — to its **compiled** `dist/acp-agent.js`, because npm is the only
 channel the adapter ships through (`../shim/` is the npm shim,
 `../default.nix` the facts kolu's `nix/packages/acp-adapter.nix` builds the
@@ -14,7 +14,7 @@ change what the behaviour means. A red build at the next bump is the point.
 
 ## Provenance
 
-The patches and the shim beside them are **vendored from
+The first two patches and the shim beside them are **vendored from
 [olai](https://github.com/juspay/olai)** (`packages/plugins/claude/acp/`) at
 this same 0.81.2 pin, where they were written, reviewed and measured against
 real adapter runs. The shim's package name differs (`kolu-acp-claude`), and so
@@ -23,9 +23,12 @@ does one forced line — kolu's shim carries zod's 4.6.7 over the adapter's own
 `npmDepsHash` is kolu's own value for a dependency set that is no longer
 olai's. The added lines still say `olai patch (…)` in their comments:
 that is whose patch it is, and rewriting the attribution would make the two
-copies diverge for nothing.
+copies diverge for nothing. The third, `turn-settles-on-its-folded-prompt`,
+is kolu's own: it was written here, against a defect measured here, and its
+comment says `kolu patch (…)`. olai carries the same adapter and has the same
+defect, so the patch is offered to it and upstream rather than kept apart.
 
-**Both patches travel here, and the second one is olai's reader's.** The rule
+**The first two travel together, and the second one is olai's reader's.** The rule
 this directory keeps is that a patch is a cost paid at every pin bump, so it
 must have a reader — and `session-list-info` does, though not in kolu: it is
 what `@kolu/acp-claude`'s `listedIn` reads, and olai's conversation picker is

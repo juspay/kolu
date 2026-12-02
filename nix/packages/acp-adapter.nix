@@ -19,7 +19,7 @@
 # The shared mechanism is `nix/npm-adapter.nix` — one derivation per adapter
 # from its own npm shim, with `patch -p1 -F0` over `patches/`.
 #
-# WHAT IS SHARED, AND WHAT IS THIS FILE'S. The shim, the two patches, and the
+# WHAT IS SHARED, AND WHAT IS THIS FILE'S. The shim, the patches, and the
 # package/entry/bin names are facts about WHICH adapter is pinned, so they live
 # with the agent — `packages/acp-claude/adapter/default.nix` — and are read
 # there rather than copied.
