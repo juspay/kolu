@@ -167,7 +167,7 @@
       "dir": "juspay/agent-distro",
       "pin": {
         "name": "agent-distro",
-        "revision": "369cd5b67c36094b4aec961eed25cab7f8786268",
+        "revision": "fa2deae95f13e97ba8963af4b1de5eafb9fa07d1",
         "subdir": "src"
       },
       "vendored": true,
