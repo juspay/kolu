@@ -57,28 +57,46 @@ const WorkFiles: Component<{
       <h4 class="m-0 font-mono text-[0.58rem] uppercase tracking-[0.1em] text-fg-3">
         {props.kept ? "Files (kept)" : "Files"}
       </h4>
-      {/* A WORKTREE KOLU COULD NOT LIST is one line, not a dead card: the
-          listing throws its failure at this read, and this boundary is what
-          catches it. Its fallback stands in for the whole list — on a failed
-          listing there are no rows to draw anyway. */}
-      <Errored
-        fallback={(why) => (
-          <Show when={props.notKept === undefined}>
-            <p class="m-0 mt-1 font-mono text-[0.62rem] text-fg-3">
-              Could not read the worktree — {toError(why()).message}
-            </p>
-          </Show>
-        )}
-      >
-        <Show
-          when={files.rows().length > 0}
-          fallback={
-            <Show when={props.notKept === undefined}>
-              <p class="m-0 mt-1 font-mono text-[0.62rem] text-fg-3">
-                {/* A kept list is final: "yet" is only true of a work in
-                    progress. */}
-                {props.kept ? "Nothing was written." : "Nothing written yet."}
-              </p>
+      {/* NOWHERE TO LIST FROM YET is the Worktree part's own sentence, not
+          "Nothing written yet": kolu does not know the folder, so it cannot
+          say whether anything was written in it. */}
+      <Show
+        when={props.source.nowhere}
+        fallback={
+          /* A WORKTREE KOLU COULD NOT LIST is one line, not a dead card: the
+             listing throws its failure at this read, and this boundary is
+             what catches it. Its fallback stands in for the whole list — on
+             a failed listing there are no rows to draw anyway. */
+          <Errored
+            fallback={(why) => (
+              <Show when={props.notKept === undefined}>
+                <p class="m-0 mt-1 font-mono text-[0.62rem] text-fg-3">
+                  Could not read the worktree — {toError(why()).message}
+                </p>
+              </Show>
+            )}
+          >
+            <Show
+              when={files.rows().length > 0}
+              fallback={
+                <Show when={props.notKept === undefined}>
+                  <p class="m-0 mt-1 font-mono text-[0.62rem] text-fg-3">
+                    {/* A kept list is final: "yet" is only true of a work in
+                        progress. */}
+                    {props.kept
+                      ? "Nothing was written."
+                      : "Nothing written yet."}
+                  </p>
+                </Show>
+              }
+            >
+              <WorkFileList
+                rows={files.rows()}
+                more={files.more()}
+                openTo={openTo()}
+                layout="wrap"
+                onOpen={(path) => openReader({ work: props.id, path })}
+              />
             </Show>
           </Errored>
         }
