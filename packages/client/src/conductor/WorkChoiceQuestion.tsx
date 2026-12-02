@@ -40,7 +40,8 @@
  *  and a harness, folder or host changed in the same form ends the ask it
  *  replaces as the new one is made ({@link harnessForModel} is what reads the
  *  pair out of the draft). Ending the call interrupts it on the host too — its
- *  shell read and its list run end with it ({@link models}).
+ *  shell read and its list run end with it (see `models` in
+ *  {@link createChoiceField}).
  */
 
 import type { AgentModels } from "@kolu/agent-distro/models";
