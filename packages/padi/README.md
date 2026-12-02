@@ -918,6 +918,13 @@ is `src/agentDistro/`.
   Effect `Cache` that keeps nothing once it answers), so a two-role form
   replays the dotfiles once rather than per question.
 
+  THE LIST RUN'S OWN LIFETIME. The run's `bin/agent-distro --models` is in
+  its own session too, and a caller that withdraws the question — the setup
+  form moved to another harness, or closed — ends it and what it started
+  (the harness's own list command) by the same SIGTERM→SIGKILL ladder on the
+  whole group (`src/processGroup.ts`). A withdrawn run is not a failure:
+  nothing is logged and no `AgentModelsUnavailable` is built.
+
   It answers upstream's word unchanged: the ids the harness
   listed or `unlisted`. A host whose agents are not ready, a serving package
   OLDER than kolu's calls (read off its own `share/agent-distro/answers`, so
