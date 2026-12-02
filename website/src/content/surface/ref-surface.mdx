@@ -1474,6 +1474,11 @@ building a protocol and its fibers is an effect. It returns a `WireLink`:
 
 - `dispose()` releases the link's scope (dial, ping and response fibers) and is
   idempotent.
+- A call in flight when `dispose()` runs fails with the leg's own disposed
+  error (`death: "disposed"`), the same one a call made after it gets. It never
+  ends with an interrupt, so a `retry` or a hold-open relay sees it.
+- A caller that interrupts its own call or subscription still ends interrupted,
+  whether or not the link is closing.
 - `websocketLink` additionally returns the `wire` half, so it satisfies
   `WireTransport` and can be handed whole to `createLiveSignal`.
 - Every wire link runs the keep-alive described

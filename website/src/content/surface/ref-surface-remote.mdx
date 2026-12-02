@@ -676,6 +676,7 @@ Two manual cycles, with different reach.
 
 - `recheck()` suits a post-sleep link, which is often stale.
 - On an in-flight dial, `recheck()` aborts that dial (the connector's `ctx.signal` fires, group-killing any provisioning child) and redials now, with no backoff.
+- On a `connected` link, the calls and streams in flight fail with the link's disposed error (`death: "disposed"`). A hold-open relay rebinds them to the next link, as it does after a drop.
 - Every `recheck()` and `reconnect()` is a fresh campaign: fresh `sinceMs` and log, fresh connector budgets.
 
 ### `nudge()`

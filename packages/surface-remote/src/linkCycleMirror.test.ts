@@ -18,10 +18,12 @@
  *     leg's transport error, the hold-open relay rebinds, the reader reads on;
  *   - kolu CYCLES it on purpose (`session.recheck()`, the path that narrates
  *     `rechecking link after wake/network change — cycled the link`) — the
- *     link's scope is closed under its in-flight streams, which INTERRUPTS
- *     them; an interrupt is not a failure, so the relay does not rebind and
- *     hands the interrupt to its own reader, whose fiber ends with nothing
- *     said. Whatever was merged with that stream ends with it.
+ *     link's scope is closed under its in-flight streams. That used to
+ *     INTERRUPT them, and an interrupt is not a failure: the relay did not
+ *     rebind and handed the interrupt to its own reader, whose fiber ended
+ *     with nothing said, taking whatever was merged with it. The link now
+ *     FAILS them with its disposed error (`@kolu/surface`'s `openWireLink`),
+ *     so this arm reads on exactly as the first does.
  */
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";

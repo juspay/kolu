@@ -544,7 +544,7 @@ export async function websocketLink(
         death: "disposed",
         reason: retired
           ? "the link was disposed after the server retired this socket"
-          : "the link was disposed; request not sent",
+          : "the link was disposed by its owner",
       }),
   });
 

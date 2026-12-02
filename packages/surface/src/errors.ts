@@ -47,9 +47,10 @@ export const RetiredTransportDeath = Schema.Literals([
    *  instance, closed with the app's terminal close code. The far end is alive
    *  and answering; it is this socket it will not talk to. */
   "retiredByServer",
-  /** The owner released the link; the request was never sent. Nothing is known
-   *  or claimed about the peer. Deliberately the SAME spelling
-   *  {@link StdioTransportDeath} uses — one fact, one word, whichever leg. */
+  /** The owner released the link — before the request was sent, or while the
+   *  call was waiting on its answer. Nothing is known or claimed about the
+   *  peer. Deliberately the SAME spelling {@link StdioTransportDeath} uses —
+   *  one fact, one word, whichever leg. */
   "disposed",
 ]);
 
@@ -102,8 +103,9 @@ export const StdioTransportDeath = Schema.Literals([
   /** The subprocess or socket the link rode is gone: the stream ended or the
    *  pipe broke. The far end really is unreachable. */
   "streamEnded",
-  /** The owner released the link; the request was never sent. Nothing is known
-   *  or claimed about the peer. */
+  /** The owner released the link — before the request was sent, or while the
+   *  call was waiting on its answer. Nothing is known or claimed about the
+   *  peer. */
   "disposed",
 ]);
 
