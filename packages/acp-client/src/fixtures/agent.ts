@@ -218,6 +218,53 @@ let slowTurn: unknown = null;
  *  on the wire. */
 let talkingTurn: unknown = null;
 /**
+ * ... and A TURN THE AGENT STARTED BY ITSELF (`ownTurn`). No prompt is behind
+ * it, so nothing this process owes an answer for says it is running: only the
+ * agent's own forwarded word does (`_test/raw`'s `activity`, standing in for
+ * the pinned Claude adapter forwarding its CLI's `session_state_changed`).
+ *
+ * A prompt that arrives DURING it is taken INTO it — as the wrapped CLI takes
+ * pushed input into the turn it is on at a tool round — and the turn ends.
+ * What then becomes of that prompt is the pinned adapter's, MEASURED
+ * (`@kolu/acp-claude`'s `adapter/patches/README.md`):
+ *
+ *   - with kolu's third patch (this fixture's default), the turn's result
+ *     answers it, `end_turn`, as the turn ends;
+ *   - without it (`--swallows`), it is answered by nobody until the NEXT
+ *     prompt's echo (`end_turn`) or a cancel's force-cancel grace
+ *     (`cancelled`, thirty seconds on the real adapter, at once here).
+ *     `swallowed` is that prompt. `--keeps-swallowed` is an adapter whose
+ *     next prompt does NOT release it (the CLI has not taken that one in),
+ *     which leaves a cancel as the only way out — one that ends the prompt
+ *     behind it too.
+ *
+ * Left alone the turn ends on its own a moment later, which is the one clock
+ * in this file: an own turn is by definition one nothing here can trigger.
+ *
+ * `ownTurnUnsaid` is the same turn starting a moment AFTER the prompt that
+ * preceded it was answered, before the agent said it was running.
+ */
+let ownTurn: ReturnType<typeof setTimeout> | null = null;
+let swallowed: Message | null = null;
+const swallows = process.argv.includes("--swallows");
+const keepsSwallowed = process.argv.includes("--keeps-swallowed");
+const OWN_TURN_MS = 1_500;
+
+function endOwnTurn(said: string, tookIn: Message | null = null): void {
+  clearTimeout(ownTurn ?? undefined);
+  ownTurn = null;
+  update(session, {
+    sessionUpdate: "agent_message_chunk",
+    content: { type: "text", text: said },
+  });
+  // The turn's result answers the prompt it took in — or, unpatched, nobody.
+  if (tookIn !== null) {
+    if (swallows) swallowed = tookIn;
+    else respond(tookIn.id, { stopReason: "end_turn" });
+  }
+  write({ jsonrpc: "2.0", method: "_test/raw", params: { activity: "idle" } });
+}
+/**
  * ONE TURN AT A TIME, with the rest behind it — which is what every agent kolu
  * talks to does with a prompt sent while it is busy, and what the harness's
  * `queued` mark is a claim about. A fixture that answered its prompts in
@@ -238,6 +285,16 @@ const cancelEndsAll = process.argv.includes("--cancel-ends-all");
 const quietLoad = process.argv.includes("--quiet-load");
 
 function enqueue(message: Message): void {
+  if (swallowed !== null && !keepsSwallowed) {
+    // THE NEXT PROMPT is one of the two things that drains a swallowed one.
+    const stuck = swallowed;
+    swallowed = null;
+    respond(stuck.id, { stopReason: "end_turn" });
+  }
+  if (ownTurn !== null) {
+    endOwnTurn(" own-turn: took that in, and done", message);
+    return;
+  }
   if (busy && noQueue) {
     // `refuse`, not `refuseTurn`: the turn it is busy with is still running.
     refuse(message.id, -32603, "busy: one prompt at a time");
@@ -823,6 +880,13 @@ function handle(message: Message): void {
       // A CANCEL ENDS WHATEVER IS RUNNING, which is what makes the steer's
       // hardest case reachable: a turn a person stopped answers a steer aimed
       // at it the same way a turn that merely finished does.
+      if (swallowed !== null) {
+        // ... and a CANCEL is the other way out of a swallowed prompt, as
+        // `cancelled` — and it does not stop there.
+        const stuck = swallowed;
+        swallowed = null;
+        respond(stuck.id, { stopReason: "cancelled" });
+      }
       if (openTurn !== null) {
         finish(openTurn, "cancelled");
         openTurn = null;
@@ -1287,6 +1351,26 @@ function turn(message: Message): void {
       _meta: { name: "mcp__kolu__lifecycle_create" },
     });
     finish(message.id, "end_turn");
+    return;
+  }
+  if (text === "ownTurn" || text === "ownTurnUnsaid") {
+    // THE PROMPT IS ANSWERED, and the agent goes straight on working: a
+    // background command it armed has finished, and it starts a turn nobody
+    // prompted. It says so the only way an agent can — its own forwarded word
+    // — unless this is the turn that started before it could.
+    says("armed");
+    finish(message.id, "end_turn");
+    if (text === "ownTurn") {
+      write({
+        jsonrpc: "2.0",
+        method: "_test/raw",
+        params: { activity: "running" },
+      });
+    }
+    ownTurn = setTimeout(() => {
+      endOwnTurn(" own-turn: done");
+    }, OWN_TURN_MS);
+    says(" own-turn: the background command finished");
     return;
   }
   if (text === "slow") {

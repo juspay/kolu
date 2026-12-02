@@ -63,7 +63,7 @@ import {
   type StopReason,
   type Stored,
 } from "@kolu/acp-client";
-import type { Adapter, Leg } from "@kolu/acp/engine";
+import type { Activity, Adapter, Leg } from "@kolu/acp/engine";
 import type {
   AskAnswer,
   AuthMethod,
@@ -358,6 +358,12 @@ export interface HarnessOptions<Row extends AnyRow> {
     error(o: unknown, m?: string): void;
   };
   /**
+   * THE CLOCK the unanswered-prompt watch runs on ({@link UNANSWERED_AFTER_MS})
+   * — real time unless a test hands in one it can move. A dependency, not a
+   * setting: the minute is fixed, and only the clock that counts it differs.
+   */
+  readonly clock?: Clock;
+  /**
    * HOW THIS CONVERSATION OPENS, which is three different questions and not a
    * nullable id:
    *
@@ -645,6 +651,12 @@ export interface TurnEnded {
   readonly outcome: "ended" | "cancelled" | "refused" | "unanswered";
   readonly why: string | null;
   readonly silent: boolean;
+  /** THIS END CANCELLED IT, because the agent said it was idle and had not
+   *  answered it for a minute ({@link Harness.hostTurn}'s guard). Only ever on
+   *  a turn this end started; what that turn carried was never acted on, so
+   *  the product that started it owes it again. Absent on every other
+   *  ending. */
+  readonly stuck?: true;
 }
 
 export interface Harness<Row extends AnyRow> {
@@ -800,6 +812,34 @@ export type { StopReason };
  *  is the number the panel drew beside the chip. */
 const ATTACHMENT_CAP = 10 * 1024 * 1024;
 const PROMPT_CAP = 20 * 1024 * 1024;
+
+/** How long a prompt may go unanswered while the agent says it is idle
+ *  before that is said ({@link Harness}'s unanswered-prompt watch). A minute:
+ *  the idle that follows a turn arrives within milliseconds of its answer, so
+ *  anything near this is not a slow agent but one that has dropped the prompt. */
+const UNANSWERED_AFTER_MS = 60_000;
+
+/** How long the agent may be in a turn of its OWN, with none of ours in
+ *  flight, before that is said in the log. Wakes wait behind such a turn, so
+ *  one that never ends is a Conductor nobody can wake — said once per turn. */
+const OWN_TURN_LONG_MS = 10 * 60_000;
+
+/** A CLOCK: what time it is, and a call after so long that can be called off.
+ *  {@link HarnessOptions.clock}. */
+export interface Clock {
+  readonly now: () => number;
+  readonly after: (ms: number, then: () => void) => () => void;
+}
+
+const REAL_CLOCK: Clock = {
+  now: Date.now,
+  after: (ms, then) => {
+    const timer = setTimeout(then, ms);
+    // A watch must never be what keeps a process alive.
+    timer.unref?.();
+    return () => clearTimeout(timer);
+  },
+};
 
 /** What a message steered into a turn SOMEBODY STOPPED is told.
  *
@@ -1109,6 +1149,48 @@ export const startHarness = async <Row extends AnyRow>(
    *  rather than derived because it is a CLOCK reading: the oldest ticket
    *  knows which row it is for and not when it started. */
   let busyAt: number | null = null;
+  /**
+   * WHETHER THE AGENT IS IN A TURN, by its own last word
+   * (`RawMessages.activityIn`) — `null` while it has said nothing in this
+   * conversation, which is every agent whose leg reads no such word.
+   *
+   * IT IS WHAT SEES A TURN NOBODY PROMPTED. {@link turns} holds only the
+   * prompts this end sent, and a turn the agent starts by itself (a background
+   * task it armed has finished) answers none of them — so `phase` and
+   * `busySince` read this too, and a product that waits for the conversation
+   * to be idle waits for that turn as well. A message sent during it goes on
+   * the wire as one sent behind a turn of ours does: the agent's own queue
+   * holds it, and the row is marked `queued` until the agent is on it.
+   *
+   * WHAT CLEARS IT, so it can never say `running` for ever: the agent's own
+   * `idle`; and {@link leaving} — a new or loaded conversation, the agent
+   * process gone, and {@link stop}. A `running` that lasts is said in the log
+   * ({@link OWN_TURN_LONG_MS}).
+   */
+  let agentActivity: Activity | null = null;
+  /** Whether this conversation is at work: a turn of ours in flight, or one of
+   *  the agent's own. ({@link turns}' own `busy` is only the first.) */
+  const working = (): boolean => turns.busy || agentActivity === "running";
+  /** EITHER FACT MOVED: the clock every reader counts "working · 2m" from
+   *  starts with the first of them and stops with the last — a message sent
+   *  behind a running turn does not restart it — and both watches re-arm or
+   *  disarm on what is true now. */
+  const atWork = (): void => {
+    busyAt = working() ? (busyAt ?? clock.now()) : null;
+    watchUnanswered();
+    watchOwnTurn();
+  };
+  /** The unanswered-prompt watch's pending check, the rows it has already
+   *  spoken about — once per stuck prompt — and the host turns it cancelled,
+   *  whose endings say so ({@link TurnEnded.stuck}). */
+  let unansweredCheck: (() => void) | null = null;
+  const saidUnanswered = new Set<string>();
+  const cancelledStuck = new Set<string>();
+  /** The long-own-turn watch's pending check, and whether the turn it is
+   *  about has been said already. */
+  let ownTurnCheck: (() => void) | null = null;
+  let ownTurnSaid = false;
+  const clock = options.clock ?? REAL_CLOCK;
   /** Whether THIS press of cancel has been said yet: one press stops every
    *  turn in flight, and each of them answering `cancelled` is still one
    *  thing a person did. */
@@ -1277,7 +1359,12 @@ export const startHarness = async <Row extends AnyRow>(
    * same turn has no business ending.
    */
   const onTheWire = (turn: string | null | undefined): void => {
-    if (turn !== undefined) report(transcript.answering(turn));
+    if (turn === undefined) return;
+    report(transcript.answering(turn));
+    // THE AGENT IS ON IT: a message that waited — behind a turn of ours, or
+    // one of the agent's own — stops saying so the moment its turn's frames
+    // arrive.
+    if (turn !== null) report(transcript.taken(turn));
   };
 
   /**
@@ -1366,6 +1453,12 @@ export const startHarness = async <Row extends AnyRow>(
         // and what its picker calls it, and the size comes out of the same
         // rows ({@link modelOf}).
         model = event.id === null ? null : modelOf(event.id, event.name);
+        publish();
+        return;
+      case "activity":
+        agentActivity = event.activity;
+        if (event.activity !== "running") ownTurnSaid = false;
+        atWork();
         publish();
         return;
       case "usage":
@@ -1653,7 +1746,7 @@ export const startHarness = async <Row extends AnyRow>(
         ? "offline"
         : openAsks.length > 0
           ? "asking"
-          : turns.busy
+          : working()
             ? "working"
             : sessionId === null
               ? "starting"
@@ -1732,6 +1825,11 @@ export const startHarness = async <Row extends AnyRow>(
     // was in none — so acting on it here would be this conversation reporting
     // the end of one it was never in.
     if (sessionId === null) return;
+    agentActivity = null;
+    saidUnanswered.clear();
+    cancelledStuck.clear();
+    ownTurnSaid = false;
+    atWork();
     sessionId = null;
     // ... and the agent's name for it goes with it: a title standing over the
     // next conversation names a chat nobody is in.
@@ -2083,7 +2181,7 @@ export const startHarness = async <Row extends AnyRow>(
       const last = turns.leave(ticket);
       // ... and the clock stops with the last of them: an idle conversation
       // counting up from a turn that ended is a panel saying work is going on.
-      if (last) busyAt = null;
+      atWork();
       // A turn that ends while ANOTHER is still running has nothing true left
       // to say about the conversation, and saying it anyway marks a working
       // panel idle. Its paragraph is still finished — unless the next turn's
@@ -2109,17 +2207,117 @@ export const startHarness = async <Row extends AnyRow>(
           outcome,
           why,
           silent: heard === quietAt,
+          ...(cancelledStuck.delete(ticket.key) ? { stuck: true } : {}),
         });
       }
     }
   };
 
-  /** A turn is STARTING, and the clock every reader counts "working · 2m"
-   *  from starts with the FIRST of them: a message sent behind a running turn
-   *  does not restart the stopwatch on work that has been going for a minute. */
+  /** A turn is STARTING. */
   const openTurn = (key: string): Turn<NoPayload> => {
-    if (!turns.busy) busyAt = Date.now();
-    return turns.open(key);
+    const ticket = turns.open(key);
+    atWork();
+    return ticket;
+  };
+
+  /**
+   * A PROMPT THE AGENT SAYS IT IS IDLE OVER, still unanswered.
+   *
+   * The pinned Claude adapter carries a patch for the one way this was
+   * measured to happen (a prompt folded into a turn the agent started by
+   * itself, `@kolu/acp-claude`'s `adapter/patches/README.md`), and this is the
+   * guard for the next one: when the agent has said `idle` and the oldest
+   * prompt of ours is still unanswered {@link UNANSWERED_AFTER_MS} later, that
+   * is said — once per prompt, in the log and as a line in the chat.
+   *
+   * A TURN THIS END STARTED, when it is the ONLY turn in flight, is then ended
+   * by this end: `session/cancel`, once. The adapter answers it `cancelled`
+   * when its force-cancel grace runs out (measured: thirty seconds), and the
+   * ending carries {@link TurnEnded.stuck} so the product that started it can
+   * send its words again. Safe because the condition is `idle`: a turn the
+   * adapter holds open for a background subagent reads `running` for the
+   * whole hold (measured), so it never meets it. Only when it is the only
+   * one, because `session/cancel` ends EVERY turn in flight: a person's
+   * message behind it would end too, cancelled by nobody. A PERSON'S message
+   * is never cancelled for them — only said, since their next message
+   * releases it — and neither is a turn of ours with one behind it.
+   *
+   * Re-armed on every move of either fact, and disarmed the moment they stop
+   * holding: the agent going back to work, or the turn ending.
+   */
+  const watchUnanswered = (): void => {
+    const stuck = agentActivity === "idle" ? turns.head : null;
+    if (stuck === null || saidUnanswered.has(stuck.key)) {
+      unansweredCheck?.();
+      unansweredCheck = null;
+      return;
+    }
+    if (unansweredCheck !== null) return;
+    const since = clock.now();
+    unansweredCheck = clock.after(UNANSWERED_AFTER_MS, () => {
+      unansweredCheck = null;
+      if (stopped || agentActivity !== "idle" || turns.head !== stuck) return;
+      saidUnanswered.add(stuck.key);
+      const waitedMs = clock.now() - since;
+      const waited = Math.round(waitedMs / 1000);
+      if (!hostRows.has(stuck.key) || turns.size > 1) {
+        log.warn(
+          { row: stuck.key, waitedMs },
+          "the agent says it is idle and has not answered this prompt",
+        );
+        notice(
+          `the agent says it is idle, and has not answered this message in ${waited}s — sending another message releases it`,
+          stuck.key,
+        );
+        return;
+      }
+      log.warn(
+        { row: stuck.key, waitedMs },
+        "the agent says it is idle and has not answered a turn this end started — cancelling it",
+      );
+      notice(
+        `the agent says it is idle, and has not answered this in ${waited}s — kolu cancelled it, and what it carried goes out again`,
+        stuck.key,
+      );
+      // ITS OWN ENDING says the rest: no second "the turn was cancelled".
+      stuck.stopped = true;
+      cancelSaid = true;
+      cancelledStuck.add(stuck.key);
+      void run(agent.cancel).catch((err: unknown) => {
+        log.warn(
+          { err, row: stuck.key },
+          "could not cancel a turn the agent left unanswered",
+        );
+      });
+    });
+  };
+
+  /**
+   * A TURN OF THE AGENT'S OWN THAT DOES NOT END, said in the log.
+   *
+   * While the agent is in a turn it started, with none of ours in flight,
+   * every wake waits behind it — and a `running` that never clears is the
+   * stall this conversation exists to say out loud. After
+   * {@link OWN_TURN_LONG_MS} of it, one `warn`, once per such turn.
+   */
+  const watchOwnTurn = (): void => {
+    const long = agentActivity === "running" && !turns.busy && !ownTurnSaid;
+    if (!long) {
+      ownTurnCheck?.();
+      ownTurnCheck = null;
+      return;
+    }
+    if (ownTurnCheck !== null) return;
+    const since = clock.now();
+    ownTurnCheck = clock.after(OWN_TURN_LONG_MS, () => {
+      ownTurnCheck = null;
+      if (stopped || agentActivity !== "running" || turns.busy) return;
+      ownTurnSaid = true;
+      log.warn(
+        { runningMs: clock.now() - since },
+        "the agent has been in a turn of its own for ten minutes — anything waiting for the conversation to be idle is still waiting",
+      );
+    });
   };
 
   /**
@@ -2135,10 +2333,11 @@ export const startHarness = async <Row extends AnyRow>(
     body: string,
     blocks: ReadonlyArray<ContentBlock>,
   ): void => {
-    // AT THE AGENT, NEXT IN LINE — this end sent a prompt while a turn of its
-    // own was still in flight. A fact about this conversation, not a queue:
-    // the message goes out now, on the wire, exactly as it would have.
-    const waiting = turns.busy;
+    // AT THE AGENT, NEXT IN LINE — this end sent a prompt while a turn was
+    // still in flight: one of its own, or one the agent started by itself. A
+    // fact about this conversation, not a queue: the message goes out now, on
+    // the wire, exactly as it would have.
+    const waiting = working();
     // ... AND THE INTERRUPTION IS WITHDRAWN FROM THIS CONVERSATION from this
     // moment on ({@link queuedHere}): the pinned adapter cannot settle a turn
     // it steers once a session has queued, and a control that hangs the

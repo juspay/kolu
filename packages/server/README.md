@@ -117,6 +117,14 @@ re-opened as the map moves", shared with the fleet face's own folds. A leg
 whose stream ends on its own is re-opened after a few seconds, alone — its
 siblings never notice.
 
+**The watch itself cannot end while kolu-server runs.** Its only exit is
+`dispose()`. Any other ending — a failure, a defect, or an interrupt a stream
+hands up (a held-open read over a link kolu cycled, before `@kolu/surface`
+failed those) — is logged at `error` with its cause, and the whole watch
+re-opens after the same few seconds, re-reading the scope and every leg. The
+re-open leads with snapshots and a member rings on how it stands, so an agent
+that stopped while the watch was down still wakes the Conductor.
+
 **What a reading carries** is how the terminal stands — working, asking,
 stopped, a shell, asleep, gone — plus the agent in it and whether padi's
 foreground is the terminal's own shell. A member's git and PR facts say where

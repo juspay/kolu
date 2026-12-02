@@ -21,6 +21,7 @@ import {
 } from "@kolu/padi-client/surface";
 import { agentDistroSettingEqual } from "@kolu/agent-distro/schema";
 import { siblingTagPrefix } from "@kolu/surface/define";
+import { isDeadTransportError } from "@kolu/surface/errors";
 import { directDispatch } from "@kolu/surface/links/direct";
 import { surfaceClientRef } from "@kolu/surface/project";
 import { parseAllowedOrigins } from "@kolu/surface/ws-origin";
@@ -465,19 +466,38 @@ export async function bootKoluWeb(flags: KoluBootFlags): Promise<void> {
         // `onFault` at ERROR level: a projection-layer death used to reach this
         // `log.debug` alone, which production drops, so the deploy-#2 freeze
         // produced not one line (juspay/kolu#2101 G5).
+        //
+        // ONE fault is not an error: a member that failed because kolu CLOSED
+        // the link itself (`death: "disposed"` — a recheck cycling a wedged or
+        // just-woken link). The session already says why it cycled, the pump
+        // re-mirrors on the next link from a fresh snapshot, and an error line
+        // on every laptop wake would teach the reader to skip error lines. It
+        // stays a warn, so the mirror's death is still on the record.
         log: (line) => log.debug({ line, host: enc }, "padi re-serve"),
-        onFault: (fault) =>
+        onFault: (fault) => {
+          const fields = {
+            err: fault.err,
+            host: enc,
+            member: fault.label,
+            scope: fault.scope,
+          };
+          if (
+            isDeadTransportError(fault.err) &&
+            fault.err.death === "disposed"
+          ) {
+            log.warn(
+              fields,
+              "padi projection: a mirrored read ended because kolu closed the host's link — re-mirroring on the next link",
+            );
+            return;
+          }
           log.error(
-            {
-              err: fault.err,
-              host: enc,
-              member: fault.label,
-              scope: fault.scope,
-            },
+            fields,
             fault.scope === "key"
               ? "padi projection: a collection key stopped being mirrored (key-local; the host mirror is still live)"
               : "padi projection: a mirrored member's upstream stream died — the mirror is dead",
-          ),
+          );
+        },
       });
       reServes.set(enc, r);
       // A HOST's padi is held open whether or not anybody is subscribed to it.

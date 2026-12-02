@@ -19,6 +19,7 @@ import { buildSurfaceFace } from "@kolu/surface/client";
 import { defineSurface } from "@kolu/surface/define";
 import {
   isSurfaceUpstreamRefused,
+  SurfaceStdioTransportClosed,
   type SurfaceUpstreamRefused,
 } from "@kolu/surface/errors";
 import { directDispatch } from "@kolu/surface/links/direct";
@@ -947,6 +948,44 @@ describe("reServeSurface — end-to-end over a toy surface", () => {
         message: "transport closed during procedure call",
       }),
     });
+    await teardown(procedure.session, procedure.done, procedure.upstream);
+  });
+
+  it("reads a dead transport as upstream-unavailable even while the session still says connected", async () => {
+    // The phase lags the link: a call in flight when kolu tears the link down
+    // (a recheck cycle) fails with the leg's own death while `connected` is
+    // still published, because the phase only moves when the transport's
+    // `closed` reaches the session. Re-failing that verbatim would hand the
+    // downstream caller a corpse's tag as if the agent had answered with it.
+    const disposed = (where: string): SurfaceStdioTransportClosed =>
+      new SurfaceStdioTransportClosed({
+        reason: `agent on testhost link disposed by its owner (${where})`,
+        death: "disposed",
+      });
+
+    const cell = setup(1);
+    await mirrored(cell.downstream, 1);
+    cell.upstream.setCounterWriter(async () => {
+      throw disposed("cell write");
+    });
+    await expect(
+      call(cell.downstream.surface.counter.set(3)),
+    ).rejects.toMatchObject({
+      name: "UpstreamUnavailableError",
+      cause: expect.objectContaining({ death: "disposed" }),
+    });
+    expect(cell.session.currentState().phase).toBe("connected");
+    await teardown(cell.session, cell.done, cell.upstream);
+
+    const procedure = setup(1);
+    await mirrored(procedure.downstream, 1);
+    procedure.upstream.setEchoCaller(async () => {
+      throw disposed("procedure call");
+    });
+    await expect(
+      call(procedure.downstream.surface.ctl.echo({ msg: "drop" })),
+    ).rejects.toMatchObject({ name: "UpstreamUnavailableError" });
+    expect(procedure.session.currentState().phase).toBe("connected");
     await teardown(procedure.session, procedure.done, procedure.upstream);
   });
 

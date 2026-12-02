@@ -22,9 +22,7 @@ set -euo pipefail
 # The bundle the diff is taken from has to be the pin's PRISTINE extract —
 # any build found in the store already carries olai's patches, and a patch
 # against them is the four-hunk failure this script's first version taught.
-# The pin version comes out of the lockfile, the one input the derivation
-# itself reads, so version and bundle move together
-# (`mechanism, never convention`).
+# `../pristine-bundle.sh` fetches it, by the version the lockfile pins.
 #
 #     bash packages/acp-claude/adapter/session-list-info/regenerate.sh
 
@@ -39,16 +37,9 @@ out="$here/../patches/session-list-info.patch"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-version="$(jq -r '.packages["node_modules/@agentclientprotocol/claude-agent-acp"].version' "$here/../shim/package-lock.json")"
-if [[ -z "$version" || "$version" == "null" ]]; then
-  echo "no pin found in adapter/shim/package-lock.json" >&2
-  exit 1
-fi
-curl -sfSL "https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claude-agent-acp-$version.tgz" -o "$work/pkg.tgz"
-mkdir "$work/pkg"
-tar -xzf "$work/pkg.tgz" -C "$work/pkg" package/dist/acp-agent.js
-bundle="$work/pkg/package/dist/acp-agent.js"
-echo "source bundle: pristine claude-agent-acp $version"
+# shellcheck source=../pristine-bundle.sh
+source "$here/../pristine-bundle.sh"
+bundle="$(pristine_bundle "$here/.." "$work")"
 
 cp "$bundle" "$work/original.js"
 

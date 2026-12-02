@@ -4,7 +4,7 @@ Everything both products know about the Claude Code agent, behind one door: the
 leg that reads its ACP wire, what its model picker calls things, the variables
 its CLI reads as "this person is somewhere else", where it keeps its signature
 on a host, the name a person reads, and the **pinned adapter itself** — its npm
-shim, the two patches over it, and the Nix facts that build it.
+shim, the patches over it, and the Nix facts that build it.
 
 kolu runs this agent in its conductor. [olai](https://github.com/juspay/olai)
 runs the same adapter and vendors this directory as raw TypeScript, so the two
@@ -20,8 +20,9 @@ products cannot disagree about which adapter is pinned or what its wire means.
 | `src/name.ts` | `NAME` — "Claude Code", which is a name rather than a word with a capital letter |
 | `adapter/default.nix` | the facts both products must agree about the pin: `shim`, `shimName`, `package`, `entry`, `bin`, `version`, `npmDepsHash`, `patches` |
 | `adapter/shim/` | the npm shim: `package.json` and the lockfile that pin the adapter |
-| `adapter/patches/` | the two patches, applied to the compiled adapter at `-F0` — read `./adapter/patches/README.md` before touching either |
+| `adapter/patches/` | the patches, applied to the compiled adapter at `-F0` in name order — read `./adapter/patches/README.md` before touching any |
 | `adapter/session-list-info/` | the generator and tests for the second patch — the pairing rules live in `facts.js`, and the patch is that script's print-out |
+| `adapter/turn-settles/` | the generator for the third patch: the pristine bundle with the first two applied, one anchored edit, and `diff -u` |
 
 ## What a maintainer must not break
 

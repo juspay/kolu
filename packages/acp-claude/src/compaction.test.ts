@@ -25,7 +25,7 @@ describe("a leg that compacts at a number of kolu's choosing", () => {
     expect(leg.compaction).toBe(true);
     expect(leg.rawMessages?.openMeta).toEqual({
       claudeCode: {
-        emitRawSDKMessages: [{ type: "system", subtype: "init" }],
+        emitRawSDKMessages: OPEN_SESSION_META.claudeCode.emitRawSDKMessages,
         options: {
           settings: {
             autoCompactEnabled: true,
@@ -37,6 +37,7 @@ describe("a leg that compacts at a number of kolu's choosing", () => {
     expect(leg.rawMessages?.method).toBe(CLAUDE.rawMessages?.method);
     expect(leg.rawMessages?.modelIn).toBe(CLAUDE.rawMessages?.modelIn);
     expect(leg.rawMessages?.serversIn).toBe(CLAUDE.rawMessages?.serversIn);
+    expect(leg.rawMessages?.activityIn).toBe(CLAUDE.rawMessages?.activityIn);
   });
 
   test("leaves the shared leg as it was", () => {
@@ -44,7 +45,12 @@ describe("a leg that compacts at a number of kolu's choosing", () => {
     expect(CLAUDE.compaction).toBeUndefined();
     expect(CLAUDE.rawMessages?.openMeta).toBe(OPEN_SESSION_META);
     expect(OPEN_SESSION_META).toEqual({
-      claudeCode: { emitRawSDKMessages: [{ type: "system", subtype: "init" }] },
+      claudeCode: {
+        emitRawSDKMessages: [
+          { type: "system", subtype: "init" },
+          { type: "system", subtype: "session_state_changed" },
+        ],
+      },
     });
   });
 

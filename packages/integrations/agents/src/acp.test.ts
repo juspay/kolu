@@ -41,7 +41,10 @@ describe("the Conductor's engine", () => {
     expect(leg.compaction).toBe(true);
     expect(leg.rawMessages?.openMeta).toEqual({
       claudeCode: {
-        emitRawSDKMessages: [{ type: "system", subtype: "init" }],
+        emitRawSDKMessages: [
+          { type: "system", subtype: "init" },
+          { type: "system", subtype: "session_state_changed" },
+        ],
         options: {
           settings: {
             autoCompactEnabled: true,

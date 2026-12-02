@@ -1,0 +1,27 @@
+--- a/dist/acp-agent.js
++++ b/dist/acp-agent.js
+@@ -4198,7 +4198,23 @@
+                         // the user's prompt's. Autonomous results must never touch the
+                         // user-turn lifecycle (stop reason, settles, failActive,
+                         // slash-command output forwarding), though their cost is real.
+-                        const isAutonomousResult = message.origin != null && AUTONOMOUS_RESULT_ORIGINS.has(message.origin.kind);
++                        // kolu patch (turn-settles-on-its-folded-prompt): a cycle
++                        // that began autonomous but CONSUMED a live turn's prompt
++                        // answers that turn. The CLI folds a prompt queued during
++                        // the cycle into it at a tool round ("The user sent a new
++                        // message while you were working"), echoes it — which
++                        // makes it the active turn — and names it in this result's
++                        // `user_message_uuids`. Filed as autonomous by its origin
++                        // alone, the result would leave that turn's session/prompt
++                        // unanswered until the next prompt's echo or a cancel's
++                        // grace. The join is the SDK's own list of the sends this
++                        // cycle consumed; a cycle that consumed none of ours stays
++                        // autonomous exactly as before.
++                        const consumedLivePrompt = (message.user_message_uuids ??
++                            (message.user_message_uuid !== undefined ? [message.user_message_uuid] : [])).some((uuid) => findUnsettledTurn(uuid) !== undefined);
++                        const isAutonomousResult = message.origin != null &&
++                            AUTONOMOUS_RESULT_ORIGINS.has(message.origin.kind) &&
++                            !consumedLivePrompt;
+                         const pendingExitPlanModeInterruption = session.pendingExitPlanModeInterruption;
+                         const pendingExitPlanContextReset = session.pendingExitPlanContextReset;
+                         try {

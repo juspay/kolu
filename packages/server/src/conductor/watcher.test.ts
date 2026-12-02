@@ -41,7 +41,7 @@ import { surfaceTag } from "@kolu/surface/define";
 import { directDispatch } from "@kolu/surface/links/direct";
 import type { SurfaceHandlers } from "@kolu/surface/server";
 import type { PrResult } from "@kolu/terminal-vocab/schema";
-import { Effect, Queue, Stream } from "effect";
+import { Cause, Effect, Queue, Stream } from "effect";
 import type {
   BranchWatch,
   ConductorHost,
@@ -82,17 +82,26 @@ interface Cell<T> {
   set(next: T): void;
   held(): number;
   stream(): Stream.Stream<T>;
+  /** END EVERY STANDING READ WITH AN INTERRUPT nobody downstream asked for —
+   *  what a host's held-open stream does to its reader when kolu-server cycles
+   *  that host's link on purpose (`surface-remote`'s `linkCycleMirror.test.ts`
+   *  shows the real one doing it). Not a failure: a `retry` does not see it. */
+  cut(): void;
 }
 
 function cell<T>(initial: T): Cell<T> {
   let current = initial;
   const subs = new Set<(value: T) => void>();
+  const cuts = new Set<() => void>();
   return {
     set(next: T): void {
       current = next;
       for (const sub of subs) sub(next);
     },
     held: () => subs.size,
+    cut: () => {
+      for (const one of [...cuts]) one();
+    },
     stream: (): Stream.Stream<T> =>
       Stream.callback<T>((queue) =>
         Effect.gen(function* () {
@@ -101,9 +110,14 @@ function cell<T>(initial: T): Cell<T> {
             Queue.offerUnsafe(queue, value);
           };
           subs.add(sub);
+          const cut = (): void => {
+            Queue.failCauseUnsafe(queue, Cause.interrupt());
+          };
+          cuts.add(cut);
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
               subs.delete(sub);
+              cuts.delete(cut);
             }),
           );
         }),
@@ -577,10 +591,16 @@ describe("the conductor's watch, as wiring", () => {
       `${LOCAL}/${PLANNER}`,
       `${LOCAL}/${SPLIT}`,
     ]);
+    const errors: string[] = [];
     const watcher = startConductorWatcher({
       hosts: fleet.hosts,
       conductor: conductor.host,
-      log,
+      log: {
+        ...log,
+        error: (_fields: unknown, message: string) => {
+          errors.push(message);
+        },
+      } as unknown as Logger,
     });
     local.urgency.set({ ...QUIET, workingIds: [SPLIT] });
     await vi.waitFor(() => {
@@ -596,6 +616,8 @@ describe("the conductor's watch, as wiring", () => {
     await vi.waitFor(() => {
       expect(local.held()).toBe(0);
     });
+    // A shutdown is the one ending nobody is told about.
+    expect(errors).toEqual([]);
   });
 
   it("watches a work's BRANCH on its host, with no member terminal at all", async () => {
@@ -871,5 +893,115 @@ describe("the conductor's watch, as wiring", () => {
     } finally {
       await watcher.dispose();
     }
+  });
+
+  // THE LIVE FAILURE, 2026-12-02. kolu-server cycled a host's link on purpose;
+  // the work's pull-request stream — held open by the per-host mirror — ended
+  // its reader with an INTERRUPT rather than a failure; nothing retries an
+  // interrupt, so the whole watch ended; and an interrupt-only exit is the one
+  // the watch does not even log. From then on no terminal on any host woke the
+  // Conductor, and terminals that joined a work afterwards were never read.
+  describe("when a stream under a leg is interrupted, as a cycled link interrupts a held-open one", () => {
+    /** A watch over one member and one work's branch, with its pull-request
+     *  stream cut out from under it once every standing read is open. */
+    const cutWatch = async () => {
+      const errors: string[] = [];
+      const loud = {
+        ...log,
+        error: (_fields: unknown, message: string) => {
+          errors.push(message);
+        },
+      } as unknown as Logger;
+      // OTHER is on the host from the start and joins a work only LATER.
+      const local = fakePadi({
+        [SPLIT]: { intent: "write the migration" },
+        [OTHER]: { intent: "plan the cutover" },
+      });
+      const fleet = fakeHosts({ [LOCAL]: local.client });
+      const members = [`${LOCAL}/${SPLIT}`];
+      const first: BranchWatch = {
+        work: "branch:local/%2Fsrv%2Frepo/fix-the-parser" as WorkId,
+        host: LOCAL,
+        repo: "/srv/repo",
+        branch: "fix-the-parser",
+        pr: { kind: "of-branch" },
+      };
+      const conductor = fakeConductor(members, undefined, [first]);
+      const watcher = startConductorWatcher({
+        hosts: fleet.hosts,
+        conductor: conductor.host,
+        log: loud,
+      });
+      // Five standing reads: the fold, the roster, the member's record, the
+      // branch's pull request and where the branch is checked out.
+      await vi.waitFor(() => {
+        expect(local.held()).toBe(5);
+      });
+      local.pr.cut();
+      return { errors, local, conductor, watcher, members, first };
+    };
+
+    it("goes on reading the host: an agent that stops afterwards still reaches the Conductor", async () => {
+      const { local, conductor, watcher } = await cutWatch();
+      try {
+        local.urgency.set({ ...QUIET, finishedIds: [SPLIT] });
+        await vi.waitFor(
+          () => {
+            expect(conductor.seen.at(-1)?.level).toBe("stopped");
+          },
+          { timeout: 8_000 },
+        );
+      } finally {
+        await watcher.dispose();
+      }
+    }, 15_000);
+
+    it("reads what joins afterwards: a new member terminal is read, and a new work's folder is asked for", async () => {
+      // BOTH HALVES OF ONE SYMPTOM. A terminal created after the watch ended
+      // showed no name and no agent for hours, its work's card said "kolu has
+      // not read where this work is working yet", and its agent's stop woke
+      // nobody — all three are this one watch not reading, because a scope
+      // move is handed to a stream that is no longer there.
+      const { local, conductor, watcher, members, first } = await cutWatch();
+      const later: BranchWatch = {
+        work: "branch:local/%2Fsrv%2Frepo/plan-the-cutover" as WorkId,
+        host: LOCAL,
+        repo: "/srv/repo",
+        branch: "plan-the-cutover",
+        pr: { kind: "of-branch" },
+      };
+      try {
+        members.push(`${LOCAL}/${OTHER}`);
+        conductor.setWatches([first, later]);
+        watcher.scopeMoved();
+        local.urgency.set({ ...QUIET, finishedIds: [OTHER] });
+        await vi.waitFor(
+          () => {
+            const read = conductor.seen.findLast(
+              (one) => one.terminalId === OTHER,
+            );
+            expect(read?.name).toBe("plan the cutover");
+            expect(read?.level).toBe("stopped");
+            expect(
+              conductor.checkouts.some((one) => one.work === later.work),
+            ).toBe(true);
+          },
+          { timeout: 8_000 },
+        );
+      } finally {
+        await watcher.dispose();
+      }
+    }, 15_000);
+
+    it("says so in the log: a watch that stopped for a reason nobody asked for is never quiet about it", async () => {
+      const { errors, watcher } = await cutWatch();
+      try {
+        await vi.waitFor(() => {
+          expect(errors.join("\n")).toMatch(/conductor's watch/);
+        });
+      } finally {
+        await watcher.dispose();
+      }
+    });
   });
 });

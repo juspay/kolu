@@ -294,7 +294,9 @@ appending what it observes.
   work, so this is the record it is read from.
 - **The hold** (`@kolu/acp-harness`'s `holding`) — while a turn runs, news
   WAITS: one slot per terminal, newest only, kept in the position the first one
-  took, withdrawn when that terminal goes back to working. On every turn
+  took, withdrawn when that terminal goes back to working. A turn the agent
+  started by itself counts: the harness's `phase` is `working` through it, by
+  the agent's own word. On every turn
   boundary — however the turn ended, a cancel included — everything waiting
   leaves as ONE wake, which is one `harness.hostTurn(...)`: one row with N
   events, in the Conductor's own voice rather than a person's. Held news is
@@ -309,6 +311,11 @@ appending what it observes.
   waiting and why, the news put back, and an event-driven retry with no timer:
   the next time the conversation goes idle, the next time the agent comes up,
   or the next reading from the watcher. One notice per failure episode.
+- **A wake whose turn was ended unanswered** — the conversation cancels a turn
+  of kolu's that the agent said it was idle over for a minute, when nothing
+  else is in flight (`TurnEnded.stuck`, `@kolu/acp-harness`). Its news goes back on the list
+  (a terminal that rang again since keeps its newer news), the `told` its
+  delivery wrote is taken back, and the next wake carries it — once.
 
 A wake MAY start the agent (that is the feature); reading the works may not
 (`works()` is bookkeeping). kolu-server holds the subscriptions that produce
