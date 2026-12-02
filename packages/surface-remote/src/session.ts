@@ -54,7 +54,6 @@
  */
 
 import type { Logger } from "@kolu/log";
-import { Effect } from "effect";
 import {
   ClockNowUnavailableError,
   measureSurfaceClockOffset,
@@ -75,6 +74,7 @@ import type { SurfaceDispatch } from "@kolu/surface/link";
 import { probeSurfaceLive } from "@kolu/surface/liveness";
 import type { SurfaceClientLike } from "@kolu/surface/project";
 import { inMemoryCell } from "@kolu/surface/server";
+import { Effect } from "effect";
 import type { LogEntry } from "./connection";
 
 /** One framework policy for diagnostic progress retained in memory on a session's
@@ -942,6 +942,28 @@ export function makeSession<
     episode = { inFlight: null };
   };
 
+  /** The connections THIS session has decided to close, marked BEFORE the
+   *  teardown that closes them. Weak, and never cleared: a connection is never
+   *  un-closed, and a retired handle must stay collectable.
+   *
+   *  Tearing a link down fails every call still in flight on it with that leg's
+   *  own death. Such a rejection is this session's own decision coming back —
+   *  it says nothing about the far end — so the liveness probe, which reads a
+   *  dead transport as "the link is gone, cycle it", must not act on one. */
+  const closedByUs = new WeakSet<Connection<Client>>();
+
+  /** Close `conn` because the SESSION decided to: a recheck cycle, a superseded
+   *  or drained dial, the connect watchdog, the release grace, `destroy()`. The
+   *  ONE teardown path, so no site can forget the mark above. A null `conn` is
+   *  no live link, which is nothing to close. */
+  const closeConnection = (
+    conn: Connection<Client> | null | undefined,
+  ): void => {
+    if (conn === null || conn === undefined) return;
+    closedByUs.add(conn);
+    conn.teardown();
+  };
+
   // The opening frame is ALWAYS an up arm (`initialConnection`'s type now
   // guarantees this — never a state that means "gave up before dialing"), so it
   // carries no error fields to begin with. `initialConnection` is a valid up phase
@@ -1106,7 +1128,7 @@ export function makeSession<
     current = null;
     episode = null;
     clientPromise = null;
-    live?.teardown();
+    closeConnection(live);
   };
 
   /** Bound the `admit` handshake by the SAME `connectTimeoutMs` the non-admit path's
@@ -1308,10 +1330,18 @@ export function makeSession<
     liveness = createHeartbeat({
       intervalMs: tuning.intervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS,
       timeoutMs: tuning.timeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS,
-      isLive: () =>
-        !destroyed &&
-        stateCell.current().phase === "connected" &&
-        current !== null,
+      isLive: () => {
+        const conn = current;
+        return (
+          !destroyed &&
+          stateCell.current().phase === "connected" &&
+          conn !== null &&
+          // Stop probing the moment we decide to close this link: the close is
+          // already under way, so a fresh probe can only be answered by our own
+          // teardown.
+          !closedByUs.has(conn)
+        );
+      },
       probe: () => {
         const conn = current;
         // `conn` and `episode` share one lifetime (both set by `setCurrent`, both
@@ -1345,9 +1375,18 @@ export function makeSession<
             // one signal earlier and on harder evidence — and it needs no process oracle:
             // a dead transport cannot be reused whether or not the far process is alive.
             if (!isDeadTransportError(err)) return;
-            // Supersession guard, the same one the `finally` below carries: a reject that
-            // lands after this connection was replaced must not cycle its successor.
-            if (destroyed || current !== conn) return;
+            // Two guards, both asking WHOSE death this is. A reject that lands
+            // after this connection was replaced must not cycle its successor.
+            // And a connection the session itself decided to close fails every
+            // call in flight with the leg's own death — that is our own teardown
+            // coming back, not evidence about the far end. `current !== conn`
+            // alone does not cover it: between `teardown()` and the `closed`
+            // being handled, the connection we are closing is still `current`,
+            // which is exactly the window a force-cycle opens. Membership says
+            // WHO closed the link, which is the question being asked; reading
+            // `death === "disposed"` would only guess at the answer, and a leg
+            // disposed by its own owner one hop out IS evidence about the link.
+            if (destroyed || current !== conn || closedByUs.has(conn)) return;
             // Carry the leg's OWN words through. This is the one path written to
             // recognise this class of death, and it is the path a starved-but-alive
             // remote takes — so swallowing `err` here is exactly where the link's
@@ -1621,7 +1660,7 @@ export function makeSession<
     // shared by both async resumption points below.
     const bailIfSuperseded = (): void => {
       if (isCurrent()) return;
-      conn.teardown();
+      closeConnection(conn);
       throw new ConnectError(
         "dial superseded (aborted/destroyed while resolving)",
         "network",
@@ -1650,7 +1689,7 @@ export function makeSession<
         // wedged daemon — see `withHandshakeTimeout`). Treat as a link failure and
         // reconnect (`network` — recovery, never a give-up spiral).
         const reason = err instanceof Error ? err.message : String(err);
-        conn.teardown();
+        closeConnection(conn);
         // A superseded dial (aborted mid-admit) must not `setDown`/backoff over the fresh
         // dial — the connection is already torn down; just return inert.
         if (isCurrent()) {
@@ -1702,7 +1741,7 @@ export function makeSession<
         // a bounded drain→respawn treadmill (fenced by the arm) must not grow the
         // backoff toward give-up, matching the pre-S9 markConnected-before-drain.
         failures.success();
-        conn.teardown();
+        closeConnection(conn);
         setDown("disconnected", verdict.reason, "network");
         scheduleReconnect("network", verdict.reason, { selfInitiated: true });
         throw new Error(verdict.reason);
@@ -1738,7 +1777,7 @@ export function makeSession<
     armTimer(connectTimeoutMs, () => {
       if (stateCell.current().phase !== "connecting") return;
       connectTimedOut = true;
-      current?.teardown();
+      closeConnection(current);
     });
     return conn.client;
   };
@@ -2046,7 +2085,7 @@ export function makeSession<
       // teardown (no leaked ssh/nix child outliving the session).
       dialAbort?.abort();
       stopLiveness();
-      current?.teardown();
+      closeConnection(current);
       current = null;
       episode = null;
       clientPromise = null;
@@ -2081,7 +2120,7 @@ export function makeSession<
         // skip a second campaign stamp (we already stamped above).
         clearTimer();
         cyclingForRecheck = true;
-        current.teardown();
+        closeConnection(current);
         return;
       }
       if (pendingTimer !== null) {
