@@ -67,6 +67,7 @@
     "exports": ["AgentEvent", "Stored"],
     "members": [
       "_tag",
+      "activity",
       "armed",
       "called",
       "choices",

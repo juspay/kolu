@@ -46,6 +46,7 @@
  */
 
 import type { Surface, SurfaceSpec } from "@kolu/surface/define";
+import { isDeadTransportError } from "@kolu/surface/errors";
 import type {
   MirrorFault,
   ProcedureForwarders,
@@ -71,11 +72,11 @@ import {
   pumpRemoteSurface,
 } from "./hostFanout";
 import {
-  type UpstreamSignal,
   type ForwardableStream,
   failThroughStreamCore,
   holdOpenStreamCore,
   type RelayPolicy,
+  type UpstreamSignal,
 } from "./relayStream";
 import type { Session } from "./session";
 import type { SshProv } from "./sshConnector";
@@ -392,6 +393,21 @@ export function reServeSurface<S extends SurfaceSpec>(
     }
   };
 
+  /** Did this failure come from the upstream GOING AWAY, rather than being the
+   *  agent's own answer?
+   *
+   *  Two readings, because one of them lags. The RPC layer fails every call in
+   *  flight the moment the link is torn down, while the session's phase only
+   *  leaves `connected` once that transport's `closed` reaches it — and the
+   *  session's own recheck cycle, which tears the link down itself, lives in
+   *  exactly that window. A DEAD-TRANSPORT failure is the link saying it is gone
+   *  in its own words, so it reads as an outage whatever the phase says yet.
+   *
+   *  One spelling for both forwards: a cell write and a procedure call must not
+   *  come to disagree about whether the link just died. */
+  const lostUpstream = (err: unknown): boolean =>
+    session.currentState().phase !== "connected" || isDeadTransportError(err);
+
   // ── implementSurface deps, derived from the policy ────────────────────────
 
   // Cells — the re-serve is a READ mirror with WRITE-FORWARDING (#1661 candidate 8,
@@ -439,7 +455,7 @@ export function reServeSurface<S extends SurfaceSpec>(
       // connected is reported as upstream-unavailable, anything else propagates.
       return fn(input).pipe(
         Effect.catch((err) =>
-          session.currentState().phase !== "connected"
+          lostUpstream(err)
             ? Effect.fail(upstreamUnavailable(`cell "${key}.${verb}"`, err))
             : Effect.fail(err),
         ),
@@ -564,7 +580,7 @@ export function reServeSurface<S extends SurfaceSpec>(
       // receives exactly what the agent failed with, not a wrapper.
       return fn(input).pipe(
         Effect.catch((err) =>
-          session.currentState().phase !== "connected"
+          lostUpstream(err)
             ? Effect.die(upstreamUnavailable(label, err))
             : Effect.fail(err),
         ),

@@ -152,8 +152,10 @@ describe("a re-key that moves the work", () => {
         idle: true,
         wake: async (text) => {
           said.push(text);
+          return { rowId: `woke:${said.length}` };
         },
       }),
+      toldOf: () => null,
       say: () => {},
       changed: () => {},
       membership: () => null,

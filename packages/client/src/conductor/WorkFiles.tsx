@@ -12,9 +12,11 @@
  *
  *  WHERE THE ROWS COME FROM IS NOT THIS COMPONENT'S QUESTION. `workFile.ts`
  *  chooses the source once — the member's worktree while a work is in flight,
- *  kolu's own copy once it has ended — and this draws whatever it answers,
- *  through the one chip list the reader's tabs draw too (`WorkFileList.tsx`).
- *  The card does not tell you which, which is the point of keeping them.
+ *  kolu's own copy once it has ended, or nowhere while kolu does not know the
+ *  folder, when this draws nothing and the Worktree part says why — and this
+ *  draws whatever it answers, through the one chip list the reader's tabs
+ *  draw too (`WorkFileList.tsx`). The card does not tell you which, which is
+ *  the point of keeping them.
  *
  *  WHAT WAS NOT KEPT is said under the chips: the one sentence the work's
  *  ending recorded (a file past the size kolu keeps, a listing cut short, or
@@ -51,56 +53,61 @@ const WorkFiles: Component<{
       : undefined;
   };
 
+  // NOWHERE TO LIST FROM YET draws no Files part at all: the Worktree part
+  // right above it already says, in the same words, that kolu has not read
+  // the folder — and "Nothing written yet" would claim to know what is in it.
   return (
-    <section data-testid="work-files" class="mt-2.5">
-      <h4 class="m-0 font-mono text-[0.58rem] uppercase tracking-[0.1em] text-fg-3">
-        {props.kept ? "Files (kept)" : "Files"}
-      </h4>
-      {/* A WORKTREE KOLU COULD NOT LIST is one line, not a dead card: the
-          listing throws its failure at this read, and this boundary is what
-          catches it. Its fallback stands in for the whole list — on a failed
-          listing there are no rows to draw anyway. */}
-      <Errored
-        fallback={(why) => (
-          <Show when={props.notKept === undefined}>
-            <p class="m-0 mt-1 font-mono text-[0.62rem] text-fg-3">
-              Could not read the worktree — {toError(why()).message}
-            </p>
-          </Show>
-        )}
-      >
-        <Show
-          when={files.rows().length > 0}
-          fallback={
+    <Show when={props.source.nowhere === null}>
+      <section data-testid="work-files" class="mt-2.5">
+        <h4 class="m-0 font-mono text-[0.58rem] uppercase tracking-[0.1em] text-fg-3">
+          {props.kept ? "Files (kept)" : "Files"}
+        </h4>
+        {/* A WORKTREE KOLU COULD NOT LIST is one line, not a dead card: the
+            listing throws its failure at this read, and this boundary is
+            what catches it. Its fallback stands in for the whole list — on
+            a failed listing there are no rows to draw anyway. */}
+        <Errored
+          fallback={(why) => (
             <Show when={props.notKept === undefined}>
               <p class="m-0 mt-1 font-mono text-[0.62rem] text-fg-3">
-                {/* A kept list is final: "yet" is only true of a work in
-                    progress. */}
-                {props.kept ? "Nothing was written." : "Nothing written yet."}
+                Could not read the worktree — {toError(why()).message}
               </p>
             </Show>
-          }
+          )}
         >
-          <WorkFileList
-            rows={files.rows()}
-            more={files.more()}
-            openTo={openTo()}
-            layout="wrap"
-            onOpen={(path) => openReader({ work: props.id, path })}
-          />
-        </Show>
-      </Errored>
-      <Show when={props.notKept}>
-        {(why) => (
-          <p
-            data-testid="work-files-not-kept"
-            class="m-0 mt-1 font-mono text-[0.62rem] text-fg-3"
+          <Show
+            when={files.rows().length > 0}
+            fallback={
+              <Show when={props.notKept === undefined}>
+                <p class="m-0 mt-1 font-mono text-[0.62rem] text-fg-3">
+                  {/* A kept list is final: "yet" is only true of a work in
+                      progress. */}
+                  {props.kept ? "Nothing was written." : "Nothing written yet."}
+                </p>
+              </Show>
+            }
           >
-            Not kept: {why()}
-          </p>
-        )}
-      </Show>
-    </section>
+            <WorkFileList
+              rows={files.rows()}
+              more={files.more()}
+              openTo={openTo()}
+              layout="wrap"
+              onOpen={(path) => openReader({ work: props.id, path })}
+            />
+          </Show>
+        </Errored>
+        <Show when={props.notKept}>
+          {(why) => (
+            <p
+              data-testid="work-files-not-kept"
+              class="m-0 mt-1 font-mono text-[0.62rem] text-fg-3"
+            >
+              Not kept: {why()}
+            </p>
+          )}
+        </Show>
+      </section>
+    </Show>
   );
 };
 

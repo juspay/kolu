@@ -104,6 +104,20 @@
  *   work until steered — a turn held open until a STEER arrives
  *                      (`_session/steering`), which it then answers as
  *                      `heard: <the steered words>` before ending
+ *   work on your own — answers, and then starts a turn OF ITS OWN: nothing
+ *                      this process owes an answer for says it is running,
+ *                      only the agent's own forwarded word
+ *                      (`_claude/sdkMessage`'s `session_state_changed`,
+ *                      `running` then `idle`), which is what kolu's Claude
+ *                      leg reads. A message sent during it goes out on the
+ *                      wire and is marked `queued` until this turn's result
+ *                      answers it — kolu's third adapter patch, measured in
+ *                      `@kolu/acp-claude`'s `adapter/patches/README.md`
+ *   work on your own and swallow it
+ *                    — the same turn WITHOUT that patch: the message it takes
+ *                      in is answered by NOBODY, so the agent says `idle`
+ *                      over a prompt still in flight. The next message
+ *                      releases it, as the real adapter's next echo does
  *   a kolu wake      — any prompt kolu-server STARTED (it opens with
  *                      `[kolu] I am waking you`) is answered `woke: <refs>`,
  *                      naming the fleet refs the account carried
@@ -461,9 +475,19 @@ const enqueue = (run: () => Promise<void>): void => {
   })();
 };
 
+/** A MESSAGE OF THE WRAPPED CLI'S, forwarded the way the pinned Claude
+ *  adapter forwards every one kolu asked for: over `_claude/sdkMessage`. */
+const sdkMessage = (message: object): void => {
+  write({
+    jsonrpc: "2.0",
+    method: "_claude/sdkMessage",
+    params: { sessionId: session, message },
+  });
+};
+
 /** WHAT THE CLI SAYS ABOUT THE SERVERS IT WAS HANDED, in the one message kolu's
- *  Claude leg reads it from — the adapter forwards the CLI's `system`/`init`
- *  over `_claude/sdkMessage`, and `liveServersIn` reads `mcp_servers` off it.
+ *  Claude leg reads it from — the CLI's `system`/`init`, whose `mcp_servers`
+ *  `liveServersIn` reads.
  *
  *  Sent at the START OF EVERY TURN, which is where the real CLI sends it and
  *  therefore the only moment the roster can ever leave `handed`. A conversation
@@ -474,17 +498,10 @@ const enqueue = (run: () => Promise<void>): void => {
  *  rendezvous before it hands the path over, so a conversation that opened at
  *  all is one whose kolu server was there. */
 const reportServers = (): void => {
-  write({
-    jsonrpc: "2.0",
-    method: "_claude/sdkMessage",
-    params: {
-      sessionId: session,
-      message: {
-        type: "system",
-        subtype: "init",
-        mcp_servers: [{ name: "kolu", status: "connected" }],
-      },
-    },
+  sdkMessage({
+    type: "system",
+    subtype: "init",
+    mcp_servers: [{ name: "kolu", status: "connected" }],
   });
 };
 
@@ -527,6 +544,84 @@ let awaitingSteer: ((text: string) => void) | null = null;
 let awaitingPrompt: (() => void) | null = null;
 /** ... and then for the cancel that ends it. */
 let awaitingCancel: (() => void) | null = null;
+
+/**
+ * A TURN THE AGENT STARTED BY ITSELF — no prompt is behind it, so nothing
+ * this process owes an answer for says it is running. The only thing that
+ * does is the agent's own forwarded word: the pinned Claude adapter forwards
+ * its wrapped CLI's `session_state_changed` over `_claude/sdkMessage`, and
+ * kolu's Claude leg reads `running` / `idle` off it ({@link activity}).
+ *
+ * A prompt that arrives DURING one is taken INTO it, as the wrapped CLI takes
+ * pushed input into the turn it is on at a tool round. What then becomes of
+ * that prompt is the adapter's, and both arms are MEASURED
+ * (`@kolu/acp-claude`'s `adapter/patches/README.md`): with kolu's third patch
+ * the turn's result answers it, `end_turn`; without it ({@link swallowing})
+ * nobody does, until the next prompt releases it.
+ *
+ * Its LENGTH is the one clock here: an own turn is by definition one nothing
+ * at this end can trigger. Twelve seconds is long enough for a person to send
+ * a message into it and read the `queued` mark on their own row; a swallowed
+ * one ends sooner, because what that scenario waits for is the sixty-second
+ * guard that follows the `idle`.
+ */
+const OWN_TURN_MS = 12_000;
+const SWALLOWED_OWN_TURN_MS = 2_000;
+let ownTurn: ReturnType<typeof setTimeout> | null = null;
+/** The prompt this own turn took in, held until the turn ends. */
+let tookIn: Incoming | null = null;
+/** Whether this own turn is the UNPATCHED adapter's, which answers it with
+ *  nothing at all. */
+let swallowing = false;
+/** ... and the prompt that was so answered: still in flight, with the agent
+ *  saying `idle` over it. */
+let swallowed: Incoming | null = null;
+
+/** WHETHER THE WRAPPED CLI IS IN A TURN, in the one message kolu's Claude leg
+ *  reads it from ({@link activityIn} in `@kolu/acp-claude`'s `leg.ts`). */
+const activity = (state: "running" | "idle"): void => {
+  sdkMessage({ type: "system", subtype: "session_state_changed", state });
+};
+
+/** The agent goes off on its own, having answered the prompt that asked it
+ *  to. Said AFTER that answer, which is the order a real one happens in: the
+ *  turn kolu asked for is over, and the one the agent starts is nobody's. */
+const startOwnTurn = (swallows: boolean): void => {
+  swallowing = swallows;
+  activity("running");
+  ownTurn = setTimeout(
+    endOwnTurn,
+    swallows ? SWALLOWED_OWN_TURN_MS : OWN_TURN_MS,
+  );
+};
+
+/** ... and it ends: the prompt it took in is answered by the turn's result,
+ *  or by nobody, and the CLI says it is idle either way. */
+const endOwnTurn = (): void => {
+  ownTurn = null;
+  const held = tookIn;
+  tookIn = null;
+  if (held !== null) {
+    if (swallowing) swallowed = held;
+    else {
+      // The words are frames of the turn that prompt opened — which is what
+      // stops its row saying it is waiting.
+      say("own turn: took that in, and done");
+      endTurn(held.id);
+    }
+  }
+  activity("idle");
+};
+
+/** THE TWO THINGS THAT DRAIN A SWALLOWED PROMPT, as the real adapter drains
+ *  one: the next prompt's echo (`end_turn`) and a cancel's force-cancel grace
+ *  (`cancelled`, thirty seconds there, at once here). */
+const drainSwallowed = (how: "end_turn" | "cancelled"): void => {
+  const stuck = swallowed;
+  if (stuck === null) return;
+  swallowed = null;
+  respond(stuck.id, { stopReason: how });
+};
 
 /** The terminal the `run` verb last STARTED, as the fleet ref the create
  *  answered with — what `tell it <words>` speaks to. `null` until one is
@@ -1166,6 +1261,18 @@ const turn = async (
     endTurn(id);
     return;
   }
+  if (
+    text === "work on your own" ||
+    text === "work on your own and swallow it"
+  ) {
+    // ANSWERED FIRST, and the agent's own turn starts after: the turn kolu
+    // asked for is over before the one nobody asked for begins, which is the
+    // order the wrapped CLI does it in.
+    say("on it — and then I will keep going by myself");
+    endTurn(id);
+    startOwnTurn(text.endsWith("and swallow it"));
+    return;
+  }
   if (text === "refuse this") {
     refuse(id, "the model said no");
     return;
@@ -1564,8 +1671,11 @@ process.stdin.on("data", (chunk: string) => {
         continue;
       case "session/cancel":
         // Only the turn that waits for a cancel acts on one; every other turn
-        // here runs to its own end, as it always has.
+        // here runs to its own end, as it always has — except a swallowed
+        // prompt, which is what a cancel is FOR: the adapter answers it when
+        // its force-cancel grace runs out.
         awaitingCancel?.();
+        drainSwallowed("cancelled");
         continue;
       case "session/prompt": {
         writeFileSync(join(STORE, session), "");
@@ -1573,6 +1683,15 @@ process.stdin.on("data", (chunk: string) => {
         const whole = (message.params?.prompt ?? [])
           .map((block) => block.text ?? "")
           .join("\n");
+        // A MESSAGE SENT DURING THE AGENT'S OWN TURN is taken INTO that turn
+        // and held: what answers it (the turn's result, or nobody) is decided
+        // when the turn ends ({@link endOwnTurn}).
+        if (ownTurn !== null && tookIn === null) {
+          tookIn = message;
+          continue;
+        }
+        // ... and THE NEXT MESSAGE releases one nobody answered.
+        drainSwallowed("end_turn");
         // The turn that waits for the next prompt to ARRIVE hears it now —
         // BEFORE this prompt is queued, so a turn never hears its own — and
         // the prompt itself waits its turn behind it.

@@ -77,8 +77,9 @@ export interface WireLink {
   /** The branded, half-openable dispatch (see `../link.ts`). */
   readonly dispatch: SurfaceDispatch;
   /** Release the link's scope: interrupt the protocol fibers and close the
-   *  transport. Idempotent; after it, every call fails fast with the leg's own
-   *  transport error rather than parking on a dead protocol. */
+   *  transport. Idempotent. A call IN FLIGHT when it runs, and every call
+   *  after it, fails with the leg's own disposed error — never an interrupt,
+   *  and never parked on a dead protocol. */
   dispose(): Promise<void>;
 }
 
@@ -113,8 +114,9 @@ type FlatDispatch = (
  *
  *  `disposedError` is the OTHER channel, and it is split out because it is not a
  *  reading of anything: a call issued after {@link WireLink.dispose} never
- *  reached a protocol, so no transport reported. THIS function owns that fact —
- *  it owns `dispose` — and stamps it, so a leg cannot re-derive "was it
+ *  reached a protocol, and a call in flight when it ran was cut by the close,
+ *  not by a transport — so no transport reported. THIS function owns that fact
+ *  — it owns `dispose` — and stamps it, so a leg cannot re-derive "was it
  *  disposed?" from a `kind` field and cannot get the answer different from the
  *  bookkeeping that decided it. The leg supplies only the value, because the two
  *  legs' vocabularies are different classes. */
@@ -161,9 +163,18 @@ export async function openWireLink(opts: {
 
   let disposed = false;
 
-  /** Translate a call's cause into the leg's vocabulary. Three kinds arrive
-   *  here and exactly one is ours:
+  /** Translate a call's cause into the leg's vocabulary. Four kinds arrive
+   *  here and two are ours:
    *
+   *  - an INTERRUPT-ONLY cause after {@link WireLink.dispose} — closing the
+   *    link's scope interrupts the protocol fibers a call IN FLIGHT is waiting
+   *    on, and that interrupt surfaces here as the call's own cause. It is the
+   *    link being closed, so it ends the call with `disposedError` — the same
+   *    answer a call issued after the close gets — rather than an interrupt
+   *    the caller never asked for: a hold-open relay or a `retry` sees a
+   *    failure, and an interrupt walks straight past both. A caller's OWN
+   *    interruption never reaches this handler (an interrupted fiber does not
+   *    run `catchCause`), so a torn-down subscriber stays torn down.
    *  - a FAILURE carrying `RpcClientError` — the transport channel: mapped.
    *  - a DEFECT carrying `Socket.SocketError` — also the transport channel,
    *    only arriving as a defect because Effect's socket protocol `orDie`s a
@@ -173,8 +184,12 @@ export async function openWireLink(opts: {
    *    consumer can narrow (it would crash a Promise-edge caller instead of
    *    failing its call).
    *  - anything else — a member's DECLARED tagged error, an undeclared
-   *    handler defect, an interrupt: passed through UNTOUCHED (D4). */
+   *    handler defect, an interrupt on a link still open: passed through
+   *    UNTOUCHED (D4). */
   const rescue = (cause: Cause.Cause<unknown>): Cause.Cause<unknown> => {
+    if (disposed && Cause.hasInterruptsOnly(cause)) {
+      return Cause.fail(opts.disposedError());
+    }
     const failure = Cause.findError(cause);
     if (Result.isSuccess(failure)) {
       return isRpcClientError(failure.success)
@@ -336,7 +351,7 @@ export async function duplexWireLink(opts: {
     disposedError: () =>
       new SurfaceStdioTransportClosed({
         death: "disposed",
-        reason: `${opts.describe} link disposed; request not sent`,
+        reason: `${opts.describe} link disposed by its owner`,
       }),
   });
 

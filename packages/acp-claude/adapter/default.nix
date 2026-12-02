@@ -1,6 +1,6 @@
 # WHAT BOTH PRODUCTS MUST AGREE ABOUT THIS ADAPTER — the facts, in one place.
 #
-# The npm shim, the two patches over it, and the names the derivation needs are
+# The npm shim, the patches over it, and the names the derivation needs are
 # all facts about WHICH Claude ACP adapter is pinned. kolu bakes one into
 # padi's wrapper and olai bakes the same version into its own, and a second copy
 # of this file is a second answer to "which adapter" that nothing compares —
@@ -44,7 +44,7 @@ in
    *  checked in beside the lockfile it was computed from. */
   npmDepsHash = "sha256-+9kyd25sTLvzZElWarbWBPqplLjJqfSse0RIIV4yU2M=";
 
-  /** BOTH patches, as a directory: the builder sorts what it finds and applies
+  /** THE PATCHES, as a directory: the builder sorts what it finds and applies
    *  each with `patch -p1 -F0`. A directory with no `.patch` in it fails the
    *  eval rather than answering the empty list — see `./patches/README.md`. */
   patches = ./patches;

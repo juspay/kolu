@@ -2,6 +2,7 @@
   "index.ts": {
     "exports": [
       "Change",
+      "Clock",
       "Harness",
       "HarnessChange",
       "HarnessOptions",
@@ -37,6 +38,7 @@
   },
   "conversation.ts": {
     "exports": [
+      "Clock",
       "Harness",
       "HarnessChange",
       "HarnessOptions",
@@ -65,6 +67,7 @@
       "busySince",
       "called",
       "cancel",
+      "clock",
       "commands",
       "configDir",
       "cwd",
@@ -110,6 +113,7 @@
       "state",
       "steers",
       "stop",
+      "stuck",
       "taught",
       "teaching",
       "terminals",
