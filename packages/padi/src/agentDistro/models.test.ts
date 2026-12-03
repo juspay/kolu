@@ -36,7 +36,8 @@ import { composeSpawnInput, setSpawnServerVersion } from "../ptyHost/index.ts";
 import { readShellEnv, ShellEnvUnreadable } from "../ptyHost/shellEnv.ts";
 import { agentDistroSettingStore } from "./agentDistro.ts";
 import { __setAgentDistroBakeForTest, type AgentDistroBake } from "./bake.ts";
-import { listAgentModels, runAgentLaunch, runAgentModels } from "./models.ts";
+import { listAgentModels } from "./modelList.ts";
+import { runAgentLaunch, runAgentModels } from "./models.ts";
 
 setSpawnServerVersion("9.9.9-test");
 

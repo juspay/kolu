@@ -45,11 +45,8 @@ import {
   AgentLaunchUnavailable,
   AgentModelsUnavailable,
 } from "@kolu/padi-client/surface";
-import { Effect } from "effect";
 import { cleanEnv } from "kolu-pty";
 import { log } from "../log.ts";
-import { terminalShellEnv } from "../ptyHost/index.ts";
-import { ShellEnvUnreadable } from "../ptyHost/shellEnv.ts";
 import {
   endProcessGroup,
   GROUP_GRACE_MS,
@@ -67,7 +64,7 @@ const LAUNCH_TIMEOUT_MS = 30_000;
 
 /** How this host is named in its own refusal: padi does not know what the
  *  person calls it, and the asker does. */
-const HERE = "this host";
+export const HERE = "this host";
 
 /** THE MOST OF A RUN'S OWN OUTPUT KOLU KEEPS — in the daemon's log and in the
  *  words a refusal carries. The run holds the environment the person's
@@ -84,55 +81,6 @@ const capOutput = (text: string): string =>
   text.length <= OUTPUT_CAP
     ? text
     : `${text.slice(0, OUTPUT_CAP)}… (${text.length} characters in all)`;
-
-/** `harness`'s models on this host, asked from `cwd` in the environment a new
- *  terminal there gets. Interrupting the Effect — the caller withdrew the
- *  question — ends the list run and what it started, and is not a failure. */
-export const listAgentModels = (input: {
-  readonly harness: string;
-  readonly cwd: string;
-}): Effect.Effect<AgentModels, unknown> =>
-  Effect.gen(function* () {
-    const assessed = assessAgentDistro(agentDistroSettingStore.get());
-    if (assessed.kind !== "ready")
-      return yield* Effect.fail(
-        new AgentModelsUnavailable({
-          harness: input.harness,
-          why: agentsNotReadyWords(assessed, HERE),
-        }),
-      );
-    // A package that cannot be asked is never run — nor is the shell asked
-    // for an environment nothing will use.
-    const cannot = cannotAsk(assessed.layer.bundle);
-    if (cannot !== undefined)
-      return yield* Effect.fail(
-        new AgentModelsUnavailable({ harness: input.harness, why: cannot }),
-      );
-    const env = yield* terminalShellEnv({
-      cwd: input.cwd,
-      agents: assessed.layer,
-    }).pipe(
-      Effect.mapError((err: unknown) =>
-        err instanceof ShellEnvUnreadable
-          ? new AgentModelsUnavailable({
-              harness: input.harness,
-              why: err.message,
-            })
-          : err,
-      ),
-    );
-    return yield* Effect.tryPromise({
-      try: (signal) =>
-        runAgentModels({
-          bundle: assessed.layer.bundle,
-          cwd: input.cwd,
-          env,
-          harness: input.harness,
-          signal,
-        }),
-      catch: (err: unknown) => err,
-    });
-  });
 
 /** How `harness`'s launch takes a model on this host. */
 export function agentModelLaunch(input: {
@@ -158,7 +106,7 @@ export function agentModelLaunch(input: {
  *  the flag for a launch, so it is never run), and one whose answers file is
  *  there and names nothing is BROKEN ({@link AgentPackageUnreadable}) — only
  *  the first is something a person waits out. */
-function cannotAsk(bundle: string): string | undefined {
+export function cannotAsk(bundle: string): string | undefined {
   let answers: ReadonlyArray<string>;
   try {
     answers = packageAnswers(bundle);

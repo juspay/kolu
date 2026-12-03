@@ -69,7 +69,8 @@ import {
   onAgentDistroReport,
   onAgentDistroSettingWrite,
 } from "./agentDistro/agentDistro.ts";
-import { agentModelLaunch, listAgentModels } from "./agentDistro/models.ts";
+import { agentModelLaunch } from "./agentDistro/models.ts";
+import { listAgentModels, modelListStream } from "./agentDistro/modelList.ts";
 import { agentDistroBake } from "./agentDistro/bake.ts";
 import { createEventSeq } from "./attention/eventSeq.ts";
 import { createFleetGate, setServingFleetGate } from "./attention/fleetGate.ts";
@@ -782,6 +783,12 @@ export function buildPadiSurfaceDeps(deps: {
       branchCheckout: {
         source: ({ repoPath, branch }) =>
           branchCheckoutStream({ repoPath, branch }, log),
+      },
+      // THE SETUP FORM'S MODEL LIST (7.18) — remembered per harness, folder
+      // and layer, shown at once and checked again on every open. See
+      // `./agentDistro/modelList.ts`.
+      agentDistroModelList: {
+        source: ({ harness, cwd }) => modelListStream({ harness, cwd }),
       },
       // The per-subscriber terminal byte stream — snapshot-first frame, then
       // live output, with the shipped overflow re-attach (#1591) riding on

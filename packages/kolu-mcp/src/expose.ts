@@ -221,6 +221,11 @@ export const KOLU_MCP_DENIED: readonly { member: string; reason: string }[] = [
     reason:
       "how a harness takes a model is read by kolu itself when `lifecycle_create` starts a planner or implementor off the work's answers — an agent holding it would only be back to writing the flags",
   },
+  {
+    member: "agentDistroModelList",
+    reason:
+      "the setup form's own live list: a stream of a remembered list being checked. An agent has no form to draw it in, and the one-shot `agentDistro.models` it would be a second spelling of is already kolu's, not the Conductor's",
+  },
   { member: "lifecycle.resize", reason: "layout policy the canvas owns" },
   {
     member: "chrome.setTheme",

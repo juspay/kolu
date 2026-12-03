@@ -901,8 +901,23 @@ export * from "./transcriptSchema.ts";
  *  `programNotifications`: the latest bell or OSC 9 / 99 / 777 message of
  *  each terminal that ran no agent when it arrived, stamped with padi's
  *  clock, from kaval's 9.2 `programNotification` stream. A member added, the
- *  1.2 `hostInventory` / 7.13 `branchCheckout` class: a minor. */
-export const PADI_SURFACE_VERSION = "7.17";
+ *  1.2 `hostInventory` / 7.13 `branchCheckout` class: a minor.
+ *
+ *  7.18 (additive · minor) — THE FORM'S MODEL LIST, REMEMBERED AND CHECKED.
+ *  A new STREAM, `agentDistroModelList` (`{ harness, cwd }` →
+ *  {@link AgentModelListFrameSchema}): padi remembers the last list it READ
+ *  for a harness, folder and agent layer, so a form opens on it at once and
+ *  checks it again in the background on every open. Frames name their state:
+ *  `asking` (nothing remembered), `checking` (the remembered list), `read` (a
+ *  list just read), and `failed` (the host's words; the remembered list is
+ *  kept for the next open). The form counts its own check's seconds, so no
+ *  frame carries a stamp: a host's clock is not the browser's.
+ *  `agentDistro.models` still answers a list read NOW — it never answers the
+ *  remembered one — and what it reads is remembered. The memory is padi's and
+ *  its alone: a process restart starts empty. A member added — the
+ *  `pullRequest` class: a minor.
+ */
+export const PADI_SURFACE_VERSION = "7.18";
 
 /** The `version` cell payload — padi's self-declared surface contract version. */
 export const PadiVersionSchema = Schema.Struct({
@@ -914,6 +929,40 @@ export type PadiVersion = typeof PadiVersionSchema.Type;
 export const DEFAULT_PADI_VERSION: PadiVersion = {
   contractVersion: PADI_SURFACE_VERSION,
 };
+
+/** ONE FRAME OF THE FORM'S LIVE MODEL LIST — the state of padi's remembered
+ *  list for a harness, folder and agent layer:
+ *
+ *  - `asking`: nothing remembered, a check started now;
+ *  - `checking`: a remembered list, being checked;
+ *  - `read`: a list just read (and remembered for the next open);
+ *  - `failed`: the check failed, in the host's own words. The remembered list
+ *    is not erased; the next open offers it again.
+ *
+ *  No frame carries a stamp: the form counts the seconds of its own attempt,
+ *  and a host's clock is not the browser's.
+ *
+ *  Snapshot-then-changes: the first frame is the state as it stands, and a
+ *  layer change re-emits the new key's snapshot. DELTA/fail-through: a replayed
+ *  late frame would describe another key's check. */
+export const AgentModelListFrameSchema = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("asking"),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("checking"),
+    models: AgentModelsSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("read"),
+    models: AgentModelsSchema,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("failed"),
+    why: Schema.String,
+  }),
+]);
+export type AgentModelListFrame = typeof AgentModelListFrameSchema.Type;
 
 // ── Identity (padi's own build commit · surfaceVersion · boot time) ───────
 
@@ -2814,6 +2863,18 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
       }),
       outputSchema: BranchCheckoutSchema,
     },
+    /** THE SETUP FORM'S MODEL LIST, REMEMBERED AND CHECKED (7.18) — see
+     *  {@link AgentModelListFrameSchema}. The list is remembered per harness,
+     *  folder and agent layer; a subscription opens on the remembered one and
+     *  starts a check that every asker of the key joins. A layer change moves
+     *  the stream to the new key. */
+    agentDistroModelList: {
+      inputSchema: Schema.Struct({
+        harness: Schema.String,
+        cwd: Schema.String,
+      }),
+      outputSchema: AgentModelListFrameSchema,
+    },
     /** The per-subscriber terminal byte stream — snapshot (serialized screen)
      *  as the first frame, then live output, 1:1 through each hop. DELTA/
      *  fail-through: the scrollback snapshot is ONLY ever the first frame of a
@@ -3220,6 +3281,10 @@ export const PADI_FORWARDING_POLICY = {
   pullRequest: "value",
   // ... and so is a branch's checkout: every frame is the whole answer.
   branchCheckout: "value",
+  // The form's model list is a DELTA member: its first frame is the state of
+  // the key the subscription asked about, so a rebind must re-run and snapshot
+  // rather than replay a late frame that may belong to another key's check.
+  agentDistroModelList: "delta",
   // events
   terminalExit: "value",
   // procedure namespaces
