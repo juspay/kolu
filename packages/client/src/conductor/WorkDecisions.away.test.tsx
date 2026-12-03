@@ -144,4 +144,25 @@ describe("the Setup line", () => {
     );
     expect(drained()).toEqual([]);
   });
+
+  it("draws the decision in its own section, not among the other decisions", () => {
+    const decided = askWhileAway(setUp(), {
+      ask: "held",
+      questions: [plan],
+      since: at(5),
+      at: at(10),
+    });
+    const card = mount(decided.work);
+    const section = card.querySelector('[data-testid="work-decided"]');
+    expect(section?.textContent).toContain("Plan approval");
+    expect(section?.textContent).toContain("Approve");
+    expect(section?.textContent).toContain("It covers the request.");
+    expect(
+      section?.querySelector('[data-testid="decided-row"][data-unread="true"]'),
+    ).not.toBeNull();
+    // Nothing is drawn twice: the Conductor's decision is not one of the
+    // card's other rows.
+    expect(card.querySelector('[data-testid="work-decision"]')).toBeNull();
+    expect(drained()).toEqual([]);
+  });
 });

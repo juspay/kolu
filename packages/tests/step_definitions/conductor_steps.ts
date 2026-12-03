@@ -5724,18 +5724,30 @@ Then(
 );
 
 /** A DECISION THE CONDUCTOR MADE ITSELF: recorded like any other, but
- *  sourced `away` and wearing the tag that says so, so a person reading the
- *  card months later knows nobody was asked. */
+ *  sourced `away`, so it is drawn in the card's own “Decided for you”
+ *  section — every one, unread first, never cut to the latest three. A person
+ *  reading the card months later knows nobody was asked. */
 Then(
   "the work's decisions should include {string} decided while away",
   async function (this: KoluWorld, text: string) {
-    await waitForDecision(this, text, '[data-from="away"]', "while away");
-    await waitForDecision(
-      this,
-      "decided while away",
-      '[data-from="away"]',
-      "while away",
-    );
+    const putBack = await pickToRead(this);
+    await pollFor({
+      observe: async () =>
+        this.page
+          .locator(`${WORK_COLUMN} [data-testid="decided-row"]`)
+          .evaluateAll((all) =>
+            all.map((one) =>
+              (one.textContent ?? "").replace(/\s+/g, " ").trim(),
+            ),
+          ),
+      isDone: (read) => read.some((one) => one.includes(text)),
+      timeoutMs: POLL_TIMEOUT,
+      onTimeout: (read, ms) =>
+        new Error(
+          `no decision made for you reads ${JSON.stringify(text)} after ${ms}ms; the card holds ${JSON.stringify(read)}`,
+        ),
+    });
+    await putBack();
   },
 );
 

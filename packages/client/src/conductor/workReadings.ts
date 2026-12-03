@@ -1157,9 +1157,15 @@ export function setupLine(work: Work): ReadonlyArray<SetupPart> {
 }
 
 /** EVERY OTHER DECISION — the questions put about the work, in the order
- *  they were put. A card shows the latest three. */
+ *  they were put, leaving out the ones the Conductor decided itself: those
+ *  are the card's “Decided for you” section, which lists every one (and says
+ *  whether it has been read). A card shows the latest three of these. */
 export function otherDecisions(work: Work): ReadonlyArray<DecisionRow> {
-  return decisionRows(work).filter((row) => row.topic.kind === "work");
+  return decisionRows(work).filter(
+    (row) =>
+      row.topic.kind === "work" &&
+      !Option.exists(row.from, (from) => from === "away"),
+  );
 }
 
 /** The hour and minute an event or a decision carries — the one clock

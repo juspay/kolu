@@ -13,7 +13,7 @@
 
 import { Option } from "effect";
 import type { MadeForYou } from "kolu-work";
-import { type Component, createSignal, For, Show } from "solid-js";
+import { type Component, createMemo, createSignal, For, Show } from "solid-js";
 import { useConductor } from "./useConductor";
 import { useWorkAt } from "./useWorks";
 import { clockOf, outcomeWords } from "./workReadings";
@@ -28,14 +28,15 @@ const DecidedRow: Component<{
   const [opened, setOpened] = createSignal(false);
   const conductor = useConductor();
   // HOW THE WORK STANDS, for the board's row: `open` is the item's own
-  // reading, and how it ended is the work record's. Read once at mount: a
-  // work that ends re-publishes its records, so the row is built again.
-  const record = useWorkAt(props.item.work);
+  // reading, and how it ended is the work record's. In a memo, as every
+  // read of the works store is: the row is a component body.
+  const record = createMemo(() => useWorkAt(props.item.work));
   const picks = () => props.item.picked.split(" · ");
   const stands = () => {
     if (props.item.open) return "in progress";
-    return record?.state.kind === "ended"
-      ? outcomeWords(record.state.outcome)
+    const one = record();
+    return one?.state.kind === "ended"
+      ? outcomeWords(one.state.outcome)
       : "finished";
   };
   return (

@@ -1448,12 +1448,17 @@ describe("a decision the Conductor made while you were away", () => {
     );
   });
 
-  it("carries `away` on the card's row, with the answer as recorded", () => {
+  it("carries `away` on the decision's row, and keeps it out of the card's other rows", () => {
     const row = decisionRows(night).find((one) => one.topic.kind === "work");
     expect(row?.from).toEqual(Option.some("away"));
     expect(row?.label).toBe("Plan approval");
     expect(answerWords(own)).toBe(
       "Approve · It covers every point of the request.",
+    );
+    // ... and the card's own list is the person's decisions: the Conductor's
+    // are drawn in the “Decided for you” section, so nothing is drawn twice.
+    expect(otherDecisions(night).map((one) => one.label)).not.toContain(
+      "Plan approval",
     );
   });
 

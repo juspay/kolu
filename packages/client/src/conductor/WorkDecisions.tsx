@@ -7,11 +7,17 @@
  *  from as data. Every other decision is one line too — `label — answer`, cut
  *  with an ellipsis — and a press on it shows the question in full, when it
  *  was answered and where from. They outlive the end: a work stopped and
- *  opened again still says what was decided about it. */
+ *  opened again still says what was decided about it.
+ *
+ *  BESIDE THEM, its own section: **Decided for you** — every question the
+ *  Conductor answered itself while the human was away, unread first and never
+ *  cut, with the read mark the human sets. Those decisions are NOT among the
+ *  rows above: one item is drawn in one place. */
 
 import { Option } from "effect";
-import type { Work } from "kolu-work";
+import { type MadeForYou, madeForYouOf, type Work, workIdOf } from "kolu-work";
 import { type Component, createMemo, createSignal, For, Show } from "solid-js";
+import DecidedRow from "./DecidedRow";
 import { sameEach } from "../sameItems";
 import {
   answerSource,
@@ -27,9 +33,13 @@ import {
 /** How many of the other decisions a card shows before "all N". */
 const DECISIONS_SHOWN = 3;
 
-/** The card's two folds, compared row by row. */
+/** The card's folds, compared row by row. */
 const sameDecisionRows = sameEach(sameDecisionRow);
 const sameSetupParts = sameEach(sameSetupPart);
+/** ... and its decided items, by what each says — the read mark included. */
+const sameDecided = sameEach<MadeForYou>(
+  (one, other) => JSON.stringify(one) === JSON.stringify(other),
+);
 
 const WorkDecisions: Component<{ work: Work }> = (props) => {
   // THE SETUP LINE, gated the same way and for the same reason: its parts
@@ -44,6 +54,19 @@ const WorkDecisions: Component<{ work: Work }> = (props) => {
   const others = createMemo(() => otherDecisions(props.work), {
     equals: sameDecisionRows,
   });
+  // WHAT WAS DECIDED FOR THE HUMAN ON THIS WORK — every one, never cut to
+  // three, UNREAD FIRST so what is still to read is at the top of the
+  // section. The card's own rows; the board's group lists the same items.
+  const decided = createMemo(
+    () => {
+      const items = madeForYouOf(workIdOf(props.work.key), props.work);
+      return [
+        ...items.filter((one) => one.read.kind === "unread"),
+        ...items.filter((one) => one.read.kind === "read"),
+      ];
+    },
+    { equals: sameDecided },
+  );
   /** Every decision out, rather than the latest three. Dies with the open
    *  card, as the card's own view does. */
   const [all, setAll] = createSignal(false);
@@ -136,19 +159,6 @@ const WorkDecisions: Component<{ work: Work }> = (props) => {
                     <span class="min-w-0 flex-1 truncate text-fg">
                       — {row.answer}
                     </span>
-                    {/* A DECISION NOBODY WAS ASKED wears a tag of its own on
-                        the row, not only in its detail: a person scanning
-                        the card must be able to tell at a glance which of
-                        these they made and which the Conductor made for
-                        them. */}
-                    <Show when={Option.getOrUndefined(row.from) === "away"}>
-                      <span
-                        data-testid="work-decision-away"
-                        class="shrink-0 rounded-sm border border-edge px-1 text-[0.58rem] text-fg-3"
-                      >
-                        decided while away
-                      </span>
-                    </Show>
                   </button>
                   <Show when={opened().has(row.id)}>
                     <div
@@ -190,6 +200,17 @@ const WorkDecisions: Component<{ work: Work }> = (props) => {
               {all() ? `latest ${DECISIONS_SHOWN}` : `all ${others().length}`}
             </button>
           </Show>
+        </section>
+      </Show>
+
+      <Show when={decided().length > 0}>
+        <section data-testid="work-decided" class="mt-2.5">
+          <h4 class="m-0 font-mono text-[0.58rem] uppercase tracking-[0.1em] text-fg-3">
+            Decided for you
+          </h4>
+          <ul class="m-0 mt-1 flex list-none flex-col gap-1.5 p-0">
+            <For each={decided()}>{(one) => <DecidedRow item={one} />}</For>
+          </ul>
         </section>
       </Show>
     </>
