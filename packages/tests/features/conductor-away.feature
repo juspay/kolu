@@ -90,9 +90,13 @@ Feature: Away — the Conductor decides what it can while you are gone
     And I open the work column
     Then the Decided-for-you list should show "Retry strategy" to read
     And the conductor tab should say 1 to read
+    And I dismiss the tip
+    And I capture the conductor's "decided for you" as "pr2470-decided-unread"
     When I mark "Retry strategy" read
     Then the Decided-for-you list should have nothing to read
     And the conductor tab should show no to-read mark
+    And I dismiss the tip
+    And I capture the conductor's "decided for you" as "pr2470-decided-read"
     When I reload the page and wait for ready
     And I enter conductor mode
     And I open the work column

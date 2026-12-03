@@ -37,7 +37,16 @@ const REGION: Record<string, string> = {
   conductor: '[data-testid="conductor-pane"]',
   chat: '[data-testid="conductor-chat"]',
   "work column": '[data-testid="work-column"]',
+  "decided for you": '[data-testid="decided-for-you"]',
 };
+
+/** The tip banner floats over the top of whatever is under it, so a still of
+ *  something up there would carry the tip instead of the change. A scenario
+ *  that shoots such a region puts it away first. */
+When("I dismiss the tip", async function (this: KoluWorld) {
+  const dismiss = this.page.locator('[data-testid="tip-banner-dismiss"]');
+  if ((await dismiss.count()) > 0) await dismiss.click();
+});
 
 async function shoot(
   world: KoluWorld,
