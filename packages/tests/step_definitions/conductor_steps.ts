@@ -5749,6 +5749,38 @@ When("I mark {string} read", async function (this: KoluWorld, text: string) {
   await row.locator('[data-testid="decided-read"]').click();
 });
 
+/** A ROW OPENED — the whole question, the options, and the hand-over it
+ *  caused, where the row was. */
+When(
+  "I open the decided row {string}",
+  async function (this: KoluWorld, text: string) {
+    const row = this.page
+      .locator(
+        `${WORK_COLUMN} [data-testid="decided-row"]:has-text(${JSON.stringify(text)})`,
+      )
+      .first();
+    await row.locator("button[aria-expanded]").click();
+  },
+);
+
+When("I open the read decisions", async function (this: KoluWorld) {
+  const fold = this.page.locator(
+    `${WORK_COLUMN} [data-testid="decided-read-fold"][aria-expanded="false"]`,
+  );
+  if ((await fold.count()) > 0) await fold.click();
+});
+
+/** BACK TO THE BOARD — the works column's own way back while a work is
+ *  picked. */
+When("I go back to all work", async function (this: KoluWorld) {
+  const back = this.page.locator(`${WORK_COLUMN} ${ALL_WORK}`);
+  if ((await back.count()) > 0) await back.click();
+});
+
+When("I open the work's details", async function (this: KoluWorld) {
+  await openWorkDetails(this);
+});
+
 /** THE QUIET COUNT on the Conductor's tab — outlined and neutral, never the
  *  needs-you violet: nothing waits on you, there is something to read. */
 Then(

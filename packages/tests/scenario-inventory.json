@@ -14143,6 +14143,30 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "38f7946f7e937a7a80e1843f3eb1a3870beab491"
+    },
+    {
+      "revisionId": "revision-a940f1e5a9be6b049c8f",
+      "scenarioKey": "scenario-92d1cd5c20f39b7f92f4",
+      "feature": "features/conductor-away.feature",
+      "scenario": "Turning Away off writes one summary of what happened",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "f7e7b24fcc3d70b9a17d280702b67998c42e07dbdbc3c87df3a43dee96ee723f",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "82e9948012c6e1667fadbd1c8a73062f4e812cf4"
+    },
+    {
+      "revisionId": "revision-e31ba9631b486ad3968a",
+      "scenarioKey": "scenario-dd165d2998cdab2d94f8",
+      "feature": "features/conductor-away.feature",
+      "scenario": "What the Conductor decided is listed for you to read back, and the mark stays",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "aefc1280da5d1fb6f1b9612a0efc27e3df68870e09c1e66346d69f22df572ea9",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "82e9948012c6e1667fadbd1c8a73062f4e812cf4"
     }
   ]
 }

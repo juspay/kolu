@@ -469,14 +469,21 @@ export const decideOwn = (
   );
 };
 
+/** WHAT MARKING CAME TO: the work it became — the same reference when nothing
+ *  moved — or the ids that name no decision the Conductor made for the
+ *  human. */
+export type OwnDecisionsMarked =
+  | { readonly kind: "marked"; readonly work: Work }
+  | { readonly kind: "refused"; readonly decisions: ReadonlyArray<string> };
+
 /** THE HUMAN MARKED DECISIONS MADE FOR THEM READ, or unread again — the one
  *  thing that moves `read`, and the one that moves nothing else: no event is
- *  appended and nobody is woken. `decisions` are decision ids, and every one
- *  must name a decision the Conductor itself made; none when any does not,
- *  so a stray id cannot half-apply a mark. Marking one already read keeps
- *  its first `at` — the moment it was first read — and when nothing changes
- *  the work comes back as the SAME reference, so the caller can write
- *  nothing. An ended work can be marked like one in progress. */
+ *  appended and nobody is woken. Every id must name a decision the Conductor
+ *  itself made; the ids that do not are answered back and nothing is
+ *  half-applied. Marking one already read keeps its first `at` — the moment
+ *  it was first read — and when nothing changes the work comes back as the
+ *  SAME reference, so the caller can write nothing. An ended work can be
+ *  marked like one in progress. */
 export const markOwnDecisions = (
   work: Work,
   marked: {
@@ -484,14 +491,12 @@ export const markOwnDecisions = (
     readonly to: "read" | "unread";
     readonly at: string;
   },
-): Option.Option<Work> => {
+): OwnDecisionsMarked => {
   const ids = new Set(marked.decisions);
-  const named = new Set(
-    work.decisions
-      .filter((one) => ids.has(one.id) && isOwnDecision(one))
-      .map((one) => one.id),
+  const refused = marked.decisions.filter(
+    (id) => !work.decisions.some((one) => one.id === id && isOwnDecision(one)),
   );
-  if ([...ids].some((id) => !named.has(id))) return Option.none();
+  if (refused.length > 0) return { kind: "refused", decisions: refused };
   let changed = false;
   const decisions = work.decisions.map((one): Decision => {
     if (!ids.has(one.id) || !isOwnDecision(one)) return one;
@@ -507,7 +512,7 @@ export const markOwnDecisions = (
     changed = true;
     return { ...one, answer: { ...one.answer, read: { kind: "unread" } } };
   });
-  return Option.some(changed ? { ...work, decisions } : work);
+  return { kind: "marked", work: changed ? { ...work, decisions } : work };
 };
 
 /** ... AND THE WORK'S PULL REQUEST IS HANDED OVER ON GREEN: a settled

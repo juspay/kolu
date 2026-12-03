@@ -18,8 +18,11 @@ import {
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { render } from "@solidjs/web";
 import { flush } from "solid-js";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import WorkDecisions from "./WorkDecisions";
+
+const NOW = Date.UTC(2026, 10, 20, 23, 0, 0);
+vi.mock("../ui/shown", () => ({ useShownClock: () => () => NOW }));
 
 const at = (minute: number): string =>
   new Date(Date.UTC(2026, 10, 20, 22, minute)).toISOString();

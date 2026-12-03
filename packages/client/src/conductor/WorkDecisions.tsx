@@ -15,7 +15,7 @@
  *  rows above: one item is drawn in one place. */
 
 import { Option } from "effect";
-import { type MadeForYou, madeForYouOf, type Work, workIdOf } from "kolu-work";
+import { madeForYouOf, type Work, workIdOf } from "kolu-work";
 import { type Component, createMemo, createSignal, For, Show } from "solid-js";
 import DecidedRow from "./DecidedRow";
 import { sameEach } from "../sameItems";
@@ -26,6 +26,7 @@ import {
   clockOf,
   otherDecisions,
   sameDecisionRow,
+  sameMadeForYou,
   sameSetupPart,
   setupLine,
 } from "./workReadings";
@@ -36,10 +37,8 @@ const DECISIONS_SHOWN = 3;
 /** The card's folds, compared row by row. */
 const sameDecisionRows = sameEach(sameDecisionRow);
 const sameSetupParts = sameEach(sameSetupPart);
-/** ... and its decided items, by what each says — the read mark included. */
-const sameDecided = sameEach<MadeForYou>(
-  (one, other) => JSON.stringify(one) === JSON.stringify(other),
-);
+/** ... and its decided items, by the one reading of what each says. */
+const sameDecided = sameEach(sameMadeForYou);
 
 const WorkDecisions: Component<{ work: Work }> = (props) => {
   // THE SETUP LINE, gated the same way and for the same reason: its parts

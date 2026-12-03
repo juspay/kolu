@@ -1,9 +1,8 @@
 // @vitest-environment happy-dom
 /**
  * “DECIDED FOR YOU” ON THE WORKS BOARD — the unread ones under a count, the
- * read ones under a shut fold, and the human's mark moved through the one
- * verb that writes it. The list is the shared reading's; these cases pin what
- * the group does with it.
+ * read ones under a shut fold, the human's mark moved through the one verb
+ * that writes it, and the three actions each doing what the button says.
  */
 
 import { Option } from "effect";
@@ -16,6 +15,7 @@ import {
   madeForYouOf,
   markOwnDecisions,
   openWork,
+  type OwnDecisionsMarked,
   type Question,
   type WhenAway,
   type Work,
@@ -26,15 +26,20 @@ import { render } from "@solidjs/web";
 import { flush } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import DecidedForYou from "./DecidedForYou";
+import { composerDraftRequest } from "./drafts";
 
 const reading = vi.hoisted(() => ({ items: [] as readonly unknown[] }));
 const verbs = vi.hoisted(() => ({ markDecisions: vi.fn() }));
-vi.mock("./useWorks", () => ({
-  useMadeForYou: () => () => reading.items,
-  useWorkAt: () => undefined,
+const scope = vi.hoisted(() => ({
+  aboutWork: vi.fn(),
+  showAllChat: vi.fn(),
 }));
+const NOW = Date.UTC(2026, 10, 20, 23, 0, 0);
+vi.mock("./useWorks", () => ({ useMadeForYou: () => () => reading.items }));
 vi.mock("./useConductor", () => ({ useConductor: () => verbs }));
+vi.mock("./chatScope", () => scope);
 vi.mock("./workListing", () => ({ showWork: vi.fn(), decidedWanted: () => 0 }));
+vi.mock("../ui/shown", () => ({ useShownClock: () => () => NOW }));
 
 const at = (minute: number): string =>
   new Date(Date.UTC(2026, 10, 20, 22, minute)).toISOString();
@@ -48,8 +53,9 @@ const key = (branch: string) =>
     repoBy: { kind: "git" },
   }) as const;
 
-/** A work whose setup a PERSON answered — full, hand over on green. */
-const setUp = (branch: string): Work => {
+/** A work whose setup a PERSON answered — full, with the on-green answer
+ *  given. */
+const setUp = (branch: string, onGreen: "merge" | "hand-over"): Work => {
   const questions = [
     {
       id: "q-mode",
@@ -86,7 +92,7 @@ const setUp = (branch: string): Work => {
         kind: "answered",
         values: new Map([
           ["q-mode", ["full"]],
-          ["q-green", ["hand-over"]],
+          ["q-green", [onGreen]],
         ]),
       },
     },
@@ -118,6 +124,13 @@ const away = (work: Work, questions: ReadonlyArray<AboutWorkQuestion>): Work =>
     at: at(10),
   }).work;
 
+/** The work a mark made; a fixture that refuses fails loudly. */
+const markedWork = (marked: OwnDecisionsMarked): Work => {
+  if (marked.kind !== "marked")
+    throw new Error(`refused: ${marked.decisions.join(", ")}`);
+  return marked.work;
+};
+
 let dispose: (() => void) | undefined;
 afterEach(() => {
   dispose?.();
@@ -125,6 +138,8 @@ afterEach(() => {
   document.body.innerHTML = "";
   reading.items = [];
   verbs.markDecisions.mockClear();
+  scope.aboutWork.mockClear();
+  scope.showAllChat.mockClear();
 });
 
 const mount = (): HTMLElement => {
@@ -148,11 +163,11 @@ const drained = (): string[] =>
 
 describe("Decided for you", () => {
   it("draws an unread row under the count and a read one under the shut fold", () => {
-    const work = away(setUp("rename-the-badge"), [
+    const work = away(setUp("rename-the-badge", "hand-over"), [
       question("a", decide("Approve", "It covers the request.")),
       question("b", decide("Change it", "Too broad.")),
     ]);
-    const read = Option.getOrThrow(
+    const read = markedWork(
       markOwnDecisions(work, {
         decisions: ["b"],
         to: "read",
@@ -181,8 +196,27 @@ describe("Decided for you", () => {
     expect(drained()).toEqual([]);
   });
 
+  it("opens a row to the whole question, the picked option and the hand-over", () => {
+    const work = away(setUp("rename-the-badge", "merge"), [
+      question("a", decide("Approve", "It covers the request.")),
+    ]);
+    reading.items = madeForYouOf(workIdOf(key("rename-the-badge")), work);
+    const board = mount();
+    click(
+      board.querySelector('[data-testid="decided-row"] button[aria-expanded]'),
+    );
+    const detail = board.querySelector('[data-testid="decided-detail"]');
+    expect(detail?.textContent).toContain("Question a?");
+    expect(detail?.textContent).toContain("● Approve");
+    expect(detail?.textContent).toContain("picked by the Conductor");
+    expect(detail?.textContent).toContain(
+      "Because of this, kolu set the work to hand over on green",
+    );
+    expect(drained()).toEqual([]);
+  });
+
   it("marks a row read through the one verb, with its work and decision", () => {
-    const work = away(setUp("rename-the-badge"), [
+    const work = away(setUp("rename-the-badge", "hand-over"), [
       question("a", decide("Approve", "It covers the request.")),
     ]);
     const id = workIdOf(key("rename-the-badge"));
@@ -192,11 +226,26 @@ describe("Decided for you", () => {
     expect(verbs.markDecisions).toHaveBeenCalledWith(id, ["a"], "read");
   });
 
-  it("marks every unread row, one call per work", () => {
-    const badge = away(setUp("rename-the-badge"), [
+  it("marks a read row unread", () => {
+    const work = away(setUp("rename-the-badge", "hand-over"), [
       question("a", decide("Approve", "It covers the request.")),
     ]);
-    const login = away(setUp("fix-the-login"), [
+    const id = workIdOf(key("rename-the-badge"));
+    const read = markedWork(
+      markOwnDecisions(work, { decisions: ["a"], to: "read", at: at(20) }),
+    );
+    reading.items = madeForYouOf(id, read);
+    const board = mount();
+    click(board.querySelector('[data-testid="decided-read-fold"]'));
+    click(board.querySelector('[data-testid="decided-unread"]'));
+    expect(verbs.markDecisions).toHaveBeenCalledWith(id, ["a"], "unread");
+  });
+
+  it("marks every unread row, one call per work", () => {
+    const badge = away(setUp("rename-the-badge", "hand-over"), [
+      question("a", decide("Approve", "It covers the request.")),
+    ]);
+    const login = away(setUp("fix-the-login", "hand-over"), [
       question("b", decide("Change it", "Too broad.")),
     ]);
     const badgeId = workIdOf(key("rename-the-badge"));
@@ -212,9 +261,53 @@ describe("Decided for you", () => {
     expect(verbs.markDecisions).toHaveBeenCalledWith(loginId, ["b"], "read");
   });
 
+  it("drafts a reverse about the same work, and sends nothing", () => {
+    const work = away(setUp("rename-the-badge", "hand-over"), [
+      question("a", decide("Approve", "It covers the request.")),
+    ]);
+    const id = workIdOf(key("rename-the-badge"));
+    reading.items = madeForYouOf(id, work);
+    const board = mount();
+    click(board.querySelector('[data-testid="decided-reverse"]'));
+    expect(composerDraftRequest()?.text).toBe(
+      "About “Header a” on this work: while I was away, “Approve” was decided for me. I want this instead: ",
+    );
+    // The chat is pointed at the work the decision was on.
+    expect(scope.aboutWork).toHaveBeenCalledWith(id);
+  });
+
+  it("drafts a follow-up about a new piece of work, and shows the whole chat", () => {
+    const work = away(setUp("rename-the-badge", "hand-over"), [
+      question("a", decide("Approve", "It covers the request.")),
+    ]);
+    const id = workIdOf(key("rename-the-badge"));
+    reading.items = madeForYouOf(id, work);
+    const board = mount();
+    click(board.querySelector('[data-testid="decided-follow-up"]'));
+    expect(composerDraftRequest()?.text).toBe(
+      "Start a new piece of work that follows up on «rename-the-badge». There, “Header a: Approve” was decided for me, because “It covers the request.”. What I want done: ",
+    );
+    // NOT about this work: the request is for a new one, so the whole chat.
+    expect(scope.showAllChat).toHaveBeenCalled();
+  });
+
+  it("drafts a whole sentence for a follow-up with no reason", () => {
+    const work = away(setUp("rename-the-badge", "hand-over"), [
+      question("a", decide("Approve", "It covers the request.")),
+    ]);
+    const [one] = madeForYouOf(workIdOf(key("rename-the-badge")), work);
+    if (one === undefined) throw new Error("no item");
+    reading.items = [{ ...one, because: Option.none() }];
+    const board = mount();
+    click(board.querySelector('[data-testid="decided-follow-up"]'));
+    expect(composerDraftRequest()?.text).toBe(
+      "Start a new piece of work that follows up on «rename-the-badge». There, “Header a: Approve” was decided for me. What I want done: ",
+    );
+  });
+
   it("offers no Reverse on a finished work's row", () => {
     const ended = endWork(
-      away(setUp("rename-the-badge"), [
+      away(setUp("rename-the-badge", "hand-over"), [
         question("a", decide("Approve", "It covers the request.")),
       ]),
       { outcome: { kind: "stopped", by: "you" }, at: at(30) },
@@ -223,6 +316,9 @@ describe("Decided for you", () => {
     const board = mount();
     expect(board.querySelector('[data-testid="decided-row"]')).not.toBeNull();
     expect(board.querySelector('[data-testid="decided-reverse"]')).toBeNull();
+    expect(
+      board.querySelector('[data-testid="decided-row"]')?.textContent,
+    ).toContain("Stopped by you");
   });
 
   it("draws nothing when nothing was decided for you", () => {

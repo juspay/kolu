@@ -21,6 +21,10 @@ const world = vi.hoisted(() => ({
   moved: () => {},
 }));
 
+const unread = vi.hoisted(() => ({
+  value: (() => []) as () => readonly unknown[],
+}));
+
 vi.mock("./workFacts", async () => {
   // The factory is hoisted above this file's imports, so the primitive it
   // needs is reached from inside it.
@@ -64,7 +68,7 @@ vi.mock("./workFacts", async () => {
 vi.mock("./MemberPip", () => ({
   default: () => <span data-testid="member-pip-stub" />,
 }));
-vi.mock("./useWorks", () => ({ useUnreadDecisions: () => () => [] }));
+vi.mock("./useWorks", () => ({ useUnreadDecisions: () => unread.value }));
 vi.mock("../ui/shown", async (actual) => ({
   ...(await actual<typeof import("../ui/shown")>()),
   useShownClock: () => () => NOW,
@@ -72,7 +76,9 @@ vi.mock("../ui/shown", async (actual) => ({
 
 import WorkRail from "./WorkRail";
 import {
+  decidedWanted,
   isFinishedOpen,
+  pickedWork,
   pickWork,
   toggleFinished,
   unpickWork,
@@ -135,6 +141,7 @@ beforeEach(() => {
 afterEach(() => {
   dispose?.();
   root?.remove();
+  unread.value = () => [];
 });
 
 type Groups = {
@@ -314,5 +321,25 @@ describe("the works sidebar", () => {
     pickWork("a" as WorkId);
     flush();
     expect(el.querySelector('[data-testid="works-all"]')).not.toBeNull();
+  });
+
+  it("pins how much is decided for you, and goes back to all work", () => {
+    unread.value = () => [{}, {}];
+    world.facts.set("a", {
+      members: 0,
+      at: standing("agent", "Agents at work"),
+    });
+    pickWork("a" as WorkId);
+    const el = mount({ moving: [row("a", "CSV export")] });
+    const line = el.querySelector<HTMLElement>(
+      '[data-testid="works-rail-decided"]',
+    );
+    expect(line?.textContent).toContain("Decided for you");
+    expect(line?.textContent).toContain("2 to read");
+    const before = decidedWanted();
+    line?.click();
+    flush();
+    expect(decidedWanted()).toBe(before + 1);
+    expect(pickedWork()).toBeNull();
   });
 });

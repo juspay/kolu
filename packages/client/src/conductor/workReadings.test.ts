@@ -58,6 +58,7 @@ import {
   oneLine,
   otherDecisions,
   outcomeWords,
+  whenOf,
   repoName,
   SETUP_ROWS,
   setupLine,
@@ -1495,5 +1496,19 @@ describe("a decision the Conductor made while you were away", () => {
       (one) => one.key === "on-green",
     );
     expect(chosen?.setByKolu).toEqual(Option.none());
+  });
+});
+
+describe("when a decision was made", () => {
+  const now = new Date(2026, 11, 5, 9, 0, 0);
+  const at = (day: number, hour: number, minute: number): string =>
+    new Date(2026, 11, day, hour, minute).toISOString();
+
+  it("says today for today, yesterday for the day before, and the weekday otherwise", () => {
+    expect(whenOf(at(5, 3, 5), now)).toBe("today 03:05");
+    expect(whenOf(at(4, 23, 58), now)).toBe("yesterday 23:58");
+    // Days before that carry the day itself: a list spans works that ended
+    // days ago, where an hour alone would mislead.
+    expect(whenOf(at(2, 22, 15), now)).toBe("Wednesday 22:15");
   });
 });

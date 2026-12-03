@@ -38,15 +38,9 @@ const REGION: Record<string, string> = {
   chat: '[data-testid="conductor-chat"]',
   "work column": '[data-testid="work-column"]',
   "decided for you": '[data-testid="decided-for-you"]',
+  "conductor tab": '[data-testid="conductor-tab"]',
+  "work card": '[data-testid="works-picked"] [data-testid="work-card"]',
 };
-
-/** The tip banner floats over the top of whatever is under it, so a still of
- *  something up there would carry the tip instead of the change. A scenario
- *  that shoots such a region puts it away first. */
-When("I dismiss the tip", async function (this: KoluWorld) {
-  const dismiss = this.page.locator('[data-testid="tip-banner-dismiss"]');
-  if ((await dismiss.count()) > 0) await dismiss.click();
-});
 
 async function shoot(
   world: KoluWorld,
@@ -56,6 +50,12 @@ async function shoot(
   if (!process.env.KOLU_EVIDENCE) return;
   const selector = REGION[region];
   assert.ok(selector, `no evidence region is called ${JSON.stringify(region)}`);
+  // THE TIP BANNER floats over the top of whatever is under it, and a still
+  // of something up there would carry the tip instead of the change. Put it
+  // away as part of the shot, under the same switch, so an everyday run pays
+  // nothing and no scenario has to remember it.
+  const dismiss = world.page.locator('[data-testid="tip-banner-dismiss"]');
+  if ((await dismiss.count()) > 0) await dismiss.click();
   fs.mkdirSync(evidenceDir, { recursive: true });
   await world.page
     .locator(selector)

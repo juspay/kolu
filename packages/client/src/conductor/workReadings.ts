@@ -37,7 +37,9 @@ import {
   isAbout,
   isCheckEvent,
   isOnGreen,
+  isOwnDecision,
   isSettled,
+  type MadeForYou,
   type Membership,
   type NeedsYou,
   type OnGreen,
@@ -1162,11 +1164,16 @@ export function setupLine(work: Work): ReadonlyArray<SetupPart> {
  *  whether it has been read). A card shows the latest three of these. */
 export function otherDecisions(work: Work): ReadonlyArray<DecisionRow> {
   return decisionRows(work).filter(
-    (row) =>
-      row.topic.kind === "work" &&
-      !Option.exists(row.from, (from) => from === "away"),
+    (row) => row.topic.kind === "work" && !row.decisions.some(isOwnDecision),
   );
 }
+
+/** TWO READINGS OF ONE DECIDED ITEM are the same when they say the same thing
+ *  — the read mark, the work's standing and the picks included — so a work's
+ *  row memo holds its answer and the join beside it does not re-publish for a
+ *  record that moved elsewhere. */
+export const sameMadeForYou = (a: MadeForYou, b: MadeForYou): boolean =>
+  JSON.stringify(a) === JSON.stringify(b);
 
 /** The hour and minute an event or a decision carries — the one clock
  *  format a card speaks. */
@@ -1176,6 +1183,21 @@ export const clockOf = (at: string): string =>
     minute: "2-digit",
     hourCycle: "h23",
   });
+
+/** WHEN A DECISION WAS MADE, as the list says it: the clock alone for today,
+ *  **yesterday** for the day before, and the weekday otherwise — the list
+ *  spans works that ended days ago, where an hour alone would mislead. `now`
+ *  is the caller's clock, so the reading is tested by handing it one. */
+export function whenOf(at: string, now: Date): string {
+  const then = new Date(at);
+  const dayOf = (one: Date): number =>
+    new Date(one.getFullYear(), one.getMonth(), one.getDate()).getTime();
+  const days = Math.round((dayOf(now) - dayOf(then)) / 86_400_000);
+  const clock = clockOf(at);
+  if (days <= 0) return `today ${clock}`;
+  if (days === 1) return `yesterday ${clock}`;
+  return `${then.toLocaleDateString([], { weekday: "long" })} ${clock}`;
+}
 
 /** WHAT A MEMBER RUNS, for its row — `omp/Opus 5.5`. The harness is the one
  *  the setup chose for its role, else the agent kolu sees in the terminal;

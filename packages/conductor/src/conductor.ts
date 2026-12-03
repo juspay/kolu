@@ -171,7 +171,6 @@ import {
   type KoluChoices,
   type ModelChoices,
   keysToAsk,
-  isOwnDecision,
   koluKeysOf,
   markOwnDecisions,
   missingSetup,
@@ -2951,22 +2950,15 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
         to,
         at: nowIso(),
       });
-      if (Option.isNone(marked)) {
-        const stray = decisions.find(
-          (one) =>
-            !found.value.decisions.some(
-              (decision) => decision.id === one && isOwnDecision(decision),
-            ),
-        );
+      if (marked.kind === "refused")
         throw new WorkRefusal(
           "not-decided-for-you",
-          `«${found.value.title}» has no decision made for you with the id ${JSON.stringify(stray ?? decisions[0])} — only a question the Conductor answered while you were away can be marked read.`,
+          `«${found.value.title}» has no decision made for you with the id ${marked.decisions.map((one) => JSON.stringify(one)).join(", ")} — only a question the Conductor answered while you were away can be marked read.`,
         );
-      }
       // Nothing moved: the same work comes back, and writing it again would
       // be a save with nothing in it.
-      if (marked.value === found.value) return;
-      works.save(id, marked.value);
+      if (marked.work === found.value) return;
+      works.save(id, marked.work);
       works.changed();
     },
     rekeyWork: (id, root) => {

@@ -100,7 +100,7 @@ const DecidedForYou: Component = () => {
             </p>
           }
         >
-          <ul class="m-0 flex list-none flex-col gap-1.5 p-0">
+          <ul class="m-0 flex list-none flex-col divide-y divide-edge overflow-hidden rounded-xl border border-edge p-0">
             <For each={unread()}>
               {(one) => <DecidedRow item={one} onBoard />}
             </For>
@@ -117,7 +117,7 @@ const DecidedForYou: Component = () => {
             {readOpen() ? "▾" : "▸"} Read · {read().length}
           </button>
           <Show when={readOpen()}>
-            <ul class="m-0 mt-1.5 flex list-none flex-col gap-1.5 p-0">
+            <ul class="m-0 mt-1.5 flex list-none flex-col divide-y divide-edge overflow-hidden rounded-xl border border-edge p-0">
               <For each={read()}>
                 {(one) => <DecidedRow item={one} onBoard />}
               </For>

@@ -6,20 +6,21 @@
  *
  *  The same row is drawn on the works board (where it also says which work
  *  it was on, and how that work stands) and on the work's own card (where it
- *  is already obvious). The mark is the human's alone: it moves the work's
- *  record through `conductor.markDecisions`, so every device reads the one
- *  value.
+ *  is already obvious). Everything it says is read off the item; the mark is
+ *  the human's alone and moves the work's record through
+ *  `conductor.markDecisions`, so every device reads the one value.
  */
 
 import { Option } from "effect";
 import type { MadeForYou } from "kolu-work";
-import { type Component, createMemo, createSignal, For, Show } from "solid-js";
+import { type Component, createSignal, For, Show } from "solid-js";
+import { useShownClock } from "../ui/shown";
 import { aboutWork, showAllChat } from "./chatScope";
 import { putDraftInComposer } from "./drafts";
 import { setPhoneView } from "./phoneView";
 import { useConductor } from "./useConductor";
-import { useWorkAt } from "./useWorks";
-import { clockOf, outcomeWords } from "./workReadings";
+import { ACTION } from "./WorkCardActions";
+import { outcomeWords, whenOf } from "./workReadings";
 import { showWork } from "./workListing";
 
 const DecidedRow: Component<{
@@ -30,29 +31,22 @@ const DecidedRow: Component<{
 }> = (props) => {
   const [opened, setOpened] = createSignal(false);
   const conductor = useConductor();
-  // HOW THE WORK STANDS, for the board's row: `open` is the item's own
-  // reading, and how it ended is the work record's. In a memo, as every
-  // read of the works store is: the row is a component body.
-  const record = createMemo(() => useWorkAt(props.item.work));
-  const picks = () => props.item.picked.split(" · ");
-  const stands = () => {
-    if (props.item.open) return "in progress";
-    const one = record();
-    return one?.state.kind === "ended"
-      ? outcomeWords(one.state.outcome)
-      : "finished";
-  };
+  // "TODAY", "YESTERDAY" AND A WEEKDAY need a clock, and the one the board's
+  // clocks read moves once a minute: a row mounted before midnight says
+  // "yesterday" after it.
+  const now = useShownClock();
+  const when = (at: string): string => whenOf(at, new Date(now()));
   return (
     <li
       data-testid="decided-row"
       data-unread={props.item.read.kind === "unread" ? "true" : "false"}
       data-key={props.item.key}
-      class="min-w-0 text-[0.7rem]"
+      class="min-w-0 px-2 py-1.5 text-[0.7rem]"
     >
       <button
         type="button"
         aria-expanded={opened() ? "true" : "false"}
-        class="flex w-full min-w-0 cursor-pointer items-baseline gap-1.5 rounded-sm py-0.5 text-start hover:bg-surface-1"
+        class="flex w-full min-w-0 cursor-pointer items-baseline gap-1.5 rounded-sm text-start hover:bg-surface-1"
         onClick={() => setOpened((was) => !was)}
       >
         <span
@@ -67,10 +61,14 @@ const DecidedRow: Component<{
         <span class="shrink-0 text-fg-3">{props.item.label}</span>
         <span class="min-w-0 flex-1 truncate text-fg">
           {" — "}
-          {props.item.picked}
+          {props.item.picked.join(" · ")}
         </span>
         <Show when={props.onBoard === true}>
-          <span class="shrink-0 text-[0.6rem] text-fg-3">{stands()}</span>
+          <span class="shrink-0 text-[0.6rem] text-fg-3">
+            {props.item.stands.kind === "open"
+              ? "in progress"
+              : outcomeWords(props.item.stands.outcome)}
+          </span>
         </Show>
       </button>
       <Show when={Option.getOrUndefined(props.item.because)}>
@@ -79,7 +77,7 @@ const DecidedRow: Component<{
         )}
       </Show>
       <p class="m-0 ps-3 text-[0.6rem] text-fg-3">
-        {clockOf(props.item.at)}
+        {when(props.item.at)}
         <Show when={props.onBoard === true}>
           {" · on "}
           <button
@@ -103,12 +101,14 @@ const DecidedRow: Component<{
                 <li
                   class={[
                     "text-[0.66rem]",
-                    picks().includes(option) ? "text-fg" : "text-fg-2",
+                    props.item.picked.includes(option)
+                      ? "text-fg"
+                      : "text-fg-2",
                   ]}
                 >
-                  {picks().includes(option) ? "● " : "○ "}
+                  {props.item.picked.includes(option) ? "● " : "○ "}
                   {option}
-                  <Show when={picks().includes(option)}>
+                  <Show when={props.item.picked.includes(option)}>
                     <span class="text-fg-3"> — picked by the Conductor</span>
                   </Show>
                 </li>
@@ -118,7 +118,7 @@ const DecidedRow: Component<{
           <Show when={props.item.read.kind === "read" ? props.item.read : null}>
             {(read) => (
               <p class="m-0 mt-1 text-[0.62rem] text-fg-3">
-                Read at {clockOf(read().at)}
+                Read at {when(read().at)}
               </p>
             )}
           </Show>
@@ -130,7 +130,7 @@ const DecidedRow: Component<{
           </Show>
         </div>
       </Show>
-      <div class="flex flex-wrap gap-2 ps-3">
+      <div class="flex flex-wrap gap-1.5 ps-3 pt-1">
         <button
           type="button"
           data-testid={
@@ -138,7 +138,7 @@ const DecidedRow: Component<{
               ? "decided-read"
               : "decided-unread"
           }
-          class="cursor-pointer text-[0.62rem] text-accent hover:underline"
+          class={ACTION}
           onClick={() =>
             conductor.markDecisions(
               props.item.work,
@@ -153,16 +153,18 @@ const DecidedRow: Component<{
             only while it is in progress, because there is nothing left to
             change on a finished one. It points the chat at the work and puts
             the words in the box; nothing is sent. */}
-        <Show when={props.item.open}>
+        <Show when={props.item.stands.kind === "open"}>
           <button
             type="button"
             data-testid="decided-reverse"
             title="Tell the Conductor you want something else. Nothing is sent until you press Send."
-            class="cursor-pointer text-[0.62rem] text-accent hover:underline"
+            class={ACTION}
             onClick={() => {
               aboutWork(props.item.work);
               putDraftInComposer(
-                `About “${props.item.label}” on this work: while I was away, “${props.item.picked}” was decided for me. I want this instead: `,
+                `About “${props.item.label}” on this work: while I was away, “${props.item.picked.join(
+                  " · ",
+                )}” was decided for me. I want this instead: `,
               );
             }}
           >
@@ -175,17 +177,18 @@ const DecidedRow: Component<{
           type="button"
           data-testid="decided-follow-up"
           title="Draft a request for a new piece of work about this. Nothing is sent until you press Send."
-          class="cursor-pointer text-[0.62rem] text-accent hover:underline"
+          class={ACTION}
           onClick={() => {
             showAllChat();
             setPhoneView("chat");
+            const was = `Start a new piece of work that follows up on «${props.item.title}». There, “${props.item.label}: ${props.item.picked.join(
+              " · ",
+            )}” was decided for me`;
             const because = Option.match(props.item.because, {
-              onNone: () => "",
-              onSome: (text) => ` (${text})`,
+              onNone: () => ".",
+              onSome: (text) => `, because “${text}”.`,
             });
-            putDraftInComposer(
-              `Start a new piece of work that follows up on «${props.item.title}». There, “${props.item.label}: ${props.item.picked}” was decided for me${because} What I want done: `,
-            );
+            putDraftInComposer(`${was}${because} What I want done: `);
           }}
         >
           Follow up…

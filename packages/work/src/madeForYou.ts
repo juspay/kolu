@@ -24,7 +24,7 @@
 import { Option } from "effect";
 import type { WorkRow } from "./folds.ts";
 import { isOwnDecision, questionLabel, type OwnDecision } from "./readings.ts";
-import { isOpen, type Read, type Work, type WorkId } from "./schema.ts";
+import type { Outcome, Read, Work, WorkId } from "./schema.ts";
 
 /** One thing decided for the human. */
 export interface MadeForYou {
@@ -37,8 +37,9 @@ export interface MadeForYou {
   readonly title: string;
   /** The decision's id in the work, as the record keeps it. */
   readonly decision: string;
-  /** Whether the work is still in progress. */
-  readonly open: boolean;
+  /** HOW THE WORK STANDS, so a face never reads the work again for it: in
+   *  progress, or the outcome it ended with. */
+  readonly stands: MadeForYouStanding;
   /** When the decision was made. */
   readonly at: string;
   /** The question's short header, or the question when it was given none. */
@@ -47,8 +48,9 @@ export interface MadeForYou {
   readonly question: string;
   /** The options it offered. */
   readonly options: ReadonlyArray<string>;
-  /** What was picked, as one phrase. */
-  readonly picked: string;
+  /** What was picked, AS PICKED — a face joins them in the words it says
+   *  them with, and marks its options against this list. */
+  readonly picked: ReadonlyArray<string>;
   /** Why — none when the Conductor gave no reason. */
   readonly because: Option.Option<string>;
   /** Whether the human has read it back. */
@@ -57,6 +59,12 @@ export interface MadeForYou {
    *  this decision, so its pull request waits for the human to merge. */
   readonly handedOver: boolean;
 }
+
+/** HOW THE WORK AN ITEM IS ON STANDS — a sum, so no face needs a fallback
+ *  word for one it could not read. */
+export type MadeForYouStanding =
+  | { readonly kind: "open" }
+  | { readonly kind: "ended"; readonly outcome: Outcome };
 
 /** WHAT WAS SAID, read in one place and total over its three arms: the picks,
  *  or the words typed when there were no options to pick, and — only when
@@ -71,12 +79,15 @@ const itemOf = (id: WorkId, record: Work, one: OwnDecision): MadeForYou => {
     work: id,
     title: record.title,
     decision: one.id,
-    open: isOpen(record),
+    stands:
+      record.state.kind === "ended"
+        ? { kind: "ended", outcome: record.state.outcome }
+        : { kind: "open" },
     at: one.at,
     label: questionLabel(one),
     question: one.question,
     options: one.options,
-    picked: said.kind === "typed" ? said.text : said.picked.join(" · "),
+    picked: said.kind === "typed" ? [said.text] : [...said.picked],
     because:
       said.kind === "picked-and-typed" ? Option.some(said.text) : Option.none(),
     read: one.answer.read,

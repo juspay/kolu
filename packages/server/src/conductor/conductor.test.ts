@@ -3536,23 +3536,48 @@ describe("opening a piece of work", () => {
   it("REFUSES an id that names no decision made for you, and writes nothing", async () => {
     const r = rig();
     const work = await decidedForYou(r);
+    // A QUESTION A PERSON ANSWERED — a real decision on this work, and not
+    // one the Conductor made for them.
+    r.host.askAboutWork(work, [
+      {
+        header: { kind: "header", text: "Deploy trial" },
+        question: "Did the deploy trial pass?",
+        options: ["Yes", "No"],
+        multiple: false,
+        file: { kind: "none" },
+        whenAway: { kind: "hold", why: "only-you" },
+      },
+    ]);
+    const theirs = theWork(r).decisions.find(
+      (one) => one.topic === "work" && one.kind === "asked",
+    );
+    if (theirs === undefined) throw new Error("no held question");
+    await r.host.answerWork({
+      work,
+      ask: theirs.ask,
+      from: "card",
+      reply: {
+        kind: "answered",
+        values: new Map([[theirs.id, ["Yes"]]]),
+      },
+    });
     const before = JSON.stringify(theWork(r));
     const published = r.worksPublished().length;
 
-    const refused: WorkRefusal[] = [];
-    for (const id of ["nobody", "q-mode"]) {
+    const refusalOf = (id: string, about = work): WorkRefusal => {
       try {
-        r.host.markDecisions(work, [id], "read");
+        r.host.markDecisions(about, [id], "read");
       } catch (err) {
-        if (!(err instanceof WorkRefusal)) throw err;
-        refused.push(err);
+        if (err instanceof WorkRefusal) return err;
+        throw err;
       }
-    }
+      throw new Error(`marking ${id} was not refused`);
+    };
 
-    expect(refused.map((one) => one.kind)).toEqual([
-      "not-decided-for-you",
-      "not-decided-for-you",
-    ]);
+    expect(refusalOf(theirs.id).kind).toBe("not-decided-for-you");
+    expect(refusalOf("nobody").kind).toBe("not-decided-for-you");
+    // AN UNKNOWN WORK is the work's own refusal, not the decision's.
+    expect(refusalOf("a", "no-such-work").kind).toBe("unknown-work");
     expect(JSON.stringify(theWork(r))).toBe(before);
     expect(r.worksPublished()).toHaveLength(published);
   });

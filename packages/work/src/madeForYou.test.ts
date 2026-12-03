@@ -17,6 +17,7 @@ import {
   madeForYouOf,
   markOwnDecisions,
   openWork,
+  type OwnDecisionsMarked,
   type Question,
   type WhenAway,
   type Work,
@@ -113,6 +114,13 @@ const away = (
     at: at(minute),
   }).work;
 
+/** The work a mark made; a fixture that refuses fails loudly. */
+const markedWork = (marked: OwnDecisionsMarked): Work => {
+  if (marked.kind !== "marked")
+    throw new Error(`refused: ${marked.decisions.join(", ")}`);
+  return marked.work;
+};
+
 describe("an away decision", () => {
   it("is an item, starts unread, and says what it picked and why", () => {
     const work = away(setUp("rename-the-badge", "hand-over"), [
@@ -125,12 +133,12 @@ describe("an away decision", () => {
         work: ID,
         title: "rename-the-badge",
         decision: "a",
-        open: true,
+        stands: { kind: "open" },
         at: at(20),
         label: "Retry a",
         question: "Question a?",
         options: ["Approve", "Change it"],
-        picked: "Approve",
+        picked: ["Approve"],
         because: Option.some("It covers the request."),
         read: { kind: "unread" },
         handedOver: false,
@@ -193,7 +201,13 @@ describe("an away decision", () => {
       at: at(40),
     });
     expect(madeForYouOf(ID, ended)).toEqual([
-      expect.objectContaining({ decision: "a", open: false }),
+      expect.objectContaining({
+        decision: "a",
+        stands: {
+          kind: "ended",
+          outcome: { kind: "stopped", by: "you" },
+        },
+      }),
     ]);
   });
 
@@ -225,7 +239,7 @@ describe("the human's mark", () => {
   ]);
 
   it("marks an item read, and appends no event", () => {
-    const marked = Option.getOrThrow(
+    const marked = markedWork(
       markOwnDecisions(done, {
         decisions: ["a"],
         to: "read",
@@ -240,20 +254,20 @@ describe("the human's mark", () => {
   });
 
   it("takes a read item back to unread", () => {
-    const read = Option.getOrThrow(
+    const read = markedWork(
       markOwnDecisions(done, { decisions: ["a"], to: "read", at: at(30) }),
     );
-    const unread = Option.getOrThrow(
+    const unread = markedWork(
       markOwnDecisions(read, { decisions: ["a"], to: "unread", at: at(40) }),
     );
     expect(madeForYouOf(ID, unread)[0]?.read).toEqual({ kind: "unread" });
   });
 
   it("keeps the first moment it was read, and the same work when nothing moves", () => {
-    const read = Option.getOrThrow(
+    const read = markedWork(
       markOwnDecisions(done, { decisions: ["a"], to: "read", at: at(30) }),
     );
-    const again = Option.getOrThrow(
+    const again = markedWork(
       markOwnDecisions(read, { decisions: ["a"], to: "read", at: at(50) }),
     );
     expect(again).toBe(read);
@@ -263,7 +277,7 @@ describe("the human's mark", () => {
     });
   });
 
-  it("answers none for an id that names no decision the Conductor made", () => {
+  it("names the ids that are no decision the Conductor made, and marks nothing", () => {
     const human = answerAsk(
       askQuestions(done, {
         ask: "ask-b",
@@ -278,23 +292,28 @@ describe("the human's mark", () => {
       },
     );
     expect(
-      Option.isNone(
-        markOwnDecisions(done, {
-          decisions: ["nobody"],
-          to: "read",
-          at: at(30),
-        }),
-      ),
-    ).toBe(true);
+      markOwnDecisions(done, {
+        decisions: ["nobody"],
+        to: "read",
+        at: at(30),
+      }),
+    ).toEqual({ kind: "refused", decisions: ["nobody"] });
+    // A question a PERSON answered is no decision made for them.
     expect(
-      Option.isNone(
-        markOwnDecisions(human, {
-          decisions: ["b"],
-          to: "read",
-          at: at(30),
-        }),
-      ),
-    ).toBe(true);
+      markOwnDecisions(human, {
+        decisions: ["b"],
+        to: "read",
+        at: at(30),
+      }),
+    ).toEqual({ kind: "refused", decisions: ["b"] });
+    // One stray id refuses the whole call, so nothing is half-applied.
+    expect(
+      markOwnDecisions(done, {
+        decisions: ["a", "nobody"],
+        to: "read",
+        at: at(30),
+      }),
+    ).toEqual({ kind: "refused", decisions: ["nobody"] });
   });
 
   it("marks an ended work's item", () => {
@@ -302,7 +321,7 @@ describe("the human's mark", () => {
       outcome: { kind: "stopped", by: "you" },
       at: at(40),
     });
-    const marked = Option.getOrThrow(
+    const marked = markedWork(
       markOwnDecisions(ended, { decisions: ["a"], to: "read", at: at(50) }),
     );
     expect(madeForYouOf(ID, marked)[0]?.read).toEqual({

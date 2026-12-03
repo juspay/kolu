@@ -69,10 +69,13 @@ export function awayDigest(
       : `Away turned itself off after ${lasted(away.since, ended.at)}. While you were away: ${counts}`;
   const decidedLines = decided.map(
     ({ title, label, picked, because }) =>
-      `Decided — «${title}» · ${label}: ${picked}${Option.match(because, {
-        onNone: () => "",
-        onSome: (text) => ` — ${text}`,
-      })}`,
+      `Decided — «${title}» · ${label}: ${picked.join(", ")}${Option.match(
+        because,
+        {
+          onNone: () => "",
+          onSome: (text) => ` — ${text}`,
+        },
+      )}`,
   );
   // ONE POINTER, after the lines it points from: every decision listed above
   // is an item of the same reading the works board draws, and the human reads

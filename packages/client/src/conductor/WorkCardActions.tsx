@@ -22,9 +22,9 @@ import {
   type WorkId,
 } from "kolu-work";
 import { type Component, createMemo, Show } from "solid-js";
-import { chooseView, showWork } from "./workListing";
+import { showWork } from "./workListing";
 
-const ACTION =
+export const ACTION =
   "cursor-pointer rounded-md border border-edge px-1.5 py-px font-mono text-[0.6rem] text-fg-2 hover:border-edge-bright hover:text-fg";
 
 const WorkCardActions: Component<{ id: WorkId; work: Work }> = (props) => {
@@ -62,17 +62,15 @@ const WorkCardActions: Component<{ id: WorkId; work: Work }> = (props) => {
         <button
           type="button"
           data-testid="work-decided-strip"
-          class="basis-full cursor-pointer text-start text-[0.66rem] text-fg-2 hover:text-fg"
-          onClick={() => {
-            chooseView("details");
-            showWork(props.id);
-          }}
+          class="basis-full cursor-pointer rounded-md border border-edge px-1.5 py-1 text-start text-[0.66rem] text-fg-2 hover:border-edge-bright hover:text-fg"
+          onClick={() => showWork(props.id, null, "details")}
         >
           {mergeWait() === undefined ? "" : "Before you merge: "}
           {toRead()}{" "}
           {toRead() === 1
             ? "decision was made for you here."
-            : "decisions were made for you here."}
+            : "decisions were made for you here."}{" "}
+          {toRead() === 1 ? "Read it →" : "Read them →"}
         </button>
       </Show>
       <Show when={pr()}>

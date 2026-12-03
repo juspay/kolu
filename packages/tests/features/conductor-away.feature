@@ -60,7 +60,7 @@ Feature: Away — the Conductor decides what it can while you are gone
     And the away summary should say "a sleepy refactor"
     And the away summary should say "Retry strategy"
     And the away summary should say "back off"
-    Then the away summary should say "The plan names no limit."
+    And the away summary should say "The plan names no limit."
     And the away summary should say "Decided for you"
     And the away summary should say "Waiting on you"
     And the away summary should say "Did the deploy trial pass on your device?"
@@ -90,17 +90,25 @@ Feature: Away — the Conductor decides what it can while you are gone
     And I open the work column
     Then the Decided-for-you list should show "Retry strategy" to read
     And the conductor tab should say 1 to read
-    And I dismiss the tip
-    And I capture the conductor's "decided for you" as "pr2470-decided-unread"
-    When I mark "Retry strategy" read
+    And I capture the conductor's "conductor tab" as "pr2470-conductor-to-read"
+    And I open the decided row "Retry strategy"
+    And I capture the conductor's "decided for you" as "pr2470-decided-row-open"
+    When I open the work card
+    And I open the work's details
+    And I capture the conductor's "work card" as "pr2470-card-decided"
+    When I go back to all work
+    And I mark "Retry strategy" read
     Then the Decided-for-you list should have nothing to read
     And the conductor tab should show no to-read mark
-    And I dismiss the tip
     And I capture the conductor's "decided for you" as "pr2470-decided-read"
     When I reload the page and wait for ready
     And I enter conductor mode
     And I open the work column
     Then the Decided-for-you list should have nothing to read
+    When I send the conductor the prompt "ask what it can decide"
+    And I open the read decisions
+    Then the Decided-for-you list should show "Retry strategy" to read
+    And I capture the conductor's "decided for you" as "pr2470-decided-two-rows"
     And there should be no page errors
 
   Scenario: A decision made while away hands the pull request over, and the card says kolu set it

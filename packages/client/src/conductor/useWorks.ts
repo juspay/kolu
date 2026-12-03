@@ -58,6 +58,7 @@ import { foldEach, joinRows, sameMembers } from "@kolu/surface/solid";
 import { app } from "../wire";
 import { workMentionOf, type WorkMention } from "./mentionCandidates";
 import { sameEach, sameFields } from "../sameItems";
+import { sameMadeForYou } from "./workReadings";
 import { type FileHolders, mergeHolders, pathsOf } from "./namedFiles";
 import { type Joining, type Joins, joinsOfWork, mergeJoins } from "./turnWorks";
 import { createWorkRecord } from "./workRecord";
@@ -499,9 +500,7 @@ export const useMadeForYou = createSharedRoot<
   const rows = perWork(
     "madeForYouByWork",
     (id, record) => madeForYouOf(id, record),
-    sameEach<MadeForYou>(
-      (one, other) => JSON.stringify(one) === JSON.stringify(other),
-    ),
+    sameEach<MadeForYou>(sameMadeForYou),
   );
   const joined = joinRows("madeForYou.rows", rows);
   return createMemo(

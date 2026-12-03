@@ -354,7 +354,7 @@ export const useConductor = createSharedRoot<Conductor>(() => {
     // conversation is down.
     markDecisions: (work, decisions, to) =>
       ask(
-        "Could not mark it read",
+        "Could not change whether it was read",
         app.procedures.conductor.markDecisions({ work, decisions, to }),
       ),
     newSession: () => {
