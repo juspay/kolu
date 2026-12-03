@@ -160,6 +160,12 @@ Going the other way is manual, because the takeover logic exists only in the
 newer binary. An older kolu meets the new daemon's socket, fails to speak its
 protocol, and refuses, so you clear the way yourself.
 
+Saved state moves one way too. A release that changes a saved shape adds a
+step to the state ladder, and 1.70.0 gives every decision the Conductor made
+for you a read mark. Do not start an older build on a state directory that a
+build with that step has opened. The older build reads the works and drops
+their marks, and the newer build then refuses to load them.
+
 <Steps>
 
 1. **Stop the stack** with the procedure above, SIGTERM and all. The final

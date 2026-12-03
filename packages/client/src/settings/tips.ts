@@ -117,7 +117,7 @@ export const AMBIENT_TIPS: readonly Tip[] = [
   },
   {
     id: "amb-conductor-away",
-    text: "Press Away in the conductor's header before you leave and pick how long you will be gone: it decides the questions it can — each one recorded on the work, tagged as decided while away — and holds the ones only you may answer. It turns itself off when that time runs out, or when you press it, and writes you one summary of both",
+    text: "Press Away in the conductor's header before you leave and pick how long you will be gone: it decides the questions it can — each one recorded on the work with its reason and listed under Decided for you — and holds the ones only you may answer. It turns itself off when that time runs out, or when you press it, and writes you one summary of both",
     doc: "conductor-away",
   },
   {

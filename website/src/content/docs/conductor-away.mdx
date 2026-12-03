@@ -58,19 +58,29 @@ A question the Conductor asks about no work, and any permission its agent asks f
 - A [memory proposal](/conductor-memory) still waits for you. It does not ring while you are away, and rings once when Away ends.
 - Which machine a work runs on is asked in the reply and waits there.
 
-## How a decision reads on the card
+## Read back what it decided
 
-A decision the Conductor made while you were away is drawn on the [work card](/work-card) like any other, with these differences:
+Every question the Conductor answered in your place is listed on the works board under **Decided for you**, newest first, with a count of what you have not read. Read rows sit under **Read · N**, shut until you open it. The [work card](/work-card) lists the same decisions for that work.
 
-| Where | What it reads |
+A row gives the question's short label, what was picked, the Conductor's reason and when. Click it for the whole question, every option with the picked one marked, when you read it, and a line when the decision made kolu hand the pull request over.
+
+| Action | What it does |
 | --- | --- |
-| The decision's row | The tag **decided while away**. Opened, it says **decided by the Conductor while you were away** where a row says where you answered from. |
-| The **Setup** line | **on green: hand over** when the decision changed it, with **set by kolu: the Conductor decided something here while you were away** beneath. |
-| The timeline | **Conductor, while you were away:** and what it picked, where your own answer reads **You:**. |
+| **Mark read** / **Mark unread** | Sets whether you have read it. Nothing else changes. |
+| **Reverse…** | Work in progress only. Puts a draft in the chat box about that decision, pointed at the work. |
+| **Follow up…** | Puts a draft in the chat box asking for a new piece of work about it. |
+
+Nothing is sent until you press Send, and a draft leaves the row unread. **Mark all read** reads everything listed, one write per work.
+
+Whether a decision is read is kept with the work, so every device and every reload agrees, and only you set it. Decisions saved before kolu kept the mark start unread; nothing guesses a time.
+
+The Conductor tab carries a quiet **N to read** beside its violet count, outlined and never violet: nothing waits on you there. A work with unread decisions says **Before you merge: N decisions were made for you here.** above its pull request link, and the sidebar keeps **Decided for you · N to read** pinned above the works.
+
+Only questions answered for you are listed. A call an agent makes without asking, such as a note, is not one.
 
 ## Turn it off
 
-Click the switch when you are back. kolu writes one notice in the chat: how long you were away, what it decided on which work and why, what is waiting on you now, and how many of its own questions were declined and memory proposals wait. With nothing to report, it is one line saying so.
+Click the switch when you are back. kolu writes one notice in the chat: how long you were away, what it decided on which work and why, what is waiting on you now, and how many of its own questions were declined and memory proposals wait. It ends by pointing you at **Decided for you**, where you read the decisions back. With nothing to report, it is one line saying so.
 
 When the time runs out, kolu turns Away off the same way: the same notice, opening **Away turned itself off after 8 h**, and the Conductor is told you are back with its next message.
 

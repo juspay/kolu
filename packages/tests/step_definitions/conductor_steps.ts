@@ -5710,6 +5710,64 @@ Then(
   },
 );
 
+/** WHAT WAS DECIDED FOR YOU, on the works board — the unread row, named by
+ *  its words. The list is the one reading every face takes, and nothing is
+ *  graded or cut, so a decision made while away is a row to read back. */
+Then(
+  "the Decided-for-you list should show {string} to read",
+  async function (this: KoluWorld, text: string) {
+    await waitForAtLeastOne(
+      this,
+      `${WORK_COLUMN} [data-testid="decided-for-you"] [data-testid="decided-row"][data-unread="true"]:has-text(${JSON.stringify(text)})`,
+    );
+  },
+);
+
+Then(
+  "the Decided-for-you list should have nothing to read",
+  async function (this: KoluWorld) {
+    await waitForAtLeastOne(
+      this,
+      `${WORK_COLUMN} [data-testid="decided-nothing-to-read"]`,
+    );
+    await waitForCount(
+      this,
+      `${WORK_COLUMN} [data-testid="decided-row"][data-unread="true"]`,
+      0,
+    );
+  },
+);
+
+/** THE HUMAN'S MARK — pressed on the row that says `text`, and nothing is
+ *  sent to the agent: the mark moves the work's own record. */
+When("I mark {string} read", async function (this: KoluWorld, text: string) {
+  const row = this.page
+    .locator(
+      `${WORK_COLUMN} [data-testid="decided-row"]:has-text(${JSON.stringify(text)})`,
+    )
+    .first();
+  await row.locator('[data-testid="decided-read"]').click();
+});
+
+/** THE QUIET COUNT on the Conductor's tab — outlined and neutral, never the
+ *  needs-you violet: nothing waits on you, there is something to read. */
+Then(
+  "the conductor tab should say {int} to read",
+  async function (this: KoluWorld, count: number) {
+    await waitForAtLeastOne(
+      this,
+      `${TAB} [data-testid="conductor-to-read"]:has-text("${count} to read")`,
+    );
+  },
+);
+
+Then(
+  "the conductor tab should show no to-read mark",
+  async function (this: KoluWorld) {
+    await waitForCount(this, `${TAB} [data-testid="conductor-to-read"]`, 0);
+  },
+);
+
 /** A HELD QUESTION REACHES YOU EXACTLY AS ONE DOES TODAY: the form stands in
  *  the chat where it was asked, headed by the words the Conductor used. */
 Then(

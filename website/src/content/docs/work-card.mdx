@@ -22,11 +22,11 @@ The works come in four groups:
 | **Watching · N** | Terminals you asked the Conductor to watch, one row each. |
 | **Finished** | Works that ended, collapsed until you click it, one line each: title and repository, how it ended, how long it ran, and when. |
 
-When the works column is narrower than about 830px, a row's terminals drop under its title. On a phone every work in progress is a card. With nothing in progress the list says **Nothing in progress.**
+Under about 830px wide, a row's terminals drop under its title. On a phone every work in progress is a card. With nothing in progress the list says **Nothing in progress.**
 
 ## The works sidebar
 
-A sidebar beside the works lists every work, one entry each, whether a work is picked or not. A phone has no sidebar.
+A sidebar beside the works lists every work, whether one is picked or not. A phone has no sidebar.
 
 | Part | What it shows |
 | --- | --- |
@@ -38,7 +38,7 @@ A sidebar beside the works lists every work, one entry each, whether a work is p
 
 Drag the sidebar's edge to make it wider or narrower, as you do the Dock's. Double-click the edge to reset it. kolu remembers the width on this device.
 
-In a window under 1280px wide the sidebar is a strip of initials. A work that needs you wears a violet ring, and hovering shows its title, where it stands and for how long.
+Under 1280px wide the sidebar is a strip of initials. A work that needs you wears a violet ring, and hovering shows its title, where it stands and how long.
 
 ## A work's face
 
@@ -53,7 +53,7 @@ In a window under 1280px wide the sidebar is a strip of initials. A work that ne
 
 The PR and its mark are the work's own branch's; a terminal elsewhere says so on its row, as **elsewhere · kolu · main**.
 
-A PR recorded before kolu kept PR addresses shows its number as plain text. A work still in progress gets the link the next time kolu reads its PR.
+A PR recorded before kolu kept addresses shows its number as plain text; a work in progress gets the link the next time kolu reads it.
 
 ## The stage map
 
@@ -200,14 +200,15 @@ Below the rows:
 | Pull request | Its number as a link: open, merged or closed, and **draft** while it is one. The last check result, failed ones in one line (`7 failing: ci::nix, ci::unit, +5`) to click. While open, whether GitHub would merge it. |
 | Setup | One line: the mode, each role's harness and model, and what happens on green. |
 | Decisions | The latest three, one line each. **all N** shows the rest. Click a row for the question. |
+| Decided for you | Every question the Conductor answered for you here: the pick, why, when, and whether you read it. |
 | Trail | Every visit the work made to a stage, in order ([below](#the-trail)). |
 | Timeline | The events of one stage or one visit, with their time and duration. |
 
 The timeline shows the stage the work is in, or a finished work's last stage, until you click a stage, a doubt or a visit. **whole timeline · N events** unfolds it all in place. A watch, which has no stages, shows its latest five events.
 
-The gap between two events grows with the wait, up to about four rows; a wait near that maximum prints its time, such as **3h**.
+The gap between two events grows with the wait, up to about four rows; a longer wait prints its time, such as **3h**.
 
-A question reads **Asked:** and your answer **You:** ([unless the Conductor decided it](/conductor-away#how-a-decision-reads-on-the-card)). A run of files one agent wrote into a folder is one row, such as **Wrote mockup/ · 49 files**. A line too long for the row is cut, and a folder's row lists its files, with **more** beside it.
+A question reads **Asked:** and your answer **You:** ([unless the Conductor decided it](/conductor-away#read-back-what-it-decided)). A run of files one agent wrote into a folder is one row, such as **Wrote mockup/ · 49 files**. A line too long for the row is cut, and a folder's row lists its files, with **more** beside it.
 
 ### The trail
 
