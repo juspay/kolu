@@ -15,6 +15,9 @@ const h = vi.hoisted(() => ({
   listPending: true,
   list: undefined as TerminalId[] | undefined,
   terminalIds: [] as TerminalId[],
+  /** Ids the store holds as a TILE RECORD — top-level or split, what
+   *  `getMetadata` answers for. `terminalIds` is the top-level subset. */
+  tiles: [] as TerminalId[],
   // How many listed terminals' records haven't composed yet — the `awaited` arm of
   // the metadata census the gate now reads instead of the session cell as a timing
   // proxy. Non-zero while a reload's live records are in flight.
@@ -177,6 +180,7 @@ beforeEach(() => {
   // without one would be a host whose first status never came; the one case
   // about that ordering clears it for itself.
   seedKavalStart(LOCAL_HOST, 1_000);
+  h.tiles = [];
 });
 
 /** A `TerminalStore` whose `listSub`/`terminalIds` read the hoisted bag, so a
@@ -187,7 +191,8 @@ function makeStore(): TerminalStore {
     listSub,
     terminalIds: () => h.terminalIds,
     recordPhases: () => ({ awaited: h.awaited, parked: 0, live: 0 }),
-    getMetadata: () => undefined,
+    getMetadata: (id: TerminalId) =>
+      h.tiles.includes(id) ? ({ id } as unknown) : undefined,
     setActiveSilently: () => {},
     planSetActiveSilently: () => () => {},
     activeId: () => null,
@@ -424,18 +429,19 @@ describe("useSessionRestore — restore fires ONLY session.restore (respawn loop
     }
   });
 
-  it("a RETRY counts what IT restores — the rows still parked, not the whole saved session", async () => {
-    // The left-behind notice's Retry runs this same handler beside LIVE tiles.
-    // padi's `respawnActive` skips every id the registry already holds, so the
-    // retry brings back exactly the rows this browser does not see as
-    // terminals; counting the saved blob said "Restoring 3 terminals…" for a
-    // retry of one.
+  it("a restore beside live tiles counts what IT restores — the rows still parked, not the whole saved session", async () => {
+    // The left-behind notice's Restore runs this same handler beside LIVE
+    // tiles. padi's `respawnActive` skips every id the registry already holds,
+    // so the restore brings back exactly the rows this browser does not hold
+    // as tiles; counting the saved blob said "Restoring 3 terminals…" for a
+    // restore of two.
     toastSpy.success.mockClear();
     toastSpy.loading.mockClear();
     h.listPending = false;
     h.list = ["0"] as TerminalId[];
     // One terminal came back; "1" and "2" are still parked.
     h.terminalIds = ["0"] as TerminalId[];
+    h.tiles = ["0"] as TerminalId[];
     h.sessionPending = false;
     const savedTerminal = (id: string) => ({
       id,
@@ -461,6 +467,53 @@ describe("useSessionRestore — restore fires ONLY session.restore (respawn loop
       expect(toastSpy.loading).toHaveBeenCalledWith("Restoring 2 terminals…");
       expect(toastSpy.success).toHaveBeenCalledWith(
         "Restored 2 terminals, resumed 2 agents",
+        expect.anything(),
+      );
+    } finally {
+      dispose();
+    }
+  });
+
+  it("a restore beside a LIVE SPLIT does not count the split as coming back", async () => {
+    // `terminalIds()` lists top-level tiles only, so a live split is not in it
+    // — yet padi holds it and skips it. Saved [0, split of 0, 2] with 0 and its
+    // split live and 2 parked restores ONE terminal.
+    toastSpy.success.mockClear();
+    toastSpy.loading.mockClear();
+    h.listPending = false;
+    h.list = ["0", "1"] as TerminalId[];
+    h.terminalIds = ["0"] as TerminalId[];
+    h.tiles = ["0", "1"] as TerminalId[];
+    h.sessionPending = false;
+    const savedTerminal = (id: string, parentId?: string) => ({
+      id,
+      state: "active" as const,
+      cwd: `/${id}`,
+      git: { kind: "none" },
+      pr: { kind: "absent" as const },
+      location: { kind: "local" as const },
+      lastActivityAt: 0,
+      ...(parentId !== undefined && { parentId }),
+    });
+    h.pushSavedSession({
+      terminals: [
+        savedTerminal("0"),
+        savedTerminal("1", "0"),
+        savedTerminal("2"),
+      ],
+      activeTerminalId: "0",
+      savedAt: 1,
+      resumableIds: ["0", "1", "2"],
+    });
+    const [session, dispose] = mountRoot(mount);
+    try {
+      await new Promise((r) => setTimeout(r, 0));
+
+      await Effect.runPromise(session.handleRestoreSession({}));
+
+      expect(toastSpy.loading).toHaveBeenCalledWith("Restoring 1 terminals…");
+      expect(toastSpy.success).toHaveBeenCalledWith(
+        "Restored 1 terminals, resumed 1 agent",
         expect.anything(),
       );
     } finally {

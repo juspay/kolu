@@ -604,15 +604,16 @@ export function useSessionRestore(deps: { store: TerminalStore }) {
         );
       }
       // WHAT THIS CALL BRINGS BACK — the saved rows this host does not already
-      // hold live. padi's `respawnActive` skips every id the registry has
+      // hold as a TILE RECORD (live or asleep, top-level or split). padi's
+      // `respawnActive` skips every id the registry has
       // (`padi/src/session/sessionRestore.ts`), so a RESTORE BESIDE LIVE TILES
       // — the left-behind notice's button — restores exactly the rows that are
       // not back, and the card's own restore, where nothing is live, still
-      // counts the whole session. Counting the blob said "Restoring 22
-      // terminals… resumed 12 agents" for a restore of two.
-      const alreadyLive = new Set<string>(store.terminalIds());
+      // counts the whole session. Read per id off `getMetadata` (undefined for
+      // a parked or absent record), not off `terminalIds()`, which lists
+      // top-level tiles only and so counted a live split as coming back.
       const bringingBack = session.terminals.filter(
-        (t) => !alreadyLive.has(t.id),
+        (t) => store.getMetadata(t.id) === undefined,
       );
       const id = toast.loading(`Restoring ${bringingBack.length} terminals…`);
       // ONE writer, ONE call: padi re-spawns every terminal server-side (the
