@@ -51,19 +51,15 @@ import { shellJoin } from "@kolu/shell-quote";
 import { Schema } from "effect";
 import { type PtyHostSpawnInput, removeInitFiles, writeInitFiles } from "kaval";
 import { isShellKoluWraps } from "kolu-pty";
+import {
+  endProcessGroup,
+  GROUP_GRACE_MS,
+  GROUP_KILL_MS,
+} from "../processGroup.ts";
 
 /** A shell that reads its dotfiles may fetch, compile or wait on a slow mount
  *  the first time; a terminal opening there would wait as long. */
 export const SHELL_ENV_TIMEOUT_MS = 60_000;
-
-/** How long the shell's group gets after SIGTERM before SIGKILL. A shell
- *  started with `-i` ignores SIGTERM, so this leg usually expires. */
-const GRACE_MS = 2_000;
-
-/** ... and how long SIGKILL itself gets before the call answers anyway: a
- *  process the kernel was asked to destroy and has not is a hang, and the
- *  caller is owed an answer either way. */
-const KILL_MS = 1_000;
 
 /** The most of the shell's stderr kept, as a rolling tail — only the last
  *  lines are ever used, and an rc file with `set -x` prints megabytes. */
@@ -188,16 +184,9 @@ export function readShellEnv(
       detached: true,
     },
   );
-  /** The whole group, so what an rc file started goes with the shell. ESRCH
-   *  is success — it is already gone. */
-  const signalGroup = (signal: NodeJS.Signals): void => {
-    try {
-      if (child.pid !== undefined) process.kill(-child.pid, signal);
-      else child.kill(signal);
-    } catch (cause) {
-      if ((cause as NodeJS.ErrnoException).code !== "ESRCH") throw cause;
-    }
-  };
+  /** The whole group, so what an rc file started goes with the shell — padi's
+   *  one ladder for a group it started ({@link endProcessGroup}). */
+  const group = endProcessGroup(child);
   const timers: NodeJS.Timeout[] = [];
   const later = (ms: number, act: () => void): void => {
     timers.push(setTimeout(act, ms));
@@ -210,14 +199,9 @@ export function readShellEnv(
     settled = true;
     for (const timer of timers) clearTimeout(timer);
     bounds.signal.removeEventListener("abort", withdrawn);
-    signalGroup("SIGKILL");
+    group.kill();
     removeInitFiles(rcDir, written);
     act();
-  };
-  /** SIGTERM the group, SIGKILL it if that did not take. */
-  const stopGroup = (): void => {
-    signalGroup("SIGTERM");
-    later(GRACE_MS, () => signalGroup("SIGKILL"));
   };
   function withdrawn(): void {
     // NOBODY IS WAITING for this answer any more — the harness changed in the
@@ -244,7 +228,7 @@ export function readShellEnv(
   let flooded = false;
   const fd3 = child.stdio[3];
   if (fd3 === null || fd3 === undefined || !("on" in fd3)) {
-    signalGroup("SIGKILL");
+    group.kill();
     removeInitFiles(rcDir, written);
     throw new Error("readShellEnv: the spawn has no fd 3 to read");
   }
@@ -252,7 +236,7 @@ export function readShellEnv(
     printedBytes += chunk.length;
     if (printedBytes > PRINTED_CAP) {
       flooded = true;
-      stopGroup();
+      group.stop();
       return;
     }
     printed.push(chunk);
@@ -265,11 +249,13 @@ export function readShellEnv(
   const tookTooLong = `it did not answer within ${bounds.timeoutMs / 1000}s`;
   later(bounds.timeoutMs, () => {
     timedOut = true;
-    stopGroup();
+    group.stop();
     // The call answers even if the group never closes: SIGKILL has been
     // asked for by then, and a caller waiting on a kernel is owed the words
     // all the same.
-    later(GRACE_MS + KILL_MS, () => finish(() => reject(failed(tookTooLong))));
+    later(GROUP_GRACE_MS + GROUP_KILL_MS, () =>
+      finish(() => reject(failed(tookTooLong))),
+    );
   });
   if (bounds.signal.aborted) withdrawn();
   else bounds.signal.addEventListener("abort", withdrawn, { once: true });
