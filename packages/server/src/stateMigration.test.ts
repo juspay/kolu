@@ -37,11 +37,20 @@ import {
   workDirOf,
 } from "kolu-conductor";
 import {
+  answerAsk,
+  askQuestions,
+  askWhileAway,
+  endWork,
+  type AboutWorkQuestion,
   MODE_RUNS,
+  openWork,
   type Policy,
   prOf,
+  type Question,
   stages,
   storeFault,
+  type WhenAway,
+  type Work,
   type WorkMember,
   workIdOf,
 } from "kolu-work";
@@ -73,6 +82,7 @@ import {
   memory_1_63_0,
   memoryProposalRows_1_63_0,
   moveKeptFiles_1_53_0,
+  ownDecisionsSayRead_1_70_0,
   prFactsOnTheTimeline_1_57_0,
   prOpenedSaysDraft_1_61_0,
   splitWorkAskRows_1_53_0,
@@ -4041,5 +4051,242 @@ describe("the 1.69.0 rung — walked by the real ladder", () => {
     expect(walk(held).away).toEqual(held);
     const unreadable = { since: "not a time", turnedAway: 0 };
     expect(walk(unreadable).away).toEqual(unreadable);
+  });
+});
+
+describe("the 1.70.0 rung — a decision made for the human says whether it was read", () => {
+  const at = (minute: number): string =>
+    new Date(Date.UTC(2026, 11, 5, 9, minute)).toISOString();
+  const key = (branch: string) =>
+    ({
+      kind: "branch",
+      host: "local",
+      repo: "/srv/example",
+      branch,
+      repoBy: { kind: "git" },
+    }) as const;
+  const decide = (picked: string, because: string): WhenAway => ({
+    kind: "decide",
+    picked: [picked],
+    because,
+  });
+  const question = (id: string, whenAway: WhenAway): AboutWorkQuestion => ({
+    id,
+    topic: "work",
+    question: `Question ${id}?`,
+    header: { kind: "header", text: `Header ${id}` },
+    options: ["Approve", "Change it"],
+    multiple: false,
+    file: { kind: "none" },
+    whenAway,
+  });
+  const setup = [
+    {
+      id: "q-mode",
+      topic: "setup",
+      key: "mode",
+      question: "Which mode?",
+      options: ["full", "trivial"],
+      given: { kind: "ask" },
+    },
+    {
+      id: "q-green",
+      topic: "setup",
+      key: "on-green",
+      question: "On green?",
+      options: ["merge", "hand-over"],
+      given: { kind: "ask" },
+    },
+  ] as const satisfies ReadonlyArray<Question>;
+
+  /** One work with everything the rung must tell apart: the Conductor's own
+   *  decision (and the `on-green` hand-over it wrote), a question a person
+   *  answered from the card, a declined one, and one still asked. */
+  const work = (branch: string, ended: boolean): Work => {
+    let one = openWork({
+      key: key(branch),
+      title: branch,
+      at: at(0),
+      request: { kind: "said", text: "waterfall it" },
+    });
+    one = askQuestions(one, { ask: "setup", questions: setup, at: at(1) });
+    one = answerAsk(one, {
+      ask: "setup",
+      at: at(2),
+      from: "card",
+      reply: {
+        kind: "answered",
+        values: new Map([
+          ["q-mode", ["full"]],
+          ["q-green", ["merge"]],
+        ]),
+      },
+    });
+    one = askWhileAway(one, {
+      ask: "ask-away",
+      questions: [question(`away-${branch}`, decide("Approve", "Fine."))],
+      since: at(2),
+      at: at(3),
+    }).work;
+    one = askQuestions(one, {
+      ask: "ask-person",
+      questions: [question("person", { kind: "hold", why: "only-you" })],
+      at: at(4),
+    });
+    one = answerAsk(one, {
+      ask: "ask-person",
+      at: at(5),
+      from: "card",
+      reply: {
+        kind: "answered",
+        values: new Map([["person", ["Approve"]]]),
+      },
+    });
+    one = askQuestions(one, {
+      ask: "ask-declined",
+      questions: [question("declined", { kind: "hold", why: "request" })],
+      at: at(6),
+    });
+    one = answerAsk(one, {
+      ask: "ask-declined",
+      at: at(7),
+      from: "chat",
+      reply: { kind: "declined" },
+    });
+    one = askQuestions(one, {
+      ask: "ask-open",
+      questions: [question("open", { kind: "hold", why: "only-you" })],
+      at: at(8),
+    });
+    return ended
+      ? endWork(one, { outcome: { kind: "stopped", by: "you" }, at: at(9) })
+      : one;
+  };
+
+  /** The works as a store written BEFORE this rung holds them: the
+   *  Conductor's own answers carry no `read` yet, the hand-over included. */
+  const beforeTheRung = (
+    works: Record<string, Work>,
+  ): Record<string, unknown> => {
+    const copy = structuredClone(works) as unknown as Record<
+      string,
+      { decisions: Array<{ answer?: { from?: string; read?: unknown } }> }
+    >;
+    for (const one of Object.values(copy))
+      for (const decision of one.decisions)
+        if (decision.answer?.from === "away") delete decision.answer.read;
+    return copy;
+  };
+
+  const savedBeforeTheRung = () =>
+    beforeTheRung({
+      "branch:local/%2Fsrv%2Fexample%2Fopen": work("open", false),
+      "branch:local/%2Fsrv%2Fexample%2Fdone": work("done", true),
+    });
+
+  const reads = (works: unknown): ReadonlyArray<unknown> =>
+    Object.values(
+      works as Record<
+        string,
+        {
+          decisions: ReadonlyArray<{
+            id: string;
+            answer?: { from?: string; read?: unknown };
+          }>;
+        }
+      >,
+    ).flatMap((one) =>
+      one.decisions
+        .filter((decision) => decision.answer?.read !== undefined)
+        .map((decision) => [decision.id, decision.answer?.read]),
+    );
+
+  it("writes read unread on the Conductor's own decisions alone, on works in progress and finished alike", () => {
+    const conf = makeStore({ works: savedBeforeTheRung(), members: {} });
+    ownDecisionsSayRead_1_70_0(conf as never);
+    expect(reads(conf.get("works"))).toEqual([
+      ["away-open", { kind: "unread" }],
+      ["away-done", { kind: "unread" }],
+    ]);
+    // Everything else is byte-equal: the person's answer, the declined one,
+    // the one still asked, and the `on-green` hand-over `from: "away"`.
+    const expected = beforeTheRung({
+      "branch:local/%2Fsrv%2Fexample%2Fopen": work("open", false),
+      "branch:local/%2Fsrv%2Fexample%2Fdone": work("done", true),
+    });
+    for (const one of Object.values(
+      expected as Record<
+        string,
+        {
+          decisions: ReadonlyArray<{
+            id: string;
+            topic: string;
+            answer?: { from?: string; read?: unknown };
+          }>;
+        }
+      >,
+    ))
+      for (const decision of one.decisions)
+        if (decision.topic === "work" && decision.answer?.from === "away")
+          decision.answer = { ...decision.answer, read: { kind: "unread" } };
+    expect(conf.get("works")).toEqual(expected);
+    expect(
+      Result.isSuccess(
+        Schema.decodeUnknownResult(PersistedWorksSchema)(conf.get("works")),
+      ),
+    ).toBe(true);
+  });
+
+  it("changes nothing when it runs again", () => {
+    const conf = makeStore({ works: savedBeforeTheRung(), members: {} });
+    ownDecisionsSayRead_1_70_0(conf as never);
+    const once = JSON.stringify(conf.get("works"));
+    const set = vi.spyOn(conf, "set");
+    ownDecisionsSayRead_1_70_0(conf as never);
+    expect(set).not.toHaveBeenCalled();
+    expect(JSON.stringify(conf.get("works"))).toBe(once);
+  });
+
+  it("is walked by the real ladder from a 1.69.0 store, and head decodes what it wrote", () => {
+    const walk = (works: Record<string, unknown>): Record<string, unknown> => {
+      const dir = mkdtempSync(join(tmpdir(), "kolu-decided-read-"));
+      dirs.push(dir);
+      writeFileSync(
+        join(dir, "config.json"),
+        JSON.stringify({
+          preferences: DEFAULT_PREFERENCES,
+          hosts: [],
+          viewerMode: "dark",
+          conductor: {
+            sessionId: "sess-live",
+            cwd: "/home/tester",
+            model: null,
+            fleet: [],
+            taught: false,
+            away: null,
+          },
+          works,
+          members: {},
+          workCodeViews: {},
+          __internal__: { migrations: { version: "1.69.0" } },
+        }),
+      );
+      const store = new Conf<Record<string, unknown>>({
+        cwd: dir,
+        projectVersion: SCHEMA_VERSION,
+        defaults: CONF_DEFAULTS as unknown as Record<string, unknown>,
+        migrations: CONF_MIGRATIONS as never,
+      });
+      return readJson(store.path).works as Record<string, unknown>;
+    };
+    const works = walk(savedBeforeTheRung());
+    expect(reads(works)).toEqual([
+      ["away-open", { kind: "unread" }],
+      ["away-done", { kind: "unread" }],
+    ]);
+    expect(
+      Result.isSuccess(Schema.decodeUnknownResult(PersistedWorksSchema)(works)),
+    ).toBe(true);
+    expect(walk({})).toEqual({});
   });
 });

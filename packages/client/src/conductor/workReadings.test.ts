@@ -115,7 +115,8 @@ const asked = (
 });
 
 /** ... answered, with what was SAID: a sum with no "answered with nothing"
- *  arm, which is the whole point of this round. */
+ *  arm, which is the whole point of this round. The Conductor's own answer
+ *  carries `read`; a person's has nothing to read. */
 const said = (
   value: Said,
   over: Parameters<typeof asked>[0] = {},
@@ -123,7 +124,16 @@ const said = (
 ): Settled => ({
   ...asked(over),
   kind: "settled",
-  answer: { how: "answered", at: AT, from, said: value },
+  answer:
+    from === "away"
+      ? {
+          how: "answered",
+          at: AT,
+          from,
+          said: value,
+          read: { kind: "unread" },
+        }
+      : { how: "answered", at: AT, from, said: value },
 });
 
 const picked = (

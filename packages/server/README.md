@@ -168,6 +168,8 @@ THREE places, each where its volatility says it belongs.
   `works` key of the same store, on the same ladder, and where each work's
   Code view was left is the `workCodeViews` key beside it. A work outlives the
   conversation that opened it: "new session" clears the chat and nothing else.
+  A decision the Conductor made for the human carries whether they have read
+  it back, so every browser reads the one mark off the work.
 - The transcript's rows are their own file,
   `<state dir>/conductor/transcript.json`, written atomically at 0600 with the
   ladder's version stamped in it (`src/conductor/transcriptFile.ts`). They were

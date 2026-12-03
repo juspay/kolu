@@ -604,6 +604,28 @@ export const ANSWER_FROM = [
 export const AnswerFromSchema = Schema.Literals(ANSWER_FROM);
 export type AnswerFrom = typeof AnswerFromSchema.Type;
 
+/** EVERY PLACE A PERSON'S ANSWER CAN COME FROM — {@link ANSWER_FROM} less
+ *  `away`, which is the Conductor's own decision and nobody's answer. */
+export const ANSWERED_FROM_PERSON = [
+  ...ANSWERED_FROM_FACE,
+  "request",
+  "carried-over",
+] as const;
+export const PersonAnswerFromSchema = Schema.Literals(ANSWERED_FROM_PERSON);
+export type PersonAnswerFrom = typeof PersonAnswerFromSchema.Type;
+
+/** WHETHER THE HUMAN HAS READ A DECISION MADE FOR THEM: not yet, or read at
+ *  the moment they marked it. It lives on the Conductor's own answer, at its
+ *  source, so every device reads the one value off the work — nothing is
+ *  kept in a browser. Required there and absent everywhere else: a person's
+ *  answer has nothing to be read, and an away answer without it does not
+ *  decode. */
+export const ReadSchema = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("unread") }),
+  Schema.Struct({ kind: Schema.Literal("read"), at: Schema.String }),
+]);
+export type Read = typeof ReadSchema.Type;
+
 /** WHY A QUESTION ABOUT A WORK IS THE HUMAN'S while they are away — the
  *  closed list, in the order the Conductor is taught it. Everything outside
  *  it is the Conductor's to decide:
@@ -697,8 +719,31 @@ const answerOf = <V extends Schema.Struct.Fields>(value: V) =>
     DroppedSchema,
   ]);
 
-/** The answer to a question about the work: what was said. */
-export const WorkAnswerSchema = answerOf({ said: SaidSchema });
+/** The answer to a question about the work, as a SUM: what a PERSON said
+ *  (`from` every face a person can answer from, or the request or the file
+ *  it was carried over from), or what the CONDUCTOR decided itself while
+ *  they were away — with whether they have read it back. `read` is required
+ *  on the Conductor's arm alone, so it cannot be written on a person's
+ *  answer and an away answer without it does not decode; `declined` and
+ *  `dropped` are unchanged. */
+export const WorkAnswerSchema = Schema.Union([
+  Schema.Struct({
+    how: Schema.Literal("answered"),
+    at: Schema.String,
+    from: PersonAnswerFromSchema,
+    said: SaidSchema,
+  }),
+  Schema.Struct({
+    how: Schema.Literal("answered"),
+    at: Schema.String,
+    from: Schema.Literal("away"),
+    said: SaidSchema,
+    read: ReadSchema,
+  }),
+  DeclinedSchema,
+  DroppedSchema,
+]);
+
 /** The answer to `mode`: one mode, in kolu's own word for it. */
 export const ModeAnswerSchema = answerOf({ value: WorkModeSchema });
 /** The answer to `on-green`: one of kolu's words for it. */
