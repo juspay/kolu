@@ -236,7 +236,7 @@ const Terminal: Component<{
   const terminalId = untrack(() => props.terminalId);
   const terminalStore = useTerminalStore();
   // The address behind a hyperlink the pointer rests on — see LinkHoverLabel.
-  const linkHover = createLinkHover();
+  const linkHover = createLinkHover(() => props.visible);
 
   // Gate zoom on `focused`, not `visible`: a canvas shows many tiles at once,
   // so a `visible` gate let every shown tile's capture-phase zoom listener

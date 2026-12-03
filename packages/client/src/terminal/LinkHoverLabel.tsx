@@ -14,7 +14,14 @@
 
 import type { XtermLinkHover } from "@kolu/xterm-kit/solid";
 import { Portal } from "@solidjs/web";
-import { type Accessor, type Component, createSignal, Show } from "solid-js";
+import {
+  type Accessor,
+  type Component,
+  createMemo,
+  createSignal,
+  Show,
+  untrack,
+} from "solid-js";
 import { surface } from "../ui/Surface";
 
 /** The address and where its label sits, decided when the pointer arrives:
@@ -49,19 +56,42 @@ function placeLabel(event: MouseEvent, uri: string): LinkHoverTarget {
   return { uri, ...horizontal, ...vertical };
 }
 
-/** One terminal's hover state and the seam `<Xterm>` reports into. */
-export function createLinkHover(): {
+/** One terminal's hover state and the seam `<Xterm>` reports into.
+ *
+ *  `visible` is the pane's own visibility. xterm reports `leave` only on a
+ *  mouse event or a redraw of the link's rows, so a pane hidden from the
+ *  keyboard while the pointer rests on a hyperlink would leave its label over
+ *  whatever is shown next. So the label is DERIVED against visibility: a
+ *  hidden pane shows none, and a hover from before the pane was last hidden
+ *  never shows again — each hiding starts a new generation, and a target
+ *  belongs to the generation it entered in. Nothing is written to clear it. */
+export function createLinkHover(visible: Accessor<boolean>): {
   target: Accessor<LinkHoverTarget | null>;
   seam: XtermLinkHover;
 } {
-  const [target, setTarget] = createSignal<LinkHoverTarget | null>(null, {
-    name: "linkHoverTarget",
-  });
+  const generation = createMemo(
+    (prev: number = 0): number => (visible() ? prev : prev + 1),
+    { name: "linkHoverGeneration" },
+  );
+  const [entered, setEntered] = createSignal<{
+    target: LinkHoverTarget;
+    generation: number;
+  } | null>(null, { name: "linkHoverTarget" });
+  const target = (): LinkHoverTarget | null => {
+    const e = entered();
+    return e !== null && visible() && e.generation === generation()
+      ? e.target
+      : null;
+  };
   return {
     target,
     seam: {
-      enter: (event, uri) => setTarget(placeLabel(event, uri)),
-      leave: () => setTarget(null),
+      enter: (event, uri) =>
+        setEntered({
+          target: placeLabel(event, uri),
+          generation: untrack(generation),
+        }),
+      leave: () => setEntered(null),
     },
   };
 }

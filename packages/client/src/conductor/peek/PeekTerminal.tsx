@@ -107,7 +107,7 @@ const PeekTerminal: Component<{
     const s = fleetTerminalStanding(props.host, props.id);
     return getThemeByName(s.kind === "here" ? s.meta.themeName : undefined);
   };
-  const linkHover = createLinkHover();
+  const linkHover = createLinkHover(shown);
 
   const onData = (data: string): void => {
     if (isTerminalQueryResponse(data)) return;
