@@ -741,12 +741,20 @@ input: `stripImportedTargetArgv` keeps each target's identity and drops its
 argv. Those flags were never observed here, and a flag list is enough to inject
 behaviour even through the allowlist.
 
+A restore flips each PARKED row to active IN PLACE: the fresh spawn overwrites
+the parked entry on its own registry slot, and a failed spawn puts the parked
+entry back the same way a failed wake puts back a sleeping one. So a restored
+terminal's id is on every roster padi publishes, and the `terminals` collection
+never hears it removed — a reader of the roster never sees it go.
+
 The import is also a WHOLESALE REPLACEMENT of the saved session, so it discards
-every parked restore row first — the same order `forfeitSession` uses. A parked
-row from an earlier park can never be consumed once the blob naming it is gone
-(the parked→active flip is id-keyed), and a lingering one pins the autosave at
-`suppressed-parked`; the gate states that contradiction as a `log.error` naming
-the orphan ids rather than suppressing quietly.
+every parked restore row the blob does not name — the same order
+`forfeitSession` uses. A parked row whose blob is gone can never be restored,
+and a lingering one pins the autosave at `suppressed-parked`; the gate states
+that contradiction as a `log.error` naming the orphan ids rather than
+suppressing quietly. A parked row the blob DOES name keeps its slot: active in
+the blob, it flips in place; sleeping in the blob, the dormant seed replaces it
+in place (the one entry `seedSleepingTerminal` overwrites).
 
 The recent-agents MRU rides the same facts: a row is `{ kind, argv }`, recorded
 when an agent is **detected live**, and the palette renders it through the

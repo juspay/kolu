@@ -93,12 +93,15 @@ The Conductor does not sit waiting, on a terminal or on you. It says what it has
 | `asking` | The agent stopped to ask a question. |
 | `gone` | The terminal was really closed, or its host left. A host still starting up says nothing. |
 | `asleep` | The terminal was put to sleep. Sent once; it stays in the work. |
+| `cut-off` | kolu restarted the terminal daemon under the terminal, which ended its agent. The terminal stays in the work and waits for you to restore it on that machine. |
+| `resumed-mid-turn` | The terminal is back and its agent resumed its session, but it was cut off in the middle of a turn: the Conductor tells it to carry on. |
+| `resumed-idle` | The terminal is back and its agent resumed its session. It was idle when it went, so nothing was interrupted. |
 | `exited` | The agent quit or crashed, and the terminal is back at its shell prompt. |
 | `ended` | A command it started finished and no agent ever appeared. |
 | `taken-over` | You took the terminal over. |
 | `handed-back` | You gave it back. |
 
-An answer of yours wakes it too. Nothing wakes it because time passed, and a terminal in no work never wakes it.
+An answer of yours wakes it too. Nothing wakes it because time passed, and a terminal in no work never wakes it. So the Conductor can only speak to a member of a work in progress: kolu refuses anything it says to another terminal, and it adopts that terminal into a work first.
 
 A wake is a line starting with **kolu**. News during a turn is held, newest state per terminal, and arrives as one wake when the turn ends. Your own messages are never held.
 

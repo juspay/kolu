@@ -363,16 +363,21 @@ works themselves belong to kolu-server (they are persisted beside the
 conversation rather than inside it, and read by the server's watcher); this
 face reaches them through the
 `FleetWorks` port (`rows` · `subscribe` · `open` · `startOf` · `ask` · `join` ·
-`leave` · `note` · `said` · `closed` · `check`), for the same
+`leave` · `note` · `said` · `isMember` · `closed` · `check`), for the same
 reason `FleetHosts` is a port. `agent_say` calls `said` once its keys land: the
 conductor has just acted on whatever that terminal was doing, so news held
 about it is stale. `lifecycle_kill` calls `closed` once the kill lands: a
 terminal the conductor closed leaves its work in silence, with no `gone` wake
 about its own action — closing needs no `work_leave`.
 
-`agent_say` is on BOTH faces, unchanged except for the reference: the conductor
-says things to the agents it starts without knowing one keystroke of any of
-them.
+`agent_say` is on BOTH faces, with one difference on the fleet face beside the
+reference: it speaks only to a MEMBER of a work in progress. Any other terminal
+is refused in its `prepare` step, before a host is reached and with nothing
+typed (`not-a-member`, naming the reference), because nothing would wake the
+conductor when that agent stops; the sentence says to `work_open` the work
+again and `work_adopt` the terminal. `lifecycle_sendInput` keeps no such rule.
+The conductor says things to the agents it starts without knowing one
+keystroke of any of them.
 
 **A host that is not connected is refused by name**, never answered with an
 empty list: the refusal says which host and what state it is in, as prose and as
