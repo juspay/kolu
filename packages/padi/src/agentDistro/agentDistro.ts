@@ -94,13 +94,10 @@ function publishReceiptLoud(setting: AgentDistroSetting): void {
   }
 }
 
-/** Where `setting` stands on this host, as of now, without side effects — the
- *  ONE answer to "what does a new terminal get here": the published status is
- *  this with the layer reduced to its package and profiles, and the spawn path
- *  stamps this layer ({@link newTerminalLayer}). So a host never reads one
- *  thing while its new terminals get another. A set on record that this host
- *  cannot hold is an `error`, in padi's words — never a half set served. */
-export function assessAgentDistro(setting: AgentDistroSetting):
+/** WHERE THIS HOST STANDS ON AGENT-DISTRO, with the layer a new terminal here
+ *  would get. Named so a watcher can be handed one readiness rather than an
+ *  assessment it has to repeat ({@link onAgentDistroReadiness}). */
+export type AgentDistroReadiness =
   | Exclude<AgentDistroStatus, { kind: "ready" }>
   | {
       readonly kind: "ready";
@@ -108,7 +105,17 @@ export function assessAgentDistro(setting: AgentDistroSetting):
       /** A newer set for the same stack is being delivered; `layer` keeps
        *  serving until it lands. */
       readonly delivering: boolean;
-    } {
+    };
+
+/** Where `setting` stands on this host, as of now, without side effects — the
+ *  ONE answer to "what does a new terminal get here": the published status is
+ *  this with the layer reduced to its package and profiles, and the spawn path
+ *  stamps this layer ({@link newTerminalLayer}). So a host never reads one
+ *  thing while its new terminals get another. A set on record that this host
+ *  cannot hold is an `error`, in padi's words — never a half set served. */
+export function assessAgentDistro(
+  setting: AgentDistroSetting,
+): AgentDistroReadiness {
   if (!setting.enabled) return { kind: "off" };
   const bake = agentDistroBake();
   if (bake === null) return { kind: "unavailable" };
@@ -188,12 +195,34 @@ function settle(setting: AgentDistroSetting): void {
   });
 }
 
+/** WHO IS WATCHING THE LAYER THIS HOST SERVES — the form's model-list stream,
+ *  which moves to the new key rather than serving another layer's list. */
+const readinessWatchers = new Set<(one: AgentDistroReadiness) => void>();
+
+/** Watch the layer as it changes. The listener gets the readiness as of the
+ *  event (a setting write fires BEFORE the store write, so it cannot read the
+ *  new one back), and its own removal is the return value. */
+export function onAgentDistroReadiness(
+  listener: (one: AgentDistroReadiness) => void,
+): () => void {
+  readinessWatchers.add(listener);
+  return () => {
+    readinessWatchers.delete(listener);
+  };
+}
+
+function announceReadiness(setting: AgentDistroSetting): void {
+  const assessed = assessAgentDistro(setting);
+  for (const one of readinessWatchers) one(assessed);
+}
+
 /** The `agentDistro` cell's `onWrite`: a CHANGED setting (the cell's `equals`
  *  drops a re-push of the same value, so a reconnect does not land here). Fires
  *  BEFORE the store write, so it reads `next`, never the store. */
 export function onAgentDistroSettingWrite(next: AgentDistroSetting): void {
   settle(next);
   publishReceiptLoud(next);
+  announceReadiness(next);
 }
 
 /** `agentDistro.report`: kolu-server's word on a delivery to this host. A
@@ -259,6 +288,7 @@ export function onAgentDistroReport(report: AgentDistroDeliveryReport): void {
     const setting = agentDistroSettingStore.get();
     publishReceiptLoud(setting);
     settle(setting);
+    announceReadiness(setting);
   }
 }
 
@@ -269,6 +299,7 @@ export function publishAgentDistroAtBoot(): void {
   const setting = agentDistroSettingStore.get();
   publishReceiptLoud(setting);
   settle(setting);
+  announceReadiness(setting);
 }
 
 /** At boot, before kolu-server has pushed or delivered anything, remove every

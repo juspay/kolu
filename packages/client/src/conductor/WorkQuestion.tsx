@@ -356,10 +356,15 @@ const WorkQuestion: Component<{
         // Only a question kolu drew the options for takes a typed answer.
         if (isKoluChoice(decision) && typed.trim() !== "")
           return Option.some({ typed: typed.trim() });
-        const one = chosen[0];
-        return one === undefined || one === ""
+        // A pick the list has since dropped is not sent: the question falls
+        // back to its default, exactly as if nobody had touched it.
+        const cleared = field.choice?.cleared();
+        const one = chosen[0] === cleared ? undefined : chosen[0];
+        const effective =
+          one ?? Option.toArray(field.standing()).map((last) => last.value)[0];
+        return effective === undefined || effective === ""
           ? Option.none()
-          : Option.some([one]);
+          : Option.some([effective]);
       }
       case "work": {
         const words = [typed, rider].filter((part) => part !== "").join("\n\n");

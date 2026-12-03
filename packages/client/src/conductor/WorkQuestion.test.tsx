@@ -47,25 +47,103 @@ vi.mock("./useConductor", () => ({
   useConductor: () => ({ answerWork }),
 }));
 
-/** Every call the form made to a host's padi, and what that host answers. */
+/** Every call the form made to a host's padi, and what that host answers.
+ *  `memory` stands in for padi's remembered list: a subscription for a key
+ *  with one opens on `checking` and then runs the reply; `generation` drops an
+ *  answer from a subscription that was replaced. */
 const host = vi.hoisted(() => ({
   asked: [] as { harness: string; cwd: string }[],
+  memory: new Map<string, unknown>(),
+  generation: 0,
   reply: (_harness: string): Effect.Effect<unknown, Error> =>
     Effect.succeed({
       launch: { kind: "flag", flag: "--model" },
       models: { kind: "listed", ids: ["sonnet-4", "opus-4.9"] },
     }),
 }));
-vi.mock("../wire", () => ({
-  padiRpcOf: () => ({
-    agentDistro: {
-      models: (input: { harness: string; cwd: string }) => {
-        host.asked.push(input);
-        return host.reply(input.harness);
-      },
+vi.mock("../wire", async () => {
+  const { createMemo, createSignal } = await import("solid-js");
+  return {
+    padiMap: {
+      entry: () => ({
+        streams: {
+          agentDistroModelList: {
+            use: (
+              inputFn: () => { harness: string; cwd: string } | null,
+              opts: { onError?: (err: unknown) => void },
+            ) => {
+              // The request is STARTED by a memo of the input (so an input
+              // change is one tracked read); its answer is a signal written
+              // from the promise, outside the reactive graph. Nothing copies a
+              // derived value through an effect.
+              const [answer, setAnswer] = createSignal<
+                { key: string; frame: unknown } | undefined
+              >();
+              const started = new Set<string>();
+              const initial = createMemo(() => {
+                // Read the answer FIRST, so this memo is subscribed to it even
+                // on the pass that starts the request.
+                const landed = answer();
+                const input = inputFn();
+                if (input === null) return undefined;
+                const key = `${input.harness}\u0000${input.cwd}`;
+                if (!started.has(key)) {
+                  started.add(key);
+                  host.asked.push(input);
+                  const remembered = host.memory.get(key);
+                  const at = new Date().toISOString();
+                  const first =
+                    remembered === undefined
+                      ? { kind: "asking", since: at }
+                      : {
+                          kind: "checking",
+                          models: remembered,
+                          readAt: at,
+                          since: at,
+                        };
+                  const mine = ++host.generation;
+                  Effect.runPromise(host.reply(input.harness)).then(
+                    (said) => {
+                      if (mine !== host.generation) return;
+                      host.memory.set(key, said);
+                      setAnswer({
+                        key,
+                        frame: {
+                          kind: "read",
+                          models: said,
+                          readAt: new Date().toISOString(),
+                        },
+                      });
+                    },
+                    (err: unknown) => {
+                      if (mine !== host.generation) return;
+                      opts.onError?.(err);
+                      setAnswer({
+                        key,
+                        frame: {
+                          kind: "failed",
+                          why: err instanceof Error ? err.message : String(err),
+                        },
+                      });
+                    },
+                  );
+                  return first;
+                }
+                const keyOfInput = `${input.harness}\u0000${input.cwd}`;
+                return landed?.key === keyOfInput ? landed.frame : undefined;
+              });
+              const frame = () => initial();
+              return Object.assign(frame, {
+                error: () => undefined,
+                pending: () => false,
+              });
+            },
+          },
+        },
+      }),
     },
-  }),
-}));
+  };
+});
 
 /** The file-name reading — stubbed so this test does not pull the viewer's
  *  world in for a button it never presses. */
@@ -106,6 +184,11 @@ vi.mock("../time/clock", async (importOriginal) => {
     },
   };
 });
+
+const OMP = {
+  launch: { kind: "flag", flag: "--model" },
+  models: { kind: "listed", ids: ["sonnet-4", "opus-4.9"] },
+} as const;
 
 type Listing =
   | { kind: "unavailable" }
@@ -373,6 +456,8 @@ afterEach(() => {
   forgetAskDraft(ASK);
   answerWork.mockClear();
   host.asked.length = 0;
+  host.memory.clear();
+  host.generation = 0;
   host.reply = () =>
     Effect.succeed({
       launch: { kind: "flag", flag: "--model" },
@@ -747,84 +832,6 @@ describe("the model question", () => {
     await settle();
     expect(options(el, "ask-model")).toEqual(["gpt-5-codex"]);
   });
-
-  it("ends the ask a harness press replaces, and draws the new harness's list", async () => {
-    const slow = slowHost();
-    host.reply = slow.reply;
-    const el = mount(
-      workOf("now", [
-        koluAsked("ask-harness", "planner.harness"),
-        koluAsked("ask-model", "planner.model"),
-      ]),
-    );
-    await settle();
-
-    chip(el, "ask-harness", "claude").click();
-    flush();
-    expect(host.asked.map((one) => one.harness)).toEqual(["claude"]);
-
-    // A second harness, while the first harness's list is still on its way.
-    chip(el, "ask-harness", "codex").click();
-    flush();
-    slow.answer("codex", {
-      launch: { kind: "flag", flag: "--model" },
-      models: { kind: "listed", ids: ["gpt-5-codex"] },
-    });
-    await settle();
-
-    // The ask for claude was ended, not merely outrun.
-    expect(slow.interrupted()).toBe(1);
-    expect(host.asked.map((one) => one.harness)).toEqual(["claude", "codex"]);
-    expect(options(el, "ask-model")).toEqual(["gpt-5-codex"]);
-  });
-
-  it("does not draw an ended ask as the host failing to list", async () => {
-    const slow = slowHost();
-    host.reply = slow.reply;
-    const el = mount(
-      workOf("now", [
-        koluAsked("ask-harness", "planner.harness"),
-        koluAsked("ask-model", "planner.model"),
-      ]),
-    );
-    await settle();
-
-    chip(el, "ask-harness", "claude").click();
-    flush();
-    chip(el, "ask-harness", "codex").click();
-    flush();
-    await settle();
-
-    // The claude ask was ended and its interruption is not a list failure:
-    // the question is still asking, for the harness now on screen.
-    expect(slow.interrupted()).toBe(1);
-    expect(el.querySelector('[data-testid="conductor-ask-failed"]')).toBeNull();
-    expect(
-      el.querySelector('[data-testid="conductor-ask-loading"]')?.textContent,
-    ).toContain("Asking what codex offers here…");
-  });
-
-  it("ends the ask its question's row leaves the screen with", async () => {
-    const slow = slowHost();
-    host.reply = slow.reply;
-    const el = mount(
-      workOf("now", [
-        koluAsked("ask-harness", "planner.harness"),
-        koluAsked("ask-model", "planner.model"),
-      ]),
-    );
-    await settle();
-
-    chip(el, "ask-harness", "claude").click();
-    flush();
-    expect(host.asked.map((one) => one.harness)).toEqual(["claude"]);
-
-    dispose?.();
-    dispose = undefined;
-    await settle();
-
-    expect(slow.interrupted()).toBe(1);
-  });
 });
 
 describe("what the model question shows while it is asked", () => {
@@ -1015,6 +1022,110 @@ describe("what the model question shows while it is asked", () => {
     const first = chip(el, "ask-model", "sonnet-4");
     for (let read = 1; read <= 5; read += 1) reread();
     expect(chip(el, "ask-model", "sonnet-4")).toBe(first);
+  });
+
+  const remember = (): void => {
+    host.memory.set(`claude\u0000${REPO}`, OMP);
+  };
+
+  it("opens on the remembered list while it is checked", () => {
+    setWorks(earlier());
+    remember();
+    host.reply = slowHost().reply;
+    const el = askingModel();
+    flush();
+
+    expect(options(el, "ask-model")).toEqual(["sonnet-4", "opus-4.9"]);
+    const checking = el.querySelector('[data-testid="conductor-ask-checking"]');
+    expect(checking).not.toBeNull();
+    expect(checking?.querySelector('[role="status"]')?.textContent).toContain(
+      "Checking this list",
+    );
+    expect(checking?.querySelector('[role="timer"]')?.textContent).toContain(
+      "0s",
+    );
+    // The list is ready to answer with while it is checked.
+    expect(submit(el).disabled).toBe(false);
+  });
+
+  it("keeps the same chips when the check lands the same list", async () => {
+    setWorks(earlier());
+    remember();
+    const el = askingModel();
+    flush();
+    const first = chip(el, "ask-model", "sonnet-4");
+
+    await settle();
+    expect(
+      el.querySelector('[data-testid="conductor-ask-checking"]'),
+    ).toBeNull();
+    expect(chip(el, "ask-model", "sonnet-4")).toBe(first);
+  });
+
+  it("replaces a list the check lands differently", async () => {
+    setWorks(earlier());
+    remember();
+    host.reply = () =>
+      Effect.succeed({
+        launch: { kind: "flag", flag: "--model" },
+        models: { kind: "listed", ids: ["gpt-5-codex"] },
+      });
+    const el = askingModel();
+    await settle();
+
+    expect(options(el, "ask-model")).toEqual(["gpt-5-codex"]);
+    expect(
+      el.querySelector('[data-testid="conductor-ask-checking"]'),
+    ).toBeNull();
+  });
+
+  it("clears a drafted pick the landed list lacks, and says which", async () => {
+    setWorks(earlier());
+    remember();
+    const reply = Promise.withResolvers<unknown>();
+    host.reply = () => Effect.promise(() => reply.promise);
+    const el = askingModel();
+    flush();
+    chip(el, "ask-model", "opus-4.9").click();
+    flush();
+    expect(selected(el, "ask-model")).toEqual(["opus-4.9"]);
+
+    reply.resolve({
+      launch: { kind: "flag", flag: "--model" },
+      models: { kind: "listed", ids: ["sonnet-4"] },
+    });
+    await settle();
+
+    expect(selected(el, "ask-model")).not.toContain("opus-4.9");
+    expect(
+      el.querySelector('[data-testid="conductor-ask-cleared"]')?.textContent,
+    ).toContain("opus-4.9");
+    expect(options(el, "ask-model")).toEqual(["sonnet-4"]);
+  });
+
+  it("shows the host's words when the check fails, and keeps the list for the next open", async () => {
+    setWorks(earlier());
+    remember();
+    host.reply = () =>
+      Effect.fail(new Error("cannot list its models: gateway down"));
+    const el = askingModel();
+    await settle();
+
+    expect(
+      el.querySelector('[data-testid="conductor-ask-failed"]')?.textContent,
+    ).toContain("gateway down");
+  });
+
+  it("asks again on one press", async () => {
+    setWorks(earlier());
+    const el = askingModel();
+    await settle();
+    expect(host.asked).toHaveLength(1);
+
+    press(el, "conductor-ask-again");
+    await settle();
+    expect(host.asked).toHaveLength(2);
+    expect(options(el, "ask-model")).toEqual(["sonnet-4", "opus-4.9"]);
   });
 });
 
