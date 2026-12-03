@@ -56,6 +56,16 @@ pane re-measures its geometry without resetting its scroll lock or jumping to
 the bottom. Callback props are read at event time. Document pointer-release
 listeners exist only while that pane holds a pointer gesture.
 
+**One door for links.** `webLinkHandler` is REQUIRED, and it activates BOTH
+kinds of web link: a URL printed in full (`WebLinksAddon`, matched by
+`@kolu/url-shape`'s `WEB_URL_PATTERN`) and an OSC 8 hyperlink (xterm's own
+`linkHandler.activate`). There is no kit default — xterm's OSC 8 default is a
+browser `confirm` box — and `linkHandler` is not in the `terminalOptions` a
+consumer passes. `allowNonHttpProtocols` is never set, so an OSC 8 link is
+http/https only. The optional `linkHover` (`{ enter(event, uri), leave() }`)
+reports a pointer resting on an OSC 8 link, so the consumer can show the
+address hidden behind its text.
+
 **Two grids, never one.** `<Xterm>` measures the grid its own BOX can hold —
 the WANTED grid, what the consumer publishes — and does NOT resize the terminal
 from it. The terminal's grid changes only when the consumer applies the size its

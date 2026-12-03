@@ -34,6 +34,7 @@ knows nothing about shell-environment preparation: callers hand it a ready
 | -------------- | ------------------------------- | ------------------------- |
 | screen output  | `node-pty` `onData`             | `attach` (bounded snapshot+deltas) · `getHistory` (older chunks) · `getScreenText` / `getScreenCells` (one-shot reads of the same slice — as text, or as attributed cells, the latter bounded to a viewport or a capped tail) |
 | meaningful output (activity edge) | `onData`, **resize-repaint excluded** | host-global `activity` stream (`{ id }` edges) |
+| program notification | the bell (`onBell`) and OSC 9 / 99 / 777, decoded and cleaned by `@kolu/terminal-protocol` `programNotification`, capped per PTY by its limiter; RIS drops OSC 99 chunks still arriving. Nothing is written back, not even to an OSC 99 query; the words are logged at `debug` only. | host-global `programNotification` stream (`{ id, notification }`, live only — contract 9.2) |
 | cwd            | OSC 7 `file://` reports         | `subscribeCwd` / `getCwd` |
 | title          | OSC 0/2 title changes           | `subscribeTitle` / `getTitle` |
 | command-run    | OSC 633 ; E ; `<cmd>` preexec — a SENSOR; never replayed | `subscribeCommandRun` (retained replay + live marks) |
@@ -113,7 +114,8 @@ to make that viewer current — and a better one, because it is the screen the
 viewer wants rather than the history of how the screen got there. The bound is
 derived from the last bounded snapshot kaval serialized for that PTY, with a
 baked floor, so it tracks the terminal instead of a constant. Every other tap
-(cwd, title, command-run, program status, foreground, inventory, activity) keeps the plain
+(cwd, title, command-run, program status, foreground, inventory, activity,
+program notification) keeps the plain
 `maxQueue` item bound (default 10,000) — their items are a path, a title, a
 command line.
 
