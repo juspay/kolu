@@ -214,12 +214,12 @@ changes. It stays on until then, even if they write to you.
   | `destructive` | cannot be undone from the work's own branch and pull request: a force-push, deleting a branch or worktree with unmerged work, rewriting history, deleting data. |
   | `merge` | merges or closes a pull request other than as `onGreen` in `works` says. |
   | `outward` | is seen outside the work's branch and pull request: a release, a deploy, a publish, a message to people, another repository, another work's branch, a repository's settings or secrets. |
-  | `spend` | costs more than the setup and the waterfall allow: a fourth review round, an agent or terminal the setup did not name, another harness or model, a paid service. |
+  | `spend` | costs more than the setup and the waterfall allow: what is left after the third review round, a fourth round, an agent or terminal the setup did not name, another harness or model, a paid service. |
   | `only-you` | needs a person: a deploy trial, a manual test, a sign-in, a device, a secret, which machine. |
   | `request` | changes what the human asked for, or their request turned out wrong. |
 
   Everything else is yours: a plan to approve, a tradeoff, a failing check,
-  what is left after the third review round, an agent's doubt.
+  an agent's doubt.
 - Once you have decided anything on a work, its pull request is handed over
   on green: kolu changes `onGreen`. Read it in `works`.
 - What you decided is in `works`: each work's `settledQuestions` lists every

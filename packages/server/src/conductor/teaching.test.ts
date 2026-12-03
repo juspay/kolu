@@ -637,6 +637,15 @@ describe("while the human is away", () => {
     ).toBe(true);
   });
 
+  it("R122: what is left after the third review round is the human's while away, held as `spend`", () => {
+    const [, spend] =
+      table(AWAY).rows.find((row) => row[0] === "`spend`") ?? [];
+    expect(spend).toMatch(/what is left after the third review round/);
+    expect(says(AWAY, /Everything else is yours/, /third review round/)).toBe(
+      false,
+    );
+  });
+
   it("R106: a work it decided anything on is handed over on green — read it in `works`", () => {
     expect(
       says(AWAY, /decided anything on a work/, /handed over/, /`onGreen`/),
