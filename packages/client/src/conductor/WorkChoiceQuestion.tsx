@@ -298,13 +298,12 @@ const standingIn = (
   offer: Offer,
   last: Option.Option<Recalled>,
 ): Option.Option<Recalled> => {
-  const offered: ModelChoices | null =
+  // Only an arm with something to choose from has a default to hold to.
+  if (offer.kind !== "loaded" && offer.kind !== "failed") return Option.none();
+  const offered: ModelChoices =
     offer.kind === "loaded"
       ? offer.offered
-      : offer.kind === "failed"
-        ? { kind: "unavailable", why: offer.why }
-        : null;
-  if (offered === null) return Option.none();
+      : { kind: "unavailable", why: offer.why };
   return Option.filter(
     last,
     (want) =>

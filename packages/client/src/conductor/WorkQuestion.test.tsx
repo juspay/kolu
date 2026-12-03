@@ -828,15 +828,15 @@ describe("the model question", () => {
 });
 
 describe("what the model question shows while it is asked", () => {
-  /** The model question of a work whose harness is already claude, so it has
-   *  something to ask the host about without a press. */
-  const askingModel = (): HTMLElement =>
-    mount(
-      workOf("now", [
-        koluAnswered("now-harness", "planner.harness", "claude"),
-        koluAsked("ask-model", "planner.model"),
-      ]),
-    );
+  /** The model question's work: a harness already answered, the model asked,
+   *  so the host has something to be asked about without a press. */
+  const modelWork = (): Work =>
+    workOf("now", [
+      koluAnswered("now-harness", "planner.harness", "claude"),
+      koluAsked("ask-model", "planner.model"),
+    ]);
+
+  const askingModel = (): HTMLElement => mount(modelWork());
 
   const loadingOf = (el: HTMLElement): HTMLElement | null =>
     el.querySelector('[data-testid="conductor-ask-loading"]');
@@ -893,10 +893,7 @@ describe("what the model question shows while it is asked", () => {
   it("times the ask, and a remounted form makes its own ask", () => {
     setWorks(earlier());
     host.reply = slowHost().reply;
-    const work = workOf("now", [
-      koluAnswered("now-harness", "planner.harness", "claude"),
-      koluAsked("ask-model", "planner.model"),
-    ]);
+    const work = modelWork();
     const el = mount(work);
     flush();
     clock.moveTo(clock.start + 5_000);
@@ -928,10 +925,7 @@ describe("what the model question shows while it is asked", () => {
       kind: "file",
       path: `.waterfall/note-${n}.md`,
     });
-    const base = workOf("now", [
-      koluAnswered("now-harness", "planner.harness", "claude"),
-      koluAsked("ask-model", "planner.model"),
-    ]);
+    const base = modelWork();
     const [held, setHeld] = createStore<{ work: Work }>({
       work: {
         ...base,
