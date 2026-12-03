@@ -3473,6 +3473,90 @@ describe("opening a piece of work", () => {
     expect(theWork(r).state.kind).toBe("open");
   });
 
+  /** The question the Conductor decides itself while the human is away —
+   *  the thing the read mark is about. */
+  const awayQuestion = {
+    header: { kind: "header", text: "Retry strategy" },
+    question: "The archive is sometimes busy. Retry at once, or back off?",
+    options: ["Retry at once", "Back off"],
+    multiple: false,
+    file: { kind: "none" },
+    whenAway: {
+      kind: "decide",
+      picked: ["Back off"],
+      because: "The plan names no limit.",
+    },
+  } as const;
+
+  /** A work with one decision the Conductor made for the human. No agent is
+   *  brought up: marking a decision read asks it nothing, which is exactly
+   *  what these cases prove. */
+  const decidedForYou = async (r: Rig): Promise<WorkId> => {
+    r.host.watch(() => {});
+    const work = await watchWork(r);
+    r.host.setAway({ kind: "away", hours: 8 });
+    r.host.askAboutWork(work, [awayQuestion]);
+    return work;
+  };
+
+  it("MARKS a decision made for you read, publishes the work and saves it", async () => {
+    const r = rig();
+    const work = await decidedForYou(r);
+    const decision = madeForYou(r);
+    expect(decision.answer.read).toEqual({ kind: "unread" });
+    const published = r.worksPublished().length;
+
+    r.host.markDecisions(work, [decision.id], "read");
+
+    expect(madeForYou(r).answer.read).toEqual({
+      kind: "read",
+      at: expect.any(String),
+    });
+    expect(r.worksPublished().length).toBeGreaterThan(published);
+    // ... and NOTHING was sent to the agent: no conversation was brought up.
+    expect(r.spawns).toEqual([]);
+    await r.host.dispose();
+    expect(
+      r.works.value()[work]?.decisions.find((one) => one.id === decision.id),
+    ).toMatchObject({ answer: { read: { kind: "read" } } });
+  });
+
+  it("marks an ENDED work's decision too", async () => {
+    const r = rig();
+    const work = await decidedForYou(r);
+    const decision = madeForYou(r);
+    r.host.stopWork(work, "you");
+
+    r.host.markDecisions(work, [decision.id], "read");
+
+    expect(theWork(r).state.kind).toBe("ended");
+    expect(madeForYou(r).answer.read).toMatchObject({ kind: "read" });
+  });
+
+  it("REFUSES an id that names no decision made for you, and writes nothing", async () => {
+    const r = rig();
+    const work = await decidedForYou(r);
+    const before = JSON.stringify(theWork(r));
+    const published = r.worksPublished().length;
+
+    const refused: WorkRefusal[] = [];
+    for (const id of ["nobody", "q-mode"]) {
+      try {
+        r.host.markDecisions(work, [id], "read");
+      } catch (err) {
+        if (!(err instanceof WorkRefusal)) throw err;
+        refused.push(err);
+      }
+    }
+
+    expect(refused.map((one) => one.kind)).toEqual([
+      "not-decided-for-you",
+      "not-decided-for-you",
+    ]);
+    expect(JSON.stringify(theWork(r))).toBe(before);
+    expect(r.worksPublished()).toHaveLength(published);
+  });
+
   it("tells the WATCH its scope moved when a work comes back with no members", async () => {
     // #2376's hole. Ending a work drops its members in the same step, so a
     // Reopen moves no MEMBERSHIP at all — and the watcher still has to open a
