@@ -82,8 +82,9 @@ import {
  *    - the restore card's "resume" rows are backed by live registry records the
  *      client filters OUT of the canvas tile set (a parked record never renders
  *      as a tile), keeping the canvas EMPTY so the restore card shows;
- *    - `session.restore` re-spawns each terminal by CONSUMING its parked entry
- *      (the parked→active flip is the restore idempotency token).
+ *    - `session.restore` re-spawns each terminal by flipping its parked entry to
+ *      active IN PLACE, so the id never leaves padi's census (and a repeat
+ *      restore finds it live and skips it).
  *
  *  SLEEPING records are DELIBERATELY NOT seeded here (RISK Q3 — never park a
  *  sleeping record, and don't render it as a dormant tile either). Seeding a

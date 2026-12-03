@@ -230,8 +230,27 @@ appending what it observes.
     prompt has not ended a turn, it is waiting for one;
   - `stopped` · `asking` — the ordinary two, once each until the terminal
     moves;
-  - `asleep` — a terminal an agent was seen in was put to sleep; rings once
-    and the member STAYS, because waking it brings it back;
+  - `asleep` · `cut-off` — a terminal an agent was seen in was put to sleep,
+    or parked because kolu restarted the terminal host under it; rings once
+    and the member STAYS, because waking or restoring it brings it back. The
+    member writes down what its agent was doing then (`cut`: `mid-turn` when
+    the conversation was last told nothing or `asking`, else `idle`), kept
+    across a second sleep or a kolu-server restart. The member also remembers
+    the start stamp of the kaval it last ran under (`kaval`, read by the
+    watcher off padi's `daemonStatus`; a host whose kaval is not `connected`
+    gives no readings): a live reading under another stamp, or `resuming` on
+    a member nothing has marked, applies that same loss first and records the
+    same `cut-off` event, because kolu parks and restores in one tick and the
+    watch may never see the terminal parked. That loss also makes a `resumed-*`
+    already told news again;
+  - `resumed-mid-turn` · `resumed-idle` — the agent came back from that. A
+    resumed agent reads as whatever its transcript ended on, so while `cut` is
+    `mid-turn` every agent reading rings `resumed-mid-turn` once (and
+    `working` resets nothing) until the Conductor speaks to it; an `idle` cut
+    rings `resumed-idle` (`ready` for an agent nobody briefed). A live
+    terminal with no agent yet and an exact restore target reads `resuming`
+    and rings nothing, unless the resume command ran and gave the prompt back
+    (`exited`);
   - `ended` — a terminal kolu opened WITH a command whose command ran (a
     non-shell foreground was seen) and gave the prompt back with no agent ever
     detected: the brief never started. padi exposes the foreground process and
@@ -244,7 +263,8 @@ appending what it observes.
     restart quiet.
 - **The timeline** — everything observed is appended through `kolu-work`'s
   transitions: a level change that rings is the same word on the card
-  (`ready` · `stopped` · `asking` · `exited` · `asleep`); every file under a
+  (`ready` · `stopped` · `asking` · `exited` · `asleep` · `cut-off`, and
+  `resumed` for both ways back); every file under a
   member's `.waterfall/`, at any depth (`kolu-common/workFiles`' one walk,
   first 200 entries), that `filesSeen` does not already hold becomes a
   `file` event, listed off a level change rather than a timer; and the PR —

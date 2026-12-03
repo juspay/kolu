@@ -488,20 +488,25 @@ export const ConductorCompactionRowSchema = Schema.Struct({
 });
 export type ConductorCompactionRow = typeof ConductorCompactionRowSchema.Type;
 
-/** THE FOUR LEVELS A READING AND A WAKE BOTH SPELL — the ones that come off a
+/** THE FIVE LEVELS A READING AND A WAKE BOTH SPELL — the ones that come off a
  *  host AND are worth waking the Conductor about. Declared once and spread
  *  into both unions below, because the two lists are not one list: a reading
  *  can never say `ready` or `ended` (those are conclusions kolu's watch draws
  *  from a SEQUENCE of readings) and a wake can never say `working` or `shell`
- *  (neither is news). Four literals spelled twice is how two lists drift;
+ *  (neither is news). Five literals spelled twice is how two lists drift;
  *  one union covering both is a type that admits values its own producer
  *  cannot make. */
-const SHARED_LEVELS = ["stopped", "asking", "gone", "asleep"] as const;
+const SHARED_LEVELS = [
+  "stopped",
+  "asking",
+  "gone",
+  "asleep",
+  "cut-off",
+] as const;
 
 /** HOW A WATCHED TERMINAL STANDS when kolu wakes the Conductor about it.
  *
- *  Seven values, and every one of them is a thing the Conductor can DO
- *  something about:
+ *  Every value is a thing the Conductor can DO something about:
  *
  *  - `stopped` — the agent's turn ended and its output went quiet (padi's
  *    `finishedIds`).
@@ -518,7 +523,19 @@ const SHARED_LEVELS = ["stopped", "asking", "gone", "asleep"] as const;
  *    is not a turn that ended: it is one that has not been given.
  *  - `asleep` — the terminal an agent was seen in was put to sleep, so that
  *    agent is gone with it. The entry stays watched: waking the terminal
- *    brings it back to the ordinary levels.
+ *    brings it back, and the watch says how (the two `resumed` levels).
+ *  - `cut-off` — the same loss without anybody choosing it: kolu restarted
+ *    the terminal host under the terminal, which killed the agent in it. The
+ *    terminal is kept (padi lists it `parked`) and waits for a person to
+ *    restore it on that machine's canvas; nothing can be said to it until
+ *    then.
+ *  - `resumed-mid-turn` / `resumed-idle` — a terminal that was put to sleep
+ *    or cut off is BACK, and its agent resumed the session it had. Which of
+ *    the two turns on what that agent was doing when it went: at work (or
+ *    asking) — then it is idle now and must be told to carry on — or idle,
+ *    when nothing was interrupted. Concluded by the watch from what it wrote
+ *    down when the terminal went, never read off a host: after a resume the
+ *    agent's level is whatever its transcript ended on.
  *  - `ended` — a terminal the Conductor created WITH a command: the command
  *    ran and the terminal is back at its shell prompt with no agent ever
  *    seen in it. What kolu has to decide this is padi's foreground process
@@ -547,17 +564,24 @@ export const ConductorWakeLevelSchema = Schema.Literals([
   "ready",
   "ended",
   "exited",
+  "resumed-mid-turn",
+  "resumed-idle",
   "taken-over",
   "handed-back",
 ]);
 export type ConductorWakeLevel = typeof ConductorWakeLevelSchema.Type;
 
 /** WHAT A WATCHED TERMINAL IS DOING, as the watch READS it off its host: the
- *  four shared levels, plus the two readings that never ring on their own —
- *  `working` (an agent visibly moving) and `shell` (a prompt with nothing in
- *  front of it) — plus the two PRESENCE readings. Both of the first pair MOVE
- *  the entry, so both are read, and a panel that says how long a terminal has
- *  stood as it stands has to be able to name them.
+ *  five shared levels, plus the readings that never ring on their own —
+ *  `working` (an agent visibly moving), `shell` (a prompt with nothing in
+ *  front of it) and `resuming` — plus the two PRESENCE readings. The first
+ *  pair MOVE the entry, so both are read, and a panel that says how long a
+ *  terminal has stood as it stands has to be able to name them.
+ *
+ *  `resuming` is a live terminal with no agent in it YET whose record still
+ *  holds an `exact` restore target: kolu typed the agent's resume command into
+ *  it (a restore or a wake) and the agent is not up. Told apart from `shell`
+ *  because a prompt here is not an agent that left — it is one still coming.
  *
  *  `starting` and `fresh` are padi's own presence states, read off the record's
  *  agent rather than off an urgency list: an agent program is in the foreground
@@ -567,15 +591,17 @@ export type ConductorWakeLevel = typeof ConductorWakeLevelSchema.Type;
  *  about a terminal whose agent had come up but had not yet written a session,
  *  which is exactly the moment the Conductor is waiting to brief it in.
  *
- *  `ready`, `ended` and `exited` are NOT in here: they never come off a host,
- *  so a reading that carried one would be a frame nothing can produce.
- *  `fresh` is the reading `ready` is concluded from, and a `shell` reading is
- *  where the other two are decided; they are not the same words, because the
- *  conclusion is the watch's ({@link ConductorWakeLevelSchema}). */
+ *  `ready`, `ended`, `exited` and the two `resumed` levels are NOT in here:
+ *  they never come off a host, so a reading that carried one would be a frame
+ *  nothing can produce. `fresh` is the reading `ready` is concluded from, and
+ *  a `shell` reading is where the other two are decided; they are not the same
+ *  words, because the conclusion is the watch's
+ *  ({@link ConductorWakeLevelSchema}). */
 export const ConductorReadingLevelSchema = Schema.Literals([
   ...SHARED_LEVELS,
   "working",
   "shell",
+  "resuming",
   "starting",
   "fresh",
 ]);

@@ -66,6 +66,8 @@ export const AGENT_STATE_KINDS = [
   "asking",
   "exited",
   "asleep",
+  "cut-off",
+  "resumed",
 ] as const satisfies ReadonlyArray<EventKind>;
 
 const AGENT_STATE: ReadonlySet<string> = new Set(AGENT_STATE_KINDS);

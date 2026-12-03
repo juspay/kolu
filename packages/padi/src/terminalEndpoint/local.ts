@@ -871,12 +871,13 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
    *  the freshly-spawned PTY.
    *
    *  Captures the entry this active shadow OVERWRITES (`prior`) and threads it
-   *  into the spawn tail so a wake whose spawn/wiring fails can RESTORE the
-   *  sleeping record rather than drop it (F2): `wake` overwrites a sleeping
-   *  entry, and unconditionally unregistering on failure would erase the dormant
-   *  record the user can still wake (and the next autosave would persist that
-   *  loss). A fresh `spawnPty` overwrites nothing, so `prior` is undefined and
-   *  the unwind is a plain unregister as before. */
+   *  into the spawn tail so a spawn/wiring failure can RESTORE the dormant record
+   *  rather than drop it (F2): `wake` overwrites a sleeping entry and a session
+   *  restore overwrites a parked one, and unconditionally unregistering on failure
+   *  would erase the record the user can still wake or restore (and the next
+   *  autosave would persist that loss). Overwriting on the same slot is also what
+   *  keeps the id in padi's census through the flip. A fresh `spawnPty` overwrites
+   *  nothing, so `prior` is undefined and the unwind is a plain unregister. */
   private registerActiveAndSpawn(
     id: TerminalId,
     meta: AuthoredActiveTerminal,
@@ -1152,7 +1153,7 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
 
   /** Async tail of `spawnPty`/`wake`: confirm the PTY spawned, then start the
    *  sensor set against its taps. On failure unwinds the shadow, restoring a
-   *  `prior` sleeping entry on a wake (F2). */
+   *  `prior` sleeping or parked entry (F2). */
   private async spawnAndWire(
     id: TerminalId,
     opts: PtySpawnOpts,
@@ -1222,22 +1223,23 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
    *  `beginSleep` / re-spawn that raced in mid-spawn replaced it with a different
    *  entry under the same id, and that newer entry is authoritative — clobbering
    *  it here would re-introduce the F1/F2 loss (drop the sleeping flip, or evict
-   *  a fresh re-spawn). When we DO still own the slot, RESTORE a `prior` sleeping
-   *  record (F2: a failed WAKE must leave the dormant terminal the user can still
-   *  wake, not erase it); otherwise (a fresh `spawnPty`, `prior` undefined or
-   *  active) drop the shadow. Idempotent. */
+   *  a fresh re-spawn). When we DO still own the slot, RESTORE a `prior` dormant
+   *  record — sleeping (F2: a failed WAKE must leave the dormant terminal the user
+   *  can still wake, not erase it) or parked (a failed RESTORE must leave the
+   *  restore offered, under an id that never left the census); otherwise (a fresh
+   *  `spawnPty`, `prior` undefined or active) drop the shadow. Idempotent. */
   private unwindSpawnShadow(
     id: TerminalId,
     entry: ActiveTerminalProcess,
     prior: TerminalProcess | undefined,
   ): void {
     if (getTerminal(id) !== entry) return;
-    if (prior?.meta.state === "sleeping") {
-      // Restoring a sleeping record: re-register `prior` WHOLE via
+    if (prior?.meta.state === "sleeping" || prior?.meta.state === "parked") {
+      // Restoring a dormant record: re-register `prior` WHOLE via
       // `registerAndInstall` — its snapshot rides as a field on the entry, so the
       // dormant value comes back with it (the tile recomposes cwd/branch off the
-      // persisted half; the live half is dead data while sleeping) and is re-fanned
-      // to the collection so subscribers see the restored dormant value (the wake
+      // persisted half; the live half is dead data while dormant) and is re-fanned
+      // to the collection so subscribers see the restored dormant value (the spawn
       // had fanned out the active one). Do NOT drop it.
       registerAndInstall(id, prior);
       publishTerminalState(id);
@@ -1251,8 +1253,8 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
   /** Recover from "the PTY exists on the daemon but sensor wiring failed":
    *  log the wiring error under `reason`, tear down any partial sensors, kill
    *  the orphaned PTY (a kill failure is logged, not thrown — there's nothing
-   *  left to do), and unwind the sync shadow (restoring a `prior` sleeping
-   *  record on a failed wake — F2). Extracted as the one reap policy so B3.3's
+   *  left to do), and unwind the sync shadow (restoring a `prior` sleeping or
+   *  parked record — F2). Extracted as the one reap policy so B3.3's
    *  survivor-adoption path can share it — one place to change how a half-wired
    *  PTY is reaped; `reason` distinguishes the call site. */
   private killHalfWiredPty(
@@ -1860,24 +1862,21 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
   }
 
   /** Discard a PARKED terminal: drop the parked record + its snapshot. The PTY
-   *  died with the host at reboot, so there is nothing to kill. The consume half of
-   *  the parked→active flip: `restoreSession` re-spawns a fresh PTY under the SAME
-   *  id and drops the old parked record here, so a concurrent restore finds no
-   *  parked entry and no-ops (the idempotency token) — and the discard running
-   *  BEFORE the spawn is what leaves that id free for it. Returns false when `id`
-   *  is not parked. */
+   *  died with the host at reboot, so there is nothing to kill. Only for a parked
+   *  row nothing will restore — an import that does not name it, or a forfeit.
+   *  A restore never comes here: it flips the parked entry to active in place,
+   *  so the id stays in the census. Returns false when `id` is not parked. */
   discardParked(id: TerminalId): boolean {
     return this.discardHandleless(id, "parked");
   }
 
-  /** FORFEIT every remaining parked record — the "create instead of restore" path.
-   *  padi's boot reconcile parks each reboot-killed active terminal so the restore
-   *  card can bring it back; if the user creates a FRESH terminal instead, the
-   *  restore is forfeited, so those parked entries must be dropped rather than left
-   *  lingering invisibly forever (they never render as tiles, so nothing else would
-   *  ever reap them). Distinct from `session.restore`, which CONSUMES each parked
-   *  entry via the parked→active flip (`discardParked` per record) — this is the
-   *  all-at-once forfeit a plain `lifecycle.create` triggers. */
+  /** FORFEIT every remaining parked record — the "start fresh instead of restore"
+   *  path. padi's boot reconcile parks each reboot-killed active terminal so the
+   *  restore card can bring it back; if the user forfeits the restore instead,
+   *  those parked entries must be dropped rather than left lingering invisibly
+   *  forever (they never render as tiles, so nothing else would ever reap them).
+   *  Distinct from `session.restore`, which flips each parked entry to active in
+   *  place. */
   discardAllParked(): void {
     for (const id of parkedTerminalIds()) this.discardParked(id);
   }
@@ -2199,15 +2198,15 @@ export function discardLocalSleeping(id: TerminalId): DiscardOutcome {
   return "discarded";
 }
 
-/** Discard a parked terminal's record — the consume half of the parked→active
- *  flip (`restoreSession`). No PTY to kill (it died at reboot). */
+/** Discard one parked terminal's record — a parked row an imported session does
+ *  not name (`importSession`). No PTY to kill (it died at reboot). */
 export function discardLocalParked(id: TerminalId): boolean {
   return localEndpointImpl.discardParked(id);
 }
 
-/** Forfeit EVERY remaining parked record — the "create a fresh terminal instead
- *  of restoring" path (`lifecycle.create`). Drops the lingering restore-card rows
- *  padi's boot reconcile parked; a no-op when none are parked. */
+/** Forfeit EVERY remaining parked record — the "start fresh instead of restoring"
+ *  path (`session.forfeit`). Drops the lingering restore-card rows padi's boot
+ *  reconcile parked; a no-op when none are parked. */
 export function discardAllLocalParked(): void {
   localEndpointImpl.discardAllParked();
 }
@@ -2223,7 +2222,9 @@ export function discardAllLocalParked(): void {
  *  corrupt entry — a base truncated by a crash mid-write, hand-edited, or left by an
  *  older build — can't break the load for every other terminal (the
  *  `persisted-schema-stays-tolerant` policy). Idempotent: re-seeding a present id is
- *  a no-op.
+ *  a no-op — except that a PARKED entry is replaced in place by a seed of the other
+ *  arm (an imported session naming a parked id as sleeping), keeping its registry
+ *  slot and so its place in padi's census.
  *
  *  Publishes ONLY the wire (via `registerAndInstall` → padi's `terminals`
  *  collection, whose keys stream is the client's list), NEVER the autosave dirty:
@@ -2233,21 +2234,21 @@ export function discardAllLocalParked(): void {
  *  them). Persistence is the caller's job.
  *
  *  The arms differ only in the schema they validate against and the authored entry
- *  they build (passed as `recordSchema` / `toEntry`); `label` names the arm in the
- *  drop warning. */
+ *  they build (passed as `recordSchema` / `toEntry`); `arm` names the arm being
+ *  seeded, in the drop warning and the parked-replacement rule. */
 function seedHandlelessTerminal<Saved extends { id: string }>(
   record: Saved,
   {
     recordSchema,
     toEntry,
-    label,
+    arm,
   }: {
     recordSchema: WireSchema<Saved>;
     toEntry: (
       parsed: Saved,
       base: { info: TerminalInfo; snapshot: TerminalSnapshot },
     ) => TerminalProcess;
-    label: string;
+    arm: "sleeping" | "parked";
   },
 ): boolean {
   // The tolerant read boundary: `decodeUnknownResult` is the Effect successor of
@@ -2259,12 +2260,14 @@ function seedHandlelessTerminal<Saved extends { id: string }>(
   if (Result.isFailure(idParsed) || Result.isFailure(recordParsed)) {
     log.warn(
       { id: record.id },
-      `dropping malformed record while seeding ${label} terminal`,
+      `dropping malformed record while seeding ${arm} terminal`,
     );
     return false;
   }
   const id = idParsed.success;
-  if (getTerminal(id)) return false;
+  const present = getTerminal(id);
+  if (present && (present.meta.state !== "parked" || arm === "parked"))
+    return false;
   const parsed = recordParsed.success;
   // Seed the OBSERVATION from the saved restore-relevant projection (cwd / git / pr),
   // live agent + foreground reset — the client's join recomposes the dormant tile's
@@ -2298,7 +2301,7 @@ export function seedSleepingTerminal(record: SavedSleepingTerminal): boolean {
       ...base,
       meta: decodeAuthoredSleeping(parsed),
     }),
-    label: "sleeping",
+    arm: "sleeping",
   });
 }
 
@@ -2325,7 +2328,7 @@ export function seedParkedTerminal(record: SavedActiveTerminal): boolean {
         parkedAt: Date.now(),
       }),
     }),
-    label: "parked",
+    arm: "parked",
   });
 }
 

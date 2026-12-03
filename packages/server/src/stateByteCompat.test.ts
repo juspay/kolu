@@ -193,6 +193,8 @@ describe("the persisted state file — aggregate bytes", () => {
           joined: "created-run",
           spoken: true,
           ran: true,
+          cut: null,
+          kaval: null,
         },
       },
     });
@@ -241,7 +243,7 @@ describe("the persisted state file — aggregate bytes", () => {
         '"role":"implementor","joinedAt":"2026-01-01T00:00:00.000Z",' +
         '"watch":{"name":"fix the parser",' +
         '"agent":"claude-code","told":"stopped","joined":"created-run",' +
-        '"spoken":true,"ran":true}}}',
+        '"spoken":true,"ran":true,"cut":null,"kaval":null}}}',
     );
   });
 

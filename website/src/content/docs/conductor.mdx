@@ -93,18 +93,21 @@ The Conductor does not sit waiting, on a terminal or on you. It says what it has
 | `asking` | The agent stopped to ask a question. |
 | `gone` | The terminal was really closed, or its host left. A host still starting up says nothing. |
 | `asleep` | The terminal was put to sleep. Sent once; it stays in the work. |
+| `cut-off` | kolu restarted the terminal daemon under the terminal, which ended its agent, and the terminal waits to be restored. It stays in the work; you restore it on that machine. |
+| `resumed-mid-turn` | The terminal was taken down and is back: put to sleep and woken, or brought back after kolu restarted the terminal daemon. Its agent resumed in the middle of a turn, so the Conductor tells it to carry on. |
+| `resumed-idle` | The terminal was taken down and is back, and its agent resumed its session. It was idle when it went, so nothing was interrupted. |
 | `exited` | The agent quit or crashed, and the terminal is back at its shell prompt. |
 | `ended` | A command it started finished and no agent ever appeared. |
 | `taken-over` | You took the terminal over. |
 | `handed-back` | You gave it back. |
 
-An answer of yours wakes it too. Nothing wakes it because time passed, and a terminal in no work never wakes it.
+An answer of yours wakes it too. Nothing wakes it because time passed, and a terminal in no work never wakes it. So the Conductor can only speak to a member of a work in progress: kolu refuses anything it says to another terminal, and it adopts that terminal into a work first.
 
 A wake is a line starting with **kolu**. News during a turn is held, newest state per terminal, and arrives as one wake when the turn ends. Your own messages are never held.
 
 What wakes cannot tell it:
 
-- A command the shell refuses before anything starts, such as `omp: command not found`, wakes nothing.
+- A command the shell refuses before anything starts, such as `omp: command not found`, wakes nothing. That includes the command kolu types to resume an agent after a sleep or a restart.
 - No wake says whether a program succeeded; the Conductor reads the screen.
 - A wake kolu cannot deliver is kept, posted once as a notice saying why, and tried again when the conversation goes idle.
 

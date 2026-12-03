@@ -403,6 +403,17 @@ describe("the wakes", () => {
   });
   it("R38: `asleep` stays in its work", () => {
     expect(row("asleep")).toMatch(/stays in its work/);
+    expect(row("asleep")).toMatch(/`resumed-mid-turn` or `resumed-idle`/);
+  });
+  it("`cut-off` stays in its work and waits on a person's restore", () => {
+    expect(row("cut-off")).toMatch(/stays in its work/);
+    expect(row("cut-off")).toMatch(/restores it on that machine/);
+  });
+  it("`resumed-mid-turn` — tell it to carry on", () => {
+    expect(row("resumed-mid-turn")).toMatch(/carry on from where it stopped/);
+  });
+  it("`resumed-idle` — nothing is owed", () => {
+    expect(row("resumed-idle")).toMatch(/Nothing is owed/);
   });
   it("R39: `exited` — read the screen, expect nothing more", () => {
     expect(row("exited")).toMatch(/Read the screen/);
@@ -473,6 +484,18 @@ describe("speaking to agents", () => {
         /read the screen/,
         /never say the same thing again/,
         /refusal is an answer/,
+      ),
+    ).toBe(true);
+  });
+
+  it("speaks only to a member of a work in progress, and says how to make one", () => {
+    expect(
+      says(
+        SPEAKING,
+        /member of a work in progress/,
+        /refuses any other terminal/,
+        /`work_open`/,
+        /`work_adopt`/,
       ),
     ).toBe(true);
   });

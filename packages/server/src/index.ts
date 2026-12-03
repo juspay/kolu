@@ -696,11 +696,13 @@ export async function bootKoluWeb(flags: KoluBootFlags): Promise<void> {
   // having to ask — and says HOW it was created, because a terminal opened
   // with a command is the only one whose return to a shell prompt means
   // anything (`kolu-conductor`'s `WatchJoin`). `said` is every `agent_say`
-  // that landed its keystrokes, for any terminal: the conversation ignores the
-  // refs that are not members, and the face has no business knowing which
-  // those are. `closed` is every `lifecycle_kill` that landed, on the same
-  // terms: a terminal the Conductor closed leaves its work without a `gone`
-  // wake about its own action.
+  // that landed its keystrokes, and `isMember` is what refuses one first: a
+  // say to a terminal no work in progress holds is refused before any host is
+  // reached, because its agent's stop would wake nobody. The members are the
+  // watcher's own scope (`memberRefs`), so "would its stop wake you" has one
+  // answer. `closed` is every `lifecycle_kill` that landed: a terminal the
+  // Conductor closed leaves its work without a `gone` wake about its own
+  // action.
   //
   // `rows` is the READ — the `works` resource the Conductor reads its own work
   // from — and `subscribe` is how that resource hears the record move without
@@ -812,6 +814,7 @@ export async function bootKoluWeb(flags: KoluBootFlags): Promise<void> {
     said: (ref) => {
       liveServerConductor().saidTo(ref);
     },
+    isMember: (ref) => liveServerConductor().memberRefs().includes(ref),
     closed: (ref) => {
       liveServerConductor().closedTerminal(ref);
     },

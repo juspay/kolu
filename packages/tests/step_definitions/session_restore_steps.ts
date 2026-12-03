@@ -152,6 +152,24 @@ Then(
   },
 );
 
+// After kolu restarted the kaval itself it restores the session by itself, so
+// there is nothing to press: the canvas holds the terminals and no card shows.
+// Read once the terminals are back (the step before waits for them), so a card
+// that flashed during the restart is not what this asserts about.
+Then(
+  "the session restore card should not be shown",
+  async function (this: KoluWorld) {
+    const shown = await this.page
+      .locator('[data-testid="session-restore"]')
+      .count();
+    assert.equal(
+      shown,
+      0,
+      "the restore card is shown after kolu's own restart",
+    );
+  },
+);
+
 Then(
   "the restore button should mention {string}",
   async function (this: KoluWorld, text: string) {

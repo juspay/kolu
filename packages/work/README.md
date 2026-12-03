@@ -199,7 +199,8 @@ itself when the member leaves or the work ends.
 **Three things are bounded.** An agent that stops and comes up for days would
 otherwise grow a work without limit. The `append` every transition goes
 through keeps the most recent `AGENT_STATES_KEPT` (30) agent-state events
-(`ready`, `stopped`, `asking`, `exited`, `asleep`) and counts the rest into ONE
+(`ready`, `stopped`, `asking`, `exited`, `asleep`, `cut-off`, `resumed`) and
+counts the rest into ONE
 `folded` event, sitting where the oldest one it stands for sat. A state that
 LET GO of the work (`letsGo`) is never folded and does not count: it ends a
 visit on the trail, so a work keeps it, and every `told`, for as long as it is

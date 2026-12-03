@@ -129,7 +129,8 @@ function noteActiveLeft(
  *
  *  So any path that REBUILDS the registry from a saved session must walk that
  *  session in saved order: `adoptSurvivingSession` dispatches `reconcile`'s
- *  ordered plan, `restoreSession` walks its saved list. Rebuilding in two
+ *  ordered plan, `restoreSession` walks its saved list (and, because it flips
+ *  parked entries in place, finishes with {@link arrangeTerminals}). Rebuilding in two
  *  passes — every active, then every sleeper — is what used to move each ☾ tile
  *  to the tail of its repo section on a padi restart, silently renumbering the
  *  shortcuts. Re-registering an EXISTING id keeps its slot (`Map.set` on a
@@ -149,6 +150,32 @@ export function unregisterTerminal(id: TerminalId): boolean {
   const removed = terminals.delete(id);
   noteActiveLeft(id, before, undefined);
   return removed;
+}
+
+/** Put the registered ids in `order` among THEMSELVES, inside the slots they
+ *  already hold — every other terminal keeps its slot, and no entry enters or
+ *  leaves (so nothing is published: the census is the same set, and a client
+ *  reads the new order with the next membership frame). Ids `order` names that
+ *  the registry does not hold are ignored.
+ *
+ *  The one rebuild that cannot walk in saved order by construction: a session
+ *  restore flips each PARKED entry in place (its slot was fixed when the recycle
+ *  parked the actives) and seeds each sleeper at the tail, so without this every
+ *  ☾ tile would land after every restored active — the renumbering
+ *  {@link registerTerminal}'s call-order rule exists to prevent. */
+export function arrangeTerminals(order: readonly TerminalId[]): void {
+  const wanted = [...new Set(order)].filter((id) => terminals.has(id));
+  const placed = new Set(wanted);
+  let next = 0;
+  const rebuilt = [...terminals].map(
+    ([id, entry]): [TerminalId, TerminalProcess] => {
+      if (!placed.has(id)) return [id, entry];
+      const mover = wanted[next++] as TerminalId;
+      return [mover, terminals.get(mover) as TerminalProcess];
+    },
+  );
+  terminals.clear();
+  for (const [id, entry] of rebuilt) terminals.set(id, entry);
 }
 
 /** CLAIM a terminal for termination — remove it from the registry and hand the

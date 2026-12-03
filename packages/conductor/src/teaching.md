@@ -127,7 +127,10 @@ rings once for each time a terminal reaches it.
 | `stopped` | An agent you have spoken to finished its turn. | Read what it did and do what is next. |
 | `asking` | An agent stopped on a question of its own. | Answer it (see "Speaking to agents"). |
 | `gone` | The terminal was closed by someone else, or its host left. A terminal you close yourself never rings. | Only that terminal is gone; its work is still there. |
-| `asleep` | The terminal was put to sleep, and its agent is dead. | It stays in its work. Waking it brings it back. |
+| `asleep` | The terminal was put to sleep, and its agent is dead. | It stays in its work. Waking it brings it back, and kolu then rings `resumed-mid-turn` or `resumed-idle`. |
+| `cut-off` | kolu restarted the terminal host on that machine, which killed the agent and anything it left running. The terminal is kept and waits to be restored. | It stays in its work. Nothing can be said to it until a person restores it on that machine's canvas; tell the human if they need to. |
+| `resumed-mid-turn` | The terminal was taken down and is back: put to sleep and woken, or cut off when kolu restarted the terminal host under it. Its agent resumed its session; it was in the middle of a turn and is idle now. | Tell it with `agent_say` to carry on from where it stopped. Anything it left running in the background is gone. |
+| `resumed-idle` | The terminal was taken down and is back: put to sleep and woken, or cut off when kolu restarted the terminal host under it. Its agent resumed its session; it was idle when it went, so nothing was interrupted. | Nothing is owed. Anything it left running in the background is gone. |
 | `exited` | The agent left, and the terminal is back at its shell prompt. | Read the screen to see why. Nothing more will come from it. |
 | `ended` | A command started in the terminal returned to the prompt, and no agent ever appeared. | Read the screen to see what it said. |
 | `taken-over` | The human took the terminal over. It is theirs. | Leave it alone: no input, no `agent_say`, and do not act on what it does. Carry on with the rest. |
@@ -139,7 +142,10 @@ rings once for each time a terminal reaches it.
   has taken over and `conductor` for one that is yours.
 - No wake carries an exit status. A command the shell refuses before it starts
   rings nothing, and only the screen says how a command went. Read the screen
-  of a terminal you created that has been quiet for a long time.
+  of a terminal you created that has been quiet for a long time. The same holds
+  for the command kolu types to resume an agent: if the shell refuses it, the
+  terminal rings neither `resumed-*` nor `exited`, so read the screen of one
+  that was cut off or asleep and has stayed quiet.
 - Read a screen when a wake does not say enough. Never poll one.
 - A turn kolu started gets a reply only for news or a decision the human must
   make. Routine progress, such as an agent having its brief and starting, a
@@ -155,6 +161,9 @@ rings once for each time a terminal reaches it.
 - Speak to an agent only with `agent_say`, and never send an Enter after it.
   If it did not take, read the screen; never say the same thing again blindly.
   A refusal is an answer, not something to work around with keystrokes.
+- Speak only to a member of a work in progress: nothing else wakes you when
+  its agent stops, so `agent_say` refuses any other terminal and says nothing.
+  To speak to one, open its work again with `work_open` and `work_adopt` it.
 - Type raw text only at a plain shell: `lifecycle_sendInput` with the text, a
   short `wait_outputSettled`, then `lifecycle_sendInput` with the Enter key.
   You rarely need it: kolu starts planners and implementors itself, and

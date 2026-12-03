@@ -181,8 +181,9 @@ export function createTerminal(
  *  nothing but the PTY had changed. Re-spawning under the saved id is the same move
  *  `wake` and `lifecycle.restart` already make (both hand `spawnPty` the existing
  *  id), so restore stops being the one path that renames a terminal it is reviving.
- *  `respawnActive` guarantees the id is free: it consumes the parked entry, and an id
- *  that still names a LIVE terminal is skipped rather than re-spawned.
+ *  `respawnActive` guarantees no live terminal holds the id: the spawn flips a parked
+ *  entry to active in place, and an id that still names a LIVE terminal is skipped
+ *  rather than re-spawned.
  *
  *  It keeps a bare `parentId` where {@link createTerminal} now takes a
  *  `TerminalPlacement`, and that difference is the point rather than an oversight: a

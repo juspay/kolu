@@ -18,6 +18,7 @@
  *  the Dock drops them. */
 
 import {
+  type PadiParkedTerminal,
   type PadiRoster,
   type PadiTerminal,
   rosterHolds,
@@ -207,15 +208,23 @@ type PerHostHandle = {
  *  the switcher's rows: a split, and a row the activity window parks out of the
  *  switcher, are both still terminals somebody may be asking about.
  *
- *  Four answers, because "not in the list" means three different things and
+ *  Five answers, because "not in the list" means several different things and
  *  only one of them is that the terminal is gone:
  *   - `here`        — listed, with its record — padi's own, so its time stamps
  *                     are on that host's clock (the switcher's rows reproject
  *                     theirs; nothing reading a standing needs to).
+ *   - `cut-off`     — listed, and its record is the PARKED one: the program in
+ *                     it ended with the kaval it ran in and padi kept the
+ *                     record, so the terminal is waiting to be restored rather
+ *                     than gone. It carries that record, so a reader can say
+ *                     what was cut off without a second read. There is no
+ *                     screen behind it — `liveArm` is undefined for it, like a
+ *                     sleeping terminal's — but calling it a death is the
+ *                     false "gone" a machine restart used to put on every
+ *                     member of every work.
  *   - `gone`        — the host's list arrived AND the host says that list is a
  *                     census (its `roster` cell is `established`: padi finished
- *                     adopting) and this id is not in it — or its record is a
- *                     parked restore card (the terminal ended).
+ *                     adopting) and this id is not in it.
  *   - `loading`     — the host is warming up, its list or this record has not
  *                     arrived yet, or the host says its roster is still
  *                     SETTLING (booting its kaval, reconciling the session,
@@ -225,6 +234,7 @@ type PerHostHandle = {
  */
 export type FleetTerminalStanding =
   | { readonly kind: "here"; readonly meta: TerminalMetadata }
+  | { readonly kind: "cut-off"; readonly meta: PadiParkedTerminal }
   | { readonly kind: "gone" }
   | { readonly kind: "loading" }
   | { readonly kind: "unreachable" };
@@ -283,7 +293,12 @@ export function terminalStandingFrom(args: {
   if (!held) return GONE;
   const record = args.record();
   if (record === undefined) return LOADING;
-  return isParked(record) ? GONE : { kind: "here", meta: record };
+  // A PARKED record is not a death: the terminal's program ended with its
+  // kaval and padi kept the record for the restore, so the standing says so
+  // and carries it.
+  return isParked(record)
+    ? { kind: "cut-off", meta: record }
+    : { kind: "here", meta: record };
 }
 
 /** Per-host activity-window threshold for the fleet index — THIS host's

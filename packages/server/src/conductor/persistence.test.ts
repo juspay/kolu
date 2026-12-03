@@ -166,9 +166,12 @@ const OTHER_KEY = {
  * of where each work's Code view stands; 1.66.0 gives the preferences
  * where the Conductor compacts its conversation; 1.67.0 records who
  * holds each work from then on; 1.68.0 takes a work's facts off its
- * members; 1.69.0 gives every saved Away an end; and 1.70.0 gives every
- * decision the Conductor made for the human a read mark. */
-const STATE_SCHEMA_VERSION = "1.70.0";
+ * members; 1.69.0 gives every saved Away an end; 1.70.0 lets a member
+ * remember what its agent was doing when its terminal went; 1.71.0 which
+ * kaval it ran under; 1.72.0 gives every decision the Conductor made for
+ * the human a read mark; and 1.73.0 gives a store this branch's earlier
+ * builds stamped 1.70.0 master's member `cut`. */
+const STATE_SCHEMA_VERSION = "1.73.0";
 
 const log = {
   debug() {},
@@ -632,6 +635,8 @@ describe("the conversation survives a restart", () => {
             joined: "created-run",
             spoken: true,
             ran: true,
+            cut: null,
+            kaval: null,
           },
         },
         {
@@ -644,6 +649,8 @@ describe("the conversation survives a restart", () => {
             joined: "created",
             spoken: false,
             ran: false,
+            cut: null,
+            kaval: null,
           },
         },
       ],
@@ -690,6 +697,8 @@ describe("the conversation survives a restart", () => {
           joined: "created",
           spoken: false,
           ran: false,
+          cut: null,
+          kaval: null,
         },
       },
     ]);
@@ -715,6 +724,8 @@ describe("the conversation survives a restart", () => {
           joined: "asked",
           spoken: true,
           ran: false,
+          cut: null,
+          kaval: null,
         },
       },
     ]);
