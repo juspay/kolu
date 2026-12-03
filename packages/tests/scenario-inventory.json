@@ -14002,6 +14002,123 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "9707ec5118d531a1b55e89fe8d3a1bd54d431a07"
+    },
+    {
+      "revisionId": "revision-f9f2241c15721c3667ed",
+      "scenarioKey": "scenario-aba56bbeacb8aae4e3ac",
+      "feature": "features/printed-url.feature",
+      "scenario": "A hyperlink opens its hidden address with one click",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "d3b8e30355907514cae2901b5dc80bd94596b13f5610307060f070c6c72321c7",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "70df5330bc01ca67305d74561ff2556dec9752ac"
+    },
+    {
+      "revisionId": "revision-32b3dd931bfdbabf7dd8",
+      "scenarioKey": "scenario-e8c1abb36527168f1606",
+      "feature": "features/printed-url.feature",
+      "scenario": "A hyperlink to a loopback address raises the join card",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "fa1984977144fbb0008722c0b67463f7d48353d6cccc9d164897284919556e9f",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "70df5330bc01ca67305d74561ff2556dec9752ac"
+    },
+    {
+      "revisionId": "revision-1d245ec9fe6a9d381bba",
+      "scenarioKey": "scenario-2fb00dceb8f55357d83b",
+      "feature": "features/printed-url.feature",
+      "scenario": "A hyperlink to anything but a web address is not a link",
+      "kind": "outline",
+      "tags": [],
+      "bodyHash": "bee5bc2c01d140a07aec6cb36dffb0c10fac24c211eeccb24e9a6b954806e8e8",
+      "exampleRows": [
+        {
+          "id": "example-6fee8300effbe89cedc2",
+          "name": "A hyperlink to anything but a web address is not a link"
+        },
+        {
+          "id": "example-a2b3f829be0b0809c70d",
+          "name": "A hyperlink to anything but a web address is not a link"
+        }
+      ],
+      "executions": 2,
+      "firstSeenSha": "70df5330bc01ca67305d74561ff2556dec9752ac"
+    },
+    {
+      "revisionId": "revision-c273eca209ef6b9c6395",
+      "scenarioKey": "scenario-a2b35ffa60998433a7cf",
+      "feature": "features/printed-url.feature",
+      "scenario": "Cmd-click on a hyperlink opens its raw address",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "e3906d12a7ed4b69ae3675b0eb2579056a4648f8d53cec7339dee0bbf11e7431",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "70df5330bc01ca67305d74561ff2556dec9752ac"
+    },
+    {
+      "revisionId": "revision-9aeb23fd85bc3980fea4",
+      "scenarioKey": "scenario-40878c7985ade7881ac8",
+      "feature": "features/program-notifications.feature",
+      "scenario": "A bell from a terminal you left chimes and marks it unread",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "15111a18bfc26b29e8b79b1532a19fb204871b5a23c0e8152254ce95ec2489c5",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "70df5330bc01ca67305d74561ff2556dec9752ac"
+    },
+    {
+      "revisionId": "revision-89ea5a0cc3863f869e04",
+      "scenarioKey": "scenario-89ccd21969e2d7087f47",
+      "feature": "features/program-notifications.feature",
+      "scenario": "A program's message from a terminal you left chimes and marks it unread",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "b8c80aea349e446b28df61ee9cc58788d4046d9824e381039dbf78662595621f",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "70df5330bc01ca67305d74561ff2556dec9752ac"
+    },
+    {
+      "revisionId": "revision-343ddc132a860073d259",
+      "scenarioKey": "scenario-37d2da17871af17bc562",
+      "feature": "features/program-notifications.feature",
+      "scenario": "Attention alerts off silences a program's bell",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "2322c7fd1cfcc8bd92fd37c46bd9ebb402885bfe23281918883fd6a4015f46ae",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "70df5330bc01ca67305d74561ff2556dec9752ac"
+    },
+    {
+      "revisionId": "revision-ca140b00064346ead5a5",
+      "scenarioKey": "scenario-fc3ff60f030b34c263ae",
+      "feature": "features/program-notifications.feature",
+      "scenario": "The terminal you are looking at does not ring",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "945a431e1392c89fb44d3e3ca3eb8a80af57b35b689527ef7bd7cbda4e50efa4",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "70df5330bc01ca67305d74561ff2556dec9752ac"
+    },
+    {
+      "revisionId": "revision-232423494dbab3947447",
+      "scenarioKey": "scenario-aba56bbeacb8aae4e3ac",
+      "feature": "features/printed-url.feature",
+      "scenario": "A hyperlink opens its hidden address with one click",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "c088cc72f73d8f754474cc26977a638262aaeb5a9f48879f56100a099f2f51e4",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "9f7cceddce4c27d4b87807b413eccb665151d490"
     }
   ]
 }

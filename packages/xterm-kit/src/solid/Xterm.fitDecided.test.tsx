@@ -157,6 +157,7 @@ it("measures the decided box in the open: the consumer runs twice, once reported
       fontFamily="monospace"
       terminalOptions={{ allowProposedApi: true }}
       onData={() => {}}
+      webLinkHandler={() => {}}
       onTap={() => false}
       onReady={(handle: XtermHandle) => {
         // The consumer's gate, in the product's shape (`Terminal.tsx`'s

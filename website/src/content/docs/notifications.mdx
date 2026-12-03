@@ -108,6 +108,37 @@ quiet.
 If notifications do not appear, see
 [Troubleshooting](/troubleshooting#i-am-not-getting-desktop-notifications).
 
+## When a program asks for you
+
+A program in a terminal can ask for you too, not only an agent. kolu listens
+for four signals:
+
+| Signal | Sent by |
+| --- | --- |
+| The bell | `printf '\a'`, or any program that beeps |
+| OSC 9 | iTerm2-style notifications, such as `printf '\e]9;Build passed\e\\'` |
+| OSC 777 | the rxvt-unicode form, `notify;` then a title and a body |
+| OSC 99 | kitty's notification protocol, including text sent in pieces or in base64 |
+
+When one arrives from a terminal you are not looking at, kolu chimes, shows an
+OS notification and marks that terminal's dock row unread until you open it. So
+a long command can call you back: `make; printf '\a'`.
+
+- The notification's title is kolu's: it names the terminal and says a program
+  is speaking. The program's words appear only in the body, and a bell has none.
+- The words are cleaned: no control or direction-flipping characters, and at
+  most 80 characters of title and 240 of body.
+- Each terminal gets at most three in a burst, then one more every ten seconds.
+  A bell within a second of the last notification is dropped, so a message is
+  not replaced by an empty bell.
+- A terminal running an agent never rings this way, because its agent's own
+  state already does.
+- A progress report (OSC 9;4) is not a notification, and kolu never answers a
+  program, not even an OSC 99 query.
+- The terminal in front of you never rings, and **Attention alerts** off
+  silences all of it.
+- A notification sent while no kolu page is open leaves no mark.
+
 ## After kolu restarts or the page reloads
 
 When kolu restarts or is updated, or you reload the page, while your terminals

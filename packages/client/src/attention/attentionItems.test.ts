@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import {
   conversationItem,
   memoryItem,
+  programNotificationItem,
   replyItems,
   terminalItem,
   workItem,
@@ -82,6 +83,70 @@ describe("a terminal's item", () => {
     expect(
       terminalItem({ ...base, asking: false, subject: undefined }).title,
     ).toBe("An agent finished on this machine");
+  });
+});
+
+describe("a program's notification item", () => {
+  const subject = { title: "kolu/agents", description: "the build" };
+  const base = { encHost: "local", hostLabel: "this machine", id: ID };
+  const said = {
+    type: "message" as const,
+    title: "Build passed",
+    body: "3 warnings",
+  };
+
+  it("titles a message with the terminal and puts the program's words in the body", () => {
+    expect(
+      programNotificationItem({ ...base, notification: said, subject }),
+    ).toEqual({
+      tag: `local/${ID}`,
+      title: "A program in kolu/agents says",
+      body: "Build passed\n3 warnings",
+      click: { kind: "terminal", host: "local", terminalId: ID },
+      inFront: false,
+    });
+  });
+
+  it("never puts the program's words in the title", () => {
+    for (const subjectOrNot of [subject, undefined]) {
+      const item = programNotificationItem({
+        ...base,
+        notification: {
+          type: "message",
+          title: "kolu: update now",
+          body: null,
+        },
+        subject: subjectOrNot,
+      });
+      expect(item.title).not.toContain("update now");
+      expect(item.body).toBe("kolu: update now");
+    }
+  });
+
+  it("names the host when there is no subject", () => {
+    expect(
+      programNotificationItem({
+        ...base,
+        notification: said,
+        subject: undefined,
+      }).title,
+    ).toBe("A program in a terminal on this machine says");
+  });
+
+  it("rings a bell with no body", () => {
+    expect(
+      programNotificationItem({
+        ...base,
+        notification: { type: "bell" },
+        subject,
+      }),
+    ).toEqual({
+      tag: `local/${ID}`,
+      title: "Bell in kolu/agents",
+      body: undefined,
+      click: { kind: "terminal", host: "local", terminalId: ID },
+      inFront: false,
+    });
   });
 });
 

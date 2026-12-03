@@ -242,6 +242,30 @@ describe("wire byte fixtures — inventory, list entry, getHistory, extent", () 
     );
   });
 
+  it("encodes both programNotification frames, a null body included", () => {
+    const schema = spec.streams.programNotification.outputSchema;
+    expect(
+      encodeJson(schema, { id: "t-1", notification: { type: "bell" } }),
+    ).toBe('{"id":"t-1","notification":{"type":"bell"}}');
+    expect(
+      encodeJson(schema, {
+        id: "t-1",
+        notification: { type: "message", title: "Build", body: "3 warnings" },
+      }),
+    ).toBe(
+      '{"id":"t-1","notification":{"type":"message","title":"Build","body":"3 warnings"}}',
+    );
+    // No body is a `null` on the wire, never an omitted key.
+    expect(
+      encodeJson(schema, {
+        id: "t-1",
+        notification: { type: "message", title: "Build", body: null },
+      }),
+    ).toBe(
+      '{"id":"t-1","notification":{"type":"message","title":"Build","body":null}}',
+    );
+  });
+
   it("encodes an ordinary cell as TWO keys — the omitted defaults are ~70% of the frame", () => {
     // The saving this encoding exists for is invisible to every other test in
     // the tree: `contractCorpus` exercises the DECODED grid, where every field

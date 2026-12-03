@@ -27,6 +27,7 @@ import {
 } from "@kolu/surface/solid/testlib";
 import { createSubscription, useCollection } from "@kolu/surface/solid";
 import type {
+  PadiProgramNotification,
   PadiRoster,
   PadiTerminal,
   PadiUrgency,
@@ -53,6 +54,9 @@ export interface HostWireMirror {
   /** Serve this host's live set — kaval's byte-motion edge, as the
    *  `activity` stream carries it. */
   pushActivity(ids: ReadonlyArray<TerminalId>): void;
+  /** Serve this host's program notifications — padi's
+   *  `programNotifications` cell. */
+  pushProgramNotifications(list: ReadonlyArray<PadiProgramNotification>): void;
 }
 
 export function hostWireMirror(): HostWireMirror {
@@ -62,6 +66,8 @@ export function hostWireMirror(): HostWireMirror {
   const feedStream = controllableStream<unknown>();
   const urgencyStream = controllableStream<PadiUrgency>();
   const activityStream = controllableStream<readonly TerminalId[]>();
+  const programNotificationsStream =
+    controllableStream<readonly PadiProgramNotification[]>();
   const records = new Map<TerminalId, ControllableStream<PadiTerminal>>();
   const streamOf = (id: TerminalId): ControllableStream<PadiTerminal> => {
     const held = records.get(id);
@@ -106,6 +112,7 @@ export function hostWireMirror(): HostWireMirror {
         roster: cell(rosterStream),
         activityFeed: cell(feedStream),
         urgency: cell(urgencyStream),
+        programNotifications: cell(programNotificationsStream),
       },
       // The live set rides a STREAM, so its use-site hands in an input thunk
       // and its own `onError` — neither of which changes the subscription the
@@ -123,5 +130,7 @@ export function hostWireMirror(): HostWireMirror {
     pushSession: (blob) => sessionStream.push(blob),
     pushUrgency: (urgency) => urgencyStream.push(urgency),
     pushActivity: (ids) => activityStream.push([...ids]),
+    pushProgramNotifications: (list) =>
+      programNotificationsStream.push([...list]),
   };
 }

@@ -1,6 +1,6 @@
 ---
 title: Inside a Tile
-description: "What you can do inside a canvas tile: splits and tabs, restarting in place, font zoom, rendering, and the tip bar under the title bar."
+description: "What you can do inside a canvas tile: splits and tabs, restarting in place, font zoom, links, rendering, and the tip bar under the title bar."
 order: 42
 section: "The Canvas"
 koluHero:
@@ -8,6 +8,7 @@ koluHero:
   headline: A real terminal, {not a preview}.
 ---
 
+import Aside from "../../components/docs/Aside.astro";
 import LinkCard from "../../components/docs/LinkCard.astro";
 import CardGrid from "../../components/docs/CardGrid.astro";
 
@@ -133,9 +134,27 @@ only the focused tile and is remembered per terminal.
   moves between WebGL and the plain renderer keeps the grid it had, so the
   program inside it is never resized by a change in how it is painted. Letters
   can still sit a fraction differently within a line.
-- **Clickable URLs**. A long URL that wraps across lines survives a resize and
-  opens whole.
 - **Unicode 11** and **inline images** (sixel, iTerm2, kitty).
+
+## Links in a terminal
+
+Two kinds of link open the same way:
+
+| Link | What you see |
+| --- | --- |
+| A web address printed in full | The address itself, underlined when you point at it. |
+| A hyperlink a program printed | The program's own words, such as "the docs". The address hides behind them. |
+
+- Click a link and it opens in a new tab.
+- A `localhost` address raises the [join card](/remote-hosts#a-printed-localhost-url) instead, so you reach the server on the right machine.
+- <kbd>Cmd</kbd>/<kbd>Ctrl</kbd> + click opens the address as it reads, with no card.
+- Rest the pointer on a hyperlink and a label beside it shows the full address before you click.
+- Only `http` and `https` addresses are links. A hyperlink to a `file:` or `javascript:` address, or anything else, is plain text.
+- A long address that wraps across lines survives a resize and opens whole.
+
+<Aside type="caution" title="A hyperlink lasts until the tile is redrawn">
+  When kolu redraws a tile from its saved screen (the tile is hidden and shown again, or the page reloads), the hyperlink's words stay but they stop being a link until the program prints it again. An address printed in full stays a link.
+</Aside>
 
 ## Output and resizing
 

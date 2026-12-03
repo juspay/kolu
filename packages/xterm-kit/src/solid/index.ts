@@ -35,7 +35,11 @@ export { isCoarsePointer } from "./pointer";
 
 // Owner-correct async construction + disposal of an xterm terminal.
 export { createXtermLifecycle } from "./xtermLifecycle";
-export type { XtermCore, XtermLifecycleOptions } from "./xtermLifecycle";
+export type {
+  XtermCore,
+  XtermLifecycleOptions,
+  XtermLinkHover,
+} from "./xtermLifecycle";
 
 // Single-owner WebGL addon lifetime + context-loss recovery.
 export { attachWebGL } from "./webgl";

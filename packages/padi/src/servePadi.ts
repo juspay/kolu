@@ -25,6 +25,7 @@ import {
   KavalContractSkew,
   PADI_SURFACE_VERSION,
   type PadiIdentity,
+  type PadiProgramNotification,
   type PadiStatus,
   type PadiTerminal,
   type PadiWatchStatesInput,
@@ -61,6 +62,7 @@ import type { Logger } from "pino";
 import { createFinishQuiet } from "./activity/finishQuiet.ts";
 import { createLiveActivitySource } from "./activity/liveActivity.ts";
 import { EMPTY_URGENCY } from "./activity/urgency.ts";
+import { startProgramNotificationFeed } from "./activity/programNotifications.ts";
 import { createEdgeMemory } from "./attention/edgeMemory.ts";
 import {
   agentDistroSettingStore,
@@ -423,6 +425,10 @@ export function buildPadiSurfaceDeps(deps: {
   const unsubscribeSettle = settleEvents.onFrame((events) =>
     watchRegistry.acceptSettle(events),
   );
+  // Program notifications — a program's bell or OSC 9 / 99 / 777 message, kept
+  // per terminal for the `programNotifications` cell. Daemon-lifetime kaval
+  // subscriptions, stopped with the rest of the standing set.
+  const stopProgramNotifications = startProgramNotificationFeed(log);
   disposeStanding = () => {
     // The serving gate goes with the serve it belongs to: a rebuilt padi
     // surface must not have a dead gate publishing through its ctx.
@@ -434,6 +440,7 @@ export function buildPadiSurfaceDeps(deps: {
     settleEvents.dispose();
     watchEdges.dispose();
     finish.dispose();
+    stopProgramNotifications();
   };
 
   // The padi memory / host-inventory poll cells fire on their fixed cadence AND the
@@ -527,6 +534,13 @@ export function buildPadiSurfaceDeps(deps: {
       // card, the Ports section's "elsewhere on this host" group, and kolu-server's
       // forward reaper. In-memory: a reading is re-derived within a pass of boot.
       hostListeners: { store: inMemoryStore(UNKNOWN_HOST_LISTENERS) },
+      // The latest program notification of each terminal running no agent —
+      // written only by the program-notification feed above. In-memory: a
+      // notification is a moment, and a restarted padi has missed none it
+      // could still ring for.
+      programNotifications: {
+        store: inMemoryStore<readonly PadiProgramNotification[]>([]),
+      },
       // The running kaval + padi daemons on THIS padi's host — the "Running daemons"
       // leak diagnostic. A DERIVED member fed by a POLL source: `samplePadiHostInventory`
       // scans the host (reading padi's serve socket from the module global set at boot),
@@ -770,7 +784,7 @@ export function buildPadiSurfaceDeps(deps: {
         source: ({ repoPath, branch }) =>
           branchCheckoutStream({ repoPath, branch }, log),
       },
-      // THE SETUP FORM'S MODEL LIST (7.17) — remembered per harness, folder
+      // THE SETUP FORM'S MODEL LIST (7.18) — remembered per harness, folder
       // and layer, shown at once and checked again on every open. See
       // `./agentDistro/modelList.ts`.
       agentDistroModelList: {

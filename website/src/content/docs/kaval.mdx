@@ -186,6 +186,8 @@ kaval surfaces six taps per terminal:
 | `programStatus` | a program's own OSC 7501 status reports |
 | `exit` | the child's exit code |
 
+Beside the taps, kaval serves two feeds for the whole machine: which terminals are producing output, and [program notifications](/notifications#when-a-program-asks-for-you) (a bell, or an OSC 9, 99 or 777 message), cleaned and capped per terminal.
+
 ## What lives above it
 
 [`padi`](/padi) is the workspace daemon above kaval. It folds those terminal observations into repo context, pull request state, agent state, session restore and the `padi-tui` surface. The workspace table, padi's socket discovery and its agent-state waits live there.

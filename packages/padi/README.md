@@ -590,6 +590,23 @@ same agent's own session-backed value (W12's keep-last), its restore target is
 `none` (nothing to resume), and the folds keep `starting`/`fresh` out of every
 attention list.
 
+## Program notifications — a bell from a terminal with no agent
+
+`activity/programNotifications.ts` holds a daemon-lifetime subscription to
+kaval's `programNotification` stream and keeps, per terminal, the latest bell or
+OSC 9 / 99 / 777 message in the `programNotifications` cell (`{ id, at,
+notification }[]`). Two decisions are made AT ARRIVAL and never again: a
+terminal whose record carries an agent is skipped (its agent's state already
+rings), and the kept record is stamped `at` with padi's clock, strictly
+increasing per terminal. Never derive "has no agent" over the kept records: an
+agent that exits later would surface an old record as new. A record is deleted
+the moment its terminal leaves the registry's active arm (closed, exited,
+killed, slept, parked, or given another PTY), which the registry's own doors
+announce (`onActiveTerminalLeft`), so a woken terminal starts empty. The client
+rings for an `at` it has not seen.
+The fleet gate below does not apply: the cell starts empty and only ever holds
+what arrived after padi started, so its serve-time frame says nothing false.
+
 ## The fleet gate — attention only from what padi has looked at
 
 Every attention consumer (the `urgency` cell, `finishQuiet`, the settle events
@@ -928,7 +945,7 @@ is `src/agentDistro/`.
   THE LIST IS REMEMBERED, AND A STREAM CHECKS IT. The last list a question
   READ is kept in padi's memory, keyed by harness, folder and the agent layer
   padi serves there (`src/agentDistro/modelList.ts`). The form's
-  `agentDistroModelList` stream (7.17) opens on it, marked as being checked,
+  `agentDistroModelList` stream (7.18) opens on it, marked as being checked,
   and starts a check that every asker of that key joins — one read in flight
   per question, ended when the last asker leaves. A failed check keeps the
   last good list for the next open; a successful one remembers what it read.

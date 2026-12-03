@@ -897,7 +897,13 @@ export * from "./transcriptSchema.ts";
  *  still a minor, because convergence drains the mismatched peer before it
  *  speaks. A branch checked out nowhere on the host answers `pending`.
  *
- *  7.17 (additive · minor) — THE FORM'S MODEL LIST, REMEMBERED AND CHECKED.
+ *  7.17 (additive · minor) — A PROGRAM CAN ASK FOR YOU. A new CELL,
+ *  `programNotifications`: the latest bell or OSC 9 / 99 / 777 message of
+ *  each terminal that ran no agent when it arrived, stamped with padi's
+ *  clock, from kaval's 9.2 `programNotification` stream. A member added, the
+ *  1.2 `hostInventory` / 7.13 `branchCheckout` class: a minor.
+ *
+ *  7.18 (additive · minor) — THE FORM'S MODEL LIST, REMEMBERED AND CHECKED.
  *  A new STREAM, `agentDistroModelList` (`{ harness, cwd }` →
  *  {@link AgentModelListFrameSchema}): padi remembers the last list it READ
  *  for a harness, folder and agent layer, so a form opens on it at once and
@@ -911,7 +917,7 @@ export * from "./transcriptSchema.ts";
  *  its alone: a process restart starts empty. A member added — the
  *  `pullRequest` class: a minor.
  */
-export const PADI_SURFACE_VERSION = "7.17";
+export const PADI_SURFACE_VERSION = "7.18";
 
 /** The `version` cell payload — padi's self-declared surface contract version. */
 export const PadiVersionSchema = Schema.Struct({
@@ -1426,6 +1432,51 @@ function sameIds<T>(a: readonly T[], b: readonly T[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
     if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+// ── Program notifications (a program in a terminal asked for attention) ───
+
+/** What a program asked for (`@kolu/terminal-protocol` programNotification):
+ *  a bare bell, or a message whose title and optional body are the PROGRAM's
+ *  words — already cleaned by kaval (no control or direction-flipping
+ *  characters, cut short), and never kolu's. Written here, not derived from the
+ *  protocol module, so a change there stops this contract compiling. */
+export const ProgramNotificationSchema = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("bell") }),
+  Schema.Struct({
+    type: Schema.Literal("message"),
+    title: Schema.String,
+    body: Schema.NullOr(Schema.String),
+  }),
+]);
+export type ProgramNotification = typeof ProgramNotificationSchema.Type;
+
+/** The latest program notification a terminal holds. `at` is padi's wall
+ *  clock when it arrived, strictly increasing per terminal, so a reader that
+ *  remembers the `at` it last saw knows a NEW one from the same one sent again
+ *  (a reconnect replays the cell). Kept only for a terminal with no agent at
+ *  the moment of arrival — an agent's own state already rings — and dropped
+ *  when the terminal's PTY ends. */
+export const PadiProgramNotificationSchema = Schema.Struct({
+  id: TerminalIdSchema,
+  at: Schema.Number,
+  notification: ProgramNotificationSchema,
+});
+export type PadiProgramNotification = typeof PadiProgramNotificationSchema.Type;
+
+/** Two lists are equal when they name the same terminals with the same `at`,
+ *  in the same order — `at` moves with every new notification, so it stands
+ *  for the notification. The `programNotifications` cell's one wire dedup
+ *  point. */
+export function programNotificationsEqual(
+  a: readonly PadiProgramNotification[],
+  b: readonly PadiProgramNotification[],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i]?.id !== b[i]?.id || a[i]?.at !== b[i]?.at) return false;
   }
   return true;
 }
@@ -2539,6 +2590,21 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
       verbs: ["get"],
       client: { onError: { kind: "hostToast", label: "urgency" } },
     },
+    /** The latest program notification of each terminal that has one — a bell
+     *  or an OSC 9 / 99 / 777 message, kept only when the terminal ran no
+     *  agent as it arrived. Read-only on the client; padi's standing kaval
+     *  subscription (`activity/programNotifications.ts`) is the one writer.
+     *  The whole list per frame: a reader rings for an entry whose `at` it has
+     *  not seen, so a reconnect's replay rings nothing. */
+    programNotifications: {
+      schema: Schema.Array(PadiProgramNotificationSchema),
+      default: [] as readonly PadiProgramNotification[],
+      equals: programNotificationsEqual,
+      verbs: ["get"],
+      client: {
+        onError: { kind: "hostToast", label: "Program notifications" },
+      },
+    },
     /** Host-side build-currency facts — today the `expectedKaval` axis (the kaval
      *  this padi would spawn). Read-only on the client; padi seeds it once at boot
      *  (a build constant). */
@@ -2797,7 +2863,7 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
       }),
       outputSchema: BranchCheckoutSchema,
     },
-    /** THE SETUP FORM'S MODEL LIST, REMEMBERED AND CHECKED (7.17) — see
+    /** THE SETUP FORM'S MODEL LIST, REMEMBERED AND CHECKED (7.18) — see
      *  {@link AgentModelListFrameSchema}. The list is remembered per harness,
      *  folder and agent layer; a subscription opens on the remembered one and
      *  starts a check that every asker of the key joins. A layer change moves
@@ -3184,6 +3250,9 @@ export const PADI_FORWARDING_POLICY = {
   // mid-settle must learn it is still settling, not inherit a stale frame.
   roster: "value",
   urgency: "value",
+  // The whole latest-per-terminal list every frame — a rebind's replay rings
+  // nothing, because the reader compares each entry's `at`.
+  programNotifications: "value",
   status: "value",
   newTerminalPolicy: "value",
   agentDistro: "value",
