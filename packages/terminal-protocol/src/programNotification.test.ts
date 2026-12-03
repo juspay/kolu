@@ -60,6 +60,16 @@ describe("cleanProgramText", () => {
       "a\u061Cb\u200Bc\u200Fd\u202Ae\u2060f\u2066g\u2069h\uFEFFi",
       "abcdefghi",
     ],
+    [
+      "tag characters, soft hyphen, invisible times and the Mongolian vowel separator go",
+      "a\u{E0041}\u{E0042}b\u00ADc\u2062d\u180Ee",
+      "abcde",
+    ],
+    [
+      "interlinear annotation marks and the Hangul filler go",
+      "a\uFFF9b\uFFFBc\u3164d",
+      "abcd",
+    ],
     ["other text passes", "café ✓ 日本", "café ✓ 日本"],
   ])("%s", (_name, input, expected) => {
     expect(cleanProgramText(input, 80)).toBe(expected);
@@ -108,6 +118,9 @@ describe("decodeOsc9", () => {
   it("says nothing for an empty or all-invisible payload", () => {
     expect(decodeOsc9("")).toBeNull();
     expect(decodeOsc9(" \u200B\x07 ")).toBeNull();
+    // Only invisible characters: tag characters, a soft hyphen, a filler.
+    expect(decodeOsc9("\u{E0041}\u{E0042}")).toBeNull();
+    expect(decodeOsc9("\u00AD\u3164\u2062")).toBeNull();
   });
 
   it("cleans and cuts the title", () => {
@@ -241,23 +254,74 @@ describe("reduceOsc99", () => {
   });
 
   it("says nothing when neither title nor body came", () => {
-    expect(feed99("i=q:p=?;", "p=icon;abc", "p=close;").notifications).toEqual([
-      null,
-      null,
-      null,
-    ]);
+    expect(
+      feed99("i=q:p=?;", "p=icon;abc", "p=close;", "p=alive;").notifications,
+    ).toEqual([null, null, null, null]);
   });
 
   it.each([
     ["icon"],
     ["buttons"],
-    ["close"],
-    ["alive"],
-    ["?"],
-  ])("p=%s adds no text", (p) => {
+    ["something-new"],
+  ])("p=%s is a part with no text: it adds nothing, and its d still counts", (p) => {
     expect(
       feed99(`i=z:d=0;Title`, `i=z:p=${p}:d=0;ignored`, "i=z;").notifications,
     ).toEqual([null, null, msg("Title")]);
+    expect(feed99(`i=z:d=0;Title`, `i=z:p=${p};ignored`).notifications).toEqual(
+      [null, msg("Title")],
+    );
+  });
+
+  it("p=close drops what is held for its id and shows nothing", () => {
+    const { notifications, pending } = feed99(
+      "i=c:d=0;Half a title",
+      "i=c:p=close;",
+      "i=c;",
+    );
+    expect(notifications).toEqual([null, null, null]);
+    expect(pending).toEqual(NO_OSC99_PENDING);
+  });
+
+  it.each([
+    ["?"],
+    ["alive"],
+  ])("p=%s is a request that changes nothing and shows nothing", (p) => {
+    const held = feed99("i=c:d=0;Half a title");
+    const step = reduceOsc99(held.pending, `i=c:p=${p};`);
+    expect(step).toEqual({ pending: held.pending, notification: null });
+    // What was held still completes as sent.
+    expect(reduceOsc99(step.pending, "i=c;ending").notification).toEqual(
+      msg("Half a titleending"),
+    );
+  });
+
+  it("decodes base64 split across a quad, once the notification completes", () => {
+    expect(
+      feed99("i=s:d=0:e=1;SGVsbG8gd2", "i=s:e=1;9ybGQ=").notifications,
+    ).toEqual([null, msg("Hello world")]);
+  });
+
+  it("decodes a character split between its bytes before encoding", () => {
+    // "café": `caf` + the first byte of é, then its second byte.
+    expect(
+      feed99("i=u:d=0:e=1;Y2Fmww==", "i=u:e=1;qQ==").notifications,
+    ).toEqual([null, msg("café")]);
+  });
+
+  it("decodes chunks that each carry their own padding", () => {
+    // 5 and 7 bytes: each chunk ends in `=` or `==`.
+    expect(b64("Build").endsWith("=")).toBe(true);
+    expect(b64(" passed").endsWith("==")).toBe(true);
+    expect(
+      feed99(`i=p:d=0:e=1;${b64("Build")}`, `i=p:e=1;${b64(" passed")}`)
+        .notifications,
+    ).toEqual([null, msg("Build passed")]);
+  });
+
+  it("joins a base64 chunk and a plain chunk in one field", () => {
+    expect(
+      feed99(`i=m:d=0:e=1;${b64("Build ")}`, "i=m;passed").notifications,
+    ).toEqual([null, msg("Build passed")]);
   });
 
   it(`holds at most ${OSC99_MAX_PENDING} identifiers, dropping the oldest`, () => {
@@ -273,14 +337,17 @@ describe("reduceOsc99", () => {
     expect(reduceOsc99(pending, "i=n0;").notification).toBeNull();
   });
 
-  it(`caps each pending field at ${OSC99_MAX_FIELD}`, () => {
+  it(`caps each pending field at ${OSC99_MAX_FIELD} code units as sent`, () => {
     const chunk = "c".repeat(4000);
     const { pending } = feed99(
       `i=big:d=0;${chunk}`,
       `i=big:d=0;${chunk}`,
-      `i=big:d=0;${chunk}`,
+      "i=big:d=0;tail",
     );
-    expect(pending[0]?.title.length).toBe(OSC99_MAX_FIELD);
+    const held = (pending[0]?.title ?? []).map((s) => s.text).join("");
+    expect(held.length).toBeLessThanOrEqual(OSC99_MAX_FIELD);
+    // The chunk that did not fit was ignored; a later one that fits is kept.
+    expect(held).toBe(`${chunk}tail`);
   });
 
   it("ignores a sequence past the length limit whole", () => {

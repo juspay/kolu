@@ -52,13 +52,13 @@ export const PROGRAM_NOTIFICATION_BODY_MAX = 240;
  *  ignored whole, before any parsing. */
 export const PROGRAM_NOTIFICATION_MAX_SEQUENCE = 8192;
 
-/** C0, DEL, C1, and the bidirectional and invisible format characters that
- *  could make the shown text read differently from what it is: ALM (U+061C),
- *  zero-width space through RLM (U+200B–200F), the embeddings and overrides
- *  (U+202A–202E), word joiner (U+2060), the isolates (U+2066–2069) and the
- *  byte-order mark (U+FEFF). */
-const DROPPED =
-  /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/gu;
+/** Every character that shows nothing or changes how the rest reads, by
+ *  Unicode's own sets rather than a hand-kept list: controls (`Cc`: C0, DEL,
+ *  C1), format characters (`Cf`: the bidi embeddings, overrides, isolates and
+ *  marks, zero-width characters, the soft hyphen, tag characters, interlinear
+ *  annotation marks, the byte-order mark), and every default-ignorable code
+ *  point (variation selectors, the Hangul fillers, and the rest). */
+const DROPPED = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 /** The C0 whitespace that separates words — read as a space, not dropped, so
  *  `one\ntwo` stays two words. */
 const C0_SPACE = /[\t\n\v\f\r]/g;
@@ -128,12 +128,24 @@ export function decodeOsc777(data: string): ProgramNotification | null {
 
 // ─── OSC 99 (kitty) ──────────────────────────────────────────────────────────
 
+/** One chunk of a field, as it arrived: the payload still encoded when `e=1`
+ *  said so. Decoding waits for the notification to complete, because kitty's
+ *  protocol lets a program split a field after encoding it — across a base64
+ *  quad, or between the bytes of one character. */
+interface Osc99Segment {
+  readonly base64: boolean;
+  readonly text: string;
+}
+
+/** A field's chunks so far. */
+type Osc99Field = readonly Osc99Segment[];
+
 /** One notification still arriving in chunks (`d=0`), by identifier. `""` is
  *  the identifier of a notification sent without one. */
 interface Osc99Chunks {
   readonly id: string;
-  readonly title: string;
-  readonly body: string;
+  readonly title: Osc99Field;
+  readonly body: Osc99Field;
 }
 
 /** The OSC 99 notifications still arriving in chunks, least recently
@@ -147,25 +159,82 @@ export const NO_OSC99_PENDING: Osc99Pending = [];
 /** At most this many identifiers wait for their last chunk; past it, the one
  *  updated least recently is dropped. */
 export const OSC99_MAX_PENDING = 8;
-/** A pending title or body keeps at most this many UTF-16 code units. */
+/** A pending title or body holds at most this many UTF-16 code units of the
+ *  payload as it ARRIVED (base64 still encoded). A chunk that would take a
+ *  field past it is ignored; the cleaning cuts every field far shorter. */
 export const OSC99_MAX_FIELD = 4096;
 
 /** The identifier alphabet kitty's spec gives, and a length bound. A sequence
  *  whose identifier does not fit is ignored. */
 const OSC99_ID = /^[A-Za-z0-9_+.-]{1,64}$/;
 
-const utf8 = new TextDecoder("utf-8", { fatal: true });
+/** The three kinds of `p` value. TEXT adds to a field. A PART of a
+ *  notification that is not text (`icon`, `buttons`, and any value kolu does
+ *  not know, which the spec says to ignore) adds nothing, but its `d` still
+ *  counts. A REQUEST is not a part at all: `close` drops what is held for its
+ *  identifier, `alive` and `?` change nothing. No request yields a
+ *  notification, and none is ever answered. */
+type Osc99Kind = "text" | "part" | "close" | "inert";
 
-/** Base64 → UTF-8 text, or `null` when either step fails. */
-function decodeBase64Utf8(payload: string): string | null {
+function osc99Kind(p: string): Osc99Kind {
+  if (p === "title" || p === "body") return "text";
+  if (p === "close") return "close";
+  if (p === "alive" || p === "?") return "inert";
+  return "part";
+}
+
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+const encoder = new TextEncoder();
+
+/** Base64 that may span chunk seams, with or without padding — each chunk
+ *  padded on its own, too — into bytes. Throws on anything that is not
+ *  base64. */
+function base64Bytes(text: string): Uint8Array {
+  // A padded run ends one complete unit; what follows starts the next. The
+  // last run may be unpadded, which `atob` accepts.
+  const units = text.match(/[^=]+=*/g) ?? [];
+  const parts = units.map((unit) =>
+    Uint8Array.from(atob(unit), (c) => c.charCodeAt(0)),
+  );
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
+
+/** A completed field as text: consecutive chunks of one encoding joined
+ *  first (so base64 decodes across its seams), then the whole field decoded
+ *  as UTF-8 at once. `null` when the base64 or the UTF-8 is bad. */
+function decodeField(field: Osc99Field): string | null {
   try {
-    const binary = atob(payload);
-    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+    const runs: Uint8Array[] = [];
+    let i = 0;
+    while (i < field.length) {
+      const base64 = field[i]?.base64 ?? false;
+      let text = "";
+      while (i < field.length && field[i]?.base64 === base64) {
+        text += field[i]?.text ?? "";
+        i++;
+      }
+      runs.push(base64 ? base64Bytes(text) : encoder.encode(text));
+    }
+    const bytes = new Uint8Array(runs.reduce((n, r) => n + r.length, 0));
+    let at = 0;
+    for (const r of runs) {
+      bytes.set(r, at);
+      at += r.length;
+    }
     return utf8.decode(bytes);
   } catch {
     return null;
   }
 }
+
+const fieldSize = (field: Osc99Field): number =>
+  field.reduce((n, s) => n + s.text.length, 0);
 
 /** The result of feeding one OSC 99 sequence: the next pending state, and the
  *  notification it completed, if any. */
@@ -177,9 +246,8 @@ export interface Osc99Step {
 /** Feed one OSC 99 sequence (what follows `99;`). Metadata is `k=v` pairs
  *  split on `:`; the keys read are `i` (identifier), `d` (`0` holds the
  *  notification open; anything else completes it), `e` (`1`: the payload is
- *  base64 UTF-8) and `p` (which field the payload adds to: `title`, the
- *  default, or `body`). A payload that fails to decode drops its whole
- *  notification. */
+ *  base64) and `p` (see {@link Osc99Kind}; `title` when absent). Fields are
+ *  decoded when the notification completes; a bad one drops it whole. */
 export function reduceOsc99(pending: Osc99Pending, data: string): Osc99Step {
   const unchanged: Osc99Step = { pending, notification: null };
   if (tooLong(data)) return unchanged;
@@ -190,7 +258,7 @@ export function reduceOsc99(pending: Osc99Pending, data: string): Osc99Step {
   let id = "";
   let done = true;
   let base64 = false;
-  let field = "title";
+  let p = "title";
   for (const pair of metadata === "" ? [] : metadata.split(":")) {
     const eq = pair.indexOf("=");
     const key = eq < 0 ? pair : pair.slice(0, eq);
@@ -200,37 +268,42 @@ export function reduceOsc99(pending: Osc99Pending, data: string): Osc99Step {
       id = value;
     } else if (key === "d") done = value !== "0";
     else if (key === "e") base64 = value === "1";
-    else if (key === "p") field = value;
+    else if (key === "p") p = value;
   }
 
+  const kind = osc99Kind(p);
+  if (kind === "inert") return unchanged;
   const others = pending.filter((c) => c.id !== id);
+  if (kind === "close") return { pending: others, notification: null };
+
   const current = pending.find((c) => c.id === id) ?? {
     id,
-    title: "",
-    body: "",
+    title: [],
+    body: [],
   };
-
   let next = current;
-  // Only `title` and `body` add text. Every other `p` (an icon, buttons, a
-  // close or liveness request, a capability query `?`) adds none and gets no
-  // reply, ever — but its `d` still completes the identifier.
-  if ((field === "title" || field === "body") && payload !== "") {
-    const text = base64 ? decodeBase64Utf8(payload) : payload;
-    if (text === null) return { pending: others, notification: null };
-    next =
-      field === "title"
-        ? {
-            ...current,
-            title: (current.title + text).slice(0, OSC99_MAX_FIELD),
-          }
-        : { ...current, body: (current.body + text).slice(0, OSC99_MAX_FIELD) };
+  if (kind === "text" && payload !== "") {
+    const field = p === "title" ? current.title : current.body;
+    if (fieldSize(field) + payload.length <= OSC99_MAX_FIELD) {
+      const grown = [...field, { base64, text: payload }];
+      next =
+        p === "title"
+          ? { ...current, title: grown }
+          : { ...current, body: grown };
+    }
   }
 
-  if (done)
+  if (done) {
+    const title = decodeField(next.title);
+    const body = decodeField(next.body);
     return {
       pending: others,
-      notification: message(next.title, next.body === "" ? null : next.body),
+      notification:
+        title === null || body === null
+          ? null
+          : message(title, body === "" ? null : body),
     };
+  }
   const kept = [...others, next];
   return {
     pending: kept.slice(Math.max(0, kept.length - OSC99_MAX_PENDING)),
