@@ -63,20 +63,56 @@ interface ModelAsk {
   readonly layer: AgentLayer;
 }
 
-/** WHAT A READ ANSWERED, and when it was read: both are remembered, because
- *  the form says how old the list it is showing is. */
-interface ReadValue {
-  readonly answer: AgentModels;
-  readonly readAt: string;
+/** THE QUESTION AS A KEY, spelled once: the fields that make two asks
+ *  different, in a fixed order. Everything keyed by a question — the memory
+ *  and the shared read — goes through this. */
+const keyOf = (ask: ModelAsk): string =>
+  JSON.stringify([
+    ask.harness,
+    ask.cwd,
+    ask.layer.bundle,
+    ask.layer.plugins,
+    ask.layer.profiles.map((one) => one.path),
+  ]);
+
+/** THE ONE ASK PER KEY. The cache keys on identity, so that two askers of the
+ *  same question join one read rather than starting two; every asker is
+ *  handed the canonical instance for its key. Bounded with the memory. */
+const asks = new Map<string, ModelAsk>();
+
+function askFor(ask: ModelAsk): ModelAsk {
+  const key = keyOf(ask);
+  const known = asks.get(key);
+  if (known !== undefined) {
+    asks.delete(key);
+    asks.set(key, known);
+    return known;
+  }
+  asks.set(key, ask);
+  trim();
+  return ask;
 }
 
 /** The lists that have been read, oldest first (a `Map` keeps insertion
  *  order; re-reading a key re-inserts it at the end). */
-const lastRead = new Map<string, ReadValue>();
+const lastRead = new Map<ModelAsk, AgentModels>();
 
-/** The read asks, keyed by value: the same question for two askers is one
- *  read, and its entry goes when neither is waiting. */
-type Reads = Cache.Cache<ModelAsk, ReadValue, unknown>;
+/** Drop the oldest questions past the bound, from both the memory and the
+ *  asks behind the shared reads. */
+function trim(): void {
+  for (const oldest of lastRead.keys()) {
+    if (lastRead.size <= MODEL_MEMORY_KEYS) break;
+    lastRead.delete(oldest);
+  }
+  for (const oldest of asks.keys()) {
+    if (asks.size <= MODEL_MEMORY_KEYS) break;
+    asks.delete(oldest);
+  }
+}
+
+/** The read asks, keyed by the canonical question: the same question for two
+ *  askers is one read, and its entry goes when neither is waiting. */
+type Reads = Cache.Cache<ModelAsk, AgentModels, unknown>;
 const readsCell: Ref.Ref<Reads | undefined> = Ref.makeUnsafe<Reads | undefined>(
   undefined,
 );
@@ -93,43 +129,39 @@ const reads: Effect.Effect<Reads> = Effect.gen(function* () {
   return made;
 });
 
-/** THE QUESTION AS A MAP KEY — the fields that make two asks different, in a
- *  fixed order, so the same question is the same string. */
-const keyOf = (ask: ModelAsk): string =>
-  JSON.stringify([
-    ask.harness,
-    ask.cwd,
-    ask.layer.bundle,
-    ask.layer.plugins,
-    ask.layer.profiles.map((one) => one.path),
-  ]);
-
-/** Keep `value` as the list for `ask`, dropping the oldest question past the
+/** Keep `answer` as the list for `ask`, dropping the oldest question past the
  *  bound. A re-read of the same question moves it to the newest slot. */
-function remember(ask: ModelAsk, value: ReadValue): void {
-  const key = keyOf(ask);
-  lastRead.delete(key);
-  lastRead.set(key, value);
-  for (const oldest of lastRead.keys()) {
-    if (lastRead.size <= MODEL_MEMORY_KEYS) break;
-    lastRead.delete(oldest);
-  }
+function remember(ask: ModelAsk, answer: AgentModels): void {
+  lastRead.delete(ask);
+  lastRead.set(ask, answer);
+  trim();
 }
 
 /** The remembered list for `ask`, if one was read. */
-function remembered(ask: ModelAsk): ReadValue | undefined {
-  return lastRead.get(keyOf(ask));
+function remembered(ask: ModelAsk): AgentModels | undefined {
+  return lastRead.get(ask);
 }
 
 /** ONE READ of a question, as the cache's lookup: the environment a new
  *  terminal there ends up with, then the picker's own answer. The result is
- *  remembered — a read nobody finished (every asker left) never is. */
-function readFromHost(ask: ModelAsk): Effect.Effect<ReadValue, unknown> {
+ *  remembered — a read nobody finished (every asker left) never is. A shell
+ *  kolu cannot read is the host's declared refusal, in its own words, not a
+ *  defect. */
+function readFromHost(ask: ModelAsk): Effect.Effect<AgentModels, unknown> {
   return Effect.gen(function* () {
     const env = yield* terminalShellEnv({
       cwd: ask.cwd,
       agents: ask.layer,
-    }).pipe(Effect.mapError((err: unknown) => err));
+    }).pipe(
+      Effect.mapError((err: unknown) =>
+        err instanceof ShellEnvUnreadable
+          ? new AgentModelsUnavailable({
+              harness: ask.harness,
+              why: err.message,
+            })
+          : err,
+      ),
+    );
     const answer = yield* Effect.tryPromise({
       try: (signal) =>
         runAgentModels({
@@ -141,17 +173,14 @@ function readFromHost(ask: ModelAsk): Effect.Effect<ReadValue, unknown> {
         }),
       catch: (err: unknown) => err,
     });
-    const value = { answer, readAt: new Date().toISOString() };
-    remember(ask, value);
-    return value;
+    remember(ask, answer);
+    return answer;
   });
 }
 
-/** The layer's own refusal, in the words the form draws — or why this host
- *  cannot be asked at all. None when the question can be asked. */
-function refusal(
-  assessed: AgentDistroReadiness,
-): AgentModelsUnavailable | string | undefined {
+/** The layer's own refusal, in the words the form draws. None when the
+ *  question can be asked. */
+function refusal(assessed: AgentDistroReadiness): string | undefined {
   if (assessed.kind !== "ready") return agentsNotReadyWords(assessed, HERE);
   return cannotAsk(assessed.layer.bundle);
 }
@@ -169,20 +198,22 @@ export const listAgentModels = (input: {
   Effect.gen(function* () {
     const assessed = assessAgentDistro(agentDistroSettingStore.get());
     const why = refusal(assessed);
-    if (typeof why === "string")
+    if (why !== undefined)
       return yield* Effect.fail(
         new AgentModelsUnavailable({ harness: input.harness, why }),
       );
-    if (why !== undefined) return yield* Effect.fail(why);
     if (assessed.kind !== "ready")
       throw new Error("listAgentModels: a ready host was not ready");
     const cache = yield* reads;
-    const read = yield* Cache.get(cache, {
-      harness: input.harness,
-      cwd: input.cwd,
-      layer: assessed.layer,
-    });
-    return read.answer;
+    const read = yield* Cache.get(
+      cache,
+      askFor({
+        harness: input.harness,
+        cwd: input.cwd,
+        layer: assessed.layer,
+      }),
+    );
+    return read;
   });
 
 /** THE FORM'S LIVE VIEW of one question: the remembered list at once, marked
@@ -212,7 +243,7 @@ export function modelListStream(input: {
           const assessed =
             readiness ?? assessAgentDistro(agentDistroSettingStore.get());
           const why = refusal(assessed);
-          if (typeof why === "string") {
+          if (why !== undefined) {
             shown = undefined;
             if (check !== undefined) {
               check.interruptUnsafe();
@@ -221,22 +252,13 @@ export function modelListStream(input: {
             emit({ kind: "failed", why });
             return;
           }
-          if (why !== undefined) {
-            shown = undefined;
-            if (check !== undefined) {
-              check.interruptUnsafe();
-              check = undefined;
-            }
-            emit({ kind: "failed", why: why.why });
-            return;
-          }
           if (assessed.kind !== "ready")
             throw new Error("modelListStream: a ready host was not ready");
-          const ask: ModelAsk = {
+          const ask = askFor({
             harness: input.harness,
             cwd: input.cwd,
             layer: assessed.layer,
-          };
+          });
           const key = keyOf(ask);
           if (key === shown) return;
           shown = key;
@@ -245,16 +267,10 @@ export function modelListStream(input: {
             check = undefined;
           }
           const was = remembered(ask);
-          const since = new Date().toISOString();
           emit(
             was === undefined
-              ? { kind: "asking", since }
-              : {
-                  kind: "checking",
-                  models: was.answer,
-                  readAt: was.readAt,
-                  since,
-                },
+              ? { kind: "asking" }
+              : { kind: "checking", models: was },
           );
           const cache = yield* reads;
           check = yield* Effect.forkScoped(
@@ -262,12 +278,8 @@ export function modelListStream(input: {
               Effect.match({
                 onFailure: (err: unknown) =>
                   emit({ kind: "failed", why: reasonOf(err) }),
-                onSuccess: (read: ReadValue) =>
-                  emit({
-                    kind: "read",
-                    models: read.answer,
-                    readAt: read.readAt,
-                  }),
+                onSuccess: (read: AgentModels) =>
+                  emit({ kind: "read", models: read }),
               }),
               Effect.ensuring(
                 Effect.sync(() => {
@@ -309,7 +321,6 @@ function reasonOf(err: unknown): string {
 /** The memory is padi's; tests must start from nothing. */
 export function __resetModelListForTest(): void {
   lastRead.clear();
+  asks.clear();
   MutableRef.set(readsCell.ref, undefined);
 }
-
-export { ShellEnvUnreadable };

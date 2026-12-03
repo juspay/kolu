@@ -216,6 +216,13 @@ function announceReadiness(setting: AgentDistroSetting): void {
   for (const one of readinessWatchers) one(assessed);
 }
 
+/** A test moved the bake under an open question; a real delivery announces
+ *  through {@link onAgentDistroSettingWrite}, whose receipt also needs the
+ *  surface. This is that announcement alone. */
+export function __announceAgentDistroReadinessForTest(): void {
+  announceReadiness(agentDistroSettingStore.get());
+}
+
 /** The `agentDistro` cell's `onWrite`: a CHANGED setting (the cell's `equals`
  *  drops a re-push of the same value, so a reconnect does not land here). Fires
  *  BEFORE the store write, so it reads `next`, never the store. */

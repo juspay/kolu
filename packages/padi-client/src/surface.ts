@@ -902,9 +902,10 @@ export * from "./transcriptSchema.ts";
  *  {@link AgentModelListFrameSchema}): padi remembers the last list it READ
  *  for a harness, folder and agent layer, so a form opens on it at once and
  *  checks it again in the background on every open. Frames name their state:
- *  `asking` (nothing remembered), `checking` (the remembered list, when it was
- *  read, and since when the check runs), `read` (a list just read), and
- *  `failed` (the host's words; the remembered list is kept for the next open).
+ *  `asking` (nothing remembered), `checking` (the remembered list), `read` (a
+ *  list just read), and `failed` (the host's words; the remembered list is
+ *  kept for the next open). The form counts its own check's seconds, so no
+ *  frame carries a stamp: a host's clock is not the browser's.
  *  `agentDistro.models` still answers a list read NOW — it never answers the
  *  remembered one — and what it reads is remembered. The memory is padi's and
  *  its alone: a process restart starts empty. A member added — the
@@ -927,11 +928,13 @@ export const DEFAULT_PADI_VERSION: PadiVersion = {
  *  list for a harness, folder and agent layer:
  *
  *  - `asking`: nothing remembered, a check started now;
- *  - `checking`: a remembered list, when it was read, and since when it is
- *    being checked;
+ *  - `checking`: a remembered list, being checked;
  *  - `read`: a list just read (and remembered for the next open);
  *  - `failed`: the check failed, in the host's own words. The remembered list
  *    is not erased; the next open offers it again.
+ *
+ *  No frame carries a stamp: the form counts the seconds of its own attempt,
+ *  and a host's clock is not the browser's.
  *
  *  Snapshot-then-changes: the first frame is the state as it stands, and a
  *  layer change re-emits the new key's snapshot. DELTA/fail-through: a replayed
@@ -939,18 +942,14 @@ export const DEFAULT_PADI_VERSION: PadiVersion = {
 export const AgentModelListFrameSchema = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("asking"),
-    since: Schema.String,
   }),
   Schema.Struct({
     kind: Schema.Literal("checking"),
     models: AgentModelsSchema,
-    readAt: Schema.String,
-    since: Schema.String,
   }),
   Schema.Struct({
     kind: Schema.Literal("read"),
     models: AgentModelsSchema,
-    readAt: Schema.String,
   }),
   Schema.Struct({
     kind: Schema.Literal("failed"),

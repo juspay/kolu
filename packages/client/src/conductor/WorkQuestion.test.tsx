@@ -24,6 +24,7 @@
  * ones.
  */
 
+import type { AgentModels } from "@kolu/agent-distro/models";
 import type { AgentModelListFrame } from "@kolu/padi-client/surface";
 import type {
   Asked,
@@ -126,10 +127,10 @@ vi.mock("../time/clock", async (importOriginal) => {
   };
 });
 
-const OMP = {
+const OMP: AgentModels = {
   launch: { kind: "flag", flag: "--model" },
   models: { kind: "listed", ids: ["sonnet-4", "opus-4.9"] },
-} as const;
+};
 
 type Listing =
   | { kind: "unavailable" }
@@ -367,12 +368,14 @@ const settle = async (): Promise<void> => {
 /** WHAT PADI PUSHES — one frame at a time, in the states the wire names. A
  *  subscription's first frame is the state as it stands; later frames are a
  *  check landing. The test says which frame the form sees. */
-const asking = (): AgentModelListFrame => ({ kind: "asking" });
-const checking = (models = OMP): AgentModelListFrame => ({
+const checking = (models: AgentModels = OMP): AgentModelListFrame => ({
   kind: "checking",
   models,
 });
-const read = (models = OMP): AgentModelListFrame => ({ kind: "read", models });
+const read = (models: AgentModels = OMP): AgentModelListFrame => ({
+  kind: "read",
+  models,
+});
 const failed = (why: string): AgentModelListFrame => ({ kind: "failed", why });
 
 /** The subscription the form has open now — a model question owns exactly
@@ -695,6 +698,7 @@ describe("the model question", () => {
     expect(options(el, "ask-model")).toEqual(["gpt-5-codex"]);
 
     chip(el, "ask-model", "gpt-5-codex").click();
+    flush();
     press(el, "conductor-ask-submit");
     expect(sent()).toEqual({
       "ask-harness": ["codex"],
@@ -950,14 +954,12 @@ describe("what the model question shows while it is asked", () => {
     says(checking());
 
     expect(options(el, "ask-model")).toEqual(["sonnet-4", "opus-4.9"]);
-    const checking = checkingOf(el);
-    expect(checking).not.toBeNull();
-    expect(checking?.querySelector('[role="status"]')?.textContent).toContain(
+    const mark = checkingOf(el);
+    expect(mark).not.toBeNull();
+    expect(mark?.querySelector('[role="status"]')?.textContent).toContain(
       "Checking this list",
     );
-    expect(checking?.querySelector('[role="timer"]')?.textContent).toContain(
-      "0s",
-    );
+    expect(mark?.querySelector('[role="timer"]')?.textContent).toContain("0s");
     // The list is ready to answer with while it is checked.
     expect(submit(el).disabled).toBe(false);
     // A check is already running: there is nothing for a press to add.

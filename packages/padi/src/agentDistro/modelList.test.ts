@@ -29,7 +29,10 @@ import { Effect, Fiber, Stream } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setSpawnServerVersion } from "../ptyHost/index.ts";
 import { ShellEnvUnreadable } from "../ptyHost/shellEnv.ts";
-import { agentDistroSettingStore } from "./agentDistro.ts";
+import {
+  __announceAgentDistroReadinessForTest,
+  agentDistroSettingStore,
+} from "./agentDistro.ts";
 import { __setAgentDistroBakeForTest, type AgentDistroBake } from "./bake.ts";
 import {
   __resetModelListForTest,
@@ -343,6 +346,9 @@ describe("the remembered model list", () => {
     const other = packageAt(standInModels({ omp: OMP }));
     picker({ dir: other, runs: join(other, "runs") });
     enable(other);
+    // The delivery landing is what padi announces — the setting did not move,
+    // the bake under it did.
+    __announceAgentDistroReadinessForTest();
 
     await framesBy(() => seen.length, 4);
     expect(kinds(seen)).toEqual(["asking", "read", "asking", "read"]);

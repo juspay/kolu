@@ -353,15 +353,17 @@ const WorkQuestion: Component<{
       typedDraftOf(props.ask, decision.id, field.standing())[0] ?? "";
     switch (decision.topic) {
       case "setup": {
-        // Only a question kolu drew the options for takes a typed answer.
-        if (isKoluChoice(decision) && typed.trim() !== "")
-          return Option.some({ typed: typed.trim() });
-        // A pick the list has since dropped is not sent: the question falls
-        // back to its default, exactly as if nobody had touched it.
-        const cleared = field.choice?.cleared();
-        const one = chosen[0] === cleared ? undefined : chosen[0];
+        // A question kolu drew the options for answers from its field's ONE
+        // reading — what its chips draw as selected is what is sent, and a
+        // pick the list has dropped is no answer at all.
+        const choice = field.choice;
+        if (choice !== undefined)
+          return Option.map(choice.answer(), (one) =>
+            one.chosen === "typed" ? { typed: one.value } : [one.value],
+          );
+        // The mode and what to do on green: one of kolu's own words, picked.
         const effective =
-          one ?? Option.toArray(field.standing()).map((last) => last.value)[0];
+          chosen[0] ?? Option.toArray(field.standing()).map((last) => last.value)[0];
         return effective === undefined || effective === ""
           ? Option.none()
           : Option.some([effective]);
