@@ -32,6 +32,8 @@ import type { MemberReading } from "kolu-common/works";
 import { Option } from "effect";
 import {
   endedAt,
+  type MadeForYou,
+  madeForYouOf,
   membershipOf,
   type Membership,
   type NeedsYou,
@@ -479,6 +481,50 @@ export const useNeedsYou = createSharedRoot<Accessor<ReadonlyArray<NeedsYou>>>(
       ),
     ),
 );
+
+/** WHAT WAS DECIDED FOR THE HUMAN, over the whole collection — `kolu-work`'s
+ *  one reading, one work at a time and joined (as {@link useNeedsYou} is),
+ *  NEWEST FIRST because this is a list to read back rather than a timeline to
+ *  follow. The group on the board, the section on a work's card, the line
+ *  before a merge, the quiet count on the tab and the phone's all read this,
+ *  so none can list a different thing.
+ *
+ *  A row is compared by WHAT IT SAYS — the read mark included — so a mark on
+ *  one work re-publishes that work's row and the join, and nothing else. The
+ *  browser keeps nothing of its own about what was read: no stored
+ *  preference, no signal that outlives a frame from the server. */
+export const useMadeForYou = createSharedRoot<
+  Accessor<ReadonlyArray<MadeForYou>>
+>(() => {
+  const rows = perWork(
+    "madeForYouByWork",
+    (id, record) => madeForYouOf(id, record),
+    sameEach<MadeForYou>(
+      (one, other) => JSON.stringify(one) === JSON.stringify(other),
+    ),
+  );
+  const joined = joinRows("madeForYou.rows", rows);
+  return createMemo(
+    () =>
+      joined()
+        .flatMap((one) => one)
+        .sort((a, b) => (a.at > b.at ? -1 : a.at < b.at ? 1 : 0)),
+    { name: "madeForYou", equals: sameMembers },
+  );
+});
+
+/** ... NARROWED TO WHAT HAS NOT BEEN READ: the count on the tab and the
+ *  phone's, and the rows the board draws above the fold. The same list, so
+ *  nothing can be unread here and read there. */
+export const useUnreadDecisions = createSharedRoot<
+  Accessor<ReadonlyArray<MadeForYou>>
+>(() => {
+  const made = useMadeForYou();
+  return createMemo(() => made().filter((one) => one.read.kind === "unread"), {
+    name: "unreadDecisions",
+    equals: sameMembers,
+  });
+});
 
 /** WHAT ONE PERSON CHOSE BEFORE, over the whole collection — the answers of
  *  every work, read one work at a time and joined. The memory a form opens
