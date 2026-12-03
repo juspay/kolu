@@ -474,10 +474,12 @@ When(
     await hyperlinkWatch(this);
     // The text goes in as two printf arguments, so the shell's echo of this
     // command never holds it whole: the only place it reads whole is the
-    // link the program printed, which is what the click must land on.
+    // link the program printed, which is what the click must land on. It is
+    // indented 30 columns so the pointer lands on the tile, not on a dock
+    // that overlays the tile's left edge in a narrow window.
     const half = Math.ceil(text.length / 2);
     await this.terminalRun(
-      `printf '\\033]8;;%s\\033\\\\%s%s\\033]8;;\\033\\\\\\n' '${url}' '${text.slice(0, half)}' '${text.slice(half)}'`,
+      `printf '%30s\\033]8;;%s\\033\\\\%s%s\\033]8;;\\033\\\\\\n' '' '${url}' '${text.slice(0, half)}' '${text.slice(half)}'`,
     );
     await waitForBufferContains(this.page, text);
   },
