@@ -107,7 +107,7 @@ A wake is a line starting with **kolu**. News during a turn is held, newest stat
 
 What wakes cannot tell it:
 
-- A command the shell refuses before anything starts, such as `omp: command not found`, wakes nothing.
+- A command the shell refuses before anything starts, such as `omp: command not found`, wakes nothing. That includes the command kolu types to resume an agent after a sleep or a restart.
 - No wake says whether a program succeeded; the Conductor reads the screen.
 - A wake kolu cannot deliver is kept, posted once as a notice saying why, and tried again when the conversation goes idle.
 
