@@ -138,10 +138,18 @@ const RESTORING =
  *
  *  TWO ENDINGS, and the reason picks them: the three replacements kolu ITSELF
  *  makes (it restarted an unresponsive daemon, it started one that had stopped,
- *  it replaced the old one at boot) are the ones padi restores from by itself,
- *  so they end in {@link RESTORING}. A link heal that landed on a fresh daemon,
- *  and an older padi's unworded replacement, still PARK — those keep the
- *  ready-to-restore wording, because the restore card is what comes next. */
+ *  it replaced the one that was running when it started) are the ones padi
+ *  restores from by itself, so they end in {@link RESTORING}. A link heal that
+ *  landed on a fresh daemon, and an older padi's unworded replacement, still
+ *  PARK — those keep the ready-to-restore wording, because the restore card is
+ *  what comes next.
+ *
+ *  `replaced-at-start` is stamped by BOTH arms of one boot: a converge that
+ *  could not adopt the daemon it found (a contract or build skew), and the
+ *  fail-closed one that adopted a daemon whose reconcile then failed and
+ *  recycled it (`padi/src/ptyHost/reconcileConverged.ts`). An update is only
+ *  one of those, so the sentence says what both did — kolu started, and the
+ *  daemon that was running here is not the one serving it now. */
 export function autoRecoveryMessage(why: AutoRecoveredWhy | undefined): string {
   switch (why) {
     case "no-answer":
@@ -149,7 +157,7 @@ export function autoRecoveryMessage(why: AutoRecoveredWhy | undefined): string {
     case "not-listening":
       return `The terminal daemon had stopped, so kolu started a fresh one. ${RESTORING}`;
     case "replaced-at-start":
-      return `This kolu update needed a new terminal daemon, so kolu replaced the old one. ${RESTORING}`;
+      return `kolu started up and replaced the terminal daemon that was running on this host. ${RESTORING}`;
     case "lost-on-reconnect":
       return `kolu lost its connection to the terminal daemon and had to start a fresh one. ${ENDED}`;
     case undefined:

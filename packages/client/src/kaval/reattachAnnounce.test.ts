@@ -473,8 +473,12 @@ describe("autoRecoveryMessage — what the reason says", () => {
     expect(autoRecoveryMessage("not-listening")).toBe(
       `The terminal daemon had stopped, so kolu started a fresh one. ${RESTORING}`,
     );
+    // `replaced-at-start` is BOTH boot arms — the converge that could not
+    // adopt what it found, and the fail-closed recycle of a daemon it did
+    // adopt — so the sentence names neither an update nor a failure, only
+    // what both did.
     expect(autoRecoveryMessage("replaced-at-start")).toBe(
-      `This kolu update needed a new terminal daemon, so kolu replaced the old one. ${RESTORING}`,
+      `kolu started up and replaced the terminal daemon that was running on this host. ${RESTORING}`,
     );
   });
 
