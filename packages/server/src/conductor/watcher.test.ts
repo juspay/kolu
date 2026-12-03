@@ -192,6 +192,8 @@ function fakePadi(
     silentRoster?: boolean;
     /** A host that has not published its kaval's status yet. */
     silentDaemon?: boolean;
+    /** The kaval status the host starts with; `connected` by default. */
+    daemon?: DaemonStatus;
     settling?: boolean;
     census?: readonly string[];
   } = {},
@@ -204,7 +206,7 @@ function fakePadi(
   // is a padi that booted, adopted its terminals and said which, which is when
   // a reading means anything.
   const ids = options.census ?? [...records.keys()];
-  const daemon = cell<DaemonStatus>(CONNECTED);
+  const daemon = cell<DaemonStatus>(options.daemon ?? CONNECTED);
   const roster = cell<PadiRoster>(
     options.settling === true
       ? { kind: "settling" }
@@ -441,12 +443,38 @@ describe("the conductor's watch, as wiring", () => {
         expect(quiet.held()).toBeGreaterThan(0);
       });
       expect(conductor.seen.some((one) => one.host === BOX)).toBe(false);
-      // A kaval that is not connected has no stamp to give.
-      local.daemon.set({ state: "dead" });
-      local.urgency.set({ ...QUIET, finishedIds: [OTHER] });
+    } finally {
+      await watcher.dispose();
+    }
+  });
+
+  it("says nothing about a host whose kaval is NOT CONNECTED, and reads it under the new stamp once one serves", async () => {
+    // A terminal's program lives in the kaval, so a host with none serving
+    // has no reading to give — and every reading carries a stamp.
+    const local = fakePadi(
+      { [OTHER]: { intent: "the other one" } },
+      { daemon: { state: "dead" } },
+    );
+    const fleet = fakeHosts({ [LOCAL]: local.client });
+    const conductor = fakeConductor([`${LOCAL}/${OTHER}`]);
+    const watcher = startConductorWatcher({
+      hosts: fleet.hosts,
+      conductor: conductor.host,
+      log,
+    });
+    local.urgency.set({ ...QUIET, finishedIds: [OTHER] });
+    try {
       await vi.waitFor(() => {
-        expect(conductor.seen.at(-1)?.kaval).toBeNull();
+        expect(local.held()).toBeGreaterThan(0);
       });
+      expect(conductor.seen).toEqual([]);
+      local.daemon.set({ ...CONNECTED, startedAt: KAVAL_STARTED + 1 });
+      await vi.waitFor(() => {
+        expect(conductor.seen.at(-1)?.level).toBe("stopped");
+      });
+      expect(new Set(conductor.seen.map((one) => one.kaval))).toEqual(
+        new Set([KAVAL_STARTED + 1]),
+      );
     } finally {
       await watcher.dispose();
     }

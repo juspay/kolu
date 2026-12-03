@@ -252,13 +252,18 @@ const hostViews = (
         return [at, []] as const;
       // The ARM, and the only place one is chosen: padi's own word for whether
       // its roster is a census, read through the one fold both sides share,
-      // and whether its attention fold is evidence yet (`settled: false`
-      // while a redeploy reads its survivors, whose empty lists mean nobody
-      // has looked). A settling host is emitted — it is a real thing this leg
-      // has learned — and says nothing about any terminal, because the fold
-      // it would be read by has nothing on that arm to read.
+      // whether its attention fold is evidence yet (`settled: false` while a
+      // redeploy reads its survivors, whose empty lists mean nobody has
+      // looked), and whether its kaval is `connected` — a terminal's program
+      // lives in that process, so a host with no kaval serving has no reading
+      // to give, and every reading carries that process's stamp. A settling
+      // host is emitted — it is a real thing this leg has learned — and says
+      // nothing about any terminal, because the fold it would be read by has
+      // nothing on that arm to read.
       const view: HostView =
-        rosterIsEstablished(roster) && urgency.settled
+        rosterIsEstablished(roster) &&
+        urgency.settled &&
+        daemon.state === "connected"
           ? {
               kind: "ready",
               host,
@@ -267,7 +272,7 @@ const hostViews = (
               roster: new Set(roster.ids),
               urgency,
               records: at.records,
-              kaval: daemon.state === "connected" ? daemon.startedAt : null,
+              kaval: daemon.startedAt,
             }
           : { kind: "settling", host, hostName, watched };
       return [at, [view]] as const;

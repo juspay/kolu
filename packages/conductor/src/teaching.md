@@ -142,7 +142,10 @@ rings once for each time a terminal reaches it.
   has taken over and `conductor` for one that is yours.
 - No wake carries an exit status. A command the shell refuses before it starts
   rings nothing, and only the screen says how a command went. Read the screen
-  of a terminal you created that has been quiet for a long time.
+  of a terminal you created that has been quiet for a long time. The same holds
+  for the command kolu types to resume an agent: if the shell refuses it, the
+  terminal rings neither `resumed-*` nor `exited`, so read the screen of one
+  that was cut off or asleep and has stayed quiet.
 - Read a screen when a wake does not say enough. Never poll one.
 - A turn kolu started gets a reply only for news or a decision the human must
   make. Routine progress, such as an agent having its brief and starting, a

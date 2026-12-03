@@ -46,9 +46,19 @@ const spokenTo = (entry: WatchEntry): WatchEntry => spokenToMember(entry);
 const observed = (
   entry: WatchEntry,
   seen: Parameters<typeof observedMember>[1],
-): { entry: WatchEntry; ring: ConductorWakeLevel | null; drop: boolean } => {
+): {
+  entry: WatchEntry;
+  ring: ConductorWakeLevel | null;
+  drop: boolean;
+  lost: boolean;
+} => {
   const read = observedMember(entry, seen);
-  return { entry: read.member, ring: read.ring, drop: read.drop };
+  return {
+    entry: read.member,
+    ring: read.ring,
+    drop: read.drop,
+    lost: read.lost,
+  };
 };
 
 /** HOW EACH MEMBER STANDS, as the works view publishes it — the same fold the
@@ -73,7 +83,7 @@ const seeing = (
     agent?: string | null;
     foregroundShell?: boolean | null;
     worktree?: string;
-    kaval?: number | null;
+    kaval?: number;
   } = {},
 ) => ({
   ref,
@@ -89,7 +99,7 @@ const seeing = (
       ? null
       : { worktree: over.worktree, branch: "work", repo: "/repo" },
   pr: null,
-  kaval: over.kaval ?? null,
+  kaval: over.kaval ?? 1,
 });
 
 /** THE ONE CONVERSATION kolu holds for, and a body put in the way kolu puts
@@ -658,25 +668,81 @@ describe("a terminal whose kaval was replaced under it (rule 9)", () => {
     expect(read.entry.cut).toBeNull();
   });
 
-  it("a member with no stamp yet takes the reading's, and no cut", () => {
-    const fresh = observed(
-      spokenTo(
-        observed(watchEntry(REF, "created"), seeing(REF, "working")).entry,
-      ),
-      seeing(REF, "working"),
-    ).entry;
-    expect(fresh.kaval).toBeNull();
-    const read = observed(fresh, seeing(REF, "working", { kaval: 5 }));
+  it("a member saved before the stamp existed takes the reading's, and no cut", () => {
+    const saved = restoredEntry({
+      name: "fix the parser",
+      agent: "claude-code",
+      told: null,
+      joined: "created",
+      spoken: true,
+      ran: false,
+      cut: null,
+      kaval: null,
+    });
+    const read = observed(saved, seeing(REF, "working", { kaval: 5 }));
     expect(read.entry.kaval).toBe(5);
     expect(read.entry.cut).toBeNull();
     expect(read.ring).toBeNull();
+    expect(read.lost).toBe(false);
   });
 
-  it("a reading with no stamp changes nothing", () => {
-    const read = observed(atWork(), seeing(REF, "working", { kaval: null }));
-    expect(read.entry.kaval).toBe(1);
-    expect(read.entry.cut).toBeNull();
-    expect(read.ring).toBeNull();
+  it("RESUMING on an unmarked member is the loss, stamp unchanged: no false exited, then resumed-mid-turn", () => {
+    // The old shell RAN something; kolu typed a resume command into a new one.
+    const ran = step(
+      atWork(),
+      seeing(REF, "working", { foregroundShell: false }),
+    ).entry;
+    expect(ran.ran).toBe(true);
+    expect(ran.told).toBeNull();
+    const coming = step(
+      ran,
+      seeing(REF, "resuming", { agent: null, foregroundShell: true, kaval: 1 }),
+    );
+    expect(coming.ring).toBeNull();
+    expect(coming.entry.cut).toBe("mid-turn");
+    expect(coming.entry.ran).toBe(false);
+    expect(step(coming.entry, seeing(REF, "working", { kaval: 1 })).ring).toBe(
+      "resumed-mid-turn",
+    );
+  });
+
+  it("RESUMING on a member saved with no stamp is the loss too: no false exited, then resumed-mid-turn", () => {
+    const saved = restoredEntry({
+      name: "fix the parser",
+      agent: "claude-code",
+      told: null,
+      joined: "created",
+      spoken: true,
+      ran: true,
+      cut: null,
+      kaval: null,
+    });
+    const coming = observed(
+      saved,
+      seeing(REF, "resuming", { agent: null, foregroundShell: true, kaval: 2 }),
+    );
+    expect(coming.ring).toBeNull();
+    expect(coming.lost).toBe(true);
+    expect(coming.entry.cut).toBe("mid-turn");
+    expect(step(coming.entry, seeing(REF, "working", { kaval: 2 })).ring).toBe(
+      "resumed-mid-turn",
+    );
+  });
+
+  it("a SECOND replacement makes a told `back` news again", () => {
+    const back = restoredEntry({
+      name: "fix the parser",
+      agent: "claude-code",
+      told: "resumed-idle",
+      joined: "created",
+      spoken: true,
+      ran: false,
+      cut: "idle",
+      kaval: 2,
+    });
+    const again = observed(back, seeing(REF, "stopped", { kaval: 3 }));
+    expect(again.lost).toBe(true);
+    expect(again.ring).toBe("resumed-idle");
   });
 
   it("a member restored after a kolu-server restart behaves the same", () => {

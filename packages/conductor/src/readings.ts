@@ -115,10 +115,10 @@ export interface HostReady extends HostLeg {
    *  leg was opened for: what a terminal is called, the repository it is in and
    *  the PR it carries are all read off it. */
   readonly records: ReadonlyMap<string, PadiTerminal>;
-  /** The start stamp of this host's kaval when padi reports it `connected`,
-   *  else `null` — the process every member's program lives in, copied onto
-   *  each reading. */
-  readonly kaval: number | null;
+  /** The start stamp of this host's kaval — the process every member's
+   *  program lives in, copied onto each reading. A host is `ready` only while
+   *  padi reports its kaval `connected`, so the stamp is always known here. */
+  readonly kaval: number;
 }
 
 /** WHAT A TERMINAL IS CALLED, off its padi record: the name a person gave it,

@@ -2630,7 +2630,7 @@ const seeing = (
   level,
   foregroundShell: over.foregroundShell ?? null,
   git: over.git ?? null,
-  kaval: null,
+  kaval: 1,
 });
 
 /** WHAT THE FORGE SAYS about the work's branch, as padi's `pullRequest` stream
