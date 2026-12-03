@@ -671,7 +671,7 @@ describe("the model question", () => {
     // host and the question says what it is waiting for.
     expect(host.asked).toEqual([]);
     expect(
-      el.querySelector('[data-testid="conductor-ask-waiting"]')?.textContent,
+      el.querySelector('[data-testid="conductor-ask-unasked"]')?.textContent,
     ).toContain("harness first");
 
     chip(el, "ask-harness", "codex").click();
@@ -736,7 +736,7 @@ describe("the model question", () => {
     // it is waiting for — NOT the models of the harness they left.
     expect(selected(el, "ask-harness")).toEqual(["codex"]);
     expect(
-      el.querySelector('[data-testid="conductor-ask-waiting"]')?.textContent,
+      el.querySelector('[data-testid="conductor-ask-loading"]')?.textContent,
     ).toContain("Asking what codex offers here…");
     expect(options(el, "ask-model")).toEqual([]);
 
@@ -800,7 +800,7 @@ describe("the model question", () => {
     expect(slow.interrupted()).toBe(1);
     expect(el.querySelector('[data-testid="conductor-ask-failed"]')).toBeNull();
     expect(
-      el.querySelector('[data-testid="conductor-ask-waiting"]')?.textContent,
+      el.querySelector('[data-testid="conductor-ask-loading"]')?.textContent,
     ).toContain("Asking what codex offers here…");
   });
 
@@ -828,10 +828,15 @@ describe("the model question", () => {
 });
 
 describe("what the model question shows while it is asked", () => {
-  /** The model question of a work whose last harness was claude, so it has a
-   *  harness to ask about without a press. */
+  /** The model question of a work whose harness is already claude, so it has
+   *  something to ask the host about without a press. */
   const askingModel = (): HTMLElement =>
-    mount(workOf("now", [koluAsked("ask-model", "planner.model")]));
+    mount(
+      workOf("now", [
+        koluAnswered("now-harness", "planner.harness", "claude"),
+        koluAsked("ask-model", "planner.model"),
+      ]),
+    );
 
   const loadingOf = (el: HTMLElement): HTMLElement | null =>
     el.querySelector('[data-testid="conductor-ask-loading"]');
@@ -852,7 +857,7 @@ describe("what the model question shows while it is asked", () => {
   });
 
   it("says to choose a harness instead of drawing a wait", () => {
-    const el = askingModel();
+    const el = mount(workOf("now", [koluAsked("ask-model", "planner.model")]));
     flush();
 
     expect(
@@ -882,7 +887,10 @@ describe("what the model question shows while it is asked", () => {
   it("times the ask, and a remounted form makes its own ask", () => {
     setWorks(earlier());
     host.reply = slowHost().reply;
-    const work = workOf("now", [koluAsked("ask-model", "planner.model")]);
+    const work = workOf("now", [
+      koluAnswered("now-harness", "planner.harness", "claude"),
+      koluAsked("ask-model", "planner.model"),
+    ]);
     const el = mount(work);
     flush();
     clock.moveTo(clock.start + 5_000);
@@ -1146,7 +1154,7 @@ describe("a form over a work that is read again", () => {
       asked: host.asked.length,
       options: options(el, "ask-model"),
       waiting:
-        el.querySelector('[data-testid="conductor-ask-waiting"]')
+        el.querySelector('[data-testid="conductor-ask-loading"]')
           ?.textContent ?? null,
       staysOpen:
         el.querySelector('[data-testid="conductor-ask-stays-open"]')
@@ -1200,7 +1208,7 @@ describe("a form over a work that is read again", () => {
     expect(host.asked).toHaveLength(1);
     expect(options(el, "ask-model")).toEqual(["sonnet-4", "opus-4.9"]);
     expect(
-      el.querySelector('[data-testid="conductor-ask-waiting"]'),
+      el.querySelector('[data-testid="conductor-ask-loading"]'),
     ).toBeNull();
   });
 });
