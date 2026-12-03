@@ -849,11 +849,17 @@ describe("what the model question shows while it is asked", () => {
 
     const loading = loadingOf(el);
     expect(loading).not.toBeNull();
-    expect(loading?.getAttribute("role")).toBe("status");
-    expect(loading?.textContent).toContain("claude");
+    expect(loading?.querySelector('[role="status"]')?.textContent).toContain(
+      "claude",
+    );
     expect(
       el.querySelector('[data-testid="conductor-ask-loading-dot"]')?.className,
     ).toContain("bg-busy");
+    expect(
+      el
+        .querySelector('[data-testid="conductor-ask-loading-elapsed"]')
+        ?.getAttribute("role"),
+    ).toBe("timer");
   });
 
   it("says to choose a harness instead of drawing a wait", () => {
@@ -912,6 +918,67 @@ describe("what the model question shows while it is asked", () => {
     const loading = loadingOf(again);
     expect(loading?.textContent).toContain("0s");
     expect(loading?.textContent).not.toContain("5s");
+  });
+
+  it("keeps the ask's seconds when the work's record moves", async () => {
+    const fileEvent = (n: number): EventOf<"file"> => ({
+      at: AT,
+      by: "agent",
+      about: ABOUT_WORK,
+      kind: "file",
+      path: `.waterfall/note-${n}.md`,
+    });
+    const base = workOf("now", [
+      koluAnswered("now-harness", "planner.harness", "claude"),
+      koluAsked("ask-model", "planner.model"),
+    ]);
+    const [held, setHeld] = createStore<{ work: Work }>({
+      work: {
+        ...base,
+        key: { ...base.key, host: "remote:build.example" },
+      },
+    });
+    const el = document.createElement("div");
+    document.body.append(el);
+    root = el;
+    host.reply = slowHost().reply;
+    dispose = render(() => {
+      const record = createWorkRecord(() => held.work);
+      return (
+        <Shown value={() => true}>
+          <WorkQuestion
+            work={record()}
+            id="branch:remote:build.example/src/now"
+            ask={ASK}
+            from="card"
+          />
+        </Shown>
+      );
+    }, el);
+    flush();
+
+    clock.moveTo(clock.start + 7_000);
+    flush();
+    const loading = loadingOf(el);
+    expect(loading?.textContent).toContain("7s");
+    expect(host.asked).toHaveLength(1);
+
+    // THE STAMP IS THE ASK'S, NOT THE RECORD'S: an event on the timeline
+    // moves the record (and the subject is compared by value), so the same
+    // ask keeps its second count and its element.
+    setHeld((draft) => {
+      (draft.work.events as Work["events"][number][]).push(fileEvent(1));
+    });
+    flush();
+
+    expect(loadingOf(el)).toBe(loading);
+    expect(loading?.textContent).toContain("7s");
+    expect(host.asked).toHaveLength(1);
+
+    clock.moveTo(clock.start + 9_000);
+    flush();
+    expect(loading?.textContent).toContain("9s");
+    expect(host.asked).toHaveLength(1);
   });
 
   it("draws a host failure with its words, and what can still be chosen", async () => {

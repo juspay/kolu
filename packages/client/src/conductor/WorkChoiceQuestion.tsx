@@ -50,7 +50,7 @@
  *  {@link createChoiceField}).
  */
 
-import type { AgentModels } from "@kolu/agent-distro/models";
+import type { AgentModelList, AgentModels } from "@kolu/agent-distro/models";
 import { toError } from "@kolu/surface/run-stream";
 import { Option } from "effect";
 import { decodeHostKey } from "kolu-common/hostKey";
@@ -143,35 +143,41 @@ type Offer =
       /** What the list is the offer OF, as the rule that judges an answer
        *  reads it ({@link modelNotOffered}): a harness question offers the
        *  harnesses by name; `unlisted` is the harness that cannot list its
-       *  models — any model id may be typed instead. */
-      readonly offered: ModelChoices;
+       *  models — any model id may be typed instead. A list that WAS read is
+       *  never `unavailable`. */
+      readonly offered: AgentModelList;
       /** What to say when the list is empty — the host answered, and the
        *  answer was nothing. */
       readonly empty: string;
     }
   | {
       readonly kind: "failed";
-      /** THE HOST'S OWN WORDS: the list could not be read. */
-      readonly words: string;
+      /** THE HOST'S OWN WORDS: the list could not be read. Held once; the
+       *  drawing makes the `unavailable` offer from them. */
+      readonly why: string;
       readonly context: string;
       /** What can still be chosen: the models used before with this harness. */
       readonly options: ReadonlyArray<Choice>;
-      readonly offered: ModelChoices;
       readonly empty: string;
     };
 
-/** WHAT THE HOST ANSWERED about one harness's models, or that it is still
- *  answering: the read's OWN state, one value, so no reader has to join a
+/** WHAT THE HOST ANSWERED about one harness's models, or its state before an
+ *  answer exists: the read's OWN state, one value, so no reader has to join a
  *  pending flag with a value of its own. A failure is a VALUE here — a
  *  question that could not be asked is still answerable, and an exception
  *  travelling through the graph would reach readers of this question that are
  *  nowhere near it. */
 type Read =
+  | { readonly kind: "unasked" }
   | { readonly kind: "loading" }
   | { readonly kind: "read"; readonly answer: AgentModels }
   | { readonly kind: "unread"; readonly why: string };
 
-/** THE READ BEFORE ANY ANSWER — the async memo's declared loading value. */
+/** THE READ WHEN NOTHING WAS ASKED — no subject to ask of. */
+const UNASKED_READ: Read = { kind: "unasked" };
+
+/** THE READ BEFORE ITS FIRST ANSWER — the async memo's declared loading
+ *  value. */
 const READING: Read = { kind: "loading" };
 
 /** WHERE AND WHAT A MODEL QUESTION IS ASKED OF — the harness it is a model
@@ -217,39 +223,69 @@ const stamp = (): string => new Date(untrack(getClockNow())).toISOString();
 const takesTyped = (offered: ModelChoices): boolean =>
   offered.kind !== "listed";
 
-/** WHAT A HARNESS QUESTION OFFERS: the harnesses this kolu's build carries. A
- *  function of the listing alone — `since` is read only while it is still on
- *  its way. */
-const harnessOffer = (since: string): Offer => {
+/** WHAT KOLU'S OWN HARNESS LISTING IS, as a value — with no wait's stamp in
+ *  it: the stamp belongs to a row that draws the wait, not to the listing. */
+type HarnessListing =
+  | { readonly kind: "loading" }
+  | { readonly kind: "unavailable" }
+  | {
+      readonly kind: "carried";
+      readonly harnesses: ReadonlyArray<{
+        readonly name: string;
+        readonly title: string;
+      }>;
+    };
+
+const harnessListing = (): HarnessListing => {
   const listing = agentDistroListing();
-  if (listing === undefined)
-    return {
-      kind: "loading",
-      words: "Reading the harnesses kolu carries…",
-      since,
-    };
-  if (listing.kind === "unavailable")
-    return {
-      kind: "loaded",
-      context: "unavailable",
-      options: [],
-      offered: { kind: "listed", ids: [] },
-      empty:
-        "This kolu was built without agent-distro: it carries no agent to run.",
-    };
+  if (listing === undefined) return { kind: "loading" };
+  if (listing.kind === "unavailable") return { kind: "unavailable" };
+  return { kind: "carried", harnesses: listing.harnesses };
+};
+
+/** WHAT A LISTING THAT HAS ARRIVED OFFERS — the loaded arm, or none while it
+ *  is still on its way. A pure function of the listing, so the default below
+ *  reads it without inventing a wait. */
+const harnessLoaded = (
+  listing: Exclude<HarnessListing, { readonly kind: "loading" }>,
+): Extract<Offer, { readonly kind: "loaded" }> =>
+  listing.kind === "unavailable"
+    ? {
+        kind: "loaded",
+        context: "unavailable",
+        options: [],
+        offered: { kind: "listed", ids: [] },
+        empty:
+          "This kolu was built without agent-distro: it carries no agent to run.",
+      }
+    : {
+        kind: "loaded",
+        context: "listing",
+        options: listing.harnesses.map((one) => ({
+          value: one.name,
+          note: one.title,
+          chosen: "picked",
+        })),
+        offered: {
+          kind: "listed",
+          ids: listing.harnesses.map((one) => one.name),
+        },
+        empty: "",
+      };
+
+/** A HARNESS QUESTION'S OFFER: its own listing, and — while the listing is
+ *  still arriving — the stamp of this row's wait. Only a harness row asks for
+ *  this, and a harness row made its stamp when it was built: an absent one is
+ *  a wiring bug, not a state to draw. */
+const harnessOffer = (since: string | undefined): Offer => {
+  const listing = harnessListing();
+  if (listing.kind !== "loading") return harnessLoaded(listing);
+  if (since === undefined)
+    throw new Error("a harness question was drawn without its wait's stamp");
   return {
-    kind: "loaded",
-    context: "listing",
-    options: listing.harnesses.map((one) => ({
-      value: one.name,
-      note: one.title,
-      chosen: "picked",
-    })),
-    offered: {
-      kind: "listed",
-      ids: listing.harnesses.map((one) => one.name),
-    },
-    empty: "",
+    kind: "loading",
+    words: "Reading the harnesses kolu carries…",
+    since,
   };
 };
 
@@ -262,25 +298,34 @@ const standingIn = (
   offer: Offer,
   last: Option.Option<Recalled>,
 ): Option.Option<Recalled> => {
-  if (offer.kind !== "loaded" && offer.kind !== "failed") return Option.none();
+  const offered: ModelChoices | null =
+    offer.kind === "loaded"
+      ? offer.offered
+      : offer.kind === "failed"
+        ? { kind: "unavailable", why: offer.why }
+        : null;
+  if (offered === null) return Option.none();
   return Option.filter(
     last,
     (want) =>
-      (want.chosen === "picked" || takesTyped(offer.offered)) &&
-      Option.isNone(modelNotOffered(want.value, want.chosen, offer.offered)),
+      (want.chosen === "picked" || takesTyped(offered)) &&
+      Option.isNone(modelNotOffered(want.value, want.chosen, offered)),
   );
 };
 
 /** THE DEFAULT A HARNESS QUESTION OPENS ON — a pure function of its key, the
  *  memory and the listing, so the model question beside it reads the same
- *  answer the harness question itself opens on without asking that row.
- *  `since` is the drawing's (a loading listing is not something standingIn
- *  can read a default from), so none is passed. */
+ *  answer the harness question itself opens on without asking that row. A
+ *  listing still on its way has no default to read. */
 const harnessStanding = (
   key: SetupKey,
   memory: SetupMemory,
-): Option.Option<Recalled> =>
-  standingIn(harnessOffer(""), memory.last(key, Option.none()));
+): Option.Option<Recalled> => {
+  const listing = harnessListing();
+  return listing.kind === "loading"
+    ? Option.none()
+    : standingIn(harnessLoaded(listing), memory.last(key, Option.none()));
+};
 
 /** ONE KOLU-CHOICE QUESTION'S STATE, as its form's row holds it. */
 export interface ChoiceField {
@@ -315,10 +360,10 @@ export function createChoiceField(input: {
    *  role and one of its two. */
   const what = (): "harness" | "model" => roleOfKey(decision.key).what;
 
-  /** WHEN THIS ROW STARTED WAITING for kolu's own harness listing — the one
-   *  ask that is not the host's, and so has no subject to be stamped by. The
-   *  app's clock, read once: a later second is the view's to count. */
-  const openedAt = stamp();
+  /** WHEN THIS ROW STARTED WAITING for kolu's own harness listing — only a
+   *  harness row draws that wait, so only it stamps. A model row never reads
+   *  this. The app's clock, read once: a later second is the view's to count. */
+  const harnessSince = what() === "harness" ? stamp() : undefined;
 
   /** This form's answer to THE ONE QUESTION {@link harnessForModel} reads —
    *  this role's harness — as it stands: answered beside this question
@@ -467,7 +512,7 @@ export function createChoiceField(input: {
   const models = createMemo<Read>(
     () => {
       const one = subject();
-      if (one.kind === "unasked") return READING;
+      if (one.kind === "unasked") return UNASKED_READ;
       const controller = new AbortController();
       onCleanup(() => controller.abort());
       return runActionPromise(
@@ -503,6 +548,10 @@ export function createChoiceField(input: {
       };
     const named = one.where.harness;
     const read: Read = isPending(models) ? READING : models();
+    if (read.kind === "unasked")
+      // The subject is asked, so the read was made; an unasked read here is a
+      // wiring bug, not a state to draw.
+      throw new Error("a model question read an unasked model list");
     if (read.kind === "loading")
       return {
         kind: "loading",
@@ -512,10 +561,9 @@ export function createChoiceField(input: {
     if (read.kind === "unread")
       return {
         kind: "failed",
-        words: read.why,
+        why: read.why,
         context: named,
         options: usedBefore(named),
-        offered: { kind: "unavailable", why: read.why },
         empty: `No model was run with ${named} before — type the one to run.`,
       };
     const answer = read.answer;
@@ -538,7 +586,7 @@ export function createChoiceField(input: {
 
   /** Read by the drawing and by the default, so it is a memo. */
   const offer = createMemo(() =>
-    what() === "harness" ? harnessOffer(openedAt) : modelOffer(),
+    what() === "harness" ? harnessOffer(harnessSince) : modelOffer(),
   );
 
   /** The default this question opens on — read by its chips, its box and the
@@ -759,8 +807,10 @@ const WorkChoiceQuestion: Component<{
     </>
   );
 
-  /** THE ASK IS ON ITS WAY — the Conductor's busy mark, the words, and how
-   *  long so far, counted from the ask's own stamp on the app's clock. */
+  /** THE ASK IS ON ITS WAY — the Conductor's busy mark, the words and how
+   *  long so far, counted from the ask's own stamp on the app's clock. The
+   *  words are the live region; the seconds are a `timer` beside them, so a
+   *  tick is not a status announcement. */
   const Loading: Component<{
     readonly offer: Extract<Offer, { kind: "loading" }>;
   }> = (shown) => {
@@ -768,7 +818,6 @@ const WorkChoiceQuestion: Component<{
     return (
       <>
         <p
-          role="status"
           data-testid="conductor-ask-loading"
           data-field={props.decision.id}
           class={`${LINE_CLASS} flex items-baseline gap-2`}
@@ -778,8 +827,9 @@ const WorkChoiceQuestion: Component<{
             aria-hidden="true"
             class={`mt-1 inline-block h-1.5 w-1.5 shrink-0 rounded-full ${STATUS_DOT.busy}`}
           />
-          <span>
-            {shown.offer.words} · {elapsedSince(shown.offer.since, now())}
+          <span role="status">{shown.offer.words}</span>
+          <span role="timer" data-testid="conductor-ask-loading-elapsed">
+            · {elapsedSince(shown.offer.since, now())}
           </span>
         </p>
         <StaysOpen />
@@ -800,60 +850,69 @@ const WorkChoiceQuestion: Component<{
   );
 
   /** THE HOST COULD NOT LIST — its own words, above what can still be chosen,
-   *  and still answerable. */
+   *  and still answerable. The offer is `unavailable` because that is what the
+   *  arm says: the words are held once, on the arm. */
   const FailedOffer: Component<{
     readonly offer: Extract<Offer, { kind: "failed" }>;
   }> = (shown) => (
     <Choosable
       context={shown.offer.context}
       options={shown.offer.options}
-      offered={shown.offer.offered}
+      offered={{ kind: "unavailable", why: shown.offer.why }}
       empty={shown.offer.empty}
-      failure={shown.offer.words}
+      failure={shown.offer.why}
     />
   );
 
-  /** ONE FACE PER KIND — a kind added to `Offer` without a face fails
-   *  `just check`. */
+  /** ONE KIND'S FACE: the arm it draws and the drawing itself. */
+  type Face<K extends Offer["kind"]> = {
+    readonly arm: (offer: Offer) => Extract<Offer, { kind: K }> | null;
+    readonly draw: Component<{ readonly offer: Extract<Offer, { kind: K }> }>;
+  };
+
+  /** EVERY KIND'S FACE, IN ONE TABLE — a kind added to `Offer` fails the type
+   *  check until it has an entry here. */
   const FACES = {
-    unasked: Unasked,
-    loading: Loading,
-    loaded: Loaded,
-    failed: FailedOffer,
-  } satisfies {
-    readonly [K in Offer["kind"]]: Component<{
-      readonly offer: Extract<Offer, { kind: K }>;
-    }>;
+    unasked: {
+      arm: (one: Offer) => (one.kind === "unasked" ? one : null),
+      draw: Unasked,
+    },
+    loading: {
+      arm: (one: Offer) => (one.kind === "loading" ? one : null),
+      draw: Loading,
+    },
+    loaded: {
+      arm: (one: Offer) => (one.kind === "loaded" ? one : null),
+      draw: Loaded,
+    },
+    failed: {
+      arm: (one: Offer) => (one.kind === "failed" ? one : null),
+      draw: FailedOffer,
+    },
+  } satisfies { readonly [K in Offer["kind"]]: Face<K> };
+
+  /** DRAW THE OFFER — every face in {@link FACES}, matched by its own arm
+   *  guard. This is the ONLY list of drawings: a face that is written is
+   *  always mounted, and a kind without one does not compile. `<Match>` keeps
+   *  one subtree per kind, so a tick or a re-read updates the face rather than
+   *  rebuilding it. The table pairs each arm with its drawing; a union cannot
+   *  carry that pairing through `Object.values`, so it is widened once here,
+   *  where the table's own type guarantees the pairing. The matches are made
+   *  once, in the component's setup: one static `<Match>` per kind, never a
+   *  list that re-renders. */
+  const Drawn: Component<{ readonly offer: Offer }> = (shown) => {
+    const matches = Object.values(FACES).map((face) => (
+      <Match when={face.arm(shown.offer)}>
+        {(one) => {
+          const Draw = face.draw as Component<{ readonly offer: Offer }>;
+          return <Draw offer={one()} />;
+        }}
+      </Match>
+    ));
+    return <Switch>{matches}</Switch>;
   };
 
-  /** The offer, narrowed per kind so each face is drawn with its own arm —
-   *  the narrowing is the type guard, and `<Match>` keeps one subtree per
-   *  kind, so a tick or a re-read updates a face rather than rebuilding it. */
-  const unasked = (): Extract<Offer, { kind: "unasked" }> | null => {
-    const one = props.field.offer();
-    return one.kind === "unasked" ? one : null;
-  };
-  const loading = (): Extract<Offer, { kind: "loading" }> | null => {
-    const one = props.field.offer();
-    return one.kind === "loading" ? one : null;
-  };
-  const loaded = (): Extract<Offer, { kind: "loaded" }> | null => {
-    const one = props.field.offer();
-    return one.kind === "loaded" ? one : null;
-  };
-  const failed = (): Extract<Offer, { kind: "failed" }> | null => {
-    const one = props.field.offer();
-    return one.kind === "failed" ? one : null;
-  };
-
-  return (
-    <Switch>
-      <Match when={unasked()}>{(one) => <FACES.unasked offer={one()} />}</Match>
-      <Match when={loading()}>{(one) => <FACES.loading offer={one()} />}</Match>
-      <Match when={loaded()}>{(one) => <FACES.loaded offer={one()} />}</Match>
-      <Match when={failed()}>{(one) => <FACES.failed offer={one()} />}</Match>
-    </Switch>
-  );
+  return <Drawn offer={props.field.offer()} />;
 };
 
 export default WorkChoiceQuestion;
