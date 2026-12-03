@@ -115,18 +115,28 @@ vi.mock("./useSubPanel", () => ({
     setActiveSubTab: subPanelSpy.setActiveSubTab,
   }),
 }));
-const toastSpy = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const toastSpy = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  warning: vi.fn(),
+  dismiss: vi.fn(),
+}));
 vi.mock("solid-sonner", () => ({
   toast: Object.assign(() => {}, {
     loading: () => 0,
     success: toastSpy.success,
     error: toastSpy.error,
-    warning: () => {},
+    warning: toastSpy.warning,
+    dismiss: toastSpy.dismiss,
   }),
 }));
 
-import { addHost, resetHosts } from "../hostScope/mockHostMap.testlib";
 import { activeScope } from "../hostScope/hostScopes";
+import {
+  addHost,
+  resetHosts,
+  seedKavalStart,
+} from "../hostScope/mockHostMap.testlib";
 import {
   ANSWERED_TILE_DEADLINE_MS,
   useSessionRestore,
@@ -980,6 +990,8 @@ describe("useSessionRestore — an in-session restore RE-SEEDS the view (viewSee
         landed.push(id);
       },
       activeId: () => active,
+      // The left-behind notice's census: nothing parked in these cases.
+      recordPhases: () => ({ awaited: 0, parked: 0, live: 0 }),
       seedCovers: () => false,
     } as unknown as TerminalStore;
     return { store, setList, setMeta, landed };
@@ -1140,6 +1152,103 @@ describe("useSessionRestore — savedSession is the host's cell, never a latched
       setKind("connected");
       flush();
       expect(session.savedSession()).toEqual(saved);
+    } finally {
+      dispose();
+    }
+  });
+});
+
+/** Stage 5: the view is re-armed from the FACT, not the click. padi restores a
+ *  saved session BY ITSELF when kolu replaced the kaval the terminals were in
+ *  — nothing presses Restore, so `handleRestoreSession`'s own
+ *  `reseedForRestore()` never runs. What says "every program this view
+ *  describes is dead" is the kaval start stamp on the host's `connected`
+ *  daemon status: a terminal's program lives in ONE kaval process.
+ *
+ *  Red-when-reverted: without the stamp leg the hydration effect short-circuits
+ *  on the seeded latch, the restored tiles are never seeded, and a restored
+ *  parent's split comes back hidden with nothing landed on. */
+describe("useSessionRestore — a REPLACED kaval re-arms the view seed", () => {
+  /** The same minimal reactive store the in-session-restore cases drive, with
+   *  its own `landed` log: what hydration seeded, in order. */
+  function reactiveStore() {
+    const landed: (string | null)[] = [];
+    const [list, setList] = createSignal<TerminalId[] | undefined>(undefined);
+    const [meta, setMeta] = createSignal<Record<string, TerminalMetadata>>({});
+    let active: string | null = null;
+    const listSub = Object.assign(() => list(), { pending: () => false });
+    const store = {
+      listSub,
+      terminalIds: () => (list() ?? []).filter((id) => !meta()[id]?.parentId),
+      getMetadata: (id: TerminalId) => meta()[id],
+      setActiveSilently: (id: string | null) => {
+        active = id;
+        landed.push(id);
+      },
+      planSetActiveSilently: (id: string | null) => () => {
+        active = id;
+        landed.push(id);
+      },
+      activeId: () => active,
+      recordPhases: () => ({ awaited: 0, parked: 0, live: 0 }),
+      seedCovers: () => false,
+    } as unknown as TerminalStore;
+    return { store, setList, setMeta, landed };
+  }
+
+  const liveMeta = (parentId?: string): TerminalMetadata =>
+    ({ state: "active", parentId }) as unknown as TerminalMetadata;
+
+  /** Let Solid drain: the deliveries below are plain writes made outside any
+   *  owner (where the socket callback stands), so what a case waits for is the
+   *  scheduler's flush, the same drain every other case in this file awaits. */
+  const drain = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  /** Seed the view under kaval `startedAt`, then hand the case a host that is
+   *  seeded and quiet. */
+  async function seededUnderKaval(startedAt: number) {
+    h.listPending = false;
+    h.sessionPending = false;
+    const built = reactiveStore();
+    let dispose!: () => void;
+    createRoot((disposeRoot) => {
+      dispose = disposeRoot;
+      useSessionRestore({ store: built.store });
+    });
+    await drain();
+    // The kaval serving this host FIRST — the seed must know which process its
+    // terminals' programs live in, or a later stamp says nothing.
+    seedKavalStart(LOCAL_HOST, startedAt);
+    await drain();
+    built.setMeta({ P0: liveMeta(), S0: liveMeta("P0") });
+    built.setList(["P0", "S0"] as TerminalId[]);
+    await drain();
+    expect(built.landed).toEqual(["P0"]);
+    built.landed.length = 0;
+    return { ...built, dispose };
+  }
+
+  it("a seeded host whose kaval start stamp CHANGES is re-armed", async () => {
+    const { landed, dispose } = await seededUnderKaval(1_000);
+    try {
+      // padi replaced the kaval and restored the session in the same tick: the
+      // terminals come back under their OWN ids, so the census need not move —
+      // the only fact that changed is WHICH kaval serves them.
+      seedKavalStart(LOCAL_HOST, 2_000);
+      await drain();
+      expect(landed).toEqual(["P0"]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("the SAME stamp is not — a re-served status must not re-seed the view", async () => {
+    const { landed, dispose } = await seededUnderKaval(1_000);
+    try {
+      // A reconnect replays the sticky status; the kaval is the same process.
+      seedKavalStart(LOCAL_HOST, 1_000);
+      await drain();
+      expect(landed).toEqual([]);
     } finally {
       dispose();
     }

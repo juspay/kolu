@@ -86,6 +86,7 @@ import { localKavalDriver } from "./localDriver.ts";
 import {
   type ConvergeVerdict,
   convergeAndReconcile,
+  type NotAdoptedWhy,
 } from "./reconcileConverged.ts";
 import {
   readShellEnv,
@@ -373,12 +374,12 @@ export function ensureLocalEndpoint(opts: {
   onHealed: Effect.Effect<void, unknown>;
   /** Run on the NO-SURVIVOR boot — a fresh / recycled daemon where nothing live
    *  survives (adoption reported `false`), OR after a failed adoption forces a
-   *  recycle. PARKS the saved session (W1.R6): seeds a parked registry entry per
-   *  saved active record so the restore card shows and `session.restore` can
-   *  re-spawn them. Injected for the same reason as `onAdopted` (keep this root
-   *  free of the terminal-endpoint layer). Replaces the old no-op that left the
-   *  saved session untouched for the client to respawn. */
-  onNotAdopted?: () => void;
+   *  recycle — told WHY ({@link NotAdoptedWhy}). Where kolu replaced the kaval
+   *  the caller restores the saved session itself; where none was running it
+   *  PARKS it (W1.R6) so the restore card shows and `session.restore` can
+   *  re-spawn it. Injected for the same reason as `onAdopted` (keep this root
+   *  free of the terminal-endpoint layer). */
+  onNotAdopted?: (why: NotAdoptedWhy) => void;
   /** Run after the boot try/catch settles, REGARDLESS of outcome — NOT on
    *  connection. Even when the daemon came up `dead` this fires; the name says
    *  "boot settled," not "connected," precisely because there is no connection

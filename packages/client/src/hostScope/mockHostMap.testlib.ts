@@ -20,7 +20,12 @@
  *  can't give. `.testlib.ts` is test-only: dropped from the build fileset and not
  *  matched by the vitest `*.test.ts` include. */
 
-import type { PadiTerminal } from "@kolu/padi-client/surface";
+import {
+  type DaemonStatus,
+  encodeHostLocation,
+  LOCAL_LOCATION,
+  type PadiTerminal,
+} from "@kolu/padi-client/surface";
 import { Stream } from "effect";
 import {
   decodeHostKey,
@@ -77,6 +82,24 @@ export function seedCensus(host: HostKey, ids: readonly TerminalId[]): void {
   censuses.set(encodeHostKey(host), ids);
 }
 
+/** The key the `daemonStatus` collection holds a host's LOCAL kaval under —
+ *  the one `createHostWire` subscribes and the hydration effect reads. */
+const LOCAL_DAEMON_KEY = encodeHostLocation(LOCAL_LOCATION);
+
+/** Each host's kaval START STAMP, the per-process identity of the daemon its
+ *  terminals' programs live in — a SIGNAL, because moving it is the fact a
+ *  replaced kaval publishes, and the readers that fold it must re-run. */
+const [kavalStarts, setKavalStarts] = createSignal<Record<string, number>>({});
+
+/** Serve `host` a `connected` kaval status with this start stamp. Call it
+ *  again with a different number to spell what padi does when kolu replaced
+ *  the daemon: the terminals' programs are gone and the host is bringing them
+ *  back under their own ids. Cleared by {@link resetHosts}. */
+export function seedKavalStart(host: HostKey, startedAt: number): void {
+  const k = encodeHostKey(host);
+  setKavalStarts((m) => ({ ...m, [k]: startedAt }));
+}
+
 /** One seeded terminal as the wire carries it — ACTIVE (not parked, so
  *  `tileTerminalOf` keeps it) and top-level (`parentId` null, so it is a
  *  tile). The three fields every census reading in this fixture's path
@@ -101,8 +124,24 @@ function instrumentedSub(hostKey: string): Record<string, unknown> {
   });
   const seeded = censuses.get(hostKey);
   return {
-    byKey: (id: TerminalId) =>
-      seeded?.includes(id) === true ? () => seededRecord(id) : undefined,
+    byKey: (id: TerminalId) => {
+      // The daemon-status row — served for every host, reading the stamp
+      // signal so a replacement re-runs its readers. `undefined` until a case
+      // seeds one, which is the pre-first-status frame.
+      if (id === (LOCAL_DAEMON_KEY as unknown as TerminalId)) {
+        return () => {
+          const startedAt = kavalStarts()[hostKey];
+          return startedAt === undefined
+            ? undefined
+            : ({
+                state: "connected",
+                contractVersion: "test",
+                startedAt,
+              } as DaemonStatus);
+        };
+      }
+      return seeded?.includes(id) === true ? () => seededRecord(id) : undefined;
+    },
     value: () => undefined,
     sub: Object.assign(() => () => {}, { pending: () => seeded === undefined }),
     pending: () => seeded === undefined,
@@ -196,5 +235,6 @@ export function removeHost(host: HostKey): void {
  *  every seeded census. Call it in `beforeEach` for clean per-test isolation. */
 export function resetHosts(): void {
   setMembers([]);
+  setKavalStarts({});
   censuses.clear();
 }

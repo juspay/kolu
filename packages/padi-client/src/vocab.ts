@@ -786,6 +786,7 @@ export const AutoRecoveredWhySchema = Schema.Literals([
   "no-answer",
   "not-listening",
   "lost-on-reconnect",
+  "replaced-at-start",
 ]);
 export type AutoRecoveredWhy = typeof AutoRecoveredWhySchema.Type;
 
@@ -820,28 +821,30 @@ export const DaemonStatusSchema = Schema.Union([
      *  was re-adopted (juspay/kolu#1365); the client keeps the greatest announced
      *  `adoptedAt` in localStorage and only toasts a strictly newer one. */
     adoptedAt: Schema.optionalKey(Schema.Number),
-    /** #2101 N1: the ms-epoch padi stamped when an automatic repair REPLACED an
-     *  unresponsive kaval — never on a boot, and never on the button's recycle
-     *  (the user who pressed it does not need to be told). Drives the client's
-     *  restart notice — worded by {@link autoRecoveredWhy}, on screen until the
-     *  user dismisses it — and is deduped against a persisted high-water mark
-     *  exactly as `adoptedAt` is.
+    /** #2101 N1: the ms-epoch padi stamped when it REPLACED a kaval by itself
+     *  — never on the button's recycle (the user who pressed it does not need
+     *  to be told). Drives the client's restart notice — worded by
+     *  {@link autoRecoveredWhy}, on screen until the user dismisses it — and is
+     *  deduped against a persisted high-water mark exactly as `adoptedAt` is.
      *
-     *  TWO stampers now, and the shared word is "replaced", not "probed"
+     *  THREE stampers, and the shared word is "replaced", not "probed"
      *  (juspay/kolu#2184): the supervision arm stamps it once a probe has PROVED
-     *  the replacement serves, and the link-loss healer stamps it when its own
+     *  the replacement serves, the link-loss healer stamps it when its own
      *  re-converge came back with no survivors — a fresh daemon and a parked
      *  session, which is the same news for the reader even though no probe
-     *  proved it. What both exclude is the healer's ordinary outcome, an ADOPTED
-     *  daemon that never stopped running; that is {@link linkRestoredAt}, whose
-     *  sentence is the opposite one. Absent everywhere else, which is the honest
-     *  reading: nothing was replaced. */
+     *  proved it — and a BOOT stamps it when its converge replaced a running
+     *  kaval it could not adopt and restored the session by itself. What all
+     *  exclude is the healer's ordinary outcome, an ADOPTED daemon that never
+     *  stopped running; that is {@link linkRestoredAt}, whose sentence is the
+     *  opposite one. Absent everywhere else, which is the honest reading:
+     *  nothing was replaced. */
     autoRecoveredAt: Schema.optionalKey(Schema.Number),
     /** Why the daemon was replaced, set together with {@link autoRecoveredAt}:
      *  `no-answer` (it accepted our checks and gave none), `not-listening` (it
-     *  had stopped), or `lost-on-reconnect` (the link-loss healer found no
-     *  survivor). Absent from an older padi, and absent when nothing was
-     *  replaced. The client's restart notice words itself from this. */
+     *  had stopped), `lost-on-reconnect` (the link-loss healer found no
+     *  survivor), or `replaced-at-start` (a boot replaced a running kaval it
+     *  could not adopt). Absent from an older padi, and absent when nothing
+     *  was replaced. The client's restart notice words itself from this. */
     autoRecoveredWhy: Schema.optionalKey(AutoRecoveredWhySchema),
     /** padi's clock (ms epoch) when this daemon began answering padi's checks
      *  slower than five seconds, or not at all; absent when it answers on time.

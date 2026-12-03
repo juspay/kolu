@@ -23,6 +23,7 @@ import { join } from "node:path";
 import { silentLogger as silentLog } from "@kolu/log/loggerStubs.testutil";
 import type {
   AuthoredActiveTerminal,
+  PadiRoster,
   SavedActiveTerminal,
   SavedSession,
 } from "@kolu/padi-client/surface";
@@ -33,7 +34,7 @@ import {
 } from "@kolu/surface-daemon-supervisor";
 import { createEndpointForKoluTest as createEndpoint } from "@kolu/surface-daemon-supervisor/createEndpoint.kolu.testlib";
 import type { TerminalSnapshot } from "@kolu/terminal-vocab/schema";
-import { Effect } from "effect";
+import { Effect, Stream } from "effect";
 import {
   afterAll,
   afterEach,
@@ -43,6 +44,11 @@ import {
   expect,
   it,
 } from "vitest";
+import {
+  createFleetGate,
+  setServingFleetGate,
+} from "../attention/fleetGate.ts";
+import { setAgentToolsLinkDirs } from "../agentToolsBake.ts";
 import { setDaemonProcessId } from "../koluRoot.ts";
 import {
   __resetPadiSurfaceCtxForTest,
@@ -68,20 +74,36 @@ import {
   hasParkedTerminals,
   registerTerminal,
   terminalEntries,
+  terminalIds,
   unregisterTerminal,
 } from "../terminal-registry.ts";
+import { seedSleepingTerminal } from "../terminalEndpoint/local.ts";
 import { parkSavedSession } from "../terminalEndpoint/reattach.ts";
 import { snapshotSession } from "../terminals.ts";
-import { scriptedDispatch } from "./dispatch.testlib.ts";
-import { __setEndpointForTest } from "./index.ts";
+import type { SurfaceDispatch } from "@kolu/surface/link";
+import { setLocalSocketPath } from "./daemonStatus.ts";
+import { __setEndpointForTest, setSpawnServerVersion } from "./index.ts";
 import { restartLocalDaemon } from "./restartLocal.ts";
 
 setDaemonProcessId("restartlocal-test-server");
+// The boot facts every spawn's input reads — the restore spawns for real here.
+setSpawnServerVersion("9.9.9-test");
+setAgentToolsLinkDirs([]);
 
 const A_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const B_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const S_ID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+
+/** Every id the fake daemon was asked to spawn, in order — reset per test. */
+const spawned: string[] = [];
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Let the restore's background spawns settle (their RPC answers, then their
+ *  sensor install), so a test reads what the restore ended on. A real delay,
+ *  like the rest of this file: the restore runs behind the restart the test
+ *  awaits, and exposes no promise of its own to await. */
+const spawnsSettled = () => delay(20);
 
 function activeMeta(): AuthoredActiveTerminal {
   return {
@@ -176,6 +198,11 @@ async function realEndpoint(recycleMs: number) {
   const dir = mkdtempSync(join(tmpdir(), "restart-local-ep-"));
   epTmpDirs.push(dir);
   const socketPath = join(dir, "k.sock");
+  // What boot records before any spawn reads it: a restore's spawn input names
+  // the kaval socket its terminals talk to.
+  setLocalSocketPath(socketPath);
+  // `system.info` is what a spawn's input is composed against.
+  const info = { shell: "/bin/sh", home: dir, platform: "linux", rcDir: dir };
   const gatePath = join(dir, "k.pid");
   let spawnN = 0;
 
@@ -204,12 +231,27 @@ async function realEndpoint(recycleMs: number) {
 
   // The drain reaches this fake through `ptyHostClient`, which is ONE face over
   // the current connection's DISPATCH — so the fake answers by member tag rather
-  // than by handing back a nested object. `killAll` is the only member the
-  // restart path calls; anything else is an unscripted call and dies loudly.
-  const makeDispatch = () =>
-    scriptedDispatch((tag) =>
-      tag.endsWith("terminal/killAll") ? killAll : undefined,
-    );
+  // than by handing back a nested object. `killAll` is the drain; `spawn` is the
+  // restore kolu runs by itself once the fresh daemon is up, answered with the
+  // pid of a PTY that is never anything but there (its taps stay silent). Any
+  // other member is an unscripted call and dies loudly.
+  const makeDispatch = (): SurfaceDispatch => ({
+    unary: (tag, payload) => {
+      if (tag.endsWith("terminal/killAll")) return Effect.promise(killAll);
+      if (tag.endsWith("system/info")) return Effect.succeed(info);
+      if (tag.endsWith("terminal/spawn")) {
+        const input = payload as { readonly id: string; readonly cwd: string };
+        spawned.push(input.id);
+        return Effect.succeed({
+          id: input.id,
+          pid: 5000 + spawned.length,
+          cwd: input.cwd,
+        });
+      }
+      return Effect.die(new Error(`unscripted member ${tag}`));
+    },
+    stream: () => Stream.never,
+  });
 
   const killAll = async () => {
     // The PTYs die with the daemon → a genuine dirty arms the autosave.
@@ -313,6 +355,7 @@ beforeAll(() => {
 
 beforeEach(async () => {
   autosaveEvals = null;
+  spawned.length = 0;
   cancelPendingAutosave();
   setPadiSurfaceCtx(sessionBackedCtx());
   seedActive(A_ID, "/a");
@@ -341,17 +384,18 @@ afterAll(() => {
 });
 
 describe("restartLocalDaemon — the in-app Restart kaval path must not lose the session", () => {
-  it("preserves the captured session across the drain→recycle→park window (autosave fires in the gap)", async () => {
+  it("preserves the captured session across the drain→recycle→restore window (autosave fires in the gap)", async () => {
     // 2 live terminals; the restart captures them, drains (arming the autosave with an
-    // empty registry), recycles (the autosave fires here), then parks.
+    // empty registry), recycles (the autosave fires here), then restores.
     await Effect.runPromise(restartLocalDaemon());
+    await spawnsSettled();
 
     // The saved session must SURVIVE the restart — on the current head the autosave
-    // fires in the drain→park gap with snapshot=0 and nulls it before park runs.
+    // fires in the drain→restore gap with snapshot=0 and nulls it before the restore.
     expect(getSavedSession()?.terminals.length).toBe(2);
-    // …and park must have seeded a parked entry per active for the restore card.
-    expect(getTerminal(A_ID)?.meta.state).toBe("parked");
-    expect(getTerminal(B_ID)?.meta.state).toBe("parked");
+    // …and kolu restored it by itself: each terminal live again under its own id.
+    expect(getTerminal(A_ID)?.meta.state).toBe("active");
+    expect(getTerminal(B_ID)?.meta.state).toBe("active");
   });
 
   it("ORDERING GUARD: the autosave DOES fire in the empty-registry (snapshot=0) drain→park window, and the freeze keeps the session unnulled", async () => {
@@ -365,10 +409,12 @@ describe("restartLocalDaemon — the in-app Restart kaval path must not lose the
     // this assertion would fail.
     expect(autosaveEvals).toContain(0);
     // And DESPITE the autosave firing on that empty registry, the freeze kept the
-    // session intact + parked. Drop the freeze and this (and the test above) go red.
+    // session intact for the restore. Drop the freeze and this (and the test above)
+    // go red.
+    await spawnsSettled();
     expect(getSavedSession()?.terminals.length).toBe(2);
-    expect(getTerminal(A_ID)?.meta.state).toBe("parked");
-    expect(getTerminal(B_ID)?.meta.state).toBe("parked");
+    expect(getTerminal(A_ID)?.meta.state).toBe("active");
+    expect(getTerminal(B_ID)?.meta.state).toBe("active");
   });
 
   it("NO-SHRINK: a restart with a restore ALREADY pending (parked) + a live terminal preserves the UNION (N+1), never the shrunken 1-record blob", async () => {
@@ -400,8 +446,9 @@ describe("restartLocalDaemon — the in-app Restart kaval path must not lose the
     expect(snapshotSession().terminals.map((t) => t.id)).toEqual([A_ID]);
 
     // Restart kaval: capture MERGES (2 pending ∪ 1 live = 3), drain clears the
-    // registry, park re-seeds all 3 from the merged blob.
+    // registry, and the restore re-seeds all 3 from the merged blob.
     await Effect.runPromise(restartLocalDaemon());
+    await spawnsSettled();
 
     // No shrink: the saved blob holds ALL three — the two pending PLUS the live one
     // — not the 1-record blob an un-merged capture would have written (which
@@ -411,11 +458,53 @@ describe("restartLocalDaemon — the in-app Restart kaval path must not lose the
         ?.terminals.map((t) => t.id)
         .sort(),
     ).toEqual([P1, P2, A_ID].sort());
-    // …and the post-restart restore offers exactly those three (parked per record).
-    const parkedIds = [...terminalEntries()]
-      .filter(([, e]) => e.meta.state === "parked")
+    // …and the restore brought back exactly those three, live, with none parked.
+    const liveIds = [...terminalEntries()]
+      .filter(([, e]) => e.meta.state === "active")
       .map(([id]) => id)
       .sort();
-    expect(parkedIds).toEqual([P1, P2, A_ID].sort());
+    expect(liveIds).toEqual([P1, P2, A_ID].sort());
+    expect(hasParkedTerminals()).toBe(false);
+  });
+
+  it("restores BY ITSELF: every captured terminal is live under its own id, a sleeper stays dormant, and no roster ever drops one", async () => {
+    seedSleepingTerminal({
+      id: S_ID,
+      state: "sleeping",
+      sleptAt: 3,
+      cwd: "/slept",
+      lastActivityAt: 3,
+      promptedAt: null,
+      git: { kind: "none" },
+      pr: { kind: "absent" },
+      location: LOCAL_LOCATION,
+    });
+    const rosters: PadiRoster[] = [];
+    const gate = createFleetGate({
+      publish: (roster) => rosters.push(roster),
+      census: terminalIds,
+    });
+    setServingFleetGate(gate);
+    try {
+      gate.establish();
+      await Effect.runPromise(restartLocalDaemon());
+      await spawnsSettled();
+
+      expect(getTerminal(A_ID)?.meta.state).toBe("active");
+      expect(getTerminal(B_ID)?.meta.state).toBe("active");
+      expect(getTerminal(S_ID)?.meta.state).toBe("sleeping");
+      expect(hasParkedTerminals()).toBe(false);
+      // A sleeper comes back dormant: nothing was spawned for it.
+      expect([...spawned].sort()).toEqual([A_ID, B_ID].sort());
+      // The drain empties the registry while the roster SETTLES; every roster
+      // published as established holds every captured id.
+      const established = rosters.filter((r) => r.kind === "established");
+      expect(established.length).toBeGreaterThan(0);
+      for (const roster of established)
+        expect(roster.ids).toEqual(expect.arrayContaining([A_ID, B_ID, S_ID]));
+    } finally {
+      setServingFleetGate(null);
+      gate.dispose();
+    }
   });
 });

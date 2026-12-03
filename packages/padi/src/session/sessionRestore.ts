@@ -26,6 +26,7 @@ import {
 import type { TerminalId } from "@kolu/terminal-vocab/schema";
 import { resumeFormFor } from "kolu-agents/vocab";
 import { Schema } from "effect";
+import { log } from "../log.ts";
 import {
   arrangeTerminals,
   getActiveTerminal,
@@ -39,6 +40,7 @@ import {
   seedSleepingTerminal,
   TerminalSpawnRacedError,
 } from "../terminalEndpoint/local.ts";
+import { parkSavedSession } from "../terminalEndpoint/reattach.ts";
 import {
   getActiveTerminalId,
   restoreActiveTerminalId,
@@ -364,6 +366,39 @@ export async function restoreSession(
   // not come back (its respawn was re-parked), which is exactly why the client
   // re-validates membership before seeding.
   return { activeTerminalId: getActiveTerminalId() };
+}
+
+/** RESTORE THE SAVED SESSION BECAUSE KOLU ENDED IT — the restore a person would
+ *  press on the card, pressed by kolu, for the one case where kolu is why every
+ *  program ended: it replaced the kaval the terminals were in (the Restart kaval
+ *  button, the supervision repair, a boot that replaced a running kaval).
+ *
+ *  PARK, then RESTORE, in the SAME tick: no reader is ever shown an all-parked
+ *  canvas, and a spawn that fails falls back to its own parked row in place, so
+ *  the id never leaves the census. The restore is the card's untouched one —
+ *  every resumable agent resumes, sleepers come back dormant — and it settles
+ *  in the background. It never throws into its caller (a recycle that already
+ *  succeeded must not be reported as failed): a rejection, and every record the
+ *  settle left parked, is logged at `error` with the ids, and the browser offers
+ *  those as a Retry. Called once; a second call duplicates nothing, because a
+ *  live id is skipped by the restore and never re-parked by the park. */
+export function restoreAfterOwnRestart(): void {
+  parkSavedSession();
+  void restoreSession().then(
+    () => {
+      const left = parkedTerminalIds();
+      if (left.length > 0)
+        log.error(
+          { ids: left },
+          "restore after kolu's own restart left terminals parked — they are still saved and the browser offers them again",
+        );
+    },
+    (err: unknown) =>
+      log.error(
+        { err, ids: parkedTerminalIds() },
+        "restore after kolu's own restart failed — the session is still saved and the browser offers it again",
+      ),
+  );
 }
 
 /** Settle the fresh restore respawns INDEPENDENTLY — the ONE place the mixed

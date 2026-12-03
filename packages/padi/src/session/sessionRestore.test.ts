@@ -35,7 +35,29 @@ import {
   type SavedTerminal,
 } from "@kolu/padi-client/surface";
 import type { TerminalId } from "@kolu/terminal-vocab/schema";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+/** Every `log.error` the module under test writes — the rest of the logger is
+ *  the real one. */
+const logErrors = vi.hoisted(() => vi.fn());
+vi.mock("../log.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../log.ts")>();
+  return {
+    ...actual,
+    log: new Proxy(actual.log, {
+      get: (target, name) =>
+        name === "error" ? logErrors : Reflect.get(target, name),
+    }),
+  };
+});
 import {
   createFleetGate,
   type FleetGate,
@@ -74,6 +96,7 @@ import {
   forfeitSession,
   importSession,
   persistSettledRestoreSnapshot,
+  restoreAfterOwnRestart,
   restoreSession,
   settleRestoreRespawns,
 } from "./sessionRestore.ts";
@@ -758,6 +781,79 @@ describe("restore and import keep a surviving id in the census", () => {
     await done;
     bothAlwaysPresent();
     expect(getTerminal(B_ID as TerminalId)?.meta.state).toBe("sleeping");
+  });
+});
+
+describe("restoreAfterOwnRestart — kolu presses Restore when kolu ended the session", () => {
+  const A_ID = "a3a3a3a3-a3a3-4a3a-8a3a-a3a3a3a3a3a3";
+  const B_ID = "b4b4b4b4-b4b4-4b4b-8b4b-b4b4b4b4b4b4";
+  const S_ID = "c5c5c5c5-c5c5-4c5c-8c5c-c5c5c5c5c5c5";
+  const activeRecord = (id: string, cwd: string): SavedActiveTerminal => ({
+    ...base,
+    id,
+    state: "active",
+    cwd,
+    lastActivityAt: 1,
+    promptedAt: null,
+    restoreTarget: { kind: "none" },
+  });
+  const saved = (): SavedSession => ({
+    terminals: [
+      activeRecord(A_ID, "/own-a"),
+      {
+        ...base,
+        id: S_ID,
+        state: "sleeping",
+        sleptAt: 2,
+        cwd: "/own-s",
+        lastActivityAt: 2,
+        promptedAt: null,
+      },
+      activeRecord(B_ID, "/own-b"),
+    ],
+    activeTerminalId: A_ID,
+    savedAt: 1,
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("brings every saved terminal back at once, under its own id, with no all-parked moment", () => {
+    setSavedSession(saved());
+    restoreAfterOwnRestart();
+    // Park and restore ran in ONE tick: what a reader sees next is the
+    // restored session, never a canvas of parked rows.
+    expect(getTerminal(A_ID)?.meta.state).toBe("active");
+    expect(getTerminal(B_ID)?.meta.state).toBe("active");
+    expect(getTerminal(S_ID)?.meta.state).toBe("sleeping");
+    expect(hasParkedTerminals()).toBe(false);
+  });
+
+  it("a spawn that FAILS stays parked in place, is logged at error with its id, and nothing throws", async () => {
+    logErrors.mockClear();
+    setSavedSession(saved());
+    // The env has no kaval, so every spawn's `ready` rejects after this call.
+    expect(() => restoreAfterOwnRestart()).not.toThrow();
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(getTerminal(A_ID)?.meta.state).toBe("parked");
+    expect(getTerminal(B_ID)?.meta.state).toBe("parked");
+    expect(getTerminal(S_ID)?.meta.state).toBe("sleeping");
+    const named = logErrors.mock.calls.flatMap(([fields]) =>
+      typeof fields === "object" && fields !== null && "ids" in fields
+        ? [fields.ids]
+        : [],
+    );
+    expect(named).toContainEqual(expect.arrayContaining([A_ID, B_ID]));
+  });
+
+  it("a second call duplicates nothing", () => {
+    setSavedSession(saved());
+    restoreAfterOwnRestart();
+    const once = [...terminalEntries()].map(([id]) => id);
+    restoreAfterOwnRestart();
+    expect([...terminalEntries()].map(([id]) => id)).toEqual(once);
+    expect(getTerminal(A_ID)?.meta.state).toBe("active");
   });
 });
 

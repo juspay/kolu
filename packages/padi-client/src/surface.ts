@@ -901,8 +901,16 @@ export * from "./transcriptSchema.ts";
  *  `programNotifications`: the latest bell or OSC 9 / 99 / 777 message of
  *  each terminal that ran no agent when it arrived, stamped with padi's
  *  clock, from kaval's 9.2 `programNotification` stream. A member added, the
- *  1.2 `hostInventory` / 7.13 `branchCheckout` class: a minor. */
-export const PADI_SURFACE_VERSION = "7.17";
+ *  1.2 `hostInventory` / 7.13 `branchCheckout` class: a minor.
+ *
+ *  7.18 (additive · minor) — kolu RESTORES BY ITSELF when it replaced a kaval
+ *  at start. `daemonStatus`'s `autoRecoveredWhy` gains `replaced-at-start` — a
+ *  NEW EMITTED VARIANT, the 4.1 class: a newer binder against an older padi
+ *  fails the minor rule and drains it first, and an older binder against a
+ *  newer padi is build-mismatched and drained by the build axis, so no client
+ *  schema without the literal ever reads a status that carries it. kaval and
+ *  its contract are untouched. */
+export const PADI_SURFACE_VERSION = "7.18";
 
 /** The `version` cell payload — padi's self-declared surface contract version. */
 export const PadiVersionSchema = Schema.Struct({

@@ -18,10 +18,10 @@
  */
 
 import {
+  type ConvergenceOutcome,
   converge,
   destructiveRecycleSteps,
   type Endpoint,
-  outcomeAdopted,
   recycle,
 } from "@kolu/surface-daemon-supervisor";
 import { Cause, Effect } from "effect";
@@ -43,6 +43,60 @@ export type ConvergeVerdict =
    *  not one the user should be told was restored. */
   | "incomplete";
 
+/** WHY a converge did not adopt — which decides whether kolu restores the saved
+ *  session by itself. `kolu-replaced-it`: a kaval WAS running and this converge
+ *  replaced it (a contract or build skew recycled it, or the fail-closed arm
+ *  below did), so every program in it ended because of kolu. `none-was-running`:
+ *  nothing was there to replace (a cold start, a machine restart), or nothing
+ *  usable was bound — the person decides, through the restore card. */
+export type NotAdoptedWhy = "none-was-running" | "kolu-replaced-it";
+
+/** One converge's outcome, read for the session: adopted, or why not. */
+export type ConvergeReading =
+  | { readonly kind: "adopted" }
+  | { readonly kind: "not-adopted"; readonly why: NotAdoptedWhy };
+
+/** THE ONE READING of a converge outcome for the saved session — exhaustive, so
+ *  an outcome the supervisor grows stops this compiling. Adoption is exactly
+ *  the supervisor's own `outcomeAdopted` rule (a bound resident is adopted);
+ *  what it adds is WHY a not-adopted outcome was not: a bind that SPAWNED FRESH
+ *  after a recycle or a drain replaced a kaval that was running. Exported for
+ *  `reconcileConverged.test.ts`. */
+export function readConvergence(outcome: ConvergenceOutcome): ConvergeReading {
+  switch (outcome.kind) {
+    case "adopted":
+    case "adopted-stale":
+      return { kind: "adopted" };
+    case "not-adopted":
+    case "spawned-fresh":
+    case "refused":
+      return { kind: "not-adopted", why: "none-was-running" };
+    case "recycled":
+    case "drained-replacing":
+      switch (outcome.bind.kind) {
+        case "adopted-resident":
+          return { kind: "adopted" };
+        case "spawned-fresh":
+          return { kind: "not-adopted", why: "kolu-replaced-it" };
+        case "refused-or-failed":
+          return { kind: "not-adopted", why: "none-was-running" };
+        default: {
+          const unknownBind: never = outcome.bind;
+          throw new Error(`unhandled bind: ${JSON.stringify(unknownBind)}`);
+        }
+      }
+    case "mismatch-reported":
+      // The running daemon was reported, not replaced.
+      return outcome.bind.kind === "adopted-resident"
+        ? { kind: "adopted" }
+        : { kind: "not-adopted", why: "none-was-running" };
+    default: {
+      const unknownOutcome: never = outcome;
+      throw new Error(`unhandled outcome: ${JSON.stringify(unknownOutcome)}`);
+    }
+  }
+}
+
 /** What a converge owes the saved session, per outcome. Its own two-key type
  *  rather than the whole `ensureLocalEndpoint` opts bag, so what this step reads
  *  is what its signature says. */
@@ -51,9 +105,10 @@ export interface ConvergeHooks {
    *  against the saved session. */
   onAdopted?: Effect.Effect<void, unknown>;
   /** Run on the NO-SURVIVOR outcome (a fresh / recycled daemon), OR after a
-   *  failed adoption forces the fail-closed recycle: PARK the saved session so
-   *  the restore card can re-spawn it (W1.R6). */
-  onNotAdopted?: () => void;
+   *  failed adoption forces the fail-closed recycle, told {@link NotAdoptedWhy}:
+   *  kolu restores the saved session itself when kolu replaced the kaval, and
+   *  PARKS it for the restore card otherwise (W1.R6). */
+  onNotAdopted?: (why: NotAdoptedWhy) => void;
   /** What a FAILED `onAdopted` means here. Stated by the caller because the two
    *  callers mean opposite things by it, and the wrong default is destructive
    *  either way (juspay/kolu#2184):
@@ -89,25 +144,24 @@ export function convergeAndReconcile<C, I, M>(
   return withConvergeClaim(
     Effect.gen(function* () {
       const outcome = yield* converge(ep);
-      return yield* reconcileConverged(ep, outcomeAdopted(outcome), hooks);
+      return yield* reconcileConverged(ep, readConvergence(outcome), hooks);
     }),
   );
 }
 
 /** What the converge above owes the saved session, given what it settled on.
- *  Private: `adopted` is only ever this endpoint's own converge outcome, and a
- *  caller that could pass its own could reconcile against a verdict from
+ *  Private: the reading is only ever this endpoint's own converge outcome, and
+ *  a caller that could pass its own could reconcile against a verdict from
  *  somewhere else. */
 function reconcileConverged<C, I, M>(
   ep: Endpoint<C, I, M>,
-  adopted: boolean,
+  reading: ConvergeReading,
   hooks: ConvergeHooks,
 ): Effect.Effect<ConvergeVerdict, unknown> {
   return Effect.gen(function* () {
-    if (!adopted) {
-      // Fresh / recycled — no survivors. Park the saved session so the restore
-      // card can re-spawn it (W1.R6).
-      hooks.onNotAdopted?.();
+    if (reading.kind === "not-adopted") {
+      // Fresh / recycled — no survivors. Restore or park, by why (W1.R6).
+      hooks.onNotAdopted?.(reading.why);
       return "no-survivors" as const;
     }
     const reconcile = hooks.onAdopted;
@@ -146,10 +200,9 @@ function reconcileConverged<C, I, M>(
           // (#2184).
           requireEndpointClaim("the fail-closed recycle");
           yield* recycle(ep, destructiveRecycleSteps());
-          // The recycle spawned a FRESH daemon — nothing live survives now, so
-          // this is the no-survivor path: park the saved session for the restore
-          // card.
-          hooks.onNotAdopted?.();
+          // The recycle spawned a FRESH daemon over one kolu had adopted —
+          // nothing live survives now, and kolu is why.
+          hooks.onNotAdopted?.("kolu-replaced-it");
           return "recycled" as const;
         }),
     );

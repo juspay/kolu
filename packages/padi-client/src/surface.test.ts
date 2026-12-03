@@ -195,7 +195,9 @@ describe("padiSurface contract", () => {
     // older padi omits it — a field on an emitted value: a minor.
     // 7.17 ADDS the `programNotifications` cell — a program's latest bell or
     // notify message per terminal: a member added, a minor.
-    expect(PADI_SURFACE_VERSION).toBe("7.17");
+    // 7.18 ADDS `replaced-at-start` to `autoRecoveredWhy` — a value added to
+    // an emitted union: a minor.
+    expect(PADI_SURFACE_VERSION).toBe("7.18");
     expect(DEFAULT_PADI_VERSION.contractVersion).toBe(PADI_SURFACE_VERSION);
     expect(
       Schema.decodeUnknownSync(PadiVersionSchema)(DEFAULT_PADI_VERSION),

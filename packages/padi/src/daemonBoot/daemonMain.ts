@@ -105,6 +105,7 @@ import {
   saveSession,
   setSavedSessionFromSnapshot,
 } from "../session/session.ts";
+import { restoreAfterOwnRestart } from "../session/sessionRestore.ts";
 import {
   NewerPadiStateProjectVersionError,
   openPadiStateStores,
@@ -530,6 +531,13 @@ function bootLocalEndpoint(params: {
   // every member terminal of every work as `gone` on each redeploy (#2376).
   // Here, not in `onBootSettled` — that fires on the endpoint's FIRST STATUS,
   // which precedes the adopt/park this effect's completion proves.
+  // A boot whose converge REPLACED a running kaval (a skew it could not adopt,
+  // or the fail-closed recycle) ended every program in it, and kolu is why: it
+  // restores the saved session by itself. One that found none running parks it
+  // for the restore card, as a person's restart of the machine deserves. The
+  // notice for the first is stamped once the boot completes — a stamp lands
+  // only on a `connected` status, and completion is where that is known.
+  let restoredAtStart = false;
   return Effect.map(
     ensureLocalEndpoint({
       home: params.kavalHome,
@@ -543,7 +551,21 @@ function bootLocalEndpoint(params: {
       // NOT run the boot's session reconcile — that verb is written for an empty
       // registry, and over a live one it rewinds chrome to the last autosave.
       onHealed: rewireSurvivingSession,
-      onNotAdopted: parkSavedSession,
+      onNotAdopted: (why) => {
+        switch (why) {
+          case "kolu-replaced-it":
+            restoreAfterOwnRestart();
+            restoredAtStart = true;
+            return;
+          case "none-was-running":
+            parkSavedSession();
+            return;
+          default: {
+            const unknownWhy: never = why;
+            throw new Error(`unhandled not-adopted why: ${String(unknownWhy)}`);
+          }
+        }
+      },
       // #2182/#2184. That padi repaired a link the user never touched is kolu's
       // soul, not something `onStatus` can know — but WHICH repair it was decides
       // which fact the client may state. An ADOPTED heal re-made the link to a
@@ -589,6 +611,11 @@ function bootLocalEndpoint(params: {
     }),
     () => {
       markRosterEstablished();
+      if (restoredAtStart)
+        setAutoRecovered(
+          encodeHostLocation(LOCAL_LOCATION),
+          "replaced-at-start",
+        );
       return { booted: true } as const;
     },
   );
