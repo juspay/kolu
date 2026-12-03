@@ -172,13 +172,13 @@ Feature: Session restore
     And the restore card heading should not contain "/"
     And there should be no page errors
 
-  # A tab that already restored must still be offered the session after a Restart
-  # kaval: the card's `savedSession` is padi's `session` cell, never a local answer
-  # that outlives the action which made it (that latch hid the parked rows the
-  # restart produced, and the autosave with them). Every other Restart-kaval
-  # scenario starts from a fresh tab, which is why none of them covered it.
+  # A tab that already restored is brought back by itself after a Restart kaval:
+  # kolu replaced the daemon, so kolu restores the session with nothing to press,
+  # under the same ids, and the view re-seeds from the new kaval's stamp rather
+  # than from a click. Every other Restart-kaval scenario starts from a fresh
+  # tab, which is why none of them covered a tab that had already seeded.
   @kaval-restart
-  Scenario: Restart kaval still offers the restore card after an earlier Restore
+  Scenario: Restart kaval brings the session back by itself after an earlier Restore
     Given a saved session with 2 terminals
     When I open the app
     Then the session restore card should be visible
@@ -187,7 +187,6 @@ Feature: Session restore
     When I open the kaval rail dialog
     And I restart kaval from the rail dialog
     Then the daemon returns to running
-    And the session restore card should be visible
-    When I click the restore button
-    Then there should be 2 workspace switcher entries
+    And there should be 2 workspace switcher entries
+    And the session restore card should not be shown
     And there should be no page errors

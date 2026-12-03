@@ -234,7 +234,11 @@ appending what it observes.
     and the member STAYS, because waking or restoring it brings it back. The
     member writes down what its agent was doing then (`cut`: `mid-turn` when
     the conversation was last told nothing or `asking`, else `idle`), kept
-    across a second sleep or a kolu-server restart;
+    across a second sleep or a kolu-server restart. The member also remembers
+    the start stamp of the kaval it last ran under (`kaval`, read by the
+    watcher off padi's `daemonStatus`): a live reading under another stamp
+    applies that same loss first, because kolu parks and restores in one
+    tick and the watch may never see the terminal parked;
   - `resumed-mid-turn` · `resumed-idle` — the agent came back from that. A
     resumed agent reads as whatever its transcript ended on, so while `cut` is
     `mid-turn` every agent reading rings `resumed-mid-turn` once (and

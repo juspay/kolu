@@ -617,7 +617,7 @@ every survivor it announced has been read once**. A frame never opens it.
 - **The boot says adoption is finished.** `markRosterEstablished` runs once
   the endpoint boot has adopted kaval's survivors and reconciled the saved
   session (`daemonBoot/daemonMain.ts`), and again at the end of a kaval
-  recycle's re-park (`ptyHost/restartLocal.ts`). Before that, and through a
+  recycle's restore (`ptyHost/restartLocal.ts`). Before that, and through a
   recycle's drain, the registry is empty or half-built for padi's own reasons.
 - **Every announced survivor has been read once.** A redeploy adopts kaval's
   terminals with no agent on them, and the sensors read each agent a moment
@@ -740,6 +740,18 @@ An IMPORTED blob (`session.import`, a restored padi state backup) is foreign
 input: `stripImportedTargetArgv` keeps each target's identity and drops its
 argv. Those flags were never observed here, and a flag list is enough to inject
 behaviour even through the allowlist.
+
+padi restores BY ITSELF when it replaced the kaval the terminals were in:
+`restoreAfterOwnRestart` parks the saved actives and restores them in the
+same tick, the restore a person would press on the card. Three paths run it —
+every mid-session restart (`restartLocalDaemon`: the **Restart kaval** button
+and the supervision repair) and a boot whose converge replaced a running kaval
+(a skew it could not adopt, or the fail-closed recycle; `reconcileConverged`'s
+`NotAdoptedWhy`). A boot that found none running (a machine restart) parks for
+the restore card instead, and so does a link heal that ends on a fresh daemon.
+It never throws into its caller: a spawn that fails stays parked under its id,
+is logged at `error`, and the browser offers it as a Retry. There is no setting
+and no automatic retry.
 
 A restore flips each PARKED row to active IN PLACE: the fresh spawn overwrites
 the parked entry on its own registry slot, and a failed spawn puts the parked

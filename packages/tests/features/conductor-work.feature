@@ -375,8 +375,9 @@ Feature: A piece of work is a stored thing
     # THE DEFECT THIS GUARDS: a restore used to discard each parked terminal
     # before it re-spawned it under the same id, so padi published a roster
     # without it for a moment. The watch read that as the terminal being
-    # closed, and the member left its work for good. Now the parked entry is
-    # flipped to active in place and the id never leaves the roster.
+    # closed, and the member left its work for good. Now kolu restores the
+    # session itself after its own restart, flipping each parked entry to
+    # active in place, and the id never leaves the roster.
     Given a repo for the work
     When I ask the conductor to open the work "survive the kaval restart"
     And I answer the work's question with "hand-over" in the chat
@@ -385,9 +386,8 @@ Feature: A piece of work is a stored thing
     When I open the kaval rail dialog
     And I restart kaval from the rail dialog
     Then the daemon returns to running
-    And the session restore card should be visible
-    When I click the restore button
-    And I enter conductor mode
+    And the session restore card should not be shown
+    When I enter conductor mode
     Then the work should be in progress
     And the work column should list the terminal as a member
     And the work's timeline should show no "left" event

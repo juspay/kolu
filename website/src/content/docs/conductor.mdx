@@ -93,9 +93,9 @@ The Conductor does not sit waiting, on a terminal or on you. It says what it has
 | `asking` | The agent stopped to ask a question. |
 | `gone` | The terminal was really closed, or its host left. A host still starting up says nothing. |
 | `asleep` | The terminal was put to sleep. Sent once; it stays in the work. |
-| `cut-off` | kolu restarted the terminal daemon under the terminal, which ended its agent. The terminal stays in the work and waits for you to restore it on that machine. |
-| `resumed-mid-turn` | The terminal is back and its agent resumed its session, but it was cut off in the middle of a turn: the Conductor tells it to carry on. |
-| `resumed-idle` | The terminal is back and its agent resumed its session. It was idle when it went, so nothing was interrupted. |
+| `cut-off` | kolu restarted the terminal daemon under the terminal, which ended its agent, and the terminal waits to be restored. It stays in the work; you restore it on that machine. |
+| `resumed-mid-turn` | The terminal was taken down and is back: put to sleep and woken, or brought back after kolu restarted the terminal daemon. Its agent resumed in the middle of a turn, so the Conductor tells it to carry on. |
+| `resumed-idle` | The terminal was taken down and is back, and its agent resumed its session. It was idle when it went, so nothing was interrupted. |
 | `exited` | The agent quit or crashed, and the terminal is back at its shell prompt. |
 | `ended` | A command it started finished and no agent ever appeared. |
 | `taken-over` | You took the terminal over. |

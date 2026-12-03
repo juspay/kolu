@@ -90,7 +90,7 @@ const RestartableCard: Component<{ state: "dead" | "degraded" }> = (props) => {
       </p>
       <p class="mt-2 text-xs leading-relaxed text-fg-3">
         Your saved session is preserved. Restart kaval to bring it back — your
-        terminals are offered for restore on the fresh daemon.{" "}
+        terminals come back by themselves on the fresh daemon.{" "}
         <DocLink slug="kaval">Learn more →</DocLink>
       </p>
     </DangerCard>
