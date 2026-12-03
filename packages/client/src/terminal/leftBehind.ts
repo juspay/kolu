@@ -1,6 +1,6 @@
-/** The LEFT-BEHIND verdict — "this restore brought some terminals back and left
- *  others parked", read off the census the terminal store already folds
- *  (`useTerminalMetadata`'s `recordPhases`).
+/** The LEFT-BEHIND verdict — "this host's saved session has rows that are not
+ *  back, and the canvas already has terminals on it", read off the census the
+ *  terminal store already folds (`useTerminalMetadata`'s `recordPhases`).
  *
  *  WHY IT EXISTS. padi restores a session by ITSELF now, in the same tick it
  *  parks it, after kolu replaced the kaval the terminals were in. A spawn that
@@ -9,6 +9,15 @@
  *  nothing; the restore card shows only on an EMPTY canvas, so beside live
  *  tiles it never appears. Without this the terminal is invisible, and the user
  *  is told nothing about a session that is still saved on the host.
+ *
+ *  WHAT IT MAY SAY. The same census — some live, some parked — is ALSO a cold
+ *  start where a person made a terminal beside the restore card: nothing was
+ *  tried there, so nothing failed. The browser cannot tell the two apart from
+ *  the census, and the fact that would (was a restore tried on this host?) is
+ *  not one every arm of this state has: padi's own restore after it replaced a
+ *  kaval is not a click. So the notice states what is true of BOTH — those rows
+ *  are not back, and they are still saved — and offers the one thing that
+ *  brings them back. It never claims a failure.
  *
  *  PURE, and a count rather than a toast: the whole rule is three numbers and a
  *  boolean, so it is testable without a reactive owner, a store or a DOM. The
@@ -25,13 +34,13 @@ export interface LeftBehindCensus {
   readonly live: number;
 }
 
-/** How many terminals a restore left behind, or `null` for "nothing to say".
+/** How many of this host's saved terminals are NOT back while others are, or
+ *  `null` for "nothing to say".
  *
  *  The three clauses, each a fact:
- *   - `live > 0` — something came back. An ALL-parked canvas is not a failed
- *     restore, it is a session waiting to be restored, and the restore card
- *     owns that screen.
- *   - `parked > 0` — something did not.
+ *   - `live > 0` — the canvas has terminals on it. An ALL-parked canvas is the
+ *     restore card's own screen, and the card says this better than a notice.
+ *   - `parked > 0` — the host is still holding rows this canvas does not show.
  *   - no restore in flight — mid-restore the host re-spawns the parked rows one
  *     at a time, so a census taken then is mixed BY CONSTRUCTION and says
  *     nothing about what will be left over. */
@@ -44,13 +53,14 @@ export function leftBehindCount(
   return census.parked;
 }
 
-/** What the standing notice says. Promises exactly what is true: the terminals
- *  are not gone, and nothing is retrying them — the Retry action beside this
- *  message is the only thing that will. */
+/** What the standing notice says. Promises exactly what is true in EVERY state
+ *  that produces this census (see this file's header): those terminals are not
+ *  back, the host still holds them, and the action beside this message is what
+ *  brings them back. It never says a restore failed — one may never have run. */
 export function leftBehindMessage(count: number): string {
   return count === 1
-    ? "1 terminal could not be brought back. It is still saved."
-    : `${count} terminals could not be brought back. They are still saved.`;
+    ? "1 terminal from your saved session is not back yet. It is still saved on this host."
+    : `${count} terminals from your saved session are not back yet. They are still saved on this host.`;
 }
 
 /** The fixed id of that notice: ONE per page, updated in place as the count

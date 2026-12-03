@@ -98,16 +98,21 @@ describe("createSessionRestore — the seeded kaval stamp", () => {
   });
 
   it("an UNKNOWN stamp on either side is not evidence of a replacement", () => {
-    // A disconnect, a non-`connected` status, a host whose first status has
-    // not landed: re-arming on that would re-seed (and re-pan) the view on
-    // every reconnect — the very thing the seeded latch exists to stop.
+    // A disconnect, or a status that is not `connected`: re-arming on that
+    // would re-seed (and re-pan) the view on every reconnect — the very thing
+    // the seeded latch exists to stop.
     const seeded = phaseLatch();
     seeded.markDecided();
     seeded.markSeeded(1_000);
     expect(seeded.seededUnderOtherKaval(undefined)).toBe(false);
 
-    // Seeded before any status arrived: a stamp showing up later says nothing
-    // about which kaval the seed described.
+    // A seed taken with NO stamp at all remembers no kaval, so nothing can
+    // ever re-arm it. That is the right answer here — the seed described a
+    // kaval it cannot name — and it is the hydration effect's job never to
+    // reach it by accident: it WAITS for this host's daemon-status row before
+    // seeding (`terminal/useSessionRestore.ts`), so a seed gets an unknown
+    // stamp only where the kaval genuinely is not connected, never merely
+    // because the status row lost a race with the records.
     const blind = phaseLatch();
     blind.markDecided();
     blind.markSeeded();

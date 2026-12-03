@@ -1,6 +1,7 @@
 /** Session restore — hydration from server state, session restore handler. */
 
 import {
+  type DaemonStatus,
   encodeHostLocation,
   LOCAL_LOCATION,
   type TerminalMetadata,
@@ -54,22 +55,21 @@ type HydrationEntry = { t: { id: TerminalId }; m: TerminalMetadata };
  *  session-long dead end. */
 export const ANSWERED_TILE_DEADLINE_MS = 10_000;
 
-/** WHICH KAVAL the active host's terminals' programs live in, as that process's
- *  own identity: the `connected` daemon status's `startedAt` for this host's
- *  LOCAL kaval, read through the host's retained `daemonStatus` collection
+/** THE ACTIVE HOST'S LOCAL KAVAL STATUS ROW, as this host's padi serves it —
+ *  read through the host's retained `daemonStatus` collection
  *  (`activeScope().wire`, the same window `kaval/useDaemonStatus` reads).
- *  `undefined` while no `connected` status is in hand — a disconnect, a warming
- *  host, the frames before the first status.
+ *  `undefined` means the row HAS NOT ARRIVED: the frames before this host's
+ *  first status, or the removal race with no active host at all. It is not the
+ *  same fact as a kaval that is down — that arrives as a row saying so.
  *
  *  RAW, deliberately — NOT `localDaemonStatus`'s browser-clock reprojection.
- *  This value is compared for EQUALITY against the stamp a seed was taken
- *  under, and the reprojection adds a clock offset that moves on its own; a
- *  drifting offset would spell a kaval replacement that never happened. */
-function activeKavalStartedAt(): number | undefined {
-  const status = activeScope()?.wire.daemonStatus.byKey(
+ *  The `startedAt` below is compared for EQUALITY against the stamp a seed was
+ *  taken under, and the reprojection adds a clock offset that moves on its own;
+ *  a drifting offset would spell a kaval replacement that never happened. */
+function activeKavalStatus(): DaemonStatus | undefined {
+  return activeScope()?.wire.daemonStatus.byKey(
     encodeHostLocation(LOCAL_LOCATION),
   )?.();
-  return status?.state === "connected" ? status.startedAt : undefined;
 }
 
 export function useSessionRestore(deps: { store: TerminalStore }) {
@@ -226,9 +226,12 @@ export function useSessionRestore(deps: { store: TerminalStore }) {
       // yield). When empty, the card reads `savedSession`; the derived accessor
       // keeps it current.
       const decide = latch.phase === "pending";
-      // The kaval serving this host RIGHT NOW. A reactive read: a replacement
-      // publishes a new `connected` status, which is what re-runs this compute.
-      const kavalStartedAt = activeKavalStartedAt();
+      // The kaval serving this host RIGHT NOW, as its own status row. A
+      // reactive read: a replacement publishes a new `connected` status, which
+      // is what re-runs this compute.
+      const kaval = activeKavalStatus();
+      const kavalStartedAt =
+        kaval?.state === "connected" ? kaval.startedAt : undefined;
       const reseed = latch.seededUnderOtherKaval(kavalStartedAt);
       const idle: HydrationPlan = {
         latch,
@@ -237,6 +240,16 @@ export function useSessionRestore(deps: { store: TerminalStore }) {
         kavalStartedAt,
         step: { kind: "none" },
       };
+      // THE SEED WAITS FOR THAT ROW, the way it already waits for the session
+      // cell. Nothing orders the two streams, so a view seeded before this
+      // host's first status remembered NO kaval — and `seededUnderOtherKaval`
+      // answers `false` forever against an unknown stamp, so no later
+      // replacement could re-arm it for the life of the page. Holding here
+      // costs nothing a reader can see: the canvas does not paint terminals
+      // while this row is pending either (`daemonStatusPending` gates the
+      // canvas mode), and it leaves the stamp unknown only where the kaval
+      // genuinely is not connected.
+      if (kaval === undefined) return idle;
       if (decide && store.terminalIds().length === 0) return idle;
       // A seeded host is done — UNLESS its kaval was replaced under it, in
       // which case the effect re-arms the latch below and this run goes on to
@@ -399,9 +412,10 @@ export function useSessionRestore(deps: { store: TerminalStore }) {
   // answers nothing. `shownCount` is what keeps a re-run of this effect from
   // re-issuing an unchanged notice.
   //
-  // No automatic retry: the action is the user's. A restore that left rows
-  // parked failed for a reason retrying blind would only repeat, and the host
-  // still holds the session either way.
+  // No automatic restore: the action is the user's. The rows may be parked
+  // because a restore could not spawn them (retrying blind would only repeat
+  // that), or because nobody has restored this session yet — and the host
+  // still holds it either way.
   let shownCount: number | null = null;
   createEffect(
     (): number | null =>
@@ -423,7 +437,10 @@ export function useSessionRestore(deps: { store: TerminalStore }) {
         id: LEFT_BEHIND_TOAST_ID,
         duration: Number.POSITIVE_INFINITY,
         action: {
-          label: "Retry",
+          // "Restore", not "Retry": this notice is shown in states where no
+          // restore was ever tried, and the button does the same thing in all
+          // of them — it brings back the rows that are not back.
+          label: "Restore",
           onClick: () => {
             runAction("restore session", handleRestoreSession());
           },
@@ -586,9 +603,18 @@ export function useSessionRestore(deps: { store: TerminalStore }) {
           ),
         );
       }
-      const id = toast.loading(
-        `Restoring ${session.terminals.length} terminals…`,
+      // WHAT THIS CALL BRINGS BACK — the saved rows this host does not already
+      // hold live. padi's `respawnActive` skips every id the registry has
+      // (`padi/src/session/sessionRestore.ts`), so a RESTORE BESIDE LIVE TILES
+      // — the left-behind notice's button — restores exactly the rows that are
+      // not back, and the card's own restore, where nothing is live, still
+      // counts the whole session. Counting the blob said "Restoring 22
+      // terminals… resumed 12 agents" for a restore of two.
+      const alreadyLive = new Set<string>(store.terminalIds());
+      const bringingBack = session.terminals.filter(
+        (t) => !alreadyLive.has(t.id),
       );
+      const id = toast.loading(`Restoring ${bringingBack.length} terminals…`);
       // ONE writer, ONE call: padi re-spawns every terminal server-side (the
       // former client respawn loop is deleted). No `lifecycle.*` create /
       // sendInput fires from the client during restore — only this
@@ -622,17 +648,22 @@ export function useSessionRestore(deps: { store: TerminalStore }) {
               // `session` cell's next snapshot, is what seeds the active tile.
               latch?.reportRestoredActive(restored.activeTerminalId);
               setIsRestoring(false);
-              // Faithful summary — "Restored N terminals, resumed M agents". M is
-              // the host-served resumable set minus opt-outs when resume is on; 0
-              // when off. Counts EVERY host-resumable terminal (including
-              // parented/splits).
+              // Faithful summary — "Restored N terminals, resumed M agents",
+              // both counted over the rows THIS call brings back
+              // (`bringingBack`, the saved rows the host did not already hold
+              // live). M is the host-served resumable set among them, minus
+              // opt-outs when resume is on; 0 when off. Counts every such
+              // terminal, splits included.
               const optOut = new Set(optOutIds);
+              const restoring = new Set(bringingBack.map((t) => t.id));
               const resumed = resumeAgents
-                ? hostResumable.filter((tid) => !optOut.has(tid)).length
+                ? hostResumable.filter(
+                    (tid) => !optOut.has(tid) && restoring.has(tid),
+                  ).length
                 : 0;
               toast.success(
                 resumed > 0
-                  ? `Restored ${session.terminals.length} terminals, resumed ${resumed} agent${
+                  ? `Restored ${bringingBack.length} terminals, resumed ${resumed} agent${
                       resumed > 1 ? "s" : ""
                     }`
                   : "Session restored",

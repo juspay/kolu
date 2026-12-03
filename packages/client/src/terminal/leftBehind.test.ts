@@ -33,12 +33,15 @@ describe("leftBehindCount", () => {
 });
 
 describe("leftBehindMessage", () => {
-  it("counts in the plural and the singular", () => {
+  it("says what is true of BOTH mixed canvases — no failure nobody had", () => {
+    // "some live, some parked" is also a cold start where a person made a
+    // terminal beside the restore card: nothing was tried, so nothing could
+    // have failed. One sentence, true either way.
     expect(leftBehindMessage(2)).toBe(
-      "2 terminals could not be brought back. They are still saved.",
+      "2 terminals from your saved session are not back yet. They are still saved on this host.",
     );
     expect(leftBehindMessage(1)).toBe(
-      "1 terminal could not be brought back. It is still saved.",
+      "1 terminal from your saved session is not back yet. It is still saved on this host.",
     );
   });
 });

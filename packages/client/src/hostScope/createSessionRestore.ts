@@ -108,8 +108,11 @@ export interface HostRestoreLatch {
    *
    *  `kavalStartedAt` is the KAVAL THIS SEED BELONGS TO — the `connected`
    *  daemon status's `startedAt`, the per-process identity of the daemon the
-   *  seeded terminals' programs live in, or `undefined` when no connected
-   *  status had arrived by the time the view seeded. Remembered so
+   *  seeded terminals' programs live in, or `undefined` when this host's kaval
+   *  is not connected. It is NOT the "the status has not arrived yet" case:
+   *  the hydration effect holds the seed until this host's daemon-status row
+   *  is in hand (`terminal/useSessionRestore.ts`), because a seed that
+   *  remembers no kaval can never be re-armed by a replacement. Remembered so
    *  {@link HostRestoreLatch.seededUnderOtherKaval} can answer "that kaval is
    *  gone" from the FACT rather than from a click. */
   markSeeded(kavalStartedAt?: number): void;
