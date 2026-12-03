@@ -293,16 +293,19 @@ describe("a list run its caller withdraws", () => {
     // A list command that starts a child of its own and waits for it, as a
     // harness's own list does.
     const file = join(bundle, "list-pids");
+    const pids = shellJoin([file]);
+    // A child that stays for as long as the test needs it to.
+    const linger = shellJoin([
+      process.execPath,
+      "-e",
+      "setTimeout(() => {}, 600000)",
+    ]);
     picker(
       [
         'if [ "$1" = "--models" ]; then',
-        `  echo $$ >> ${shellJoin([file])}`,
-        `  ${shellJoin([
-          process.execPath,
-          "-e",
-          "setTimeout(() => {}, 600000)",
-        ])} &`,
-        `  echo $! >> ${shellJoin([file])}`,
+        `  echo $$ >> ${pids}`,
+        `  ${linger} &`,
+        `  echo $! >> ${pids}`,
         "  wait",
         "fi",
         "exit 2",

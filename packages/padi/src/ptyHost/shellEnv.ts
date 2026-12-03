@@ -184,8 +184,8 @@ export function readShellEnv(
       detached: true,
     },
   );
-  /** The whole group, so what an rc file started goes with the shell — the
-   *  one ladder every child kolu ends goes through ({@link endProcessGroup}). */
+  /** The whole group, so what an rc file started goes with the shell — padi's
+   *  one ladder for a group it started ({@link endProcessGroup}). */
   const group = endProcessGroup(child);
   const timers: NodeJS.Timeout[] = [];
   const later = (ms: number, act: () => void): void => {

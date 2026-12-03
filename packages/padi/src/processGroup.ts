@@ -1,5 +1,5 @@
 /**
- * ENDING A PROCESS GROUP KOLU STARTED — the one way kolu does it: SIGTERM the
+ * ENDING A PROCESS GROUP PADI STARTED — the one way padi does it: SIGTERM the
  * whole group, then SIGKILL it if the grace passed. A spawn asked for
  * `detached` leads its own session, so `-<pid>` is that group and every
  * descendant in it: the shell a question asked, the list command it started,

@@ -984,8 +984,7 @@ describe("a form over a work that is read again", () => {
     expect(options(el, "ask-model")).toEqual(["sonnet-4", "opus-4.9"]);
 
     // From here the host is slow, so a re-ask would be a visible wait.
-    const slow = Promise.withResolvers<unknown>();
-    host.reply = () => Effect.promise(() => slow.promise);
+    host.reply = slowHost().reply;
     const seen = () => ({
       asked: host.asked.length,
       options: options(el, "ask-model"),
@@ -1038,8 +1037,7 @@ describe("a form over a work that is read again", () => {
     expect(host.asked).toEqual([{ harness: "claude", cwd: REPO }]);
     expect(options(el, "ask-model")).toEqual(["sonnet-4", "opus-4.9"]);
 
-    const slow = Promise.withResolvers<unknown>();
-    host.reply = () => Effect.promise(() => slow.promise);
+    host.reply = slowHost().reply;
     reread();
 
     expect(host.asked).toHaveLength(1);
