@@ -78,6 +78,37 @@ Feature: Printed URL joins the scanner (PRT4)
     And no browser dialog should have appeared
     And there should be no page errors
 
+  Scenario: A hyperlink in a split tab is still a link after switching tabs
+    # Selecting another tab of a split panel hides this one at once; selecting
+    # it again repaints the pane from the daemon's copy of its screen. The link
+    # must come back as a link: the same cells, label and one-click open.
+    When I create a sub-terminal via command palette
+    And I print a hyperlink to "http://osc8.kolu-e2e.test/split" reading "the docs" in the sub-terminal
+    And I note the cells of the hyperlink text "the docs"
+    And I create another sub-terminal via command palette
+    Then the sub-panel tab bar should have 2 tabs
+    When I click sub-panel tab 1
+    Then the cells of the hyperlink text "the docs" should read as noted
+    When I hover the hyperlink text "the docs"
+    Then the link hover label should show "http://osc8.kolu-e2e.test/split"
+    When I click the hyperlink text "the docs"
+    Then a new page should have opened for "http://osc8.kolu-e2e.test/split"
+    And no browser dialog should have appeared
+    And there should be no page errors
+
+  Scenario: A hyperlink is still a link after the page reloads
+    # A reload paints every pane from the daemon's copy of its screen.
+    When I print a hyperlink to "http://osc8.kolu-e2e.test/reload" reading "the docs"
+    And I note the cells of the hyperlink text "the docs"
+    And I reload the page and wait for ready
+    Then the cells of the hyperlink text "the docs" should read as noted
+    When I hover the hyperlink text "the docs"
+    Then the link hover label should show "http://osc8.kolu-e2e.test/reload"
+    When I click the hyperlink text "the docs"
+    Then a new page should have opened for "http://osc8.kolu-e2e.test/reload"
+    And no browser dialog should have appeared
+    And there should be no page errors
+
   Scenario: A hyperlink to a loopback address raises the join card
     When I print a hyperlink to "http://localhost:8134/app" reading "open the app"
     And I click the hyperlink text "open the app"

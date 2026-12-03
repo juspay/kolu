@@ -19,8 +19,50 @@ const { Terminal } =
 const { SerializeAddon } =
   require("@xterm/addon-serialize") as typeof import("@xterm/addon-serialize");
 
-function write(t: InstanceType<typeof Terminal>, d: string) {
+type HeadlessTerminal = InstanceType<typeof Terminal>;
+
+function write(t: HeadlessTerminal, d: string) {
   return new Promise<void>((r) => t.write(d, r));
+}
+
+/** xterm's own underline flag on a cell's foreground word (`FgFlags.UNDERLINE`
+ *  in `AttributeData`). The public `isUnderline()` also answers 1 for any cell
+ *  that carries a link, so it cannot tell a link from an SGR 4 underline. */
+const FG_UNDERLINE = 0x10000000;
+
+/** What a hyperlink cell holds, read through the public cell API plus the
+ *  two private reaches that name its link: `extended.urlId` on the cell and
+ *  the terminal's `_oscLinkService`, which maps that number to its address. */
+function linkCells(term: HeadlessTerminal, row: number, width: number) {
+  const links = (
+    term as unknown as {
+      _core?: {
+        _oscLinkService?: {
+          getLinkData(id: number): { uri: string; id?: string } | undefined;
+        };
+      };
+    }
+  )._core?._oscLinkService;
+  expect(links?.getLinkData, "_core._oscLinkService.getLinkData").toBeTypeOf(
+    "function",
+  );
+  const line = term.buffer.active.getLine(row);
+  expect(line, `buffer line ${row}`).toBeTruthy();
+  return Array.from({ length: width }, (_, col) => {
+    const cell = line!.getCell(col) as unknown as {
+      getChars(): string;
+      getUnderlineStyle(): number;
+      fg: number;
+      extended?: { urlId?: number };
+    };
+    const urlId = cell.extended?.urlId ?? 0;
+    return {
+      chars: cell.getChars(),
+      uri: urlId === 0 ? undefined : links!.getLinkData(urlId)?.uri,
+      underlineStyle: cell.getUnderlineStyle(),
+      ownUnderline: (cell.fg & FG_UNDERLINE) !== 0,
+    };
+  });
 }
 
 describe("xterm-headless mirror contract", () => {
@@ -92,5 +134,25 @@ describe("xterm-headless mirror contract", () => {
     });
     expect(chunk).toContain("aaa");
     expect(chunk).not.toContain("ccc");
+  });
+
+  // Every redraw paints from this serializer: a pane that re-attaches gets the
+  // mirror's `serialize()` written into a fresh grid. A hyperlink (OSC 8) must
+  // come out of that paint as the same link, not as underlined plain text.
+  it("a hyperlink survives serialize into a second terminal", async () => {
+    const mirror = new Terminal({ cols: 40, rows: 4, allowProposedApi: true });
+    const ser = new SerializeAddon();
+    mirror.loadAddon(ser);
+    await write(
+      mirror,
+      "\x1b]8;;https://example.com\x1b\\the docs\x1b]8;;\x1b\\\r\n",
+    );
+    const before = linkCells(mirror, 0, "the docs".length);
+    expect(before.every((c) => c.uri === "https://example.com")).toBe(true);
+    expect(before.some((c) => c.ownUnderline)).toBe(false);
+
+    const painted = new Terminal({ cols: 40, rows: 4, allowProposedApi: true });
+    await write(painted, ser.serialize());
+    expect(linkCells(painted, 0, "the docs".length)).toEqual(before);
   });
 });

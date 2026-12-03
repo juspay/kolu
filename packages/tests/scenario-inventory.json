@@ -14119,6 +14119,30 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "9f7cceddce4c27d4b87807b413eccb665151d490"
+    },
+    {
+      "revisionId": "revision-4c931bfa4d8bdaa01b6c",
+      "scenarioKey": "scenario-68c8d60f2ce6539c547d",
+      "feature": "features/printed-url.feature",
+      "scenario": "A hyperlink in a split tab is still a link after switching tabs",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "094e3803e64700daf127afdbfed6fee1d4f9a3dcdbddc7d1b68e82148caace13",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "039ba9da5aa93edda1718a49bfce1fea188fb50c"
+    },
+    {
+      "revisionId": "revision-de224e0e2cc37f3bbb86",
+      "scenarioKey": "scenario-e30f3c482e5a0a5e835c",
+      "feature": "features/printed-url.feature",
+      "scenario": "A hyperlink is still a link after the page reloads",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "94d467ca03deb564cfc29f314f1947e6cdff794a2a976da31dcbf33b29dd2ad6",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "039ba9da5aa93edda1718a49bfce1fea188fb50c"
     }
   ]
 }

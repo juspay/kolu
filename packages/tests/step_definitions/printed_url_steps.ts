@@ -484,18 +484,122 @@ async function hyperlinkWatch(world: KoluWorld): Promise<HyperlinkWatch> {
   return watch;
 }
 
+/** The shell line that prints `text` as a hyperlink to `url`. The text goes in
+ *  as two printf arguments, so the shell's echo of this command never holds it
+ *  whole: the only place it reads whole is the link the program printed, which
+ *  is what a click must land on. */
+function hyperlinkCommand(url: string, text: string): string {
+  const half = Math.ceil(text.length / 2);
+  return `printf '\\033]8;;%s\\033\\\\%s%s\\033]8;;\\033\\\\\\n' '${url}' '${text.slice(0, half)}' '${text.slice(half)}'`;
+}
+
 When(
   "I print a hyperlink to {string} reading {string}",
   async function (this: KoluWorld, url: string, text: string) {
     await hyperlinkWatch(this);
-    // The text goes in as two printf arguments, so the shell's echo of this
-    // command never holds it whole: the only place it reads whole is the
-    // link the program printed, which is what the click must land on.
-    const half = Math.ceil(text.length / 2);
-    await this.terminalRun(
-      `printf '\\033]8;;%s\\033\\\\%s%s\\033]8;;\\033\\\\\\n' '${url}' '${text.slice(0, half)}' '${text.slice(half)}'`,
-    );
+    await this.terminalRun(hyperlinkCommand(url, text));
     await waitForBufferContains(this.page, text);
+  },
+);
+
+When(
+  "I print a hyperlink to {string} reading {string} in the sub-terminal",
+  async function (this: KoluWorld, url: string, text: string) {
+    await hyperlinkWatch(this);
+    const sub = "[data-sub-terminal][data-visible]";
+    await this.focusForTyping(sub);
+    await this.page.keyboard.type(hyperlinkCommand(url, text));
+    await this.page.keyboard.press("Enter");
+    await waitForBufferContains(this.page, text, { selector: sub });
+  },
+);
+
+/** One cell of a piece of terminal text, read through xterm's public cell API:
+ *  what a link looks like to the renderer (a link cell answers `isUnderline()`
+ *  with no underline style of its own; an SGR 4 underline has style 1). */
+interface CellRead {
+  chars: string;
+  underline: number;
+  underlineStyle: number;
+}
+
+/** The cells of `text` in the focused terminal, or `null` while it is not on
+ *  screen. */
+function readTextCells(page: Page, text: string): Promise<CellRead[] | null> {
+  return page.evaluate(
+    ({ sel, target }) => {
+      type Cell = {
+        getChars(): string;
+        isUnderline(): number;
+        getUnderlineStyle(): number;
+      };
+      type Line = {
+        translateToString(trim?: boolean): string;
+        getCell(x: number): Cell | undefined;
+      };
+      type XtermForCells = {
+        rows: number;
+        buffer: {
+          active: { viewportY: number; getLine(y: number): Line | undefined };
+        };
+      };
+      const container = document.querySelector(sel) as
+        | (HTMLElement & { __xterm?: XtermForCells })
+        | null;
+      const term = container?.__xterm;
+      if (!term) return null;
+      const { active } = term.buffer;
+      for (
+        let row = active.viewportY;
+        row < active.viewportY + term.rows;
+        row++
+      ) {
+        const line = active.getLine(row);
+        const col = line?.translateToString(true).indexOf(target) ?? -1;
+        if (!line || col < 0) continue;
+        return Array.from({ length: target.length }, (_, i) => {
+          const cell = line.getCell(col + i);
+          return {
+            chars: cell?.getChars() ?? "",
+            underline: cell?.isUnderline() ?? 0,
+            underlineStyle: cell?.getUnderlineStyle() ?? 0,
+          };
+        });
+      }
+      return null;
+    },
+    { sel: ACTIVE_TERMINAL, target: text },
+  );
+}
+
+const notedCells = new WeakMap<KoluWorld, Map<string, CellRead[]>>();
+
+When(
+  "I note the cells of the hyperlink text {string}",
+  async function (this: KoluWorld, text: string) {
+    await waitForBufferContains(this.page, text);
+    const cells = await readTextCells(this.page, text);
+    assert.ok(cells, `the text "${text}" is not on screen`);
+    const noted = notedCells.get(this) ?? new Map<string, CellRead[]>();
+    noted.set(text, cells);
+    notedCells.set(this, noted);
+  },
+);
+
+Then(
+  "the cells of the hyperlink text {string} should read as noted",
+  async function (this: KoluWorld, text: string) {
+    const want = notedCells.get(this)?.get(text);
+    assert.ok(want, `the cells of "${text}" were never noted`);
+    await pollFor({
+      observe: () => readTextCells(this.page, text),
+      isDone: (got) => JSON.stringify(got) === JSON.stringify(want),
+      timeoutMs: POLL_TIMEOUT,
+      onTimeout: (last, ms) =>
+        new Error(
+          `The cells of "${text}" still differ from before after ${ms}ms; before=${JSON.stringify(want)} now=${JSON.stringify(last)}`,
+        ),
+    });
   },
 );
 
