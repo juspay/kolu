@@ -2548,6 +2548,7 @@ const storedWatch = (over: Partial<MemberWatch> = {}): MemberWatch => ({
   joined: "created",
   spoken: true,
   ran: false,
+  cut: null,
   ...over,
 });
 

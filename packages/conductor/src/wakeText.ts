@@ -42,6 +42,12 @@ const STANDS: Readonly<Record<ConductorWakeEvent["level"], string>> = {
     "its agent is UP and has not been told anything yet — this is the moment to brief it",
   asleep:
     "the terminal was PUT TO SLEEP — the agent in it is gone with it, and whatever it was doing stopped there",
+  "cut-off":
+    "the terminal was CUT OFF — kolu restarted the terminal host on that machine under it, which killed the agent in it and anything it had left running; the terminal is kept and waits to be restored, which a person does on that machine's canvas, and nothing can be said to it until then",
+  "resumed-mid-turn":
+    "the terminal is BACK and its agent RESUMED the session it had — it was cut off MID-TURN and is idle now, so tell it to carry on from where it stopped; anything it had left running in the background is gone",
+  "resumed-idle":
+    "the terminal is BACK and its agent RESUMED the session it had — it was idle when it went, so nothing was interrupted; anything it had left running in the background is gone",
   ended:
     "the command it was started with ENDED — it is back at a shell prompt and no agent was ever seen in it, so the agent you asked for never came up",
   exited:

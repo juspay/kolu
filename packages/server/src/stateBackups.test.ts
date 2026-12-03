@@ -155,6 +155,7 @@ function storedMembers(branch: string, name: string): PersistedMembers {
         joined: "created",
         spoken: false,
         ran: false,
+        cut: null,
       },
     },
   };

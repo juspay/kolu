@@ -11,7 +11,7 @@
  * The saved terminals are not gone: they are parked, waiting for the restore
  * card. `parkSavedSession` seeds a parked registry entry per saved record, under
  * the SAME id, and the boot establishes the roster only after that — so a
- * supervisor watching one of those terminals reads `asleep` (padi still lists
+ * supervisor watching one of those terminals reads `cut-off` (padi still lists
  * it), never `gone`. Discarding the session ("start fresh") is what makes them
  * really gone, and that is a user's decision rather than a boot's silence.
  *
@@ -196,7 +196,7 @@ describeDaemon(
           conn.padi.surface.terminals.get({ key: id }),
         )) as PadiTerminal;
         // Parked: listed, with no PTY behind it — which every reader of a record
-        // already understands (the conductor reads it `asleep`, never `gone`).
+        // already understands (the conductor reads it `cut-off`, never `gone`).
         expect(record.state).toBe("parked");
 
         // RESTORE flips the park to active in place. Whatever it spawns, the thing this file is

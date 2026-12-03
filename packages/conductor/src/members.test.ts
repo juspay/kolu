@@ -441,6 +441,7 @@ describe("what is worth waking the Conductor about", () => {
       joined: "created",
       spoken: true,
       ran: false,
+      cut: null,
     });
     expect(observed(restored, seeing(REF, "asking")).ring).toBeNull();
     // ... and a terminal that moved on while kolu was down still rings.
@@ -457,6 +458,7 @@ describe("what is worth waking the Conductor about", () => {
       joined: "asked",
       spoken: true,
       ran: false,
+      cut: null,
     });
     expect(observed(restored, seeing(REF, "stopped")).ring).toBe("stopped");
   });
@@ -469,8 +471,131 @@ describe("what is worth waking the Conductor about", () => {
       joined: "created",
       spoken: false,
       ran: true,
+      cut: null,
     });
     expect(observed(restored, seeing(REF, "stopped")).ring).toBe("ready");
+  });
+});
+
+describe("a terminal taken from under its agent, and given back", () => {
+  /** One reading, and ITS WAKE DELIVERED — `told` moves when a turn carrying
+   *  the ring starts. Returns the ring and the member after delivery. */
+  const step = (
+    entry: WatchEntry,
+    seen: ReturnType<typeof seeing>,
+  ): { entry: WatchEntry; ring: ConductorWakeLevel | null } => {
+    const read = observed(entry, seen);
+    return {
+      entry:
+        read.ring === null ? read.entry : { ...read.entry, told: read.ring },
+      ring: read.ring,
+    };
+  };
+  /** A briefed agent at work — `told` null, the turn in progress. */
+  const atWork = (): WatchEntry =>
+    observed(
+      spokenTo(
+        observed(watchEntry(REF, "created"), seeing(REF, "working")).entry,
+      ),
+      seeing(REF, "working"),
+    ).entry;
+  const taken = (level: "cut-off" | "asleep") =>
+    seeing(REF, level, { agent: null });
+  const resuming = (foregroundShell: boolean) =>
+    seeing(REF, "resuming", { agent: null, foregroundShell });
+
+  for (const level of ["cut-off", "asleep"] as const) {
+    it(`${level}: a member cut off MID-TURN rings ${level} once, nothing while resuming, then resumed-mid-turn`, () => {
+      const working = atWork();
+      expect(working.told).toBeNull();
+      const gone = step(working, taken(level));
+      expect(gone.ring).toBe(level);
+      expect(gone.entry.cut).toBe("mid-turn");
+      expect(gone.entry.ran).toBe(false);
+      // A second reading of the same state is the same news.
+      expect(observed(gone.entry, taken(level)).ring).toBeNull();
+      // The resume command typed, the prompt still in front: the agent is
+      // coming, not leaving.
+      const coming = step(gone.entry, resuming(true));
+      expect(coming.ring).toBeNull();
+      // The resumed transcript ends mid-turn, so the agent READS working while
+      // it sits idle — and that is exactly what must ring.
+      const back = step(coming.entry, seeing(REF, "working"));
+      expect(back.ring).toBe("resumed-mid-turn");
+      // Read again, whatever level: the same news.
+      expect(observed(back.entry, seeing(REF, "working")).ring).toBeNull();
+      expect(observed(back.entry, seeing(REF, "stopped")).ring).toBeNull();
+      // The Conductor tells it to carry on; from here the ordinary rules.
+      const said = spokenTo(back.entry);
+      expect(said.cut).toBeNull();
+      const moving = step(said, seeing(REF, "working"));
+      expect(moving.ring).toBeNull();
+      expect(step(moving.entry, seeing(REF, "stopped")).ring).toBe("stopped");
+    });
+
+    it(`${level}: a member that was IDLE rings ${level}, then resumed-idle, then ordinary stops`, () => {
+      const was = step(atWork(), seeing(REF, "stopped")).entry;
+      expect(was.told).toBe("stopped");
+      const gone = step(was, taken(level));
+      expect(gone.ring).toBe(level);
+      expect(gone.entry.cut).toBe("idle");
+      const back = step(gone.entry, seeing(REF, "stopped"));
+      expect(back.ring).toBe("resumed-idle");
+      // Real work clears the mark; its stop is ordinary news.
+      const moving = step(back.entry, seeing(REF, "working"));
+      expect(moving.ring).toBeNull();
+      expect(moving.entry.cut).toBeNull();
+      expect(step(moving.entry, seeing(REF, "stopped")).ring).toBe("stopped");
+    });
+  }
+
+  it("a kolu-server restart while parked rings nothing, and keeps what was owed", () => {
+    const restored = restoredEntry({
+      name: "fix the parser",
+      agent: "claude-code",
+      told: "cut-off",
+      joined: "created",
+      spoken: true,
+      ran: false,
+      cut: "mid-turn",
+    });
+    const read = step(restored, taken("cut-off"));
+    expect(read.ring).toBeNull();
+    // NOT recomputed from `told: "cut-off"`, which would call it idle.
+    expect(read.entry.cut).toBe("mid-turn");
+    expect(step(read.entry, seeing(REF, "stopped")).ring).toBe(
+      "resumed-mid-turn",
+    );
+  });
+
+  it("a resume whose command RAN and gave the prompt back rings exited", () => {
+    const gone = step(atWork(), taken("cut-off")).entry;
+    // Something non-shell was in front: the resume command ran.
+    const ran = step(gone, resuming(false));
+    expect(ran.ring).toBeNull();
+    expect(ran.entry.ran).toBe(true);
+    expect(step(ran.entry, resuming(true)).ring).toBe("exited");
+  });
+
+  it("a terminal restored WITHOUT its agent rings exited at once", () => {
+    const gone = step(atWork(), taken("cut-off")).entry;
+    const shell = step(
+      gone,
+      seeing(REF, "shell", { agent: null, foregroundShell: true }),
+    );
+    expect(shell.ring).toBe("exited");
+    expect(shell.entry.cut).toBeNull();
+  });
+
+  it("an agent nobody briefed that comes back idle is still `ready`", () => {
+    const unbriefed = step(
+      watchEntry(REF, "created"),
+      seeing(REF, "stopped"),
+    ).entry;
+    expect(unbriefed.told).toBe("ready");
+    const gone = step(unbriefed, taken("cut-off"));
+    expect(gone.entry.cut).toBe("idle");
+    expect(step(gone.entry, seeing(REF, "fresh")).ring).toBe("ready");
   });
 });
 
@@ -683,15 +808,14 @@ describe("every state the Conductor can wait in has a way out that rings", () =>
         gone: "gone",
       },
       asleep: {
-        // A terminal that was woken goes back on the ordinary levels, and
-        // every one of them is news again.
+        // A terminal that was woken resumes its agent, and the watch says so:
+        // this one was idle when it slept (it had stopped), so an idle agent
+        // reads as BACK with nothing interrupted. Real work clears the mark,
+        // and every ending is news again.
         starting: STILL_DRAWING,
-        // `spoken` belongs to the terminal, not to one agent process in it, so
-        // a fresh agent in a woken terminal reads as stopped — the same rule
-        // the `stopped` reading has always followed there.
-        fresh: "stopped",
+        fresh: "resumed-idle",
         working: WORKING_IS_NOT_NEWS,
-        stopped: "stopped",
+        stopped: "resumed-idle",
         asking: "asking",
         shellAgentExited: "exited",
         shellOtherProgram: OTHER_PROGRAM,
@@ -742,6 +866,7 @@ describe("how long a watched terminal has stood as it stands", () => {
       joined: "created",
       spoken: true,
       ran: false,
+      cut: null,
     });
 
   it("stamps the level a terminal ENTERED, and keeps the stamp while it stays there", () => {
@@ -858,6 +983,18 @@ describe("the account the agent is handed", () => {
     // No agent was ever in it, so none is named.
     expect(ended).toContain("no agent in it");
     expect(ended).not.toContain("running ");
+  });
+
+  it("words a cut-off terminal and the two ways it comes back", () => {
+    const cut = wakeText([{ ...event, level: "cut-off" }], about);
+    expect(cut).toContain("CUT OFF");
+    expect(cut).toContain("restored");
+    const midTurn = wakeText([{ ...event, level: "resumed-mid-turn" }], about);
+    expect(midTurn).toContain("MID-TURN");
+    expect(midTurn).toContain("carry on");
+    const idle = wakeText([{ ...event, level: "resumed-idle" }], about);
+    expect(idle).toContain("RESUMED");
+    expect(idle).toContain("nothing was interrupted");
   });
 
   it("says a terminal is UNNAMED rather than quoting an empty name", () => {

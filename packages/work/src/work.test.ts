@@ -21,6 +21,8 @@ import {
   handBack,
   handOverOnGreen,
   heldPr,
+  holdingOf,
+  holds,
   hostOf,
   harnessForModel,
   InvalidWorkStore,
@@ -1680,5 +1682,37 @@ describe("the history cap", () => {
     expect(capped.dropped.map(([id]) => id)).toEqual([
       "branch:local/%2Frepo/b0",
     ]);
+  });
+});
+
+describe("a member cut off by a restart, and back", () => {
+  const agentState = (
+    work: Work,
+    kind: "cut-off" | "resumed",
+    minute: number,
+  ): Work =>
+    recordEvent(work, {
+      at: T(minute),
+      by: "kolu",
+      kind,
+      about: aboutMember("local/a"),
+      why: { kind: "none" },
+    });
+
+  it("lets go of the work on `cut-off`, and `resumed` hands it to nobody", () => {
+    const held = joinWork(setUp(opened()), {
+      terminal: "local/a",
+      role: "implementor",
+      at: T(3),
+    });
+    expect(holds(holdingOf(held), "local/a")).toBe(true);
+    const cut = agentState(held, "cut-off", 4);
+    expect(holds(holdingOf(cut), "local/a")).toBe(false);
+    const back = agentState(cut, "resumed", 5);
+    expect(holdingOf(back).holding).toEqual([]);
+    // ... and a `resumed` while still holding takes nothing away either.
+    expect(holds(holdingOf(agentState(held, "resumed", 4)), "local/a")).toBe(
+      true,
+    );
   });
 });

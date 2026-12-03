@@ -107,6 +107,34 @@ export const ringEvent = (
         about: aboutMember(ref),
         why: { kind: "none" },
       });
+    case "cut-off":
+      // Nothing an agent did, and nothing a person chose: kolu restarted the
+      // terminal host under the terminal.
+      return Option.some({
+        at,
+        by: "kolu",
+        kind: "cut-off",
+        about: aboutMember(ref),
+        why: { kind: "none" },
+      });
+    case "resumed-mid-turn":
+      // kolu typed the resume command; the agent came back to a turn it never
+      // finished.
+      return Option.some({
+        at,
+        by: "kolu",
+        kind: "resumed",
+        about: aboutMember(ref),
+        why: { kind: "reason", text: "cut off mid-turn" },
+      });
+    case "resumed-idle":
+      return Option.some({
+        at,
+        by: "kolu",
+        kind: "resumed",
+        about: aboutMember(ref),
+        why: { kind: "none" },
+      });
     case "ended":
       // The command ran and gave the prompt back with NO agent ever in the
       // terminal — the agent the Conductor asked for never came up. For a

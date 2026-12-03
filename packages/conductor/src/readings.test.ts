@@ -13,12 +13,17 @@
  * prove something about a shape it invented.
  */
 
-import type { PadiTerminal, PadiUrgency } from "@kolu/padi-client/surface";
+import {
+  type PadiTerminal,
+  PadiTerminalSchema,
+  type PadiUrgency,
+} from "@kolu/padi-client/surface";
 import {
   composeTerminalMetadata,
   LOCAL_LOCATION,
 } from "@kolu/padi-client/vocab";
 import { type AgentPresence, agentPresence } from "kolu-agents/vocab";
+import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   type HostView,
@@ -36,6 +41,9 @@ interface Over {
   parentId?: string;
   intent?: string;
   asleep?: boolean;
+  /** kolu typed this agent's resume command: the record holds an `exact`
+   *  restore target. */
+  resumeTarget?: boolean;
   agent?: boolean;
   shellInFront?: boolean;
   /** padi's PRESENCE for an agent that is in the foreground with no session
@@ -58,6 +66,19 @@ const record = (over: Over): PadiTerminal =>
       promptedAt: null,
       ...(over.parentId === undefined ? {} : { parentId: over.parentId }),
       ...(over.intent === undefined ? {} : { intent: over.intent }),
+      ...(over.resumeTarget === true
+        ? {
+            restoreTarget: {
+              kind: "exact" as const,
+              agent: {
+                kind: "claude-code",
+                sessionId: "ses-A",
+                resumeRef: "ses-A",
+              },
+              argv: [],
+            },
+          }
+        : {}),
       ...(over.asleep === true
         ? ({ state: "sleeping", sleptAt: 1 } as const)
         : ({ state: "active" } as const)),
@@ -112,6 +133,20 @@ const records = (
   entries: Record<string, Over>,
 ): ReadonlyMap<string, PadiTerminal> =>
   new Map(Object.entries(entries).map(([id, over]) => [id, record(over)]));
+
+/** A PARKED record — the arm padi publishes for a terminal a terminal-host
+ *  restart killed, which `composeTerminalMetadata` never produces: decoded
+ *  through padi's own wire schema, so it is a record padi could publish. */
+const parked: PadiTerminal = Schema.decodeUnknownSync(PadiTerminalSchema)({
+  cwd: "/tmp",
+  git: { kind: "none" },
+  pr: { kind: "absent" },
+  location: LOCAL_LOCATION,
+  lastActivityAt: null,
+  promptedAt: null,
+  state: "parked",
+  parkedAt: 1,
+});
 
 const QUIET: PadiUrgency = {
   awaitingIds: [],
@@ -201,6 +236,39 @@ describe("what a host's frames say about each watched terminal", () => {
         }),
       ).map((one) => one.level),
     ).toEqual(["asleep"]);
+  });
+
+  it("is CUT OFF for a terminal padi parked, and asleep for one it slept", () => {
+    // The record's own arm says which: a parked terminal was taken by a
+    // terminal-host restart, a sleeping one by a person.
+    const seen = readingsOf({
+      kind: "ready",
+      host: HOST,
+      hostName: "this machine",
+      watched: [SPLIT, PLANNER],
+      urgency: QUIET,
+      roster: new Set([SPLIT, PLANNER]),
+      records: new Map([
+        [SPLIT, parked],
+        [PLANNER, record({ asleep: true })],
+      ]),
+    });
+    expect(seen.map((one) => one.level)).toEqual(["cut-off", "asleep"]);
+  });
+
+  it("is RESUMING for a live terminal with no agent yet and an exact restore target, else a SHELL", () => {
+    const seen = readingsOf(
+      reading({
+        watched: [SPLIT, PLANNER],
+        records: {
+          [SPLIT]: { shellInFront: true, resumeTarget: true },
+          [PLANNER]: { shellInFront: true },
+        },
+      }),
+    );
+    expect(seen.map((one) => one.level)).toEqual(["resuming", "shell"]);
+    // The prompt is reported either way; what it means is the members' rule.
+    expect(seen[0]?.foregroundShell).toBe(true);
   });
 
   it("takes ASKING and STOPPED straight off padi's own two lists", () => {

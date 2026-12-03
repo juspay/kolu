@@ -46,9 +46,35 @@
  *   agent having left the foreground — crashed, quit, out of something: it
  *   rings `exited`. That one exists because EVERY WAIT MUST HAVE A WAY OUT
  *   THAT RINGS.
- * - **A TERMINAL PUT TO SLEEP rings once, and STAYS a member.** Its agent is
- *   released with it, which is the end of that agent's work; waking the
- *   terminal puts it back on the ordinary levels, so there is nothing to drop.
+ * - **A TERMINAL PUT TO SLEEP, OR CUT OFF, rings once, and STAYS a member.**
+ *   Its agent is released with it, which is the end of that agent's work;
+ *   waking or restoring the terminal puts it back, so there is nothing to
+ *   drop. `asleep` is a person's choice, `cut-off` is kolu restarting the
+ *   terminal host under it — the Conductor can wake the one, and only a person
+ *   on that machine can restore the other.
+ * - **WHAT THE AGENT WAS DOING WHEN IT WENT IS WRITTEN DOWN (`cut`), ONCE.**
+ *   `mid-turn` when an agent was seen and the conversation was last told
+ *   nothing (it was at work) or `asking` (it was waiting on an answer); `idle`
+ *   otherwise. Kept, not recomputed, by a second sleep or a kolu-server restart
+ *   while it is parked: by then `told` has moved to the sleep itself, and
+ *   reading it again would call every interrupted agent idle. `ran` resets with
+ *   it, because the next shell has run nothing.
+ * - **A RESUMING TERMINAL IS NOT A SHELL.** Between the restore and the agent
+ *   coming up, the prompt is in front with no agent: that is the resume on its
+ *   way, not an agent that left. It rings `exited` only once the resume command
+ *   has RUN and given the prompt back.
+ * - **A RESUMED AGENT'S LEVEL IS NOT WHAT IT IS DOING.** After a resume the
+ *   agent reads as whatever its transcript ended on — a turn cut off mid-tool
+ *   reads `working` while the agent sits idle. So while `cut` is `mid-turn`
+ *   every agent reading stands as `resumed-mid-turn`, and `working` resets
+ *   nothing: the Conductor must tell it to carry on, and nothing else will.
+ *   While `cut` is `idle`, real work (`working`) or a question clears it, and
+ *   an idle agent stands as `resumed-idle` — or `ready`, when nobody has
+ *   briefed it yet, because it is still owed its brief.
+ * - **THE MARK CLEARS when the Conductor acts or nothing is coming back:** a
+ *   say clears it ({@link spokenTo}), and so does a prompt with no agent and
+ *   nothing kolu is resuming — the terminal came back without its agent, which
+ *   rings `exited` as any other agent's leaving does.
  * - **GONE rings only if an agent was ever seen.** Either way the member
  *   LEAVES the work: there is nothing left to watch.
  * - **A level equal to what we were told does not ring again.** This is what
@@ -99,9 +125,10 @@ export type WatchJoin = (typeof FLEET_WATCH_JOINS)[number];
  *  Everything here is a fact a restart cannot re-derive: what kolu last saw
  *  the terminal called, whether an agent was ever seen in it (a terminal that
  *  never held one is silent when it goes), the level the conversation has
- *  already been TOLD about, and the three that say how to read the next
- *  sighting — how the terminal came to be a member, whether anything has been
- *  said to the agent in it, and whether a command was ever seen running in it.
+ *  already been TOLD about, the four that say how to read the next sighting —
+ *  how the terminal came to be a member, whether anything has been said to the
+ *  agent in it, whether a command was ever seen running in it, and what the
+ *  agent was doing when its terminal was last taken from under it.
  *
  *  `told` is what makes a restart quiet: kolu looks at every member terminal
  *  again, and one that is still stopped for the reason it was stopped before
@@ -138,8 +165,15 @@ export const MemberWatchSchema = Schema.Struct({
    *  `ended`, and across a restart the only way to know that the command kolu
    *  typed ever started. */
   ran: Schema.Boolean,
+  /** What the agent was doing when its terminal was last taken from under it
+   *  (put to sleep, or cut off by a restart), until the Conductor has acted on
+   *  it. `null`: nothing is owed. */
+  cut: Schema.NullOr(Schema.Literals(["mid-turn", "idle"])),
 });
 export type MemberWatch = typeof MemberWatchSchema.Type;
+
+/** What the agent was doing when its terminal went — {@link MemberWatch.cut}. */
+export type MemberCut = MemberWatch["cut"];
 
 /** THE LAST READING of a member terminal — runtime only.
  *
@@ -184,7 +218,7 @@ export interface MemberState extends MemberWatch {
   readonly baselining: boolean;
 }
 
-/** A MEMBER'S SAVED HALF — the watch's own six fields, and nothing else.
+/** A MEMBER'S SAVED HALF — the watch's own seven fields, and nothing else.
  *
  *  LISTED rather than subtracted. The row a member is held in carries the
  *  MODEL'S half too (`kolu-work`'s `work`, `role`, `joinedAt`), and a
@@ -202,6 +236,7 @@ export const saved = (member: MemberState): MemberWatch => ({
   joined: member.joined,
   spoken: member.spoken,
   ran: member.ran,
+  cut: member.cut,
 });
 
 /** A member's written half, as it stands the moment it joins: nothing is known
@@ -213,6 +248,7 @@ export const joinedWatch = (joined: WatchJoin): MemberWatch => ({
   joined,
   spoken: false,
   ran: false,
+  cut: null,
 });
 
 /** A member just joined. If it was ADOPTED, the first reading is a baseline
@@ -250,6 +286,15 @@ export interface Watched<M extends MemberState> {
   readonly drop: boolean;
 }
 
+/** AN IDLE AGENT BACK FROM A CUT THAT INTERRUPTED NOTHING — `resumed-idle` to
+ *  a conversation that briefed it, and `ready` to one that has not (it is
+ *  still owed its brief). `null` when nothing is owed for a cut. */
+const backIdle = (watch: MemberWatch): ConductorWakeLevel | null => {
+  if (watch.cut === "mid-turn") return "resumed-mid-turn";
+  if (watch.cut === "idle") return watch.spoken ? "resumed-idle" : "ready";
+  return null;
+};
+
 /**
  * HOW A TERMINAL STANDS, as a wake level — or `null` for a reading that is
  * nothing to tell anybody about.
@@ -265,7 +310,9 @@ const standsAs = (
   if (last === null) return null;
   switch (last.level) {
     case "working":
-      return null;
+      // After a resume a turn cut off mid-tool still reads as working; the
+      // agent is idle and waits to be told to carry on.
+      return watch.cut === "mid-turn" ? "resumed-mid-turn" : null;
     case "starting":
       // THE AGENT IS COMING UP. padi can see the program in the foreground
       // before its screen has settled, and "a process appeared" is not news a
@@ -276,8 +323,8 @@ const standsAs = (
     case "fresh":
       // UP, SETTLED, NOTHING SUBMITTED SINCE — read directly, not inferred
       // from an idle. Who has spoken to it decides what that MEANS, by the
-      // same rule as the `stopped` arm below.
-      return watch.spoken ? "stopped" : "ready";
+      // same rule as the `stopped` arm below — unless it is back from a cut.
+      return backIdle(watch) ?? (watch.spoken ? "stopped" : "ready");
     case "shell":
       // THE PROMPT IS BACK IN FRONT. Which of the two endings this is turns
       // on whether an agent was EVER seen in this terminal.
@@ -292,19 +339,58 @@ const standsAs = (
         last.foregroundShell === true
         ? "ended"
         : null;
+    case "resuming":
+      // kolu typed the resume command and the agent is not up. A prompt in
+      // front is the resume still coming — unless the command has RUN since
+      // the terminal came back and given the prompt back: then the agent did
+      // not come up, and that is an exit.
+      return watch.agent !== null && watch.ran && last.foregroundShell === true
+        ? "exited"
+        : null;
     case "asleep":
       // A terminal nobody ever saw an agent in is a tile somebody put away.
       return watch.agent === null ? null : "asleep";
+    case "cut-off":
+      return watch.agent === null ? null : "cut-off";
     case "gone":
       return watch.agent === null ? null : "gone";
     case "stopped":
       // AN AGENT NOBODY HAS SPOKEN TO HAS NOT STOPPED — it has arrived. This
       // is the INFERENCE half of `ready`, and the only case left to it now
-      // that `fresh` is read directly.
-      return watch.spoken || watch.agent === null ? "stopped" : "ready";
+      // that `fresh` is read directly. One back from a cut says so first.
+      return (
+        backIdle(watch) ??
+        (watch.spoken || watch.agent === null ? "stopped" : "ready")
+      );
     case "asking":
-      // Asking a person is news about any terminal, agent detected or not.
-      return "asking";
+      // Asking a person is news about any terminal, agent detected or not —
+      // except a resumed one, whose question may be the one it was cut off
+      // waiting on: what is owed is still "carry on".
+      return watch.cut === "mid-turn" ? "resumed-mid-turn" : "asking";
+  }
+};
+
+/** WHAT THE AGENT WAS DOING WHEN ITS TERMINAL WENT, after this reading — the
+ *  `cut` rules in the header, in one place. Written once, when the terminal is
+ *  put to sleep or cut off, and kept by a second such reading; cleared by real
+ *  work or a question after an idle cut, and by a prompt with no agent and
+ *  nothing being resumed. */
+const cutAfter = (member: MemberWatch, seen: WatchObservation): MemberCut => {
+  switch (seen.level) {
+    case "asleep":
+    case "cut-off":
+      if (member.cut !== null) return member.cut;
+      return member.agent !== null &&
+        (member.told === null || member.told === "asking")
+        ? "mid-turn"
+        : "idle";
+    case "working":
+    case "asking":
+      return member.cut === "mid-turn" ? "mid-turn" : null;
+    case "shell":
+      return seen.foregroundShell === true ? null : member.cut;
+    default:
+      return member.cut;
   }
 };
 
@@ -332,11 +418,14 @@ export const observed = <M extends MemberState>(
   // a terminal that had one is the agent having exited — the thing its death
   // is worth reporting for.
   const agent = seen.agent ?? member.agent;
+  // A terminal just taken from under its agent has run nothing since.
+  const taken = seen.level === "asleep" || seen.level === "cut-off";
   const moved: MemberWatch = {
     ...saved(member),
     name: named,
     agent,
-    ran: member.ran || seen.foregroundShell === false,
+    ran: !taken && (member.ran || seen.foregroundShell === false),
+    cut: cutAfter(member, seen),
   };
   // WHEN THIS LEVEL BEGAN. The clock is read only where the level CHANGES,
   // which is the whole accuracy claim: a reading that says the same thing
@@ -372,7 +461,7 @@ export const observed = <M extends MemberState>(
       drop,
     };
   }
-  if (seen.level === "working") {
+  if (seen.level === "working" && moved.cut === null) {
     // It will stop again, and that stop is news.
     return {
       member: { ...member, ...moved, told: null, last, baselining: false },
@@ -407,10 +496,11 @@ export const observed = <M extends MemberState>(
  *
  * The held slot is withdrawn by the caller (`./conductor.ts`): what is here is
  * only what the MEMBER becomes. A later `working` resets `told` as it always
- * did, so the next real stop is news again.
+ * did, so the next real stop is news again. A say also clears `cut`: the
+ * Conductor has acted on the resume it was owed.
  */
 export const spokenTo = <M extends MemberState>(member: M): M => {
-  const spoken: MemberWatch = { ...saved(member), spoken: true };
+  const spoken: MemberWatch = { ...saved(member), spoken: true, cut: null };
   return {
     ...member,
     ...spoken,

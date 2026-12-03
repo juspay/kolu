@@ -167,6 +167,36 @@ describe("what a ring puts on the timeline", () => {
     });
   });
 
+  it("says a terminal cut off by a restart is kolu's doing, and so is its coming back", () => {
+    expect(ringEvent(A, "cut-off", AT)).toEqual(
+      Option.some({
+        at: AT,
+        by: "kolu",
+        kind: "cut-off",
+        about: aboutMember(A),
+        why: { kind: "none" },
+      }),
+    );
+    expect(ringEvent(A, "resumed-mid-turn", AT)).toEqual(
+      Option.some({
+        at: AT,
+        by: "kolu",
+        kind: "resumed",
+        about: aboutMember(A),
+        why: { kind: "reason", text: "cut off mid-turn" },
+      }),
+    );
+    expect(ringEvent(A, "resumed-idle", AT)).toEqual(
+      Option.some({
+        at: AT,
+        by: "kolu",
+        kind: "resumed",
+        about: aboutMember(A),
+        why: { kind: "none" },
+      }),
+    );
+  });
+
   it("writes nothing for the three that are not readings of an agent", () => {
     // `gone` is a member LEAVING (`leaveWork` writes that with its reason);
     // the two hand-overs are written where the keys actually changed hands.
