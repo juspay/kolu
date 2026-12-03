@@ -196,16 +196,8 @@ function osc99Kind(p: string): Osc99Kind {
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 const encoder = new TextEncoder();
 
-/** Base64 that may span chunk seams, with or without padding — each chunk
- *  padded on its own, too — into bytes. Throws on anything that is not
- *  base64. */
-function base64Bytes(text: string): Uint8Array {
-  // A padded run ends one complete unit; what follows starts the next. The
-  // last run may be unpadded, which `atob` accepts.
-  const units = text.match(/[^=]+=*/g) ?? [];
-  const parts = units.map((unit) =>
-    Uint8Array.from(atob(unit), (c) => c.charCodeAt(0)),
-  );
+/** Byte arrays end to end. */
+function concatBytes(parts: readonly Uint8Array[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let at = 0;
   for (const p of parts) {
@@ -213,6 +205,30 @@ function base64Bytes(text: string): Uint8Array {
     at += p.length;
   }
   return out;
+}
+
+/** Base64 that may span chunk seams, with or without padding — each chunk
+ *  padded on its own, too — into bytes. Throws on anything that is not
+ *  base64. */
+function base64Bytes(text: string): Uint8Array {
+  // A padded run ends one complete unit; what follows starts the next. The
+  // last run may be unpadded, which `atob` accepts.
+  const units = text.match(/[^=]+=*/g) ?? [];
+  return concatBytes(
+    units.map((unit) => Uint8Array.from(atob(unit), (c) => c.charCodeAt(0))),
+  );
+}
+
+/** The base64 a limit cut, up to its last whole group. The cut may fall
+ *  inside a group, or between the two `=` of its padding: a padding left
+ *  dangling is part of the cut too, so it goes with the partial group it
+ *  belonged to. A group whose padding is whole stays. */
+function wholeGroups(text: string): string {
+  const unpadded = text.replace(/=+$/, "");
+  const padding = text.length - unpadded.length;
+  const last = unpadded.length - (unpadded.lastIndexOf("=") + 1);
+  if (padding > 0 && (last + padding) % 4 === 0) return text;
+  return unpadded.slice(0, unpadded.length - (last % 4));
 }
 
 /** `bytes` without a last character cut short: a lead byte whose
@@ -248,20 +264,12 @@ function decodeField({ segments, full }: Osc99Field): string | null {
         text += segments[i]?.text ?? "";
         i++;
       }
-      if (base64 && full && i === segments.length) {
-        // The cut run: keep whole groups of its last, unpadded unit.
-        const tail = text.length - (text.lastIndexOf("=") + 1);
-        text = text.slice(0, text.length - (tail % 4));
-      }
+      // Only the last run of a full field can have been cut.
+      if (base64 && full && i === segments.length) text = wholeGroups(text);
       runs.push(base64 ? base64Bytes(text) : encoder.encode(text));
     }
-    const joined = new Uint8Array(runs.reduce((n, r) => n + r.length, 0));
-    let at = 0;
-    for (const r of runs) {
-      joined.set(r, at);
-      at += r.length;
-    }
-    return utf8.decode(full ? withoutCutCharacter(joined) : joined);
+    const bytes = concatBytes(runs);
+    return utf8.decode(full ? withoutCutCharacter(bytes) : bytes);
   } catch {
     return null;
   }

@@ -405,6 +405,22 @@ describe("reduceOsc99", () => {
       expect(Array.from(last.body ?? "")).toHaveLength(240);
     });
 
+    it("drops padding the limit left dangling, and keeps the rest", () => {
+      // One plain character, then a 4,096-character chunk ending in `==`:
+      // the limit falls between its two `=`. 3,070 bytes encode to exactly
+      // 4,096 characters with `==`.
+      const chunk = b64("y".repeat(3070));
+      expect(chunk).toHaveLength(4096);
+      expect(chunk.endsWith("==")).toBe(true);
+      const last = completed(
+        "i=d:d=0;x",
+        `i=d:d=0:e=1;${chunk}`,
+        `i=d:e=1;${b64("more")}`,
+      );
+      expect(last.title.startsWith("xyyy")).toBe(true);
+      expect(Array.from(last.title)).toHaveLength(80);
+    });
+
     it("cuts a plain body of the same size", () => {
       const pieces = chunked("a".repeat(6000), 2000);
       const last = completed(
