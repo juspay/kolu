@@ -551,6 +551,10 @@ function bootLocalEndpoint(params: {
       // NOT run the boot's session reconcile — that verb is written for an empty
       // registry, and over a live one it rewinds chrome to the last autosave.
       onHealed: rewireSurvivingSession,
+      // A heal that could not adopt PARKS — even when its converge replaced
+      // the kaval — and never reaches `restoredAtStart`, which is this boot's
+      // own fact (`healConvergeHooks` says why).
+      onHealNotAdopted: parkSavedSession,
       onNotAdopted: (why) => {
         switch (why) {
           case "kolu-replaced-it":

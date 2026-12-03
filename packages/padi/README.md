@@ -748,7 +748,11 @@ every mid-session restart (`restartLocalDaemon`: the **Restart kaval** button
 and the supervision repair) and a boot whose converge replaced a running kaval
 (a skew it could not adopt, or the fail-closed recycle; `reconcileConverged`'s
 `NotAdoptedWhy`). A boot that found none running (a machine restart) parks for
-the restore card instead, and so does a link heal that ends on a fresh daemon.
+the restore card instead, and so does a link heal that ends on a fresh daemon —
+even one whose converge replaced the kaval: the heal has its own hooks
+(`healConvergeHooks`), whose not-adopted arm only parks, because its notice
+offers the restore card. After a restore the terminals stand in saved order,
+each split beside its parent.
 It never throws into its caller: a spawn that fails stays parked under its id,
 is logged at `error`, and the browser offers it as a Retry. There is no setting
 and no automatic retry.

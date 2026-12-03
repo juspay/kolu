@@ -99,6 +99,7 @@ import {
   padiSocketPath,
 } from "@kolu/padi-client/rendezvous";
 import {
+  encodeHostLocation,
   LOCAL_LOCATION,
   PADI_SURFACE_VERSION,
   type SavedSession,
@@ -526,6 +527,38 @@ async function newReadsOld(window: ResolvedWindow): Promise<void> {
   const previousGateBody = readFileSync(kavalGate, "utf8").trim();
   expect(previousGateBody.split("\t")[0]).toBe(String(oldPid));
 
+  // 1b) A SAVED SESSION, planted before the current padi boots (a running padi
+  //     owns `config.json`). Encoded by the schema, never hand-written: the
+  //     point downstream is that the current padi RESTORES this terminal by
+  //     itself, because its boot replaced a kaval that was running.
+  const plantedId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  writeFileSync(
+    join(stateRoot, "config.json"),
+    `${JSON.stringify(
+      {
+        session: encodeSavedSession({
+          terminals: [
+            {
+              id: plantedId,
+              state: "active",
+              cwd: stateRoot,
+              lastActivityAt: 1,
+              promptedAt: null,
+              git: { kind: "none" },
+              pr: { kind: "absent" },
+              location: LOCAL_LOCATION,
+              restoreTarget: { kind: "none" },
+            },
+          ],
+          activeTerminalId: plantedId,
+          savedAt: 1_700_000_000_000,
+        } satisfies SavedSession),
+      },
+      null,
+      2,
+    )}\n`,
+  );
+
   // 2) The premise the recycle rests on, measured rather than assumed: this
   //    build's convergence probe cannot obtain an identity from a previous-EPOCH
   //    daemon. It must not resolve — neither an identity (which would mean the
@@ -616,6 +649,40 @@ async function newReadsOld(window: ResolvedWindow): Promise<void> {
 
   const conn = await Effect.runPromise(connectPadi(padiSock));
   try {
+    // 4b) KOLU REPLACED IT, SO PADI RESTORED BY ITSELF. The boot's converge
+    //     took the previous-epoch kaval over (`kolu-replaced-it`), so the
+    //     planted terminal is ACTIVE without anyone calling `session.restore`
+    //     — this harness never does — and the host's daemon status says why,
+    //     for the browser's one notice.
+    const restoredDeadline = Date.now() + 30_000;
+    let restored: string | undefined;
+    let why: string | undefined;
+    while (Date.now() < restoredDeadline) {
+      const record = await Effect.runPromise(
+        firstFrameOrThrow(
+          conn.client.padi.surface.terminals.get({ key: plantedId }),
+          "padi's terminals get stream yielded no frame",
+        ),
+      );
+      const status = await Effect.runPromise(
+        firstFrameOrThrow(
+          conn.client.padi.surface.daemonStatus.get({
+            key: encodeHostLocation(LOCAL_LOCATION),
+          }),
+          "padi's daemon status stream yielded no frame",
+        ),
+      );
+      restored = record?.state;
+      why = status?.state === "connected" ? status.autoRecoveredWhy : undefined;
+      if (restored === "active" && why !== undefined) break;
+      await sleep(200);
+    }
+    expect(
+      restored,
+      `the planted terminal was not restored by itself\n\n${daemonLogTail("current-padi")}`,
+    ).toBe("active");
+    expect(why).toBe("replaced-at-start");
+
     // 5) Create a terminal so recycle has a session to capture.
     const { id } = await Effect.runPromise(
       conn.client.padi.surface.lifecycle.create({

@@ -127,6 +127,26 @@ export interface ConvergeHooks {
   onAdoptFailure: "recycle" | "report";
 }
 
+/** What a HEAL owes the saved session — never the boot's answers. Its adopt
+ *  arm re-wires the taps of terminals padi already holds (`onHealed`); a failed
+ *  re-wire is reported for the next attempt; and a heal that did NOT adopt
+ *  PARKS the session, whatever the converge says why.
+ *
+ *  Parks even when the heal's converge replaced the kaval (`kolu-replaced-it`):
+ *  a heal is a repair of a link nobody touched, and the sentence its recovery
+ *  stamps (`lost-on-reconnect`) offers the session for restore — the restore
+ *  card. Restoring by itself is what a boot does when kolu chose the restart;
+ *  a heal that ran the boot's hook would restore under that sentence, and set
+ *  the boot's `replaced-at-start` notice on a process long past its start. */
+export const healConvergeHooks = (heal: {
+  readonly onHealed: Effect.Effect<void, unknown>;
+  readonly park: () => void;
+}): ConvergeHooks => ({
+  onAdopted: heal.onHealed,
+  onAdoptFailure: "report",
+  onNotAdopted: () => heal.park(),
+});
+
 /**
  * Converge this endpoint and settle its post-converge hooks, as the endpoint's
  * owner.
