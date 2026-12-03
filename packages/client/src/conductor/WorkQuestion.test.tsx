@@ -625,7 +625,11 @@ describe("a model list that could not be read", () => {
       ]),
     );
     flush();
-    says(failed("agent-distro claude: error: cannot list its models: LITELLM_API_KEY is not set"));
+    says(
+      failed(
+        "agent-distro claude: error: cannot list its models: LITELLM_API_KEY is not set",
+      ),
+    );
 
     // THE HOST'S OWN WORDS, on the question — not an empty menu.
     expect(
@@ -694,7 +698,12 @@ describe("the model question", () => {
     expect(host.opened.map((one) => one.input)).toEqual([
       { harness: "codex", cwd: REPO },
     ]);
-    says(read({ launch: { kind: "flag", flag: "--model" }, models: { kind: "listed", ids: ["gpt-5-codex"] } }));
+    says(
+      read({
+        launch: { kind: "flag", flag: "--model" },
+        models: { kind: "listed", ids: ["gpt-5-codex"] },
+      }),
+    );
     expect(options(el, "ask-model")).toEqual(["gpt-5-codex"]);
 
     chip(el, "ask-model", "gpt-5-codex").click();
@@ -728,7 +737,12 @@ describe("the model question", () => {
     expect(host.closed).toBe(1);
     expect(host.opened).toHaveLength(2);
     expect(host.opened[1]?.input).toEqual({ harness: "codex", cwd: REPO });
-    says(read({ launch: { kind: "flag", flag: "--model" }, models: { kind: "listed", ids: ["gpt-5-codex"] } }));
+    says(
+      read({
+        launch: { kind: "flag", flag: "--model" },
+        models: { kind: "listed", ids: ["gpt-5-codex"] },
+      }),
+    );
 
     // The model of the harness they left is not a model of this one.
     expect(options(el, "ask-model")).toEqual(["gpt-5-codex"]);
@@ -761,7 +775,12 @@ describe("the model question", () => {
     ).toContain("Asking what codex offers here…");
     expect(options(el, "ask-model")).toEqual([]);
 
-    says(read({ launch: { kind: "flag", flag: "--model" }, models: { kind: "listed", ids: ["gpt-5-codex"] } }));
+    says(
+      read({
+        launch: { kind: "flag", flag: "--model" },
+        models: { kind: "listed", ids: ["gpt-5-codex"] },
+      }),
+    );
     expect(options(el, "ask-model")).toEqual(["gpt-5-codex"]);
   });
 });
@@ -918,7 +937,11 @@ describe("what the model question shows while it is asked", () => {
     setWorks(earlier());
     const el = askingModel();
     flush();
-    says(failed("agent-distro claude: error: cannot list its models: gateway down"));
+    says(
+      failed(
+        "agent-distro claude: error: cannot list its models: gateway down",
+      ),
+    );
 
     expect(
       el.querySelector('[data-testid="conductor-ask-failed"]')?.textContent,
@@ -963,9 +986,7 @@ describe("what the model question shows while it is asked", () => {
     // The list is ready to answer with while it is checked.
     expect(submit(el).disabled).toBe(false);
     // A check is already running: there is nothing for a press to add.
-    expect(
-      el.querySelector('[data-testid="conductor-ask-again"]'),
-    ).toBeNull();
+    expect(el.querySelector('[data-testid="conductor-ask-again"]')).toBeNull();
   });
 
   it("keeps the same chips when the check lands the same list, and offers Ask again", () => {
@@ -1025,9 +1046,11 @@ describe("what the model question shows while it is asked", () => {
     // NOT THE DEFAULT OVER AGAIN: a dropped pick is no answer at all.
     expect(selected(el, "ask-model")).toEqual([]);
     expect(
-      el.querySelector(
-        '[data-testid="conductor-ask-option"][data-field="ask-model"][data-value="sonnet-4"]',
-      )?.hasAttribute("data-active"),
+      el
+        .querySelector(
+          '[data-testid="conductor-ask-option"][data-field="ask-model"][data-value="sonnet-4"]',
+        )
+        ?.hasAttribute("data-active"),
     ).toBe(false);
     expect(
       el.querySelector('[data-testid="conductor-ask-cleared"]')?.textContent,
@@ -1089,9 +1112,7 @@ describe("what the model question shows while it is asked", () => {
     flush();
 
     expect(host.opened).toEqual([]);
-    expect(
-      el.querySelector('[data-testid="conductor-ask-again"]'),
-    ).toBeNull();
+    expect(el.querySelector('[data-testid="conductor-ask-again"]')).toBeNull();
   });
 });
 

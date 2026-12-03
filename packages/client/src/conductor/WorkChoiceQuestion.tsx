@@ -606,24 +606,27 @@ export function createChoiceField(input: {
    *  while the offer still lists it; else the default it opens on. A pick the
    *  list has since dropped is NO answer, and the question falls back to no
    *  answer rather than to its default under the person's hands. */
-  const answer = createMemo((): Option.Option<Recalled> => {
-    const typed = typedDraftOf(ask(), decision.id, standing())[0] ?? "";
-    if (typed.trim() !== "")
-      return Option.some({ value: typed.trim(), chosen: "typed" });
-    const picked = draftOf(ask(), decision.id, standing())[0];
-    if (picked === undefined || picked === "") return Option.none();
-    const one = offer();
-    const offered: ModelChoices | undefined =
-      one.kind === "loaded"
-        ? one.offered
-        : one.kind === "failed"
-          ? { kind: "unavailable", why: one.why }
-          : undefined;
-    if (offered === undefined) return Option.none();
-    return Option.isSome(modelNotOffered(picked, "picked", offered))
-      ? Option.none()
-      : Option.some({ value: picked, chosen: "picked" });
-  }, { equals: sameStanding });
+  const answer = createMemo(
+    (): Option.Option<Recalled> => {
+      const typed = typedDraftOf(ask(), decision.id, standing())[0] ?? "";
+      if (typed.trim() !== "")
+        return Option.some({ value: typed.trim(), chosen: "typed" });
+      const picked = draftOf(ask(), decision.id, standing())[0];
+      if (picked === undefined || picked === "") return Option.none();
+      const one = offer();
+      const offered: ModelChoices | undefined =
+        one.kind === "loaded"
+          ? one.offered
+          : one.kind === "failed"
+            ? { kind: "unavailable", why: one.why }
+            : undefined;
+      if (offered === undefined) return Option.none();
+      return Option.isSome(modelNotOffered(picked, "picked", offered))
+        ? Option.none()
+        : Option.some({ value: picked, chosen: "picked" });
+    },
+    { equals: sameStanding },
+  );
 
   /** A DRAFTED PICK THE NEW LIST NO LONGER OFFERS — the person's own pick
    *  (not the default), which is why the answer above reads as none. Derived,

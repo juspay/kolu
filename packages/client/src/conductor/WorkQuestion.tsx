@@ -363,7 +363,8 @@ const WorkQuestion: Component<{
           );
         // The mode and what to do on green: one of kolu's own words, picked.
         const effective =
-          chosen[0] ?? Option.toArray(field.standing()).map((last) => last.value)[0];
+          chosen[0] ??
+          Option.toArray(field.standing()).map((last) => last.value)[0];
         return effective === undefined || effective === ""
           ? Option.none()
           : Option.some([effective]);
