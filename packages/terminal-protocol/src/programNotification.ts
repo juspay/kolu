@@ -224,8 +224,12 @@ function base64Bytes(text: string): Uint8Array {
  *  dangling is part of the cut too, so it goes with the partial group it
  *  belonged to. A group whose padding is whole stays. */
 function wholeGroups(text: string): string {
-  const unpadded = text.replace(/=+$/, "");
-  const padding = text.length - unpadded.length;
+  // The trailing `=` run, counted by a scan from the end: a regex anchored at
+  // `$` would backtrack over every `=` run in a program-supplied string.
+  let end = text.length;
+  while (end > 0 && text[end - 1] === "=") end--;
+  const unpadded = text.slice(0, end);
+  const padding = text.length - end;
   const last = unpadded.length - (unpadded.lastIndexOf("=") + 1);
   if (padding > 0 && (last + padding) % 4 === 0) return text;
   return unpadded.slice(0, unpadded.length - (last % 4));
