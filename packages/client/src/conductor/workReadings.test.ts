@@ -1501,14 +1501,28 @@ describe("a decision the Conductor made while you were away", () => {
 
 describe("when a decision was made", () => {
   const now = new Date(2026, 11, 5, 9, 0, 0);
-  const at = (day: number, hour: number, minute: number): string =>
-    new Date(2026, 11, day, hour, minute).toISOString();
+  const at = (
+    year: number,
+    month: number,
+    day: number,
+    hour: number,
+    minute: number,
+  ): string => new Date(year, month, day, hour, minute).toISOString();
 
-  it("says today for today, yesterday for the day before, and the weekday otherwise", () => {
-    expect(whenOf(at(5, 3, 5), now)).toBe("today 03:05");
-    expect(whenOf(at(4, 23, 58), now)).toBe("yesterday 23:58");
-    // Days before that carry the day itself: a list spans works that ended
-    // days ago, where an hour alone would mislead.
-    expect(whenOf(at(2, 22, 15), now)).toBe("Wednesday 22:15");
+  it("says today, yesterday, the weekday, then the date", () => {
+    expect(whenOf(at(2026, 11, 5, 3, 5), now)).toBe("today 03:05");
+    expect(whenOf(at(2026, 11, 4, 23, 58), now)).toBe("yesterday 23:58");
+    // The rest of the week is a weekday, in English whatever the machine's
+    // language is.
+    expect(whenOf(at(2026, 11, 3, 22, 15), now)).toBe("Thursday 22:15");
+    // SIX days back is still inside the week...
+    expect(whenOf(at(2026, 10, 29, 22, 15), now)).toBe("Sunday 22:15");
+    // ... and SEVEN days back is a date: a bare weekday there would be read
+    // as last week's, and kolu keeps weeks of finished works.
+    expect(whenOf(at(2026, 10, 28, 22, 15), now)).toBe("28 November 22:15");
+    // The year is said when it is not this one.
+    expect(whenOf(at(2025, 11, 31, 22, 15), now)).toBe(
+      "31 December 2025 22:15",
+    );
   });
 });

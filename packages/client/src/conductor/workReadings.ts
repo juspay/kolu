@@ -1184,10 +1184,39 @@ export const clockOf = (at: string): string =>
     hourCycle: "h23",
   });
 
+/** THE DAY NAMES A ROW SAYS, pinned to English: the browser's own language
+ *  would put the weekday in one language and "today" in another, and a row
+ *  must read in one. */
+const WEEKDAYS = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+] as const;
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+] as const;
+
 /** WHEN A DECISION WAS MADE, as the list says it: the clock alone for today,
- *  **yesterday** for the day before, and the weekday otherwise — the list
- *  spans works that ended days ago, where an hour alone would mislead. `now`
- *  is the caller's clock, so the reading is tested by handing it one. */
+ *  **yesterday** for the day before, the weekday for the rest of the week,
+ *  and from seven days back the date — day and month, and the year when it
+ *  is not this one. kolu keeps twenty finished works, so the list spans
+ *  weeks, and a bare weekday would be read as last week's. `now` is the
+ *  caller's clock, so the reading is tested by handing it one. */
 export function whenOf(at: string, now: Date): string {
   const then = new Date(at);
   const dayOf = (one: Date): number =>
@@ -1196,7 +1225,11 @@ export function whenOf(at: string, now: Date): string {
   const clock = clockOf(at);
   if (days <= 0) return `today ${clock}`;
   if (days === 1) return `yesterday ${clock}`;
-  return `${then.toLocaleDateString([], { weekday: "long" })} ${clock}`;
+  if (days < 7) return `${WEEKDAYS[then.getDay()] ?? ""} ${clock}`;
+  const date = `${then.getDate()} ${MONTHS[then.getMonth()] ?? ""}${
+    then.getFullYear() === now.getFullYear() ? "" : ` ${then.getFullYear()}`
+  }`;
+  return `${date} ${clock}`;
 }
 
 /** WHAT A MEMBER RUNS, for its row — `omp/Opus 5.5`. The harness is the one
