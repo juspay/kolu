@@ -12,8 +12,8 @@
      return false;
  }
 +/**
-+ * olai patch (session-list-info) — GENERATED from acp/session-list-info/facts.js
-+ * by `bash packages/plugins/claude/acp/session-list-info/regenerate.sh`. The pairing and the scanning
++ * olai patch (session-list-info) — GENERATED from adapter/session-list-info/facts.js
++ * by `bash packages/acp-claude/adapter/session-list-info/regenerate.sh`. The pairing and the scanning
 + * rules are TESTED there; edit THAT file, run the script, and the bundle gets
 + * the answer the suite asserts. Editing the text below by hand is the drift
 + * this tooling exists to remove.
@@ -294,8 +294,8 @@
 +        // olai patch (session-list-info), second half — the protocol's own
 +        // rows beside the two facts each transcript has ready, and the
 +        // supersession pairing over the listed set. The helper block above
-+        // the class is GENERATED from acp/session-list-info/facts.js; run
-+        // `bash packages/plugins/claude/acp/session-list-info/regenerate.sh` after editing THAT — the
++        // the class is GENERATED from adapter/session-list-info/facts.js; run
++        // `bash packages/acp-claude/adapter/session-list-info/regenerate.sh` after editing THAT — the
 +        // rulebook and its tests live in one place.
 +        const rows = [];
          for (const session of sdk_sessions) {
