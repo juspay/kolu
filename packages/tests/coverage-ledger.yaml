@@ -718,7 +718,7 @@ retirements:
     destinationLayer: L5
     replacements: []
     survivorRevisionIds:
-      - revision-1fd10c2ce11c91a981cc
+      - revision-57218b71d5c5ac23d4e5
     sameCodePathEvidence:
       file: packages/tests/features/kaval-daemon.feature
       symbol: "Scenario: Recycling kaval with a split does not spuriously re-parent it and keeps it visible"
@@ -1006,7 +1006,7 @@ retirements:
     defectSurface: [kaval-daemon, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-1fd10c2ce11c91a981cc]
+    survivorRevisionIds: [revision-57218b71d5c5ac23d4e5]
     sameCodePathEvidence:
       file: packages/tests/features/kaval-daemon.feature
       symbol: "Scenario: Recycling kaval with a split does not spuriously re-parent it and keeps it visible"
@@ -5617,3 +5617,68 @@ retirements:
       file: packages/tests/features/printed-url.feature
       symbol: "Scenario: A hyperlink opens its hidden address with one click"
       test: Same hover, click, page and dialog assertions. It first collapses the dock to its rail, because at 1280x720 the full dock overlays the tile's left edge where the link is printed; the click helper now refuses a point the terminal is not on top of, so that overlay can no longer pass for a missed link.
+  - id: revise-1fd10c2ce11c91a981cc
+    revisionId: revision-1fd10c2ce11c91a981cc
+    action: revised
+    status: landed
+    promise: A LIVE kaval recycle keeps padi alive and restores a visible split without re-parenting errors
+    defectSurface: [kaval-daemon, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-57218b71d5c5ac23d4e5]
+    sameCodePathEvidence:
+      file: packages/tests/features/kaval-daemon.feature
+      symbol: "Scenario: Recycling kaval with a split does not spuriously re-parent it and keeps it visible"
+      test: Same recycle, pid and split assertions. kolu now restores the session by itself after Restart kaval, so the scenario no longer presses the restore card; it asserts the workspace comes back and that the card is not shown.
+  - id: revise-079248209688941eacd4
+    revisionId: revision-079248209688941eacd4
+    action: revised
+    status: landed
+    promise: A daemon restart mid-sleep converges with no orphan tile
+    defectSurface: [sleeping-terminals, kaval-daemon]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-b276d4c97ae345d98075]
+    sameCodePathEvidence:
+      file: packages/tests/features/sleeping-terminals.feature
+      symbol: "Scenario: A daemon restart mid-sleep converges with no orphan tile"
+      test: Same sleep, restart and single-tile assertions. The sleeping tile now comes back by itself, so the scenario no longer presses the restore card; it asserts the tile is sleeping and that the card is not shown.
+  - id: revise-176c7036e672f64b5139
+    revisionId: revision-176c7036e672f64b5139
+    action: revised
+    status: landed
+    promise: A slept agent terminal survives a daemon restart and still wakes to resume
+    defectSurface: [sleeping-terminals, kaval-daemon]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-5355a9fc1ca98c31a3a8]
+    sameCodePathEvidence:
+      file: packages/tests/features/sleeping-terminals.feature
+      symbol: "Scenario: A slept agent terminal survives a daemon restart and still wakes-to-resume"
+      test: Same restart, dormant-tile and wake-to-resume assertions. The sleeping tile now comes back by itself, so the scenario no longer presses the restore card; it asserts the tile is sleeping and that the card is not shown.
+  - id: revise-3541de74bef5fdc38627
+    revisionId: revision-3541de74bef5fdc38627
+    action: revised
+    status: landed
+    promise: Restarting a DEGRADED kaval spawns a fresh daemon, keeps padi up, and brings the session back
+    defectSurface: [kaval-daemon, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-dce6149063dd24b8a870]
+    sameCodePathEvidence:
+      file: packages/tests/features/kaval-daemon.feature
+      symbol: "Scenario: Restarting a DEGRADED kaval spawns a fresh daemon, keeps padi up, and brings the session back"
+      test: Same kill, recycle and pid assertions. The session now comes back by itself after the restart, so the scenario is renamed from "preserves the session", no longer presses the restore card, and asserts the workspace returns with the card not shown.
+  - id: revise-5e1e93e9f714250158f9
+    revisionId: revision-5e1e93e9f714250158f9
+    action: revised
+    status: landed
+    promise: Restart kaval brings the session back by itself after an earlier Restore
+    defectSurface: [session-restore, kaval-daemon]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-9447486f589d50da854c]
+    sameCodePathEvidence:
+      file: packages/tests/features/session-restore.feature
+      symbol: "Scenario: Restart kaval brings the session back by itself after an earlier Restore"
+      test: Same earlier Restore and Restart kaval steps. Restart kaval now restores the session by itself, so the scenario is renamed from "still offers the restore card", no longer presses the card, and asserts both workspaces return with the card not shown.
