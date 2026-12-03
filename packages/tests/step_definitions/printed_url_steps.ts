@@ -7,6 +7,7 @@
  */
 
 import * as assert from "node:assert";
+import type { Page } from "playwright";
 import { After, Then, When } from "@cucumber/cucumber";
 import {
   ACTIVE_TERMINAL,
@@ -433,5 +434,168 @@ Then(
       );
       await this.page.waitForTimeout(500);
     }
+  },
+);
+
+// ─── Hyperlinks (OSC 8): the address hides behind the text ───────────────────
+
+/** The made-up host a hyperlink scenario opens. Routed below, so the tab it
+ *  opens commits without leaving the machine. */
+const HYPERLINK_TEST_ORIGIN = "http://osc8.kolu-e2e.test";
+
+/** What a scenario's hyperlink clicks led to: every page the context opened
+ *  and every browser dialog the kolu page raised (each dismissed). xterm's
+ *  own OSC 8 default is a `confirm` box, so a dialog here is the defect. */
+interface HyperlinkWatch {
+  pages: Page[];
+  dialogs: string[];
+}
+const hyperlinkWatches = new WeakMap<KoluWorld, HyperlinkWatch>();
+
+async function hyperlinkWatch(world: KoluWorld): Promise<HyperlinkWatch> {
+  const known = hyperlinkWatches.get(world);
+  if (known) return known;
+  const watch: HyperlinkWatch = { pages: [], dialogs: [] };
+  hyperlinkWatches.set(world, watch);
+  world.context.on("page", (p) => watch.pages.push(p));
+  world.page.on("dialog", (d) => {
+    watch.dialogs.push(d.message());
+    void d.dismiss();
+  });
+  await world.context.route(`${HYPERLINK_TEST_ORIGIN}/**`, (route) =>
+    route.fulfill({ contentType: "text/plain", body: "kolu e2e hyperlink" }),
+  );
+  return watch;
+}
+
+When(
+  "I print a hyperlink to {string} reading {string}",
+  async function (this: KoluWorld, url: string, text: string) {
+    await hyperlinkWatch(this);
+    // The text goes in as two printf arguments, so the shell's echo of this
+    // command never holds it whole: the only place it reads whole is the
+    // link the program printed, which is what the click must land on.
+    const half = Math.ceil(text.length / 2);
+    await this.terminalRun(
+      `printf '\\033]8;;%s\\033\\\\%s%s\\033]8;;\\033\\\\\\n' '${url}' '${text.slice(0, half)}' '${text.slice(half)}'`,
+    );
+    await waitForBufferContains(this.page, text);
+  },
+);
+
+When(
+  "I hover the hyperlink text {string}",
+  async function (this: KoluWorld, text: string) {
+    const point = await resolveWebLinkPoint(this, text);
+    await this.page.mouse.move(point.x, point.y);
+    await this.waitForFrame();
+  },
+);
+
+When(
+  "I click the hyperlink text {string}",
+  async function (this: KoluWorld, text: string) {
+    const point = await resolveWebLinkPoint(this, text);
+    await this.page.mouse.move(point.x, point.y);
+    await this.waitForFrame();
+    await this.page.mouse.click(point.x, point.y);
+    await this.waitForFrame();
+  },
+);
+
+When(
+  "I cmd-click the hyperlink text {string}",
+  async function (this: KoluWorld, text: string) {
+    const point = await resolveWebLinkPoint(this, text);
+    await this.page.mouse.move(point.x, point.y);
+    await this.waitForFrame();
+    const popup = this.context.waitForEvent("page", {
+      timeout: FORWARD_TIMEOUT,
+    });
+    // MOD_KEY: the browser's open-in-new-tab convention, as for a printed URL.
+    await this.page.keyboard.down(MOD_KEY);
+    await this.page.mouse.click(point.x, point.y);
+    await this.page.keyboard.up(MOD_KEY);
+    this.externalPopup = await popup;
+    await this.waitForFrame();
+  },
+);
+
+Then(
+  "the link hover label should show {string}",
+  async function (this: KoluWorld, expected: string) {
+    const label = this.page.locator('[data-testid="link-hover-label"]');
+    await pollFor({
+      observe: async () =>
+        (await label.count()) === 0 ? null : await label.textContent(),
+      isDone: (shown) => shown === expected,
+      timeoutMs: POLL_TIMEOUT,
+      onTimeout: (last, ms) =>
+        new Error(
+          `The link hover label never showed ${JSON.stringify(expected)} within ${ms}ms; last=${JSON.stringify(last)}`,
+        ),
+    });
+  },
+);
+
+Then(
+  "the link hover label should not be shown",
+  async function (this: KoluWorld) {
+    await this.waitForFrame();
+    const count = await this.page
+      .locator('[data-testid="link-hover-label"]')
+      .count();
+    assert.strictEqual(count, 0, "the link hover label was shown");
+  },
+);
+
+Then(
+  "a new page should have opened for {string}",
+  async function (this: KoluWorld, expected: string) {
+    const watch = await hyperlinkWatch(this);
+    const want = new URL(expected).href;
+    await pollFor({
+      observe: () => Promise.resolve(watch.pages.map((p) => p.url())),
+      isDone: (urls) => urls.includes(want),
+      timeoutMs: FORWARD_TIMEOUT,
+      onTimeout: (last, ms) =>
+        new Error(
+          `No page opened at ${want} within ${ms}ms; pages opened: ${JSON.stringify(last)}`,
+        ),
+    });
+  },
+);
+
+Then(
+  "no browser dialog should have appeared",
+  async function (this: KoluWorld) {
+    const watch = await hyperlinkWatch(this);
+    assert.deepStrictEqual(
+      watch.dialogs,
+      [],
+      `a browser dialog appeared: ${JSON.stringify(watch.dialogs)}`,
+    );
+  },
+);
+
+/** How long a click that must open nothing is given to open something. A
+ *  link's open is synchronous with the click, so this is generous. */
+const NOTHING_OPENS_MS = 1_500;
+
+Then(
+  "nothing should have opened from the click",
+  async function (this: KoluWorld) {
+    const watch = await hyperlinkWatch(this);
+    await this.page.waitForTimeout(NOTHING_OPENS_MS);
+    assert.deepStrictEqual(
+      watch.pages.map((p) => p.url()),
+      [],
+      "a page opened",
+    );
+    assert.deepStrictEqual(watch.dialogs, [], "a browser dialog appeared");
+    const card = await this.page
+      .locator('[data-testid="printed-url-card"]')
+      .count();
+    assert.strictEqual(card, 0, "the printed-url card opened");
   },
 );
