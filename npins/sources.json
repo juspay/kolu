@@ -75,9 +75,9 @@
       },
       "branch": "master",
       "submodules": false,
-      "revision": "26ccaaf94ca733cd2d0d9eff834a1d38bdd3e62a",
-      "url": "https://github.com/juspay/odu/archive/26ccaaf94ca733cd2d0d9eff834a1d38bdd3e62a.tar.gz",
-      "hash": "sha256-2HkCF+IUSDDbQnHMT6Wv7pH9XsXvbFu/uw0jjkMfMHA="
+      "revision": "069accdb14201a5d96bd5451faa67bccbde635f0",
+      "url": "https://github.com/juspay/odu/archive/069accdb14201a5d96bd5451faa67bccbde635f0.tar.gz",
+      "hash": "sha256-SnMoPF0ds8gwOrR7Ent1bTtX+D13JTt0hpQRtYZBXDc="
     },
     "osfacts": {
       "type": "Git",
