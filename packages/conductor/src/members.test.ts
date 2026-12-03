@@ -73,6 +73,7 @@ const seeing = (
     agent?: string | null;
     foregroundShell?: boolean | null;
     worktree?: string;
+    kaval?: number | null;
   } = {},
 ) => ({
   ref,
@@ -88,6 +89,7 @@ const seeing = (
       ? null
       : { worktree: over.worktree, branch: "work", repo: "/repo" },
   pr: null,
+  kaval: over.kaval ?? null,
 });
 
 /** THE ONE CONVERSATION kolu holds for, and a body put in the way kolu puts
@@ -442,6 +444,7 @@ describe("what is worth waking the Conductor about", () => {
       spoken: true,
       ran: false,
       cut: null,
+      kaval: null,
     });
     expect(observed(restored, seeing(REF, "asking")).ring).toBeNull();
     // ... and a terminal that moved on while kolu was down still rings.
@@ -459,6 +462,7 @@ describe("what is worth waking the Conductor about", () => {
       spoken: true,
       ran: false,
       cut: null,
+      kaval: null,
     });
     expect(observed(restored, seeing(REF, "stopped")).ring).toBe("stopped");
   });
@@ -472,6 +476,7 @@ describe("what is worth waking the Conductor about", () => {
       spoken: false,
       ran: true,
       cut: null,
+      kaval: null,
     });
     expect(observed(restored, seeing(REF, "stopped")).ring).toBe("ready");
   });
@@ -558,6 +563,7 @@ describe("a terminal taken from under its agent, and given back", () => {
       spoken: true,
       ran: false,
       cut: "mid-turn",
+      kaval: null,
     });
     const read = step(restored, taken("cut-off"));
     expect(read.ring).toBeNull();
@@ -596,6 +602,115 @@ describe("a terminal taken from under its agent, and given back", () => {
     const gone = step(unbriefed, taken("cut-off"));
     expect(gone.entry.cut).toBe("idle");
     expect(step(gone.entry, seeing(REF, "fresh")).ring).toBe("ready");
+  });
+});
+
+describe("a terminal whose kaval was replaced under it (rule 9)", () => {
+  /** One reading and ITS WAKE DELIVERED, as the block above does. */
+  const step = (
+    entry: WatchEntry,
+    seen: ReturnType<typeof seeing>,
+  ): { entry: WatchEntry; ring: ConductorWakeLevel | null } => {
+    const read = observed(entry, seen);
+    return {
+      entry:
+        read.ring === null ? read.entry : { ...read.entry, told: read.ring },
+      ring: read.ring,
+    };
+  };
+  /** A briefed agent at work under kaval 1 — `told` null, mid-turn. */
+  const atWork = (): WatchEntry => {
+    const said = spokenTo(
+      observed(watchEntry(REF, "created"), seeing(REF, "working", { kaval: 1 }))
+        .entry,
+    );
+    return observed(said, seeing(REF, "working", { kaval: 1 })).entry;
+  };
+
+  it("a member at work, next seen RESUMING under another kaval, rings nothing — then resumed-mid-turn once", () => {
+    const was = atWork();
+    expect(was.told).toBeNull();
+    expect(was.kaval).toBe(1);
+    const coming = step(
+      was,
+      seeing(REF, "resuming", { agent: null, foregroundShell: true, kaval: 2 }),
+    );
+    expect(coming.ring).toBeNull();
+    expect(coming.entry.cut).toBe("mid-turn");
+    expect(coming.entry.kaval).toBe(2);
+    const back = step(coming.entry, seeing(REF, "working", { kaval: 2 }));
+    expect(back.ring).toBe("resumed-mid-turn");
+    expect(
+      observed(back.entry, seeing(REF, "working", { kaval: 2 })).ring,
+    ).toBeNull();
+  });
+
+  it("an idle member next seen stopped under another kaval is resumed-idle", () => {
+    const idle = step(atWork(), seeing(REF, "stopped", { kaval: 1 })).entry;
+    expect(idle.told).toBe("stopped");
+    const back = step(idle, seeing(REF, "stopped", { kaval: 2 }));
+    expect(back.ring).toBe("resumed-idle");
+  });
+
+  it("the same stamp twice changes nothing", () => {
+    const read = observed(atWork(), seeing(REF, "working", { kaval: 1 }));
+    expect(read.ring).toBeNull();
+    expect(read.entry.cut).toBeNull();
+  });
+
+  it("a member with no stamp yet takes the reading's, and no cut", () => {
+    const fresh = observed(
+      spokenTo(
+        observed(watchEntry(REF, "created"), seeing(REF, "working")).entry,
+      ),
+      seeing(REF, "working"),
+    ).entry;
+    expect(fresh.kaval).toBeNull();
+    const read = observed(fresh, seeing(REF, "working", { kaval: 5 }));
+    expect(read.entry.kaval).toBe(5);
+    expect(read.entry.cut).toBeNull();
+    expect(read.ring).toBeNull();
+  });
+
+  it("a reading with no stamp changes nothing", () => {
+    const read = observed(atWork(), seeing(REF, "working", { kaval: null }));
+    expect(read.entry.kaval).toBe(1);
+    expect(read.entry.cut).toBeNull();
+    expect(read.ring).toBeNull();
+  });
+
+  it("a member restored after a kolu-server restart behaves the same", () => {
+    const restored = restoredEntry({
+      name: "fix the parser",
+      agent: "claude-code",
+      told: null,
+      joined: "created",
+      spoken: true,
+      ran: true,
+      cut: null,
+      kaval: 1,
+    });
+    const coming = step(
+      restored,
+      seeing(REF, "resuming", { agent: null, foregroundShell: true, kaval: 2 }),
+    );
+    expect(coming.ring).toBeNull();
+    expect(coming.entry.cut).toBe("mid-turn");
+    expect(step(coming.entry, seeing(REF, "working", { kaval: 2 })).ring).toBe(
+      "resumed-mid-turn",
+    );
+  });
+
+  it("a cut a cut-off reading already set is kept when the stamp then changes", () => {
+    const gone = step(
+      atWork(),
+      seeing(REF, "cut-off", { agent: null, kaval: 1 }),
+    ).entry;
+    expect(gone.cut).toBe("mid-turn");
+    expect(gone.told).toBe("cut-off");
+    const back = step(gone, seeing(REF, "stopped", { kaval: 2 }));
+    expect(back.entry.cut).toBe("mid-turn");
+    expect(back.ring).toBe("resumed-mid-turn");
   });
 });
 
@@ -867,6 +982,7 @@ describe("how long a watched terminal has stood as it stands", () => {
       spoken: true,
       ran: false,
       cut: null,
+      kaval: null,
     });
 
   it("stamps the level a terminal ENTERED, and keeps the stamp while it stays there", () => {

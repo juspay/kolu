@@ -2549,6 +2549,7 @@ const storedWatch = (over: Partial<MemberWatch> = {}): MemberWatch => ({
   spoken: true,
   ran: false,
   cut: null,
+  kaval: null,
   ...over,
 });
 
@@ -2629,6 +2630,7 @@ const seeing = (
   level,
   foregroundShell: over.foregroundShell ?? null,
   git: over.git ?? null,
+  kaval: null,
 });
 
 /** WHAT THE FORGE SAYS about the work's branch, as padi's `pullRequest` stream

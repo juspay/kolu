@@ -87,6 +87,9 @@
 import type { PadiSurfaceClient } from "@kolu/padi-client/dial";
 import {
   type BranchCheckout,
+  type DaemonStatus,
+  encodeHostLocation,
+  LOCAL_LOCATION,
   type PadiRoster,
   type PadiTerminal,
   type PadiUrgency,
@@ -129,6 +132,7 @@ export interface ConductorWatcher {
 type Frame =
   | { readonly kind: "urgency"; readonly urgency: PadiUrgency }
   | { readonly kind: "roster"; readonly roster: PadiRoster }
+  | { readonly kind: "daemon"; readonly status: DaemonStatus }
   | {
       readonly kind: "record";
       readonly id: string;
@@ -154,11 +158,14 @@ type WatchFrame =
       readonly checkout: BranchCheckout;
     };
 
-/** Everything the fold needs, as the frames arrive — the two that are `null`
+/** Everything the fold needs, as the frames arrive — the three that are `null`
  *  until their first frame being exactly why nothing is reported before then. */
 interface Accumulated {
   urgency: PadiUrgency | null;
   roster: PadiRoster | null;
+  /** The host's kaval as padi last reported it — whose start stamp says WHICH
+   *  process every member's program lives in. */
+  daemon: DaemonStatus | null;
   readonly records: Map<string, PadiTerminal>;
 }
 
@@ -211,6 +218,15 @@ const hostViews = (
       padi.surface.roster.get(undefined),
       (roster): Frame => ({ kind: "roster", roster }),
     ),
+    // WHICH KAVAL. A terminal's program lives in one kaval process, and padi
+    // serves that process's start stamp: a member last seen under another
+    // stamp lost its program, whether or not this leg ever saw it parked.
+    Stream.map(
+      padi.surface.daemonStatus.get({
+        key: encodeHostLocation(LOCAL_LOCATION),
+      }),
+      (status): Frame => ({ kind: "daemon", status }),
+    ),
     ...watched.map((id) =>
       Stream.map(
         padi.surface.terminals.get({ key: id }),
@@ -223,14 +239,17 @@ const hostViews = (
     (): Accumulated => ({
       urgency: null,
       roster: null,
+      daemon: null,
       records: new Map(),
     }),
     (at, frame) => {
       if (frame.kind === "urgency") at.urgency = frame.urgency;
       else if (frame.kind === "roster") at.roster = frame.roster;
+      else if (frame.kind === "daemon") at.daemon = frame.status;
       else at.records.set(frame.id, frame.record);
-      const { urgency, roster } = at;
-      if (urgency === null || roster === null) return [at, []] as const;
+      const { urgency, roster, daemon } = at;
+      if (urgency === null || roster === null || daemon === null)
+        return [at, []] as const;
       // The ARM, and the only place one is chosen: padi's own word for whether
       // its roster is a census, read through the one fold both sides share,
       // and whether its attention fold is evidence yet (`settled: false`
@@ -248,6 +267,7 @@ const hostViews = (
               roster: new Set(roster.ids),
               urgency,
               records: at.records,
+              kaval: daemon.state === "connected" ? daemon.startedAt : null,
             }
           : { kind: "settling", host, hostName, watched };
       return [at, [view]] as const;

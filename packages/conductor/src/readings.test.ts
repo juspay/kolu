@@ -36,6 +36,8 @@ import {
 const HOST = "local";
 const PLANNER = "11111111-1111-4111-8111-111111111111";
 const SPLIT = "22222222-2222-4222-8222-222222222222";
+/** The start stamp of the host's kaval, as the leg reads it. */
+const KAVAL = 1_700_000_000_000;
 
 interface Over {
   parentId?: string;
@@ -173,6 +175,7 @@ const reading = (over: {
   urgency: { ...QUIET, ...over.urgency },
   roster: new Set(over.roster ?? over.watched),
   records: records(over.records ?? {}),
+  kaval: KAVAL,
 });
 
 describe("what a terminal is called", () => {
@@ -191,6 +194,20 @@ describe("what a terminal is called", () => {
 });
 
 describe("what a host's frames say about each watched terminal", () => {
+  it("carries the host's kaval stamp onto every reading", () => {
+    const seen = readingsOf(
+      reading({
+        watched: [SPLIT, PLANNER],
+        roster: [PLANNER],
+        records: { [PLANNER]: { shellInFront: true } },
+      }),
+    );
+    expect(seen.map((one) => [one.level, one.kaval])).toEqual([
+      ["gone", KAVAL],
+      ["shell", KAVAL],
+    ]);
+  });
+
   it("is GONE when the host's roster no longer has it", () => {
     const seen = readingsOf(reading({ watched: [SPLIT], roster: [] }));
     expect(seen.map((one) => one.level)).toEqual(["gone"]);
@@ -248,6 +265,7 @@ describe("what a host's frames say about each watched terminal", () => {
       watched: [SPLIT, PLANNER],
       urgency: QUIET,
       roster: new Set([SPLIT, PLANNER]),
+      kaval: KAVAL,
       records: new Map([
         [SPLIT, parked],
         [PLANNER, record({ asleep: true })],
@@ -379,6 +397,7 @@ describe("what a host's frames say about each watched terminal", () => {
         // branch, and the watch reads it once for the work.
         git: null,
         foregroundShell: null,
+        kaval: KAVAL,
         level: "asking",
       },
     ]);

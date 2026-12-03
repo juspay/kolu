@@ -75,6 +75,13 @@
  *   say clears it ({@link spokenTo}), and so does a prompt with no agent and
  *   nothing kolu is resuming — the terminal came back without its agent, which
  *   rings `exited` as any other agent's leaving does.
+ * - **A DIFFERENT KAVAL IS THE SAME LOSS (`kaval`, rule 9).** Every member
+ *   remembers the start stamp of the kaval it was last seen running under. A
+ *   live reading under another stamp means its program ended even if no
+ *   reading ever showed it parked — kolu parks and restores in one tick, and a
+ *   deploy restarts kolu-server too — so the loss is applied first, exactly as
+ *   a `cut-off` reading applies it (`cut` set if it was not, `ran` reset), and
+ *   the reading is then judged as any other. An unknown stamp proves nothing.
  * - **GONE rings only if an agent was ever seen.** Either way the member
  *   LEAVES the work: there is nothing left to watch.
  * - **A level equal to what we were told does not ring again.** This is what
@@ -169,6 +176,10 @@ export const MemberWatchSchema = Schema.Struct({
    *  (put to sleep, or cut off by a restart), until the Conductor has acted on
    *  it. `null`: nothing is owed. */
   cut: Schema.NullOr(Schema.Literals(["mid-turn", "idle"])),
+  /** The start stamp of the kaval this terminal was last seen running under,
+   *  or `null` before it has been seen under one. A different stamp on a live
+   *  reading means its program ended (rule 9). */
+  kaval: Schema.NullOr(Schema.Number),
 });
 export type MemberWatch = typeof MemberWatchSchema.Type;
 
@@ -218,7 +229,7 @@ export interface MemberState extends MemberWatch {
   readonly baselining: boolean;
 }
 
-/** A MEMBER'S SAVED HALF — the watch's own seven fields, and nothing else.
+/** A MEMBER'S SAVED HALF — the watch's own eight fields, and nothing else.
  *
  *  LISTED rather than subtracted. The row a member is held in carries the
  *  MODEL'S half too (`kolu-work`'s `work`, `role`, `joinedAt`), and a
@@ -237,6 +248,7 @@ export const saved = (member: MemberState): MemberWatch => ({
   spoken: member.spoken,
   ran: member.ran,
   cut: member.cut,
+  kaval: member.kaval,
 });
 
 /** A member's written half, as it stands the moment it joins: nothing is known
@@ -249,6 +261,7 @@ export const joinedWatch = (joined: WatchJoin): MemberWatch => ({
   spoken: false,
   ran: false,
   cut: null,
+  kaval: null,
 });
 
 /** A member just joined. If it was ADOPTED, the first reading is a baseline
@@ -370,6 +383,18 @@ const standsAs = (
   }
 };
 
+/** WHAT THE AGENT WAS DOING WHEN ITS TERMINAL WENT — rule 1's one decision,
+ *  shared by the reading that says so (`asleep` / `cut-off`) and the stamp
+ *  that proves it after the fact (rule 9). A mark already set is kept: by then
+ *  `told` has moved to the loss itself. */
+const cutWhenTaken = (member: MemberWatch): MemberCut => {
+  if (member.cut !== null) return member.cut;
+  return member.agent !== null &&
+    (member.told === null || member.told === "asking")
+    ? "mid-turn"
+    : "idle";
+};
+
 /** WHAT THE AGENT WAS DOING WHEN ITS TERMINAL WENT, after this reading — the
  *  `cut` rules in the header, in one place. Written once, when the terminal is
  *  put to sleep or cut off, and kept by a second such reading; cleared by real
@@ -379,11 +404,7 @@ const cutAfter = (member: MemberWatch, seen: WatchObservation): MemberCut => {
   switch (seen.level) {
     case "asleep":
     case "cut-off":
-      if (member.cut !== null) return member.cut;
-      return member.agent !== null &&
-        (member.told === null || member.told === "asking")
-        ? "mid-turn"
-        : "idle";
+      return cutWhenTaken(member);
     case "working":
     case "asking":
       return member.cut === "mid-turn" ? "mid-turn" : null;
@@ -392,6 +413,29 @@ const cutAfter = (member: MemberWatch, seen: WatchObservation): MemberCut => {
     default:
       return member.cut;
   }
+};
+
+/** RULE 9 — A DIFFERENT KAVAL IS A LOSS NOBODY HAD TO SEE. A live reading
+ *  under a kaval start stamp other than the one this member was last seen
+ *  under means every program it had ended, whether or not the watch ever read
+ *  the terminal parked (kolu now parks and restores in one tick, and a deploy
+ *  restarts kolu-server too). So the loss is applied FIRST, exactly as rule 1
+ *  applies it, and the reading is judged after. A dormant or gone reading
+ *  says the loss itself; an unknown stamp proves nothing. */
+const lostUnderOtherKaval = (
+  member: MemberWatch,
+  seen: WatchObservation,
+): MemberWatch => {
+  if (
+    seen.level === "asleep" ||
+    seen.level === "cut-off" ||
+    seen.level === "gone" ||
+    seen.kaval === null ||
+    member.kaval === null ||
+    member.kaval === seen.kaval
+  )
+    return member;
+  return { ...member, cut: cutWhenTaken(member), ran: false };
 };
 
 /**
@@ -418,14 +462,18 @@ export const observed = <M extends MemberState>(
   // a terminal that had one is the agent having exited — the thing its death
   // is worth reporting for.
   const agent = seen.agent ?? member.agent;
+  // Rule 9 first: a member whose kaval was replaced under it lost its agent.
+  const was = lostUnderOtherKaval(saved(member), seen);
   // A terminal just taken from under its agent has run nothing since.
   const taken = seen.level === "asleep" || seen.level === "cut-off";
   const moved: MemberWatch = {
-    ...saved(member),
+    ...was,
     name: named,
     agent,
-    ran: !taken && (member.ran || seen.foregroundShell === false),
-    cut: cutAfter(member, seen),
+    ran: !taken && (was.ran || seen.foregroundShell === false),
+    cut: cutAfter(was, seen),
+    // The reading's stamp is kept whenever it has one.
+    kaval: seen.kaval ?? was.kaval,
   };
   // WHEN THIS LEVEL BEGAN. The clock is read only where the level CHANGES,
   // which is the whole accuracy claim: a reading that says the same thing

@@ -27,6 +27,7 @@
 import { type PadiSurfaceClient, padiClientOver } from "@kolu/padi-client/dial";
 import {
   type BranchCheckout,
+  type DaemonStatus,
   type PadiRoster,
   type PadiTerminal,
   type PadiUrgency,
@@ -58,6 +59,13 @@ const BOX = "remote:box";
 const PLANNER = "11111111-1111-4111-8111-111111111111";
 const SPLIT = "22222222-2222-4222-8222-222222222222";
 const OTHER = "33333333-3333-4333-8333-333333333333";
+/** The start stamp of every fake host's kaval. */
+const KAVAL_STARTED = 1_700_000_000_000;
+const CONNECTED: DaemonStatus = {
+  state: "connected",
+  contractVersion: "test",
+  startedAt: KAVAL_STARTED,
+};
 
 const log = {
   debug() {},
@@ -153,6 +161,9 @@ interface FakePadi {
    *  the ids, one cell, which is what the watch reads to decide whether `gone`
    *  is a word it may use about this host. */
   readonly roster: Cell<PadiRoster>;
+  /** This host's kaval as padi reports it — the start stamp every member's
+   *  program lives under. */
+  readonly daemon: Cell<DaemonStatus>;
   /** What this host says about the branch it is asked about — the `pullRequest`
    *  stream, one cell for however many branches the test asks about (no test
    *  here asks about two). */
@@ -179,6 +190,8 @@ function fakePadi(
   holds: Record<string, { parentId?: string; intent?: string }>,
   options: {
     silentRoster?: boolean;
+    /** A host that has not published its kaval's status yet. */
+    silentDaemon?: boolean;
     settling?: boolean;
     census?: readonly string[];
   } = {},
@@ -191,6 +204,7 @@ function fakePadi(
   // is a padi that booted, adopted its terminals and said which, which is when
   // a reading means anything.
   const ids = options.census ?? [...records.keys()];
+  const daemon = cell<DaemonStatus>(CONNECTED);
   const roster = cell<PadiRoster>(
     options.settling === true
       ? { kind: "settling" }
@@ -204,6 +218,8 @@ function fakePadi(
     surfaceTag(padiSurfaceSibling.tagPrefix, member, verb);
   const handlers = {
     [at("urgency", "get")]: () => urgency.stream(),
+    [at("daemonStatus", "get")]: () =>
+      options.silentDaemon === true ? Stream.never : daemon.stream(),
     [at("roster", "get")]: () =>
       options.silentRoster === true ? Stream.never : roster.stream(),
     // COUNTED, NOT USED. The census rides the roster cell; a leg that read the
@@ -233,6 +249,7 @@ function fakePadi(
     client: padiClientOver(directDispatch({ handlers })).padi,
     urgency,
     roster,
+    daemon,
     pr,
     checkout,
     prAsked: () => prAsked,
@@ -240,6 +257,7 @@ function fakePadi(
     held: () =>
       urgency.held() +
       roster.held() +
+      daemon.held() +
       pr.held() +
       checkout.held() +
       [...records.values()].reduce((sum, one) => sum + one.held(), 0),
@@ -347,10 +365,10 @@ describe("the conductor's watch, as wiring", () => {
         // THE PARENT IS NOT READ. It is a terminal on this host and the
         // member's own `child-of` edge points at it, and it is not a member —
         // membership is stated now, so the ancestor walk that used to open a
-        // subscription per link has nothing to find out. Three standing reads:
-        // the urgency fold, the ROSTER (the standing and the census, one cell)
-        // and the one member's record.
-        expect(local.held()).toBe(3);
+        // subscription per link has nothing to find out. Four standing reads:
+        // the urgency fold, the ROSTER (the standing and the census, one cell),
+        // the kaval's status and the one member's record.
+        expect(local.held()).toBe(4);
         // And the `terminals` collection's KEYS are not among them: the two
         // halves of "is that id here?" ride one member, or a projection can
         // deliver them apart (#2376).
@@ -391,6 +409,43 @@ describe("the conductor's watch, as wiring", () => {
         expect(
           conductor.seen.filter((one) => one.host === BOX).at(-1)?.level,
         ).toBe("working");
+      });
+    } finally {
+      await watcher.dispose();
+    }
+  });
+
+  it("says nothing about a host whose KAVAL STATUS has not landed, and carries its stamp once it has", async () => {
+    // Which kaval a member lives under is part of every reading, so a leg
+    // whose daemon status has not arrived says nothing yet.
+    const quiet = fakePadi(
+      { [SPLIT]: { intent: "write the migration" } },
+      { silentDaemon: true },
+    );
+    const local = fakePadi({ [OTHER]: { intent: "the other one" } });
+    const fleet = fakeHosts({ [LOCAL]: local.client, [BOX]: quiet.client });
+    const conductor = fakeConductor([`${LOCAL}/${OTHER}`, `${BOX}/${SPLIT}`]);
+    const watcher = startConductorWatcher({
+      hosts: fleet.hosts,
+      conductor: conductor.host,
+      log,
+    });
+    local.urgency.set({ ...QUIET, workingIds: [OTHER] });
+    quiet.urgency.set({ ...QUIET, finishedIds: [SPLIT] });
+    try {
+      await vi.waitFor(() => {
+        const last = conductor.seen.at(-1);
+        expect(last?.terminalId).toBe(OTHER);
+        // The stamp of the kaval the member lives under rides the reading.
+        expect(last?.kaval).toBe(KAVAL_STARTED);
+        expect(quiet.held()).toBeGreaterThan(0);
+      });
+      expect(conductor.seen.some((one) => one.host === BOX)).toBe(false);
+      // A kaval that is not connected has no stamp to give.
+      local.daemon.set({ state: "dead" });
+      local.urgency.set({ ...QUIET, finishedIds: [OTHER] });
+      await vi.waitFor(() => {
+        expect(conductor.seen.at(-1)?.kaval).toBeNull();
       });
     } finally {
       await watcher.dispose();
@@ -605,9 +660,9 @@ describe("the conductor's watch, as wiring", () => {
     local.urgency.set({ ...QUIET, workingIds: [SPLIT] });
     await vi.waitFor(() => {
       expect(conductor.seen.length).toBeGreaterThan(0);
-      // The fold, the roster standing, and one record per MEMBER — two members
-      // of one work here, which is the shape a waterfall has.
-      expect(local.held()).toBe(4);
+      // The fold, the roster standing, the kaval's status, and one record per
+      // MEMBER — two members of one work here, which is the shape a waterfall has.
+      expect(local.held()).toBe(5);
     });
     await watcher.dispose();
     // One interrupt takes the legs and the host-map subscription with it: a
@@ -932,10 +987,10 @@ describe("the conductor's watch, as wiring", () => {
         conductor: conductor.host,
         log: loud,
       });
-      // Five standing reads: the fold, the roster, the member's record, the
-      // branch's pull request and where the branch is checked out.
+      // Six standing reads: the fold, the roster, the kaval's status, the
+      // member's record, the branch's pull request and where it is checked out.
       await vi.waitFor(() => {
-        expect(local.held()).toBe(5);
+        expect(local.held()).toBe(6);
       });
       local.pr.cut();
       return { errors, local, conductor, watcher, members, first };

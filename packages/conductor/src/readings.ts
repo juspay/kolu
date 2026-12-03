@@ -115,6 +115,10 @@ export interface HostReady extends HostLeg {
    *  leg was opened for: what a terminal is called, the repository it is in and
    *  the PR it carries are all read off it. */
   readonly records: ReadonlyMap<string, PadiTerminal>;
+  /** The start stamp of this host's kaval when padi reports it `connected`,
+   *  else `null` — the process every member's program lives in, copied onto
+   *  each reading. */
+  readonly kaval: number | null;
 }
 
 /** WHAT A TERMINAL IS CALLED, off its padi record: the name a person gave it,
@@ -338,7 +342,7 @@ export const readingsOf = (view: HostView): ReadonlyArray<WatchObservation> => {
   // its terminals. Not a guard that could be forgotten at a second call site —
   // the fields simply are not there to reach.
   if (view.kind !== "ready") return [];
-  const { host, hostName, urgency, roster, records } = view;
+  const { host, hostName, urgency, roster, records, kaval } = view;
   // padi's urgency cell, as the CLASSES `@kolu/padi-client/attention` names —
   // the one translation from `awaitingIds`/`finishedIds`/… to what those lists
   // mean. `liveIds` is kaval's byte-motion feed, which a watcher leg does not
@@ -369,6 +373,9 @@ export const readingsOf = (view: HostView): ReadonlyArray<WatchObservation> => {
       // no live arm to ask (a sleeping terminal has released its PTY) or a
       // record padi has not sampled a foreground for yet.
       foregroundShell: live?.foreground?.shell ?? null,
+      // WHICH KAVAL this host's terminals live in, on every reading — the
+      // members decide what a different one means.
+      kaval,
     };
     if (!roster.has(id)) {
       seen.push({ ...base, level: "gone" });
