@@ -29,14 +29,15 @@ import type {
   Asked,
   Chosen,
   Decision,
+  EventOf,
   KoluChoiceKey,
   Said,
   Work,
   WorkId,
   WorkMode,
 } from "kolu-work";
-import { WORK_MODES } from "kolu-work";
-import { createSignal, flush } from "solid-js";
+import { ABOUT_WORK, WORK_MODES } from "kolu-work";
+import { createSignal, createStore, flush } from "solid-js";
 import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -107,6 +108,7 @@ vi.mock("./useWorks", async () => {
 
 import { Shown } from "../ui/shown";
 import { forgetAskDraft } from "./drafts";
+import { createWorkRecord } from "./workRecord";
 import WorkQuestion from "./WorkQuestion";
 
 const ASK = "ask-1";
@@ -303,6 +305,31 @@ const settle = async (): Promise<void> => {
     await promise;
   }
 };
+
+/** A host whose list answers only when the test says so, counting the asks
+ *  that were interrupted instead of answered — how an ask that is replaced or
+ *  abandoned is observed. */
+function slowHost() {
+  const answers = new Map<string, (answer: unknown) => void>();
+  let interrupted = 0;
+  return {
+    reply: (harness: string) => {
+      const one = Promise.withResolvers<unknown>();
+      answers.set(harness, one.resolve);
+      return Effect.promise(() => one.promise).pipe(
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            interrupted += 1;
+          }),
+        ),
+      );
+    },
+    interrupted: () => interrupted,
+    answer: (harness: string, answer: unknown): void => {
+      answers.get(harness)?.(answer);
+    },
+  };
+}
 
 afterEach(() => {
   dispose?.();
@@ -685,6 +712,84 @@ describe("the model question", () => {
     await settle();
     expect(options(el, "ask-model")).toEqual(["gpt-5-codex"]);
   });
+
+  it("ends the ask a harness press replaces, and draws the new harness's list", async () => {
+    const slow = slowHost();
+    host.reply = slow.reply;
+    const el = mount(
+      workOf("now", [
+        koluAsked("ask-harness", "planner.harness"),
+        koluAsked("ask-model", "planner.model"),
+      ]),
+    );
+    await settle();
+
+    chip(el, "ask-harness", "claude").click();
+    flush();
+    expect(host.asked.map((one) => one.harness)).toEqual(["claude"]);
+
+    // A second harness, while the first harness's list is still on its way.
+    chip(el, "ask-harness", "codex").click();
+    flush();
+    slow.answer("codex", {
+      launch: { kind: "flag", flag: "--model" },
+      models: { kind: "listed", ids: ["gpt-5-codex"] },
+    });
+    await settle();
+
+    // The ask for claude was ended, not merely outrun.
+    expect(slow.interrupted()).toBe(1);
+    expect(host.asked.map((one) => one.harness)).toEqual(["claude", "codex"]);
+    expect(options(el, "ask-model")).toEqual(["gpt-5-codex"]);
+  });
+
+  it("does not draw an ended ask as the host failing to list", async () => {
+    const slow = slowHost();
+    host.reply = slow.reply;
+    const el = mount(
+      workOf("now", [
+        koluAsked("ask-harness", "planner.harness"),
+        koluAsked("ask-model", "planner.model"),
+      ]),
+    );
+    await settle();
+
+    chip(el, "ask-harness", "claude").click();
+    flush();
+    chip(el, "ask-harness", "codex").click();
+    flush();
+    await settle();
+
+    // The claude ask was ended and its interruption is not a list failure:
+    // the question is still asking, for the harness now on screen.
+    expect(slow.interrupted()).toBe(1);
+    expect(el.querySelector('[data-testid="conductor-ask-failed"]')).toBeNull();
+    expect(
+      el.querySelector('[data-testid="conductor-ask-waiting"]')?.textContent,
+    ).toContain("Asking what codex offers here…");
+  });
+
+  it("ends the ask its question's row leaves the screen with", async () => {
+    const slow = slowHost();
+    host.reply = slow.reply;
+    const el = mount(
+      workOf("now", [
+        koluAsked("ask-harness", "planner.harness"),
+        koluAsked("ask-model", "planner.model"),
+      ]),
+    );
+    await settle();
+
+    chip(el, "ask-harness", "claude").click();
+    flush();
+    expect(host.asked.map((one) => one.harness)).toEqual(["claude"]);
+
+    dispose?.();
+    dispose = undefined;
+    await settle();
+
+    expect(slow.interrupted()).toBe(1);
+  });
 });
 
 describe("a kolu built without agent-distro", () => {
@@ -815,5 +920,130 @@ describe("a form over a work that is read again", () => {
     expect(submit(el)).toBe(button);
     expect(recorded(el)).toEqual(said);
     expect(options(el, "w-plan")).toEqual(["Approve", "Ask for changes"]);
+  });
+
+  it("asks the host once for a model, however the work's timeline moves", async () => {
+    setListing({
+      kind: "available",
+      harnesses: [
+        { name: "claude", title: "Claude Code", version: "1.0" },
+        { name: "omp", title: "omp", version: "1.0" },
+      ],
+    });
+    // The planner's setup came in the request, already settled; only the
+    // implementor's is asked. The work lives on a remote host.
+    const fromRequest = (
+      id: string,
+      key: KoluChoiceKey,
+      value: string,
+    ): Decision => ({
+      ...koluAsked(id, key),
+      kind: "settled",
+      answer: {
+        how: "answered",
+        at: AT,
+        from: "request",
+        value,
+        chosen: "typed",
+      },
+    });
+    const base = workOf("now", [
+      fromRequest("p-harness", "planner.harness", "omp"),
+      fromRequest("p-model", "planner.model", "fable-5"),
+      koluAsked("ask-harness", "implementor.harness"),
+      koluAsked("ask-model", "implementor.model"),
+    ]);
+    // The mirror's store, and the one record every face reads off it — the
+    // real `createWorkRecord`, as the card hands the form.
+    const [held, setHeld] = createStore<{ work: Work }>({
+      work: {
+        ...base,
+        key: { ...base.key, host: "remote:build.example" },
+      },
+    });
+    const el = document.createElement("div");
+    document.body.append(el);
+    root = el;
+    dispose = render(() => {
+      const record = createWorkRecord(() => held.work);
+      return (
+        <Shown value={() => true}>
+          <WorkQuestion
+            work={record()}
+            id="branch:remote:build.example/src/now"
+            ask={ASK}
+            from="card"
+          />
+        </Shown>
+      );
+    }, el);
+    await settle();
+    chip(el, "ask-harness", "omp").click();
+    await settle();
+    expect(host.asked).toEqual([{ harness: "omp", cwd: REPO }]);
+    expect(options(el, "ask-model")).toEqual(["sonnet-4", "opus-4.9"]);
+
+    // From here the host is slow, so a re-ask would be a visible wait.
+    host.reply = slowHost().reply;
+    const seen = () => ({
+      asked: host.asked.length,
+      options: options(el, "ask-model"),
+      waiting:
+        el.querySelector('[data-testid="conductor-ask-waiting"]')
+          ?.textContent ?? null,
+      staysOpen:
+        el.querySelector('[data-testid="conductor-ask-stays-open"]')
+          ?.textContent ?? null,
+    });
+    const quiet = {
+      asked: 1,
+      options: ["sonnet-4", "opus-4.9"],
+      waiting: null,
+      staysOpen: null,
+    };
+    /** One timeline event — nothing about the question, which is the point. */
+    const fileEvent = (n: number): EventOf<"file"> => ({
+      at: AT,
+      by: "agent",
+      about: ABOUT_WORK,
+      kind: "file",
+      path: `.waterfall/note-${n}.md`,
+    });
+    const append = (n: number): void => {
+      setHeld((draft) => {
+        (draft.work.events as Work["events"][number][]).push(fileEvent(n));
+      });
+      flush();
+    };
+
+    append(1);
+    expect(seen()).toEqual(quiet);
+    append(2);
+    expect(seen()).toEqual(quiet);
+    append(3);
+    expect(seen()).toEqual(quiet);
+  });
+
+  it("asks the host once when the record is handed over fresh", async () => {
+    const { el, reread } = mountLive(
+      workOf("now", [
+        koluAsked("ask-harness", "implementor.harness"),
+        koluAsked("ask-model", "implementor.model"),
+      ]),
+    );
+    await settle();
+    chip(el, "ask-harness", "claude").click();
+    await settle();
+    expect(host.asked).toEqual([{ harness: "claude", cwd: REPO }]);
+    expect(options(el, "ask-model")).toEqual(["sonnet-4", "opus-4.9"]);
+
+    host.reply = slowHost().reply;
+    reread();
+
+    expect(host.asked).toHaveLength(1);
+    expect(options(el, "ask-model")).toEqual(["sonnet-4", "opus-4.9"]);
+    expect(
+      el.querySelector('[data-testid="conductor-ask-waiting"]'),
+    ).toBeNull();
   });
 });

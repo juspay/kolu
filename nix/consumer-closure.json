@@ -1319,7 +1319,7 @@
       "dir": "osfacts-client",
       "pin": {
         "name": "osfacts",
-        "revision": "a91cd2acdb000bb27784919a996f5d779450ac0b",
+        "revision": "8e083b733583f9f587d9493af6009e831ad19f8e",
         "subdir": "client-ts"
       },
       "vendored": true,

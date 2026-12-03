@@ -25,7 +25,7 @@
  * invocation.
  */
 
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { agentBinDir } from "@kolu/agent-distro/bundle";
 import {
@@ -50,6 +50,11 @@ import { cleanEnv } from "kolu-pty";
 import { log } from "../log.ts";
 import { terminalShellEnv } from "../ptyHost/index.ts";
 import { ShellEnvUnreadable } from "../ptyHost/shellEnv.ts";
+import {
+  endProcessGroup,
+  GROUP_GRACE_MS,
+  GROUP_KILL_MS,
+} from "../processGroup.ts";
 import { agentDistroSettingStore, assessAgentDistro } from "./agentDistro.ts";
 import { AgentPackageUnreadable, packageAnswers } from "./onHost.ts";
 
@@ -70,13 +75,19 @@ const HERE = "this host";
  *  log file that outlives the question is a leak with no reader. */
 const OUTPUT_CAP = 2_000;
 
+/** How much of a run's own output kolu buffers before it stops the run: the
+ *  picker answers with one JSON object, and a run past this is a runaway
+ *  rather than an answer. */
+const STREAM_CAP = 16 * 1024 * 1024;
+
 const capOutput = (text: string): string =>
   text.length <= OUTPUT_CAP
     ? text
     : `${text.slice(0, OUTPUT_CAP)}… (${text.length} characters in all)`;
 
 /** `harness`'s models on this host, asked from `cwd` in the environment a new
- *  terminal there gets. */
+ *  terminal there gets. Interrupting the Effect — the caller withdrew the
+ *  question — ends the list run and what it started, and is not a failure. */
 export const listAgentModels = (input: {
   readonly harness: string;
   readonly cwd: string;
@@ -111,12 +122,13 @@ export const listAgentModels = (input: {
       ),
     );
     return yield* Effect.tryPromise({
-      try: () =>
+      try: (signal) =>
         runAgentModels({
           bundle: assessed.layer.bundle,
           cwd: input.cwd,
           env,
           harness: input.harness,
+          signal,
         }),
       catch: (err: unknown) => err,
     });
@@ -159,8 +171,19 @@ function cannotAsk(bundle: string): string | undefined {
     : undefined;
 }
 
+/** A list run the caller withdrew — not a failure of the host: nothing is
+ *  logged and no `Unavailable` is built. The Effect that asked is already
+ *  interrupted, so this value never reaches a person. */
+class Withdrawn extends Error {
+  override readonly name = "Withdrawn";
+}
+
 /** ONE RUN of `bundle`'s picker with `args` — its answer, read by `parse`, or
- *  `Unavailable` with the words the run failed in. */
+ *  `Unavailable` with the words the run failed in. The run leads its own
+ *  session, so a timeout or a caller's withdrawal (`signal`) ends it and what
+ *  it started through the one SIGTERM→SIGKILL ladder
+ *  ({@link endProcessGroup}); a run the caller withdrew is not a failure and
+ *  is never logged as one. */
 function askPackage<A, E extends Error>(input: {
   readonly bundle: string;
   readonly args: readonly string[];
@@ -170,6 +193,7 @@ function askPackage<A, E extends Error>(input: {
   readonly timeoutMs: number;
   readonly parse: (stdout: string) => A;
   readonly Unavailable: new (fields: { harness: string; why: string }) => E;
+  readonly signal?: AbortSignal;
 }): Promise<A> {
   const { harness, Unavailable } = input;
   const said = `agent-distro ${input.args.join(" ")}`;
@@ -179,32 +203,115 @@ function askPackage<A, E extends Error>(input: {
   const command = join(agentBinDir(input.bundle), "agent-distro");
   const mlog = log.child({ harness, cwd: input.cwd, args: input.args });
   const { promise, resolve, reject } = Promise.withResolvers<A>();
-  execFile(
-    command,
-    [...input.args],
-    {
-      cwd: input.cwd,
-      env: input.env,
-      timeout: input.timeoutMs,
-      maxBuffer: 16 * 1024 * 1024,
-    },
-    (err, stdout, stderr) => {
-      if (err !== null) {
-        const words = capOutput(stderr.trim());
-        mlog.warn({ err, stderr: words }, `${said} failed`);
+  // DETACHED: its own session, so the ladder ends what a harness's own list
+  // command started too — killing the direct child alone would leave that
+  // running.
+  const child = spawn(command, [...input.args], {
+    cwd: input.cwd,
+    env: input.env,
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
+  });
+  const group = endProcessGroup(child);
+  const stdout: Buffer[] = [];
+  const stderr: Buffer[] = [];
+  let stdoutBytes = 0;
+  let stderrBytes = 0;
+  let flooded = false;
+  let settled = false;
+  let timedOut = false;
+  const timers: NodeJS.Timeout[] = [];
+  const later = (ms: number, act: () => void): void => {
+    timers.push(setTimeout(act, ms));
+  };
+  const tookTooLong = (): void => {
+    const why = `${said} did not answer within ${input.timeoutMs / 1000}s`;
+    mlog.warn({ why }, `${said} failed`);
+    reject(new Unavailable({ harness, why }));
+  };
+  /** ANSWER ONCE, and leave nothing behind: every timer cleared, the group
+   *  gone (a command can outlive the leader it was started by). */
+  const finish = (act: () => void): void => {
+    if (settled) return;
+    settled = true;
+    for (const timer of timers) clearTimeout(timer);
+    input.signal?.removeEventListener("abort", stop);
+    group.kill();
+    act();
+  };
+  const stop = (): void => {
+    // NOBODY IS WAITING for this answer any more — the harness changed in the
+    // form, the tab closed — so the group is not asked politely first and
+    // this is not a failure of the host.
+    finish(() => reject(new Withdrawn(`${said} was withdrawn`)));
+  };
+  child.stdout?.on("data", (chunk: Buffer) => {
+    stdoutBytes += chunk.length;
+    if (stdoutBytes > STREAM_CAP) {
+      flooded = true;
+      group.stop();
+      return;
+    }
+    stdout.push(chunk);
+  });
+  child.stderr?.on("data", (chunk: Buffer) => {
+    stderrBytes += chunk.length;
+    if (stderrBytes > STREAM_CAP) {
+      flooded = true;
+      group.stop();
+      return;
+    }
+    stderr.push(chunk);
+  });
+  child.on("error", (err) => {
+    finish(() => {
+      mlog.warn({ err }, `${said} failed`);
+      reject(
+        new Unavailable({ harness, why: `${said} failed: ${err.message}` }),
+      );
+    });
+  });
+  child.on("close", (code, signal) => {
+    finish(() => {
+      if (timedOut) {
+        tookTooLong();
+        return;
+      }
+      if (flooded) {
+        mlog.error(
+          { bytes: Math.max(stdoutBytes, stderrBytes) },
+          `${said} printed more than kolu reads`,
+        );
         reject(
           new Unavailable({
             harness,
-            why: words === "" ? `${said} failed: ${err.message}` : words,
+            why: `${said} printed more than kolu reads`,
           }),
         );
         return;
       }
+      if (signal !== null || code !== 0) {
+        const words = capOutput(Buffer.concat(stderr).toString("utf8").trim());
+        mlog.warn({ code, signal, stderr: words }, `${said} failed`);
+        reject(
+          new Unavailable({
+            harness,
+            why:
+              words === ""
+                ? `${said} failed: ${
+                    signal !== null ? `stopped by ${signal}` : `exited ${code}`
+                  }`
+                : words,
+          }),
+        );
+        return;
+      }
+      const printed = Buffer.concat(stdout).toString("utf8");
       try {
-        resolve(input.parse(stdout));
+        resolve(input.parse(printed));
       } catch (parseErr) {
         mlog.error(
-          { err: parseErr, stdout: capOutput(stdout) },
+          { err: parseErr, stdout: capOutput(printed) },
           `${said} printed something kolu cannot read`,
         );
         reject(
@@ -214,8 +321,17 @@ function askPackage<A, E extends Error>(input: {
           }),
         );
       }
-    },
-  );
+    });
+  });
+  later(input.timeoutMs, () => {
+    timedOut = true;
+    group.stop();
+    // The call answers even if the group never closes: SIGKILL has been asked
+    // for by then, and a caller waiting on a kernel is owed the words.
+    later(GROUP_GRACE_MS + GROUP_KILL_MS, () => finish(tookTooLong));
+  });
+  if (input.signal?.aborted) stop();
+  else input.signal?.addEventListener("abort", stop, { once: true });
   return promise;
 }
 
@@ -225,12 +341,14 @@ function askPackage<A, E extends Error>(input: {
  *  makes is never run. The invocation, apart from the readiness and the
  *  environment that decide which package and how it runs, so it can be run
  *  against any package — a stand-in (`@kolu/agent-distro/testing`'s
- *  `standInModels`) or a real one. */
+ *  `standInModels`) or a real one. Aborting `signal` ends the run and what it
+ *  started, and is not a failure. */
 export function runAgentModels(input: {
   readonly bundle: string;
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
   readonly harness: string;
+  readonly signal?: AbortSignal;
 }): Promise<AgentModels> {
   return askPackage({
     ...input,
