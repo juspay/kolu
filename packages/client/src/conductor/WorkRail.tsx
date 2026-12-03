@@ -3,9 +3,12 @@
  *  every work is doing and jump between them without going back.
  *
  *  IT STAYS IN PLACE AND SCROLLS BY ITSELF. The works that need you are pinned
- *  at its top, each with how long it has waited, and the other groups scroll
- *  under them. Each group's heading counts its works; Finished folds, on the
- *  same switch the overview's Finished list uses.
+ *  at its top, each with how long it has waited, and — under them — one row
+ *  saying how many decisions made for you have not been read, which goes back
+ *  to all the works and scrolls the “Decided for you” group into view. The
+ *  other groups scroll under the pinned box. Each group's heading counts its
+ *  works; Finished folds, on the same switch the overview's Finished list
+ *  uses.
  *
  *  A WORK'S ENTRY is two lines: the repository's monogram, the title and how
  *  long the work has stood where it is — the Dock's violet wait chip while it
@@ -48,9 +51,11 @@ import {
   isPicked,
   pickedWork,
   pickWork,
+  showDecided,
   toggleFinished,
   unpickWork,
 } from "./workListing";
+import { useUnreadDecisions } from "./useWorks";
 import { WAITER_INK, WORK_DOT, workWhere } from "./workReadings";
 
 /** The sidebar's own width, remembered per device. */
@@ -283,6 +288,10 @@ const WorkRail: Component<{ groups: RailGroups }> = (props) => {
     setHost(nav.parentElement);
   });
   const resize = createWidthDrag(SIDEBAR_WIDTH, host);
+  /** WHAT WAS DECIDED FOR YOU AND NOT READ — the pinned box's second row, and
+   *  the same reading the Conductor tab's quiet mark takes. */
+  const unread = useUnreadDecisions();
+  const toRead = () => unread().length;
   return (
     <nav
       ref={nav}
@@ -321,14 +330,36 @@ const WorkRail: Component<{ groups: RailGroups }> = (props) => {
           </button>
         </Show>
       </div>
-      {/* PINNED: what needs you never scrolls away. Its own scroll only when
-          it alone would fill the sidebar. */}
-      <Show when={props.groups.waiting.length > 0}>
+      {/* PINNED: what needs you never scrolls away — and, under it, what was
+          decided for you and not read, which is the next thing a person
+          coming back looks for. Its own scroll only when the box alone would
+          fill the sidebar. */}
+      <Show when={props.groups.waiting.length > 0 || toRead() > 0}>
         <div
           data-testid="works-rail-pinned"
           class="max-h-[50%] shrink-0 overflow-y-auto border-b border-edge px-1.5 py-3"
         >
-          <Group group="waiting" name="Needs you" rows={props.groups.waiting} />
+          <Show when={props.groups.waiting.length > 0}>
+            <Group
+              group="waiting"
+              name="Needs you"
+              rows={props.groups.waiting}
+            />
+          </Show>
+          <Show when={toRead() > 0}>
+            <button
+              type="button"
+              data-testid="works-rail-decided"
+              title="Decided for you, not read yet"
+              class="flex w-full cursor-pointer items-baseline justify-between gap-1 rounded-md px-2 py-1 text-start text-[0.72rem] text-fg-2 hover:bg-surface-2"
+              onClick={showDecided}
+            >
+              <span>Decided for you</span>
+              <span class="rounded-full border border-edge px-1 text-[0.6rem] text-fg-3 tabular-nums">
+                {toRead()} to read
+              </span>
+            </button>
+          </Show>
         </div>
       </Show>
       <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden px-1.5 py-3">

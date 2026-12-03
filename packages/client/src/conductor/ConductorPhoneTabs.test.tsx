@@ -22,7 +22,13 @@ const AT = "2026-11-16T01:00:00.000Z";
 const needs = vi.hoisted((): { value: Accessor<ReadonlyArray<NeedsYou>> } => ({
   value: () => [],
 }));
-vi.mock("./useWorks", () => ({ useNeedsYou: () => needs.value }));
+const unread = vi.hoisted((): { value: Accessor<ReadonlyArray<unknown>> } => ({
+  value: () => [],
+}));
+vi.mock("./useWorks", () => ({
+  useNeedsYou: () => needs.value,
+  useUnreadDecisions: () => unread.value,
+}));
 // Nothing is proposed, so the Chat tab counts nothing: the Work tab's count
 // is what moves here.
 vi.mock("./memory/useMemory", () => ({ useMemoryNeed: () => () => undefined }));

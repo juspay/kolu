@@ -38,7 +38,7 @@ import {
 } from "solid-js";
 import { MEMBERSHIP_BOUND_MS } from "../useDeepLinks";
 import { layoutMode } from "../useMobile";
-import { askFromWelcome } from "./drafts";
+import { putDraftInComposer } from "./drafts";
 import { helpSheet } from "./helpContent";
 import { setPhoneView } from "./phoneView";
 import { useNeedsYou, useWorks, useWorkSplit } from "./useWorks";
@@ -169,7 +169,7 @@ const Welcome: Component = () => {
     // the draft of a chat that is not on screen would be a press with no
     // answer. Show the chat, then put the words in it.
     if (layoutMode() === "phone") setPhoneView("chat");
-    askFromWelcome(text);
+    putDraftInComposer(text);
   };
   return (
     <div data-testid="work-column-empty" class="max-w-[36rem]">

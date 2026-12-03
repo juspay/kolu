@@ -17,26 +17,28 @@ const [composerText, setComposerText] = createSignal("");
 
 export { composerText, setComposerText };
 
-/** THE WELCOME'S ASK — a REQUEST the composer answers, not a word in its box.
- *  The welcome lives in the works column and cannot write the composer's
- *  caret or reach its element; the composer is the one place that owns both.
- *  `seq` makes a second press of the same example a new request. */
-export interface WelcomeAsk {
+/** A REQUEST TO PUT A DRAFT IN THE COMPOSER — not a word in its box. Several
+ *  faces that are not the composer ask for it: the welcome's examples, and an
+ *  item of “Decided for you” asking for a reverse or a follow-up. The composer
+ *  is the one place that owns the caret and the element. `seq` makes a second
+ *  press of the same request a new one. */
+export interface ComposerDraftRequest {
   readonly text: string;
   readonly seq: number;
 }
 
-const [welcomeAsk, setWelcomeAsk] = createSignal<WelcomeAsk | null>(null);
+const [composerDraftRequest, setComposerDraftRequest] =
+  createSignal<ComposerDraftRequest | null>(null);
 
-export { welcomeAsk };
+export { composerDraftRequest };
 
-let welcomeAsks = 0;
+let draftRequests = 0;
 
-/** PUT AN EXAMPLE REQUEST IN THE BOX, caret at its end, and send nothing —
- *  the composer does the writing (`ConductorComposer`). */
-export function askFromWelcome(text: string): void {
-  welcomeAsks += 1;
-  setWelcomeAsk({ text, seq: welcomeAsks });
+/** PUT A DRAFT IN THE BOX, caret at its end, and send nothing — the composer
+ *  does the writing (`ConductorComposer`). */
+export function putDraftInComposer(text: string): void {
+  draftRequests += 1;
+  setComposerDraftRequest({ text, seq: draftRequests });
 }
 
 /** One file in the draft: what the wire will take, the bytes this browser is

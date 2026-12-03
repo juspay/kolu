@@ -14,6 +14,9 @@
 import { Option } from "effect";
 import type { MadeForYou } from "kolu-work";
 import { type Component, createMemo, createSignal, For, Show } from "solid-js";
+import { aboutWork, showAllChat } from "./chatScope";
+import { putDraftInComposer } from "./drafts";
+import { setPhoneView } from "./phoneView";
 import { useConductor } from "./useConductor";
 import { useWorkAt } from "./useWorks";
 import { clockOf, outcomeWords } from "./workReadings";
@@ -127,7 +130,7 @@ const DecidedRow: Component<{
           </Show>
         </div>
       </Show>
-      <div class="ps-3">
+      <div class="flex flex-wrap gap-2 ps-3">
         <button
           type="button"
           data-testid={
@@ -145,6 +148,47 @@ const DecidedRow: Component<{
           }
         >
           {props.item.read.kind === "unread" ? "Mark read" : "Mark unread"}
+        </button>
+        {/* REVERSE asks the Conductor for something else on the SAME work —
+            only while it is in progress, because there is nothing left to
+            change on a finished one. It points the chat at the work and puts
+            the words in the box; nothing is sent. */}
+        <Show when={props.item.open}>
+          <button
+            type="button"
+            data-testid="decided-reverse"
+            title="Tell the Conductor you want something else. Nothing is sent until you press Send."
+            class="cursor-pointer text-[0.62rem] text-accent hover:underline"
+            onClick={() => {
+              aboutWork(props.item.work);
+              putDraftInComposer(
+                `About “${props.item.label}” on this work: while I was away, “${props.item.picked}” was decided for me. I want this instead: `,
+              );
+            }}
+          >
+            Reverse…
+          </button>
+        </Show>
+        {/* FOLLOW UP asks for a NEW piece of work about it, on any work — the
+            whole chat, because the request is not about this one. */}
+        <button
+          type="button"
+          data-testid="decided-follow-up"
+          title="Draft a request for a new piece of work about this. Nothing is sent until you press Send."
+          class="cursor-pointer text-[0.62rem] text-accent hover:underline"
+          onClick={() => {
+            showAllChat();
+            setPhoneView("chat");
+            const because = Option.match(props.item.because, {
+              onNone: () => "",
+              onSome: (text) => ` (${text})`,
+            });
+            putDraftInComposer(
+              `Start a new piece of work that follows up on «${props.item.title}». There, “${props.item.label}: ${props.item.picked}” was decided for me${because} What I want done: `,
+            );
+          }}
+        >
+          Follow up…
         </button>
       </div>
     </li>

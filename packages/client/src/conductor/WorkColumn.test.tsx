@@ -21,7 +21,7 @@ import {
   type WorkId,
   type WorkRow,
 } from "kolu-work";
-import { composerText, setComposerText, welcomeAsk } from "./drafts";
+import { composerText, composerDraftRequest, setComposerText } from "./drafts";
 import { helpSheet } from "./helpContent";
 import { Shown } from "../ui/shown";
 import WorkColumn from "./WorkColumn";
@@ -40,6 +40,8 @@ vi.mock("./useWorks", async () => {
   return {
     useWorks: () => mirror.works,
     useNeedsYou: () => mirror.needs,
+    useMadeForYou: () => () => [],
+    useUnreadDecisions: () => () => [],
     useWorkSplit: () => ({
       live: () => inProgress(mirror.works()),
       done: () => finished(mirror.works()),
@@ -155,7 +157,7 @@ describe("the works column with nothing in progress", () => {
     // The works panel cannot write the box (the composer owns it); it
     // publishes this request, and the composer's own test proves it writes
     // the words and puts the caret after them.
-    expect(welcomeAsk()?.text).toBe(words);
+    expect(composerDraftRequest()?.text).toBe(words);
     expect(composerText()).toBe("");
   });
 

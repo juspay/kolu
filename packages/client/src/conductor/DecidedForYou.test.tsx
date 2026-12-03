@@ -34,7 +34,7 @@ vi.mock("./useWorks", () => ({
   useWorkAt: () => undefined,
 }));
 vi.mock("./useConductor", () => ({ useConductor: () => verbs }));
-vi.mock("./workListing", () => ({ showWork: vi.fn() }));
+vi.mock("./workListing", () => ({ showWork: vi.fn(), decidedWanted: () => 0 }));
 
 const at = (minute: number): string =>
   new Date(Date.UTC(2026, 10, 20, 22, minute)).toISOString();

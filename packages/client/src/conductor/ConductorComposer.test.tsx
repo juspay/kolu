@@ -45,7 +45,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FleetTerminalRow } from "../palette/fleetTerminals";
 import { aboutWork, showAllChat } from "./chatScope";
 import {
-  askFromWelcome,
+  putDraftInComposer,
   completionOpen,
   composerText,
   setComposerText,
@@ -448,7 +448,7 @@ describe("the welcome's example ask", () => {
   it("writes the words into the box, caret after them, and sends nothing", () => {
     const text = "Plan and build a dark mode toggle";
     const { box } = mount("");
-    askFromWelcome(text);
+    putDraftInComposer(text);
     flush();
 
     expect(box.value).toBe(text);

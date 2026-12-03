@@ -189,3 +189,15 @@ export function showWork(id: WorkId, ask: string | null = null): void {
   pickWork(id);
   setWanted({ id, ask, seq });
 }
+
+/** A REQUEST TO BRING “DECIDED FOR YOU” INTO VIEW — a counter, so asking
+ *  twice scrolls twice. The board's own group answers it, because nothing
+ *  else knows where the group is; the request goes back to all the works
+ *  first, since a picked work takes the board down. */
+const [decidedWanted, setDecidedWanted] = createSignal(0);
+export { decidedWanted };
+
+export function showDecided(): void {
+  unpickWork();
+  setDecidedWanted((was) => was + 1);
+}

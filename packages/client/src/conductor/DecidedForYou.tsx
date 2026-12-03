@@ -12,16 +12,35 @@
  *  an empty board still shows what was decided while away.
  */
 
-import { type Component, createMemo, createSignal, For, Show } from "solid-js";
+import {
+  type Component,
+  createEffect,
+  createMemo,
+  createSignal,
+  For,
+  Show,
+} from "solid-js";
 import type { WorkId } from "kolu-work";
 import DecidedRow from "./DecidedRow";
 import { useConductor } from "./useConductor";
 import { useMadeForYou } from "./useWorks";
+import { decidedWanted } from "./workListing";
 
 const DecidedForYou: Component = () => {
   const made = useMadeForYou();
-  const conductor = useConductor();
   const [readOpen, setReadOpen] = createSignal(false);
+  /** THE GROUP'S OWN ELEMENT — what the rail's row scrolls to. A ref rather
+   *  than a query: the request is answered where the group is. */
+  let section: HTMLElement | undefined;
+  createEffect(
+    () => decidedWanted(),
+    (seq) => {
+      if (seq === 0) return;
+      requestAnimationFrame(() =>
+        section?.scrollIntoView?.({ block: "nearest" }),
+      );
+    },
+  );
   const unread = createMemo(() =>
     made().filter((one) => one.read.kind === "unread"),
   );
@@ -29,7 +48,9 @@ const DecidedForYou: Component = () => {
     made().filter((one) => one.read.kind === "read"),
   );
   /** MARK ALL READ — one call per work that has unread rows, so a work is
-   *  written once however many of its decisions are in the list. */
+   *  written once however many of its decisions are in the list. The verb is
+   *  reached HERE rather than at mount, so a board with nothing to read does
+   *  not subscribe to the conversation. */
   const markAll = (): void => {
     const byWork = new Map<WorkId, string[]>();
     for (const one of unread()) {
@@ -37,6 +58,7 @@ const DecidedForYou: Component = () => {
       if (ids === undefined) byWork.set(one.work, [one.decision]);
       else ids.push(one.decision);
     }
+    const conductor = useConductor();
     for (const [work, ids] of byWork) {
       const [first, ...rest] = ids;
       if (first !== undefined) {
@@ -46,7 +68,7 @@ const DecidedForYou: Component = () => {
   };
   return (
     <Show when={made().length > 0}>
-      <section data-testid="decided-for-you" class="mb-4">
+      <section ref={section} data-testid="decided-for-you" class="mb-4">
         <div class="mb-1.5 flex items-baseline justify-between gap-2">
           <h3 class="m-0 font-mono text-[0.58rem] uppercase tracking-[0.12em] text-fg-3">
             Decided for you

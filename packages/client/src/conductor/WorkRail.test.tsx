@@ -64,6 +64,7 @@ vi.mock("./workFacts", async () => {
 vi.mock("./MemberPip", () => ({
   default: () => <span data-testid="member-pip-stub" />,
 }));
+vi.mock("./useWorks", () => ({ useUnreadDecisions: () => () => [] }));
 vi.mock("../ui/shown", async (actual) => ({
   ...(await actual<typeof import("../ui/shown")>()),
   useShownClock: () => () => NOW,
