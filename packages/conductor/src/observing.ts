@@ -553,25 +553,22 @@ export const observing = (deps: {
         // BACK TO WORKING WITHDRAWS WHAT IT WAS GOING TO SAY.
         if (one.level === "working" && !deps.handoverHeld(one.ref))
           deps.withdraw(one.ref);
+        const record = (level: ConductorWakeEvent["level"]): void => {
+          work = Option.match(ringEvent(one.ref, level, stamp), {
+            onNone: () => work,
+            onSome: (event) => recordEvent(work, event),
+          });
+        };
         // ONE LOSS, ONE RECORD, however kolu learned of it: a loss the watch
         // read off the kaval stamp (or a `resuming` nothing had marked) is the
         // `cut-off` a parked reading would have rung, so the timeline says it
         // the same way — and the holder lets go of the work the same way.
-        if (sighting.lost)
-          work = Option.match(ringEvent(one.ref, "cut-off", stamp), {
-            onNone: () => work,
-            onSome: (event) => recordEvent(work, event),
-          });
+        if (sighting.lost) record("cut-off");
         // A RING IS RECORDED WHEN IT IS NEW: the level moved, or a loss made a
         // level that did not move news again (`working` under one kaval, then
         // `working` under the next).
-        if ((changed || sighting.lost) && sighting.ring !== null) {
-          const ring = sighting.ring;
-          work = Option.match(ringEvent(one.ref, ring, stamp), {
-            onNone: () => work,
-            onSome: (event) => recordEvent(work, event),
-          });
-        }
+        if ((changed || sighting.lost) && sighting.ring !== null)
+          record(sighting.ring);
         // THE PULL REQUEST IS NOT READ HERE. It belongs to the work's branch
         // and the work's own watch reads it ({@link Observing.observedPr}) —
         // a member terminal's record is no longer a door onto the timeline.

@@ -1,6 +1,5 @@
 import { makeEventListener } from "@solid-primitives/event-listener";
 import { isSnapshotFrame } from "@kolu/padi-client/attach";
-import { activeArm } from "@kolu/padi-client/surface";
 import { unenrolledStreamCall } from "@kolu/surface/client";
 import {
   isReadingReport,
@@ -34,6 +33,7 @@ import { applyStickyModifiers } from "../../terminal/stickyModifiers";
 import { useShown } from "../../ui/shown";
 import { padiMap, padiRpcOf, preferences } from "../../wire";
 import { personInputAt } from "../personInput";
+import { hasLiveArm } from "../terminalStatus";
 import { applyPeekFrame, peekAttachInput, type PeekScreen } from "./peekAttach";
 import type { PeekCell, PeekPad } from "./peekSize";
 import { openRawUrl } from "../../terminal/handleWebLink";
@@ -245,15 +245,15 @@ const PeekTerminal: Component<{
             again,
             `Peek attach ${id}`,
             {
+              // No screen behind a standing that is settled: gone, parked
+              // (the PTY ended with its kaval; the record waits for a
+              // restore), or here with no live arm.
               hasExited: () => {
                 const s = fleetTerminalStanding(host, id);
                 return (
-                  s.kind === "gone" ||
-                  // Parked: the PTY ended with its kaval. The record is still
-                  // there, so this is not `gone` — but there is nothing to
-                  // attach to until the restore brings it back.
-                  s.kind === "cut-off" ||
-                  (s.kind === "here" && activeArm(s.meta) === undefined)
+                  s.kind !== "loading" &&
+                  s.kind !== "unreachable" &&
+                  !hasLiveArm(s)
                 );
               },
             },

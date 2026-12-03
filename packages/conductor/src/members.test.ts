@@ -492,28 +492,30 @@ describe("what is worth waking the Conductor about", () => {
   });
 });
 
-describe("a terminal taken from under its agent, and given back", () => {
-  /** One reading, and ITS WAKE DELIVERED — `told` moves when a turn carrying
-   *  the ring starts. Returns the ring and the member after delivery. */
-  const step = (
-    entry: WatchEntry,
-    seen: ReturnType<typeof seeing>,
-  ): { entry: WatchEntry; ring: ConductorWakeLevel | null } => {
-    const read = observed(entry, seen);
-    return {
-      entry:
-        read.ring === null ? read.entry : { ...read.entry, told: read.ring },
-      ring: read.ring,
-    };
+/** One reading, and ITS WAKE DELIVERED — `told` moves when a turn carrying
+ *  the ring starts. Returns the ring and the member after delivery. */
+const step = (
+  entry: WatchEntry,
+  seen: ReturnType<typeof seeing>,
+): { entry: WatchEntry; ring: ConductorWakeLevel | null } => {
+  const read = observed(entry, seen);
+  return {
+    entry: read.ring === null ? read.entry : { ...read.entry, told: read.ring },
+    ring: read.ring,
   };
-  /** A briefed agent at work — `told` null, the turn in progress. */
-  const atWork = (): WatchEntry =>
-    observed(
-      spokenTo(
-        observed(watchEntry(REF, "created"), seeing(REF, "working")).entry,
-      ),
-      seeing(REF, "working"),
-    ).entry;
+};
+
+/** A briefed agent at work under kaval 1 (`seeing`'s stamp) — `told` null,
+ *  the turn in progress. */
+const atWork = (): WatchEntry =>
+  observed(
+    spokenTo(
+      observed(watchEntry(REF, "created"), seeing(REF, "working")).entry,
+    ),
+    seeing(REF, "working"),
+  ).entry;
+
+describe("a terminal taken from under its agent, and given back", () => {
   const taken = (level: "cut-off" | "asleep") =>
     seeing(REF, level, { agent: null });
   const resuming = (foregroundShell: boolean) =>
@@ -616,27 +618,6 @@ describe("a terminal taken from under its agent, and given back", () => {
 });
 
 describe("a terminal whose kaval was replaced under it (rule 9)", () => {
-  /** One reading and ITS WAKE DELIVERED, as the block above does. */
-  const step = (
-    entry: WatchEntry,
-    seen: ReturnType<typeof seeing>,
-  ): { entry: WatchEntry; ring: ConductorWakeLevel | null } => {
-    const read = observed(entry, seen);
-    return {
-      entry:
-        read.ring === null ? read.entry : { ...read.entry, told: read.ring },
-      ring: read.ring,
-    };
-  };
-  /** A briefed agent at work under kaval 1 — `told` null, mid-turn. */
-  const atWork = (): WatchEntry => {
-    const said = spokenTo(
-      observed(watchEntry(REF, "created"), seeing(REF, "working", { kaval: 1 }))
-        .entry,
-    );
-    return observed(said, seeing(REF, "working", { kaval: 1 })).entry;
-  };
-
   it("a member at work, next seen RESUMING under another kaval, rings nothing — then resumed-mid-turn once", () => {
     const was = atWork();
     expect(was.told).toBeNull();

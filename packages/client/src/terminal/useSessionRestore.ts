@@ -233,13 +233,8 @@ export function useSessionRestore(deps: { store: TerminalStore }) {
       const kavalStartedAt =
         kaval?.state === "connected" ? kaval.startedAt : undefined;
       const reseed = latch.seededUnderOtherKaval(kavalStartedAt);
-      const idle: HydrationPlan = {
-        latch,
-        decide,
-        reseed,
-        kavalStartedAt,
-        step: { kind: "none" },
-      };
+      const carried = { latch, decide, reseed, kavalStartedAt } as const;
+      const idle: HydrationPlan = { ...carried, step: { kind: "none" } };
       // THE SEED WAITS FOR THAT ROW, the way it already waits for the session
       // cell. Nothing orders the two streams, so a view seeded before this
       // host's first status remembered NO kaval — and `seededUnderOtherKaval`
@@ -308,19 +303,10 @@ export function useSessionRestore(deps: { store: TerminalStore }) {
         // Tracked ONLY on the runs that defer — the deadline's expiry consumes the
         // box non-reactively, so this read is what turns that into a re-run.
         expirations();
-        return {
-          latch,
-          decide,
-          reseed,
-          kavalStartedAt,
-          step: { kind: "await-answer", restored },
-        };
+        return { ...carried, step: { kind: "await-answer", restored } };
       }
       return {
-        latch,
-        decide,
-        reseed,
-        kavalStartedAt,
+        ...carried,
         step: {
           kind: "seed",
           // SAMPLED (untracked): the seed's own reads — each root tile's
