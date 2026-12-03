@@ -387,6 +387,43 @@ describe("restoreSession — parked→active restore (the W1.R6 gate)", () => {
     await done;
   });
 
+  it("restores a SPLIT in its saved slot, not after every top-level terminal", async () => {
+    const A_ID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    const SPLIT_ID = "abababab-abab-4bab-8bab-abababababab";
+    const B_ID = "99999999-9999-4999-8999-999999999999";
+    const active = (
+      id: string,
+      cwd: string,
+      at: number,
+    ): SavedActiveTerminal => ({
+      ...base,
+      id,
+      state: "active",
+      cwd,
+      lastActivityAt: at,
+      promptedAt: null,
+      restoreTarget: { kind: "none" },
+    });
+    const a = active(A_ID, "/order-a", 1);
+    const split: SavedActiveTerminal = {
+      ...active(SPLIT_ID, "/order-split", 2),
+      parentId: A_ID,
+    };
+    const b = active(B_ID, "/order-b", 3);
+    setSavedSession({
+      terminals: [a, split, b],
+      activeTerminalId: A_ID,
+      savedAt: 1,
+    });
+    for (const t of [a, split, b]) expect(seedParkedTerminal(t)).toBe(true);
+
+    const done = restoreSession({});
+    expect(
+      [...terminalEntries()].map(([, entry]) => entry.snapshot.cwd),
+    ).toEqual(["/order-a", "/order-split", "/order-b"]);
+    await done;
+  });
+
   it("is idempotent — a concurrent second restore does not duplicate terminals", async () => {
     setSavedSession(savedSession());
     seedParkedTerminal(parentRecord);

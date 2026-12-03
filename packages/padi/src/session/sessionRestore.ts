@@ -299,11 +299,14 @@ export async function restoreSession(
       }
       restoreRecord(t, t.parentId);
     }
-    // The walk restored in saved order, but a flipped parked entry kept the slot
-    // the recycle's park gave it while each sleeper was seeded at the tail. Put
-    // the restored terminals back in walk order inside the slots they hold, so a
-    // ☾ tile keeps its place between two actives (the client's row order).
-    arrangeTerminals([...restored]);
+    // The walk restored every top-level record before any split, a flipped
+    // parked entry kept the slot the recycle's park gave it, and each sleeper
+    // was seeded at the tail. Put the restored terminals back in SAVED order
+    // inside the slots they hold — a split beside its parent, a ☾ tile between
+    // two actives (the client's row order).
+    arrangeTerminals(
+      saved.terminals.map((t) => t.id).filter((id) => restored.has(id)),
+    );
 
     // Preserve the active marker across the restart (RISK Q1 host-side): the saved
     // id IS the restored terminal's id — actives re-spawn under it and sleepers are
