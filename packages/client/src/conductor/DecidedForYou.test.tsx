@@ -35,10 +35,18 @@ const scope = vi.hoisted(() => ({
   showAllChat: vi.fn(),
 }));
 const NOW = Date.UTC(2026, 10, 20, 23, 0, 0);
+const request = vi.hoisted(() => ({ bump: (_: number) => {} }));
 vi.mock("./useWorks", () => ({ useMadeForYou: () => () => reading.items }));
 vi.mock("./useConductor", () => ({ useConductor: () => verbs }));
 vi.mock("./chatScope", () => scope);
-vi.mock("./workListing", () => ({ showWork: vi.fn(), decidedWanted: () => 0 }));
+vi.mock("./workListing", async () => {
+  // The factory is hoisted above this file's imports, so the signal it needs
+  // is reached from inside it rather than by a static import.
+  const solid = await import("solid-js");
+  const [seq, setSeq] = solid.createSignal(0);
+  request.bump = setSeq;
+  return { showWork: vi.fn(), decidedWanted: seq };
+});
 vi.mock("../ui/shown", () => ({ useShownClock: () => () => NOW }));
 
 const at = (minute: number): string =>
@@ -140,6 +148,7 @@ afterEach(() => {
   verbs.markDecisions.mockClear();
   scope.aboutWork.mockClear();
   scope.showAllChat.mockClear();
+  request.bump(0);
 });
 
 const mount = (): HTMLElement => {
@@ -324,5 +333,37 @@ describe("Decided for you", () => {
   it("draws nothing when nothing was decided for you", () => {
     const board = mount();
     expect(board.querySelector('[data-testid="decided-for-you"]')).toBeNull();
+  });
+
+  it("answers a scroll request once, not on every return to the board", () => {
+    const work = away(setUp("rename-the-badge", "hand-over"), [
+      question("a", decide("Approve", "It covers the request.")),
+    ]);
+    reading.items = madeForYouOf(workIdOf(key("rename-the-badge")), work);
+    const scroll = vi.fn();
+    const proto = Element.prototype as unknown as {
+      scrollIntoView?: unknown;
+    };
+    const was = proto.scrollIntoView;
+    proto.scrollIntoView = scroll;
+    try {
+      // THE SIDEBAR'S ROW WAS PRESSED WHILE A WORK WAS PICKED: the board —
+      // and this group — mount after the request.
+      request.bump(1);
+      mount();
+      expect(scroll).toHaveBeenCalledTimes(1);
+      // A work is picked and the reader comes back to the board: the request
+      // was already answered, so nothing scrolls again.
+      dispose?.();
+      document.body.innerHTML = "";
+      mount();
+      expect(scroll).toHaveBeenCalledTimes(1);
+      // ... and a NEW press is a new request.
+      request.bump(2);
+      flush();
+      expect(scroll).toHaveBeenCalledTimes(2);
+    } finally {
+      proto.scrollIntoView = was;
+    }
   });
 });

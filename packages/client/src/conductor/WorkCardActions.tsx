@@ -53,6 +53,8 @@ const WorkCardActions: Component<{ id: WorkId; work: Work }> = (props) => {
         (one) => one.read.kind === "unread",
       ).length,
   );
+  /** Whether the line is about ONE decision — its words' singular. */
+  const oneRead = createMemo(() => toRead() === 1);
   return (
     <div
       data-testid="work-card-actions"
@@ -67,10 +69,10 @@ const WorkCardActions: Component<{ id: WorkId; work: Work }> = (props) => {
         >
           {mergeWait() === undefined ? "" : "Before you merge: "}
           {toRead()}{" "}
-          {toRead() === 1
+          {oneRead()
             ? "decision was made for you here."
             : "decisions were made for you here."}{" "}
-          {toRead() === 1 ? "Read it →" : "Read them →"}
+          {oneRead() ? "Read it →" : "Read them →"}
         </button>
       </Show>
       <Show when={pr()}>

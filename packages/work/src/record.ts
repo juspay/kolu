@@ -493,9 +493,10 @@ export const markOwnDecisions = (
   },
 ): OwnDecisionsMarked => {
   const ids = new Set(marked.decisions);
-  const refused = marked.decisions.filter(
-    (id) => !work.decisions.some((one) => one.id === id && isOwnDecision(one)),
+  const own = new Set(
+    work.decisions.filter(isOwnDecision).map((one) => one.id),
   );
+  const refused = [...ids].filter((id) => !own.has(id));
   if (refused.length > 0) return { kind: "refused", decisions: refused };
   let changed = false;
   const decisions = work.decisions.map((one): Decision => {

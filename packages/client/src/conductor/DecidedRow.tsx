@@ -36,6 +36,9 @@ const DecidedRow: Component<{
   // "yesterday" after it.
   const now = useShownClock();
   const when = (at: string): string => whenOf(at, new Date(now()));
+  const pickedWords = (): string => props.item.picked.join(" · ");
+  const isPicked = (option: string): boolean =>
+    props.item.picked.includes(option);
   return (
     <li
       data-testid="decided-row"
@@ -61,7 +64,7 @@ const DecidedRow: Component<{
         <span class="shrink-0 text-fg-3">{props.item.label}</span>
         <span class="min-w-0 flex-1 truncate text-fg">
           {" — "}
-          {props.item.picked.join(" · ")}
+          {pickedWords()}
         </span>
         <Show when={props.onBoard === true}>
           <span class="shrink-0 text-[0.6rem] text-fg-3">
@@ -97,22 +100,20 @@ const DecidedRow: Component<{
           <p class="m-0 text-[0.66rem] text-fg-2">{props.item.question}</p>
           <ul class="m-0 mt-1 list-none p-0">
             <For each={props.item.options}>
-              {(option) => (
-                <li
-                  class={[
-                    "text-[0.66rem]",
-                    props.item.picked.includes(option)
-                      ? "text-fg"
-                      : "text-fg-2",
-                  ]}
-                >
-                  {props.item.picked.includes(option) ? "● " : "○ "}
-                  {option}
-                  <Show when={props.item.picked.includes(option)}>
-                    <span class="text-fg-3"> — picked by the Conductor</span>
-                  </Show>
-                </li>
-              )}
+              {(option) => {
+                const picked = isPicked(option);
+                return (
+                  <li
+                    class={["text-[0.66rem]", picked ? "text-fg" : "text-fg-2"]}
+                  >
+                    {picked ? "● " : "○ "}
+                    {option}
+                    <Show when={picked}>
+                      <span class="text-fg-3"> — picked by the Conductor</span>
+                    </Show>
+                  </li>
+                );
+              }}
             </For>
           </ul>
           <Show when={props.item.read.kind === "read" ? props.item.read : null}>
@@ -162,9 +163,7 @@ const DecidedRow: Component<{
             onClick={() => {
               aboutWork(props.item.work);
               putDraftInComposer(
-                `About “${props.item.label}” on this work: while I was away, “${props.item.picked.join(
-                  " · ",
-                )}” was decided for me. I want this instead: `,
+                `About “${props.item.label}” on this work: while I was away, “${pickedWords()}” was decided for me. I want this instead: `,
               );
             }}
           >
@@ -181,9 +180,7 @@ const DecidedRow: Component<{
           onClick={() => {
             showAllChat();
             setPhoneView("chat");
-            const was = `Start a new piece of work that follows up on «${props.item.title}». There, “${props.item.label}: ${props.item.picked.join(
-              " · ",
-            )}” was decided for me`;
+            const was = `Start a new piece of work that follows up on «${props.item.title}». There, “${props.item.label}: ${pickedWords()}” was decided for me`;
             const because = Option.match(props.item.because, {
               onNone: () => ".",
               onSome: (text) => `, because “${text}”.`,

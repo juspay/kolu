@@ -70,9 +70,6 @@ export type MadeForYouStanding =
  *  or the words typed when there were no options to pick, and — only when
  *  both were given — the words as the reason. */
 const itemOf = (id: WorkId, record: Work, one: OwnDecision): MadeForYou => {
-  // WHAT WAS SAID, read in one place and total over its three arms: the
-  // picks, or the words typed when there were no options to pick, and —
-  // only when both were given — the words as the reason.
   const said = one.answer.said;
   return {
     key: JSON.stringify([id, one.id]),

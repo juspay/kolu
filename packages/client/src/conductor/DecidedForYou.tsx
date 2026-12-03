@@ -26,6 +26,13 @@ import { useConductor } from "./useConductor";
 import { useMadeForYou } from "./useWorks";
 import { decidedWanted } from "./workListing";
 
+/** THE LAST REQUEST THIS GROUP ANSWERED. The group is taken down while a
+ *  work is picked, so a request made from the sidebar then is answered when
+ *  the board comes back. Without a memory of the one it answered, every
+ *  later return to the board would scroll a list the reader did not ask to
+ *  see again. */
+let answered = 0;
+
 const DecidedForYou: Component = () => {
   const made = useMadeForYou();
   const [readOpen, setReadOpen] = createSignal(false);
@@ -35,10 +42,12 @@ const DecidedForYou: Component = () => {
   createEffect(
     () => decidedWanted(),
     (seq) => {
-      if (seq === 0) return;
       // IN THE APPLY ARM, against the element this run reads: the board is
       // drawn before the effect runs, so a frame of wait would only let the
-      // scroll land after something else had moved.
+      // scroll land after something else had moved. Served ONCE — on the
+      // mount that follows the press, or here when the group is already up.
+      if (seq <= answered) return;
+      answered = seq;
       section?.scrollIntoView?.({ block: "nearest" });
     },
   );

@@ -5738,15 +5738,19 @@ Then(
   },
 );
 
-/** THE HUMAN'S MARK — pressed on the row that says `text`, and nothing is
- *  sent to the agent: the mark moves the work's own record. */
-When("I mark {string} read", async function (this: KoluWorld, text: string) {
-  const row = this.page
+/** THE DECIDED ROW THAT SAYS `text` — on the board's group or the work's own
+ *  card, whichever is in front. */
+const decidedRow = (world: KoluWorld, text: string) =>
+  world.page
     .locator(
       `${WORK_COLUMN} [data-testid="decided-row"]:has-text(${JSON.stringify(text)})`,
     )
     .first();
-  await row.locator('[data-testid="decided-read"]').click();
+
+/** THE HUMAN'S MARK — pressed on the row that says `text`, and nothing is
+ *  sent to the agent: the mark moves the work's own record. */
+When("I mark {string} read", async function (this: KoluWorld, text: string) {
+  await decidedRow(this, text).locator('[data-testid="decided-read"]').click();
 });
 
 /** A ROW OPENED — the whole question, the options, and the hand-over it
@@ -5754,12 +5758,7 @@ When("I mark {string} read", async function (this: KoluWorld, text: string) {
 When(
   "I open the decided row {string}",
   async function (this: KoluWorld, text: string) {
-    const row = this.page
-      .locator(
-        `${WORK_COLUMN} [data-testid="decided-row"]:has-text(${JSON.stringify(text)})`,
-      )
-      .first();
-    await row.locator("button[aria-expanded]").click();
+    await decidedRow(this, text).locator("button[aria-expanded]").click();
   },
 );
 
