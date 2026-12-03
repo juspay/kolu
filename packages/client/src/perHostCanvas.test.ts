@@ -143,7 +143,11 @@ vi.mock("./right-panel/useRightPanel", () => ({
   useRightPanel: () => ({ seedHistory: () => {} }),
 }));
 
-import { addHost, resetHosts } from "./hostScope/mockHostMap.testlib";
+import {
+  addHost,
+  resetHosts,
+  seedKavalStart,
+} from "./hostScope/mockHostMap.testlib";
 import { useSessionRestore } from "./terminal/useSessionRestore";
 import { useSubPanel } from "./terminal/useSubPanel";
 import type { TerminalStore } from "./terminal/useTerminalStore";
@@ -253,6 +257,9 @@ function mountTwoHostFixture() {
     // on switch, gating that intermediate out; here the shared update collapses
     // it). Without this, the effect would seed B's record from A's still-current
     // terminals before B's own arrive.
+    // A host's kaval status row arrives with it — the seed waits for that row,
+    // and a real host always serves one.
+    seedKavalStart(target, 1_000);
     addHost(target);
     setDriveHost(target);
     setDriveMeta({ [a]: activeMeta(), [b]: activeMeta() });
