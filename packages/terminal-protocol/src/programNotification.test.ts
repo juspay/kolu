@@ -282,6 +282,14 @@ describe("reduceOsc99", () => {
     expect(pending).toEqual(NO_OSC99_PENDING);
   });
 
+  it("p=close without an identifier changes nothing", () => {
+    expect(feed99("d=0;Half", "p=close;", ";way").notifications).toEqual([
+      null,
+      null,
+      msg("Halfway"),
+    ]);
+  });
+
   it.each([
     ["?"],
     ["alive"],
@@ -337,17 +345,85 @@ describe("reduceOsc99", () => {
     expect(reduceOsc99(pending, "i=n0;").notification).toBeNull();
   });
 
-  it(`caps each pending field at ${OSC99_MAX_FIELD} code units as sent`, () => {
-    const chunk = "c".repeat(4000);
-    const { pending } = feed99(
-      `i=big:d=0;${chunk}`,
-      `i=big:d=0;${chunk}`,
-      "i=big:d=0;tail",
-    );
-    const held = (pending[0]?.title ?? []).map((s) => s.text).join("");
-    expect(held.length).toBeLessThanOrEqual(OSC99_MAX_FIELD);
-    // The chunk that did not fit was ignored; a later one that fits is kept.
-    expect(held).toBe(`${chunk}tail`);
+  describe(`a field past ${OSC99_MAX_FIELD} code units as sent`, () => {
+    const bytesB64 = (bytes: Uint8Array): string =>
+      btoa(String.fromCharCode(...bytes));
+    const chunked = (text: string, size: number): string[] =>
+      Array.from({ length: Math.ceil(text.length / size) }, (_, i) =>
+        text.slice(i * size, (i + 1) * size),
+      );
+    /** The message the last of `sequences` completed. */
+    const completed = (...sequences: string[]) => {
+      const last = feed99(...sequences).notifications.at(-1);
+      if (last?.type !== "message")
+        throw new Error(`expected a message, got ${JSON.stringify(last)}`);
+      return last;
+    };
+
+    it("keeps its beginning and takes nothing after the chunk that filled it", () => {
+      const last = completed(
+        "i=t:d=0;Deploy ",
+        `i=t:d=0;${"x".repeat(4090)}`,
+        "i=t;done",
+      );
+      expect(last.title.startsWith("Deploy xxx")).toBe(true);
+      expect(last.title).not.toContain("done");
+      expect(Array.from(last.title)).toHaveLength(80);
+    });
+
+    it("cuts a base64 body sent in 4096-character chunks, keeping the title", () => {
+      // 4,001 bytes of text: 2,000 two-byte characters and one more byte.
+      const pieces = chunked(b64(`${"é".repeat(2000)}x`), 4096);
+      const last = completed(
+        "i=b:d=0;Title",
+        ...pieces.map(
+          (piece, at) =>
+            `i=b:p=body:e=1${at < pieces.length - 1 ? ":d=0" : ""};${piece}`,
+        ),
+      );
+      expect(last.title).toBe("Title");
+      expect(last.body?.startsWith("ééé")).toBe(true);
+      expect(Array.from(last.body ?? "")).toHaveLength(240);
+    });
+
+    it("cuts a body of chunks each encoded on its own, split inside characters", () => {
+      // 6,000 bytes in chunks of at most 2,047 bytes, each base64'd alone, so
+      // the chunks end inside a two-byte character.
+      const bytes = new TextEncoder().encode("é".repeat(3000));
+      const pieces = [0, 2047, 4094].map((from) =>
+        bytesB64(bytes.subarray(from, from + 2047)),
+      );
+      const last = completed(
+        "i=c:d=0;Title",
+        ...pieces.map(
+          (piece, at) =>
+            `i=c:p=body:e=1${at < pieces.length - 1 ? ":d=0" : ""};${piece}`,
+        ),
+      );
+      expect(last.title).toBe("Title");
+      expect(last.body?.startsWith("ééé")).toBe(true);
+      expect(Array.from(last.body ?? "")).toHaveLength(240);
+    });
+
+    it("cuts a plain body of the same size", () => {
+      const pieces = chunked("a".repeat(6000), 2000);
+      const last = completed(
+        "i=p:d=0;Title",
+        ...pieces.map(
+          (piece, at) =>
+            `i=p:p=body${at < pieces.length - 1 ? ":d=0" : ""};${piece}`,
+        ),
+      );
+      expect(last.body?.startsWith("aaa")).toBe(true);
+      expect(Array.from(last.body ?? "")).toHaveLength(240);
+    });
+
+    it("still drops a notification whose base64 is bad inside the limit", () => {
+      expect(
+        feed99("i=z:d=0:e=1;@@@@", `i=z:e=1;${"QUFB".repeat(1100)}`)
+          .notifications,
+      ).toEqual([null, null]);
+    });
   });
 
   it("ignores a sequence past the length limit whole", () => {

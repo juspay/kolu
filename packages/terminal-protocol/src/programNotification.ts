@@ -137,8 +137,14 @@ interface Osc99Segment {
   readonly text: string;
 }
 
-/** A field's chunks so far. */
-type Osc99Field = readonly Osc99Segment[];
+/** A field's chunks so far, and whether it is FULL: a chunk reached the limit,
+ *  so the field kept what fit of it and takes nothing more. */
+interface Osc99Field {
+  readonly segments: readonly Osc99Segment[];
+  readonly full: boolean;
+}
+
+const EMPTY_FIELD: Osc99Field = { segments: [], full: false };
 
 /** One notification still arriving in chunks (`d=0`), by identifier. `""` is
  *  the identifier of a notification sent without one. */
@@ -160,8 +166,11 @@ export const NO_OSC99_PENDING: Osc99Pending = [];
  *  updated least recently is dropped. */
 export const OSC99_MAX_PENDING = 8;
 /** A pending title or body holds at most this many UTF-16 code units of the
- *  payload as it ARRIVED (base64 still encoded). A chunk that would take a
- *  field past it is ignored; the cleaning cuts every field far shorter. */
+ *  payload as it ARRIVED (base64 still encoded). A field that reaches it keeps
+ *  its beginning, the chunk that reached it cut to fit, and takes nothing
+ *  more; it is then decoded up to its last whole base64 group and its last
+ *  whole character. A limit cuts: it never drops the notification, and never
+ *  joins words the program did not send together. */
 export const OSC99_MAX_FIELD = 4096;
 
 /** The identifier alphabet kitty's spec gives, and a length bound. A sequence
@@ -172,8 +181,9 @@ const OSC99_ID = /^[A-Za-z0-9_+.-]{1,64}$/;
  *  notification that is not text (`icon`, `buttons`, and any value kolu does
  *  not know, which the spec says to ignore) adds nothing, but its `d` still
  *  counts. A REQUEST is not a part at all: `close` drops what is held for its
- *  identifier, `alive` and `?` change nothing. No request yields a
- *  notification, and none is ever answered. */
+ *  identifier (and does nothing without an `i`, as the spec says), `alive`
+ *  and `?` change nothing. No request yields a notification, and none is
+ *  ever answered. */
 type Osc99Kind = "text" | "part" | "close" | "inert";
 
 function osc99Kind(p: string): Osc99Kind {
@@ -205,36 +215,80 @@ function base64Bytes(text: string): Uint8Array {
   return out;
 }
 
+/** `bytes` without a last character cut short: a lead byte whose
+ *  continuation bytes did not all arrive. Anything else is left for the
+ *  decoder to judge. */
+function withoutCutCharacter(bytes: Uint8Array): Uint8Array {
+  let lead = bytes.length - 1;
+  while (
+    lead >= 0 &&
+    lead > bytes.length - 4 &&
+    ((bytes[lead] ?? 0) & 0xc0) === 0x80
+  )
+    lead--;
+  if (lead < 0) return bytes;
+  const b = bytes[lead] ?? 0;
+  const length = b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : b >= 0xc0 ? 2 : 1;
+  return bytes.length - lead < length ? bytes.subarray(0, lead) : bytes;
+}
+
 /** A completed field as text: consecutive chunks of one encoding joined
  *  first (so base64 decodes across its seams), then the whole field decoded
- *  as UTF-8 at once. `null` when the base64 or the UTF-8 is bad. */
-function decodeField(field: Osc99Field): string | null {
+ *  as UTF-8 at once. A FULL field ends where the limit cut it, so its last
+ *  base64 group and its last character may be partial: those are dropped.
+ *  `null` when the base64 or the UTF-8 is bad. */
+function decodeField({ segments, full }: Osc99Field): string | null {
   try {
     const runs: Uint8Array[] = [];
     let i = 0;
-    while (i < field.length) {
-      const base64 = field[i]?.base64 ?? false;
+    while (i < segments.length) {
+      const base64 = segments[i]?.base64 ?? false;
       let text = "";
-      while (i < field.length && field[i]?.base64 === base64) {
-        text += field[i]?.text ?? "";
+      while (i < segments.length && segments[i]?.base64 === base64) {
+        text += segments[i]?.text ?? "";
         i++;
+      }
+      if (base64 && full && i === segments.length) {
+        // The cut run: keep whole groups of its last, unpadded unit.
+        const tail = text.length - (text.lastIndexOf("=") + 1);
+        text = text.slice(0, text.length - (tail % 4));
       }
       runs.push(base64 ? base64Bytes(text) : encoder.encode(text));
     }
-    const bytes = new Uint8Array(runs.reduce((n, r) => n + r.length, 0));
+    const joined = new Uint8Array(runs.reduce((n, r) => n + r.length, 0));
     let at = 0;
     for (const r of runs) {
-      bytes.set(r, at);
+      joined.set(r, at);
       at += r.length;
     }
-    return utf8.decode(bytes);
+    return utf8.decode(full ? withoutCutCharacter(joined) : joined);
   } catch {
     return null;
   }
 }
 
-const fieldSize = (field: Osc99Field): number =>
-  field.reduce((n, s) => n + s.text.length, 0);
+/** `field` with `payload` added — or, when it does not fit, the part that
+ *  does, and the field full. A full field takes nothing more. */
+function grow(field: Osc99Field, base64: boolean, payload: string): Osc99Field {
+  if (field.full) return field;
+  const room =
+    OSC99_MAX_FIELD - field.segments.reduce((n, s) => n + s.text.length, 0);
+  if (payload.length <= room)
+    return {
+      segments: [...field.segments, { base64, text: payload }],
+      full: false,
+    };
+  let kept = payload.slice(0, room);
+  // Never keep half of a surrogate pair.
+  if (/[\ud800-\udbff]$/.test(kept)) kept = kept.slice(0, -1);
+  return {
+    segments:
+      kept === ""
+        ? field.segments
+        : [...field.segments, { base64, text: kept }],
+    full: true,
+  };
+}
 
 /** The result of feeding one OSC 99 sequence: the next pending state, and the
  *  notification it completed, if any. */
@@ -256,6 +310,7 @@ export function reduceOsc99(pending: Osc99Pending, data: string): Osc99Step {
   const payload = split < 0 ? "" : data.slice(split + 1);
 
   let id = "";
+  let named = false;
   let done = true;
   let base64 = false;
   let p = "title";
@@ -266,6 +321,7 @@ export function reduceOsc99(pending: Osc99Pending, data: string): Osc99Step {
     if (key === "i") {
       if (!OSC99_ID.test(value)) return unchanged;
       id = value;
+      named = true;
     } else if (key === "d") done = value !== "0";
     else if (key === "e") base64 = value === "1";
     else if (key === "p") p = value;
@@ -273,24 +329,22 @@ export function reduceOsc99(pending: Osc99Pending, data: string): Osc99Step {
 
   const kind = osc99Kind(p);
   if (kind === "inert") return unchanged;
+  // `close` names what it closes; without an `i` it is a no-op.
+  if (kind === "close" && !named) return unchanged;
   const others = pending.filter((c) => c.id !== id);
   if (kind === "close") return { pending: others, notification: null };
 
   const current = pending.find((c) => c.id === id) ?? {
     id,
-    title: [],
-    body: [],
+    title: EMPTY_FIELD,
+    body: EMPTY_FIELD,
   };
   let next = current;
   if (kind === "text" && payload !== "") {
-    const field = p === "title" ? current.title : current.body;
-    if (fieldSize(field) + payload.length <= OSC99_MAX_FIELD) {
-      const grown = [...field, { base64, text: payload }];
-      next =
-        p === "title"
-          ? { ...current, title: grown }
-          : { ...current, body: grown };
-    }
+    next =
+      p === "title"
+        ? { ...current, title: grow(current.title, base64, payload) }
+        : { ...current, body: grow(current.body, base64, payload) };
   }
 
   if (done) {
