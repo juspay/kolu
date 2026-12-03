@@ -66,6 +66,15 @@ export const LEVEL_WORD: Record<
   starting: "starting",
   fresh: "ready",
   asleep: "asleep",
+  // kolu restarted the terminal host under it: the terminal is kept, the
+  // agent in it is not, and only a restore on that machine brings it back.
+  "cut-off": "cut off",
+  // A prompt with no agent YET: kolu typed the resume command.
+  resuming: "resuming",
+  // Back from a sleep or a cut, its session resumed — the first is the one
+  // that has to be told to carry on.
+  "resumed-mid-turn": "back · was mid-turn",
+  "resumed-idle": "back",
   ended: "ended without an agent",
   exited: "exited",
   // The two the PERSON causes, not the terminal: the lock changing hands is a

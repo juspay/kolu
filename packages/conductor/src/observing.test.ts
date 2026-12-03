@@ -40,9 +40,11 @@ import type {
   WatchChecks,
   WatchEnded,
   WatchMerge,
+  WatchObservation,
   WatchPr,
 } from "./observation.ts";
 import { prReading } from "./readings.ts";
+import { workRig } from "./workRig.testlib.ts";
 
 const AT = "2026-02-01T10:00:00.000Z";
 const A = "local/aaaa";
@@ -165,6 +167,36 @@ describe("what a ring puts on the timeline", () => {
       kind: "exited",
       why: { kind: "reason", text: "ended without an agent" },
     });
+  });
+
+  it("says a terminal cut off by a restart is kolu's doing, and so is its coming back", () => {
+    expect(ringEvent(A, "cut-off", AT)).toEqual(
+      Option.some({
+        at: AT,
+        by: "kolu",
+        kind: "cut-off",
+        about: aboutMember(A),
+        why: { kind: "none" },
+      }),
+    );
+    expect(ringEvent(A, "resumed-mid-turn", AT)).toEqual(
+      Option.some({
+        at: AT,
+        by: "kolu",
+        kind: "resumed",
+        about: aboutMember(A),
+        why: { kind: "reason", text: "cut off mid-turn" },
+      }),
+    );
+    expect(ringEvent(A, "resumed-idle", AT)).toEqual(
+      Option.some({
+        at: AT,
+        by: "kolu",
+        kind: "resumed",
+        about: aboutMember(A),
+        why: { kind: "none" },
+      }),
+    );
   });
 
   it("writes nothing for the three that are not readings of an agent", () => {
@@ -852,5 +884,75 @@ describe("the files a listing found", () => {
       AT,
     );
     expect(files(more)).toEqual([...mockup, ".waterfall/mockup/fonts/b.woff2"]);
+  });
+});
+
+describe("a loss kolu learned from the kaval stamp, on the timeline", () => {
+  const REF = "local/aaaa";
+  const KEY = {
+    kind: "branch",
+    host: "local",
+    repo: "/repo",
+    branch: "loss",
+    repoBy: { kind: "git" },
+  } as const;
+  const reading = (
+    level: "working" | "cut-off",
+    kaval: number,
+  ): WatchObservation => ({
+    ref: REF,
+    host: "local",
+    terminalId: "aaaa",
+    hostName: "local",
+    name: "the implementor",
+    agent: level === "cut-off" ? null : "omp",
+    level,
+    foregroundShell: level === "cut-off" ? null : false,
+    git: null,
+    kaval,
+  });
+  /** A work whose implementor holds it, then the readings — and the work's
+   *  events after the join, with whether the implementor still holds it. */
+  const walk = (readings: ReadonlyArray<WatchObservation>) => {
+    const r = workRig();
+    const id = r.works.openFor({
+      key: KEY,
+      title: "loss",
+      request: { kind: "none" },
+    }).id;
+    r.works.join(id, REF, "implementor", "created");
+    for (const one of readings) r.watch.observe([one]);
+    const work = Option.getOrThrow(r.works.get(id));
+    const after = work.events.findIndex((e) => e.kind === "joined");
+    return {
+      events: work.events
+        .slice(after + 1)
+        .map((e) => [
+          e.kind,
+          "why" in e && typeof e.why !== "string" && e.why.kind === "reason"
+            ? e.why.text
+            : null,
+        ]),
+      holding: holds(holdingOf(work), REF),
+    };
+  };
+
+  it("records the same cut-off and the same holder as a parked reading would", () => {
+    // Seen parked: the watch read the loss.
+    const parked = walk([
+      reading("working", 1),
+      reading("cut-off", 2),
+      reading("working", 2),
+    ]);
+    // Never seen parked: kolu parked and restored in one tick, and the watch
+    // learned the loss off the new kaval's stamp.
+    const unseen = walk([reading("working", 1), reading("working", 2)]);
+    expect(unseen.events).toEqual(parked.events);
+    expect(parked.events).toEqual([
+      ["cut-off", null],
+      ["resumed", "cut off mid-turn"],
+    ]);
+    expect(unseen.holding).toBe(parked.holding);
+    expect(unseen.holding).toBe(false);
   });
 });

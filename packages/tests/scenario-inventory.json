@@ -14121,6 +14121,111 @@
       "firstSeenSha": "9f7cceddce4c27d4b87807b413eccb665151d490"
     },
     {
+      "revisionId": "revision-7c9d7e349d93395eb3c2",
+      "scenarioKey": "scenario-fc0330d09b8ff6248533",
+      "feature": "features/conductor-work.feature",
+      "scenario": "A kaval restart keeps the work's terminal a member",
+      "kind": "scenario",
+      "tags": ["@kaval-restart"],
+      "bodyHash": "2d68909ad069f1a1b02569f078cd1771dcb1ab8e04cee3c65a7fb96223a1de3c",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "17594a92c0312fb34d737614de579ba09be9d1f5"
+    },
+    {
+      "revisionId": "revision-57218b71d5c5ac23d4e5",
+      "scenarioKey": "scenario-6bd81486da6aa80732a9",
+      "feature": "features/kaval-daemon.feature",
+      "scenario": "Recycling kaval with a split does not spuriously re-parent it and keeps it visible",
+      "kind": "scenario",
+      "tags": ["@kaval-restart"],
+      "bodyHash": "0f3ba7ed633db586ea008af0ba501564eedbd61d39a4b1dcdb80871271e0e79e",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "17594a92c0312fb34d737614de579ba09be9d1f5"
+    },
+    {
+      "revisionId": "revision-dce6149063dd24b8a870",
+      "scenarioKey": "scenario-55263e9e89911d71b70e",
+      "feature": "features/kaval-daemon.feature",
+      "scenario": "Restarting a DEGRADED kaval spawns a fresh daemon, keeps padi up, and brings the session back",
+      "kind": "scenario",
+      "tags": ["@kaval-restart"],
+      "bodyHash": "9023839dd4e15e2c494e5115929eaefd77a69cfaa228bf711d75a69dd402bb5b",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "17594a92c0312fb34d737614de579ba09be9d1f5"
+    },
+    {
+      "revisionId": "revision-9447486f589d50da854c",
+      "scenarioKey": "scenario-72485355f5882279dd5f",
+      "feature": "features/session-restore.feature",
+      "scenario": "Restart kaval brings the session back by itself after an earlier Restore",
+      "kind": "scenario",
+      "tags": ["@kaval-restart"],
+      "bodyHash": "56acb7787fda1a64bbd3601352f3171c40082d81dfcae21890c35cd205b5603f",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "17594a92c0312fb34d737614de579ba09be9d1f5"
+    },
+    {
+      "revisionId": "revision-b276d4c97ae345d98075",
+      "scenarioKey": "scenario-0ae70e17fd3d28e548f7",
+      "feature": "features/sleeping-terminals.feature",
+      "scenario": "A daemon restart mid-sleep converges with no orphan tile",
+      "kind": "scenario",
+      "tags": ["@kaval-restart"],
+      "bodyHash": "29ea7090e889d1aa65377811d5e2b86d8c925b1465639581264dc8f99e28317e",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "17594a92c0312fb34d737614de579ba09be9d1f5"
+    },
+    {
+      "revisionId": "revision-5355a9fc1ca98c31a3a8",
+      "scenarioKey": "scenario-9fcde1c0467112ccdc59",
+      "feature": "features/sleeping-terminals.feature",
+      "scenario": "A slept agent terminal survives a daemon restart and still wakes-to-resume",
+      "kind": "scenario",
+      "tags": ["@codex-mock", "@kaval-restart"],
+      "bodyHash": "4ac13c0b43021f977ef2d6084de94382e2386a8fc69ed5885930df40919277eb",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "17594a92c0312fb34d737614de579ba09be9d1f5"
+    },
+    {
+      "revisionId": "revision-204bef4ee21b9d6fc18d",
+      "scenarioKey": "scenario-fc0330d09b8ff6248533",
+      "feature": "features/conductor-work.feature",
+      "scenario": "A kaval restart keeps the work's terminal a member",
+      "kind": "scenario",
+      "tags": ["@kaval-restart"],
+      "bodyHash": "5425af4e9d5da41ddf9d20039dc3c2a3c9b7f2ca606336db00cdd205c133a64e",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "bc7dab43fd87ae80704b61feaef2e6db7ba7e14e"
+    },
+    {
+      "revisionId": "revision-d7265fd956b508b607c8",
+      "scenarioKey": "scenario-5a982f5e712fcdc6b434",
+      "feature": "features/session-restore.feature",
+      "scenario": "A split terminal's agent resumes on session restore",
+      "kind": "outline",
+      "tags": ["@codex-mock", "@kaval-restart"],
+      "bodyHash": "378f1d4481b1afcfdfd5a92d4379f734ee401a4b9d6b5502d5620ff789632133",
+      "exampleRows": [
+        {
+          "id": "example-20e61922cfdd68cd3bac",
+          "name": "A split terminal's agent resumes on session restore"
+        },
+        {
+          "id": "example-cacc59a22818b0b2eb00",
+          "name": "A split terminal's agent resumes on session restore"
+        }
+      ],
+      "executions": 2,
+      "firstSeenSha": "bc7dab43fd87ae80704b61feaef2e6db7ba7e14e"
+    },
+    {
       "revisionId": "revision-4c931bfa4d8bdaa01b6c",
       "scenarioKey": "scenario-68c8d60f2ce6539c547d",
       "feature": "features/printed-url.feature",
@@ -14130,7 +14235,7 @@
       "bodyHash": "094e3803e64700daf127afdbfed6fee1d4f9a3dcdbddc7d1b68e82148caace13",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "039ba9da5aa93edda1718a49bfce1fea188fb50c"
+      "firstSeenSha": "8a4e80bb3bef847fe17c8517b02d3aa33271e143"
     },
     {
       "revisionId": "revision-de224e0e2cc37f3bbb86",
@@ -14142,7 +14247,7 @@
       "bodyHash": "94d467ca03deb564cfc29f314f1947e6cdff794a2a976da31dcbf33b29dd2ad6",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "039ba9da5aa93edda1718a49bfce1fea188fb50c"
+      "firstSeenSha": "8a4e80bb3bef847fe17c8517b02d3aa33271e143"
     }
   ]
 }

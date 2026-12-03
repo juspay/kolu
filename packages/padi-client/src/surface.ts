@@ -916,8 +916,15 @@ export * from "./transcriptSchema.ts";
  *  remembered one — and what it reads is remembered. The memory is padi's and
  *  its alone: a process restart starts empty. A member added — the
  *  `pullRequest` class: a minor.
- */
-export const PADI_SURFACE_VERSION = "7.18";
+ *
+ *  7.19 (additive · minor) — kolu RESTORES BY ITSELF when it replaced a kaval
+ *  at start. `daemonStatus`'s `autoRecoveredWhy` gains `replaced-at-start` — a
+ *  NEW EMITTED VARIANT, the 4.1 class: a newer binder against an older padi
+ *  fails the minor rule and drains it first, and an older binder against a
+ *  newer padi is build-mismatched and drained by the build axis, so no client
+ *  schema without the literal ever reads a status that carries it. kaval and
+ *  its contract are untouched. */
+export const PADI_SURFACE_VERSION = "7.19";
 
 /** The `version` cell payload — padi's self-declared surface contract version. */
 export const PadiVersionSchema = Schema.Struct({

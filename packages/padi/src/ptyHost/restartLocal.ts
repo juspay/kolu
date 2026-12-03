@@ -18,16 +18,16 @@
  *     registry. The daemon (about to be recycled) takes the PTYs with it; this
  *     just clears kolu's side so the canvas goes honestly empty. It fires no
  *     `terminals:dirty`, so it arms no autosave that could race the capture.
- *   - **reattach** — PARK the captured session (W1.R6). A B3.2 restart kills the
- *     daemon, so *nothing survives*: every terminal is one you still want,
- *     restored from the captured session on the now-empty canvas (no live
- *     survivors, no autosave race). `parkSavedSession` seeds a parked registry
- *     entry per saved active record so the restore card shows and
- *     `session.restore` re-spawns them — the same no-survivor parking the cold
- *     boot runs (`ensureLocalEndpoint`'s `onNotAdopted`). Previously a no-op that
- *     left the client to drive restore off the raw saved session; the parked
- *     entries are now the restore idempotency token. (B3.3's adoption is what
- *     fills `reattach` on the SURVIVOR path instead.)
+ *   - **reattach** — RESTORE the captured session, as the person would have by
+ *     pressing Restore. A B3.2 restart kills the daemon, so *nothing survives*,
+ *     and kolu is why every program ended: `restoreAfterOwnRestart` parks the
+ *     saved actives and restores them in the same tick, each terminal under its
+ *     own id (a parked entry flips to active in place), every resumable agent
+ *     resuming and sleepers coming back dormant. A spawn that fails stays
+ *     parked for the browser's Restore. The Restart kaval button and the
+ *     supervision repair both run this one routine. (B3.3's adoption is what
+ *     fills `reattach` on the SURVIVOR path instead; the cold boot, where no
+ *     kaval was running, still parks for the restore card.)
  *
  * See `docs/atlas/src/content/atlas/pty-daemon.mdx` (B3.2 — supervised restart).
  */
@@ -46,7 +46,7 @@ import {
 import { log } from "../log.ts";
 import type { KavalKillEvidence } from "../kavalObservation.ts";
 import { setSavedSessionFromSnapshot } from "../session/session.ts";
-import { parkSavedSession } from "../terminalEndpoint/reattach.ts";
+import { restoreAfterOwnRestart } from "../session/sessionRestore.ts";
 import { killAllTerminals, snapshotSession } from "../terminals.ts";
 import { Effect } from "effect";
 import { HANDSHAKE_READ_DEADLINE_MS } from "./connect.ts";
@@ -135,20 +135,20 @@ export function restartLocalDaemon(): Effect.Effect<void, unknown> {
             );
           }
         }),
-      // B3.2: nothing survives a daemon kill — park the captured session so the
-      // restore card shows and `session.restore` re-spawns it (W1.R6). Same
-      // no-survivor parking the cold boot runs. (B3.3 adopts survivors here.)
+      // B3.2: nothing survives a daemon kill, and kolu killed it — restore the
+      // captured session by itself (park + restore in one tick). (B3.3 adopts
+      // survivors here.)
       reattach: () =>
         Effect.sync(() => {
-          log.info({}, "session-trace restart: reattach (park)");
-          parkSavedSession();
+          log.info({}, "session-trace restart: reattach (restore)");
+          restoreAfterOwnRestart();
           // The roster is a complete census again: what is listed now (the
-          // parked entries this restart will restore) is what this host has.
+          // restored terminals, and any still parked) is what this host has.
           markRosterEstablished();
         }),
     }).pipe(
-      // Park has seeded the parked entries (`hasParkedTerminals()` guards the autosave
-      // from here), OR the restart FAILED before park — either way lift THIS restart's
+      // Restore has re-seeded the registry (a parked entry `hasParkedTerminals()`
+      // guards), OR the restart FAILED before it — either way lift THIS restart's
       // freeze lease (undefined if it failed before `capture` ran) and cancel any
       // drain-armed timer, so a failed restart can't null the captured session after the
       // freeze lifts. Releasing only our own token leaves a concurrent restore's lease

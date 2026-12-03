@@ -86,6 +86,8 @@ import { localKavalDriver } from "./localDriver.ts";
 import {
   type ConvergeVerdict,
   convergeAndReconcile,
+  healConvergeHooks,
+  type NotAdoptedWhy,
 } from "./reconcileConverged.ts";
 import {
   readShellEnv,
@@ -373,12 +375,18 @@ export function ensureLocalEndpoint(opts: {
   onHealed: Effect.Effect<void, unknown>;
   /** Run on the NO-SURVIVOR boot — a fresh / recycled daemon where nothing live
    *  survives (adoption reported `false`), OR after a failed adoption forces a
-   *  recycle. PARKS the saved session (W1.R6): seeds a parked registry entry per
-   *  saved active record so the restore card shows and `session.restore` can
-   *  re-spawn them. Injected for the same reason as `onAdopted` (keep this root
-   *  free of the terminal-endpoint layer). Replaces the old no-op that left the
-   *  saved session untouched for the client to respawn. */
-  onNotAdopted?: () => void;
+   *  recycle — told WHY ({@link NotAdoptedWhy}). Where kolu replaced the kaval
+   *  the caller restores the saved session itself; where none was running it
+   *  PARKS it (W1.R6) so the restore card shows and `session.restore` can
+   *  re-spawn it. Injected for the same reason as `onAdopted` (keep this root
+   *  free of the terminal-endpoint layer). The BOOT's only: a heal never runs
+   *  it (see {@link onHealNotAdopted}). */
+  onNotAdopted?: (why: NotAdoptedWhy) => void;
+  /** The heal's counterpart to {@link onNotAdopted} — PARK the saved session
+   *  when a mid-session re-converge did not adopt, whatever the converge says
+   *  why ({@link healConvergeHooks} says why a heal never restores). REQUIRED
+   *  for the reason {@link onHealed} is: a default would be the boot's arm. */
+  onHealNotAdopted: () => void;
   /** Run after the boot try/catch settles, REGARDLESS of outcome — NOT on
    *  connection. Even when the daemon came up `dead` this fires; the name says
    *  "boot settled," not "connected," precisely because there is no connection
@@ -425,19 +433,22 @@ export function ensureLocalEndpoint(opts: {
     // name `ep` here: the re-converge is a DESCRIPTION, and nothing runs it until
     // a link dies — long after this line has bound the reference.
     const healer = startLinkLossHealer({
-      // The heal converges with the SAME endpoint and the same no-survivor park,
-      // but its adopt arm is `onHealed`, never the boot's `onAdopted`. Adoption
-      // asks "what was running before I existed?" — a question only the saved
-      // session can answer, and one a heal already knows the answer to, because
-      // its registry never emptied. Handing a heal the boot's answer is how a
-      // repair rewinds a user's chrome to the last autosave and persists it.
+      // The heal converges with the SAME endpoint but never the boot's hooks:
+      // its adopt arm is `onHealed`, and its no-survivor arm only parks.
+      // Adoption asks "what was running before I existed?" — a question only
+      // the saved session can answer, and one a heal already knows the answer
+      // to, because its registry never emptied. Handing a heal the boot's
+      // answer is how a repair rewinds a user's chrome to the last autosave and
+      // persists it, and how it would restore by itself under a sentence that
+      // offers the restore card.
       reconverge: Effect.suspend(() =>
-        convergeAndReconcile(ep, {
-          ...opts,
-          onAdopted: opts.onHealed,
-          // A heal never recycles on an unfinished re-wire — see `onAdoptFailure`.
-          onAdoptFailure: "report",
-        }),
+        convergeAndReconcile(
+          ep,
+          healConvergeHooks({
+            onHealed: opts.onHealed,
+            park: opts.onHealNotAdopted,
+          }),
+        ),
       ),
       stillServing: opts.stillServing,
       onRecovered: opts.onRecovered,

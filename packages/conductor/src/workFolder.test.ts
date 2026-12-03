@@ -42,6 +42,7 @@ const seeing = (
     level,
     foregroundShell: false,
     git: folder === null ? null : { worktree: folder },
+    kaval: 1,
   };
 };
 

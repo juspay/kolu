@@ -418,6 +418,7 @@ const LETS_GO: ReadonlySet<string> = new Set<EventKind>([
   "stopped",
   "exited",
   "asleep",
+  "cut-off",
   "left",
 ]);
 
@@ -440,8 +441,9 @@ export const handsOver = (holding: Holding, event: WorkEvent): boolean => {
   return event.kind === "told" && holding.roles.has(terminal);
 };
 
-/** Whether this event ENDS a member's hold: its agent stopped, exited or
- *  was put to sleep, or it left, while holding the work. */
+/** Whether this event ENDS a member's hold: its agent stopped, exited, was
+ *  put to sleep or cut off, or it left, while holding the work. A `resumed`
+ *  agent lets go of nothing — it was already let go when it went. */
 export const letsGo = (holding: Holding, event: WorkEvent): boolean =>
   LETS_GO.has(event.kind) &&
   event.about.kind === "member" &&

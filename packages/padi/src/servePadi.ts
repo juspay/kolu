@@ -952,8 +952,8 @@ export function buildPadiSurfaceDeps(deps: {
             // The old create-time `discardAllLocalParked()` traded a cosmetic parked
             // leak for silent data loss: with parked records invisible to
             // `snapshotSession`, a create then a close shrank the blob to nothing (PATH
-            // B). `session.restore` still takes the OTHER path — it CONSUMES each parked
-            // entry via the parked→active flip, never reaching here.
+            // B). `session.restore` still takes the OTHER path — it flips each parked
+            // entry to active in place, never reaching here.
             return info;
           }),
         kill: ({ input }) =>

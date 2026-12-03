@@ -91,10 +91,10 @@ Feature: Sleeping terminals
   Scenario: A slept agent terminal survives a daemon restart and still wakes-to-resume
     # The strongest journey: sleep an agent terminal, then restart the kaval
     # daemon (session-preserving restart — capture before kill). The slept record
-    # must outlive the restart and come back via the restore card as a DORMANT
-    # tile (not a live one, not a vanished one). Waking it then resumes the agent
-    # exactly as before — the by-id resume invocation (the exact conversation,
-    # juspay/kolu#1495) replays into the re-spawned PTY.
+    # must outlive the restart and come back by itself, with no card to press, as
+    # a DORMANT tile (not a live one, not a vanished one). Waking it then resumes
+    # the agent exactly as before — the by-id resume invocation (the exact
+    # conversation, juspay/kolu#1495) replays into the re-spawned PTY.
     Given the terminal is ready
     When a Codex session is mocked with state "waiting"
     Then the tile chrome should show a Codex indicator with state "waiting"
@@ -104,9 +104,8 @@ Feature: Sleeping terminals
     Then the degraded canvas is shown
     When I restart kaval from the degraded canvas
     Then the daemon returns to running
-    And the session restore card should be visible
-    When I click the restore button
-    Then the restored sleeping tile should be sleeping
+    And the restored sleeping tile should be sleeping
+    And the session restore card should not be shown
     When I wake the restored sleeping tile via the dormant body wake button
     Then the restored sleeping tile should be live
     And the woken terminal should replay the agent resume invocation "codex resume 00000000-0000-0000-0000-000000000001"
@@ -116,8 +115,8 @@ Feature: Sleeping terminals
   Scenario: A daemon restart mid-sleep converges with no orphan tile
     # A restart while a terminal is sleeping must converge to EXACTLY one tile for
     # that terminal — no duplicate, no orphan PTY adopted alongside the restored
-    # record. Sleep the only terminal, restart, restore, and assert the sleeping
-    # tile is present AND singular (exactly one canvas tile on the canvas).
+    # record. Sleep the only terminal, restart, and assert the sleeping tile is
+    # back by itself, present AND singular (exactly one canvas tile on the canvas).
     Given the terminal is ready
     When I sleep the active terminal via the tile sleep button
     Then the slept terminal should be sleeping
@@ -125,9 +124,8 @@ Feature: Sleeping terminals
     Then the degraded canvas is shown
     When I restart kaval from the degraded canvas
     Then the daemon returns to running
-    And the session restore card should be visible
-    When I click the restore button
-    Then the restored sleeping tile should be sleeping
+    And the restored sleeping tile should be sleeping
+    And the session restore card should not be shown
     And there should be exactly 1 canvas tile
     And there should be no page errors
 

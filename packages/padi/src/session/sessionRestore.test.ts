@@ -3,9 +3,10 @@
  * restore writer (the client respawn loop is deleted), so this pins the host-side
  * outcome the client used to drive step-by-step:
  *
- *   - a reboot-killed ACTIVE record restores by CONSUMING its parked registry
- *     entry (the parked→active flip) and re-spawning a fresh PTY UNDER ITS OWN ID
- *     — a terminal's identity survives a kaval recycle;
+ *   - a reboot-killed ACTIVE record restores by flipping its parked registry
+ *     entry to active IN PLACE and re-spawning a fresh PTY UNDER ITS OWN ID — a
+ *     terminal's identity survives a kaval recycle, and its id never leaves the
+ *     census on the way;
  *   - the saved recency (`lastActivityAt`) survives onto the fresh spawn (RISK Q6);
  *   - the saved active MARKER survives, naming the same terminal it always did;
  *   - sub-terminals re-parent onto their saved parent id, which is still the
@@ -28,11 +29,40 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   LOCAL_LOCATION,
+  type PadiRoster,
   type SavedActiveTerminal,
   type SavedSession,
   type SavedTerminal,
 } from "@kolu/padi-client/surface";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { TerminalId } from "@kolu/terminal-vocab/schema";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+/** Every `log.error` the module under test writes — the rest of the logger is
+ *  the real one. */
+const logErrors = vi.hoisted(() => vi.fn());
+vi.mock("../log.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../log.ts")>();
+  return {
+    ...actual,
+    log: new Proxy(actual.log, {
+      get: (target, name) =>
+        name === "error" ? logErrors : Reflect.get(target, name),
+    }),
+  };
+});
+import {
+  createFleetGate,
+  type FleetGate,
+  setServingFleetGate,
+} from "../attention/fleetGate.ts";
 import { setDaemonProcessId } from "../koluRoot.ts";
 import { resumeFormFor } from "kolu-agents/vocab";
 import {
@@ -47,6 +77,7 @@ import {
   parkedTerminalIds,
   registerTerminal,
   terminalEntries,
+  terminalIds,
   unregisterTerminal,
 } from "../terminal-registry.ts";
 import {
@@ -65,12 +96,13 @@ import {
   forfeitSession,
   importSession,
   persistSettledRestoreSnapshot,
+  restoreAfterOwnRestart,
   restoreSession,
   settleRestoreRespawns,
 } from "./sessionRestore.ts";
 import { padiConfigPath, padiStateBackupRing } from "./stateStore.ts";
 
-// Restore drives the discard path (`cleanupTerminalScratch`), which reads the
+// Import and forfeit drive the discard path (`cleanupTerminalScratch`), which reads the
 // per-instance scratch root. Boot injects the server id before any of this runs;
 // mirror that here so the read hits the happy path, not the boot-order crash.
 setDaemonProcessId("sessionrestore-test-server");
@@ -147,12 +179,18 @@ function savedSession(): SavedSession {
   };
 }
 
+/** Every id the `terminals` collection was told to REMOVE since the test began —
+ *  the half of a census move a reader sees as "this terminal left". */
+const removedTerminals: string[] = [];
+
 /** A PADI surface ctx whose `session` cell is a real in-memory store (so
  *  `setSavedSession` / `getSavedSession` — which read `padiSurfaceCtx.cells.session`
- *  now — round-trip), everything else no-op. */
+ *  now — round-trip), whose `terminals` collection records each removal into
+ *  {@link removedTerminals}, everything else no-op. */
 function sessionBackedPadiCtx(): ReturnType<typeof noopPadiSurfaceCtxForTest> {
   const base = noopPadiSurfaceCtxForTest();
   let session: SavedSession | null = null;
+  const noopCollections = base.collections as Record<string, object>;
   return {
     ...base,
     cells: new Proxy({} as never, {
@@ -166,6 +204,17 @@ function sessionBackedPadiCtx(): ReturnType<typeof noopPadiSurfaceCtxForTest> {
               patch: () => {},
             }
           : (base.cells as Record<string, unknown>)[name as string],
+    }),
+    collections: new Proxy({} as never, {
+      get: (_t, name) =>
+        name === "terminals"
+          ? {
+              ...noopCollections.terminals,
+              remove: (id: string) => {
+                removedTerminals.push(id);
+              },
+            }
+          : noopCollections[name as string],
     }),
   } as ReturnType<typeof noopPadiSurfaceCtxForTest>;
 }
@@ -190,6 +239,7 @@ function clearRegistry(): void {
 }
 
 beforeEach(() => {
+  removedTerminals.length = 0;
   setPadiSurfaceCtx(sessionBackedPadiCtx());
 });
 
@@ -212,8 +262,8 @@ describe("restoreSession — parked→active restore (the W1.R6 gate)", () => {
     // registry state the flip established before awaiting.
     const done = restoreSession({});
 
-    // (a) The parked entries were CONSUMED — each id now names a LIVE terminal
-    // rather than a parked token, which is what makes a repeat restore a no-op.
+    // (a) The parked entries were FLIPPED — each id now names a LIVE terminal
+    // rather than a parked one, which is what makes a repeat restore a no-op.
     expect(getTerminal(PARENT_ID)?.meta.state).toBe("active");
     expect(getTerminal(SUB_ID)?.meta.state).toBe("active");
 
@@ -337,16 +387,53 @@ describe("restoreSession — parked→active restore (the W1.R6 gate)", () => {
     await done;
   });
 
+  it("restores a SPLIT in its saved slot, not after every top-level terminal", async () => {
+    const A_ID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    const SPLIT_ID = "abababab-abab-4bab-8bab-abababababab";
+    const B_ID = "99999999-9999-4999-8999-999999999999";
+    const active = (
+      id: string,
+      cwd: string,
+      at: number,
+    ): SavedActiveTerminal => ({
+      ...base,
+      id,
+      state: "active",
+      cwd,
+      lastActivityAt: at,
+      promptedAt: null,
+      restoreTarget: { kind: "none" },
+    });
+    const a = active(A_ID, "/order-a", 1);
+    const split: SavedActiveTerminal = {
+      ...active(SPLIT_ID, "/order-split", 2),
+      parentId: A_ID,
+    };
+    const b = active(B_ID, "/order-b", 3);
+    setSavedSession({
+      terminals: [a, split, b],
+      activeTerminalId: A_ID,
+      savedAt: 1,
+    });
+    for (const t of [a, split, b]) expect(seedParkedTerminal(t)).toBe(true);
+
+    const done = restoreSession({});
+    expect(
+      [...terminalEntries()].map(([, entry]) => entry.snapshot.cwd),
+    ).toEqual(["/order-a", "/order-split", "/order-b"]);
+    await done;
+  });
+
   it("is idempotent — a concurrent second restore does not duplicate terminals", async () => {
     setSavedSession(savedSession());
     seedParkedTerminal(parentRecord);
     seedParkedTerminal(subRecord);
 
     // Fire two restores BACK-TO-BACK (the concurrent double-click / double-RPC
-    // the parked→active flip guards). The first consumes every parked token
+    // the parked→active flip guards). The first flips every parked entry
     // synchronously and re-persists the now-live session; the second reads that
-    // live session and finds a live PTY already standing for each active id (and
-    // no parked token), so it creates NO duplicate. (This runs synchronously
+    // live session and finds a live PTY already standing for each active id, so
+    // it creates NO duplicate. (This runs synchronously
     // before the kaval-less spawn tails drop the shadows — the real production
     // race is exactly this window.)
     const first = restoreSession({});
@@ -382,7 +469,7 @@ describe("restoreSession — parked→active restore (the W1.R6 gate)", () => {
 
   // Shared fixtures for the two W12 restore-respawn tests: one saved ACTIVE record
   // carrying an EXACT resume target, seeded as BOTH the saved session and a parked
-  // entry (restore's idempotency token). The tests differ only in the resume opt-in.
+  // entry (what restore flips to active). The tests differ only in the resume opt-in.
   // Session id must pass the shell-safe UUID gate so the host-owned
   // resumable fold counts this terminal (matches wake / resumeFormFor).
   const W12_EXACT = {
@@ -580,7 +667,7 @@ describe("restoreSession — parked→active restore (the W1.R6 gate)", () => {
     const done = restoreSession({});
 
     // The parked child RESTORED to a fresh live PTY under the still-live parent, keeping
-    // its id — the parked token was consumed (the entry is live now, not parked).
+    // its id — the parked entry was flipped (the entry is live now, not parked).
     const child = activeByCwd("/retry-child");
     expect(child).toBeDefined();
     expect(child?.id).toBe(CHILD_ID);
@@ -594,11 +681,11 @@ describe("restoreSession — parked→active restore (the W1.R6 gate)", () => {
 
   it("W12/F1 — a failed restore then a RETRY leaves NO orphan parked residue", async () => {
     // The F1 regression: re-parking under an id the disk snapshot does NOT name desyncs
-    // the two identity spaces. A retry reads the disk record, can't consume the park,
+    // the two identity spaces. A retry reads the disk record, can't restore the park,
     // spawns yet another terminal, and leaves the old park orphaned FOREVER — and any
     // lingering park pins `hasParkedTerminals()` true, suppressing every future autosave.
     // Restore now re-spawns (and re-parks) under the saved id, so the two spaces are ONE:
-    // each retry consumes the prior park and re-parks exactly one, and the parked set
+    // each retry flips the prior park and re-parks exactly one, and the parked set
     // never accumulates.
     seedW12Agent();
 
@@ -606,7 +693,7 @@ describe("restoreSession — parked→active restore (the W1.R6 gate)", () => {
     const firstParked = parkedTerminalIds();
     expect(firstParked).toHaveLength(1);
 
-    await restoreSession({}); // retry: consume that park, fail again, re-park exactly one
+    await restoreSession({}); // retry: flip that park, fail again, re-park exactly one
 
     // Still exactly one parked entry — no accumulation, and it is the id the saved
     // snapshot names.
@@ -614,6 +701,196 @@ describe("restoreSession — parked→active restore (the W1.R6 gate)", () => {
     const restored = restoredW12Agent();
     expect(restored?.id).toBe(PARENT_ID);
     expect(getTerminal(PARENT_ID)?.meta.state).toBe("parked");
+  });
+});
+
+// A terminal that has the same id before and after a restore, a failed restore
+// or an import is on EVERY roster padi publishes in between, and the `terminals`
+// collection never hears it removed. A roster that once dropped it is what the
+// Conductor's watch reads as `gone`, and a `gone` member is forgotten by its work
+// — which is how one kaval recycle emptied every work in progress on a host.
+describe("restore and import keep a surviving id in the census", () => {
+  const A_ID = "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1";
+  const B_ID = "b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2";
+  const activeRecord = (id: string, cwd: string): SavedActiveTerminal => ({
+    ...base,
+    id,
+    state: "active",
+    cwd,
+    lastActivityAt: 1,
+    promptedAt: null,
+    restoreTarget: { kind: "none" },
+  });
+
+  let gate: FleetGate;
+  const rosters: PadiRoster[] = [];
+  beforeEach(() => {
+    rosters.length = 0;
+    gate = createFleetGate({
+      publish: (roster) => rosters.push(roster),
+      census: terminalIds,
+    });
+    setServingFleetGate(gate);
+  });
+  afterEach(() => {
+    setServingFleetGate(null);
+    gate.dispose();
+  });
+
+  /** Both ids stood on every established roster published so far, and neither
+   *  was ever removed from the collection. */
+  const bothAlwaysPresent = (): void => {
+    const established = rosters.filter((r) => r.kind === "established");
+    expect(established.length).toBeGreaterThan(0);
+    for (const roster of established)
+      expect(roster.ids).toEqual(expect.arrayContaining([A_ID, B_ID]));
+    expect(removedTerminals).not.toContain(A_ID);
+    expect(removedTerminals).not.toContain(B_ID);
+  };
+
+  it("a restore flips each parked id to active without it ever leaving the roster", async () => {
+    setSavedSession({
+      terminals: [
+        activeRecord(A_ID, "/census-a"),
+        activeRecord(B_ID, "/census-b"),
+      ],
+      activeTerminalId: A_ID,
+      savedAt: 1,
+    });
+    parkSavedSession();
+    gate.establish();
+
+    const done = restoreSession({});
+    expect(getTerminal(A_ID as TerminalId)?.meta.state).toBe("active");
+    expect(getTerminal(B_ID as TerminalId)?.meta.state).toBe("active");
+    bothAlwaysPresent();
+
+    await done;
+    bothAlwaysPresent();
+  });
+
+  it("a restore whose spawn FAILS keeps the id on every roster and ends parked again", async () => {
+    setSavedSession({
+      terminals: [
+        activeRecord(A_ID, "/census-a"),
+        activeRecord(B_ID, "/census-b"),
+      ],
+      activeTerminalId: A_ID,
+      savedAt: 1,
+    });
+    parkSavedSession();
+    gate.establish();
+
+    // The env has no kaval, so every spawn's `ready` rejects.
+    await restoreSession({});
+
+    bothAlwaysPresent();
+    expect(getTerminal(A_ID as TerminalId)?.meta.state).toBe("parked");
+    expect(getTerminal(B_ID as TerminalId)?.meta.state).toBe("parked");
+  });
+
+  it("an import naming the parked ids (one active, one sleeping) keeps both on every roster", async () => {
+    setSavedSession(savedSession());
+    expect(seedParkedTerminal(activeRecord(A_ID, "/census-a"))).toBe(true);
+    expect(seedParkedTerminal(activeRecord(B_ID, "/census-b"))).toBe(true);
+    gate.establish();
+
+    const sleeping: SavedTerminal = {
+      ...base,
+      id: B_ID,
+      state: "sleeping",
+      sleptAt: 5,
+      cwd: "/census-b",
+      lastActivityAt: 1,
+      promptedAt: null,
+    };
+    const done = importSession({
+      session: {
+        terminals: [activeRecord(A_ID, "/census-a"), sleeping],
+        activeTerminalId: A_ID,
+        savedAt: 2,
+      },
+    });
+    expect(getTerminal(A_ID as TerminalId)?.meta.state).toBe("active");
+    expect(getTerminal(B_ID as TerminalId)?.meta.state).toBe("sleeping");
+    bothAlwaysPresent();
+
+    await done;
+    bothAlwaysPresent();
+    expect(getTerminal(B_ID as TerminalId)?.meta.state).toBe("sleeping");
+  });
+});
+
+describe("restoreAfterOwnRestart — kolu presses Restore when kolu ended the session", () => {
+  const A_ID = "a3a3a3a3-a3a3-4a3a-8a3a-a3a3a3a3a3a3";
+  const B_ID = "b4b4b4b4-b4b4-4b4b-8b4b-b4b4b4b4b4b4";
+  const S_ID = "c5c5c5c5-c5c5-4c5c-8c5c-c5c5c5c5c5c5";
+  const activeRecord = (id: string, cwd: string): SavedActiveTerminal => ({
+    ...base,
+    id,
+    state: "active",
+    cwd,
+    lastActivityAt: 1,
+    promptedAt: null,
+    restoreTarget: { kind: "none" },
+  });
+  const saved = (): SavedSession => ({
+    terminals: [
+      activeRecord(A_ID, "/own-a"),
+      {
+        ...base,
+        id: S_ID,
+        state: "sleeping",
+        sleptAt: 2,
+        cwd: "/own-s",
+        lastActivityAt: 2,
+        promptedAt: null,
+      },
+      activeRecord(B_ID, "/own-b"),
+    ],
+    activeTerminalId: A_ID,
+    savedAt: 1,
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("brings every saved terminal back at once, under its own id, with no all-parked moment", () => {
+    setSavedSession(saved());
+    restoreAfterOwnRestart();
+    // Park and restore ran in ONE tick: what a reader sees next is the
+    // restored session, never a canvas of parked rows.
+    expect(getTerminal(A_ID)?.meta.state).toBe("active");
+    expect(getTerminal(B_ID)?.meta.state).toBe("active");
+    expect(getTerminal(S_ID)?.meta.state).toBe("sleeping");
+    expect(hasParkedTerminals()).toBe(false);
+  });
+
+  it("a spawn that FAILS stays parked in place, is logged at error with its id, and nothing throws", async () => {
+    logErrors.mockClear();
+    setSavedSession(saved());
+    // The env has no kaval, so every spawn's `ready` rejects after this call.
+    expect(() => restoreAfterOwnRestart()).not.toThrow();
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(getTerminal(A_ID)?.meta.state).toBe("parked");
+    expect(getTerminal(B_ID)?.meta.state).toBe("parked");
+    expect(getTerminal(S_ID)?.meta.state).toBe("sleeping");
+    const named = logErrors.mock.calls.flatMap(([fields]) =>
+      typeof fields === "object" && fields !== null && "ids" in fields
+        ? [fields.ids]
+        : [],
+    );
+    expect(named).toContainEqual(expect.arrayContaining([A_ID, B_ID]));
+  });
+
+  it("a second call duplicates nothing", () => {
+    setSavedSession(saved());
+    restoreAfterOwnRestart();
+    const once = [...terminalEntries()].map(([id]) => id);
+    restoreAfterOwnRestart();
+    expect([...terminalEntries()].map(([id]) => id)).toEqual(once);
+    expect(getTerminal(A_ID)?.meta.state).toBe("active");
   });
 });
 
@@ -1055,8 +1332,8 @@ describe("importSession — the replacement reaps parked rows it does not name",
     });
 
     // The wholesale replacement discarded the orphans BEFORE installing the blob,
-    // and the imported record restored anyway (the no-parked-token arm of
-    // `respawnActive` — the token was never this blob's to consume).
+    // and the imported record restored anyway (the no-parked-entry arm of
+    // `respawnActive` — the orphans were never this blob's to restore).
     expect(hasParkedTerminals()).toBe(false);
     expect(orphanedParkedIds()).toEqual([]);
     expect(captureFinalSession("post-import")).toEqual({ kind: "persist" });
@@ -1070,11 +1347,11 @@ describe("importSession — the replacement reaps parked rows it does not name",
   });
 
   it("a parked id the imported blob names as SLEEPING ends up sleeping, not parked", async () => {
-    // The other half of "discard, do not merge": a parked row whose id the blob
-    // names as a SLEEPER. The sleeper is seeded on its OWN id, so without the
-    // discard `seedHandlelessTerminal` would no-op against the parked row (it is
-    // idempotent on a present id) and a stale parked entry would stand over the
-    // dormant seed — still pinning `hasParkedTerminals()`.
+    // The other half of the replacement: a parked row whose id the blob names as
+    // a SLEEPER. The sleeper is seeded on its OWN id and REPLACES the parked row in
+    // place (the one entry `seedHandlelessTerminal` overwrites), so no stale parked
+    // entry stands over the dormant seed pinning `hasParkedTerminals()`, and the id
+    // never leaves the census.
     const SLEEPING_ID = "77777777-7777-4777-8777-777777777777";
     setSavedSession(savedSession());
     expect(seedParkedTerminal(activeRecord(SLEEPING_ID, "/was-parked"))).toBe(

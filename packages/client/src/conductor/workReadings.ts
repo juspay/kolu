@@ -885,6 +885,12 @@ export function eventReader(work: Work): (event: WorkEvent) => string {
           : `${who} exited`;
       case "asleep":
         return `${who} went to sleep`;
+      case "cut-off":
+        return `${who} was cut off`;
+      case "resumed":
+        return event.why.kind === "reason"
+          ? `${who} is back · ${event.why.text}`
+          : `${who} is back`;
       case "file":
         return `Wrote ${event.path}`;
       // THE TIMELINE DOES NOT QUOTE QUESTIONS. It names the decision — the

@@ -105,8 +105,8 @@ Feature: Session restore
     # the gate. It has to be: `restoreTarget: exact` (what makes the split
     # resumable) exists only once padi has OBSERVED the agent, and the
     # 500 ms-debounced autosave then persists whatever the fold holds. Kill
-    # kaval before both have happened and the frozen blob offers
-    # "Restore 2 terminals" with no agent to resume, for as long as you poll.
+    # kaval before both have happened and the restore brings 2 terminals back
+    # with no agent to resume, for as long as you poll.
     Given the terminal is ready
     When I create a sub-terminal via command palette
     And a Codex session is mocked with state "waiting" launched with the prefix "<prefix>"
@@ -115,10 +115,8 @@ Feature: Session restore
     Then the degraded canvas is shown
     When I restart kaval from the degraded canvas
     Then the daemon returns to running
-    And the session restore card should be visible
-    And the restore button should mention "resume 1 agent"
-    When I click the restore button
-    Then there should be 1 workspace switcher entries
+    And there should be 1 workspace switcher entries
+    And the session restore card should not be shown
     And the restored split sub-terminal should be visible
     And a restored terminal should replay the agent resume invocation "<resume>"
     And there should be no page errors
@@ -172,13 +170,13 @@ Feature: Session restore
     And the restore card heading should not contain "/"
     And there should be no page errors
 
-  # A tab that already restored must still be offered the session after a Restart
-  # kaval: the card's `savedSession` is padi's `session` cell, never a local answer
-  # that outlives the action which made it (that latch hid the parked rows the
-  # restart produced, and the autosave with them). Every other Restart-kaval
-  # scenario starts from a fresh tab, which is why none of them covered it.
+  # A tab that already restored is brought back by itself after a Restart kaval:
+  # kolu replaced the daemon, so kolu restores the session with nothing to press,
+  # under the same ids, and the view re-seeds from the new kaval's stamp rather
+  # than from a click. Every other Restart-kaval scenario starts from a fresh
+  # tab, which is why none of them covered a tab that had already seeded.
   @kaval-restart
-  Scenario: Restart kaval still offers the restore card after an earlier Restore
+  Scenario: Restart kaval brings the session back by itself after an earlier Restore
     Given a saved session with 2 terminals
     When I open the app
     Then the session restore card should be visible
@@ -187,7 +185,6 @@ Feature: Session restore
     When I open the kaval rail dialog
     And I restart kaval from the rail dialog
     Then the daemon returns to running
-    And the session restore card should be visible
-    When I click the restore button
-    Then there should be 2 workspace switcher entries
+    And there should be 2 workspace switcher entries
+    And the session restore card should not be shown
     And there should be no page errors

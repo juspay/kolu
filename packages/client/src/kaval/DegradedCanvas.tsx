@@ -90,7 +90,7 @@ const RestartableCard: Component<{ state: "dead" | "degraded" }> = (props) => {
       </p>
       <p class="mt-2 text-xs leading-relaxed text-fg-3">
         Your saved session is preserved. Restart kaval to bring it back — your
-        terminals are offered for restore on the fresh daemon.{" "}
+        terminals come back by themselves on the fresh daemon.{" "}
         <DocLink slug="kaval">Learn more →</DocLink>
       </p>
     </DangerCard>
@@ -98,7 +98,20 @@ const RestartableCard: Component<{ state: "dead" | "degraded" }> = (props) => {
 };
 
 /** The contract-skew card (SK5) — both versions from the TYPED status fields,
- *  and the renew action. No Restart verb, by construction. */
+ *  and the renew action. No Restart verb, by construction.
+ *
+ *  WHY IT PROMISES THE TERMINALS BACK. `UpdateKavalButton` → `renewDaemon` →
+ *  `hosts/renewDaemon` → the binder drains this host's padi and re-dials,
+ *  re-realising the current closure (`server/src/index.ts`'s
+ *  `renewHostDaemon`). The fresh padi's converge then meets the OLD kaval,
+ *  whose contract is the skew this card names, and kaval's policy RECYCLES a
+ *  contract skew: it replaces the old daemon with its own (`recycled` over a
+ *  fresh bind, in `surface-daemon-supervisor`'s converge) — which
+ *  `readConvergence` reads as `kolu-replaced-it`, the arm whose boot restores
+ *  the saved session by itself (`padi/src/daemonBoot/daemonMain.ts`,
+ *  `onNotAdopted`). So there is no card to press afterwards, and saying the
+ *  session is "offered for restore" would describe a screen that never
+ *  appears. */
 const IncompatibleCard: Component<{
   daemonVersion: string;
   requiredVersion: string;
@@ -125,8 +138,9 @@ const IncompatibleCard: Component<{
       kaval.
     </p>
     <p class="mt-2 text-xs leading-relaxed text-fg-3">
-      Your saved session is preserved and offered for restore on the fresh
-      daemon. <DocLink slug="kaval">Learn more →</DocLink>
+      Your saved session is preserved. The fresh kaval replaces the one running
+      here, so your terminals come back by themselves on it — no restore to
+      press. <DocLink slug="kaval">Learn more →</DocLink>
     </p>
   </DangerCard>
 );

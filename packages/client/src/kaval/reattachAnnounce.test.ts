@@ -7,7 +7,11 @@
  *  mobile-Safari tab eviction). Imports the pure module only — no daemonStatus
  *  subscription, no DOM. See juspay/kolu#1365. */
 
-import type { DaemonState, DaemonStatus } from "@kolu/padi-client/surface";
+import type {
+  AutoRecoveredWhy,
+  DaemonState,
+  DaemonStatus,
+} from "@kolu/padi-client/surface";
 import { flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { persistedPref } from "../persistedPref";
@@ -15,6 +19,7 @@ import {
   announceAutoRecovery,
   announceLinkRestored,
   announceReattach,
+  autoRecoveryMessage,
   reattachToAnnounce,
 } from "./reattachAnnounce";
 
@@ -450,5 +455,54 @@ describe("the three announcements are independent (#2184)", () => {
     );
     expect(linkNotify).toHaveBeenCalledTimes(1);
     expect(recoveryNotify).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** Stage 5's sentences. padi now parks AND restores the saved session in the
+ *  same tick after a kaval kolu itself replaced, so for those reasons there is
+ *  no restore card to press and the notice must not promise one. The two that
+ *  still PARK keep the ready-to-restore wording. */
+describe("autoRecoveryMessage — what the reason says", () => {
+  const RESTORING =
+    "The programs in your terminals ended; kolu is bringing the terminals back.";
+
+  it("the replacements kolu makes end in 'bringing the terminals back'", () => {
+    expect(autoRecoveryMessage("no-answer")).toBe(
+      `The terminal daemon stopped answering, so kolu restarted it. ${RESTORING}`,
+    );
+    expect(autoRecoveryMessage("not-listening")).toBe(
+      `The terminal daemon had stopped, so kolu started a fresh one. ${RESTORING}`,
+    );
+    // `replaced-at-start` is BOTH boot arms — the converge that could not
+    // adopt what it found, and the fail-closed recycle of a daemon it did
+    // adopt — so the sentence names neither an update nor a failure, only
+    // what both did.
+    expect(autoRecoveryMessage("replaced-at-start")).toBe(
+      `kolu started up and replaced the terminal daemon that was running on this host. ${RESTORING}`,
+    );
+  });
+
+  it("the arms that still park keep 'ready to restore'", () => {
+    expect(autoRecoveryMessage("lost-on-reconnect")).toBe(
+      "kolu lost its connection to the terminal daemon and had to start a fresh one. The terminals it was running ended; your session is ready to restore.",
+    );
+    // An older padi sends no reason at all; its sentence is untouched.
+    expect(autoRecoveryMessage(undefined)).toBe(
+      "kaval was unresponsive — kolu restarted it; your session is ready to restore",
+    );
+  });
+
+  it("every reason is worded — the switch stays exhaustive", () => {
+    // A `Record` keyed by the union: a reason added to the vocab without a
+    // sentence fails to compile HERE, not at runtime in front of a user.
+    const everyReason: Record<AutoRecoveredWhy, true> = {
+      "no-answer": true,
+      "not-listening": true,
+      "lost-on-reconnect": true,
+      "replaced-at-start": true,
+    };
+    for (const why of Object.keys(everyReason) as AutoRecoveredWhy[]) {
+      expect(autoRecoveryMessage(why).length).toBeGreaterThan(0);
+    }
   });
 });

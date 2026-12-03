@@ -2,8 +2,8 @@
  * The "Restart kaval" button, with an inline confirmation.
  *
  * Restarting kaval is **destructive** — it stops the daemon and every running
- * terminal (the session is captured first and offered for restore on the fresh
- * daemon) — so the primary button opens an inline confirm rather than restarting
+ * terminal (the session is captured first and brought back by itself on the
+ * fresh daemon) — so the primary button opens an inline confirm rather than restarting
  * on the first click (the shared `InlineConfirmButton` shell).
  *
  * Two homes share it — the kaval rail dialog (`tone="neutral"`) and the
@@ -35,7 +35,7 @@ const RestartKavalButton: Component<{
   <InlineConfirmButton
     label="Restart kaval"
     inFlightLabel="Restarting…"
-    confirmCopy="Restart kaval? This stops the daemon and every running terminal — your session is captured first and offered for restore on the fresh daemon."
+    confirmCopy="Restart kaval? This stops the daemon and every running terminal — your session is captured first and brought back on the fresh daemon."
     tone={props.tone}
     inFlight={props.inFlight}
     icon={<RestartIcon class="h-3.5 w-3.5" />}

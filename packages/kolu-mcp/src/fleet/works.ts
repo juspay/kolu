@@ -276,9 +276,15 @@ export interface FleetWorks {
   note(work: string, text: string): void;
   /** The Conductor just spoke to the agent in this terminal (`agent_say`
    *  landed its keys). The news that terminal is holding is about a state the
-   *  Conductor has now acted on, so the server withdraws it and re-baselines;
-   *  a ref that is nobody's member is simply ignored. */
+   *  Conductor has now acted on, so the server withdraws it and re-baselines.
+   *  Only ever called for a member: `agent_say` refuses any other terminal
+   *  first ({@link FleetWorks.isMember}). */
   said(ref: string): void;
+  /** WHETHER THIS TERMINAL IS A MEMBER OF A WORK IN PROGRESS — the terminals
+   *  whose agent stopping wakes the Conductor. `agent_say` refuses any other
+   *  one before a host is reached: speaking to an agent nothing is watching
+   *  is a wait with no way out. */
+  isMember(ref: string): boolean;
   /** The Conductor just closed this terminal (`lifecycle_kill` answered). A
    *  death it caused is not news to it, so the member leaves its work in
    *  silence and anything held about it is withdrawn. */

@@ -44,6 +44,16 @@
  *  behind a synchronous disk write and so routinely arrives AFTER the terminals
  *  it describes.
  *
+ *  ── WHICH KAVAL the seed belongs to ──────────────────────────────────────
+ *  And ONE more fact, written by the same `markSeeded`: the kaval start stamp
+ *  the view was seeded under ({@link HostRestoreLatch.seededUnderOtherKaval}).
+ *  A terminal's program lives in one kaval process, so a different stamp means
+ *  every program the seeded view describes is dead and the host is re-spawning
+ *  them. Since padi now restores a session BY ITSELF after it replaced a kaval,
+ *  no click announces that re-spawn — the re-arm has to come from the FACT.
+ *  The latch states the rule; the hydration effect reads the stamp and performs
+ *  the `reseedForRestore` it answers for.
+ *
  *  ── The restore WINDOW ───────────────────────────────────────────────────
  *  One member here IS reactive, deliberately:
  *  {@link HostRestoreLatch.restoreInFlight} — true from the click that issues
@@ -65,8 +75,9 @@
  *  the window closes in the flush that makes the seed possible, with nothing
  *  written from the seed's apply arm into the signal the pick, the focus fact,
  *  the tile MRU and the WebGL budget all fold with that same census. */
-import { type Accessor, createMemo, createSignal } from "solid-js";
+
 import type { TerminalId } from "kolu-common/surface";
+import { type Accessor, createMemo, createSignal } from "solid-js";
 
 export type HydrationPhase = "pending" | "decided" | "seeded";
 
@@ -93,10 +104,32 @@ export interface HostRestoreLatch {
   /** `decided → seeded`: the client view-state seed (active tile + MRU + panels)
    *  ran. Guarded to advance ONLY from `decided`, so "seeded implies decided"
    *  holds by construction — the pending→seeded skip is unspellable through the
-   *  API, not merely avoided by the effect's call ordering. */
-  markSeeded(): void;
-  /** `seeded → decided`: re-arm the view seed for an IN-SESSION restore (the
-   *  `recycleKaval` recycle→restore, no page reload) — the restored terminals
+   *  API, not merely avoided by the effect's call ordering.
+   *
+   *  `kavalStartedAt` is the KAVAL THIS SEED BELONGS TO — the `connected`
+   *  daemon status's `startedAt`, the per-process identity of the daemon the
+   *  seeded terminals' programs live in, or `undefined` when this host's kaval
+   *  is not connected. It is NOT the "the status has not arrived yet" case:
+   *  the hydration effect holds the seed until this host's daemon-status row
+   *  is in hand (`terminal/useSessionRestore.ts`), because a seed that
+   *  remembers no kaval can never be re-armed by a replacement. Remembered so
+   *  {@link HostRestoreLatch.seededUnderOtherKaval} can answer "that kaval is
+   *  gone" from the FACT rather than from a click. */
+  markSeeded(kavalStartedAt?: number): void;
+  /** Is this host SEEDED under a kaval that is no longer the one serving it?
+   *  A pure read (it moves nothing), so the hydration compute may ask it and
+   *  the effect does the re-arm with {@link HostRestoreLatch.reseedForRestore}.
+   *
+   *  TRUE only when both stamps are KNOWN and differ. A stamp that merely goes
+   *  unknown — a disconnect, a non-`connected` status, a host whose first
+   *  status has not landed — is not evidence that the daemon was replaced, and
+   *  re-arming on it would re-seed (and re-pan) the view on every reconnect,
+   *  which is the very thing the `seeded` latch exists to stop. */
+  seededUnderOtherKaval(kavalStartedAt: number | undefined): boolean;
+  /** `seeded → decided`: re-arm the view seed — for an IN-SESSION restore (the
+   *  `recycleKaval` recycle→restore, no page reload), or for a kaval that
+   *  {@link HostRestoreLatch.seededUnderOtherKaval} says was replaced under the
+   *  seeded view — the restored terminals
    *  come back under their OWN ids, but as freshly spawned panes whose client
    *  view state (the active tile, a parent's active sub-tab) has not been
    *  seeded from THIS set of terminals, so the hydration effect must re-run
@@ -132,6 +165,12 @@ export function createSessionRestore(
   keys: Accessor<readonly TerminalId[] | undefined>,
 ): HostRestoreLatch {
   let phase: HydrationPhase = "pending";
+  // WHICH KAVAL the current seed belongs to — the `connected` daemon status's
+  // `startedAt`, written by `markSeeded` and read by `seededUnderOtherKaval`.
+  // A plain box like the phase it qualifies: it is read in the same
+  // non-reactive gate, and the reactive fact that moves it is the status the
+  // hydration compute reads for itself.
+  let seededUnder: number | undefined;
   // THE SEED'S GATE, a plain box: the restore's own continuation writes it and
   // the hydration compute samples it in the same step, where a signal would
   // still answer its pre-write value (a Solid 2 write is staged).
@@ -178,9 +217,12 @@ export function createSessionRestore(
     markDecided() {
       if (phase === "pending") phase = "decided";
     },
-    markSeeded() {
+    markSeeded(kavalStartedAt?: number) {
       if (phase === "decided") {
         phase = "seeded";
+        // The kaval this seed's terminals run in. Kept even when unknown
+        // (`undefined`), which `seededUnderOtherKaval` reads as "cannot tell".
+        seededUnder = kavalStartedAt;
         // The answer has been spent on THIS seed. A plain box, and the ONLY
         // thing this transition touches: the window closed when the answered
         // tile landed in this host's list, in the flush that let the seed
@@ -191,6 +233,12 @@ export function createSessionRestore(
         // answered once.
         restoredActive = null;
       }
+    },
+    seededUnderOtherKaval(kavalStartedAt: number | undefined) {
+      if (phase !== "seeded") return false;
+      if (kavalStartedAt === undefined || seededUnder === undefined)
+        return false;
+      return kavalStartedAt !== seededUnder;
     },
     reseedForRestore() {
       if (phase === "seeded") phase = "decided";

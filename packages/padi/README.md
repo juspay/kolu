@@ -617,7 +617,7 @@ every survivor it announced has been read once**. A frame never opens it.
 - **The boot says adoption is finished.** `markRosterEstablished` runs once
   the endpoint boot has adopted kaval's survivors and reconciled the saved
   session (`daemonBoot/daemonMain.ts`), and again at the end of a kaval
-  recycle's re-park (`ptyHost/restartLocal.ts`). Before that, and through a
+  recycle's restore (`ptyHost/restartLocal.ts`). Before that, and through a
   recycle's drain, the registry is empty or half-built for padi's own reasons.
 - **Every announced survivor has been read once.** A redeploy adopts kaval's
   terminals with no agent on them, and the sensors read each agent a moment
@@ -741,12 +741,36 @@ input: `stripImportedTargetArgv` keeps each target's identity and drops its
 argv. Those flags were never observed here, and a flag list is enough to inject
 behaviour even through the allowlist.
 
+padi restores BY ITSELF when it replaced the kaval the terminals were in:
+`restoreAfterOwnRestart` parks the saved actives and restores them in the
+same tick, the restore a person would press on the card. Three paths run it —
+every mid-session restart (`restartLocalDaemon`: the **Restart kaval** button
+and the supervision repair) and a boot whose converge replaced a running kaval
+(a skew it could not adopt, or the fail-closed recycle; `reconcileConverged`'s
+`NotAdoptedWhy`). A boot that found none running (a machine restart) parks for
+the restore card instead, and so does a link heal that ends on a fresh daemon —
+even one whose converge replaced the kaval: the heal has its own hooks
+(`healConvergeHooks`), whose not-adopted arm only parks, because its notice
+offers the restore card. After a restore the terminals stand in saved order,
+each split beside its parent.
+It never throws into its caller: a spawn that fails stays parked under its id,
+is logged at `error`, and the browser's notice offers **Restore** for it. There
+is no setting and no automatic retry.
+
+A restore flips each PARKED row to active IN PLACE: the fresh spawn overwrites
+the parked entry on its own registry slot, and a failed spawn puts the parked
+entry back the same way a failed wake puts back a sleeping one. So a restored
+terminal's id is on every roster padi publishes, and the `terminals` collection
+never hears it removed — a reader of the roster never sees it go.
+
 The import is also a WHOLESALE REPLACEMENT of the saved session, so it discards
-every parked restore row first — the same order `forfeitSession` uses. A parked
-row from an earlier park can never be consumed once the blob naming it is gone
-(the parked→active flip is id-keyed), and a lingering one pins the autosave at
-`suppressed-parked`; the gate states that contradiction as a `log.error` naming
-the orphan ids rather than suppressing quietly.
+every parked restore row the blob does not name — the same order
+`forfeitSession` uses. A parked row whose blob is gone can never be restored,
+and a lingering one pins the autosave at `suppressed-parked`; the gate states
+that contradiction as a `log.error` naming the orphan ids rather than
+suppressing quietly. A parked row the blob DOES name keeps its slot: active in
+the blob, it flips in place; sleeping in the blob, the dormant seed replaces it
+in place (the one entry `seedSleepingTerminal` overwrites).
 
 The recent-agents MRU rides the same facts: a row is `{ kind, argv }`, recorded
 when an agent is **detected live**, and the palette renders it through the

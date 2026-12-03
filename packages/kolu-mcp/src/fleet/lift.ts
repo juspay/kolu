@@ -172,18 +172,27 @@ interface FleetLift {
   /** WHAT HAPPENS BEFORE THE CALL IS ROUTED — off the record, before any host
    *  is reached: a refusal, or the arguments as the host is given them.
    *
-   *  One tool needs it, for two rules. A terminal is created into a piece of
-   *  work, and a create that discovered the work was unknown only AFTER padi
-   *  had spawned a shell would leave a terminal nothing is watching and no
-   *  card to find it on — the refusal costs a turn, the orphan the run. And a
-   *  planner's or implementor's `run` is kolu's, built from the work's saved
-   *  setup, judged again, and the host's word on how its harness takes a model
+   *  Two tools need it. A terminal is created into a piece of work, and a
+   *  create that discovered the work was unknown only AFTER padi had spawned a
+   *  shell would leave a terminal nothing is watching and no card to find it
+   *  on — the refusal costs a turn, the orphan the run. And a planner's or
+   *  implementor's `run` is kolu's, built from the work's saved setup, judged
+   *  again, and the host's word on how its harness takes a model
    *  ({@link waterfallRun}), so the command a waterfall agent starts with has
-   *  one source. */
+   *  one source. `agent_say` refuses a terminal that is no member of a work in
+   *  progress, for the first rule's reason: its agent's stop would wake
+   *  nobody, and the Conductor would wait on it for ever. */
   readonly prepare?: (
     works: FleetWorks,
     args: Record<string, unknown>,
   ) => Effect.Effect<Record<string, unknown>, ToolFailure>;
+}
+
+/** `agent_say`'s refusal of a terminal no work in progress holds — the fleet
+ *  reference it was asked to speak to, already in this face's spelling. */
+export interface NotAMemberRefusal extends Record<string, unknown> {
+  readonly kind: "not-a-member";
+  readonly id: string;
 }
 
 /** THE id grammar of the fleet face, in one place. Each input is the per-host
@@ -263,10 +272,20 @@ const FLEET_LIFTS: Readonly<Record<string, FleetLift>> = {
     refs: [],
     answers: [],
     refusals: ["id"],
+    // BEFORE ANY HOST: a say to a terminal no work in progress holds would
+    // land, and its agent's stop would then wake nobody.
+    prepare: (works, args) => {
+      const ref = refAt(args, "id");
+      if (ref === undefined || works.isMember(ref)) return Effect.succeed(args);
+      return Effect.fail(
+        new ToolFailure<NotAMemberRefusal>(
+          `${ref} is not a member of any piece of work in progress, so nothing would wake you when its agent stops. Nothing was said. Open its work again with \`work_open\` (the same host, repo and branch gives the same work back), \`work_adopt\` this terminal, then say it.`,
+          { kind: "not-a-member", id: ref },
+        ),
+      );
+    },
     tells: (works, args) => {
       const ref = refAt(args, "id");
-      // A terminal that is nobody's member is the record's own business to
-      // ignore.
       if (ref !== undefined) works.said(ref);
     },
   },
