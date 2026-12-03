@@ -73,6 +73,40 @@ vi.mock("./workFile", () => ({
   workFileName: (path: string) => path.split("/").pop() ?? path,
 }));
 
+/** THE APP'S CLOCK, UNDER THE TEST'S HAND — a loading question counts the
+ *  time since the ask, so a test moves the clock instead of waiting seconds
+ *  for it. Every `getClockNow()` is one signal woken by `clock.moveTo`. */
+const clock = vi.hoisted(() => {
+  const start = Date.parse("2026-01-01T00:00:00.000Z");
+  let at = start;
+  const woken = new Set<() => void>();
+  return {
+    start,
+    read: () => at,
+    moveTo: (next: number) => {
+      at = next;
+      for (const wake of woken) wake();
+    },
+    wakeOn: (wake: () => void) => woken.add(wake),
+    reset: () => {
+      at = start;
+      woken.clear();
+    },
+  };
+});
+vi.mock("../time/clock", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../time/clock")>();
+  const { createSignal } = await import("solid-js");
+  return {
+    ...actual,
+    getClockNow: () => {
+      const [now, setNow] = createSignal(clock.read());
+      clock.wakeOn(() => setNow(clock.read()));
+      return now;
+    },
+  };
+});
+
 type Listing =
   | { kind: "unavailable" }
   | {
@@ -352,6 +386,7 @@ afterEach(() => {
       { name: "codex", title: "Codex", version: "2.0" },
     ],
   });
+  clock.reset();
 });
 
 /** The options drawn for one question, in the order a person reads them. */
@@ -789,6 +824,128 @@ describe("the model question", () => {
     await settle();
 
     expect(slow.interrupted()).toBe(1);
+  });
+});
+
+describe("what the model question shows while it is asked", () => {
+  /** The model question of a work whose last harness was claude, so it has a
+   *  harness to ask about without a press. */
+  const askingModel = (): HTMLElement =>
+    mount(workOf("now", [koluAsked("ask-model", "planner.model")]));
+
+  const loadingOf = (el: HTMLElement): HTMLElement | null =>
+    el.querySelector('[data-testid="conductor-ask-loading"]');
+
+  it("draws the ask as loading, naming the harness and marked busy", () => {
+    setWorks(earlier());
+    host.reply = slowHost().reply;
+    const el = askingModel();
+    flush();
+
+    const loading = loadingOf(el);
+    expect(loading).not.toBeNull();
+    expect(loading?.getAttribute("role")).toBe("status");
+    expect(loading?.textContent).toContain("claude");
+    expect(
+      el.querySelector('[data-testid="conductor-ask-loading-dot"]')?.className,
+    ).toContain("bg-busy");
+  });
+
+  it("says to choose a harness instead of drawing a wait", () => {
+    const el = askingModel();
+    flush();
+
+    expect(
+      el.querySelector('[data-testid="conductor-ask-unasked"]')?.textContent,
+    ).toContain("Choose the harness first");
+    expect(loadingOf(el)).toBeNull();
+    expect(
+      el.querySelector('[data-testid="conductor-ask-loading-dot"]'),
+    ).toBeNull();
+  });
+
+  it("counts the seconds on one element, not a new one per tick", () => {
+    setWorks(earlier());
+    host.reply = slowHost().reply;
+    const el = askingModel();
+    flush();
+
+    const loading = loadingOf(el);
+    expect(loading?.textContent).toContain("0s");
+    clock.moveTo(clock.start + 3_000);
+    flush();
+
+    expect(loadingOf(el)).toBe(loading);
+    expect(loading?.textContent).toContain("3s");
+  });
+
+  it("times the ask, and a remounted form makes its own ask", () => {
+    setWorks(earlier());
+    host.reply = slowHost().reply;
+    const work = workOf("now", [koluAsked("ask-model", "planner.model")]);
+    const el = mount(work);
+    flush();
+    clock.moveTo(clock.start + 5_000);
+    flush();
+    expect(loadingOf(el)?.textContent).toContain("5s");
+    expect(host.asked).toHaveLength(1);
+
+    // THE DESIGN, pinned: the time belongs to the ask, and the read lives
+    // with its row, so a remounted form makes a fresh ask with its own clock.
+    // It never shows the previous view's ask time.
+    dispose?.();
+    dispose = undefined;
+    root?.remove();
+    root = undefined;
+    const again = mount(work);
+    flush();
+
+    expect(host.asked).toHaveLength(2);
+    const loading = loadingOf(again);
+    expect(loading?.textContent).toContain("0s");
+    expect(loading?.textContent).not.toContain("5s");
+  });
+
+  it("draws a host failure with its words, and what can still be chosen", async () => {
+    setWorks(earlier());
+    host.reply = () =>
+      Effect.fail(
+        new Error(
+          "agent-distro claude: error: cannot list its models: gateway down",
+        ),
+      );
+    const el = askingModel();
+    await settle();
+
+    expect(
+      el.querySelector('[data-testid="conductor-ask-failed"]')?.textContent,
+    ).toContain("gateway down");
+    expect(options(el, "ask-model")).toEqual(["sonnet-4"]);
+    expect(
+      el.querySelector(
+        '[data-testid="conductor-ask-other"][data-field="ask-model"]',
+      ),
+    ).not.toBeNull();
+    expect(loadingOf(el)).toBeNull();
+  });
+
+  it("draws the list once it lands, and keeps its chips across a re-read", async () => {
+    const { el, reread } = mountLive(
+      workOf("now", [
+        koluAsked("ask-harness", "implementor.harness"),
+        koluAsked("ask-model", "implementor.model"),
+      ]),
+    );
+    await settle();
+    chip(el, "ask-harness", "claude").click();
+    await settle();
+
+    expect(options(el, "ask-model")).toEqual(["sonnet-4", "opus-4.9"]);
+    expect(loadingOf(el)).toBeNull();
+    expect(el.querySelector('[data-testid="conductor-ask-failed"]')).toBeNull();
+    const first = chip(el, "ask-model", "sonnet-4");
+    for (let read = 1; read <= 5; read += 1) reread();
+    expect(chip(el, "ask-model", "sonnet-4")).toBe(first);
   });
 });
 
