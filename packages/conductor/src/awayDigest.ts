@@ -9,7 +9,8 @@
  *    the counts (a duration: the server does not know the browser's time
  *    zone);
  *  - one "Decided" line per question the Conductor decided itself since
- *    then, oldest first;
+ *    then, oldest first, and — when there is one — a line pointing the human
+ *    at "Decided for you" on the works board to read them back;
  *  - one "Waiting on you" line per thing that needs them now (`needsYou`),
  *    open before they left or not;
  *  - a last line for the Conductor's own questions kolu declined and the
@@ -19,13 +20,9 @@
  * ending always answers.
  */
 
+import { Option } from "effect";
 import type { ConductorAway } from "kolu-common/conductor";
-import {
-  needsYou,
-  ownDecisionsSince,
-  questionLabel,
-  type WorkRow,
-} from "kolu-work";
+import { madeForYou, needsYou, type WorkRow } from "kolu-work";
 
 /** `1 thing`, `2 things`. */
 const count = (n: number, one: string, many: string): string =>
@@ -50,17 +47,9 @@ export function awayDigest(
   ended: { by: "you" | "time"; at: Date },
   memoryWaiting: number,
 ): string {
-  const decided = works
-    .flatMap(([id, work]) =>
-      ownDecisionsSince(work, away.since).map((one) => ({
-        id,
-        title: work.title,
-        one,
-      })),
-    )
-    .sort((a, b) => a.one.at.localeCompare(b.one.at));
+  const decided = madeForYou(works).filter((one) => one.at >= away.since);
   const waiting = needsYou(works);
-  const worksDecided = new Set(decided.map(({ id }) => id)).size;
+  const worksDecided = new Set(decided.map((one) => one.work)).size;
   const counts = `${
     decided.length === 0
       ? "the Conductor decided nothing"
@@ -78,12 +67,24 @@ export function awayDigest(
     ended.by === "you"
       ? `While you were away for ${lasted(away.since, ended.at)}: ${counts}`
       : `Away turned itself off after ${lasted(away.since, ended.at)}. While you were away: ${counts}`;
-  const decidedLines = decided.map(({ title, one }) => {
-    const said = one.answer.said;
-    const picked = said.kind === "typed" ? [] : said.picked;
-    const because = said.kind === "picked" ? "" : ` — ${said.text}`;
-    return `Decided — «${title}» · ${questionLabel(one)}: ${picked.join(", ")}${because}`;
-  });
+  const decidedLines = decided.map(
+    ({ title, label, picked, because }) =>
+      `Decided — «${title}» · ${label}: ${picked}${Option.match(because, {
+        onNone: () => "",
+        onSome: (text) => ` — ${text}`,
+      })}`,
+  );
+  // ONE POINTER, after the lines it points from: every decision listed above
+  // is an item of the same reading the works board draws, and the human reads
+  // it back there — they never mark anything read from the chat.
+  const readBack =
+    decided.length === 0
+      ? []
+      : [
+          decided.length === 1
+            ? "Read it back under “Decided for you” on the works board."
+            : "Read them back under “Decided for you” on the works board.",
+        ];
   const waitingLines = waiting.map(
     (item) => `Waiting on you — «${item.title}» · ${item.wanted}`,
   );
@@ -105,6 +106,7 @@ export function awayDigest(
   return [
     first,
     ...decidedLines,
+    ...readBack,
     ...waitingLines,
     ...(last === "" ? [] : [last]),
   ].join("\n");

@@ -52,16 +52,20 @@
  * - `nothing-answered` — an answer that fills in no question of the ask. A
  *   question left blank stays asked, so an answer with every question blank
  *   would record nothing; it is refused rather than reported as settled.
+ * - `not-decided-for-you` — the human asked to mark read a decision the
+ *   Conductor did not make for them: an id naming no decision, or one a
+ *   person answered. Refused rather than half-applied.
  * - `already-yours` / `already-conductors` — the terminal is already in the
  *   state the call would put it in. Said rather than shrugged off, because two
  *   tabs looking at the same tile is the ordinary way to get here.
  *
- * The last three never reach the fleet face as a tool failure — only the
- * `conductor.takeOver` / `handBack` procedures raise them, and kolu-server
- * turns them into `ConductorRefused` carrying the same sentence. They are in
- * this tuple because the tuple is the KIND vocabulary {@link WorkRefusal} is
- * built from, and a kind spelled on one side only is a refusal nothing
- * recognises.
+ * Three never reach the fleet face as a tool failure — `already-yours` /
+ * `already-conductors` and `not-decided-for-you`: only the
+ * `conductor.takeOver`, `handBack` and `markDecisions` procedures raise them,
+ * and kolu-server turns them into `ConductorRefused` carrying the same
+ * sentence. They are in this tuple because the tuple is the KIND vocabulary
+ * {@link WorkRefusal} is built from, and a kind spelled on one side only is a
+ * refusal nothing recognises.
  */
 export const WORK_REFUSALS = [
   "unknown-work",
@@ -74,6 +78,7 @@ export const WORK_REFUSALS = [
   "agents-not-ready",
   "not-offered",
   "nothing-answered",
+  "not-decided-for-you",
   "watch-one-terminal",
   "branch-open",
 ] as const;

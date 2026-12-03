@@ -116,6 +116,7 @@ import {
   driverOf,
   isAsked,
   isKoluChoiceKey,
+  isOwnDecision,
   isSettled,
   isSetup,
   type KeptFile,
@@ -2780,6 +2781,14 @@ const theWorkId = (r: Rig): WorkId => {
 const decisionNamed = (work: Work, question: string): Decision => {
   const one = work.decisions.find((decision) => decision.question === question);
   if (one === undefined) throw new Error(`nothing was asked: ${question}`);
+  return one;
+};
+
+/** THE DECISION THE CONDUCTOR JUST MADE FOR THE HUMAN — the one thing the
+ *  read-mark cases are about. */
+const madeForYou = (r: Rig) => {
+  const one = theWork(r).decisions.find(isOwnDecision);
+  if (one === undefined) throw new Error("the Conductor decided nothing");
   return one;
 };
 

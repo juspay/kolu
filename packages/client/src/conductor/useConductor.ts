@@ -115,6 +115,15 @@ export interface Conductor {
    *  timeline intact — the same thing `work_open` on its key does, which is
    *  why this never asks anything a second time. */
   reopenWork(work: WorkId): void;
+  /** MARK THE DECISIONS THE CONDUCTOR MADE FOR YOU READ, or unread again.
+   *  It writes the work's own record, so every device reads the same mark;
+   *  nothing is sent to the agent, no chat row is written and nobody is
+   *  woken. Never empty: marking nothing is not a call. */
+  markDecisions(
+    work: WorkId,
+    decisions: readonly [string, ...Array<string>],
+    to: "read" | "unread",
+  ): void;
   signIn(method: string): void;
   /** Ask for the sign-in row — signed in or not. */
   askSignIn(): void;
@@ -339,6 +348,14 @@ export const useConductor = createSharedRoot<Conductor>(() => {
       ask(
         "Could not open it again",
         app.procedures.conductor.reopenWork({ work }),
+      ),
+    // THE HUMAN'S READ MARK — a request of the RECORD, like the two endings
+    // beside it. It moves nothing the agent sees, so it answers while the
+    // conversation is down.
+    markDecisions: (work, decisions, to) =>
+      ask(
+        "Could not mark it read",
+        app.procedures.conductor.markDecisions({ work, decisions, to }),
       ),
     newSession: () => {
       // The transcript these offsets described is about to be replaced

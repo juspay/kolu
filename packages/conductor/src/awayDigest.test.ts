@@ -117,6 +117,7 @@ describe("the summary when Away turns off", () => {
       "While you were away for 8 h 13 min: the Conductor decided 2 things on 2 pieces of work. 1 thing is waiting on you.",
       "Decided — «fix the login error» · Failing check: Fix the test — It asserts the old label.",
       "Decided — «rename the badge» · Plan approval: Approve — It covers the request.",
+      "Read them back under “Decided for you” on the works board.",
       "Waiting on you — «fix the login error» · Deploy trial?",
       "1 question outside any work was declined; it is in the chat above. 2 memory proposals are waiting.",
     ]);
@@ -134,6 +135,19 @@ describe("the summary when Away turns off", () => {
     expect(text).toContain("decided 1 thing on 1 piece of work");
     expect(text).toContain("· New:");
     expect(text).not.toContain("· Old:");
+  });
+
+  it("points at the list in the singular when one decision was made", () => {
+    const [id, work] = opened("badge", "rename the badge");
+    const text = awayDigest(
+      [[id, decided(work, 5, "New", "Approve", "Now.")]],
+      { since: SINCE, until: UNTIL, turnedAway: 0 },
+      { by: "you", at: NOW },
+      0,
+    );
+    expect(text.split("\n")).toContain(
+      "Read it back under “Decided for you” on the works board.",
+    );
   });
 
   it("is one line when nothing happened", () => {
