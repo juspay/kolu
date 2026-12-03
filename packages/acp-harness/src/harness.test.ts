@@ -2716,6 +2716,42 @@ describe("a turn the AGENT started — nobody prompted it", () => {
     );
   }, 20_000);
 
+  // ... and SAYING it is not dealing with it: once the messages behind it have
+  // ended and it is the only turn in flight, the same host turn is cancelled.
+  test("a host turn that was only said, because a message was behind it, is cancelled once it is the only turn in flight", async () => {
+    const moved = movableClock();
+    const warned: string[] = [];
+    const running = await open("agent.ts", {
+      args: ["--swallows", "--keeps-swallowed"],
+      clock: moved.clock,
+      log: { ...silent, warn: (_o, m) => warned.push(m ?? "") },
+    });
+    await running.harness.prompt(typed("ownTurnUnsaid", []), false);
+    await settled(running, "the first turn never ended");
+    const { rowId } = await running.harness.hostTurn(rung("hello"), "hello");
+    await until("the watch arms", moved.armed);
+    const behind = await running.harness.prompt(typed("slow", []), false);
+    moved.advance(60_000);
+    const hi = await running.harness.prompt(typed("hi", []), false);
+    await until("both of the person's messages end", () =>
+      [behind.rowId, hi.rowId].every((row) =>
+        running.ended.some((one) => one.row === row),
+      ),
+    );
+    // The host turn is now the ONLY turn in flight, and the agent says idle.
+    await until("the watch arms again", moved.armed);
+    moved.advance(60_000);
+    await settled(running, "the stuck host turn was never ended");
+    expect(running.ended.find((one) => one.row === rowId)).toMatchObject({
+      outcome: "cancelled",
+      stuck: true,
+    });
+    expect(warned).toEqual([
+      "the agent says it is idle and has not answered this prompt",
+      "the agent says it is idle and has not answered a turn this end started — cancelling it",
+    ]);
+  }, 30_000);
+
   test("a turn of the agent's own that lasts ten minutes is said in the log, once", async () => {
     const moved = movableClock();
     const warned: string[] = [];

@@ -23,6 +23,7 @@ export const DOC_SLUGS = [
   "conductor-away",
   "conductor-setup",
   "conductor-memory",
+  "conductor-waterfall",
   "concepts",
   "deployment",
   "dock",

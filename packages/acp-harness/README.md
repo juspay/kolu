@@ -82,8 +82,10 @@ README.
   once per prompt. A person's message is only said: their next message
   releases it. A `hostTurn` that is the ONLY turn in flight is then cancelled
   by this end, once, and its `TurnEnded` carries `stuck: true` so the product
-  can send what it carried again; with a turn behind it, it is only said,
-  since `session/cancel` ends every turn in flight. Safe because it needs
+  can send what it carried again. With a turn behind it, it is only said,
+  since `session/cancel` ends every turn in flight, and stays watched: once
+  the turns behind it have ended and the agent still says idle, it is
+  cancelled then. Safe because it needs
   `idle`: a turn the adapter holds open for a background subagent reads
   `running` throughout (measured, `@kolu/acp-claude`'s
   `adapter/patches/README.md`). The clock is `HarnessOptions.clock`, real time
