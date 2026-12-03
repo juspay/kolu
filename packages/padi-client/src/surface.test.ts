@@ -193,7 +193,9 @@ describe("padiSurface contract", () => {
     // status — two optional keys on one arm: a minor.
     // 7.16 ADDS `closedAt` to the forge's `PrInfo`, decoding to `null` when an
     // older padi omits it — a field on an emitted value: a minor.
-    expect(PADI_SURFACE_VERSION).toBe("7.16");
+    // 7.17 ADDS the `programNotifications` cell — a program's latest bell or
+    // notify message per terminal: a member added, a minor.
+    expect(PADI_SURFACE_VERSION).toBe("7.17");
     expect(DEFAULT_PADI_VERSION.contractVersion).toBe(PADI_SURFACE_VERSION);
     expect(
       Schema.decodeUnknownSync(PadiVersionSchema)(DEFAULT_PADI_VERSION),
@@ -250,6 +252,7 @@ describe("padiSurface contract", () => {
       "identity",
       "roster",
       "urgency",
+      "programNotifications",
       "status",
       "newTerminalPolicy",
       "agentDistro",

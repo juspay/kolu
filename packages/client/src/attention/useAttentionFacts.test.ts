@@ -29,6 +29,14 @@ vi.mock("../wire", () => ({
             sub: { error: () => undefined, complete: () => false },
           }),
         },
+        // Not under test here: a host whose program notifications have not
+        // arrived.
+        programNotifications: {
+          use: () => ({
+            value: () => undefined,
+            sub: { error: () => undefined, complete: () => false },
+          }),
+        },
       },
       streams: {
         activity: {

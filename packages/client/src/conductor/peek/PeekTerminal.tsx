@@ -36,6 +36,8 @@ import { padiMap, padiRpcOf, preferences } from "../../wire";
 import { personInputAt } from "../personInput";
 import { applyPeekFrame, peekAttachInput, type PeekScreen } from "./peekAttach";
 import type { PeekCell, PeekPad } from "./peekSize";
+import { openRawUrl } from "../../terminal/handleWebLink";
+import { createLinkHover, LinkHoverLabel } from "../../terminal/LinkHoverLabel";
 
 /** The keyboard door the window's own bars use to take Esc back from the
  *  terminal, and the screen's own scroll-lock READING — lent, not copied.
@@ -105,6 +107,7 @@ const PeekTerminal: Component<{
     const s = fleetTerminalStanding(props.host, props.id);
     return getThemeByName(s.kind === "here" ? s.meta.themeName : undefined);
   };
+  const linkHover = createLinkHover(shown);
 
   const onData = (data: string): void => {
     if (isTerminalQueryResponse(data)) return;
@@ -261,26 +264,33 @@ const PeekTerminal: Component<{
   };
 
   return (
-    <Xterm
-      theme={theme()}
-      fontSize={props.fontSize}
-      visible={true}
-      boxDecided={true}
-      webgl={() => false}
-      scrollLockEnabled={() => preferences().scrollLock}
-      fullRate={() => true}
-      fontFamily={FONT_FAMILY}
-      terminalOptions={{
-        scrollback: DEFAULT_SCROLLBACK,
-        cursorBlink: true,
-        allowProposedApi: true,
-      }}
-      onData={onData}
-      onReady={onReady}
-      onTap={() => false}
-      class="h-full w-full overflow-hidden touch-manipulation"
-      data-testid={props.testId}
-    />
+    <>
+      <Xterm
+        theme={theme()}
+        fontSize={props.fontSize}
+        visible={true}
+        boxDecided={true}
+        webgl={() => false}
+        scrollLockEnabled={() => preferences().scrollLock}
+        fullRate={() => true}
+        fontFamily={FONT_FAMILY}
+        terminalOptions={{
+          scrollback: DEFAULT_SCROLLBACK,
+          cursorBlink: true,
+          allowProposedApi: true,
+        }}
+        onData={onData}
+        onReady={onReady}
+        onTap={() => false}
+        // A Look is a glance at a terminal on any host: a link opens as it
+        // reads, with no join card (that card belongs to a tile).
+        webLinkHandler={(_event, uri) => openRawUrl(uri)}
+        linkHover={linkHover.seam}
+        class="h-full w-full overflow-hidden touch-manipulation"
+        data-testid={props.testId}
+      />
+      <LinkHoverLabel target={linkHover.target()} />
+    </>
   );
 };
 

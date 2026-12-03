@@ -458,11 +458,12 @@ Every per-terminal sensor lives in padi. A working-directory change (OSC 7)
 wakes the git sensor (branch, remote), then the PR sensor (open PR and CI
 checks). Agent detection tails each agent's session store and OSC 7501
 reports. padi folds them into each terminal's record, served on one
-collection the client reads directly. See [Agent detection](/agent-detection).
+collection. See [Agent detection](/agent-detection).
 
-Live output activity comes from a layer down. [kaval](/kaval) sees every PTY
-byte and every resize, so it emits a host-global meaningful-output edge, with
-resizes excluded, which padi folds into a live-dot window.
+Two host-wide feeds come from [kaval](/kaval), a layer down, which sees every
+PTY byte and resize: a meaningful-output edge, resizes excluded, that padi
+folds into a live-dot window, and a program's bell or
+[notification](/notifications#when-a-program-asks-for-you), capped per terminal.
 
 ### The conductor loop
 

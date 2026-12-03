@@ -29,6 +29,10 @@
  *    reply to a program's support check, the parse of one report, and the
  *    records a terminal keeps (a report, a new prompt, a reset). Pure; kaval
  *    applies it per terminal, an agent package decides what a record means.
+ *  - `programNotification` — "a program wants to notify": the bell, OSC 9,
+ *    OSC 777 and OSC 99 read into one `ProgramNotification`, the cleaning
+ *    every word goes through, and the per-terminal limiter. Pure; kaval
+ *    applies it per terminal, padi and the client decide who hears it.
  *
  * A leaf: zero runtime dependencies, importable from the browser bundle, the
  * pty-host, and the CLI alike — which is exactly why this lives in its own
@@ -78,6 +82,29 @@ export {
   parseProgramStatus,
   programStatusView,
 } from "./programStatus.ts";
+export {
+  admitProgramNotification,
+  cleanProgramText,
+  decodeOsc9,
+  decodeOsc777,
+  FULL_PROGRAM_NOTIFICATION_BUDGET,
+  NO_OSC99_PENDING,
+  OSC99_MAX_FIELD,
+  OSC99_MAX_PENDING,
+  type Osc99Pending,
+  type Osc99Step,
+  PROGRAM_BELL,
+  PROGRAM_BELL_QUIET_MS,
+  PROGRAM_NOTIFICATION_BODY_MAX,
+  PROGRAM_NOTIFICATION_BURST,
+  PROGRAM_NOTIFICATION_MAX_SEQUENCE,
+  PROGRAM_NOTIFICATION_OSC,
+  PROGRAM_NOTIFICATION_REFILL_MS,
+  PROGRAM_NOTIFICATION_TITLE_MAX,
+  type ProgramNotification,
+  type ProgramNotificationBudget,
+  reduceOsc99,
+} from "./programNotification.ts";
 export { isReadingReport } from "./readingReports.ts";
 export {
   createTerminalResponseStripper,

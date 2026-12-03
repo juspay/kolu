@@ -94,6 +94,31 @@ export type TerminalProcess =
 
 const terminals = new Map<TerminalId, TerminalProcess>();
 
+/** Who is told when a terminal LEAVES THE ACTIVE ARM — its PTY is no longer
+ *  this record's: removed, flipped to sleeping or parked, or replaced by an
+ *  entry with another handle. Said from the registry's own doors, so no
+ *  removal path can skip it. */
+const activeLeftListeners = new Set<(id: TerminalId) => void>();
+
+/** Hear every terminal that leaves the active arm. Returns the stop. */
+export function onActiveTerminalLeft(
+  listener: (id: TerminalId) => void,
+): () => void {
+  activeLeftListeners.add(listener);
+  return () => activeLeftListeners.delete(listener);
+}
+
+/** Tell the listeners when `before` was active and `after` is not the same
+ *  live PTY. */
+function noteActiveLeft(
+  id: TerminalId,
+  before: TerminalProcess | undefined,
+  after: TerminalProcess | undefined,
+): void {
+  if (before?.handle === undefined || after?.handle === before.handle) return;
+  for (const listener of activeLeftListeners) listener(id);
+}
+
 /** Insert/replace a terminal entry in the registry.
  *
  *  **CALL ORDER IS THE CLIENT'S ROW ORDER.** The registry is a `Map`, so a new
@@ -113,12 +138,17 @@ const terminals = new Map<TerminalId, TerminalProcess>();
  *  Stated here, on the write side, because this is the function a new rebuild
  *  path calls; the read side only reports the consequence. */
 export function registerTerminal(id: TerminalId, entry: TerminalProcess): void {
+  const before = terminals.get(id);
   terminals.set(id, entry);
+  noteActiveLeft(id, before, entry);
 }
 
 /** Remove a terminal by id. Returns true if the entry was present. */
 export function unregisterTerminal(id: TerminalId): boolean {
-  return terminals.delete(id);
+  const before = terminals.get(id);
+  const removed = terminals.delete(id);
+  noteActiveLeft(id, before, undefined);
+  return removed;
 }
 
 /** CLAIM a terminal for termination — remove it from the registry and hand the
@@ -146,6 +176,7 @@ export function claimActiveTerminal(
   const entry = terminals.get(id);
   if (!entry?.handle) return undefined;
   terminals.delete(id);
+  noteActiveLeft(id, entry, undefined);
   return entry;
 }
 
@@ -155,9 +186,10 @@ export function claimActiveTerminal(
  *  entries keeps the clear-then-dispose ordering in the caller rather
  *  than forcing it into the registry API. */
 export function drainTerminals(): TerminalProcess[] {
-  const entries = [...terminals.values()];
+  const entries = [...terminals.entries()];
   terminals.clear();
-  return entries;
+  for (const [id, entry] of entries) noteActiveLeft(id, entry, undefined);
+  return entries.map(([, entry]) => entry);
 }
 
 /** Entries in canonical `Map` insertion order — the client's display

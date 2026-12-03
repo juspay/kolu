@@ -116,10 +116,11 @@ import {
   type AttentionView,
   createAttentionCore,
 } from "./attentionCore";
-import { createAttend } from "./attend";
+import { type AttentionItem, createAttend } from "./attend";
 import {
   conversationItem,
   memoryItem,
+  programNotificationItem,
   replyItems,
   terminalItem,
   workItem,
@@ -130,6 +131,7 @@ import {
   dropHostLease,
   hostAskingIds,
   hostFrame,
+  hostProgramNotifications,
   liveAskingTotal,
   markedHosts,
   leaseHost,
@@ -137,9 +139,16 @@ import {
 import { registerAttentionJump } from "./attentionNav";
 import { isInFront } from "./attentionWatched";
 import { conductorScreensShowing } from "./conductorScreens";
+import {
+  foldProgramNotifications,
+  type ProgramNotificationView,
+  ringProgramNotifications,
+  type SeenNotifications,
+} from "./programNotificationRing";
 import { nextUnseenFinished } from "./unseenFinished";
 import { attentionRecordOf } from "./savedAttention";
 import { useAttentionFacts } from "./useAttentionFacts";
+import type { PadiProgramNotification } from "@kolu/padi-client/surface";
 
 /** What the active host can tell us about its terminals — the rich notification
  *  copy, the focused pane, and the e2e simulate targets. Background hosts have
@@ -177,47 +186,36 @@ export function useAttention(deps: AttentionDeps): {
 
   const isActiveHost = (host: HostKey): boolean => sameHost(host, activeHost());
 
-  /** Actually reach the user for one terminal: hand the item to the one path
-   *  when `loud`, plus its unread mark on its own host's record when it is not
-   *  in front of you. The `WHEN` gate lives in the engine — including that a
-   *  terminal the Conductor drives is never delivered — and this is the
-   *  terminal's own reading of the one path, shared with the simulate hook.
+  /** Actually reach the user for one terminal: hand its item to the one path
+   *  when there is one (`item` is `null` for a resumed first frame, which
+   *  marks without ringing), plus its unread mark on its own host's record
+   *  when it is not in front of you. The `WHEN` gate lives in the engine (and,
+   *  for a program's notification, in `ringProgramNotifications`) — including
+   *  that a terminal the Conductor drives is never delivered — and this is
+   *  the terminal's own reading of the one path, shared with the simulate hook.
    *
    *  It READS NOTHING REACTIVE: every fact it acts on — the subject, whether
    *  alerts are on, whether the terminal is in front of you — was taken by
    *  the reading that decided to deliver ({@link readAttentionView}), because
    *  delivery itself runs in an effect's imperative phase.
    *
-   *  The FUNNEL GUARD: both emission paths (the engine's fold, fired from a
-   *  per-host `createEffect`, and `simulateAlert`) run through here, and it
-   *  touches the notification seam and this browser's saved record. A throw
-   *  must NOT escape — from the engine path it would kill that host's
-   *  attention effect for the rest of its life; from simulate it would throw
-   *  out of a command action. Surface it and move on. */
+   *  The FUNNEL GUARD: every emission path (the engine's fold and the program
+   *  notification ring, each fired from a per-host `createEffect`, and
+   *  `simulateAlert`) runs through here, and it touches the notification seam
+   *  and this browser's saved record. A throw must NOT escape — from a fold
+   *  it would kill that host's attention effect for the rest of its life;
+   *  from simulate it would throw out of a command action. Surface it and
+   *  move on. */
   function deliver(at: {
-    readonly host: HostKey;
+    readonly encHost: string;
     readonly id: TerminalId;
-    readonly asking: boolean;
-    readonly loud: boolean;
+    readonly item: AttentionItem | null;
     readonly alertsEnabled: boolean;
-    readonly subject: TerminalSubject | undefined;
     readonly inFront: boolean;
   }): void {
     try {
-      const encHost = encodeHostKey(at.host);
-      if (at.loud)
-        attend.raise(
-          [
-            terminalItem({
-              encHost,
-              hostLabel: hostLabel(at.host),
-              id: at.id,
-              asking: at.asking,
-              subject: at.subject,
-            }),
-          ],
-          at.alertsEnabled,
-        );
+      const { encHost } = at;
+      if (at.item !== null) attend.raise([at.item], at.alertsEnabled);
       // THE UNREAD MARK, on any host: a terminal that is not in front of you
       // — on a host you are not on, behind the Conductor, or simply not the
       // pane you are in. Raised on the host's record, not its view state:
@@ -342,7 +340,7 @@ export function useAttention(deps: AttentionDeps): {
     encHost: string,
     ids: readonly TerminalId[],
     folded: { active: boolean; driven: ReadonlySet<string> },
-  ): AttentionView =>
+  ): AttentionView & ProgramNotificationView =>
     untrack(() => {
       const { active, driven } = folded;
       const host = decodeHostKey(encHost);
@@ -382,13 +380,33 @@ export function useAttention(deps: AttentionDeps): {
         isDriven: (id) => driven.has(fleetTerminalRef(encHost, id)),
         deliver: (id, asking, loud) =>
           deliver({
-            host,
+            encHost,
             id,
-            asking,
-            loud,
+            item: loud
+              ? terminalItem({
+                  encHost,
+                  hostLabel: hostLabel(host),
+                  id,
+                  asking,
+                  subject: subjects.get(id),
+                })
+              : null,
             alertsEnabled: alerts,
-            subject: subjects.get(id),
             inFront: inFront(id),
+          }),
+        deliverProgramNotification: (entry) =>
+          deliver({
+            encHost,
+            id: entry.id,
+            item: programNotificationItem({
+              encHost,
+              hostLabel: hostLabel(host),
+              id: entry.id,
+              notification: entry.notification,
+              subject: subjects.get(entry.id),
+            }),
+            alertsEnabled: alerts,
+            inFront: inFront(entry.id),
           }),
       };
     });
@@ -532,6 +550,52 @@ export function useAttention(deps: AttentionDeps): {
     createEffect(folded, ({ observation }) => {
       if (observation === null) return;
       core.observe(encHost, observation);
+    });
+
+    // A PROGRAM'S NOTIFICATIONS on this host — a bell or a message from a
+    // terminal running no agent. Folded apart from the frame above: they are
+    // not an attention class, carry no latch and draw no quiet dot, and a
+    // reconnect's replay of the same `at`s rings nothing
+    // (`./programNotificationRing.ts`). The view facts are read untracked,
+    // so only the list itself moves this fold.
+    type NotificationFold = {
+      seen: SeenNotifications;
+      ring: {
+        candidates: readonly PadiProgramNotification[];
+        view: ProgramNotificationView;
+      } | null;
+    };
+    const notifications = createMemo(
+      (
+        prev: NotificationFold = { seen: null, ring: null },
+      ): NotificationFold => {
+        const list = hostProgramNotifications(encHost);
+        // Silence, or preferences not yet read (the alerts switch would read
+        // its default): nothing to fold, and the first real frame is still
+        // the baseline.
+        if (list === null || !preferencesArrived()) return prev;
+        const { seen, candidates } = foldProgramNotifications(prev.seen, list);
+        if (candidates.length === 0) return { seen, ring: null };
+        const facts = untrack(() => ({
+          active: isActiveHost(decodeHostKey(encHost)),
+          driven: new Set(drivenRefs(membership())),
+        }));
+        return {
+          seen,
+          ring: {
+            candidates,
+            view: readAttentionView(
+              encHost,
+              candidates.map((c) => c.id),
+              facts,
+            ),
+          },
+        };
+      },
+      { name: `useAttention.programNotifications.${encHost}` },
+    );
+    createEffect(notifications, ({ ring }) => {
+      if (ring !== null) ringProgramNotifications(ring.candidates, ring.view);
     });
     onCleanup(() => {
       dropHostLease(encHost, "unseen");

@@ -351,8 +351,15 @@ const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
  *  frame, the current set first. The 3.1 `inventory` / 5.3 `activity`
  *  precedent: a new stream is a member an older daemon lacks, so a 9.0
  *  survivor reports a lower minor and is recycled before anything subscribes to
- *  it; nothing an existing member emits changes. */
-export const PTY_HOST_CONTRACT_VERSION = "9.1";
+ *  it; nothing an existing member emits changes.
+ *
+ *  Bumped to 9.2 (MINOR · additive): the host-global `programNotification`
+ *  stream — a program's bell or OSC 9 / 99 / 777 message, cleaned and capped
+ *  per PTY, live only, in the shape of `activity`. The same 3.1 / 5.3 / 9.1
+ *  precedent: a 9.1 survivor lacks the member, reports a lower minor, and is
+ *  recycled before anything subscribes to it; nothing an existing member emits
+ *  changes. */
+export const PTY_HOST_CONTRACT_VERSION = "9.2";
 
 /** PTY ids are opaque strings on the wire — the host neither mints nor
  *  interprets them. kolu validates against its own `TerminalIdSchema` at its
@@ -840,6 +847,23 @@ const InventoryEventSchema = Schema.Union([
  *  meaningful (non-resize) output. See the stream member below. */
 const ActivityEdgeSchema = Schema.Struct({ id: PtyIdSchema });
 
+/** One frame of the host-global `programNotification` stream — a PTY and what
+ *  its program asked for (`@kolu/terminal-protocol` programNotification). The
+ *  shape is written HERE, not derived from the protocol module, so a change
+ *  there stops the producer compiling against this schema — where the version
+ *  decision gets made. */
+const ProgramNotificationEdgeSchema = Schema.Struct({
+  id: PtyIdSchema,
+  notification: Schema.Union([
+    Schema.Struct({ type: Schema.Literal("bell") }),
+    Schema.Struct({
+      type: Schema.Literal("message"),
+      title: Schema.String,
+      body: Schema.NullOr(Schema.String),
+    }),
+  ]),
+});
+
 /** Raw foreground sample (`tcgetpgrp(3)` pid + node-pty process name) — the
  *  one live PTY read agent detection needs that can't cross a wire as a
  *  synchronous getter, so the pty-host pushes it as a tap. */
@@ -1069,6 +1093,17 @@ export const ptyHostSurface = defineSurface({
     activity: {
       inputSchema: Schema.Struct({}),
       outputSchema: ActivityEdgeSchema,
+    },
+    /** Host-global program notifications (contract 9.2) — each frame is a PTY
+     *  whose program rang the bell or sent an OSC 9 / 99 / 777 message: the
+     *  words already cleaned (no control or direction-flipping characters,
+     *  cut short) and past that PTY's limiter. Purely live (no snapshot
+     *  frame), like `activity`: a notification that lands while nobody is
+     *  subscribed is gone, never replayed. SENSOR DATA: the words are a
+     *  program's, never kolu's. */
+    programNotification: {
+      inputSchema: Schema.Struct({}),
+      outputSchema: ProgramNotificationEdgeSchema,
     },
   },
   procedures: {

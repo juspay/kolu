@@ -97,6 +97,7 @@ import {
   gridHeldByAnother,
 } from "./foreignGrid";
 import { handleWebLink } from "./handleWebLink";
+import { createLinkHover, LinkHoverLabel } from "./LinkHoverLabel";
 import { PrintedUrlCardMount } from "./PrintedUrlCard";
 import { deliverScratchPaste } from "./pasteDelivery";
 import { trackPrintedPorts } from "./printedPorts";
@@ -234,6 +235,8 @@ const Terminal: Component<{
    *  this one is a deliberate one-time snapshot of a value that cannot move. */
   const terminalId = untrack(() => props.terminalId);
   const terminalStore = useTerminalStore();
+  // The address behind a hyperlink the pointer rests on — see LinkHoverLabel.
+  const linkHover = createLinkHover(() => props.visible);
 
   // Gate zoom on `focused`, not `visible`: a canvas shows many tiles at once,
   // so a `visible` gate let every shown tile's capture-phase zoom listener
@@ -1456,9 +1459,11 @@ const Terminal: Component<{
         }}
         onReady={onReady}
         onTap={onTap}
-        // Injected web-link seam — loopback URLs raise the join card; ⌘-click
-        // and non-loopback keep a raw open. Lives beside fileRefLinkProvider.
+        // Injected web-link seam, for printed URLs and OSC 8 hyperlinks alike —
+        // loopback URLs raise the join card; ⌘-click and non-loopback keep a
+        // raw open. Lives beside fileRefLinkProvider.
         webLinkHandler={(event, uri) => handleWebLink(event, uri, terminalId)}
+        linkHover={linkHover.seam}
         webglHooks={{
           onCanvas: (c) => {
             webglTrackerId = trackCreate(terminalId, c);
@@ -1499,6 +1504,7 @@ const Terminal: Component<{
       {/* Join card for a printed loopback URL — only while this terminal owns the
        *  open card. Portal-rendered; lives here so App stays a thin shell. */}
       <PrintedUrlCardMount terminalId={terminalId} />
+      <LinkHoverLabel target={linkHover.target()} />
     </div>
   );
 };

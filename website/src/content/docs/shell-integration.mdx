@@ -31,6 +31,7 @@ daemon reads them on the host the terminal runs on.
 | Command marks (OSC 633;E) | the exact command line, the moment you run it | [agent detection](/agent-detection) for shimmed CLIs, as a sensor only |
 | Prompt mark (OSC 133;A) | at every prompt, in bash and zsh | ending an agent's [status report](/program-status), so an agent killed while blocked on you leaves no stale **Awaiting you** |
 | Program status (OSC 7501) | by a program about itself, such as an agent, not by your shell | an agent's state on its tile, for an agent that reports it |
+| Bell and notifications (OSC 9, 99, 777) | by a program asking for you, not by your shell | a chime, an OS notification and an unread mark when you are looking elsewhere; see [Notifications](/notifications#when-a-program-asks-for-you) |
 
 The command mark carries the most, but only as a sensor. It is how kolu knows an
 agent installed through npm is `codex` and not the `node` the operating system

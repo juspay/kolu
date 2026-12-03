@@ -41,7 +41,11 @@ import {
   type WebglHandle,
   type WebglLifecycleHooks,
 } from "./webgl";
-import { createXtermLifecycle, type XtermCore } from "./xtermLifecycle";
+import {
+  createXtermLifecycle,
+  type XtermCore,
+  type XtermLinkHover,
+} from "./xtermLifecycle";
 
 /** The scroll-lock latch instance shape (structural — no exported nominal). */
 export type ScrollLock = ReturnType<typeof createScrollLock>;
@@ -186,10 +190,12 @@ interface XtermOwnProps {
   onTap: (clientX: number, clientY: number) => boolean;
   /** Optional GPU-context lifecycle hooks (diagnostics). */
   webglHooks?: WebglLifecycleHooks;
-  /** Injected web-link click handler — generic seam only (see
-   *  {@link XtermLifecycleOptions.webLinkHandler}). When absent, the addon's
-   *  default open runs. */
-  webLinkHandler?: (event: MouseEvent, uri: string) => void;
+  /** Web-link activation for BOTH kinds of link — a printed URL and an OSC 8
+   *  hyperlink — required (see {@link XtermLifecycleOptions.webLinkHandler}). */
+  webLinkHandler: (event: MouseEvent, uri: string) => void;
+  /** Optional hover report for OSC 8 hyperlinks, so the consumer can show the
+   *  address hidden behind the link's text. */
+  linkHover?: XtermLinkHover;
 }
 
 /** Props consumed by the component; everything else is spread onto the mount div. */
@@ -208,6 +214,7 @@ const OWN_KEYS = [
   "onTap",
   "webglHooks",
   "webLinkHandler",
+  "linkHover",
 ] as const satisfies readonly (keyof XtermOwnProps)[];
 
 export const Xterm: Component<
@@ -435,6 +442,7 @@ export const Xterm: Component<
         fontFamily: props.fontFamily,
       },
       webLinkHandler: props.webLinkHandler,
+      linkHover: props.linkHover,
     }),
     (c: XtermCore) => {
       core = c;

@@ -5604,3 +5604,16 @@ retirements:
       file: packages/tests/features/conductor-live-terminals.feature
       symbol: "Scenario: Fit width fits a wide terminal, and the choice survives a view switch"
       test: Same scenario, same steps, same assertions. Its window is 1280 wide instead of 1440, so the pane (about 570px) is narrower than 80 base-font columns on every renderer; at 1440 the 730px pane fit 80 columns on macOS's fractional cell, and the terminal it calls wide was not.
+  - id: revise-hyperlink-click-dock-rail
+    revisionId: revision-f9f2241c15721c3667ed
+    action: revised
+    status: landed
+    promise: A hyperlink opens its hidden address with one click
+    defectSurface: [printed-url, osc8-hyperlinks]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-232423494dbab3947447]
+    sameCodePathEvidence:
+      file: packages/tests/features/printed-url.feature
+      symbol: "Scenario: A hyperlink opens its hidden address with one click"
+      test: Same hover, click, page and dialog assertions. It first collapses the dock to its rail, because at 1280x720 the full dock overlays the tile's left edge where the link is printed; the click helper now refuses a point the terminal is not on top of, so that overlay can no longer pass for a missed link.

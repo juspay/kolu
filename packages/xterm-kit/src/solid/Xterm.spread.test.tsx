@@ -114,6 +114,7 @@ const ownProps = (
     onData: () => {},
     onReady,
     onTap: () => false,
+    webLinkHandler: () => {},
   }) as const;
 
 /** EVERYTHING Solid raised, taken off the judge so this file can assert it
