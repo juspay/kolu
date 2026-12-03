@@ -195,9 +195,12 @@ describe("padiSurface contract", () => {
     // older padi omits it — a field on an emitted value: a minor.
     // 7.17 ADDS the `programNotifications` cell — a program's latest bell or
     // notify message per terminal: a member added, a minor.
-    // 7.18 ADDS `replaced-at-start` to `autoRecoveredWhy` — a value added to
+    // 7.18 ADDS the `agentDistroModelList` stream — the setup form's
+    // remembered list, shown at once and checked again on every open: a
+    // member added, the `pullRequest` class: a minor.
+    // 7.19 ADDS `replaced-at-start` to `autoRecoveredWhy` — a value added to
     // an emitted union: a minor.
-    expect(PADI_SURFACE_VERSION).toBe("7.18");
+    expect(PADI_SURFACE_VERSION).toBe("7.19");
     expect(DEFAULT_PADI_VERSION.contractVersion).toBe(PADI_SURFACE_VERSION);
     expect(
       Schema.decodeUnknownSync(PadiVersionSchema)(DEFAULT_PADI_VERSION),
@@ -280,6 +283,8 @@ describe("padiSurface contract", () => {
       "pullRequest",
       // 7.13: where a BRANCH is checked out, for the work that is that branch.
       "branchCheckout",
+      // 7.18: the setup form's remembered model list, checked on every open.
+      "agentDistroModelList",
       "terminalAttach",
     ]);
     expect(Object.keys(spec.events ?? {})).toEqual(["terminalExit"]);
@@ -448,13 +453,18 @@ describe("padiSurface contract", () => {
     expect(tags).toContain("surface/padi/terminals/keys");
   });
 
-  it("value = hold-open vs delta = fail-through — the three streams whose first frame is a fresh snapshot", () => {
+  it("value = hold-open vs delta = fail-through — the streams whose first frame is a fresh snapshot", () => {
     const delta = Object.entries(PADI_FORWARDING_POLICY)
       .filter(([, policy]) => policy === "delta")
       .map(([key]) => key)
       .sort();
-    expect(delta).toEqual(["activity", "terminalAttach", "watchStates"]);
-    // The delta members are exactly the three the note names; everything else
+    expect(delta).toEqual([
+      "activity",
+      "agentDistroModelList",
+      "terminalAttach",
+      "watchStates",
+    ]);
+    // The delta members are exactly the four the note names; everything else
     // (cells, collections, pulses, procedures, the terminalExit event) is value.
     expect(PADI_FORWARDING_POLICY.activity).toBe("delta");
     expect(PADI_FORWARDING_POLICY.terminalAttach).toBe("delta");
@@ -488,6 +498,10 @@ describe("padiSurface contract", () => {
     expect(PADI_FORWARDING_POLICY.pullRequest).toBe("value");
     // The 7.13 `branchCheckout` stream is value for the same reason.
     expect(PADI_FORWARDING_POLICY.branchCheckout).toBe("value");
+    // The 7.18 `agentDistroModelList` stream is DELTA: its first frame is the
+    // state of the key THIS subscription asked about, so a rebind re-runs and
+    // snapshots rather than replaying another key's late frame.
+    expect(PADI_FORWARDING_POLICY.agentDistroModelList).toBe("delta");
   });
 
   it("the terminals value carries the active | sleeping | parked union", () => {

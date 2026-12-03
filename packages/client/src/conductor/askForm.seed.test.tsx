@@ -21,7 +21,6 @@
  * distinction a written default cannot keep.
  */
 
-import { Effect } from "effect";
 import type {
   Asked,
   Decision,
@@ -48,19 +47,43 @@ const host = vi.hoisted(() => ({
   } as Record<string, readonly string[]>,
   listed: true,
 }));
-vi.mock("../wire", () => ({
-  padiRpcOf: () => ({
-    agentDistro: {
-      models: (input: { harness: string }) =>
-        Effect.succeed({
-          launch: { kind: "flag", flag: "--model" },
-          models: host.listed
-            ? { kind: "listed", ids: host.models[input.harness] ?? [] }
-            : { kind: "unlisted" },
-        }),
+vi.mock("../wire", async () => {
+  const { createSignal } = await import("solid-js");
+  return {
+    padiMap: {
+      entry: () => ({
+        streams: {
+          agentDistroModelList: {
+            use: (inputFn: () => { harness: string; cwd: string } | null) => {
+              const input = inputFn();
+              if (input === null)
+                throw new Error("a model question subscribed with no question");
+              // The host answers at once in this test: what it pins is the
+              // default and the list landing together, not the stream's own
+              // states (those are pinned in `WorkQuestion.test.tsx`).
+              const [frame] = createSignal({
+                kind: "read",
+                models: {
+                  launch: { kind: "flag", flag: "--model" },
+                  models: host.listed
+                    ? {
+                        kind: "listed",
+                        ids: host.models[input.harness] ?? [],
+                      }
+                    : { kind: "unlisted" },
+                },
+              });
+              return Object.assign(() => frame(), {
+                error: () => undefined,
+                pending: () => false,
+              });
+            },
+          },
+        },
+      }),
     },
-  }),
-}));
+  };
+});
 
 vi.mock("./workFile", () => ({
   workFileName: (path: string) => path.split("/").pop() ?? path,
