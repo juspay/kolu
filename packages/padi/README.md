@@ -599,9 +599,11 @@ notification }[]`). Two decisions are made AT ARRIVAL and never again: a
 terminal whose record carries an agent is skipped (its agent's state already
 rings), and the kept record is stamped `at` with padi's clock, strictly
 increasing per terminal. Never derive "has no agent" over the kept records: an
-agent that exits later would surface an old record as new. A record goes when
-kaval's inventory says its PTY ended (`exited`, or absent from a snapshot), so
-a woken terminal starts empty. The client rings for an `at` it has not seen.
+agent that exits later would surface an old record as new. A record is deleted
+the moment its terminal leaves the registry's active arm (closed, exited,
+killed, slept, parked, or given another PTY), which the registry's own doors
+announce (`onActiveTerminalLeft`), so a woken terminal starts empty. The client
+rings for an `at` it has not seen.
 The fleet gate below does not apply: the cell starts empty and only ever holds
 what arrived after padi started, so its serve-time frame says nothing false.
 

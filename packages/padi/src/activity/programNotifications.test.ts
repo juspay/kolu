@@ -1,10 +1,21 @@
-import type {
-  PadiProgramNotification,
-  ProgramNotification,
+import {
+  LOCAL_LOCATION,
+  type PadiProgramNotification,
+  type ProgramNotification,
 } from "@kolu/padi-client/surface";
-import type { TerminalId } from "@kolu/terminal-vocab/schema";
-import { describe, expect, it } from "vitest";
-import { createProgramNotificationLedger } from "./programNotifications.ts";
+import type { TerminalId, TerminalSnapshot } from "@kolu/terminal-vocab/schema";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  type ActiveTerminalProcess,
+  onActiveTerminalLeft,
+  registerTerminal,
+  terminalEntries,
+  unregisterTerminal,
+} from "../terminal-registry.ts";
+import {
+  createProgramNotificationLedger,
+  liveWithoutAgent,
+} from "./programNotifications.ts";
 
 const A = "aaaaaaaa-0000-4000-8000-000000000001" as TerminalId;
 const B = "bbbbbbbb-0000-4000-8000-000000000002" as TerminalId;
@@ -104,17 +115,6 @@ describe("program notification ledger", () => {
     expect(w.published).toHaveLength(before);
   });
 
-  it("a fresh inventory snapshot drops the records of PTYs no longer alive", () => {
-    const w = world();
-    w.ledger.arrive(A, bell);
-    w.ledger.arrive(B, bell);
-    w.ledger.retainOnly(new Set([B]));
-    expect(w.ledger.records().map((r) => r.id)).toEqual([B]);
-    const before = w.published.length;
-    w.ledger.retainOnly(new Set([A, B]));
-    expect(w.published).toHaveLength(before);
-  });
-
   it("a terminal whose PTY ended starts from nothing on a new one", () => {
     const w = world();
     w.ledger.arrive(A, done);
@@ -124,5 +124,114 @@ describe("program notification ledger", () => {
     expect(w.ledger.records()).toEqual([
       { id: A, at: 900, notification: bell },
     ]);
+  });
+});
+
+/** The real arrival gate and the real "PTY ended" signal, over the real
+ *  registry: what the feed wires together, minus kaval. */
+describe("program notifications against the terminal registry", () => {
+  const snapshot = (
+    agent: TerminalSnapshot["agent"] = null,
+  ): TerminalSnapshot => ({
+    cwd: "/w",
+    git: { kind: "none" },
+    pr: { kind: "absent" },
+    agent,
+    foreground: null,
+    ports: { status: "unknown" },
+  });
+  const active = (agent: TerminalSnapshot["agent"] = null) =>
+    registerTerminal(A, {
+      info: { id: A, pid: 1 },
+      meta: {
+        state: "active",
+        location: LOCAL_LOCATION,
+        lastActivityAt: 1,
+        promptedAt: null,
+      },
+      snapshot: snapshot(agent),
+      // A fresh object per call: a new PTY is a new handle.
+      handle: {} as ActiveTerminalProcess["handle"],
+    });
+  const sleeping = () =>
+    registerTerminal(A, {
+      info: { id: A, pid: 1 },
+      meta: {
+        state: "sleeping",
+        location: LOCAL_LOCATION,
+        lastActivityAt: 1,
+        promptedAt: null,
+        sleptAt: 1,
+      },
+      snapshot: snapshot(),
+    });
+  const anAgent = {
+    kind: "claude-code",
+    state: "waiting",
+  } as unknown as TerminalSnapshot["agent"];
+
+  let stop: (() => void) | undefined;
+  afterEach(() => {
+    stop?.();
+    for (const [id] of [...terminalEntries()]) unregisterTerminal(id);
+  });
+
+  /** A ledger behind the real gate, forgetting on the real signal. */
+  function wired() {
+    const ledger = createProgramNotificationLedger({
+      admits: liveWithoutAgent,
+      publish: () => {},
+      now: () => 1_000,
+    });
+    stop = onActiveTerminalLeft((id) => ledger.forget(id));
+    return ledger;
+  }
+
+  it("the gate admits a live terminal with no agent", () => {
+    active();
+    expect(liveWithoutAgent(A)).toBe(true);
+  });
+
+  it("the gate refuses a live terminal running an agent", () => {
+    active(anAgent);
+    expect(liveWithoutAgent(A)).toBe(false);
+  });
+
+  it("the gate refuses a sleeping terminal and an unknown one", () => {
+    expect(liveWithoutAgent(A)).toBe(false);
+    sleeping();
+    expect(liveWithoutAgent(A)).toBe(false);
+  });
+
+  it("a record goes when its terminal is removed", () => {
+    const ledger = wired();
+    active();
+    ledger.arrive(A, bell);
+    unregisterTerminal(A);
+    expect(ledger.records()).toEqual([]);
+  });
+
+  it("a record goes when its terminal sleeps, and a woken one starts empty", () => {
+    const ledger = wired();
+    active();
+    ledger.arrive(A, done);
+    sleeping();
+    expect(ledger.records()).toEqual([]);
+    // Woken: a new PTY under the same id. Nothing old comes back.
+    active();
+    expect(ledger.records()).toEqual([]);
+    ledger.arrive(A, bell);
+    expect(ledger.records()).toEqual([
+      { id: A, at: 1_000, notification: bell },
+    ]);
+  });
+
+  it("a record stays while the same PTY's entry is re-registered", () => {
+    const ledger = wired();
+    active();
+    ledger.arrive(A, bell);
+    const [, entry] = [...terminalEntries()][0] ?? [];
+    if (entry) registerTerminal(A, entry);
+    expect(ledger.records().map((r) => r.id)).toEqual([A]);
   });
 });
