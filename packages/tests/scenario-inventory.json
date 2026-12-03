@@ -14107,6 +14107,18 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "70df5330bc01ca67305d74561ff2556dec9752ac"
+    },
+    {
+      "revisionId": "revision-232423494dbab3947447",
+      "scenarioKey": "scenario-aba56bbeacb8aae4e3ac",
+      "feature": "features/printed-url.feature",
+      "scenario": "A hyperlink opens its hidden address with one click",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "c088cc72f73d8f754474cc26977a638262aaeb5a9f48879f56100a099f2f51e4",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "9f7cceddce4c27d4b87807b413eccb665151d490"
     }
   ]
 }

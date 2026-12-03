@@ -76,7 +76,12 @@ After(() => {
  *  saw its listener: two reap intervals (5 s each) plus a scan's slack. */
 const REAP_SURVIVAL_MS = 12_000;
 
-type ClickPoint = { x: number; y: number } | null;
+/** Where a piece of terminal text sits on the page, and what the page has on
+ *  top at that point: `coveredBy` is `null` when the topmost element there is
+ *  the terminal itself, or names whatever covers it (a dock overlaying the
+ *  tile's edge, a card, a toast). A pointer aimed at a covered point lands
+ *  on the cover, so the click it makes says nothing about the terminal. */
+type ClickPoint = { x: number; y: number; coveredBy: string | null } | null;
 
 async function findWebLinkPoint(
   world: KoluWorld,
@@ -112,10 +117,17 @@ async function findWebLinkPoint(
         const cellH = rect.height / term.rows;
         // Aim near the middle of the URL span so the link hit-test lands.
         const mid = col + Math.min(target.length, 12) / 2;
-        return {
-          x: rect.left + mid * cellW,
-          y: rect.top + (row - top + 0.5) * cellH,
-        };
+        const x = rect.left + mid * cellW;
+        const y = rect.top + (row - top + 0.5) * cellH;
+        const hit = document.elementFromPoint(x, y);
+        const coveredBy =
+          hit !== null && container.contains(hit)
+            ? null
+            : hit === null
+              ? "nothing (off the page)"
+              : (hit.closest("[data-testid]")?.getAttribute("data-testid") ??
+                hit.tagName.toLowerCase());
+        return { x, y, coveredBy };
       }
       return null;
     },
@@ -123,6 +135,8 @@ async function findWebLinkPoint(
   );
 }
 
+/** The point to put the pointer on `urlText`, refused while anything but the
+ *  terminal sits on top of it there. */
 async function resolveWebLinkPoint(
   world: KoluWorld,
   urlText: string,
@@ -130,10 +144,12 @@ async function resolveWebLinkPoint(
   await waitForBufferContains(world.page, urlText);
   const point = await pollFor({
     observe: () => findWebLinkPoint(world, urlText),
-    isDone: (p) => p !== null,
+    isDone: (p) => p !== null && p.coveredBy === null,
     onTimeout: (last, ms) =>
       new Error(
-        `terminal web link "${urlText}" had no clickable point after ${ms}ms (last=${JSON.stringify(last)})`,
+        last === null
+          ? `terminal text "${urlText}" had no point on screen after ${ms}ms`
+          : `terminal text "${urlText}" is covered by "${last.coveredBy}" at (${Math.round(last.x)}, ${Math.round(last.y)}) after ${ms}ms — a pointer there lands on that, not on the terminal`,
       ),
     timeoutMs: POLL_TIMEOUT,
     intervalMs: 50,
@@ -474,12 +490,10 @@ When(
     await hyperlinkWatch(this);
     // The text goes in as two printf arguments, so the shell's echo of this
     // command never holds it whole: the only place it reads whole is the
-    // link the program printed, which is what the click must land on. It is
-    // indented 30 columns so the pointer lands on the tile, not on a dock
-    // that overlays the tile's left edge in a narrow window.
+    // link the program printed, which is what the click must land on.
     const half = Math.ceil(text.length / 2);
     await this.terminalRun(
-      `printf '%30s\\033]8;;%s\\033\\\\%s%s\\033]8;;\\033\\\\\\n' '' '${url}' '${text.slice(0, half)}' '${text.slice(half)}'`,
+      `printf '\\033]8;;%s\\033\\\\%s%s\\033]8;;\\033\\\\\\n' '${url}' '${text.slice(0, half)}' '${text.slice(half)}'`,
     );
     await waitForBufferContains(this.page, text);
   },
