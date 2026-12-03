@@ -754,8 +754,8 @@ even one whose converge replaced the kaval: the heal has its own hooks
 offers the restore card. After a restore the terminals stand in saved order,
 each split beside its parent.
 It never throws into its caller: a spawn that fails stays parked under its id,
-is logged at `error`, and the browser offers it as a Retry. There is no setting
-and no automatic retry.
+is logged at `error`, and the browser's notice offers **Restore** for it. There
+is no setting and no automatic retry.
 
 A restore flips each PARKED row to active IN PLACE: the fresh spawn overwrites
 the parked entry on its own registry slot, and a failed spawn puts the parked

@@ -383,7 +383,7 @@ export async function restoreSession(
  *  in the background. It never throws into its caller (a recycle that already
  *  succeeded must not be reported as failed): a rejection, and every record the
  *  settle left parked, is logged at `error` with the ids, and the browser offers
- *  those as a Retry. Called once; a second call duplicates nothing, because a
+ *  those for Restore. Called once; a second call duplicates nothing, because a
  *  live id is skipped by the restore and never re-parked by the park. */
 export function restoreAfterOwnRestart(): void {
   parkSavedSession();

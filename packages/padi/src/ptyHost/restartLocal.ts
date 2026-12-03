@@ -24,7 +24,7 @@
  *     saved actives and restores them in the same tick, each terminal under its
  *     own id (a parked entry flips to active in place), every resumable agent
  *     resuming and sleepers coming back dormant. A spawn that fails stays
- *     parked for the browser's Retry. The Restart kaval button and the
+ *     parked for the browser's Restore. The Restart kaval button and the
  *     supervision repair both run this one routine. (B3.3's adoption is what
  *     fills `reattach` on the SURVIVOR path instead; the cold boot, where no
  *     kaval was running, still parks for the restore card.)
