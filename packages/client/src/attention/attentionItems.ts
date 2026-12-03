@@ -8,6 +8,7 @@
 
 import type { MemoryNeed } from "kolu-common/conductorMemory";
 import type { TerminalId } from "kolu-common/surface";
+import type { ProgramNotification } from "@kolu/padi-client/surface";
 import type { NeedsYou } from "kolu-work";
 import { firstSentence } from "../conductor/firstSentence";
 import type { TypedReply } from "../conductor/typedReply";
@@ -33,6 +34,37 @@ export function terminalItem(args: {
     tag: `${encHost}/${id}`,
     title,
     body: subject?.description,
+    click: { kind: "terminal", host: encHost, terminalId: id },
+    inFront: false,
+  };
+}
+
+/** A PROGRAM IN A TERMINAL ASKED FOR ATTENTION — rang the bell, or sent a
+ *  message (OSC 9 / 99 / 777). The title is kolu's, never the program's: it
+ *  names the terminal (its subject on the active host, the host elsewhere)
+ *  and says a program is speaking. The program's words, already cleaned and
+ *  cut short by kaval, go in the body only, so no program can write a title
+ *  that reads as kolu's own. A bell has no words. */
+export function programNotificationItem(args: {
+  encHost: string;
+  hostLabel: string;
+  id: TerminalId;
+  notification: ProgramNotification;
+  subject: TerminalSubject | undefined;
+}): AttentionItem {
+  const { encHost, hostLabel, id, notification, subject } = args;
+  const where = subject ? subject.title : `a terminal on ${hostLabel}`;
+  return {
+    tag: `${encHost}/${id}`,
+    ...(notification.type === "bell"
+      ? { title: `Bell in ${where}`, body: undefined }
+      : {
+          title: `A program in ${where} says`,
+          body:
+            notification.body === null
+              ? notification.title
+              : `${notification.title}\n${notification.body}`,
+        }),
     click: { kind: "terminal", host: encHost, terminalId: id },
     inFront: false,
   };

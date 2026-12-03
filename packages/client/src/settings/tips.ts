@@ -136,6 +136,11 @@ export const AMBIENT_TIPS: readonly Tip[] = [
     doc: "notifications",
   },
   {
+    id: "amb-program-notifications",
+    text: "A long command can call you back: end it with `; printf '\\a'` and kolu chimes and marks the terminal unread when you are elsewhere. Programs that send OSC 9, 99 or 777 notifications get their words in the popup",
+    doc: "notifications",
+  },
+  {
     id: "amb-workspace-switcher-shortcut",
     text: `${formatKeybind(ACTIONS.openWorkspaceSwitcher.keybind)} opens Terminals (browse by host or type to search all); ${formatKeybind(ACTIONS.commandPalette.keybind)} at root finds the same terminals by name`,
   },

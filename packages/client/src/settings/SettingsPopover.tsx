@@ -199,7 +199,7 @@ const SettingsPopover: Component<{
           <SettingRow
             label="Attention alerts"
             hint={{
-              text: "Sound + notification when a background terminal finishes.",
+              text: "Sound + notification when a background terminal finishes, or a program in it rings the bell or sends a notification.",
             }}
             doc="notifications"
           >

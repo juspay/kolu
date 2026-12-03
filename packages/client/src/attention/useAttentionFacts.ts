@@ -48,7 +48,8 @@ import {
   onCleanup,
   onSettled,
 } from "solid-js";
-import { copyKeys } from "@kolu/surface/solid";
+import { copyKeys, foldEach } from "@kolu/surface/solid";
+import type { PadiProgramNotification } from "@kolu/padi-client/surface";
 import { createSharedRoot } from "../createSharedRoot";
 import { hostKeys, interpretClientError, padiMap } from "../wire";
 import {
@@ -70,6 +71,8 @@ import { forgetAttentionRecord } from "./savedAttention";
  *  array, so an empty tick hands `mapArray` the same reference and it has
  *  nothing to diff. */
 const NO_IDS: readonly TerminalId[] = Object.freeze([]);
+/** The same, for a host whose program notifications have not arrived. */
+const NO_NOTES: readonly PadiProgramNotification[] = Object.freeze([]);
 
 export const useAttentionFacts = createSharedRoot(() => {
   // One eager root per host, holding BOTH of that host's attention members.
@@ -171,6 +174,30 @@ export const useAttentionFacts = createSharedRoot(() => {
           activity.pending() ? previous : previous || settled(),
         { name: "attentionFacts.reported" },
       );
+      // THE HOST'S PROGRAM NOTIFICATIONS — the latest bell or message of each
+      // terminal running no agent, which `useAttention` folds into rings.
+      // Bare `.use()`: the cell declares its own `hostToast` policy. Copied
+      // one row memo per entry (`foldEach`): the list grows with the host's
+      // terminals, and `.use()` hands back a `reconcile` proxy that mutates
+      // in place, so the copy is what holds a reading still.
+      const { value: programNotes } = entry.cells.programNotifications.use();
+      const programRows = foldEach(
+        "attentionFacts.programNotifications",
+        () => programNotes() ?? NO_NOTES,
+        (e): PadiProgramNotification => ({
+          id: e.id,
+          at: e.at,
+          notification:
+            e.notification.type === "bell"
+              ? { type: "bell" }
+              : {
+                  type: "message",
+                  title: e.notification.title,
+                  body: e.notification.body,
+                },
+        }),
+        (a, b) => a.id === b.id && a.at === b.at,
+      );
       leaseHost(encHost, {
         facts: () => ({
           get reported() {
@@ -187,6 +214,9 @@ export const useAttentionFacts = createSharedRoot(() => {
           },
         }),
         index: createAttentionIndex(byClass, liveIds),
+        // `null` until the cell's first frame: silence is not an empty list.
+        programNotifications: () =>
+          programNotes() === undefined ? null : programRows(),
       });
       // Publish membership, independent of the live facts above. A store write
       // cannot happen in this mapper's own computation, so it lands in the
@@ -199,7 +229,7 @@ export const useAttentionFacts = createSharedRoot(() => {
       // are disposed with this owner, and what this browser saved about its
       // attention (a page reload does not run this). The ONE deleter.
       onCleanup(() => {
-        dropHostLease(encHost, "facts", "index");
+        dropHostLease(encHost, "facts", "index", "programNotifications");
         setHostMarked(encHost, false);
         forgetAttentionRecord(encHost);
       });

@@ -26,6 +26,7 @@ import {
   frameClassOf,
   type TerminalAttention,
 } from "@kolu/padi-client/attention";
+import type { PadiProgramNotification } from "@kolu/padi-client/surface";
 import type { AttentionClass, TerminalId } from "kolu-common/surface";
 import { createStore } from "solid-js";
 
@@ -116,6 +117,9 @@ interface HostLease {
   facts?: () => Omit<HostMarks, "unseenFinished">;
   index?: HostAttentionIndex;
   unseen?: () => number;
+  /** The host's `programNotifications` cell, copied off the wire — `null`
+   *  before its first frame. From `useAttentionFacts`' per-host root. */
+  programNotifications?: () => readonly PadiProgramNotification[] | null;
 }
 
 const leases = new Map<string, HostLease>();
@@ -145,6 +149,16 @@ export function dropHostLease(
  *  mirror rather than opening a second subscription of its own. */
 export function markedHosts(): readonly string[] {
   return Object.keys(marks);
+}
+
+/** A host's program notifications — the latest bell or message of each of its
+ *  terminals that runs no agent — or `null` while the host has not reported
+ *  them yet, which is not the same fact as an empty list. */
+export function hostProgramNotifications(
+  encHost: string,
+): readonly PadiProgramNotification[] | null {
+  void marks[encHost]; // Membership arrival/removal invalidates an early reader.
+  return leases.get(encHost)?.programNotifications?.() ?? null;
 }
 
 /** A host's whole attention frame, reactively — the value every fold below
