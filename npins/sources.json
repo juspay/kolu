@@ -88,9 +88,9 @@
       },
       "branch": "main",
       "submodules": false,
-      "revision": "a91cd2acdb000bb27784919a996f5d779450ac0b",
-      "url": "https://github.com/juspay/osfacts/archive/a91cd2acdb000bb27784919a996f5d779450ac0b.tar.gz",
-      "hash": "sha256-UsjW86fkhUX6e9NCL6ROVSAPZskxPTZtMiIIKsznVCE="
+      "revision": "8e083b733583f9f587d9493af6009e831ad19f8e",
+      "url": "https://github.com/juspay/osfacts/archive/8e083b733583f9f587d9493af6009e831ad19f8e.tar.gz",
+      "hash": "sha256-nuIc+/bKbWHFvKGRO2xUgEauLcyY47xy/VDhze9GK+k="
     },
     "rhai-lsp": {
       "type": "Git",
