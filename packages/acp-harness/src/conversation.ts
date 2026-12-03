@@ -2267,10 +2267,10 @@ export const startHarness = async <Row extends AnyRow>(
       ) {
         return;
       }
+      saidUnanswered.add(stuck.key);
       const waitedMs = clock.now() - since;
       const waited = Math.round(waitedMs / 1000);
       if (!hostRows.has(stuck.key) || turns.size > 1) {
-        saidUnanswered.add(stuck.key);
         log.warn(
           { row: stuck.key, waitedMs },
           "the agent says it is idle and has not answered this prompt",
@@ -2281,7 +2281,6 @@ export const startHarness = async <Row extends AnyRow>(
         );
         return;
       }
-      saidUnanswered.add(stuck.key);
       log.warn(
         { row: stuck.key, waitedMs },
         "the agent says it is idle and has not answered a turn this end started — cancelling it",
