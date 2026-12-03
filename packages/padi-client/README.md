@@ -237,6 +237,22 @@ empty lists as "nobody needs you". `urgencyEqual` compares `settled`, so a quiet
 host still publishes the moment it has looked. A frame without the key (a 7.11
 padi) decodes as settled.
 
+## A program's notifications — `programNotifications` (since 7.17)
+
+The `programNotifications` cell is the latest bell or OSC 9 / 99 / 777
+message of each terminal that ran no agent when it arrived:
+`{ id, at, notification }[]`, the whole list per frame. `notification` is a
+`bell`, or a `message` whose `title` and `body` are the PROGRAM's words, already
+cleaned and cut short by kaval; never present them as kolu's. `at` is padi's
+wall clock when it arrived, strictly increasing per terminal, and it stands for
+the notification: `programNotificationsEqual` compares ids and `at`s.
+
+The reader's rule: the cell's FIRST frame is the baseline, remembered and never
+rung (a notification sent while nobody was listening is gone). After that, an
+entry whose `at` differs from the one remembered for its terminal is new and
+rings once; the same list sent again (a reconnect's replay) rings nothing; an
+entry that left the list is forgotten, because its terminal's PTY ended.
+
 ## A branch's two streams — `pullRequest` and `branchCheckout`
 
 Two stream members are about a BRANCH, not a terminal: they need no terminal

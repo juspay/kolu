@@ -268,6 +268,9 @@ pane silently painting a screen the program never drew. No optional field can
 buy it back: absence would mean "resize whenever you like", which is the defect.
 **9.1** (minor) added the `programStatus` stream: a new member a 9.0 survivor
 lacks, so it reports the lower minor and is recycled before anything subscribes.
+**9.2** (minor) added the host-global `programNotification` stream (a program's
+bell or OSC 9 / 99 / 777 message, cleaned and capped per PTY, live only), by the
+same rule: a 9.1 survivor is recycled before anything subscribes to it.
 
 `terminal.getScreenCells` is the one place a reader might expect kaval to have
 grown a feature it deliberately did not. It returns the screen as **attributed
