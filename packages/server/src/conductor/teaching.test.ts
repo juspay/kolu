@@ -488,6 +488,18 @@ describe("speaking to agents", () => {
     ).toBe(true);
   });
 
+  it("speaks only to a member of a work in progress, and says how to make one", () => {
+    expect(
+      says(
+        SPEAKING,
+        /member of a work in progress/,
+        /refuses any other terminal/,
+        /`work_open`/,
+        /`work_adopt`/,
+      ),
+    ).toBe(true);
+  });
+
   it("R53: raw typing only at a plain shell — text, a short settle, Enter", () => {
     expect(
       says(

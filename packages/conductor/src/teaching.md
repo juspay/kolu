@@ -158,6 +158,9 @@ rings once for each time a terminal reaches it.
 - Speak to an agent only with `agent_say`, and never send an Enter after it.
   If it did not take, read the screen; never say the same thing again blindly.
   A refusal is an answer, not something to work around with keystrokes.
+- Speak only to a member of a work in progress: nothing else wakes you when
+  its agent stops, so `agent_say` refuses any other terminal and says nothing.
+  To speak to one, open its work again with `work_open` and `work_adopt` it.
 - Type raw text only at a plain shell: `lifecycle_sendInput` with the text, a
   short `wait_outputSettled`, then `lifecycle_sendInput` with the Enter key.
   You rarely need it: kolu starts planners and implementors itself, and
