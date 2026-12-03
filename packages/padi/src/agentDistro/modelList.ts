@@ -157,6 +157,22 @@ function readFromHost(ask: ModelAsk): Effect.Effect<AgentModels, unknown> {
   });
 }
 
+/** WHAT ASKING THIS QUESTION TAKES — the layer to ask it in, or the words it
+ *  cannot be asked in. One answer for the one-shot and the stream, so both
+ *  refuse in the same words. */
+type Askable =
+  | { readonly kind: "askable"; readonly layer: AgentLayer }
+  | { readonly kind: "refused"; readonly why: string };
+
+function askable(assessed: AgentDistroReadiness): Askable {
+  if (assessed.kind !== "ready")
+    return { kind: "refused", why: agentsNotReadyWords(assessed, HERE) };
+  const cannot = cannotAsk(assessed.layer.bundle);
+  return cannot === undefined
+    ? { kind: "askable", layer: assessed.layer }
+    : { kind: "refused", why: cannot };
+}
+
 /** `harness`'s models on this host, asked from `cwd` in the environment a new
  *  terminal there gets — A LIST READ NOW, joining the read already in flight
  *  for the same question. A remembered list is never its answer; what it reads
@@ -168,24 +184,16 @@ export const listAgentModels = (input: {
   readonly cwd: string;
 }): Effect.Effect<AgentModels, unknown> =>
   Effect.gen(function* () {
-    const assessed = assessAgentDistro(agentDistroSettingStore.get());
-    if (assessed.kind !== "ready")
+    const host = askable(assessAgentDistro(agentDistroSettingStore.get()));
+    if (host.kind === "refused")
       return yield* Effect.fail(
-        new AgentModelsUnavailable({
-          harness: input.harness,
-          why: agentsNotReadyWords(assessed, HERE),
-        }),
-      );
-    const cannot = cannotAsk(assessed.layer.bundle);
-    if (cannot !== undefined)
-      return yield* Effect.fail(
-        new AgentModelsUnavailable({ harness: input.harness, why: cannot }),
+        new AgentModelsUnavailable({ harness: input.harness, why: host.why }),
       );
     const cache = yield* reads;
     const read = yield* Cache.get(cache, {
       harness: input.harness,
       cwd: input.cwd,
-      layer: assessed.layer,
+      layer: host.layer,
     });
     return read;
   });
@@ -214,8 +222,9 @@ export function modelListStream(input: {
         readiness?: AgentDistroReadiness,
       ): Effect.Effect<void, never, Scope.Scope> =>
         Effect.gen(function* () {
-          const assessed =
-            readiness ?? assessAgentDistro(agentDistroSettingStore.get());
+          const host = askable(
+            readiness ?? assessAgentDistro(agentDistroSettingStore.get()),
+          );
           const interrupt = (): void => {
             shown = undefined;
             if (check !== undefined) {
@@ -223,24 +232,15 @@ export function modelListStream(input: {
               check = undefined;
             }
           };
-          if (assessed.kind !== "ready") {
+          if (host.kind === "refused") {
             interrupt();
-            emit({
-              kind: "failed",
-              why: agentsNotReadyWords(assessed, HERE),
-            });
-            return;
-          }
-          const cannot = cannotAsk(assessed.layer.bundle);
-          if (cannot !== undefined) {
-            interrupt();
-            emit({ kind: "failed", why: cannot });
+            emit({ kind: "failed", why: host.why });
             return;
           }
           const ask: ModelAsk = {
             harness: input.harness,
             cwd: input.cwd,
-            layer: assessed.layer,
+            layer: host.layer,
           };
           const key = keyOf(ask);
           if (key === shown) return;

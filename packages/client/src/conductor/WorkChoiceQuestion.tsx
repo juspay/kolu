@@ -281,6 +281,30 @@ const harnessOffer = (since: string | undefined): Offer => {
   };
 };
 
+/** AN OFFER WITH SOMETHING TO CHOOSE FROM — the list that was read, or the
+ *  host's words beside what the person used before. Both faces draw the same
+ *  chips, box and rule; only the line above them differs. */
+type ChoosableOffer = Extract<
+  Offer,
+  { readonly kind: "loaded" } | { readonly kind: "failed" }
+>;
+
+/** WHAT A CHOOSABLE OFFER HOLDS against the rule that judges an answer: the
+ *  list it read, or — for a host that could not read one — the same
+ *  `unavailable` the failure face draws, with its words. */
+const offeredOf = (offer: ChoosableOffer): ModelChoices =>
+  offer.kind === "loaded"
+    ? offer.offered
+    : { kind: "unavailable", why: offer.why };
+
+/** ... and that, for any offer, or none while nothing can be chosen. */
+const offeredIn = (offer: Offer): Option.Option<ModelChoices> =>
+  offer.kind === "failed"
+    ? Option.some(offeredOf(offer))
+    : offer.kind === "loaded"
+      ? Option.some(offer.offered)
+      : Option.none();
+
 /** What this person answered last, if it is still something they can answer
  *  under `offer`, as it was chosen: a pick that is still drawn (or, with no
  *  list to hold it to, still a model id), or a typed model where there is a
@@ -291,16 +315,13 @@ const standingIn = (
   last: Option.Option<Recalled>,
 ): Option.Option<Recalled> => {
   // Only an arm with something to choose from has a default to hold to.
-  if (offer.kind !== "loaded" && offer.kind !== "failed") return Option.none();
-  const offered: ModelChoices =
-    offer.kind === "loaded"
-      ? offer.offered
-      : { kind: "unavailable", why: offer.why };
-  return Option.filter(
-    last,
-    (want) =>
-      (want.chosen === "picked" || takesTyped(offered)) &&
-      Option.isNone(modelNotOffered(want.value, want.chosen, offered)),
+  return Option.flatMap(offeredIn(offer), (offered) =>
+    Option.filter(
+      last,
+      (want) =>
+        (want.chosen === "picked" || takesTyped(offered)) &&
+        Option.isNone(modelNotOffered(want.value, want.chosen, offered)),
+    ),
   );
 };
 
@@ -613,17 +634,11 @@ export function createChoiceField(input: {
         return Option.some({ value: typed.trim(), chosen: "typed" });
       const picked = draftOf(ask(), decision.id, standing())[0];
       if (picked === undefined || picked === "") return Option.none();
-      const one = offer();
-      const offered: ModelChoices | undefined =
-        one.kind === "loaded"
-          ? one.offered
-          : one.kind === "failed"
-            ? { kind: "unavailable", why: one.why }
-            : undefined;
-      if (offered === undefined) return Option.none();
-      return Option.isSome(modelNotOffered(picked, "picked", offered))
-        ? Option.none()
-        : Option.some({ value: picked, chosen: "picked" });
+      return Option.flatMap(offeredIn(offer()), (offered) =>
+        Option.isSome(modelNotOffered(picked, "picked", offered))
+          ? Option.none()
+          : Option.some({ value: picked, chosen: "picked" }),
+      );
     },
     { equals: sameStanding },
   );
@@ -710,16 +725,10 @@ const WorkChoiceQuestion: Component<{
    *  face for `loaded` and for `failed`: a question that could not be asked is
    *  still answerable, so only the line above it differs. */
   const Choosable: Component<{
-    readonly context: string;
-    readonly options: ReadonlyArray<Choice>;
-    readonly offered: ModelChoices;
-    readonly empty: string;
-    /** The host's own words, above what can still be chosen; absent when the
-     *  list was read. */
-    readonly failure?: string;
-    /** A drafted model the last read no longer offered, if it was cleared. */
-    readonly cleared?: string;
+    readonly offer: ChoosableOffer;
   }> = (shown) => {
+    const failure = (): string | undefined =>
+      shown.offer.kind === "failed" ? shown.offer.why : undefined;
     /** WHY THE MODEL TYPED IN THE BOX IS NOT ONE KOLU WOULD RECORD — the rule
      *  the answer is checked by where it is recorded, said as it is typed, so
      *  a refusal is never the first a person hears of it. None while the box
@@ -730,7 +739,7 @@ const WorkChoiceQuestion: Component<{
         "";
       if (typed === "") return Option.none();
       return Option.map(
-        modelNotOffered(typed, "typed", shown.offered),
+        modelNotOffered(typed, "typed", offeredOf(shown.offer)),
         (why) =>
           // The box is only ever drawn for a model question, so the list's own
           // context IS its harness.
@@ -739,7 +748,7 @@ const WorkChoiceQuestion: Component<{
               key: props.decision.key,
               value: typed,
               why,
-              harness: shown.context,
+              harness: shown.offer.context,
             },
             [],
             hostOf(props.work),
@@ -749,12 +758,13 @@ const WorkChoiceQuestion: Component<{
 
     /** The options as they are drawn — the default first, the same default
      *  the draft is read through until somebody touches this question. */
-    const chips = askChips(() => shown.options, props.field.standing);
+    const chips = askChips(() => shown.offer.options, props.field.standing);
 
     /** How answering with `value` is chosen — a pick, unless it is a model
      *  this person typed before, which goes back in the box as typed. */
     const chosenOf = (value: string): Chosen =>
-      shown.options.find((one) => one.value === value)?.chosen ?? "picked";
+      shown.offer.options.find((one) => one.value === value)?.chosen ??
+      "picked";
 
     /** A chip pressed: a pick goes in as the pick; a model typed before goes
      *  back in the box, so it is sent as typed again.
@@ -783,10 +793,8 @@ const WorkChoiceQuestion: Component<{
         {/* THE HOST COULD NOT LIST: its own words, ABOVE what can still be
             chosen — a person answering this does so knowing the list was not
             read. */}
-        <Show when={shown.failure}>
-          {(words) => <Failed words={words()} />}
-        </Show>
-        <Show when={shown.options.length > 0}>
+        <Show when={failure()}>{(words) => <Failed words={words()} />}</Show>
+        <Show when={shown.offer.options.length > 0}>
           <AskOptions
             field={props.decision.id}
             options={chips()}
@@ -798,16 +806,18 @@ const WorkChoiceQuestion: Component<{
             }
           />
         </Show>
-        <Show when={shown.options.length === 0 && shown.empty !== ""}>
+        <Show
+          when={shown.offer.options.length === 0 && shown.offer.empty !== ""}
+        >
           <p
             data-testid="conductor-ask-none"
             data-field={props.decision.id}
             class={LINE_CLASS}
           >
-            {shown.empty}
+            {shown.offer.empty}
           </p>
         </Show>
-        <Show when={takesTyped(shown.offered)}>
+        <Show when={takesTyped(offeredOf(shown.offer))}>
           <input
             type="text"
             data-testid="conductor-ask-other"
@@ -837,7 +847,7 @@ const WorkChoiceQuestion: Component<{
             )}
           </Show>
         </Show>
-        <Show when={shown.cleared}>
+        <Show when={props.field.cleared()}>
           {(model) => (
             <p
               data-testid="conductor-ask-cleared"
@@ -943,17 +953,14 @@ const WorkChoiceQuestion: Component<{
           />
         )}
       </Show>
-      <Choosable
-        context={shown.offer.context}
-        options={shown.offer.options}
-        offered={shown.offer.offered}
-        empty={shown.offer.empty}
-        cleared={props.field.cleared()}
-      />
-      <Show when={shown.offer.fresh.kind === "just-read"}>
-        <Show when={props.field.what() === "model"}>
-          <AskAgain />
-        </Show>
+      <Choosable offer={shown.offer} />
+      <Show
+        when={
+          props.field.what() === "model" &&
+          shown.offer.fresh.kind === "just-read"
+        }
+      >
+        <AskAgain />
       </Show>
     </>
   );
@@ -965,14 +972,7 @@ const WorkChoiceQuestion: Component<{
     readonly offer: Extract<Offer, { kind: "failed" }>;
   }> = (shown) => (
     <>
-      <Choosable
-        context={shown.offer.context}
-        options={shown.offer.options}
-        offered={{ kind: "unavailable", why: shown.offer.why }}
-        empty={shown.offer.empty}
-        failure={shown.offer.why}
-        cleared={props.field.cleared()}
-      />
+      <Choosable offer={shown.offer} />
       <AskAgain />
     </>
   );
