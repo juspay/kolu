@@ -206,14 +206,15 @@ export function createWorkFacts(
   return { record, members, pr, checks, at };
 }
 
-/** The same standing: the same answer, and for a terminal that is here, the
- *  same record — the fleet index hands a record over unchanged until it
- *  moves. */
+/** The same standing: the same answer, and for a terminal that is here — or
+ *  one the host parked, which carries its record the same way — the same
+ *  record, which the fleet index hands over unchanged until it moves. */
 function sameStanding(
   a: FleetTerminalStanding | undefined,
   b: FleetTerminalStanding | undefined,
 ): boolean {
   if (a === b) return true;
   if (a?.kind === "here" && b?.kind === "here") return a.meta === b.meta;
-  return a?.kind === b?.kind && a?.kind !== "here";
+  if (a?.kind === "cut-off" && b?.kind === "cut-off") return a.meta === b.meta;
+  return a?.kind === b?.kind && a?.kind !== "here" && a?.kind !== "cut-off";
 }

@@ -76,6 +76,11 @@ export function watchLevelOf(
   standing: FleetTerminalStanding,
 ): ConductorReadingLevel | null {
   switch (standing.kind) {
+    // The watch's own level for a terminal padi parked: kolu restarted the
+    // host under it, the record is kept, and the restore is what brings it
+    // back.
+    case "cut-off":
+      return "cut-off";
     case "gone":
       return "gone";
     case "loading":
@@ -111,6 +116,13 @@ export function terminalStatus(
   standing: FleetTerminalStanding,
 ): TerminalStatus {
   switch (standing.kind) {
+    case "cut-off":
+      return {
+        tone: "none",
+        state: "cut off · waiting to be restored",
+        progress: null,
+        doing: null,
+      };
     case "gone":
       return {
         tone: "none",

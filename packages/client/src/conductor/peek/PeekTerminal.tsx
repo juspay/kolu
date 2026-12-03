@@ -249,6 +249,10 @@ const PeekTerminal: Component<{
                 const s = fleetTerminalStanding(host, id);
                 return (
                   s.kind === "gone" ||
+                  // Parked: the PTY ended with its kaval. The record is still
+                  // there, so this is not `gone` — but there is nothing to
+                  // attach to until the restore brings it back.
+                  s.kind === "cut-off" ||
                   (s.kind === "here" && activeArm(s.meta) === undefined)
                 );
               },

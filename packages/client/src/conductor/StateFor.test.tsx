@@ -26,18 +26,31 @@ const thinking: FleetTerminalStanding = {
   } as never,
 };
 const loading: FleetTerminalStanding = { kind: "loading" };
+/** A terminal the host PARKED — the watch's own `cut-off` level, so a time
+ *  from the watch belongs beside these words. */
+const cutOff: FleetTerminalStanding = {
+  kind: "cut-off",
+  meta: { state: "parked" } as never,
+};
+const CUT_FOR_TWO_HOURS: MemberReading = {
+  level: "cut-off",
+  since: "2026-01-01T00:00:00Z",
+} as MemberReading;
 
 let dispose: (() => void) | undefined;
 afterEach(() => dispose?.());
 
-function draw(standing: FleetTerminalStanding): HTMLElement {
+function draw(
+  standing: FleetTerminalStanding,
+  reading: MemberReading = TWO_HOURS,
+): HTMLElement {
   const host = document.createElement("div");
   dispose = render(
     () => (
       <StateFor
         word="thinking"
         standing={standing}
-        reading={TWO_HOURS}
+        reading={reading}
         now={NOW}
         testId="since"
       />
@@ -56,5 +69,13 @@ describe("a terminal's state and how long", () => {
     const el = draw(loading);
     expect(el.textContent).toBe("thinking");
     expect(el.querySelector('[data-testid="since"]')).toBeNull();
+  });
+
+  it("says the watch's time beside a CUT-OFF terminal's words", () => {
+    // The browser reads a parked record and the watch reads padi's frame: both
+    // name `cut-off`, so the time is the time of the state these words say.
+    expect(draw(cutOff, CUT_FOR_TWO_HOURS).textContent).toBe(
+      "thinking for 2h 0m",
+    );
   });
 });

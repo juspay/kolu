@@ -178,6 +178,22 @@ describe("an agent line", () => {
     expect(toggle(el)).toBeNull();
   });
 
+  it("says 'cut off · waiting to be restored' for a terminal the host parked, and offers nothing", () => {
+    // The record is still there — padi parked it when its kaval went — so this
+    // is not a death: it is a terminal waiting for the restore. There is no
+    // screen behind it either way, so no Look.
+    const el = mount();
+    setStanding({
+      kind: "cut-off",
+      meta: { state: "parked" } as never,
+    });
+    flush();
+    expect(
+      el.querySelector('[data-testid="conductor-look-status"]')?.textContent,
+    ).toBe("cut off · waiting to be restored");
+    expect(toggle(el)).toBeNull();
+  });
+
   it("opens the peek on that terminal's host and id", () => {
     const el = mount();
     toggle(el)?.click();
