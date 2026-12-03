@@ -166,8 +166,9 @@ const OTHER_KEY = {
  * of where each work's Code view stands; 1.66.0 gives the preferences
  * where the Conductor compacts its conversation; 1.67.0 records who
  * holds each work from then on; 1.68.0 takes a work's facts off its
- * members; and 1.69.0 gives every saved Away an end. */
-const STATE_SCHEMA_VERSION = "1.69.0";
+ * members; 1.69.0 gives every saved Away an end; and 1.70.0 gives every
+ * decision the Conductor made for the human a read mark. */
+const STATE_SCHEMA_VERSION = "1.70.0";
 
 const log = {
   debug() {},

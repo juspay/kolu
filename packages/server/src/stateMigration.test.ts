@@ -37,6 +37,8 @@ import {
   workDirOf,
 } from "kolu-conductor";
 import {
+  ANSWERED_FROM_FACE,
+  ANSWER_FROM,
   answerAsk,
   askQuestions,
   askWhileAway,
@@ -126,6 +128,43 @@ function makeStore(
 
 const readJson = (path: string): Record<string, unknown> =>
   JSON.parse(readFileSync(path, "utf8"));
+
+/** A real `config.json`, stamped at `version`, holding `works` — the shape a
+ *  state root has when some build last wrote it. */
+const configAt = (
+  works: Record<string, unknown>,
+  version: string,
+): Record<string, unknown> => ({
+  preferences: DEFAULT_PREFERENCES,
+  hosts: [],
+  viewerMode: "dark",
+  conductor: {
+    sessionId: "sess-live",
+    cwd: "/home/tester",
+    model: null,
+    fleet: [],
+    taught: false,
+    away: null,
+  },
+  works,
+  members: {},
+  workCodeViews: {},
+  __internal__: { migrations: { version } },
+});
+
+/** Open a real store over `dir` AT `version`, with that build's ladder —
+ *  exactly what a build does when it starts on a state root. */
+const openAt = (
+  dir: string,
+  version: string,
+  migrations: typeof CONF_MIGRATIONS,
+): Conf<Record<string, unknown>> =>
+  new Conf<Record<string, unknown>>({
+    cwd: dir,
+    projectVersion: version,
+    defaults: CONF_DEFAULTS as unknown as Record<string, unknown>,
+    migrations: migrations as never,
+  });
 
 describe("stripLegacyStateKeys_1_31_0", () => {
   it("backs up then strips a file carrying the legacy keys", () => {
@@ -4255,31 +4294,10 @@ describe("the 1.70.0 rung — a decision made for the human says whether it was 
     dirs.push(dir);
     writeFileSync(
       join(dir, "config.json"),
-      JSON.stringify({
-        preferences: DEFAULT_PREFERENCES,
-        hosts: [],
-        viewerMode: "dark",
-        conductor: {
-          sessionId: "sess-live",
-          cwd: "/home/tester",
-          model: null,
-          fleet: [],
-          taught: false,
-          away: null,
-        },
-        works,
-        members: {},
-        workCodeViews: {},
-        __internal__: { migrations: { version: "1.69.0" } },
-      }),
+      JSON.stringify(configAt(works, "1.69.0")),
     );
-    const store = new Conf<Record<string, unknown>>({
-      cwd: dir,
-      projectVersion: SCHEMA_VERSION,
-      defaults: CONF_DEFAULTS as unknown as Record<string, unknown>,
-      migrations: CONF_MIGRATIONS as never,
-    });
-    return readJson(store.path).works as Record<string, unknown>;
+    openAt(dir, SCHEMA_VERSION, CONF_MIGRATIONS);
+    return readJson(join(dir, "config.json")).works as Record<string, unknown>;
   };
 
   it("is walked by the real ladder from a 1.69.0 store, and head decodes what it wrote", () => {
@@ -4294,43 +4312,154 @@ describe("the 1.70.0 rung — a decision made for the human says whether it was 
     expect(walk({})).toEqual({});
   });
 
-  /** THE PREVIOUS RELEASE'S DECODER for the Conductor's own answer, frozen
-   *  here as a rung keeps its era: one `answered` arm, `from: "away"`, and no
-   *  `read`. */
-  const AWAY_ANSWER_BEFORE_READ = Schema.Union([
+  /** THIS RELEASE'S LADDER LESS THE 1.70.0 STEP — what the previous release
+   *  ships. */
+  const LADDER_1_69_0 = Object.fromEntries(
+    Object.entries(CONF_MIGRATIONS).filter(([version]) => version !== "1.70.0"),
+  ) as typeof CONF_MIGRATIONS;
+
+  const stampOf = (config: Record<string, unknown>): unknown =>
+    (config.__internal__ as { migrations?: { version?: unknown } } | undefined)
+      ?.migrations?.version;
+
+  /** THE 1.69.0 ANSWER to a question about the work, frozen: one `answered`
+   *  arm whose `from` is any source (the setup's own answers carry a
+   *  `value`), a declined arm with its face, and dropped. The older build
+   *  decoded every saved answer through this, and wrote back what it held —
+   *  with no `read`, because its shape had no field for it. */
+  const ANSWER_1_69_0 = Schema.Union([
     Schema.Struct({
       how: Schema.Literal("answered"),
       at: Schema.String,
-      from: Schema.Literal("away"),
+      from: Schema.Literals(ANSWER_FROM),
       said: SaidSchema,
     }),
-    Schema.Struct({ how: Schema.Literal("declined"), at: Schema.String }),
+    Schema.Struct({
+      how: Schema.Literal("answered"),
+      at: Schema.String,
+      from: Schema.Literals(ANSWER_FROM),
+      value: Schema.String,
+    }),
+    Schema.Struct({
+      how: Schema.Literal("declined"),
+      at: Schema.String,
+      from: Schema.Literals(ANSWERED_FROM_FACE),
+    }),
     Schema.Struct({ how: Schema.Literal("dropped"), at: Schema.String }),
   ]);
 
-  it("loses its marks to an older build, and that build's saved works no longer decode", () => {
-    const works = walk(savedBeforeTheRung());
-    const open = works["branch:local/%2Fsrv%2Fexample%2Fopen"] as
-      | { decisions: Array<{ id: string; answer?: unknown }> }
-      | undefined;
-    const away = open?.decisions.find((one) => one.id === "away-open");
-    if (away === undefined) throw new Error("no decision made for you");
-    // THE OLDER BUILD'S DECODER DROPS `read`: its own answer shape has no
-    // field for it, so it decodes and reads none of the mark.
-    const older = Schema.decodeUnknownResult(AWAY_ANSWER_BEFORE_READ)(
-      away.answer,
+  /** THE WORKS AN OLDER BUILD SAVES: every answer decoded through its own
+   *  shape, which reads no `read` because it never knew it. */
+  const asOlderBuildSaves = (works: unknown): Record<string, unknown> => {
+    const decode = Schema.decodeUnknownSync(ANSWER_1_69_0);
+    const saved = structuredClone(works) as Record<
+      string,
+      { decisions?: Array<{ answer?: unknown }> }
+    >;
+    for (const work of Object.values(saved))
+      for (const decision of work.decisions ?? [])
+        if (decision.answer !== undefined)
+          decision.answer = decode(decision.answer);
+    return saved;
+  };
+
+  /** ONE DECISION MARKED READ, in a works value read off disk. */
+  const withRead = (
+    works: unknown,
+    id: string,
+    when: string,
+  ): Record<string, unknown> => {
+    const saved = structuredClone(works) as Record<
+      string,
+      {
+        decisions?: Array<{ id?: string; answer?: Record<string, unknown> }>;
+      }
+    >;
+    for (const work of Object.values(saved))
+      for (const decision of work.decisions ?? [])
+        if (decision.id === id && decision.answer !== undefined)
+          decision.answer.read = { kind: "read", at: when };
+    return saved;
+  };
+
+  it("rolls back safely: an older build's save loses the marks, and head reads them back as unread", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kolu-rollback-"));
+    dirs.push(dir);
+    const file = join(dir, "config.json");
+    writeFileSync(
+      file,
+      JSON.stringify(configAt(savedBeforeTheRung(), "1.69.0")),
     );
-    expect(Result.isSuccess(older)).toBe(true);
-    if (!Result.isSuccess(older)) return;
-    expect("read" in (older.success as object)).toBe(false);
-    // WHAT THAT BUILD WRITES BACK is its own answer, with no `read`.
-    const noMark = { ...(away.answer as Record<string, unknown>) };
-    delete noMark.read;
-    away.answer = noMark;
-    // ... AND THE NEW BUILD REFUSES THE WORKS: `read` is required on that
-    // arm, and the file now says 1.70.0, so the ladder has no rung to run.
+
+    // THIS BUILD OPENS THE STORE: the 1.70.0 step runs and marks every saved
+    // decision unread.
+    const head = openAt(dir, SCHEMA_VERSION, CONF_MIGRATIONS);
+    expect(stampOf(readJson(file))).toBe(SCHEMA_VERSION);
+    expect(reads(readJson(file).works)).toEqual([
+      ["away-open", { kind: "unread" }],
+      ["away-done", { kind: "unread" }],
+    ]);
+    // ... and the human marks one of them read.
+    head.set("works", withRead(readJson(file).works, "away-open", at(30)));
+    expect(reads(readJson(file).works)).toEqual([
+      ["away-open", { kind: "read", at: at(30) }],
+      ["away-done", { kind: "unread" }],
+    ]);
+
+    // AN OLDER BUILD OPENS IT: its ladder has no 1.70.0 step, and conf
+    // stamps the file with the version that opened it.
+    const older = openAt(dir, "1.69.0", LADDER_1_69_0);
+    expect(stampOf(readJson(file))).toBe("1.69.0");
+    // It saves a work it held, through its own shape: no `read` survives.
+    older.set("works", asOlderBuildSaves(readJson(file).works));
+    expect(stampOf(readJson(file))).toBe("1.69.0");
+    expect(reads(readJson(file).works)).toEqual([]);
+
+    // THIS BUILD OPENS IT AGAIN, from the stamp the older one left: the step
+    // runs once more and fills the marks it finds missing. Nothing is
+    // refused.
+    openAt(dir, SCHEMA_VERSION, CONF_MIGRATIONS);
+    const final = readJson(file);
+    expect(stampOf(final)).toBe(SCHEMA_VERSION);
+    expect(reads(final.works)).toEqual([
+      ["away-open", { kind: "unread" }],
+      ["away-done", { kind: "unread" }],
+    ]);
     expect(
-      Result.isFailure(Schema.decodeUnknownResult(PersistedWorksSchema)(works)),
+      Result.isSuccess(
+        Schema.decodeUnknownResult(PersistedWorksSchema)(final.works),
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps the marks when an older build opens the store and saves nothing", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kolu-rollback-"));
+    dirs.push(dir);
+    const file = join(dir, "config.json");
+    writeFileSync(
+      file,
+      JSON.stringify(configAt(savedBeforeTheRung(), "1.69.0")),
+    );
+    const head = openAt(dir, SCHEMA_VERSION, CONF_MIGRATIONS);
+    head.set("works", withRead(readJson(file).works, "away-open", at(30)));
+
+    // THE OLDER BUILD ONLY OPENS IT — no work is saved.
+    openAt(dir, "1.69.0", LADDER_1_69_0);
+    expect(stampOf(readJson(file))).toBe("1.69.0");
+
+    // THIS BUILD OPENS IT AGAIN: the step leaves a mark that is already there
+    // alone, and reads the one it finds missing.
+    openAt(dir, SCHEMA_VERSION, CONF_MIGRATIONS);
+    const final = readJson(file);
+    expect(stampOf(final)).toBe(SCHEMA_VERSION);
+    expect(reads(final.works)).toEqual([
+      ["away-open", { kind: "read", at: at(30) }],
+      ["away-done", { kind: "unread" }],
+    ]);
+    expect(
+      Result.isSuccess(
+        Schema.decodeUnknownResult(PersistedWorksSchema)(final.works),
+      ),
     ).toBe(true);
   });
 });

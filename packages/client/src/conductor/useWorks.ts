@@ -507,7 +507,7 @@ export const useMadeForYou = createSharedRoot<
   return createMemo(
     () =>
       joined()
-        .flatMap((one) => one)
+        .flat()
         .sort((a, b) => (a.at > b.at ? -1 : a.at < b.at ? 1 : 0)),
     { name: "madeForYou", equals: sameMembers },
   );

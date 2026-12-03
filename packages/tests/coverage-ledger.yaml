@@ -5547,7 +5547,7 @@ retirements:
     defectSurface: [conductor, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-221403596e79a9ce0f99]
+    survivorRevisionIds: [revision-39ffb2c708cecbc79d5e]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-away.feature
       symbol: "Scenario: Turning Away off writes one summary of what happened"
@@ -5617,3 +5617,16 @@ retirements:
       file: packages/tests/features/printed-url.feature
       symbol: "Scenario: A hyperlink opens its hidden address with one click"
       test: Same hover, click, page and dialog assertions. It first collapses the dock to its rail, because at 1280x720 the full dock overlays the tile's left edge where the link is printed; the click helper now refuses a point the terminal is not on top of, so that overlay can no longer pass for a missed link.
+  - id: revise-221403596e79a9ce0f99
+    revisionId: revision-221403596e79a9ce0f99
+    action: revised
+    status: landed
+    promise: Turning Away off writes one summary of what happened
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-39ffb2c708cecbc79d5e]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-away.feature
+      symbol: "Scenario: Turning Away off writes one summary of what happened"
+      test: Same scenario, same steps and assertions. It gains one line asserting the summary points at “Decided for you” on the works board, where the decisions it lists are read back.

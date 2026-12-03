@@ -36,9 +36,10 @@ const DecidedForYou: Component = () => {
     () => decidedWanted(),
     (seq) => {
       if (seq === 0) return;
-      requestAnimationFrame(() =>
-        section?.scrollIntoView?.({ block: "nearest" }),
-      );
+      // IN THE APPLY ARM, against the element this run reads: the board is
+      // drawn before the effect runs, so a frame of wait would only let the
+      // scroll land after something else had moved.
+      section?.scrollIntoView?.({ block: "nearest" });
     },
   );
   const unread = createMemo(() =>
