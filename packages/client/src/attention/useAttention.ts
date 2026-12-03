@@ -207,15 +207,15 @@ export function useAttention(deps: AttentionDeps): {
    *  from simulate it would throw out of a command action. Surface it and
    *  move on. */
   function deliver(at: {
-    readonly host: HostKey;
+    readonly encHost: string;
     readonly id: TerminalId;
-    readonly item: ((encHost: string) => AttentionItem) | null;
+    readonly item: AttentionItem | null;
     readonly alertsEnabled: boolean;
     readonly inFront: boolean;
   }): void {
     try {
-      const encHost = encodeHostKey(at.host);
-      if (at.item !== null) attend.raise([at.item(encHost)], at.alertsEnabled);
+      const { encHost } = at;
+      if (at.item !== null) attend.raise([at.item], at.alertsEnabled);
       // THE UNREAD MARK, on any host: a terminal that is not in front of you
       // — on a host you are not on, behind the Conductor, or simply not the
       // pane you are in. Raised on the host's record, not its view state:
@@ -380,33 +380,31 @@ export function useAttention(deps: AttentionDeps): {
         isDriven: (id) => driven.has(fleetTerminalRef(encHost, id)),
         deliver: (id, asking, loud) =>
           deliver({
-            host,
+            encHost,
             id,
             item: loud
-              ? (enc) =>
-                  terminalItem({
-                    encHost: enc,
-                    hostLabel: hostLabel(host),
-                    id,
-                    asking,
-                    subject: subjects.get(id),
-                  })
+              ? terminalItem({
+                  encHost,
+                  hostLabel: hostLabel(host),
+                  id,
+                  asking,
+                  subject: subjects.get(id),
+                })
               : null,
             alertsEnabled: alerts,
             inFront: inFront(id),
           }),
         deliverProgramNotification: (entry) =>
           deliver({
-            host,
+            encHost,
             id: entry.id,
-            item: (enc) =>
-              programNotificationItem({
-                encHost: enc,
-                hostLabel: hostLabel(host),
-                id: entry.id,
-                notification: entry.notification,
-                subject: subjects.get(entry.id),
-              }),
+            item: programNotificationItem({
+              encHost,
+              hostLabel: hostLabel(host),
+              id: entry.id,
+              notification: entry.notification,
+              subject: subjects.get(entry.id),
+            }),
             alertsEnabled: alerts,
             inFront: inFront(entry.id),
           }),
