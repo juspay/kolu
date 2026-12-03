@@ -42,6 +42,7 @@ import { askFromWelcome } from "./drafts";
 import { helpSheet } from "./helpContent";
 import { setPhoneView } from "./phoneView";
 import { useNeedsYou, useWorks, useWorkSplit } from "./useWorks";
+import DecidedForYou from "./DecidedForYou";
 import WorkCard from "./WorkCard";
 import {
   isFinishedOpen,
@@ -323,13 +324,28 @@ const WorkColumn: Component = () => {
                   saying so is more use than a list that is merely history.
                   The finished works keep their place BELOW that line rather
                   than standing in for it. */}
-                <Show when={live().length > 0} fallback={<Welcome />}>
+                <Show
+                  when={live().length > 0}
+                  fallback={
+                    <>
+                      {/* FINISHED WORKS' DECISIONS STILL SHOW with nothing in
+                          flight: a person coming back to an empty board must
+                          see what was decided for them before the welcome. */}
+                      <DecidedForYou />
+                      <Welcome />
+                    </>
+                  }
+                >
                   <Show when={groups().onYou.length > 0}>
                     <section data-testid="work-waiting" class="mb-4">
                       <Heading words={`Needs you · ${groups().onYou.length}`} />
                       <Works rows={groups().onYou} shape="card" />
                     </section>
                   </Show>
+                  {/* DIRECTLY UNDER "NEEDS YOU", because it is the second
+                      thing a person coming back reads: what was decided in
+                      their place. */}
+                  <DecidedForYou />
                   <Show when={groups().moving.length > 0}>
                     <section data-testid="work-in-progress" class="mb-4">
                       <Heading

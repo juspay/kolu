@@ -1,0 +1,153 @@
+/** ONE THING DECIDED FOR THE HUMAN — a decision the Conductor made in their
+ *  place while they were away: what the question was, what it picked and why,
+ *  when, and whether they have read it back. A press opens the whole
+ *  question, every option with the picked one marked, and how this decision
+ *  handed the work's pull request over on green.
+ *
+ *  The same row is drawn on the works board (where it also says which work
+ *  it was on, and how that work stands) and on the work's own card (where it
+ *  is already obvious). The mark is the human's alone: it moves the work's
+ *  record through `conductor.markDecisions`, so every device reads the one
+ *  value.
+ */
+
+import { Option } from "effect";
+import type { MadeForYou } from "kolu-work";
+import { type Component, createSignal, For, Show } from "solid-js";
+import { useConductor } from "./useConductor";
+import { useWorkAt } from "./useWorks";
+import { clockOf, outcomeWords } from "./workReadings";
+import { showWork } from "./workListing";
+
+const DecidedRow: Component<{
+  readonly item: MadeForYou;
+  /** On the works board the row names its work and says how it stands; on
+   *  the work's own card both would only repeat the card. */
+  readonly onBoard?: boolean;
+}> = (props) => {
+  const [opened, setOpened] = createSignal(false);
+  const conductor = useConductor();
+  // HOW THE WORK STANDS, for the board's row: `open` is the item's own
+  // reading, and how it ended is the work record's. Read once at mount: a
+  // work that ends re-publishes its records, so the row is built again.
+  const record = useWorkAt(props.item.work);
+  const picks = () => props.item.picked.split(" · ");
+  const stands = () => {
+    if (props.item.open) return "in progress";
+    return record?.state.kind === "ended"
+      ? outcomeWords(record.state.outcome)
+      : "finished";
+  };
+  return (
+    <li
+      data-testid="decided-row"
+      data-unread={props.item.read.kind === "unread" ? "true" : "false"}
+      data-key={props.item.key}
+      class="min-w-0 text-[0.7rem]"
+    >
+      <button
+        type="button"
+        aria-expanded={opened() ? "true" : "false"}
+        class="flex w-full min-w-0 cursor-pointer items-baseline gap-1.5 rounded-sm py-0.5 text-start hover:bg-surface-1"
+        onClick={() => setOpened((was) => !was)}
+      >
+        <span
+          aria-hidden="true"
+          class={[
+            "mt-1 h-1.5 w-1.5 shrink-0 rounded-full",
+            props.item.read.kind === "unread"
+              ? "border border-fg-3 bg-fg-3"
+              : "border border-edge",
+          ]}
+        />
+        <span class="shrink-0 text-fg-3">{props.item.label}</span>
+        <span class="min-w-0 flex-1 truncate text-fg">
+          {" — "}
+          {props.item.picked}
+        </span>
+        <Show when={props.onBoard === true}>
+          <span class="shrink-0 text-[0.6rem] text-fg-3">{stands()}</span>
+        </Show>
+      </button>
+      <Show when={Option.getOrUndefined(props.item.because)}>
+        {(because) => (
+          <p class="m-0 ps-3 text-[0.66rem] text-fg-2">“{because()}”</p>
+        )}
+      </Show>
+      <p class="m-0 ps-3 text-[0.6rem] text-fg-3">
+        {clockOf(props.item.at)}
+        <Show when={props.onBoard === true}>
+          {" · on "}
+          <button
+            type="button"
+            class="cursor-pointer text-accent hover:underline"
+            onClick={() => showWork(props.item.work)}
+          >
+            {props.item.title}
+          </button>
+        </Show>
+      </p>
+      <Show when={opened()}>
+        <div
+          data-testid="decided-detail"
+          class="mb-1 mt-1 border-s border-edge ps-1.5"
+        >
+          <p class="m-0 text-[0.66rem] text-fg-2">{props.item.question}</p>
+          <ul class="m-0 mt-1 list-none p-0">
+            <For each={props.item.options}>
+              {(option) => (
+                <li
+                  class={[
+                    "text-[0.66rem]",
+                    picks().includes(option) ? "text-fg" : "text-fg-2",
+                  ]}
+                >
+                  {picks().includes(option) ? "● " : "○ "}
+                  {option}
+                  <Show when={picks().includes(option)}>
+                    <span class="text-fg-3"> — picked by the Conductor</span>
+                  </Show>
+                </li>
+              )}
+            </For>
+          </ul>
+          <Show when={props.item.read.kind === "read" ? props.item.read : null}>
+            {(read) => (
+              <p class="m-0 mt-1 text-[0.62rem] text-fg-3">
+                Read at {clockOf(read().at)}
+              </p>
+            )}
+          </Show>
+          <Show when={props.item.handedOver}>
+            <p class="m-0 mt-1 text-[0.62rem] text-fg-3">
+              Because of this, kolu set the work to hand over on green: its pull
+              request waits for you to merge.
+            </p>
+          </Show>
+        </div>
+      </Show>
+      <div class="ps-3">
+        <button
+          type="button"
+          data-testid={
+            props.item.read.kind === "unread"
+              ? "decided-read"
+              : "decided-unread"
+          }
+          class="cursor-pointer text-[0.62rem] text-accent hover:underline"
+          onClick={() =>
+            conductor.markDecisions(
+              props.item.work,
+              [props.item.decision],
+              props.item.read.kind === "unread" ? "read" : "unread",
+            )
+          }
+        >
+          {props.item.read.kind === "unread" ? "Mark read" : "Mark unread"}
+        </button>
+      </div>
+    </li>
+  );
+};
+
+export default DecidedRow;
