@@ -199,7 +199,7 @@ describeDaemon(
         // already understands (the conductor reads it `asleep`, never `gone`).
         expect(record.state).toBe("parked");
 
-        // RESTORE consumes the park. Whatever it spawns, the thing this file is
+        // RESTORE flips the park to active in place. Whatever it spawns, the thing this file is
         // about must hold: the saved id never LEAVES the roster, so nothing
         // watching it can read an absence across the redeploy.
         await Effect.runPromise(

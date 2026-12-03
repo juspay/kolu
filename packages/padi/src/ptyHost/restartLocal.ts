@@ -26,8 +26,8 @@
  *     `session.restore` re-spawns them — the same no-survivor parking the cold
  *     boot runs (`ensureLocalEndpoint`'s `onNotAdopted`). Previously a no-op that
  *     left the client to drive restore off the raw saved session; the parked
- *     entries are now the restore idempotency token. (B3.3's adoption is what
- *     fills `reattach` on the SURVIVOR path instead.)
+ *     entries are now what a restore flips to active in place. (B3.3's adoption
+ *     is what fills `reattach` on the SURVIVOR path instead.)
  *
  * See `docs/atlas/src/content/atlas/pty-daemon.mdx` (B3.2 — supervised restart).
  */
