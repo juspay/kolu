@@ -1182,7 +1182,8 @@ export const startHarness = async <Row extends AnyRow>(
   };
   /** The unanswered-prompt watch's pending check, the rows it has already
    *  spoken about — once per stuck prompt — and the host turns it cancelled,
-   *  whose endings say so ({@link TurnEnded.stuck}). */
+   *  whose endings say so ({@link TurnEnded.stuck}). Two facts, not one: a
+   *  host turn that was only SAID is still owed its cancel. */
   let unansweredCheck: (() => void) | null = null;
   const saidUnanswered = new Set<string>();
   const cancelledStuck = new Set<string>();
@@ -2240,14 +2241,16 @@ export const startHarness = async <Row extends AnyRow>(
    * one, because `session/cancel` ends EVERY turn in flight: a person's
    * message behind it would end too, cancelled by nobody. A PERSON'S message
    * is never cancelled for them — only said, since their next message
-   * releases it — and neither is a turn of ours with one behind it.
+   * releases it. A turn of ours with one behind it is said too, and stays
+   * WATCHED: saying it is not dealing with it, so once the turns behind it
+   * have ended and the agent still says idle, it is cancelled then.
    *
    * Re-armed on every move of either fact, and disarmed the moment they stop
    * holding: the agent going back to work, or the turn ending.
    */
   const watchUnanswered = (): void => {
     const stuck = agentActivity === "idle" ? turns.head : null;
-    if (stuck === null || saidUnanswered.has(stuck.key)) {
+    if (stuck === null || !owedWatch(stuck.key)) {
       unansweredCheck?.();
       unansweredCheck = null;
       return;
@@ -2256,7 +2259,14 @@ export const startHarness = async <Row extends AnyRow>(
     const since = clock.now();
     unansweredCheck = clock.after(UNANSWERED_AFTER_MS, () => {
       unansweredCheck = null;
-      if (stopped || agentActivity !== "idle" || turns.head !== stuck) return;
+      if (
+        stopped ||
+        agentActivity !== "idle" ||
+        turns.head !== stuck ||
+        !owedWatch(stuck.key)
+      ) {
+        return;
+      }
       saidUnanswered.add(stuck.key);
       const waitedMs = clock.now() - since;
       const waited = Math.round(waitedMs / 1000);
@@ -2291,6 +2301,16 @@ export const startHarness = async <Row extends AnyRow>(
       });
     });
   };
+
+  /** WHETHER A STUCK PROMPT STILL OWES THE WATCH ANYTHING: a person's message
+   *  until it has been said; a turn this end started until it has been
+   *  cancelled — and, once said, only when nothing else is in flight, since
+   *  that is the one thing that can change what is owed. */
+  const owedWatch = (key: string): boolean =>
+    hostRows.has(key)
+      ? !cancelledStuck.has(key) &&
+        (!saidUnanswered.has(key) || turns.size === 1)
+      : !saidUnanswered.has(key);
 
   /**
    * A TURN OF THE AGENT'S OWN THAT DOES NOT END, said in the log.
