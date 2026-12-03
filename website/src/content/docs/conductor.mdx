@@ -54,7 +54,7 @@ Leaving it does not close it: you come back to everything as you left it, includ
 
 When the Conductor puts a choice to you, it arrives as a form: one button per option and a box for your own answer.
 
-`@` offers pieces of work before terminals: those needing you, then the rest in progress, then the finished ones still listed. A terminal in an open work reads as its part in it, such as **planner of «fix the login error»**.
+`@` offers pieces of work before terminals: those needing you, then the rest in progress, then the finished ones still listed. Type part of a title to find one. A terminal in an open work reads as its part in it, such as **planner of «fix the login error»**.
 
 What you name reaches the Conductor above your words: a work by its title and id, a terminal by its name and `host/id`.
 
@@ -67,7 +67,7 @@ The message box never locks. While a turn is running:
 
 A steer the agent cannot take is queued instead, as is a message with attachments and every message after a queued one.
 
-A message the idle agent leaves unanswered for a minute gets a notice. Your next message releases yours; kolu cancels and resends its wake unless another turn is in flight.
+A message the idle agent leaves unanswered for a minute gets a notice. Another message releases yours; kolu cancels and resends its own wake once nothing else runs.
 
 ## The status line
 
@@ -75,7 +75,7 @@ The line above the message box says what the Conductor is doing:
 
 | Part | What it says |
 | --- | --- |
-| state | **working** (on what, and for how long, including turns the agent starts itself), **asking you**, or **idle** |
+| state | **working** (on what, and for how long, its own turns included), **asking you**, or **idle** |
 | **N pieces of work · M need you** | what it has in flight, and how many need you: each work waiting on you, plus any question asked outside a work. Hidden at zero. On a phone, tap it to open the **Work** tab. |
 | waiting | how many wakes are held until the turn ends |
 | **↯ Alt+⏎ steers** | shown while you can steer |
@@ -88,7 +88,7 @@ The Conductor does not sit waiting, on a terminal or on you. It says what it has
 
 | Wake | What happened |
 | --- | --- |
-| `ready` | An agent has started and has not been prompted: the Conductor briefs it now. Also an idle agent the Conductor has never spoken to, such as a resumed session. [How kolu knows](/agent-detection#before-the-first-prompt). |
+| `ready` | An agent has started and has not been prompted. Also an idle agent the Conductor has never spoken to, such as a resumed session. [How kolu knows](/agent-detection#before-the-first-prompt). |
 | `stopped` | An agent the Conductor has spoken to finished its turn. |
 | `asking` | The agent stopped to ask a question. |
 | `gone` | The terminal was really closed, or its host left. A host still starting up says nothing. |
@@ -203,8 +203,8 @@ A **waterfall** takes a change from request to merged PR. Ask for one, or ask th
 2. **Plan** (full only). A planner opens in a fresh worktree, writes `.waterfall/plan.md` for you (one screen, plain words) and `.waterfall/brief.md` for the implementor, then stops.
 3. **Approve** (full only). The Conductor shows you a summary. You approve, or say what to change.
 4. **Implement.** The implementor opens with the brief in `.waterfall/brief.md` (full), or with your request (trivial), and stops when its PR is open. A doubt it stops on is answered from the brief, the request or the planner; only your own decisions come to you.
-5. **Review** (full only). The planner reviews the PR and the implementor addresses it, until the planner is satisfied, for at most three rounds. The first review asks for everything; later rounds only check the fixes. After the third round, the Conductor asks you about what is left and says what it would do. What you ask for mid-round waits for the next.
-6. **Finish.** The implementor makes a final refactor pass, then runs CI the way the repo says to run it, fixing it until it is green.
+5. **Review** (full only). The planner reviews the PR; each review ends accepted or not yet. If not yet, the implementor fixes and stops, and the planner checks again. At most three rounds, the first asking for everything; after a third without an accept, the Conductor asks you what is left and waits. Mid-round asks wait for the next.
+6. **Finish.** After the accept (in trivial mode, the PR), the implementor makes a final refactor pass and runs CI the repo's way until green. Nothing merges before.
 7. **On green.** The Conductor does what the work's recorded decision says: it merges the PR, or hands it to you. Green means a PR out of draft that GitHub would merge, with no check running or failing; one awaiting required review stays with the agents. Once a PR merges, another open PR on that repo gets the latest master merged into its branch only when the two conflict.
 8. **Close up.** Once the PR is merged or closed, the work ends with that outcome and the Conductor closes the terminals it opened for it.
 

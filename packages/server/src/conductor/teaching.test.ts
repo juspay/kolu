@@ -702,6 +702,12 @@ describe("the waterfall", () => {
     ).toBe(true);
   });
 
+  it("R121: a message to an agent asks for one step and ends in a stop", () => {
+    expect(
+      says(WATERFALL, /message to\s+an agent/, /one step/, /ends in a stop/),
+    ).toBe(true);
+  });
+
   it("R67: the steps table has one column for each mode the setup can ask between", () => {
     const modes = WORK_MODES.filter((mode) => mode !== "watch").map(
       (mode) => mode[0]?.toUpperCase() + mode.slice(1),
@@ -899,13 +905,12 @@ describe("the waterfall", () => {
     expect(step("Doubts").trivial).toMatch(/request/);
   });
 
-  it("R87: review rounds — the planner reviews, the implementor addresses, tests once per round", () => {
+  it("R87: review rounds — the planner reviews, the implementor makes the fixes, tests once per round", () => {
     const { full } = step("Review rounds");
     for (const said of [
       /planner reviews/,
       /posts the review/,
-      /implementor addresses/,
-      /repeat/,
+      /implementor to make the fixes/,
       /once per round/,
       /waits for the next/,
     ])
@@ -918,16 +923,53 @@ describe("the waterfall", () => {
       expect(full).toMatch(said);
   });
 
-  it("R99: at most three review rounds; the first review is whole; the rest goes to the human", () => {
+  it("R99: at most three review rounds; the first review is whole; the rest goes to the human, and nothing starts before the answer", () => {
     const { full } = step("Review rounds");
     for (const said of [
       /at most three rounds/,
       /first review holds everything/,
       /later rounds only check the fixes/,
+      /if the third does not accept/,
       /do not start a fourth yourself/,
       /`work_ask` the human about what is left, with what you would do/,
+      /start nothing else until they answer/,
     ])
       expect(full).toMatch(said);
+  });
+
+  it("R117: review is over only on the planner's latest posted verdict that accepts with nothing left to fix", () => {
+    expect(step("Review rounds").full).toMatch(
+      /over only when the planner's latest posted verdict accepts with nothing left to fix/,
+    );
+  });
+
+  it("R118: a fix goes back to the planner, and the message asking for it ends in a stop", () => {
+    const { full } = step("Review rounds");
+    expect(full).toMatch(/make the fixes and stop/);
+    expect(full).toMatch(/send the fixes back to the planner/);
+  });
+
+  it("R119: no final refactor pass, CI or merge before that accept — in the step and in the rules it never breaks", () => {
+    expect(step("Review rounds").full).toMatch(
+      /Until then nothing else starts: no final refactor pass, no CI, no merge/,
+    );
+    expect(step("Finish").full).toMatch(/^Once review is over/);
+    expect(
+      says(
+        NEVER,
+        /nothing follows review/,
+        /latest posted verdict accepts/,
+        /no final refactor pass/,
+        /no CI/,
+        /no merge/,
+      ),
+    ).toBe(true);
+  });
+
+  it("R120: the planner is told to end every review with one line: accepted, or not yet", () => {
+    expect(step("Review rounds").full).toMatch(
+      /Tell the planner[^.]*every review ends in one line: accepted, or not yet/,
+    );
   });
 
   it("R88: the implementor finishes — one refactor pass, then CI once", () => {
