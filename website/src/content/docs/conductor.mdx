@@ -67,7 +67,7 @@ The message box never locks. While a turn is running:
 
 A steer the agent cannot take is queued instead, as is a message with attachments and every message after a queued one.
 
-A message the idle agent leaves unanswered for a minute gets a notice. Another message releases yours; kolu cancels and resends its own wake once nothing else runs.
+If the agent goes idle leaving a message unanswered for a minute, a line says so. Your next message releases yours; kolu cancels and resends its own wake once nothing else is in flight.
 
 ## The status line
 
@@ -75,7 +75,7 @@ The line above the message box says what the Conductor is doing:
 
 | Part | What it says |
 | --- | --- |
-| state | **working** (on what, and for how long, its own turns included), **asking you**, or **idle** |
+| state | **working** (on what, and for how long, including a turn the agent starts by itself, such as after a background command finishes), **asking you**, or **idle** |
 | **N pieces of work · M need you** | what it has in flight, and how many need you: each work waiting on you, plus any question asked outside a work. Hidden at zero. On a phone, tap it to open the **Work** tab. |
 | waiting | how many wakes are held until the turn ends |
 | **↯ Alt+⏎ steers** | shown while you can steer |
@@ -88,7 +88,7 @@ The Conductor does not sit waiting, on a terminal or on you. It says what it has
 
 | Wake | What happened |
 | --- | --- |
-| `ready` | An agent has started and has not been prompted. Also an idle agent the Conductor has never spoken to, such as a resumed session. [How kolu knows](/agent-detection#before-the-first-prompt). |
+| `ready` | An agent has started and has not been prompted: the Conductor briefs it now. Also an idle agent the Conductor has never spoken to, such as a resumed session. [How kolu knows](/agent-detection#before-the-first-prompt). |
 | `stopped` | An agent the Conductor has spoken to finished its turn. |
 | `asking` | The agent stopped to ask a question. |
 | `gone` | The terminal was really closed, or its host left. A host still starting up says nothing. |
@@ -190,27 +190,7 @@ A sign-in kolu cannot run shows as a command to type, not a button.
 
 ## Run a waterfall
 
-A **waterfall** takes a change from request to merged PR. Ask for one, or ask the Conductor to build something end to end. It has two modes, chosen per waterfall:
-
-| Mode | What runs |
-| --- | --- |
-| Full | A planner writes a plan, you approve it, an implementor builds it, and the planner reviews the PR. |
-| Trivial | One implementor. No plan, approval, review or brief file. |
-
-<Steps>
-
-1. **Setup.** Every waterfall asks its own, as one form: the host, the mode, what to do on green, and the harness and model per agent.
-2. **Plan** (full only). A planner opens in a fresh worktree, writes `.waterfall/plan.md` for you (one screen, plain words) and `.waterfall/brief.md` for the implementor, then stops.
-3. **Approve** (full only). The Conductor shows you a summary. You approve, or say what to change.
-4. **Implement.** The implementor opens with the brief in `.waterfall/brief.md` (full), or with your request (trivial), and stops when its PR is open. A doubt it stops on is answered from the brief, the request or the planner; only your own decisions come to you.
-5. **Review** (full only). The planner reviews the PR; each review ends accepted or not yet. If not yet, the implementor fixes and stops, and the planner checks again. At most three rounds, the first asking for everything; after a third without an accept, the Conductor asks you what is left and waits. Mid-round asks wait for the next.
-6. **Finish.** After the accept (in trivial mode, the PR), the implementor makes a final refactor pass and runs CI the repo's way until green. Nothing merges before.
-7. **On green.** The Conductor does what the work's recorded decision says: it merges the PR, or hands it to you. Green means a PR out of draft that GitHub would merge, with no check running or failing; one awaiting required review stays with the agents. Once a PR merges, another open PR on that repo gets the latest master merged into its branch only when the two conflict.
-8. **Close up.** Once the PR is merged or closed, the work ends with that outcome and the Conductor closes the terminals it opened for it.
-
-</Steps>
-
-kolu, not the Conductor, offers the harness and the model, and starts each agent on exactly what you chose: see [the setup form](/conductor-setup).
+A **waterfall** takes a change from request to merged PR. Ask for one, or ask the Conductor to build something end to end. A full one has a planner who plans and reviews and an implementor who builds; a trivial one is one implementor. [Run a waterfall](/conductor-waterfall) has the steps, in order.
 
 The Conductor never implements anything itself, never starts an agent or opens a PR without your approval, and never closes an implementor before its PR is merged or closed. Its standing instructions and memory open every new session's transcript, and come again after a restart, around each [compaction](/conductor-memory), and whenever [Away](/conductor-away) changes.
 
