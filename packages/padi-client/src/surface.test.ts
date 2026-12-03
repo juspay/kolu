@@ -459,7 +459,7 @@ describe("padiSurface contract", () => {
       "terminalAttach",
       "watchStates",
     ]);
-    // The delta members are exactly the three the note names; everything else
+    // The delta members are exactly the four the note names; everything else
     // (cells, collections, pulses, procedures, the terminalExit event) is value.
     expect(PADI_FORWARDING_POLICY.activity).toBe("delta");
     expect(PADI_FORWARDING_POLICY.terminalAttach).toBe("delta");

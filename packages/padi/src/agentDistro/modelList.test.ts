@@ -20,11 +20,15 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { PACKAGE_ANSWERS_FILE } from "@kolu/agent-distro/models";
 import { STAND_IN_ANSWERS, standInModels } from "@kolu/agent-distro/testing";
-import type { AgentModelListFrame } from "@kolu/padi-client/surface";
+import {
+  type AgentModelListFrame,
+  AgentModelsUnavailable,
+} from "@kolu/padi-client/surface";
 import { shellJoin } from "@kolu/shell-quote";
 import { Effect, Fiber, Stream } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setSpawnServerVersion } from "../ptyHost/index.ts";
+import { ShellEnvUnreadable } from "../ptyHost/shellEnv.ts";
 import { agentDistroSettingStore } from "./agentDistro.ts";
 import { __setAgentDistroBakeForTest, type AgentDistroBake } from "./bake.ts";
 import {
@@ -36,11 +40,19 @@ import {
 setSpawnServerVersion("9.9.9-test");
 
 /** The environment capture is kaval's to answer, and these tests are about
- *  the list run that follows it: the capture answers with none. */
+ *  what the list run makes of its answer: it succeeds with none unless a test
+ *  says the shell could not be read. */
+const shell = vi.hoisted(() => ({ failure: undefined as Error | undefined }));
 vi.mock("../ptyHost/index.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../ptyHost/index.ts")>();
   const { Effect: effect } = await import("effect");
-  return { ...actual, terminalShellEnv: () => effect.succeed({}) };
+  return {
+    ...actual,
+    terminalShellEnv: () => {
+      const failure = shell.failure;
+      return failure === undefined ? effect.succeed({}) : effect.fail(failure);
+    },
+  };
 });
 
 const OMP = {
@@ -133,7 +145,18 @@ const frames = (n: number, cwd = bundle): Promise<AgentModelListFrame[]> =>
 const kinds = (list: ReadonlyArray<AgentModelListFrame>): string[] =>
   list.map((one) => one.kind);
 
+/** Wait for the stream to produce `want` frames, then fail loudly — a real
+ *  picker run is the clock here, so a fixed sleep would be a guess. */
+async function framesBy(seen: () => number, want: number): Promise<void> {
+  for (let left = 300; left > 0; left -= 1) {
+    if (seen() >= want) return;
+    await sleep(20);
+  }
+  throw new Error(`the stream produced ${seen()} frames, wanted ${want}`);
+}
+
 beforeEach(() => {
+  shell.failure = undefined;
   bundle = packageAt(standInModels({ omp: OMP }));
   picker({ dir: bundle, runs: runs() });
   enable(bundle);
@@ -280,4 +303,49 @@ describe("the remembered model list", () => {
     ).toEqual(OMP);
     expect(runCount()).toBe(2);
   });
+
+  it("keeps agentDistro.models' declared refusal when the shell cannot be read", async () => {
+    shell.failure = new ShellEnvUnreadable(
+      "kolu could not read the environment a terminal here gets from bash: the shell exited 1",
+    );
+
+    const rejected = await Effect.runPromise(
+      Effect.flip(listAgentModels({ harness: "omp", cwd: bundle })),
+    );
+    expect(rejected).toBeInstanceOf(AgentModelsUnavailable);
+    if (!(rejected instanceof AgentModelsUnavailable))
+      throw new Error("the one-shot did not refuse in its declared error");
+    expect(rejected.harness).toBe("omp");
+    expect(rejected.why).toContain("could not read the environment");
+
+    const streamed = await frames(2);
+    expect(kinds(streamed)).toEqual(["asking", "failed"]);
+    const say = streamed[1];
+    if (say?.kind !== "failed") throw new Error("no failed frame");
+    expect(say.why).toContain("could not read the environment");
+    // A failed check is not remembered.
+    expect(kinds(await frames(1))).toEqual(["asking"]);
+  });
+
+  it("follows the agent layer while a question is open", async () => {
+    const seen: AgentModelListFrame[] = [];
+    const fiber = Effect.runFork(
+      Stream.runForEach(
+        modelListStream({ harness: "omp", cwd: bundle }),
+        (frame) => Effect.sync(() => void seen.push(frame)),
+      ),
+    );
+    await framesBy(() => seen.length, 2);
+    expect(kinds(seen)).toEqual(["asking", "read"]);
+
+    // A delivery moves the layer under the open question: the stream re-keys
+    // to the new package's own list, with no new subscription.
+    const other = packageAt(standInModels({ omp: OMP }));
+    picker({ dir: other, runs: join(other, "runs") });
+    enable(other);
+
+    await framesBy(() => seen.length, 4);
+    expect(kinds(seen)).toEqual(["asking", "read", "asking", "read"]);
+    await Effect.runPromise(Fiber.interrupt(fiber));
+  }, 20_000);
 });
