@@ -282,6 +282,14 @@ export function servePtyHost(deps: InProcessPtyHostDeps) {
       activity: {
         source: () => endOnOverflow("activity")(host.subscribeActivity()),
       },
+      // Host-global program notifications (bells and OSC 9 / 99 / 777
+      // messages, admitted by each PTY's limiter). Live only, like `activity`.
+      programNotification: {
+        source: () =>
+          endOnOverflow("programNotification")(
+            host.subscribeProgramNotifications(),
+          ),
+      },
       cwd: {
         source: (input) =>
           Stream.suspend(() => {

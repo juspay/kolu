@@ -903,6 +903,96 @@ describeDaemon("createPtyHost", () => {
     );
   });
 
+  /** Run `script` in a fresh PTY and return exactly the program notifications
+   *  it sends: the first `count`, then proof that nothing more arrives within
+   *  `quietMs`. Subscribed before the spawn, since the feed is live only. */
+  async function programNotificationsOf(
+    script: string[],
+    count: number,
+    quietMs = 1500,
+  ): Promise<unknown[]> {
+    host = createPtyHost({ log: silentLog });
+    const frames = subscribeFrames(host.subscribeProgramNotifications());
+    try {
+      const { id } = host.spawn({
+        shell: "/bin/sh",
+        args: ["-c", [...script, "sleep 5"].join("; ")],
+        env: shellEnv,
+        cwd: "/tmp",
+      });
+      const seen: unknown[] = [];
+      for (let i = 0; i < count; i++) {
+        const frame = await frames.next(5000);
+        expect(frame.id).toBe(id);
+        seen.push(frame.notification);
+      }
+      await expect(frames.next(quietMs)).rejects.toThrow("timed out");
+      return seen;
+    } finally {
+      frames.close();
+    }
+  }
+
+  it("rings for a lone BEL, never for the BEL that ends an OSC, and a progress report is silent", async () => {
+    // A title and a ConEmu progress report, each ended by BEL, then a message
+    // (ended by ST) — the first frame. Past the bell's quiet second after it,
+    // a lone BEL rings. Had either OSC-ending BEL rung, it would come first.
+    const seen = await programNotificationsOf(
+      [
+        "printf '\\033]0;a title\\007'",
+        "printf '\\033]9;4;1;50\\007'",
+        "printf '\\033]9;4\\007'",
+        "printf '\\033]9;after\\033\\\\'",
+        "sleep 1.3",
+        "printf '\\007'",
+      ],
+      2,
+    );
+    expect(seen).toEqual([
+      { type: "message", title: "after", body: null },
+      { type: "bell" },
+    ]);
+  });
+
+  it("decodes OSC 9, OSC 777 and chunked OSC 99, cleaned", async () => {
+    const seen = await programNotificationsOf(
+      [
+        "printf '\\033]9;build \\342\\200\\256done\\033\\\\'",
+        "printf '\\033]777;notify;Tests;3 passed; 0 failed\\007'",
+        "printf '\\033]99;i=job:d=0;Deploy\\033\\\\'",
+        "printf '\\033]99;i=job:p=body:e=1;ZmluaXNoZWQ=\\033\\\\'",
+      ],
+      3,
+    );
+    expect(seen).toEqual([
+      { type: "message", title: "build done", body: null },
+      { type: "message", title: "Tests", body: "3 passed; 0 failed" },
+      { type: "message", title: "Deploy", body: "finished" },
+    ]);
+  });
+
+  it("caps a flood at the burst, and writes nothing back to the program", async () => {
+    // Twelve messages after an OSC 99 query: three get through. A reply to
+    // the query, written to the PTY's input, would be echoed by the tty onto
+    // the screen.
+    const seen = await programNotificationsOf(
+      [
+        "printf '\\033]99;i=q:p=?;\\033\\\\'",
+        "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do printf '\\033]9;flood %s\\033\\\\' $i; done",
+      ],
+      3,
+    );
+    expect(seen).toEqual(
+      [1, 2, 3].map((n) => ({
+        type: "message",
+        title: `flood ${n}`,
+        body: null,
+      })),
+    );
+    const [pty] = host.list();
+    expect(pty && host.getScreenText(pty.id)).not.toContain("99");
+  });
+
   it("routes write() to the child and lists live PTYs", async () => {
     host = createPtyHost({ log: silentLog });
     // A non-interactive shell reads one line and prints an unmistakable reply.

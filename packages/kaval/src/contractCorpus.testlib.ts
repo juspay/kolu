@@ -63,6 +63,7 @@ export const CONTRACT_COVERAGE = {
     "exit",
     "inventory",
     "activity",
+    "programNotification",
   ],
 } as const;
 
@@ -608,6 +609,40 @@ export function runContractCorpus(opts: {
           // An edge for THIS PTY arrives (other terminals' edges are skipped).
           const edge = await frames.until((e) => e.id === id);
           expect(edge).toEqual({ id });
+          await Effect.runPromise(c.surface.terminal.kill({ id }));
+        } finally {
+          frames.close();
+        }
+      });
+    });
+
+    it("programNotification: a program's OSC 9 message yields a host-global frame for that PTY", {
+      timeout: 20000,
+    }, async () => {
+      // Purely live, like `activity`: ISOLATED, and subscribed FIRST.
+      await withIsolated(async (c) => {
+        const frames = subscribeFrames(c.surface.programNotification.get({}));
+        try {
+          const { id } = await Effect.runPromise(
+            c.surface.terminal.spawn(spawnInput(opts.makeCwd())),
+          );
+          // The typed line holds `\033` as four characters, so its echo is
+          // no sequence; only the program's own output is.
+          await Effect.runPromise(
+            c.surface.terminal.write({
+              id,
+              data: "printf '\\033]9;corpus-notify\\033\\\\'\n",
+            }),
+          );
+          const frame = await frames.until((e) => e.id === id);
+          expect(frame).toEqual({
+            id,
+            notification: {
+              type: "message",
+              title: "corpus-notify",
+              body: null,
+            },
+          });
           await Effect.runPromise(c.surface.terminal.kill({ id }));
         } finally {
           frames.close();

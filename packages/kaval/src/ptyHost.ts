@@ -30,14 +30,25 @@ import { createRequire } from "node:module";
 import { isDeepStrictEqual } from "node:util";
 import { shellJoin } from "@kolu/shell-quote";
 import {
+  admitProgramNotification,
   applyProgramStatusReport,
+  decodeOsc9,
+  decodeOsc777,
+  FULL_PROGRAM_NOTIFICATION_BUDGET,
+  NO_OSC99_PENDING,
   NO_PROGRAM_STATUS,
+  type Osc99Pending,
   onShellPrompt,
+  PROGRAM_BELL,
+  PROGRAM_NOTIFICATION_OSC,
   PROGRAM_STATUS_CHECK_REPLY,
   PROGRAM_STATUS_OSC,
+  type ProgramNotification,
+  type ProgramNotificationBudget,
   type ProgramStatusRecord,
   parseProgramStatus,
   programStatusView,
+  reduceOsc99,
   shouldForwardHeadlessReply,
 } from "@kolu/terminal-protocol";
 import type { Logger } from "@kolu/surface-daemon";
@@ -416,6 +427,16 @@ export type PtyInventoryEvent =
  *  exclude the repaint, because it is the one place that knows it just resized. */
 export type PtyActivityEdge = { id: PtyId };
 
+/** A program in this PTY asked for attention — a bell, or an OSC 9 / 99 / 777
+ *  message (`@kolu/terminal-protocol` programNotification), already cleaned and
+ *  past this PTY's limiter. Host-global and live-only, like
+ *  {@link PtyActivityEdge}: a notification nobody hears is gone, never queued.
+ *  SENSOR DATA: who, if anyone, is told is a consumer's call. */
+export type PtyProgramNotification = {
+  id: PtyId;
+  notification: ProgramNotification;
+};
+
 /** One row of {@link PtyHost.list}: a live PTY's id, pid, cwd, last activity,
  *  and the metadata taps' current values (so a one-shot `list` carries the full
  *  picture without per-row tap subscriptions). */
@@ -605,6 +626,12 @@ export interface PtyHost {
   /** Host-global meaningful-output edges — every PTY's resize-excluded output
    *  bursts. A consumer subscribes ONCE and hears the whole host. */
   subscribeActivity(): Stream.Stream<PtyActivityEdge, SubscriberOverflow>;
+  /** Host-global program notifications — every PTY's admitted bells and
+   *  messages, live only. A consumer subscribes ONCE and hears the whole host. */
+  subscribeProgramNotifications(): Stream.Stream<
+    PtyProgramNotification,
+    SubscriberOverflow
+  >;
   /** Whether this host still owns a PTY with `id` (an existence check, not a
    *  data read — distinct from `getCwd(id) !== undefined`, which happens to
    *  coincide today only because cwd is always set at spawn). */
@@ -770,6 +797,10 @@ interface Entry {
    *  {@link programStatusView} of them. SENSOR DATA. */
   programStatus: readonly ProgramStatusRecord[];
   programStatusFanOut: FanOut<readonly ProgramStatusRecord[]>;
+  /** This PTY's program-notification limiter (a token bucket), and the OSC 99
+   *  notifications still arriving in chunks. A full reset empties the latter. */
+  notificationBudget: ProgramNotificationBudget;
+  osc99Pending: Osc99Pending;
   /** Last command line seen on an OSC 633;E mark — or, for a command-rooted PTY,
    *  the `shellJoin` seed of its spawn argv (`undefined` until then). Retained so
    *  the `commandRun` source can replay it snapshot-first to a late subscriber —
@@ -1019,6 +1050,8 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
   const inventoryFanOut = new FanOut<PtyInventoryEvent>();
   // Host-global meaningful-output edges — every PTY's resize-excluded output bursts.
   const activityFanOut = new FanOut<PtyActivityEdge>();
+  // Host-global program notifications — every PTY's admitted bells and messages.
+  const notificationFanOut = new FanOut<PtyProgramNotification>();
 
   /** The entry, or the host's DECLARED "no such PTY" — never an anonymous
    *  `Error`.
@@ -1246,6 +1279,8 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
       commandRunFanOut: new FanOut<string>(),
       programStatus: NO_PROGRAM_STATUS,
       programStatusFanOut: new FanOut<readonly ProgramStatusRecord[]>(),
+      notificationBudget: FULL_PROGRAM_NOTIFICATION_BUDGET,
+      osc99Pending: NO_OSC99_PENDING,
       lastCommand: undefined,
       commandRooted: spawnOpts.commandRooted ?? false,
       foregroundFanOut: new FanOut<ForegroundSample>(),
@@ -1414,14 +1449,64 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
         return false;
       }),
     );
-    // A full reset (RIS, `ESC c`) removes every record. Seen in parse order, so
-    // a report written after the reset in the same read survives it; `false`
-    // leaves the reset itself to the terminal.
+    // A full reset (RIS, `ESC c`) removes every record, and every OSC 99
+    // notification still arriving in chunks. Seen in parse order, so a report
+    // written after the reset in the same read survives it; `false` leaves the
+    // reset itself to the terminal.
     entry.disposables.push(
       headless.parser.registerEscHandler({ final: "c" }, () => {
         setProgramStatus(NO_PROGRAM_STATUS);
+        entry.osc99Pending = NO_OSC99_PENDING;
         return false;
       }),
+    );
+
+    // "A program wants to notify" (`@kolu/terminal-protocol`
+    // programNotification): the bell outside any sequence, and the three
+    // notification OSCs. Each is decoded and cleaned there, capped by this
+    // PTY's limiter here, and what survives is published host-wide. Nothing is
+    // ever written back to the child — not even to an OSC 99 query. The words
+    // are a program's (anything `cat` prints can send them), so they are logged
+    // at debug only.
+    const notify = (notification: ProgramNotification | null): void => {
+      if (notification === null) return;
+      const step = admitProgramNotification(
+        entry.notificationBudget,
+        Date.now(),
+        notification,
+      );
+      entry.notificationBudget = step.budget;
+      log.debug(
+        { id, notification, admitted: step.admitted },
+        "program notification",
+      );
+      if (step.admitted) notificationFanOut.publishUnsafe({ id, notification });
+    };
+    entry.disposables.push(
+      headless.onBell(() => notify(PROGRAM_BELL)),
+      headless.parser.registerOscHandler(
+        PROGRAM_NOTIFICATION_OSC.iterm,
+        (data: string) => {
+          notify(decodeOsc9(data));
+          return true;
+        },
+      ),
+      headless.parser.registerOscHandler(
+        PROGRAM_NOTIFICATION_OSC.rxvt,
+        (data: string) => {
+          notify(decodeOsc777(data));
+          return true;
+        },
+      ),
+      headless.parser.registerOscHandler(
+        PROGRAM_NOTIFICATION_OSC.kitty,
+        (data: string) => {
+          const step = reduceOsc99(entry.osc99Pending, data);
+          entry.osc99Pending = step.pending;
+          notify(step.notification);
+          return true;
+        },
+      ),
     );
 
     // PTY data → headless mirror → fan-out. Publish in the headless write
@@ -2197,6 +2282,7 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
         }),
       ),
     subscribeActivity: () => activityFanOut.stream,
+    subscribeProgramNotifications: () => notificationFanOut.stream,
     has: (id) => entries.has(id),
     size: () => entries.size,
     getForegroundPid,
@@ -2226,6 +2312,7 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
       // closed channel (a no-op), which is fine: the host is going away.
       inventoryFanOut.closeUnsafe();
       activityFanOut.closeUnsafe();
+      notificationFanOut.closeUnsafe();
     },
   };
 }

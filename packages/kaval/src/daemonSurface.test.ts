@@ -55,6 +55,7 @@ const EXPECTED_DAEMON_TAGS = [
   "surface/foreground/get",
   "surface/inventory/get",
   "surface/programStatus/get",
+  "surface/programNotification/get",
   "surface/terminalAttach/get",
   "surface/title/get",
   // pty-host procedures
