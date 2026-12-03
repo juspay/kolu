@@ -106,7 +106,11 @@ import {
   SavedSessionSchema,
   TOPLEVEL_PLACEMENT,
 } from "@kolu/padi-client/surface";
-import { firstFrameOrThrow } from "@kolu/surface/first-frame";
+import {
+  firstFrameOfCollectionItem,
+  firstFrameOrThrow,
+  ITEM_READ_DEADLINE_MS,
+} from "@kolu/surface/first-frame";
 import {
   DAEMON_BIND_PID_ENV,
   daemonBuild,
@@ -654,34 +658,53 @@ async function newReadsOld(window: ResolvedWindow): Promise<void> {
     //     planted terminal is ACTIVE without anyone calling `session.restore`
     //     — this harness never does — and the host's daemon status says why,
     //     for the browser's one notice.
+    //
+    //     Each read is BOUNDED (`firstFrameOfCollectionItem` against the
+    //     collection's `keys`): a `get` on a key padi does not hold never
+    //     yields, so a planted record padi dropped would otherwise hang this
+    //     loop to the test timeout and never print why.
     const restoredDeadline = Date.now() + 30_000;
-    let restored: string | undefined;
-    let why: string | undefined;
+    let restored = "not read yet";
+    let why = "not read yet";
     while (Date.now() < restoredDeadline) {
       const record = await Effect.runPromise(
-        firstFrameOrThrow(
+        firstFrameOfCollectionItem(
           conn.client.padi.surface.terminals.get({ key: plantedId }),
-          "padi's terminals get stream yielded no frame",
+          conn.client.padi.surface.terminals.keys(undefined),
+          plantedId,
+          `padi answered no record for the planted terminal ${plantedId}`,
+          ITEM_READ_DEADLINE_MS,
         ),
       );
+      const hostKey = encodeHostLocation(LOCAL_LOCATION);
       const status = await Effect.runPromise(
-        firstFrameOrThrow(
-          conn.client.padi.surface.daemonStatus.get({
-            key: encodeHostLocation(LOCAL_LOCATION),
-          }),
-          "padi's daemon status stream yielded no frame",
+        firstFrameOfCollectionItem(
+          conn.client.padi.surface.daemonStatus.get({ key: hostKey }),
+          conn.client.padi.surface.daemonStatus.keys(undefined),
+          hostKey,
+          `padi answered no daemon status for ${hostKey}`,
+          ITEM_READ_DEADLINE_MS,
         ),
       );
-      restored = record?.state;
-      why = status?.state === "connected" ? status.autoRecoveredWhy : undefined;
-      if (restored === "active" && why !== undefined) break;
+      restored = record.present
+        ? record.value.state
+        : `no record (${record.reason})`;
+      why = !status.present
+        ? `no daemon status (${status.reason})`
+        : status.value.state !== "connected"
+          ? `kaval ${status.value.state}`
+          : (status.value.autoRecoveredWhy ?? "no autoRecoveredWhy");
+      if (restored === "active" && why === "replaced-at-start") break;
       await sleep(200);
     }
     expect(
       restored,
       `the planted terminal was not restored by itself\n\n${daemonLogTail("current-padi")}`,
     ).toBe("active");
-    expect(why).toBe("replaced-at-start");
+    expect(
+      why,
+      `padi did not say why the terminal came back\n\n${daemonLogTail("current-padi")}`,
+    ).toBe("replaced-at-start");
 
     // 5) Create a terminal so recycle has a session to capture.
     const { id } = await Effect.runPromise(
@@ -692,7 +715,9 @@ async function newReadsOld(window: ResolvedWindow): Promise<void> {
     );
     expect(id).toMatch(/^[0-9a-f-]{36}$/);
 
-    // Wait for autosave to persist the session (deterministic poll).
+    // Wait for autosave to persist the CREATED terminal (deterministic poll).
+    // Its id, not "any terminal": the planted one is on disk from the start,
+    // so a non-empty list proves nothing about this create.
     const confPath = join(stateRoot, "config.json");
     const sessionDeadline = Date.now() + 15_000;
     let sessionPresent = false;
@@ -700,9 +725,9 @@ async function newReadsOld(window: ResolvedWindow): Promise<void> {
       if (existsSync(confPath)) {
         try {
           const raw = JSON.parse(readFileSync(confPath, "utf8")) as {
-            session?: { terminals?: unknown[] };
+            session?: { terminals?: { id: string }[] };
           };
-          if ((raw.session?.terminals?.length ?? 0) > 0) {
+          if (raw.session?.terminals?.some((t) => t.id === id) === true) {
             sessionPresent = true;
             break;
           }
@@ -745,7 +770,7 @@ async function newReadsOld(window: ResolvedWindow): Promise<void> {
     expect(
       sessionPresent,
       [
-        `the autosave never persisted a terminal within 15s of lifecycle.create (${id})`,
+        `the autosave never persisted the created terminal within 15s of lifecycle.create (${id})`,
         `padi's live terminals: ${JSON.stringify(listing)}`,
         `config.json: ${existsSync(confPath) ? readFileSync(confPath, "utf8").slice(0, 2000) : "absent"}`,
         daemonLogTail("current-padi"),
@@ -794,11 +819,14 @@ async function newReadsOld(window: ResolvedWindow): Promise<void> {
     ).toBeTypeOf("number");
     expect(isHolderLive(pidBeforeRecycle)).toBe(false);
 
-    // 8) Session survived for restore — still on disk with the terminal.
+    // 8) Session survived for restore — still on disk with BOTH terminals, the
+    //    planted one and the created one.
     const after = JSON.parse(readFileSync(confPath, "utf8")) as {
       session?: { terminals?: { id: string }[] };
     };
-    expect(after.session?.terminals?.length).toBeGreaterThanOrEqual(1);
+    expect(after.session?.terminals?.map((t) => t.id)).toEqual(
+      expect.arrayContaining([plantedId, id]),
+    );
     // padi itself stayed up (its gate unchanged through a kaval-only recycle).
     const padiPid = gatePid(padiGatePath(padiSock));
     expect(padiPid).toBeTypeOf("number");
