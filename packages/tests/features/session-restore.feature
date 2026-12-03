@@ -105,8 +105,8 @@ Feature: Session restore
     # the gate. It has to be: `restoreTarget: exact` (what makes the split
     # resumable) exists only once padi has OBSERVED the agent, and the
     # 500 ms-debounced autosave then persists whatever the fold holds. Kill
-    # kaval before both have happened and the frozen blob offers
-    # "Restore 2 terminals" with no agent to resume, for as long as you poll.
+    # kaval before both have happened and the restore brings 2 terminals back
+    # with no agent to resume, for as long as you poll.
     Given the terminal is ready
     When I create a sub-terminal via command palette
     And a Codex session is mocked with state "waiting" launched with the prefix "<prefix>"
@@ -115,10 +115,8 @@ Feature: Session restore
     Then the degraded canvas is shown
     When I restart kaval from the degraded canvas
     Then the daemon returns to running
-    And the session restore card should be visible
-    And the restore button should mention "resume 1 agent"
-    When I click the restore button
-    Then there should be 1 workspace switcher entries
+    And there should be 1 workspace switcher entries
+    And the session restore card should not be shown
     And the restored split sub-terminal should be visible
     And a restored terminal should replay the agent resume invocation "<resume>"
     And there should be no page errors

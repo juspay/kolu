@@ -1979,7 +1979,7 @@ retirements:
     defectSurface: [session-restore, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-088d4f405a67a1516a66]
+    survivorRevisionIds: [revision-d7265fd956b508b607c8]
     sameCodePathEvidence:
       file: packages/tests/features/session-restore.feature
       symbol: "Scenario Outline: A split terminal's agent resumes on session restore"
@@ -1992,7 +1992,7 @@ retirements:
     defectSurface: [session-restore, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-088d4f405a67a1516a66]
+    survivorRevisionIds: [revision-d7265fd956b508b607c8]
     sameCodePathEvidence:
       file: packages/tests/features/session-restore.feature
       symbol: "Scenario Outline: A split terminal's agent resumes on session restore"
@@ -2005,7 +2005,7 @@ retirements:
     defectSurface: [session-restore, user-journey, test-timing-race]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-088d4f405a67a1516a66]
+    survivorRevisionIds: [revision-d7265fd956b508b607c8]
     sameCodePathEvidence:
       file: packages/tests/features/session-restore.feature
       symbol: "Scenario Outline: A split terminal's agent resumes on session restore"
@@ -3468,7 +3468,7 @@ retirements:
     defectSurface: [session-restore]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-088d4f405a67a1516a66]
+    survivorRevisionIds: [revision-d7265fd956b508b607c8]
     sameCodePathEvidence:
       file: packages/tests/features/session-restore.feature
       symbol: "Scenario Outline: A split terminal's agent resumes on session restore"
@@ -5682,3 +5682,29 @@ retirements:
       file: packages/tests/features/session-restore.feature
       symbol: "Scenario: Restart kaval brings the session back by itself after an earlier Restore"
       test: Same earlier Restore and Restart kaval steps. Restart kaval now restores the session by itself, so the scenario is renamed from "still offers the restore card", no longer presses the card, and asserts both workspaces return with the card not shown.
+  - id: revise-088d4f405a67a1516a66
+    revisionId: revision-088d4f405a67a1516a66
+    action: revised
+    status: landed
+    promise: A split terminal's agent resumes on session restore
+    defectSurface: [session-restore, kaval-daemon]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-d7265fd956b508b607c8]
+    sameCodePathEvidence:
+      file: packages/tests/features/session-restore.feature
+      symbol: "Scenario Outline: A split terminal's agent resumes on session restore"
+      test: Same kill, Restart kaval, split and resume-invocation assertions for both examples. Restart kaval now restores the session by itself, so the scenario no longer presses the restore card; it asserts the workspace returns with the card not shown.
+  - id: revise-7c9d7e349d93395eb3c2
+    revisionId: revision-7c9d7e349d93395eb3c2
+    action: revised
+    status: landed
+    promise: A kaval restart keeps the work's terminal a member
+    defectSurface: [conductor, kaval-daemon]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-204bef4ee21b9d6fc18d]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A kaval restart keeps the work's terminal a member"
+      test: Same steps and assertions. It now leaves the conductor for the host tab before opening the kaval rail dialog, whose host chip is not on screen while the conductor pane is open.

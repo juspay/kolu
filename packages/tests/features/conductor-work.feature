@@ -383,7 +383,8 @@ Feature: A piece of work is a stored thing
     And I answer the work's question with "hand-over" in the chat
     And I ask the conductor to run the implementor in the work's repo
     Then the work column should list the terminal as a member
-    When I open the kaval rail dialog
+    When I leave the conductor for the host tab
+    And I open the kaval rail dialog
     And I restart kaval from the rail dialog
     Then the daemon returns to running
     And the session restore card should not be shown

@@ -14191,6 +14191,39 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "17594a92c0312fb34d737614de579ba09be9d1f5"
+    },
+    {
+      "revisionId": "revision-204bef4ee21b9d6fc18d",
+      "scenarioKey": "scenario-fc0330d09b8ff6248533",
+      "feature": "features/conductor-work.feature",
+      "scenario": "A kaval restart keeps the work's terminal a member",
+      "kind": "scenario",
+      "tags": ["@kaval-restart"],
+      "bodyHash": "5425af4e9d5da41ddf9d20039dc3c2a3c9b7f2ca606336db00cdd205c133a64e",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "bc7dab43fd87ae80704b61feaef2e6db7ba7e14e"
+    },
+    {
+      "revisionId": "revision-d7265fd956b508b607c8",
+      "scenarioKey": "scenario-5a982f5e712fcdc6b434",
+      "feature": "features/session-restore.feature",
+      "scenario": "A split terminal's agent resumes on session restore",
+      "kind": "outline",
+      "tags": ["@codex-mock", "@kaval-restart"],
+      "bodyHash": "378f1d4481b1afcfdfd5a92d4379f734ee401a4b9d6b5502d5620ff789632133",
+      "exampleRows": [
+        {
+          "id": "example-20e61922cfdd68cd3bac",
+          "name": "A split terminal's agent resumes on session restore"
+        },
+        {
+          "id": "example-cacc59a22818b0b2eb00",
+          "name": "A split terminal's agent resumes on session restore"
+        }
+      ],
+      "executions": 2,
+      "firstSeenSha": "bc7dab43fd87ae80704b61feaef2e6db7ba7e14e"
     }
   ]
 }
