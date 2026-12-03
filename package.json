@@ -55,7 +55,8 @@
       "@anthropic-ai/sdk": "^0.91.1",
       "@xterm/xterm": "6.1.0-beta.339",
       "@xterm/addon-webgl": "0.20.0-beta.332",
-      "@xterm/headless": "6.1.0-beta.337"
+      "@xterm/headless": "6.1.0-beta.337",
+      "@xterm/addon-serialize": "0.15.0-beta.334"
     }
   }
 }
