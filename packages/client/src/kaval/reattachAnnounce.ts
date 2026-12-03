@@ -124,16 +124,40 @@ export const KAVAL_SLOW_MESSAGE =
 const ENDED =
   "The terminals it was running ended; your session is ready to restore.";
 
+/** The tail of every notice whose kaval kolu itself replaced: padi parks and
+ *  restores the saved session in the SAME tick, so there is no card to press
+ *  and nothing for the reader to do — the sentence says what is already
+ *  happening, not what they could do about it. */
+const RESTORING =
+  "The programs in your terminals ended; kolu is bringing the terminals back.";
+
 /** The one sentence a user reads after padi replaced their terminal daemon —
  *  worded by WHY, which is the fact padi now stamps. A host running an older
  *  padi sends no reason, and the sentence it always got is still the honest one
- *  for "something replaced it". */
+ *  for "something replaced it".
+ *
+ *  TWO ENDINGS, and the reason picks them: the three replacements kolu ITSELF
+ *  makes (it restarted an unresponsive daemon, it started one that had stopped,
+ *  it replaced the one that was running when it started) are the ones padi
+ *  restores from by itself, so they end in {@link RESTORING}. A link heal that
+ *  landed on a fresh daemon, and an older padi's unworded replacement, still
+ *  PARK — those keep the ready-to-restore wording, because the restore card is
+ *  what comes next.
+ *
+ *  `replaced-at-start` is stamped by BOTH arms of one boot: a converge that
+ *  could not adopt the daemon it found (a contract or build skew), and the
+ *  fail-closed one that adopted a daemon whose reconcile then failed and
+ *  recycled it (`padi/src/ptyHost/reconcileConverged.ts`). An update is only
+ *  one of those, so the sentence says what both did — kolu started, and the
+ *  daemon that was running here is not the one serving it now. */
 export function autoRecoveryMessage(why: AutoRecoveredWhy | undefined): string {
   switch (why) {
     case "no-answer":
-      return `The terminal daemon stopped answering, so kolu restarted it. ${ENDED}`;
+      return `The terminal daemon stopped answering, so kolu restarted it. ${RESTORING}`;
     case "not-listening":
-      return `The terminal daemon had stopped, so kolu started a fresh one. ${ENDED}`;
+      return `The terminal daemon had stopped, so kolu started a fresh one. ${RESTORING}`;
+    case "replaced-at-start":
+      return `kolu started up and replaced the terminal daemon that was running on this host. ${RESTORING}`;
     case "lost-on-reconnect":
       return `kolu lost its connection to the terminal daemon and had to start a fresh one. ${ENDED}`;
     case undefined:

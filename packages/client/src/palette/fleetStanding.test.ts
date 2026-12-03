@@ -64,6 +64,11 @@ const active = (at: string): PadiTerminal =>
     agent: null,
   }) as unknown as PadiTerminal;
 
+/** The PARKED arm — the record padi leaves in place for a terminal whose
+ *  program ended with its kaval, which the restore brings back. */
+const parked = (): PadiTerminal =>
+  ({ state: "parked", title: "one" }) as unknown as PadiTerminal;
+
 const established = (...ids: TerminalId[]): PadiRoster => ({
   kind: "established",
   at: 0,
@@ -194,6 +199,32 @@ describe("a held terminal's standing, across the moves that rewrite the store", 
     });
 
     expect(seen).toEqual(["loading", "here", "gone"]);
+  });
+
+  it("says cut-off, not gone, for a record the host parked for its restore card", async () => {
+    const { seen, answers } = await watchStanding(
+      async ({ push, setRoster }) => {
+        setRoster(established(ID));
+        push({ kind: "snapshot", entries: [[ID, active("one")]] });
+        await settle();
+
+        // A MACHINE RESTART, or a restore that left this row behind: the
+        // roster still holds the id and its record arrives PARKED. The
+        // terminal is not gone — it is waiting to be restored, and the work
+        // column calling it "terminal gone" is the false death this exists to
+        // remove.
+        push({ kind: "delta", upserts: [[ID, parked()]], removes: [] });
+        await settle();
+      },
+    );
+
+    expect(seen).toEqual(["loading", "here", "cut-off"]);
+    // The parked record travels with the arm: a reader that wants to say what
+    // was cut off has it without a second read.
+    expect(answers[answers.length - 1]).toEqual({
+      kind: "cut-off",
+      meta: parked(),
+    });
   });
 
   it("does not re-answer when the connected entry publishes something the standing does not decide on", async () => {

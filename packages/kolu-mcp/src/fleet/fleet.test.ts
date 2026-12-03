@@ -912,6 +912,7 @@ function fakeWorks(): FleetWorks & {
     said(ref: string) {
       saids.push(ref);
     },
+    isMember: (ref: string) => self.refs().includes(ref),
     closed(ref: string) {
       closeds.push(ref);
       if (self.leave(ref)) moved();
@@ -1372,9 +1373,17 @@ describe("`agent_say` over the fleet", () => {
     teardown = undefined;
   });
 
+  /** A record where ALPHA_1 is a member of a work in progress — the only
+   *  terminal `agent_say` speaks to. */
+  const withMember = (): ReturnType<typeof fakeWorks> => {
+    const works = fakeWorks();
+    works.join(`local/${ALPHA_1}`, works.seed("w-say"), "implementor", "asked");
+    return works;
+  };
+
   async function servedFleet(
     hosts: FleetHosts,
-    works: FleetWorks = fakeWorks(),
+    works: FleetWorks = withMember(),
   ): Promise<Client> {
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
@@ -1435,7 +1444,7 @@ describe("`agent_say` over the fleet", () => {
     // the worker that was just briefed.
     const { alpha, fleet } = twoHostFleet();
     alpha.runAgent(ALPHA_1, "claude-code", "tool_use");
-    const works = fakeWorks();
+    const works = withMember();
     const mcp = await servedFleet(fleet.hosts, works);
 
     await mcp.callTool({
@@ -1444,6 +1453,32 @@ describe("`agent_say` over the fleet", () => {
     });
 
     expect(works.saids).toEqual([`local/${ALPHA_1}`]);
+  });
+
+  it("REFUSES a terminal in no work in progress, before any key is pressed", async () => {
+    const { alpha, fleet } = twoHostFleet();
+    alpha.runAgent(ALPHA_1, "omp", "waiting");
+    const works = fakeWorks();
+    const mcp = await servedFleet(fleet.hosts, works);
+
+    const res = await mcp.callTool({
+      name: "agent_say",
+      arguments: { id: `local/${ALPHA_1}`, text: "carry on" },
+    });
+
+    expect(res.isError).toBe(true);
+    expect(res.structuredContent).toEqual({
+      kind: "not-a-member",
+      id: `local/${ALPHA_1}`,
+    });
+    const said = JSON.stringify(res.content);
+    expect(said).toContain("Nothing was said");
+    expect(said).toContain("work_adopt");
+    // Nothing typed, nothing told.
+    expect(
+      alpha.calls.filter((one) => one.startsWith("lifecycle.sendInput:")),
+    ).toEqual([]);
+    expect(works.saids).toEqual([]);
   });
 
   it("a WORKING agent is told what its keys actually did, and that taking is not observable", async () => {

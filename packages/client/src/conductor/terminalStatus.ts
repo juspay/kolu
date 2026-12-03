@@ -76,6 +76,11 @@ export function watchLevelOf(
   standing: FleetTerminalStanding,
 ): ConductorReadingLevel | null {
   switch (standing.kind) {
+    // The watch's own level for a terminal padi parked: kolu restarted the
+    // host under it, the record is kept, and the restore is what brings it
+    // back.
+    case "cut-off":
+      return "cut-off";
     case "gone":
       return "gone";
     case "loading":
@@ -84,7 +89,10 @@ export function watchLevelOf(
     case "here": {
       const arm = liveArm(standing);
       if (arm === undefined) return "asleep";
-      if (arm.agent === null) return "shell";
+      // No agent YET where kolu typed the resume command — the watch's
+      // `resuming`, not a prompt an agent left.
+      if (arm.agent === null)
+        return arm.restoreTarget?.kind === "exact" ? "resuming" : "shell";
       switch (agentBucket(arm.agent.state)) {
         case "working":
           return "working";
@@ -108,6 +116,13 @@ export function terminalStatus(
   standing: FleetTerminalStanding,
 ): TerminalStatus {
   switch (standing.kind) {
+    case "cut-off":
+      return {
+        tone: "none",
+        state: "cut off · waiting to be restored",
+        progress: null,
+        doing: null,
+      };
     case "gone":
       return {
         tone: "none",
@@ -156,11 +171,12 @@ export function terminalStatus(
       }
       // AT THE PROMPT there is no command to name. Anything else in front
       // is said as the Dock's row says it — the program's own title, else
-      // its name (`rowSubline`, the one reading of a shell's words).
+      // its name (`rowSubline`, the one reading of a shell's words). A
+      // terminal kolu is resuming an agent in says so: the agent is coming.
       const front = arm.foreground;
       return {
         tone: "none",
-        state: "no agent",
+        state: arm.restoreTarget?.kind === "exact" ? "resuming" : "no agent",
         progress: null,
         doing:
           front === null || front.shell

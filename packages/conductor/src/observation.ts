@@ -176,4 +176,10 @@ export interface WatchObservation {
    *  here: a pull request belongs to the WORK (its branch), and is observed
    *  once for the work rather than once per member that can see it. */
   readonly git: WatchGit | null;
+  /** The start stamp of the kaval serving this terminal's host, as padi
+   *  reported it — WHICH process the terminal's program lives in. Always
+   *  known: a host whose kaval is not `connected` is `settling`, and settling
+   *  hosts are not read. A member last seen under another stamp lost its
+   *  program (`./members.ts`, rule 9). */
+  readonly kaval: number;
 }

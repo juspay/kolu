@@ -1011,6 +1011,23 @@ describe("the timeline's words", () => {
     ).toBe("Planner exited");
   });
 
+  it("says a member was cut off, and that it is back", () => {
+    const said = (kind: "cut-off" | "resumed", why: string | null) =>
+      words(
+        plan,
+        event({
+          kind,
+          about: aboutMember("local/a"),
+          why: why === null ? { kind: "none" } : { kind: "reason", text: why },
+        }),
+      );
+    expect(said("cut-off", null)).toBe("Planner was cut off");
+    expect(said("resumed", null)).toBe("Planner is back");
+    expect(said("resumed", "cut off mid-turn")).toBe(
+      "Planner is back · cut off mid-turn",
+    );
+  });
+
   it("says the end and the way back in the words there are only four of", () => {
     expect(
       words(

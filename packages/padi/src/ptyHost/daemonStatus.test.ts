@@ -167,4 +167,17 @@ describe("the daemon-status stamps the client's notices read", () => {
     expect(typeof stored.autoRecoveredAt).toBe("number");
     expect(stored.autoRecoveredWhy).toBe("no-answer");
   });
+
+  it("a boot that replaced a running kaval stamps `replaced-at-start`, and it encodes", () => {
+    setPadiSurfaceCtx(noopPadiSurfaceCtxForTest());
+    publishDaemonStatus("H-booted", connected(undefined));
+    setAutoRecovered("H-booted", "replaced-at-start");
+    const stored = readDaemonStatus("H-booted");
+    if (stored?.state !== "connected") throw new Error("expected connected");
+    expect(typeof stored.autoRecoveredAt).toBe("number");
+    expect(stored.autoRecoveredWhy).toBe("replaced-at-start");
+    expect(() =>
+      Schema.encodeUnknownSync(DaemonStatusSchema)(stored),
+    ).not.toThrow();
+  });
 });

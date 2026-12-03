@@ -115,6 +115,10 @@ export interface HostReady extends HostLeg {
    *  leg was opened for: what a terminal is called, the repository it is in and
    *  the PR it carries are all read off it. */
   readonly records: ReadonlyMap<string, PadiTerminal>;
+  /** The start stamp of this host's kaval — the process every member's
+   *  program lives in, copied onto each reading. A host is `ready` only while
+   *  padi reports its kaval `connected`, so the stamp is always known here. */
+  readonly kaval: number;
 }
 
 /** WHAT A TERMINAL IS CALLED, off its padi record: the name a person gave it,
@@ -301,11 +305,13 @@ export const prReading = (pr: PrResult): PrRead => {
  *  - **gone** — off the host's roster, where the roster is a CENSUS: padi has
  *    finished adopting its terminals and said so. "Not listed yet" is a
  *    settling host, and never reaches this fold.
- *  - **asleep** — on the roster with its PTY and its agent released. padi
- *    keeps a slept (or boot-parked) terminal listed, so it reads as a terminal
- *    with no agent in it; its agent is dead and whatever it was doing stopped
- *    there. News exactly once, and the entry stays listed because waking the
- *    terminal puts it back on the ordinary levels.
+ *  - **asleep** / **cut-off** — on the roster with its PTY and its agent
+ *    released: `asleep` for a terminal a person put to sleep, `cut-off` for one
+ *    kolu PARKED because the terminal host was restarted under it (the record
+ *    says which — `sleeping` or `parked`). Either way its agent is dead and
+ *    whatever it was doing stopped there. News exactly once, and the entry
+ *    stays listed because waking or restoring the terminal puts it back on the
+ *    ordinary levels.
  *  - **asking** / **stopped** / **working** — padi's own partition of the
  *    frame, read through `@kolu/padi-client/attention` (the one place that
  *    names what each urgency list MEANS) rather than off the id arrays. padi
@@ -315,9 +321,11 @@ export const prReading = (pr: PrResult): PrRead => {
  *    `linger` reads as `working` here. The switch below is exhaustive — a
  *    sixth attention class stops this compiling instead of silently falling
  *    through to `shell`.
- *  - **shell** — in none of the four lists, with a record that says there is no
- *    agent in it. It never rings; what it carries is the name, and the fact
- *    that the prompt is back.
+ *  - **shell** / **resuming** — in none of the four lists, with a record that
+ *    says there is no agent in it. `resuming` when the record still holds an
+ *    `exact` restore target — kolu typed the agent's resume command and the
+ *    agent is not up yet — else `shell`. Neither rings on its own; what they
+ *    carry is the name, and whether the prompt is back.
  *  - **starting** / **fresh** — in none of the four lists, with an agent in it
  *    that padi has published as a PRESENCE: the agent program is in the
  *    foreground and its screen is still being drawn, or it has settled and
@@ -334,7 +342,7 @@ export const readingsOf = (view: HostView): ReadonlyArray<WatchObservation> => {
   // its terminals. Not a guard that could be forgotten at a second call site —
   // the fields simply are not there to reach.
   if (view.kind !== "ready") return [];
-  const { host, hostName, urgency, roster, records } = view;
+  const { host, hostName, urgency, roster, records, kaval } = view;
   // padi's urgency cell, as the CLASSES `@kolu/padi-client/attention` names —
   // the one translation from `awaitingIds`/`finishedIds`/… to what those lists
   // mean. `liveIds` is kaval's byte-motion feed, which a watcher leg does not
@@ -365,14 +373,34 @@ export const readingsOf = (view: HostView): ReadonlyArray<WatchObservation> => {
       // no live arm to ask (a sleeping terminal has released its PTY) or a
       // record padi has not sampled a foreground for yet.
       foregroundShell: live?.foreground?.shell ?? null,
+      // WHICH KAVAL this host's terminals live in, on every reading — the
+      // members decide what a different one means.
+      kaval,
     };
     if (!roster.has(id)) {
       seen.push({ ...base, level: "gone" });
       continue;
     }
-    if (record !== undefined && record.state !== "active") {
-      seen.push({ ...base, level: "asleep" });
-      continue;
+    if (record !== undefined) {
+      // THE RECORD'S ARM decides before any list does: a dormant terminal has
+      // no agent and is on no list. Exhaustive, so a fourth arm stops this
+      // file compiling rather than reading as a live terminal.
+      switch (record.state) {
+        case "sleeping":
+          seen.push({ ...base, level: "asleep" });
+          continue;
+        case "parked":
+          seen.push({ ...base, level: "cut-off" });
+          continue;
+        case "active":
+          break;
+        default: {
+          const unknownRecord: never = record;
+          throw new Error(
+            `unhandled terminal state: ${JSON.stringify(unknownRecord)}`,
+          );
+        }
+      }
     }
     const klass = frameClassOf(frame, id as PadiTerminalId);
     switch (klass) {
@@ -399,13 +427,17 @@ export const readingsOf = (view: HostView): ReadonlyArray<WatchObservation> => {
       }
     }
     // In none of the four lists. Three cases, and the record tells them apart:
-    // no agent in it (a shell, which never rings), an agent padi has published
-    // as a PRESENCE — up but with no transcript yet — or an agent in some
-    // other state no list holds, about which there is nothing to say.
+    // no agent in it (a shell, or one whose agent kolu is resuming — neither
+    // rings by itself), an agent padi has published as a PRESENCE — up but
+    // with no transcript yet — or an agent in some other state no list holds,
+    // about which there is nothing to say.
     if (record === undefined) continue;
     const agent = live?.agent ?? null;
     if (agent === null) {
-      seen.push({ ...base, level: "shell" });
+      seen.push({
+        ...base,
+        level: live?.restoreTarget?.kind === "exact" ? "resuming" : "shell",
+      });
       continue;
     }
     // The fold, not a pair of literals read by hand: `agentBucket` is where a

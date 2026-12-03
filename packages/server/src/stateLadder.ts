@@ -2702,6 +2702,68 @@ export function awayHasAnEnd_1_69_0(store: Conf<PersistedState>): void {
   } as unknown as PersistedState["conductor"]);
 }
 
+/** The 1.70.0 rung — A MEMBER REMEMBERS WHAT ITS AGENT WAS DOING WHEN IT WENT.
+ *  Every saved member's `watch` gains `cut` — what the agent in it was doing
+ *  when its terminal was last put to sleep or cut off, until the Conductor
+ *  has acted on it (`kolu-conductor`'s `MemberWatchSchema`). `null` for every
+ *  saved one, because nothing is owed: a member asleep across this upgrade
+ *  was already rung as asleep and told so, and a rung cannot tell which of
+ *  those agents was mid-turn. Only an object `watch` with no `cut` is
+ *  touched, so a rung run twice changes nothing more. Only `members` moves;
+ *  the transcript file is untouched, so TRANSCRIPT_FILE_VERSION stays at
+ *  1.63.0. Exported for `stateMigration.test.ts`. */
+export function memberRemembersTheCut_1_70_0(
+  store: Conf<PersistedState>,
+): void {
+  const members = recordOf(store.get("members"));
+  if (members === null) return;
+  let changed = false;
+  const next: Record<string, unknown> = {};
+  for (const [ref, value] of Object.entries(members)) {
+    const member = recordOf(value);
+    const watch = recordOf(member?.watch);
+    if (member === null || watch === null || "cut" in watch) {
+      next[ref] = value;
+      continue;
+    }
+    next[ref] = { ...member, watch: { ...watch, cut: null } };
+    changed = true;
+  }
+  if (changed)
+    store.set("members", next as unknown as PersistedState["members"]);
+}
+
+/** The 1.71.0 rung — A MEMBER REMEMBERS WHICH KAVAL IT RAN UNDER. Every saved
+ *  member's `watch` gains `kaval` — the start stamp of the kaval its terminal
+ *  was last seen running under (`kolu-conductor`'s `MemberWatchSchema`,
+ *  rule 9). `null` for every saved one: no build before this one read the
+ *  stamp, and `null` is the member's own "not seen under one yet", so the
+ *  first reading after the upgrade records it and concludes nothing. Only an
+ *  object `watch` with no `kaval` is touched, so a rung run twice changes
+ *  nothing more. Only `members` moves; the transcript file is untouched, so
+ *  TRANSCRIPT_FILE_VERSION stays at 1.63.0. Exported for
+ *  `stateMigration.test.ts`. */
+export function memberRemembersItsKaval_1_71_0(
+  store: Conf<PersistedState>,
+): void {
+  const members = recordOf(store.get("members"));
+  if (members === null) return;
+  let changed = false;
+  const next: Record<string, unknown> = {};
+  for (const [ref, value] of Object.entries(members)) {
+    const member = recordOf(value);
+    const watch = recordOf(member?.watch);
+    if (member === null || watch === null || "kaval" in watch) {
+      next[ref] = value;
+      continue;
+    }
+    next[ref] = { ...member, watch: { ...watch, kaval: null } };
+    changed = true;
+  }
+  if (changed)
+    store.set("members", next as unknown as PersistedState["members"]);
+}
+
 /** The migration ladder — hoisted so {@link decodeStateBackup}'s scratch
  *  store walks the REAL ladder on a backup snapshot (which may predate any
  *  rung), never a parallel re-implementation of it. */
@@ -3492,4 +3554,12 @@ export const CONF_MIGRATIONS = {
   // hours after its `since` (`awayHasAnEnd_1_69_0`). The transcript file is
   // untouched, so TRANSCRIPT_FILE_VERSION stays at 1.63.0.
   "1.69.0": awayHasAnEnd_1_69_0,
+  // A MEMBER REMEMBERS WHAT ITS AGENT WAS DOING WHEN IT WENT: every saved
+  // member's watch gains `cut: null` (`memberRemembersTheCut_1_70_0`). The
+  // transcript file is untouched, so TRANSCRIPT_FILE_VERSION stays at 1.63.0.
+  "1.70.0": memberRemembersTheCut_1_70_0,
+  // A MEMBER REMEMBERS WHICH KAVAL IT RAN UNDER: every saved member's watch
+  // gains `kaval: null` (`memberRemembersItsKaval_1_71_0`). The transcript
+  // file is untouched, so TRANSCRIPT_FILE_VERSION stays at 1.63.0.
+  "1.71.0": memberRemembersItsKaval_1_71_0,
 };

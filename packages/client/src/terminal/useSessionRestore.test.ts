@@ -15,6 +15,9 @@ const h = vi.hoisted(() => ({
   listPending: true,
   list: undefined as TerminalId[] | undefined,
   terminalIds: [] as TerminalId[],
+  /** Ids the store holds as a TILE RECORD — top-level or split, what
+   *  `getMetadata` answers for. `terminalIds` is the top-level subset. */
+  tiles: [] as TerminalId[],
   // How many listed terminals' records haven't composed yet — the `awaited` arm of
   // the metadata census the gate now reads instead of the session cell as a timing
   // proxy. Non-zero while a reload's live records are in flight.
@@ -115,18 +118,29 @@ vi.mock("./useSubPanel", () => ({
     setActiveSubTab: subPanelSpy.setActiveSubTab,
   }),
 }));
-const toastSpy = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const toastSpy = vi.hoisted(() => ({
+  loading: vi.fn(() => 0),
+  success: vi.fn(),
+  error: vi.fn(),
+  warning: vi.fn(),
+  dismiss: vi.fn(),
+}));
 vi.mock("solid-sonner", () => ({
   toast: Object.assign(() => {}, {
-    loading: () => 0,
+    loading: toastSpy.loading,
     success: toastSpy.success,
     error: toastSpy.error,
-    warning: () => {},
+    warning: toastSpy.warning,
+    dismiss: toastSpy.dismiss,
   }),
 }));
 
-import { addHost, resetHosts } from "../hostScope/mockHostMap.testlib";
 import { activeScope } from "../hostScope/hostScopes";
+import {
+  addHost,
+  resetHosts,
+  seedKavalStart,
+} from "../hostScope/mockHostMap.testlib";
 import {
   ANSWERED_TILE_DEADLINE_MS,
   useSessionRestore,
@@ -160,6 +174,13 @@ beforeEach(() => {
   // `restoredActive` box) would survive into this one.
   flush();
   addHost(LOCAL_HOST);
+  // A HOST WHOSE KAVAL HAS REPORTED — what every host looks like by the time
+  // anything is seeded from it (the canvas does not paint terminals before
+  // this row arrives either). The seed waits for the row, so a fixture
+  // without one would be a host whose first status never came; the one case
+  // about that ordering clears it for itself.
+  seedKavalStart(LOCAL_HOST, 1_000);
+  h.tiles = [];
 });
 
 /** A `TerminalStore` whose `listSub`/`terminalIds` read the hoisted bag, so a
@@ -170,7 +191,8 @@ function makeStore(): TerminalStore {
     listSub,
     terminalIds: () => h.terminalIds,
     recordPhases: () => ({ awaited: h.awaited, parked: 0, live: 0 }),
-    getMetadata: () => undefined,
+    getMetadata: (id: TerminalId) =>
+      h.tiles.includes(id) ? ({ id } as unknown) : undefined,
     setActiveSilently: () => {},
     planSetActiveSilently: () => () => {},
     activeId: () => null,
@@ -400,6 +422,98 @@ describe("useSessionRestore — restore fires ONLY session.restore (respawn loop
 
       expect(toastSpy.success).toHaveBeenCalledWith(
         "Restored 2 terminals, resumed 1 agent",
+        expect.anything(),
+      );
+    } finally {
+      dispose();
+    }
+  });
+
+  it("a restore beside live tiles counts what IT restores — the rows still parked, not the whole saved session", async () => {
+    // The left-behind notice's Restore runs this same handler beside LIVE
+    // tiles. padi's `respawnActive` skips every id the registry already holds,
+    // so the restore brings back exactly the rows this browser does not hold
+    // as tiles; counting the saved blob said "Restoring 3 terminals…" for a
+    // restore of two.
+    toastSpy.success.mockClear();
+    toastSpy.loading.mockClear();
+    h.listPending = false;
+    h.list = ["0"] as TerminalId[];
+    // One terminal came back; "1" and "2" are still parked.
+    h.terminalIds = ["0"] as TerminalId[];
+    h.tiles = ["0"] as TerminalId[];
+    h.sessionPending = false;
+    const savedTerminal = (id: string) => ({
+      id,
+      state: "active" as const,
+      cwd: `/${id}`,
+      git: { kind: "none" },
+      pr: { kind: "absent" as const },
+      location: { kind: "local" as const },
+      lastActivityAt: 0,
+    });
+    h.pushSavedSession({
+      terminals: [savedTerminal("0"), savedTerminal("1"), savedTerminal("2")],
+      activeTerminalId: "0",
+      savedAt: 1,
+      resumableIds: ["0", "1", "2"],
+    });
+    const [session, dispose] = mountRoot(mount);
+    try {
+      await new Promise((r) => setTimeout(r, 0));
+
+      await Effect.runPromise(session.handleRestoreSession({}));
+
+      expect(toastSpy.loading).toHaveBeenCalledWith("Restoring 2 terminals…");
+      expect(toastSpy.success).toHaveBeenCalledWith(
+        "Restored 2 terminals, resumed 2 agents",
+        expect.anything(),
+      );
+    } finally {
+      dispose();
+    }
+  });
+
+  it("a restore beside a LIVE SPLIT does not count the split as coming back", async () => {
+    // `terminalIds()` lists top-level tiles only, so a live split is not in it
+    // — yet padi holds it and skips it. Saved [0, split of 0, 2] with 0 and its
+    // split live and 2 parked restores ONE terminal.
+    toastSpy.success.mockClear();
+    toastSpy.loading.mockClear();
+    h.listPending = false;
+    h.list = ["0", "1"] as TerminalId[];
+    h.terminalIds = ["0"] as TerminalId[];
+    h.tiles = ["0", "1"] as TerminalId[];
+    h.sessionPending = false;
+    const savedTerminal = (id: string, parentId?: string) => ({
+      id,
+      state: "active" as const,
+      cwd: `/${id}`,
+      git: { kind: "none" },
+      pr: { kind: "absent" as const },
+      location: { kind: "local" as const },
+      lastActivityAt: 0,
+      ...(parentId !== undefined && { parentId }),
+    });
+    h.pushSavedSession({
+      terminals: [
+        savedTerminal("0"),
+        savedTerminal("1", "0"),
+        savedTerminal("2"),
+      ],
+      activeTerminalId: "0",
+      savedAt: 1,
+      resumableIds: ["0", "1", "2"],
+    });
+    const [session, dispose] = mountRoot(mount);
+    try {
+      await new Promise((r) => setTimeout(r, 0));
+
+      await Effect.runPromise(session.handleRestoreSession({}));
+
+      expect(toastSpy.loading).toHaveBeenCalledWith("Restoring 1 terminal…");
+      expect(toastSpy.success).toHaveBeenCalledWith(
+        "Restored 1 terminal, resumed 1 agent",
         expect.anything(),
       );
     } finally {
@@ -980,6 +1094,8 @@ describe("useSessionRestore — an in-session restore RE-SEEDS the view (viewSee
         landed.push(id);
       },
       activeId: () => active,
+      // The left-behind notice's census: nothing parked in these cases.
+      recordPhases: () => ({ awaited: 0, parked: 0, live: 0 }),
       seedCovers: () => false,
     } as unknown as TerminalStore;
     return { store, setList, setMeta, landed };
@@ -1140,6 +1256,149 @@ describe("useSessionRestore — savedSession is the host's cell, never a latched
       setKind("connected");
       flush();
       expect(session.savedSession()).toEqual(saved);
+    } finally {
+      dispose();
+    }
+  });
+});
+
+/** Stage 5: the view is re-armed from the FACT, not the click. padi restores a
+ *  saved session BY ITSELF when kolu replaced the kaval the terminals were in
+ *  — nothing presses Restore, so `handleRestoreSession`'s own
+ *  `reseedForRestore()` never runs. What says "every program this view
+ *  describes is dead" is the kaval start stamp on the host's `connected`
+ *  daemon status: a terminal's program lives in ONE kaval process.
+ *
+ *  Red-when-reverted: without the stamp leg the hydration effect short-circuits
+ *  on the seeded latch, the restored tiles are never seeded, and a restored
+ *  parent's split comes back hidden with nothing landed on. */
+describe("useSessionRestore — a REPLACED kaval re-arms the view seed", () => {
+  /** The same minimal reactive store the in-session-restore cases drive, with
+   *  its own `landed` log: what hydration seeded, in order. */
+  function reactiveStore() {
+    const landed: (string | null)[] = [];
+    const [list, setList] = createSignal<TerminalId[] | undefined>(undefined);
+    const [meta, setMeta] = createSignal<Record<string, TerminalMetadata>>({});
+    let active: string | null = null;
+    const listSub = Object.assign(() => list(), { pending: () => false });
+    const store = {
+      listSub,
+      terminalIds: () => (list() ?? []).filter((id) => !meta()[id]?.parentId),
+      getMetadata: (id: TerminalId) => meta()[id],
+      setActiveSilently: (id: string | null) => {
+        active = id;
+        landed.push(id);
+      },
+      planSetActiveSilently: (id: string | null) => () => {
+        active = id;
+        landed.push(id);
+      },
+      activeId: () => active,
+      recordPhases: () => ({ awaited: 0, parked: 0, live: 0 }),
+      seedCovers: () => false,
+    } as unknown as TerminalStore;
+    return { store, setList, setMeta, landed };
+  }
+
+  const liveMeta = (parentId?: string): TerminalMetadata =>
+    ({ state: "active", parentId }) as unknown as TerminalMetadata;
+
+  /** Let Solid drain: the deliveries below are plain writes made outside any
+   *  owner (where the socket callback stands), so what a case waits for is the
+   *  scheduler's flush, the same drain every other case in this file awaits. */
+  const drain = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  /** Seed the view under kaval `startedAt`, then hand the case a host that is
+   *  seeded and quiet. */
+  async function seededUnderKaval(startedAt: number) {
+    h.listPending = false;
+    h.sessionPending = false;
+    const built = reactiveStore();
+    let dispose!: () => void;
+    createRoot((disposeRoot) => {
+      dispose = disposeRoot;
+      useSessionRestore({ store: built.store });
+    });
+    await drain();
+    // The kaval serving this host FIRST — the seed must know which process its
+    // terminals' programs live in, or a later stamp says nothing.
+    seedKavalStart(LOCAL_HOST, startedAt);
+    await drain();
+    built.setMeta({ P0: liveMeta(), S0: liveMeta("P0") });
+    built.setList(["P0", "S0"] as TerminalId[]);
+    await drain();
+    expect(built.landed).toEqual(["P0"]);
+    built.landed.length = 0;
+    return { ...built, dispose };
+  }
+
+  it("a seeded host whose kaval start stamp CHANGES is re-armed", async () => {
+    const { landed, dispose } = await seededUnderKaval(1_000);
+    try {
+      // padi replaced the kaval and restored the session in the same tick: the
+      // terminals come back under their OWN ids, so the census need not move —
+      // the only fact that changed is WHICH kaval serves them.
+      seedKavalStart(LOCAL_HOST, 2_000);
+      await drain();
+      expect(landed).toEqual(["P0"]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("the SAME stamp is not — a re-served status must not re-seed the view", async () => {
+    const { landed, dispose } = await seededUnderKaval(1_000);
+    try {
+      // A reconnect replays the sticky status; the kaval is the same process.
+      seedKavalStart(LOCAL_HOST, 1_000);
+      await drain();
+      expect(landed).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("records BEFORE the status row: the seed waits for it, and a later replacement still re-arms", async () => {
+    // Nothing orders the two streams. The seed used to run on whichever
+    // arrived first, and a view seeded before the status row remembered NO
+    // kaval — so no replacement could ever re-arm it for the life of the
+    // page. The seed waits for the row (the way hydration already waits for
+    // the session cell), so the stamp is unknown only when the kaval really
+    // is not connected.
+    h.listPending = false;
+    h.sessionPending = false;
+    // BEFORE THIS HOST'S FIRST STATUS: drop the row `beforeEach` seeded and
+    // re-add the host, so what follows is a fresh page on a host whose kaval
+    // has not reported yet.
+    resetHosts();
+    flush();
+    addHost(LOCAL_HOST);
+    const built = reactiveStore();
+    let dispose!: () => void;
+    createRoot((disposeRoot) => {
+      dispose = disposeRoot;
+      useSessionRestore({ store: built.store });
+    });
+    try {
+      await drain();
+      // THE RECORDS FIRST, with no daemon-status row in hand.
+      built.setMeta({ P0: liveMeta(), S0: liveMeta("P0") });
+      built.setList(["P0", "S0"] as TerminalId[]);
+      await drain();
+      expect(built.landed).toEqual([]);
+
+      // The status row lands: NOW the seed runs, and it knows which kaval it
+      // describes.
+      seedKavalStart(LOCAL_HOST, 1_000);
+      await drain();
+      expect(built.landed).toEqual(["P0"]);
+      built.landed.length = 0;
+
+      // And the replacement that follows is answerable — the case this
+      // ordering used to lose outright.
+      seedKavalStart(LOCAL_HOST, 2_000);
+      await drain();
+      expect(built.landed).toEqual(["P0"]);
     } finally {
       dispose();
     }

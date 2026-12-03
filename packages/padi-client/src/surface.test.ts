@@ -198,7 +198,9 @@ describe("padiSurface contract", () => {
     // 7.18 ADDS the `agentDistroModelList` stream — the setup form's
     // remembered list, shown at once and checked again on every open: a
     // member added, the `pullRequest` class: a minor.
-    expect(PADI_SURFACE_VERSION).toBe("7.18");
+    // 7.19 ADDS `replaced-at-start` to `autoRecoveredWhy` — a value added to
+    // an emitted union: a minor.
+    expect(PADI_SURFACE_VERSION).toBe("7.19");
     expect(DEFAULT_PADI_VERSION.contractVersion).toBe(PADI_SURFACE_VERSION);
     expect(
       Schema.decodeUnknownSync(PadiVersionSchema)(DEFAULT_PADI_VERSION),

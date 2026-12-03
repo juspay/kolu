@@ -26,11 +26,14 @@ import {
   controllableStream,
 } from "@kolu/surface/solid/testlib";
 import { createSubscription, useCollection } from "@kolu/surface/solid";
-import type {
-  PadiProgramNotification,
-  PadiRoster,
-  PadiTerminal,
-  PadiUrgency,
+import {
+  type DaemonStatus,
+  encodeHostLocation,
+  LOCAL_LOCATION,
+  type PadiProgramNotification,
+  type PadiRoster,
+  type PadiTerminal,
+  type PadiUrgency,
 } from "@kolu/padi-client/surface";
 import type { TerminalId } from "kolu-common/surface";
 
@@ -38,6 +41,17 @@ import type { TerminalId } from "kolu-common/surface";
 export interface SavedSessionBlob {
   activeTerminalId?: string;
 }
+
+/** The key a host's LOCAL kaval status is held under — the one
+ *  `createHostWire` subscribes and the hydration effect reads. */
+const LOCAL_DAEMON_KEY = encodeHostLocation(LOCAL_LOCATION);
+
+/** This mirror's kaval: connected, one process, for the mirror's life. */
+const CONNECTED_KAVAL = {
+  state: "connected",
+  contractVersion: "test",
+  startedAt: 1,
+} as unknown as DaemonStatus;
 
 export interface HostWireMirror {
   /** What `padiMap.entry(host)` must answer. */
@@ -102,9 +116,17 @@ export function hostWireMirror(): HostWireMirror {
               } as never,
             ),
         },
-        // Not a reading under test: the host's kaval status is one key.
+        // Not a reading under test, but one the hydration effect WAITS for:
+        // the seed holds until this host's kaval has reported, so a mirror
+        // with no row would be a host whose first status never came. It
+        // reports the same thing `state()` below does — a connected daemon,
+        // one process for the mirror's life.
         daemonStatus: {
-          use: () => ({ keys: () => [], byKey: () => undefined }),
+          use: () => ({
+            keys: () => [LOCAL_DAEMON_KEY],
+            byKey: (key: string) =>
+              key === LOCAL_DAEMON_KEY ? () => CONNECTED_KAVAL : undefined,
+          }),
         },
       },
       cells: {

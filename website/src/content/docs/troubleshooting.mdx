@@ -102,8 +102,8 @@ is the same command as in [Quickstart](/quickstart).
 A release that changes the protocol the long-lived daemons speak is a flag day,
 and kolu handles it for you. Daemons running from before are restarted or taken
 over on their own, on your machine and on each remote host over ssh. Live
-shells end when that happens; your [session](/sessions) is restored from disk
-and agents resume their prior conversation.
+shells end when that happens; kolu restores your [session](/sessions) by
+itself and agents resume their prior conversation.
 
 A remote machine kolu cannot settle this way shows **"This host runs a kolu
 from before the protocol change"** instead of connecting. Update kolu there, or

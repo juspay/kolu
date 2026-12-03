@@ -32,6 +32,7 @@ import { Option, Result, Schema } from "effect";
 import { DEFAULT_PREFERENCES } from "kolu-common/surface";
 import {
   PersistedConductorSchema,
+  PersistedMembersSchema,
   PersistedWorksSchema,
   readPersistedTranscript,
   workDirOf,
@@ -72,6 +73,8 @@ import {
   compactionRows_1_62_0,
   memory_1_63_0,
   memoryProposalRows_1_63_0,
+  memberRemembersItsKaval_1_71_0,
+  memberRemembersTheCut_1_70_0,
   moveKeptFiles_1_53_0,
   prFactsOnTheTimeline_1_57_0,
   prOpenedSaysDraft_1_61_0,
@@ -598,6 +601,9 @@ describe("the 1.52.0 rung — a store this branch wrote before the member bookke
       joined: "created-run",
       spoken: true,
       ran: true,
+      // 1.70.0 and 1.71.0: nothing is owed and no kaval was seen yet.
+      cut: null,
+      kaval: null,
     });
     const implMember = (
       (DEPLOYED.works as ReadonlyArray<Record<string, unknown>>)[0]
@@ -605,7 +611,11 @@ describe("the 1.52.0 rung — a store this branch wrote before the member bookke
     ).find((one) => one.terminal === IMPL);
     const { worktree: _worktree, ...implWatch } = (implMember?.watch ??
       {}) as Record<string, unknown>;
-    expect(decoded.members[IMPL]?.watch).toEqual(implWatch);
+    expect(decoded.members[IMPL]?.watch).toEqual({
+      ...implWatch,
+      cut: null,
+      kaval: null,
+    });
     // The 1.51.0 sweep ran on the same store: the flapping check events are
     // one per kind per commit, and every other event is kept.
     const kinds = work?.events.map((one) => one.kind) ?? [];
@@ -4041,5 +4051,138 @@ describe("the 1.69.0 rung — walked by the real ladder", () => {
     expect(walk(held).away).toEqual(held);
     const unreadable = { since: "not a time", turnedAway: 0 };
     expect(walk(unreadable).away).toEqual(unreadable);
+  });
+});
+
+describe("the 1.70.0 rung — a member remembers what its agent was doing when it went", () => {
+  /** One member row as a 1.69.0 build wrote it: the watch without `cut`. */
+  const row = (watch: Record<string, unknown>) => ({
+    work: "w1",
+    role: "implementor",
+    joinedAt: "2026-12-01T00:00:00.000Z",
+    watch,
+  });
+  const OLD_WATCH = {
+    name: "fix the parser",
+    agent: "claude-code",
+    told: "asleep",
+    joined: "created",
+    spoken: true,
+    ran: false,
+  };
+
+  it("gives every saved member's watch `cut: null`, and nothing else", () => {
+    const conf = makeStore({ members: { "local/t1": row(OLD_WATCH) } });
+    memberRemembersTheCut_1_70_0(conf as never);
+    expect(conf.get("members")).toEqual({
+      "local/t1": row({ ...OLD_WATCH, cut: null }),
+    });
+  });
+
+  it("changes nothing more when it runs twice, and leaves a store with no members alone", () => {
+    const conf = makeStore({ members: { "local/t1": row(OLD_WATCH) } });
+    memberRemembersTheCut_1_70_0(conf as never);
+    const once = conf.get("members");
+    memberRemembersTheCut_1_70_0(conf as never);
+    expect(conf.get("members")).toEqual(once);
+
+    const none = makeStore({});
+    memberRemembersTheCut_1_70_0(none as never);
+    expect(none.get("members")).toBeUndefined();
+  });
+
+  it("takes a 1.69.0 store to the head, and head decodes what it wrote", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kolu-member-cut-"));
+    dirs.push(dir);
+    writeFileSync(
+      join(dir, "config.json"),
+      JSON.stringify({
+        preferences: DEFAULT_PREFERENCES,
+        hosts: [],
+        viewerMode: "dark",
+        works: {},
+        members: { "local/t1": row(OLD_WATCH) },
+        workCodeViews: {},
+        __internal__: { migrations: { version: "1.69.0" } },
+      }),
+    );
+    const store = new Conf<Record<string, unknown>>({
+      cwd: dir,
+      projectVersion: SCHEMA_VERSION,
+      defaults: CONF_DEFAULTS as unknown as Record<string, unknown>,
+      migrations: CONF_MIGRATIONS as never,
+    });
+    const members = readJson(store.path).members;
+    // Walked to the head: 1.70.0 then 1.71.0.
+    expect(members).toEqual({
+      "local/t1": row({ ...OLD_WATCH, cut: null, kaval: null }),
+    });
+    expect(
+      Result.isSuccess(
+        Schema.decodeUnknownResult(PersistedMembersSchema)(members),
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("the 1.71.0 rung — a member remembers which kaval it ran under", () => {
+  const row = (watch: Record<string, unknown>) => ({
+    work: "w1",
+    role: "implementor",
+    joinedAt: "2026-12-01T00:00:00.000Z",
+    watch,
+  });
+  /** One member's watch as a 1.70.0 build wrote it: `cut`, and no `kaval`. */
+  const WATCH_1_70_0 = {
+    name: "fix the parser",
+    agent: "claude-code",
+    told: "stopped",
+    joined: "created",
+    spoken: true,
+    ran: true,
+    cut: "idle",
+  };
+
+  it("gives every saved member's watch `kaval: null`, and changes nothing else", () => {
+    const conf = makeStore({ members: { "local/t1": row(WATCH_1_70_0) } });
+    memberRemembersItsKaval_1_71_0(conf as never);
+    expect(conf.get("members")).toEqual({
+      "local/t1": row({ ...WATCH_1_70_0, kaval: null }),
+    });
+    const once = conf.get("members");
+    memberRemembersItsKaval_1_71_0(conf as never);
+    expect(conf.get("members")).toEqual(once);
+  });
+
+  it("takes a 1.70.0 store to the head, and head decodes what it wrote", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kolu-member-kaval-"));
+    dirs.push(dir);
+    writeFileSync(
+      join(dir, "config.json"),
+      JSON.stringify({
+        preferences: DEFAULT_PREFERENCES,
+        hosts: [],
+        viewerMode: "dark",
+        works: {},
+        members: { "local/t1": row(WATCH_1_70_0) },
+        workCodeViews: {},
+        __internal__: { migrations: { version: "1.70.0" } },
+      }),
+    );
+    const store = new Conf<Record<string, unknown>>({
+      cwd: dir,
+      projectVersion: SCHEMA_VERSION,
+      defaults: CONF_DEFAULTS as unknown as Record<string, unknown>,
+      migrations: CONF_MIGRATIONS as never,
+    });
+    const members = readJson(store.path).members;
+    expect(members).toEqual({
+      "local/t1": row({ ...WATCH_1_70_0, kaval: null }),
+    });
+    expect(
+      Result.isSuccess(
+        Schema.decodeUnknownResult(PersistedMembersSchema)(members),
+      ),
+    ).toBe(true);
   });
 });

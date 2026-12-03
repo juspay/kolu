@@ -69,6 +69,64 @@ describe("createSessionRestore — HydrationPhase transitions", () => {
   });
 });
 
+/** The kaval a seed belongs to (stage 5): padi restores a session BY ITSELF
+ *  after kolu replaced the kaval the terminals were in, so nothing clicks —
+ *  the view's re-arm has to come from the FACT that the daemon serving this
+ *  host is a different process than the one the seeded view described. */
+describe("createSessionRestore — the seeded kaval stamp", () => {
+  it("a seeded host whose kaval start stamp CHANGES is re-armed", () => {
+    const latch = phaseLatch();
+    latch.markDecided();
+    latch.markSeeded(1_000);
+    expect(latch.seededUnderOtherKaval(2_000)).toBe(true);
+    // The verdict is a pure READ — the caller (the hydration effect) performs
+    // the transition, which is the one `reseedForRestore` already is.
+    expect(latch.phase).toBe("seeded");
+    latch.reseedForRestore();
+    expect(latch.phase).toBe("decided");
+    // Re-seeded under the NEW kaval, the host is done again.
+    latch.markSeeded(2_000);
+    expect(latch.phase).toBe("seeded");
+    expect(latch.seededUnderOtherKaval(2_000)).toBe(false);
+  });
+
+  it("the SAME stamp is not", () => {
+    const latch = phaseLatch();
+    latch.markDecided();
+    latch.markSeeded(1_000);
+    expect(latch.seededUnderOtherKaval(1_000)).toBe(false);
+  });
+
+  it("an UNKNOWN stamp on either side is not evidence of a replacement", () => {
+    // A disconnect, or a status that is not `connected`: re-arming on that
+    // would re-seed (and re-pan) the view on every reconnect — the very thing
+    // the seeded latch exists to stop.
+    const seeded = phaseLatch();
+    seeded.markDecided();
+    seeded.markSeeded(1_000);
+    expect(seeded.seededUnderOtherKaval(undefined)).toBe(false);
+
+    // A seed taken with NO stamp at all remembers no kaval, so nothing can
+    // ever re-arm it. That is the right answer here — the seed described a
+    // kaval it cannot name — and it is the hydration effect's job never to
+    // reach it by accident: it WAITS for this host's daemon-status row before
+    // seeding (`terminal/useSessionRestore.ts`), so a seed gets an unknown
+    // stamp only where the kaval genuinely is not connected, never merely
+    // because the status row lost a race with the records.
+    const blind = phaseLatch();
+    blind.markDecided();
+    blind.markSeeded();
+    expect(blind.seededUnderOtherKaval(2_000)).toBe(false);
+  });
+
+  it("a host that has not seeded yet is never re-armed", () => {
+    const latch = phaseLatch();
+    expect(latch.seededUnderOtherKaval(2_000)).toBe(false);
+    latch.markDecided();
+    expect(latch.seededUnderOtherKaval(2_000)).toBe(false);
+  });
+});
+
 /** `session.restore`'s ANSWER, parked for the next view seed. It exists because
  *  the seed must not read the saved-session cell for a restore's active tile —
  *  the terminals reach the client before that snapshot does. */
