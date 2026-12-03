@@ -615,7 +615,9 @@ export function useSessionRestore(deps: { store: TerminalStore }) {
       const bringingBack = session.terminals.filter(
         (t) => store.getMetadata(t.id) === undefined,
       );
-      const id = toast.loading(`Restoring ${bringingBack.length} terminals…`);
+      const count = bringingBack.length;
+      const terminals = `${count} terminal${count === 1 ? "" : "s"}`;
+      const id = toast.loading(`Restoring ${terminals}…`);
       // ONE writer, ONE call: padi re-spawns every terminal server-side (the
       // former client respawn loop is deleted). No `lifecycle.*` create /
       // sendInput fires from the client during restore — only this
@@ -664,7 +666,7 @@ export function useSessionRestore(deps: { store: TerminalStore }) {
                 : 0;
               toast.success(
                 resumed > 0
-                  ? `Restored ${bringingBack.length} terminals, resumed ${resumed} agent${
+                  ? `Restored ${terminals}, resumed ${resumed} agent${
                       resumed > 1 ? "s" : ""
                     }`
                   : "Session restored",

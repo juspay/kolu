@@ -511,9 +511,9 @@ describe("useSessionRestore — restore fires ONLY session.restore (respawn loop
 
       await Effect.runPromise(session.handleRestoreSession({}));
 
-      expect(toastSpy.loading).toHaveBeenCalledWith("Restoring 1 terminals…");
+      expect(toastSpy.loading).toHaveBeenCalledWith("Restoring 1 terminal…");
       expect(toastSpy.success).toHaveBeenCalledWith(
-        "Restored 1 terminals, resumed 1 agent",
+        "Restored 1 terminal, resumed 1 agent",
         expect.anything(),
       );
     } finally {
