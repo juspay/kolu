@@ -24,7 +24,8 @@
  * ones.
  */
 
-import { Effect } from "effect";
+import type { AgentModels } from "@kolu/agent-distro/models";
+import type { AgentModelListFrame } from "@kolu/padi-client/surface";
 import type {
   Asked,
   Chosen,
@@ -47,25 +48,44 @@ vi.mock("./useConductor", () => ({
   useConductor: () => ({ answerWork }),
 }));
 
-/** Every call the form made to a host's padi, and what that host answers. */
+/** THE HOST'S PADI, UNDER THE TEST'S HAND — a subscription is a handle the
+ *  test pushes frames through, and nothing here runs a list or remembers one.
+ *  `opened`/`closed` count the subscriptions, so a test can watch the single
+ *  subscription a model question owns, and its end when the form moves it. */
 const host = vi.hoisted(() => ({
-  asked: [] as { harness: string; cwd: string }[],
-  reply: (_harness: string): Effect.Effect<unknown, Error> =>
-    Effect.succeed({
-      launch: { kind: "flag", flag: "--model" },
-      models: { kind: "listed", ids: ["sonnet-4", "opus-4.9"] },
-    }),
+  opened: [] as {
+    readonly input: { harness: string; cwd: string };
+    readonly push: (frame: unknown) => void;
+  }[],
+  closed: 0,
 }));
-vi.mock("../wire", () => ({
-  padiRpcOf: () => ({
-    agentDistro: {
-      models: (input: { harness: string; cwd: string }) => {
-        host.asked.push(input);
-        return host.reply(input.harness);
-      },
+vi.mock("../wire", async () => {
+  const { createSignal, onCleanup } = await import("solid-js");
+  return {
+    padiMap: {
+      entry: () => ({
+        streams: {
+          agentDistroModelList: {
+            use: (inputFn: () => { harness: string; cwd: string } | null) => {
+              const input = inputFn();
+              if (input === null)
+                throw new Error("a model question subscribed with no question");
+              const [frame, setFrame] = createSignal<unknown>(undefined);
+              host.opened.push({ input, push: (one) => setFrame(one) });
+              onCleanup(() => {
+                host.closed += 1;
+              });
+              return Object.assign(() => frame(), {
+                error: () => undefined,
+                pending: () => false,
+              });
+            },
+          },
+        },
+      }),
     },
-  }),
-}));
+  };
+});
 
 /** The file-name reading — stubbed so this test does not pull the viewer's
  *  world in for a button it never presses. */
@@ -107,6 +127,11 @@ vi.mock("../time/clock", async (importOriginal) => {
   };
 });
 
+const OMP: AgentModels = {
+  launch: { kind: "flag", flag: "--model" },
+  models: { kind: "listed", ids: ["sonnet-4", "opus-4.9"] },
+};
+
 type Listing =
   | { kind: "unavailable" }
   | {
@@ -141,7 +166,7 @@ vi.mock("./useWorks", async () => {
 });
 
 import { Shown } from "../ui/shown";
-import { forgetAskDraft } from "./drafts";
+import { forgetAskDraft, setAskDraft } from "./drafts";
 import { createWorkRecord } from "./workRecord";
 import WorkQuestion from "./WorkQuestion";
 
@@ -340,30 +365,32 @@ const settle = async (): Promise<void> => {
   }
 };
 
-/** A host whose list answers only when the test says so, counting the asks
- *  that were interrupted instead of answered — how an ask that is replaced or
- *  abandoned is observed. */
-function slowHost() {
-  const answers = new Map<string, (answer: unknown) => void>();
-  let interrupted = 0;
-  return {
-    reply: (harness: string) => {
-      const one = Promise.withResolvers<unknown>();
-      answers.set(harness, one.resolve);
-      return Effect.promise(() => one.promise).pipe(
-        Effect.onInterrupt(() =>
-          Effect.sync(() => {
-            interrupted += 1;
-          }),
-        ),
-      );
-    },
-    interrupted: () => interrupted,
-    answer: (harness: string, answer: unknown): void => {
-      answers.get(harness)?.(answer);
-    },
-  };
-}
+/** WHAT PADI PUSHES — one frame at a time, in the states the wire names. A
+ *  subscription's first frame is the state as it stands; later frames are a
+ *  check landing. The test says which frame the form sees. */
+const checking = (models: AgentModels = OMP): AgentModelListFrame => ({
+  kind: "checking",
+  models,
+});
+const read = (models: AgentModels = OMP): AgentModelListFrame => ({
+  kind: "read",
+  models,
+});
+const failed = (why: string): AgentModelListFrame => ({ kind: "failed", why });
+
+/** The subscription the form has open now — a model question owns exactly
+ *  one, and a question that is not asked owns none. */
+const opened = (): (typeof host.opened)[number] => {
+  const one = host.opened.at(-1);
+  if (one === undefined) throw new Error("no model subscription is open");
+  return one;
+};
+
+/** PADI PUSHES ONE FRAME for the open subscription, and the form draws it. */
+const says = (one: AgentModelListFrame): void => {
+  opened().push(one);
+  flush();
+};
 
 afterEach(() => {
   dispose?.();
@@ -372,12 +399,8 @@ afterEach(() => {
   root = undefined;
   forgetAskDraft(ASK);
   answerWork.mockClear();
-  host.asked.length = 0;
-  host.reply = () =>
-    Effect.succeed({
-      launch: { kind: "flag", flag: "--model" },
-      models: { kind: "listed", ids: ["sonnet-4", "opus-4.9"] },
-    });
+  host.opened.length = 0;
+  host.closed = 0;
   setWorks(new Map());
   setListing({
     kind: "available",
@@ -453,22 +476,25 @@ const sent = (): Record<string, unknown> =>
   answerWork.mock.calls.at(-1)?.[2] as Record<string, unknown>;
 
 describe("a harness that cannot list its models", () => {
-  it("offers the models used before and takes a typed one", async () => {
+  it("offers the models used before and takes a typed one", () => {
     setWorks(earlier());
-    host.reply = () =>
-      Effect.succeed({
-        launch: { kind: "flag", flag: "--model" },
-        models: { kind: "unlisted" },
-      });
     const el = mount(
       workOf("now", [
         koluAnswered("now-harness", "planner.harness", "claude"),
         koluAsked("ask-model", "planner.model"),
       ]),
     );
-    await settle();
+    flush();
+    expect(host.opened.map((one) => one.input)).toEqual([
+      { harness: "claude", cwd: REPO },
+    ]);
+    says(
+      read({
+        launch: { kind: "flag", flag: "--model" },
+        models: { kind: "unlisted" },
+      }),
+    );
 
-    expect(host.asked).toEqual([{ harness: "claude", cwd: REPO }]);
     expect(options(el, "ask-model")).toEqual(["sonnet-4"]);
 
     const box = el.querySelector(
@@ -481,23 +507,24 @@ describe("a harness that cannot list its models", () => {
     expect(sent()).toEqual({ "ask-model": { typed: "opus-4.9" } });
   });
 
-  it("says why typed words are not a model, and never offers saved ones back", async () => {
+  it("says why typed words are not a model, and never offers saved ones back", () => {
     // The human's own store: a planner model saved as WORDS, before kolu drew
     // these options. A launch would refuse it, so it is neither offered nor
     // put back under their hands.
     setWorks(earlier("fable 5.2"));
-    host.reply = () =>
-      Effect.succeed({
-        launch: { kind: "flag", flag: "--model" },
-        models: { kind: "unlisted" },
-      });
     const el = mount(
       workOf("now", [
         koluAnswered("now-harness", "planner.harness", "claude"),
         koluAsked("ask-model", "planner.model"),
       ]),
     );
-    await settle();
+    flush();
+    says(
+      read({
+        launch: { kind: "flag", flag: "--model" },
+        models: { kind: "unlisted" },
+      }),
+    );
     expect(options(el, "ask-model")).toEqual([]);
     const box = el.querySelector(
       '[data-testid="conductor-ask-other"][data-field="ask-model"]',
@@ -518,7 +545,7 @@ describe("a harness that cannot list its models", () => {
 });
 
 describe("the answers from last time", () => {
-  it("are already selected, drawn first, and sent by one press", async () => {
+  it("are already selected, drawn first, and sent by one press", () => {
     setWorks(earlier());
     const el = mount(
       workOf("now", [
@@ -527,7 +554,8 @@ describe("the answers from last time", () => {
         koluAsked("ask-model", "planner.model"),
       ]),
     );
-    await settle();
+    flush();
+    says(read());
 
     // The default leads each list, and is the one showing as pressed.
     expect(options(el, "ask-mode")[0]).toBe("trivial");
@@ -544,20 +572,21 @@ describe("the answers from last time", () => {
     });
   });
 
-  it("leave a question alone once its words have been typed over", async () => {
+  it("leave a question alone once its words have been typed over", () => {
     setWorks(earlier("sonnet-4"));
-    host.reply = () =>
-      Effect.succeed({
-        launch: { kind: "flag", flag: "--model" },
-        models: { kind: "unlisted" },
-      });
     const el = mount(
       workOf("now", [
         koluAnswered("now-harness", "planner.harness", "claude"),
         koluAsked("ask-model", "planner.model"),
       ]),
     );
-    await settle();
+    flush();
+    says(
+      read({
+        launch: { kind: "flag", flag: "--model" },
+        models: { kind: "unlisted" },
+      }),
+    );
     expect(selected(el, "ask-model")).toEqual(["sonnet-4"]);
     // Typing takes the pick off a single-answer question; the default must
     // not come back over the words.
@@ -565,17 +594,30 @@ describe("the answers from last time", () => {
       '[data-testid="conductor-ask-other"][data-field="ask-model"]',
     ) as HTMLInputElement;
     typeInto(box, "opus-4.9");
-    await settle();
 
     expect(selected(el, "ask-model")).toEqual([]);
     press(el, "conductor-ask-submit");
     expect(sent()).toEqual({ "ask-model": { typed: "opus-4.9" } });
   });
 
-  it("offers no box at all for a question answered in kolu's own words", async () => {
+  it("sends nothing for a mode field the draft holds as cleared", () => {
     setWorks(earlier());
     const el = mount(workOf("now", [modeAsked("ask-mode")]));
-    await settle();
+    flush();
+    expect(selected(el, "ask-mode")).toEqual(["trivial"]);
+
+    // An entry of no values is not untouched: nothing is drawn selected, so
+    // nothing may be sent — the default must not come back under the press.
+    setAskDraft(ASK, "ask-mode", []);
+    flush();
+    expect(selected(el, "ask-mode")).toEqual([]);
+    expect(submit(el).disabled).toBe(true);
+  });
+
+  it("offers no box at all for a question answered in kolu's own words", () => {
+    setWorks(earlier());
+    const el = mount(workOf("now", [modeAsked("ask-mode")]));
+    flush();
     // The mode is one of three words the record takes and the start command
     // reads back; words outside them are refused where they are recorded, so
     // there is nowhere here to type them.
@@ -588,21 +630,20 @@ describe("the answers from last time", () => {
 });
 
 describe("a model list that could not be read", () => {
-  it("says so in the host's own words, and still offers the models used before and a box", async () => {
+  it("says so in the host's own words, and still offers the models used before and a box", () => {
     setWorks(earlier());
-    host.reply = () =>
-      Effect.fail(
-        new Error(
-          "agent-distro claude: error: cannot list its models: LITELLM_API_KEY is not set",
-        ),
-      );
     const el = mount(
       workOf("now", [
         koluAnswered("now-harness", "planner.harness", "claude"),
         koluAsked("ask-model", "planner.model"),
       ]),
     );
-    await settle();
+    flush();
+    says(
+      failed(
+        "agent-distro claude: error: cannot list its models: LITELLM_API_KEY is not set",
+      ),
+    );
 
     // THE HOST'S OWN WORDS, on the question — not an empty menu.
     expect(
@@ -625,17 +666,16 @@ describe("a model list that could not be read", () => {
     expect(sent()).toEqual({ "ask-model": ["sonnet-4"] });
   });
 
-  it("brings a model typed before back into the box, to be sent as typed", async () => {
+  it("brings a model typed before back into the box, to be sent as typed", () => {
     setWorks(earlier("opus", "typed"));
-    host.reply = () =>
-      Effect.fail(new Error("agent-distro claude: error: gateway down"));
     const el = mount(
       workOf("now", [
         koluAnswered("now-harness", "planner.harness", "claude"),
         koluAsked("ask-model", "planner.model"),
       ]),
     );
-    await settle();
+    flush();
+    says(failed("agent-distro claude: error: gateway down"));
 
     const box = el.querySelector(
       '[data-testid="conductor-ask-other"][data-field="ask-model"]',
@@ -650,34 +690,34 @@ describe("a model list that could not be read", () => {
 });
 
 describe("the model question", () => {
-  it("is of the harness picked in the same form", async () => {
-    host.reply = (harness: string) =>
-      Effect.succeed({
-        launch: { kind: "flag", flag: "--model" },
-        models: {
-          kind: "listed",
-          ids: harness === "codex" ? ["gpt-5-codex"] : ["sonnet-4"],
-        },
-      });
+  it("is of the harness picked in the same form", () => {
     const el = mount(
       workOf("now", [
         koluAsked("ask-harness", "planner.harness"),
         koluAsked("ask-model", "planner.model"),
       ]),
     );
-    await settle();
+    flush();
 
-    // Nobody has said which harness yet, so nothing has been asked of the
-    // host and the question says what it is waiting for.
-    expect(host.asked).toEqual([]);
+    // Nobody has said which harness yet, so no host was asked and no stream
+    // was opened; the question says what it is waiting for.
+    expect(host.opened).toEqual([]);
     expect(
       el.querySelector('[data-testid="conductor-ask-unasked"]')?.textContent,
     ).toContain("harness first");
 
     chip(el, "ask-harness", "codex").click();
-    await settle();
+    flush();
 
-    expect(host.asked).toEqual([{ harness: "codex", cwd: REPO }]);
+    expect(host.opened.map((one) => one.input)).toEqual([
+      { harness: "codex", cwd: REPO },
+    ]);
+    says(
+      read({
+        launch: { kind: "flag", flag: "--model" },
+        models: { kind: "listed", ids: ["gpt-5-codex"] },
+      }),
+    );
     expect(options(el, "ask-model")).toEqual(["gpt-5-codex"]);
 
     chip(el, "ask-model", "gpt-5-codex").click();
@@ -689,7 +729,7 @@ describe("the model question", () => {
     });
   });
 
-  it("asks again for the harness the form moves to", async () => {
+  it("moves its one subscription to the harness the form moves to", () => {
     setWorks(earlier());
     const el = mount(
       workOf("now", [
@@ -697,38 +737,47 @@ describe("the model question", () => {
         koluAsked("ask-model", "planner.model"),
       ]),
     );
-    await settle();
+    flush();
+    says(read());
     expect(selected(el, "ask-model")).toEqual(["sonnet-4"]);
+    expect(host.opened).toHaveLength(1);
+    expect(host.closed).toBe(0);
 
-    host.reply = () =>
-      Effect.succeed({
+    chip(el, "ask-harness", "codex").click();
+    flush();
+
+    // ONE SUBSCRIPTION, MOVED: the model of the harness they left ends with
+    // the question, and the new one is opened in the same flush.
+    expect(host.closed).toBe(1);
+    expect(host.opened).toHaveLength(2);
+    expect(host.opened[1]?.input).toEqual({ harness: "codex", cwd: REPO });
+    says(
+      read({
         launch: { kind: "flag", flag: "--model" },
         models: { kind: "listed", ids: ["gpt-5-codex"] },
-      });
-    chip(el, "ask-harness", "codex").click();
-    await settle();
+      }),
+    );
 
     // The model of the harness they left is not a model of this one.
     expect(options(el, "ask-model")).toEqual(["gpt-5-codex"]);
     expect(selected(el, "ask-model")).toEqual([]);
   });
 
-  it("says it is asking the harness just picked, before the host answers", async () => {
+  it("says it is asking the harness just picked, before the host answers", () => {
     const el = mount(
       workOf("now", [
         koluAsked("ask-harness", "planner.harness"),
         koluAsked("ask-model", "planner.model"),
       ]),
     );
-    await settle();
+    flush();
     chip(el, "ask-harness", "claude").click();
-    await settle();
+    flush();
+    says(read());
     expect(options(el, "ask-model")).toEqual(["sonnet-4", "opus-4.9"]);
 
-    // The second harness: the host is slow, so the press and the answer are
-    // separate frames — which is the frame this test is about.
-    const slow = Promise.withResolvers<unknown>();
-    host.reply = () => Effect.promise(() => slow.promise);
+    // The second harness: the press and the answer are separate frames —
+    // which is the frame this test is about.
     chip(el, "ask-harness", "codex").click();
     flush();
 
@@ -740,90 +789,13 @@ describe("the model question", () => {
     ).toContain("Asking what codex offers here…");
     expect(options(el, "ask-model")).toEqual([]);
 
-    slow.resolve({
-      launch: { kind: "flag", flag: "--model" },
-      models: { kind: "listed", ids: ["gpt-5-codex"] },
-    });
-    await settle();
+    says(
+      read({
+        launch: { kind: "flag", flag: "--model" },
+        models: { kind: "listed", ids: ["gpt-5-codex"] },
+      }),
+    );
     expect(options(el, "ask-model")).toEqual(["gpt-5-codex"]);
-  });
-
-  it("ends the ask a harness press replaces, and draws the new harness's list", async () => {
-    const slow = slowHost();
-    host.reply = slow.reply;
-    const el = mount(
-      workOf("now", [
-        koluAsked("ask-harness", "planner.harness"),
-        koluAsked("ask-model", "planner.model"),
-      ]),
-    );
-    await settle();
-
-    chip(el, "ask-harness", "claude").click();
-    flush();
-    expect(host.asked.map((one) => one.harness)).toEqual(["claude"]);
-
-    // A second harness, while the first harness's list is still on its way.
-    chip(el, "ask-harness", "codex").click();
-    flush();
-    slow.answer("codex", {
-      launch: { kind: "flag", flag: "--model" },
-      models: { kind: "listed", ids: ["gpt-5-codex"] },
-    });
-    await settle();
-
-    // The ask for claude was ended, not merely outrun.
-    expect(slow.interrupted()).toBe(1);
-    expect(host.asked.map((one) => one.harness)).toEqual(["claude", "codex"]);
-    expect(options(el, "ask-model")).toEqual(["gpt-5-codex"]);
-  });
-
-  it("does not draw an ended ask as the host failing to list", async () => {
-    const slow = slowHost();
-    host.reply = slow.reply;
-    const el = mount(
-      workOf("now", [
-        koluAsked("ask-harness", "planner.harness"),
-        koluAsked("ask-model", "planner.model"),
-      ]),
-    );
-    await settle();
-
-    chip(el, "ask-harness", "claude").click();
-    flush();
-    chip(el, "ask-harness", "codex").click();
-    flush();
-    await settle();
-
-    // The claude ask was ended and its interruption is not a list failure:
-    // the question is still asking, for the harness now on screen.
-    expect(slow.interrupted()).toBe(1);
-    expect(el.querySelector('[data-testid="conductor-ask-failed"]')).toBeNull();
-    expect(
-      el.querySelector('[data-testid="conductor-ask-loading"]')?.textContent,
-    ).toContain("Asking what codex offers here…");
-  });
-
-  it("ends the ask its question's row leaves the screen with", async () => {
-    const slow = slowHost();
-    host.reply = slow.reply;
-    const el = mount(
-      workOf("now", [
-        koluAsked("ask-harness", "planner.harness"),
-        koluAsked("ask-model", "planner.model"),
-      ]),
-    );
-    await settle();
-
-    chip(el, "ask-harness", "claude").click();
-    flush();
-    expect(host.asked.map((one) => one.harness)).toEqual(["claude"]);
-
-    dispose?.();
-    dispose = undefined;
-    await settle();
-
-    expect(slow.interrupted()).toBe(1);
   });
 });
 
@@ -840,10 +812,11 @@ describe("what the model question shows while it is asked", () => {
 
   const loadingOf = (el: HTMLElement): HTMLElement | null =>
     el.querySelector('[data-testid="conductor-ask-loading"]');
+  const checkingOf = (el: HTMLElement): HTMLElement | null =>
+    el.querySelector('[data-testid="conductor-ask-checking"]');
 
   it("draws the ask as loading, naming the harness and marked busy", () => {
     setWorks(earlier());
-    host.reply = slowHost().reply;
     const el = askingModel();
     flush();
 
@@ -873,11 +846,12 @@ describe("what the model question shows while it is asked", () => {
     expect(
       el.querySelector('[data-testid="conductor-ask-loading-dot"]'),
     ).toBeNull();
+    // Nothing was asked of any host, so no stream was opened.
+    expect(host.opened).toEqual([]);
   });
 
   it("counts the seconds on one element, not a new one per tick", () => {
     setWorks(earlier());
-    host.reply = slowHost().reply;
     const el = askingModel();
     flush();
 
@@ -892,16 +866,15 @@ describe("what the model question shows while it is asked", () => {
 
   it("times the ask, and a remounted form makes its own ask", () => {
     setWorks(earlier());
-    host.reply = slowHost().reply;
     const work = modelWork();
     const el = mount(work);
     flush();
     clock.moveTo(clock.start + 5_000);
     flush();
     expect(loadingOf(el)?.textContent).toContain("5s");
-    expect(host.asked).toHaveLength(1);
+    expect(host.opened).toHaveLength(1);
 
-    // THE DESIGN, pinned: the time belongs to the ask, and the read lives
+    // THE DESIGN, pinned: the time belongs to the attempt, and the read lives
     // with its row, so a remounted form makes a fresh ask with its own clock.
     // It never shows the previous view's ask time.
     dispose?.();
@@ -911,13 +884,14 @@ describe("what the model question shows while it is asked", () => {
     const again = mount(work);
     flush();
 
-    expect(host.asked).toHaveLength(2);
+    expect(host.closed).toBe(1);
+    expect(host.opened).toHaveLength(2);
     const loading = loadingOf(again);
     expect(loading?.textContent).toContain("0s");
     expect(loading?.textContent).not.toContain("5s");
   });
 
-  it("keeps the ask's seconds when the work's record moves", async () => {
+  it("keeps the ask's seconds when the work's record moves", () => {
     const fileEvent = (n: number): EventOf<"file"> => ({
       at: AT,
       by: "agent",
@@ -935,7 +909,6 @@ describe("what the model question shows while it is asked", () => {
     const el = document.createElement("div");
     document.body.append(el);
     root = el;
-    host.reply = slowHost().reply;
     dispose = render(() => {
       const record = createWorkRecord(() => held.work);
       return (
@@ -955,11 +928,10 @@ describe("what the model question shows while it is asked", () => {
     flush();
     const loading = loadingOf(el);
     expect(loading?.textContent).toContain("7s");
-    expect(host.asked).toHaveLength(1);
+    expect(host.opened).toHaveLength(1);
 
-    // THE STAMP IS THE ASK'S, NOT THE RECORD'S: an event on the timeline
-    // moves the record (and the subject is compared by value), so the same
-    // ask keeps its second count and its element.
+    // THE STAMP IS THE ATTEMPT'S: an event on the timeline moves the record,
+    // so the same attempt keeps its second count and its element.
     setHeld((draft) => {
       (draft.work.events as Work["events"][number][]).push(fileEvent(1));
     });
@@ -967,24 +939,23 @@ describe("what the model question shows while it is asked", () => {
 
     expect(loadingOf(el)).toBe(loading);
     expect(loading?.textContent).toContain("7s");
-    expect(host.asked).toHaveLength(1);
+    expect(host.opened).toHaveLength(1);
 
     clock.moveTo(clock.start + 9_000);
     flush();
     expect(loading?.textContent).toContain("9s");
-    expect(host.asked).toHaveLength(1);
+    expect(host.opened).toHaveLength(1);
   });
 
-  it("draws a host failure with its words, and what can still be chosen", async () => {
+  it("draws a host failure with its words, and what can still be chosen", () => {
     setWorks(earlier());
-    host.reply = () =>
-      Effect.fail(
-        new Error(
-          "agent-distro claude: error: cannot list its models: gateway down",
-        ),
-      );
     const el = askingModel();
-    await settle();
+    flush();
+    says(
+      failed(
+        "agent-distro claude: error: cannot list its models: gateway down",
+      ),
+    );
 
     expect(
       el.querySelector('[data-testid="conductor-ask-failed"]')?.textContent,
@@ -998,57 +969,200 @@ describe("what the model question shows while it is asked", () => {
     expect(loadingOf(el)).toBeNull();
   });
 
-  it("draws the list once it lands, and keeps its chips across a re-read", async () => {
-    const { el, reread } = mountLive(
-      workOf("now", [
-        koluAsked("ask-harness", "implementor.harness"),
-        koluAsked("ask-model", "implementor.model"),
-      ]),
-    );
-    await settle();
-    chip(el, "ask-harness", "claude").click();
-    await settle();
+  it("draws the list once it lands, and keeps its chips across a re-read", () => {
+    const { el, reread } = mountLive(modelWork());
+    flush();
+    says(read());
 
     expect(options(el, "ask-model")).toEqual(["sonnet-4", "opus-4.9"]);
     expect(loadingOf(el)).toBeNull();
     expect(el.querySelector('[data-testid="conductor-ask-failed"]')).toBeNull();
     const first = chip(el, "ask-model", "sonnet-4");
-    for (let read = 1; read <= 5; read += 1) reread();
+    for (let again = 1; again <= 5; again += 1) reread();
     expect(chip(el, "ask-model", "sonnet-4")).toBe(first);
+    // A move of the record is no new attempt.
+    expect(host.opened).toHaveLength(1);
+  });
+
+  it("opens on the remembered list while it is checked, and offers no Ask again yet", () => {
+    setWorks(earlier());
+    const el = askingModel();
+    flush();
+    says(checking());
+
+    expect(options(el, "ask-model")).toEqual(["sonnet-4", "opus-4.9"]);
+    const mark = checkingOf(el);
+    expect(mark).not.toBeNull();
+    expect(mark?.querySelector('[role="status"]')?.textContent).toContain(
+      "Checking this list",
+    );
+    expect(mark?.querySelector('[role="timer"]')?.textContent).toContain("0s");
+    // The list is ready to answer with while it is checked.
+    expect(submit(el).disabled).toBe(false);
+    // A check is already running: there is nothing for a press to add.
+    expect(el.querySelector('[data-testid="conductor-ask-again"]')).toBeNull();
+  });
+
+  it("keeps the same chips when the check lands the same list, and offers Ask again", () => {
+    setWorks(earlier());
+    const el = askingModel();
+    flush();
+    says(checking());
+    const first = chip(el, "ask-model", "sonnet-4");
+
+    says(read());
+    expect(checkingOf(el)).toBeNull();
+    expect(chip(el, "ask-model", "sonnet-4")).toBe(first);
+    expect(
+      el.querySelector('[data-testid="conductor-ask-again"]'),
+    ).not.toBeNull();
+  });
+
+  it("replaces a list the check lands differently", () => {
+    setWorks(earlier());
+    const el = askingModel();
+    flush();
+    says(checking());
+    says(
+      read({
+        launch: { kind: "flag", flag: "--model" },
+        models: { kind: "listed", ids: ["gpt-5-codex"] },
+      }),
+    );
+
+    expect(options(el, "ask-model")).toEqual(["gpt-5-codex"]);
+    expect(checkingOf(el)).toBeNull();
+  });
+
+  it("draws no pick, and sends nothing, for a pick the landed list lacks", () => {
+    setWorks(earlier());
+    const el = mount(
+      workOf("now", [
+        koluAnswered("now-harness", "planner.harness", "claude"),
+        koluAsked("ask-model", "planner.model"),
+        workAsked("w-plan", { question: "Approve the plan?" }),
+      ]),
+    );
+    flush();
+    says(checking());
+    // The remembered list has both; the person picks the one it will lose.
+    chip(el, "ask-model", "opus-4.9").click();
+    flush();
+    expect(selected(el, "ask-model")).toEqual(["opus-4.9"]);
+
+    says(
+      read({
+        launch: { kind: "flag", flag: "--model" },
+        models: { kind: "listed", ids: ["sonnet-4"] },
+      }),
+    );
+
+    // NOT THE DEFAULT OVER AGAIN: a dropped pick is no answer at all.
+    expect(selected(el, "ask-model")).toEqual([]);
+    expect(
+      el
+        .querySelector(
+          '[data-testid="conductor-ask-option"][data-field="ask-model"][data-value="sonnet-4"]',
+        )
+        ?.hasAttribute("data-active"),
+    ).toBe(false);
+    expect(
+      el.querySelector('[data-testid="conductor-ask-cleared"]')?.textContent,
+    ).toContain("opus-4.9");
+    expect(options(el, "ask-model")).toEqual(["sonnet-4"]);
+    // Nothing to send for the model question, so the form is not answerable
+    // until another question is filled in.
+    expect(submit(el).disabled).toBe(true);
+
+    // ... and what was drawn selected is what is sent: the plan alone.
+    chip(el, "w-plan", "Approve").click();
+    flush();
+    submit(el).click();
+    expect(sent()).toEqual({ "w-plan": ["Approve"] });
+  });
+
+  it("shows the host's words when the check fails, and offers Ask again", () => {
+    setWorks(earlier());
+    const el = askingModel();
+    flush();
+    says(checking());
+    says(failed("cannot list its models: gateway down"));
+
+    expect(
+      el.querySelector('[data-testid="conductor-ask-failed"]')?.textContent,
+    ).toContain("gateway down");
+    // The last good list is still offered beside the words.
+    expect(options(el, "ask-model")).toEqual(["sonnet-4"]);
+    expect(
+      el.querySelector('[data-testid="conductor-ask-again"]'),
+    ).not.toBeNull();
+  });
+
+  it("asks again on one press, and the new attempt counts its own seconds", () => {
+    setWorks(earlier());
+    const el = askingModel();
+    flush();
+    says(read());
+    expect(host.opened).toHaveLength(1);
+    clock.moveTo(clock.start + 30_000);
+    flush();
+
+    press(el, "conductor-ask-again");
+
+    // The press replaces the subscription (its read ends, a new one opens),
+    // and the seconds belong to the check now on screen.
+    expect(host.closed).toBe(1);
+    expect(host.opened).toHaveLength(2);
+    expect(loadingOf(el)?.textContent).toContain("0s");
+    says(checking());
+    expect(checkingOf(el)?.textContent).toContain("0s");
+    expect(checkingOf(el)?.textContent).not.toContain("30s");
+  });
+
+  it("opens no subscription for a harness question, which has no list", () => {
+    const el = mount(
+      workOf("now", [koluAsked("ask-harness", "planner.harness")]),
+    );
+    flush();
+
+    expect(host.opened).toEqual([]);
+    expect(el.querySelector('[data-testid="conductor-ask-again"]')).toBeNull();
   });
 });
 
 describe("a kolu built without agent-distro", () => {
-  it("says it carries no agent rather than drawing an empty row", async () => {
+  it("says it carries no agent rather than drawing an empty row", () => {
     setListing({ kind: "unavailable" });
     const el = mount(
       workOf("now", [koluAsked("ask-harness", "planner.harness")]),
     );
-    await settle();
+    flush();
 
     expect(
       el.querySelector('[data-testid="conductor-ask-none"]')?.textContent,
     ).toContain("without agent-distro");
     expect(options(el, "ask-harness")).toEqual([]);
     expect(el.querySelector('[data-testid="conductor-ask-other"]')).toBeNull();
+    expect(host.opened).toEqual([]);
   });
 });
 
 describe("a long list of models", () => {
-  it("rests on what was used before, searches all of it, and unfolds", async () => {
+  it("rests on what was used before, searches all of it, and unfolds", () => {
     const many = Array.from({ length: 12 }, (_, at) => `model-${at}`);
-    host.reply = () =>
-      Effect.succeed({
-        launch: { kind: "flag", flag: "--model" },
-        models: { kind: "listed", ids: many },
-      });
     const el = mount(
       workOf("now", [
         koluAnswered("now-harness", "planner.harness", "claude"),
         koluAsked("ask-model", "planner.model"),
       ]),
     );
-    await settle();
+    flush();
+    says(
+      read({
+        launch: { kind: "flag", flag: "--model" },
+        models: { kind: "listed", ids: many },
+      }),
+    );
 
     // Nothing used before with this harness: no chips at rest, only the
     // box and the line that counts the rest.
@@ -1203,16 +1317,18 @@ describe("a form over a work that is read again", () => {
         </Shown>
       );
     }, el);
-    await settle();
+    flush();
     chip(el, "ask-harness", "omp").click();
-    await settle();
-    expect(host.asked).toEqual([{ harness: "omp", cwd: REPO }]);
+    flush();
+    expect(host.opened.map((one) => one.input)).toEqual([
+      { harness: "omp", cwd: REPO },
+    ]);
+    says(read());
     expect(options(el, "ask-model")).toEqual(["sonnet-4", "opus-4.9"]);
 
-    // From here the host is slow, so a re-ask would be a visible wait.
-    host.reply = slowHost().reply;
     const seen = () => ({
-      asked: host.asked.length,
+      opened: host.opened.length,
+      closed: host.closed,
       options: options(el, "ask-model"),
       waiting:
         el.querySelector('[data-testid="conductor-ask-loading"]')
@@ -1222,7 +1338,8 @@ describe("a form over a work that is read again", () => {
           ?.textContent ?? null,
     });
     const quiet = {
-      asked: 1,
+      opened: 1,
+      closed: 0,
       options: ["sonnet-4", "opus-4.9"],
       waiting: null,
       staysOpen: null,
@@ -1250,23 +1367,26 @@ describe("a form over a work that is read again", () => {
     expect(seen()).toEqual(quiet);
   });
 
-  it("asks the host once when the record is handed over fresh", async () => {
+  it("asks the host once when the record is handed over fresh", () => {
     const { el, reread } = mountLive(
       workOf("now", [
         koluAsked("ask-harness", "implementor.harness"),
         koluAsked("ask-model", "implementor.model"),
       ]),
     );
-    await settle();
+    flush();
     chip(el, "ask-harness", "claude").click();
-    await settle();
-    expect(host.asked).toEqual([{ harness: "claude", cwd: REPO }]);
+    flush();
+    expect(host.opened.map((one) => one.input)).toEqual([
+      { harness: "claude", cwd: REPO },
+    ]);
+    says(read());
     expect(options(el, "ask-model")).toEqual(["sonnet-4", "opus-4.9"]);
 
-    host.reply = slowHost().reply;
     reread();
 
-    expect(host.asked).toHaveLength(1);
+    expect(host.opened).toHaveLength(1);
+    expect(host.closed).toBe(0);
     expect(options(el, "ask-model")).toEqual(["sonnet-4", "opus-4.9"]);
     expect(
       el.querySelector('[data-testid="conductor-ask-loading"]'),

@@ -942,6 +942,18 @@ is `src/agentDistro/`.
   whole group (`src/processGroup.ts`). A withdrawn run is not a failure:
   nothing is logged and no `AgentModelsUnavailable` is built.
 
+  THE LIST IS REMEMBERED, AND A STREAM CHECKS IT. The last list a question
+  READ is kept in padi's memory, keyed by harness, folder and the agent layer
+  padi serves there (`src/agentDistro/modelList.ts`). The form's
+  `agentDistroModelList` stream (7.18) opens on it, marked as being checked,
+  and starts a check that every asker of that key joins — one read in flight
+  per question, ended when the last asker leaves. A failed check keeps the
+  last good list for the next open; a successful one remembers what it read.
+  The procedure above still reads NOW and never answers the remembered list;
+  what it reads is what the form is shown next time. A new padi starts with
+  nothing, and the memory is bounded (sixteen questions, the shell capture's
+  own capacity).
+
   It answers upstream's word unchanged: the ids the harness
   listed or `unlisted`. A host whose agents are not ready, a serving package
   OLDER than kolu's calls (read off its own `share/agent-distro/answers`, so

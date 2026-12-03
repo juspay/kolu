@@ -1,6 +1,8 @@
 /**
  * WHAT KOLU OFFERS for the setup questions it draws the options for — a
- * role's harness and its model — read live, never stored:
+ * role's harness and its model — read live from the host, never from a list
+ * kolu stores (the host's own padi remembers the last list it read, and
+ * its `agentDistro.models` still answers a list read NOW):
  *
  *  - the HARNESSES are this kolu's agent-distro listing, read once at boot
  *    (`./agentDistroListing.ts`);

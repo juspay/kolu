@@ -353,9 +353,16 @@ const WorkQuestion: Component<{
       typedDraftOf(props.ask, decision.id, field.standing())[0] ?? "";
     switch (decision.topic) {
       case "setup": {
-        // Only a question kolu drew the options for takes a typed answer.
-        if (isKoluChoice(decision) && typed.trim() !== "")
-          return Option.some({ typed: typed.trim() });
+        // A question kolu drew the options for answers from its field's ONE
+        // reading — what its chips draw as selected is what is sent, and a
+        // pick the list has dropped is no answer at all.
+        const choice = field.choice;
+        if (choice !== undefined)
+          return Option.map(choice.answer(), (one) =>
+            one.chosen === "typed" ? { typed: one.value } : [one.value],
+          );
+        // The mode and what to do on green: the pick the draft holds, and
+        // nothing when it holds none (a cleared field is not untouched).
         const one = chosen[0];
         return one === undefined || one === ""
           ? Option.none()
