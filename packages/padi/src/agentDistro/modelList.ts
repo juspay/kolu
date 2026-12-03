@@ -64,8 +64,9 @@ interface ModelAsk {
 }
 
 /** THE QUESTION AS A KEY, spelled once: the fields that make two asks
- *  different, in a fixed order. Everything keyed by a question — the memory
- *  and the shared read — goes through this. */
+ *  different, in a fixed order. The memory below is keyed by it, and the
+ *  shared read is keyed by the question's own fields (a by-value key), so two
+ *  askers of the same question join one read. */
 const keyOf = (ask: ModelAsk): string =>
   JSON.stringify([
     ask.harness,
@@ -75,43 +76,20 @@ const keyOf = (ask: ModelAsk): string =>
     ask.layer.profiles.map((one) => one.path),
   ]);
 
-/** THE ONE ASK PER KEY. The cache keys on identity, so that two askers of the
- *  same question join one read rather than starting two; every asker is
- *  handed the canonical instance for its key. Bounded with the memory. */
-const asks = new Map<string, ModelAsk>();
-
-function askFor(ask: ModelAsk): ModelAsk {
-  const key = keyOf(ask);
-  const known = asks.get(key);
-  if (known !== undefined) {
-    asks.delete(key);
-    asks.set(key, known);
-    return known;
-  }
-  asks.set(key, ask);
-  trim();
-  return ask;
-}
-
 /** The lists that have been read, oldest first (a `Map` keeps insertion
  *  order; re-reading a key re-inserts it at the end). */
-const lastRead = new Map<ModelAsk, AgentModels>();
+const lastRead = new Map<string, AgentModels>();
 
-/** Drop the oldest questions past the bound, from both the memory and the
- *  asks behind the shared reads. */
+/** Drop the oldest questions past the bound. */
 function trim(): void {
   for (const oldest of lastRead.keys()) {
     if (lastRead.size <= MODEL_MEMORY_KEYS) break;
     lastRead.delete(oldest);
   }
-  for (const oldest of asks.keys()) {
-    if (asks.size <= MODEL_MEMORY_KEYS) break;
-    asks.delete(oldest);
-  }
 }
 
-/** The read asks, keyed by the canonical question: the same question for two
- *  askers is one read, and its entry goes when neither is waiting. */
+/** The read asks, keyed by value: the same question for two askers is one
+ *  read, and its entry goes when neither is waiting. */
 type Reads = Cache.Cache<ModelAsk, AgentModels, unknown>;
 const readsCell: Ref.Ref<Reads | undefined> = Ref.makeUnsafe<Reads | undefined>(
   undefined,
@@ -132,14 +110,15 @@ const reads: Effect.Effect<Reads> = Effect.gen(function* () {
 /** Keep `answer` as the list for `ask`, dropping the oldest question past the
  *  bound. A re-read of the same question moves it to the newest slot. */
 function remember(ask: ModelAsk, answer: AgentModels): void {
-  lastRead.delete(ask);
-  lastRead.set(ask, answer);
+  const key = keyOf(ask);
+  lastRead.delete(key);
+  lastRead.set(key, answer);
   trim();
 }
 
 /** The remembered list for `ask`, if one was read. */
 function remembered(ask: ModelAsk): AgentModels | undefined {
-  return lastRead.get(ask);
+  return lastRead.get(keyOf(ask));
 }
 
 /** ONE READ of a question, as the cache's lookup: the environment a new
@@ -178,13 +157,6 @@ function readFromHost(ask: ModelAsk): Effect.Effect<AgentModels, unknown> {
   });
 }
 
-/** The layer's own refusal, in the words the form draws. None when the
- *  question can be asked. */
-function refusal(assessed: AgentDistroReadiness): string | undefined {
-  if (assessed.kind !== "ready") return agentsNotReadyWords(assessed, HERE);
-  return cannotAsk(assessed.layer.bundle);
-}
-
 /** `harness`'s models on this host, asked from `cwd` in the environment a new
  *  terminal there gets — A LIST READ NOW, joining the read already in flight
  *  for the same question. A remembered list is never its answer; what it reads
@@ -197,22 +169,24 @@ export const listAgentModels = (input: {
 }): Effect.Effect<AgentModels, unknown> =>
   Effect.gen(function* () {
     const assessed = assessAgentDistro(agentDistroSettingStore.get());
-    const why = refusal(assessed);
-    if (why !== undefined)
-      return yield* Effect.fail(
-        new AgentModelsUnavailable({ harness: input.harness, why }),
-      );
     if (assessed.kind !== "ready")
-      throw new Error("listAgentModels: a ready host was not ready");
+      return yield* Effect.fail(
+        new AgentModelsUnavailable({
+          harness: input.harness,
+          why: agentsNotReadyWords(assessed, HERE),
+        }),
+      );
+    const cannot = cannotAsk(assessed.layer.bundle);
+    if (cannot !== undefined)
+      return yield* Effect.fail(
+        new AgentModelsUnavailable({ harness: input.harness, why: cannot }),
+      );
     const cache = yield* reads;
-    const read = yield* Cache.get(
-      cache,
-      askFor({
-        harness: input.harness,
-        cwd: input.cwd,
-        layer: assessed.layer,
-      }),
-    );
+    const read = yield* Cache.get(cache, {
+      harness: input.harness,
+      cwd: input.cwd,
+      layer: assessed.layer,
+    });
     return read;
   });
 
@@ -242,23 +216,32 @@ export function modelListStream(input: {
         Effect.gen(function* () {
           const assessed =
             readiness ?? assessAgentDistro(agentDistroSettingStore.get());
-          const why = refusal(assessed);
-          if (why !== undefined) {
+          const interrupt = (): void => {
             shown = undefined;
             if (check !== undefined) {
               check.interruptUnsafe();
               check = undefined;
             }
-            emit({ kind: "failed", why });
+          };
+          if (assessed.kind !== "ready") {
+            interrupt();
+            emit({
+              kind: "failed",
+              why: agentsNotReadyWords(assessed, HERE),
+            });
             return;
           }
-          if (assessed.kind !== "ready")
-            throw new Error("modelListStream: a ready host was not ready");
-          const ask = askFor({
+          const cannot = cannotAsk(assessed.layer.bundle);
+          if (cannot !== undefined) {
+            interrupt();
+            emit({ kind: "failed", why: cannot });
+            return;
+          }
+          const ask: ModelAsk = {
             harness: input.harness,
             cwd: input.cwd,
             layer: assessed.layer,
-          });
+          };
           const key = keyOf(ask);
           if (key === shown) return;
           shown = key;
@@ -321,6 +304,5 @@ function reasonOf(err: unknown): string {
 /** The memory is padi's; tests must start from nothing. */
 export function __resetModelListForTest(): void {
   lastRead.clear();
-  asks.clear();
   MutableRef.set(readsCell.ref, undefined);
 }

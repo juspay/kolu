@@ -281,7 +281,7 @@ describe("padiSurface contract", () => {
       "pullRequest",
       // 7.13: where a BRANCH is checked out, for the work that is that branch.
       "branchCheckout",
-      // 7.17: the setup form's remembered model list, checked on every open.
+      // 7.18: the setup form's remembered model list, checked on every open.
       "agentDistroModelList",
       "terminalAttach",
     ]);
@@ -496,7 +496,7 @@ describe("padiSurface contract", () => {
     expect(PADI_FORWARDING_POLICY.pullRequest).toBe("value");
     // The 7.13 `branchCheckout` stream is value for the same reason.
     expect(PADI_FORWARDING_POLICY.branchCheckout).toBe("value");
-    // The 7.17 `agentDistroModelList` stream is DELTA: its first frame is the
+    // The 7.18 `agentDistroModelList` stream is DELTA: its first frame is the
     // state of the key THIS subscription asked about, so a rebind re-runs and
     // snapshots rather than replaying another key's late frame.
     expect(PADI_FORWARDING_POLICY.agentDistroModelList).toBe("delta");

@@ -361,13 +361,12 @@ const WorkQuestion: Component<{
           return Option.map(choice.answer(), (one) =>
             one.chosen === "typed" ? { typed: one.value } : [one.value],
           );
-        // The mode and what to do on green: one of kolu's own words, picked.
-        const effective =
-          chosen[0] ??
-          Option.toArray(field.standing()).map((last) => last.value)[0];
-        return effective === undefined || effective === ""
+        // The mode and what to do on green: the pick the draft holds, and
+        // nothing when it holds none (a cleared field is not untouched).
+        const one = chosen[0];
+        return one === undefined || one === ""
           ? Option.none()
-          : Option.some([effective]);
+          : Option.some([one]);
       }
       case "work": {
         const words = [typed, rider].filter((part) => part !== "").join("\n\n");
