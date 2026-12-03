@@ -307,6 +307,27 @@ describe("the remembered model list", () => {
     expect(runCount()).toBe(2);
   });
 
+  it("keeps a question's list when another question crosses the bound", async () => {
+    const questions = Array.from({ length: 16 }, (_, at) =>
+      realpathSync(mkdtempSync(join(tmpdir(), `model-list-q${at}-`))),
+    );
+    for (const cwd of questions) await frames(2, cwd);
+    expect(runCount()).toBe(16);
+
+    // A seventeenth question is asked and left before its read lands.
+    const seventeenth = realpathSync(
+      mkdtempSync(join(tmpdir(), "model-list-q16-")),
+    );
+    picker({ dir: bundle, runs: runs(), sleepMs: 300 });
+    expect(kinds(await frames(1, seventeenth))).toEqual(["asking"]);
+    picker({ dir: bundle, runs: runs() });
+
+    // The first question's list was read and nothing replaced it: it must
+    // still open on that list, not ask again.
+    const again = await frames(1, questions[0] ?? "");
+    expect(kinds(again)).toEqual(["checking"]);
+  }, 30_000);
+
   it("keeps agentDistro.models' declared refusal when the shell cannot be read", async () => {
     shell.failure = new ShellEnvUnreadable(
       "kolu could not read the environment a terminal here gets from bash: the shell exited 1",

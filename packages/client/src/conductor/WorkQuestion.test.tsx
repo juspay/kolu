@@ -166,7 +166,7 @@ vi.mock("./useWorks", async () => {
 });
 
 import { Shown } from "../ui/shown";
-import { forgetAskDraft } from "./drafts";
+import { forgetAskDraft, setAskDraft } from "./drafts";
 import { createWorkRecord } from "./workRecord";
 import WorkQuestion from "./WorkQuestion";
 
@@ -598,6 +598,20 @@ describe("the answers from last time", () => {
     expect(selected(el, "ask-model")).toEqual([]);
     press(el, "conductor-ask-submit");
     expect(sent()).toEqual({ "ask-model": { typed: "opus-4.9" } });
+  });
+
+  it("sends nothing for a mode field the draft holds as cleared", () => {
+    setWorks(earlier());
+    const el = mount(workOf("now", [modeAsked("ask-mode")]));
+    flush();
+    expect(selected(el, "ask-mode")).toEqual(["trivial"]);
+
+    // An entry of no values is not untouched: nothing is drawn selected, so
+    // nothing may be sent — the default must not come back under the press.
+    setAskDraft(ASK, "ask-mode", []);
+    flush();
+    expect(selected(el, "ask-mode")).toEqual([]);
+    expect(submit(el).disabled).toBe(true);
   });
 
   it("offers no box at all for a question answered in kolu's own words", () => {
