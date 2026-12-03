@@ -86,7 +86,6 @@ import {
   memory_1_63_0,
   memoryProposalRows_1_63_0,
   memberRemembersItsKaval_1_71_0,
-  memberCutForBranchStores_1_73_0,
   memberRemembersTheCut_1_70_0,
   moveKeptFiles_1_53_0,
   ownDecisionsSayRead_1_72_0,
@@ -4164,7 +4163,7 @@ describe("the 1.70.0 rung — a member remembers what its agent was doing when i
       migrations: CONF_MIGRATIONS as never,
     });
     const members = readJson(store.path).members;
-    // Walked to the head: 1.70.0, 1.71.0 and this branch's 1.72.0 and 1.73.0.
+    // Walked to the head: 1.70.0, 1.71.0 and 1.72.0.
     expect(members).toEqual({
       "local/t1": row({ ...OLD_WATCH, cut: null, kaval: null }),
     });
@@ -4229,76 +4228,6 @@ describe("the 1.71.0 rung — a member remembers which kaval it ran under", () =
     const members = readJson(store.path).members;
     expect(members).toEqual({
       "local/t1": row({ ...WATCH_1_70_0, kaval: null }),
-    });
-    expect(
-      Result.isSuccess(
-        Schema.decodeUnknownResult(PersistedMembersSchema)(members),
-      ),
-    ).toBe(true);
-  });
-});
-
-describe("the 1.73.0 rung — a store this branch's 1.70.0 stamped gets master's member cut", () => {
-  const row = (watch: Record<string, unknown>) => ({
-    work: "w1",
-    role: "implementor",
-    joinedAt: "2026-12-01T00:00:00.000Z",
-    watch,
-  });
-  /** A member as this branch's pre-merge 1.70.0 wrote it: no `cut`, because
-   *  master's 1.70.0 rung never ran on that store. */
-  const BRANCH_WATCH = {
-    name: "fix the parser",
-    agent: "claude-code",
-    told: "asleep",
-    joined: "created",
-    spoken: true,
-    ran: false,
-  };
-
-  it("fills `cut: null` where it is missing, and changes nothing else", () => {
-    const conf = makeStore({
-      members: {
-        "local/t1": row(BRANCH_WATCH),
-        "local/t2": row({ ...BRANCH_WATCH, cut: "idle" }),
-      },
-    });
-    memberCutForBranchStores_1_73_0(conf as never);
-    expect(conf.get("members")).toEqual({
-      "local/t1": row({ ...BRANCH_WATCH, cut: null }),
-      "local/t2": row({ ...BRANCH_WATCH, cut: "idle" }),
-    });
-    const once = conf.get("members");
-    memberCutForBranchStores_1_73_0(conf as never);
-    expect(conf.get("members")).toEqual(once);
-  });
-
-  it("takes a store this branch's 1.70.0 stamped to the head", () => {
-    const dir = mkdtempSync(join(tmpdir(), "kolu-branch-store-"));
-    dirs.push(dir);
-    writeFileSync(
-      join(dir, "config.json"),
-      JSON.stringify({
-        preferences: DEFAULT_PREFERENCES,
-        hosts: [],
-        viewerMode: "dark",
-        works: {},
-        members: { "local/t1": row(BRANCH_WATCH) },
-        workCodeViews: {},
-        __internal__: { migrations: { version: "1.70.0" } },
-      }),
-    );
-    const store = new Conf<Record<string, unknown>>({
-      cwd: dir,
-      projectVersion: SCHEMA_VERSION,
-      defaults: CONF_DEFAULTS as unknown as Record<string, unknown>,
-      migrations: CONF_MIGRATIONS as never,
-    });
-    const members = readJson(store.path).members;
-    // Master's 1.71.0 adds `kaval`; the healing rung adds the `cut` its own
-    // 1.70.0 skipped.
-    expect(members).toEqual({
-      "local/t1": row({ ...BRANCH_WATCH, cut: null, kaval: null }),
     });
     expect(
       Result.isSuccess(
@@ -4501,20 +4430,20 @@ describe("the 1.72.0 rung — a decision made for the human says whether it was 
     expect(JSON.stringify(conf.get("works"))).toBe(once);
   });
 
-  /** A REAL STORE STAMPED 1.69.0 — the version before this rung — reopened at
+  /** A REAL STORE STAMPED 1.71.0 — the version before this rung — reopened at
    *  the live head through the SHIPPED ladder. */
   const walk = (works: Record<string, unknown>): Record<string, unknown> => {
     const dir = mkdtempSync(join(tmpdir(), "kolu-decided-read-"));
     dirs.push(dir);
     writeFileSync(
       join(dir, "config.json"),
-      JSON.stringify(configAt(works, "1.69.0")),
+      JSON.stringify(configAt(works, "1.71.0")),
     );
     openAt(dir, SCHEMA_VERSION, CONF_MIGRATIONS);
     return readJson(join(dir, "config.json")).works as Record<string, unknown>;
   };
 
-  it("is walked by the real ladder from a 1.69.0 store, and head decodes what it wrote", () => {
+  it("is walked by the real ladder from a 1.71.0 store, and head decodes what it wrote", () => {
     const works = walk(savedBeforeTheRung());
     expect(reads(works)).toEqual([
       ["away-open", { kind: "unread" }],
@@ -4529,9 +4458,7 @@ describe("the 1.72.0 rung — a decision made for the human says whether it was 
   /** THIS RELEASE'S LADDER LESS THIS BRANCH'S STEPS — what the release
    *  before this branch ships (master, at 1.71.0). */
   const LADDER_1_71_0 = Object.fromEntries(
-    Object.entries(CONF_MIGRATIONS).filter(
-      ([version]) => version !== "1.72.0" && version !== "1.73.0",
-    ),
+    Object.entries(CONF_MIGRATIONS).filter(([version]) => version !== "1.72.0"),
   ) as typeof CONF_MIGRATIONS;
 
   const stampOf = (config: Record<string, unknown>): unknown =>
@@ -4607,7 +4534,7 @@ describe("the 1.72.0 rung — a decision made for the human says whether it was 
       JSON.stringify(configAt(savedBeforeTheRung(), "1.69.0")),
     );
 
-    // THIS BUILD OPENS THE STORE: the 1.70.0 step runs and marks every saved
+    // THIS BUILD OPENS THE STORE: the 1.72.0 step runs and marks every saved
     // decision unread.
     const head = openAt(dir, SCHEMA_VERSION, CONF_MIGRATIONS);
     expect(stampOf(readJson(file))).toBe(SCHEMA_VERSION);

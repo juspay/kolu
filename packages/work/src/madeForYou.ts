@@ -18,7 +18,7 @@
  * The human's read mark rides on the decision itself, at its source
  * (`./schema.ts`'s `ReadSchema`), so every device reads the one value off
  * the work and only the human ever sets it. Decisions saved before kolu kept
- * the mark start unread (the 1.70.0 rung).
+ * the mark start unread (the 1.72.0 rung).
  */
 
 import { Option } from "effect";

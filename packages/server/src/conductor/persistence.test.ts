@@ -168,10 +168,9 @@ const OTHER_KEY = {
  * holds each work from then on; 1.68.0 takes a work's facts off its
  * members; 1.69.0 gives every saved Away an end; 1.70.0 lets a member
  * remember what its agent was doing when its terminal went; 1.71.0 which
- * kaval it ran under; 1.72.0 gives every decision the Conductor made for
- * the human a read mark; and 1.73.0 gives a store this branch's earlier
- * builds stamped 1.70.0 master's member `cut`. */
-const STATE_SCHEMA_VERSION = "1.73.0";
+ * kaval it ran under; and 1.72.0 gives every decision the Conductor made for
+ * the human a read mark. */
+const STATE_SCHEMA_VERSION = "1.72.0";
 
 const log = {
   debug() {},

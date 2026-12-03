@@ -2776,9 +2776,7 @@ const UNREAD_1_72_0 = { kind: "unread" } as const;
  *  walked, because the ones kolu keeps are still read. Everything else is
  *  walked past unchanged — a value this rung does not know, a setup decision
  *  (kolu's `on-green` hand-over, which was never an item), and a decision
- *  that already carries `read` — so a rung run twice changes nothing. A
- *  store that ran this branch's earlier builds, when the same step was
- *  numbered 1.70.0, already carries the marks and is left as it stands.
+ *  that already carries `read` — so a rung run twice changes nothing.
  *  `works` is written only when something moved. Only `works` moves; the
  *  transcript file is untouched, so TRANSCRIPT_FILE_VERSION stays at 1.63.0.
  *  Exported for `stateMigration.test.ts`. */
@@ -2819,38 +2817,6 @@ export function ownDecisionsSayRead_1_72_0(store: Conf<PersistedState>): void {
     next[id] = { ...work, decisions: nextDecisions };
   }
   if (changed) store.set("works", next as unknown as PersistedState["works"]);
-}
-
-/** The 1.73.0 rung — A STORE THIS BRANCH'S EARLIER BUILDS STAMPED 1.70.0
- *  GETS MASTER'S MEMBER CUT. Before the merge, this branch's read-mark step
- *  WAS 1.70.0; a store that ran one of those builds is stamped 1.70.0, so
- *  master's own 1.70.0 rung (`memberRemembersTheCut_1_70_0`) never runs on
- *  it and its saved members lack the required `cut`. This rung fills
- *  `cut: null` exactly where that rung would have, and walks every other
- *  store past unchanged: one written by a build without this branch ran the
- *  member rung already and carries `cut`. `kaval` needs no repair — master's
- *  1.71.0 runs on such a store. Only `members` moves; the transcript file is
- *  untouched, so TRANSCRIPT_FILE_VERSION stays at 1.63.0. Exported for
- *  `stateMigration.test.ts`. */
-export function memberCutForBranchStores_1_73_0(
-  store: Conf<PersistedState>,
-): void {
-  const members = recordOf(store.get("members"));
-  if (members === null) return;
-  let changed = false;
-  const next: Record<string, unknown> = {};
-  for (const [ref, value] of Object.entries(members)) {
-    const member = recordOf(value);
-    const watch = recordOf(member?.watch);
-    if (member === null || watch === null || "cut" in watch) {
-      next[ref] = value;
-      continue;
-    }
-    next[ref] = { ...member, watch: { ...watch, cut: null } };
-    changed = true;
-  }
-  if (changed)
-    store.set("members", next as unknown as PersistedState["members"]);
 }
 
 /** The migration ladder — hoisted so {@link decodeStateBackup}'s scratch
@@ -3653,15 +3619,7 @@ export const CONF_MIGRATIONS = {
   "1.71.0": memberRemembersItsKaval_1_71_0,
   // A DECISION MADE FOR THE HUMAN SAYS WHETHER THEY HAVE READ IT: every
   // question about a work answered `from: "away"` gains `read: unread`
-  // (`ownDecisionsSayRead_1_72_0`; the same step was 1.70.0 on this
-  // branch's earlier builds, and a store from one already carries the
-  // marks). The transcript file is untouched, so TRANSCRIPT_FILE_VERSION
-  // stays at 1.63.0.
+  // (`ownDecisionsSayRead_1_72_0`). The transcript file is untouched, so
+  // TRANSCRIPT_FILE_VERSION stays at 1.63.0.
   "1.72.0": ownDecisionsSayRead_1_72_0,
-  // A STORE THIS BRANCH'S EARLIER BUILDS STAMPED 1.70.0 GETS MASTER'S MEMBER
-  // CUT: that branch's read-mark step was 1.70.0, so master's own 1.70.0
-  // rung never ran on such a store and its members lack `cut`
-  // (`memberCutForBranchStores_1_73_0`). The transcript file is untouched,
-  // so TRANSCRIPT_FILE_VERSION stays at 1.63.0.
-  "1.73.0": memberCutForBranchStores_1_73_0,
 };
