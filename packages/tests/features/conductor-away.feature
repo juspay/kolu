@@ -61,6 +61,7 @@ Feature: Away — the Conductor decides what it can while you are gone
     And the away summary should say "Retry strategy"
     And the away summary should say "back off"
     And the away summary should say "The plan names no limit."
+    And the away summary should say "Decided for you"
     And the away summary should say "Waiting on you"
     And the away summary should say "Did the deploy trial pass on your device?"
     And there should be no page errors
@@ -74,6 +75,40 @@ Feature: Away — the Conductor decides what it can while you are gone
     Then the chat should show kolu's notice saying "kolu declined the question the Conductor asked"
     And the conductor should not be asking
     And the conductor tab should show no badge
+    And there should be no page errors
+
+  Scenario: What the Conductor decided is listed for you to read back, and the mark stays
+    # THE OTHER HALF OF THE SUMMARY: every decision the Conductor made in your
+    # place is a row on the works board, unread until you say so. The mark is
+    # kept with the work's own record, so a reload reads the same answer — and
+    # only you set it.
+    Given a repo for the work
+    When I ask the conductor to open the work "a sleepy refactor"
+    And I answer the work's question with "hand-over" in the chat
+    And I turn Away on
+    And I send the conductor the prompt "ask what it can decide"
+    And I open the work column
+    Then the Decided-for-you list should show "Retry strategy" to read
+    And the conductor tab should say 1 to read
+    And I capture the conductor's "conductor tab" as "pr2470-conductor-to-read"
+    And I open the decided row "Retry strategy"
+    And I capture the conductor's "decided for you" as "pr2470-decided-row-open"
+    When I open the work card
+    And I open the work's details
+    And I capture the conductor's "work card" as "pr2470-card-decided"
+    When I go back to all work
+    And I mark "Retry strategy" read
+    Then the Decided-for-you list should have nothing to read
+    And the conductor tab should show no to-read mark
+    And I capture the conductor's "decided for you" as "pr2470-decided-read"
+    When I reload the page and wait for ready
+    And I enter conductor mode
+    And I open the work column
+    Then the Decided-for-you list should have nothing to read
+    When I send the conductor the prompt "ask what it can decide"
+    And I open the read decisions
+    Then the Decided-for-you list should show "Retry strategy" to read
+    And I capture the conductor's "decided for you" as "pr2470-decided-two-rows"
     And there should be no page errors
 
   Scenario: A decision made while away hands the pull request over, and the card says kolu set it

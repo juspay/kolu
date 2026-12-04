@@ -172,6 +172,7 @@ import {
   type ModelChoices,
   keysToAsk,
   koluKeysOf,
+  markOwnDecisions,
   missingSetup,
   modeOf,
   modelHarnessesOf,
@@ -526,6 +527,17 @@ export interface ConductorHost {
   /** ... and bring one back: Ended → Open, decisions and timeline kept —
    *  refused (`branch-open`) while another work is open on its branch. */
   readonly reopenWork: (work: WorkId) => void;
+  /** MARK THE DECISIONS THE CONDUCTOR MADE FOR THE HUMAN READ, or unread
+   *  again — on a work in progress or an ended one. The mark lives on the
+   *  decision in the work's own record, so every device reads the one value;
+   *  nothing is sent to the agent, no event is appended and nobody is woken.
+   *  Refused (`not-decided-for-you`) when an id names no decision the
+   *  Conductor made, so a stray id cannot half-apply a mark. */
+  readonly markDecisions: (
+    work: WorkId,
+    decisions: ReadonlyArray<string>,
+    to: "read" | "unread",
+  ) => void;
   /** RE-KEY A BRANCH WORK TO THE ROOT GIT NAMED, and carry everything that
    *  names it along: the work store's re-key (members, Code view, live PR,
    *  kept files), the conversation's rows that name the work, and the news
@@ -2924,6 +2936,30 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
       remembered();
       works.reopen(id);
       publishState();
+    },
+    markDecisions: (id, decisions, to) => {
+      remembered();
+      const found = works.get(id);
+      if (Option.isNone(found))
+        throw new WorkRefusal(
+          "unknown-work",
+          `There is no piece of work called ${JSON.stringify(id)} — read the \`works\` resource for the ones kolu is keeping.`,
+        );
+      const marked = markOwnDecisions(found.value, {
+        decisions,
+        to,
+        at: nowIso(),
+      });
+      if (marked.kind === "refused")
+        throw new WorkRefusal(
+          "not-decided-for-you",
+          `«${found.value.title}» has no decision made for you with the id ${marked.decisions.map((one) => JSON.stringify(one)).join(", ")} — only a question the Conductor answered while you were away can be marked read.`,
+        );
+      // Nothing moved: the same work comes back, and writing it again would
+      // be a save with nothing in it.
+      if (marked.work === found.value) return;
+      works.save(id, marked.work);
+      works.changed();
     },
     rekeyWork: (id, root) => {
       remembered();

@@ -58,6 +58,7 @@ import {
   oneLine,
   otherDecisions,
   outcomeWords,
+  whenOf,
   repoName,
   SETUP_ROWS,
   setupLine,
@@ -115,7 +116,8 @@ const asked = (
 });
 
 /** ... answered, with what was SAID: a sum with no "answered with nothing"
- *  arm, which is the whole point of this round. */
+ *  arm, which is the whole point of this round. The Conductor's own answer
+ *  carries `read`; a person's has nothing to read. */
 const said = (
   value: Said,
   over: Parameters<typeof asked>[0] = {},
@@ -123,7 +125,16 @@ const said = (
 ): Settled => ({
   ...asked(over),
   kind: "settled",
-  answer: { how: "answered", at: AT, from, said: value },
+  answer:
+    from === "away"
+      ? {
+          how: "answered",
+          at: AT,
+          from,
+          said: value,
+          read: { kind: "unread" },
+        }
+      : { how: "answered", at: AT, from, said: value },
 });
 
 const picked = (
@@ -1455,12 +1466,17 @@ describe("a decision the Conductor made while you were away", () => {
     );
   });
 
-  it("carries `away` on the card's row, with the answer as recorded", () => {
+  it("carries `away` on the decision's row, and keeps it out of the card's other rows", () => {
     const row = decisionRows(night).find((one) => one.topic.kind === "work");
     expect(row?.from).toEqual(Option.some("away"));
     expect(row?.label).toBe("Plan approval");
     expect(answerWords(own)).toBe(
       "Approve · It covers every point of the request.",
+    );
+    // ... and the card's own list is the person's decisions: the Conductor's
+    // are drawn in the “Decided for you” section, so nothing is drawn twice.
+    expect(otherDecisions(night).map((one) => one.label)).not.toContain(
+      "Plan approval",
     );
   });
 
@@ -1497,5 +1513,33 @@ describe("a decision the Conductor made while you were away", () => {
       (one) => one.key === "on-green",
     );
     expect(chosen?.setByKolu).toEqual(Option.none());
+  });
+});
+
+describe("when a decision was made", () => {
+  const now = new Date(2026, 11, 5, 9, 0, 0);
+  const at = (
+    year: number,
+    month: number,
+    day: number,
+    hour: number,
+    minute: number,
+  ): string => new Date(year, month, day, hour, minute).toISOString();
+
+  it("says today, yesterday, the weekday, then the date", () => {
+    expect(whenOf(at(2026, 11, 5, 3, 5), now)).toBe("today 03:05");
+    expect(whenOf(at(2026, 11, 4, 23, 58), now)).toBe("yesterday 23:58");
+    // The rest of the week is a weekday, in English whatever the machine's
+    // language is.
+    expect(whenOf(at(2026, 11, 3, 22, 15), now)).toBe("Thursday 22:15");
+    // SIX days back is still inside the week...
+    expect(whenOf(at(2026, 10, 29, 22, 15), now)).toBe("Sunday 22:15");
+    // ... and SEVEN days back is a date: a bare weekday there would be read
+    // as last week's, and kolu keeps weeks of finished works.
+    expect(whenOf(at(2026, 10, 28, 22, 15), now)).toBe("28 November 22:15");
+    // The year is said when it is not this one.
+    expect(whenOf(at(2025, 11, 31, 22, 15), now)).toBe(
+      "31 December 2025 22:15",
+    );
   });
 });

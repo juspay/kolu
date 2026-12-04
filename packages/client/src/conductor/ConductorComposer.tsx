@@ -60,7 +60,7 @@ import {
   offerCompletionOpen,
   sendableAttachments,
   setComposerText,
-  welcomeAsk,
+  composerDraftRequest,
 } from "./drafts";
 import {
   armedMentions,
@@ -263,11 +263,11 @@ const ConductorComposer: Component<{
     box.focus();
   };
 
-  // THE WELCOME'S EXAMPLE — its request is answered HERE, where the box and
+  // A REQUEST TO PUT A DRAFT IN THE BOX — answered HERE, where the box and
   // its caret live: `write` sets the draft, the caret and the focus together,
   // so the caret cannot be left stale by a caller that only knew the text.
   createEffect(
-    () => welcomeAsk(),
+    () => composerDraftRequest(),
     (ask) => {
       if (ask === null) return;
       write(ask.text, ask.text.length);

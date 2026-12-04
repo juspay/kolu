@@ -181,6 +181,7 @@ describe("a decided question while away", () => {
             picked: ["Approve"],
             text: "It covers the request.",
           },
+          read: { kind: "unread" },
         },
       }),
     ]);

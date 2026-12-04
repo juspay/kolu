@@ -2764,6 +2764,61 @@ export function memberRemembersItsKaval_1_71_0(
     store.set("members", next as unknown as PersistedState["members"]);
 }
 
+/** What {@link ownDecisionsSayRead_1_72_0} writes — frozen under this rung's
+ *  own number, so the live schema moving never changes what it wrote. */
+const UNREAD_1_72_0 = { kind: "unread" } as const;
+
+/** The 1.72.0 rung — A DECISION MADE FOR THE HUMAN SAYS WHETHER THEY HAVE
+ *  READ IT. Every decision a question about the work was answered `from:
+ *  "away"` gains `read: { kind: "unread" }` ({@link UNREAD_1_72_0}): a
+ *  decision saved before kolu kept the mark has not been read back, and the
+ *  rung never guesses a time. Works in progress and finished works alike are
+ *  walked, because the ones kolu keeps are still read. Everything else is
+ *  walked past unchanged — a value this rung does not know, a setup decision
+ *  (kolu's `on-green` hand-over, which was never an item), and a decision
+ *  that already carries `read` — so a rung run twice changes nothing.
+ *  `works` is written only when something moved. Only `works` moves; the
+ *  transcript file is untouched, so TRANSCRIPT_FILE_VERSION stays at 1.63.0.
+ *  Exported for `stateMigration.test.ts`. */
+export function ownDecisionsSayRead_1_72_0(store: Conf<PersistedState>): void {
+  const works = recordOf(store.get("works"));
+  if (works === null) return;
+  let changed = false;
+  const next: Record<string, unknown> = {};
+  for (const [id, value] of Object.entries(works)) {
+    const work = recordOf(value);
+    const decisions = Array.isArray(work?.decisions) ? work.decisions : null;
+    if (work === null || decisions === null) {
+      next[id] = value;
+      continue;
+    }
+    let moved = false;
+    const nextDecisions = decisions.map((decision: unknown) => {
+      const one = recordOf(decision);
+      const answer = recordOf(one?.answer);
+      if (
+        one === null ||
+        one.topic !== "work" ||
+        one.kind !== "settled" ||
+        answer === null ||
+        answer.how !== "answered" ||
+        answer.from !== "away" ||
+        "read" in answer
+      )
+        return decision;
+      moved = true;
+      return { ...one, answer: { ...answer, read: { ...UNREAD_1_72_0 } } };
+    });
+    if (!moved) {
+      next[id] = value;
+      continue;
+    }
+    changed = true;
+    next[id] = { ...work, decisions: nextDecisions };
+  }
+  if (changed) store.set("works", next as unknown as PersistedState["works"]);
+}
+
 /** The migration ladder — hoisted so {@link decodeStateBackup}'s scratch
  *  store walks the REAL ladder on a backup snapshot (which may predate any
  *  rung), never a parallel re-implementation of it. */
@@ -3562,4 +3617,9 @@ export const CONF_MIGRATIONS = {
   // gains `kaval: null` (`memberRemembersItsKaval_1_71_0`). The transcript
   // file is untouched, so TRANSCRIPT_FILE_VERSION stays at 1.63.0.
   "1.71.0": memberRemembersItsKaval_1_71_0,
+  // A DECISION MADE FOR THE HUMAN SAYS WHETHER THEY HAVE READ IT: every
+  // question about a work answered `from: "away"` gains `read: unread`
+  // (`ownDecisionsSayRead_1_72_0`). The transcript file is untouched, so
+  // TRANSCRIPT_FILE_VERSION stays at 1.63.0.
+  "1.72.0": ownDecisionsSayRead_1_72_0,
 };

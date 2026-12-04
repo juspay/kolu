@@ -5710,6 +5710,95 @@ Then(
   },
 );
 
+/** WHAT WAS DECIDED FOR YOU, on the works board — the unread row, named by
+ *  its words. The list is the one reading every face takes, and nothing is
+ *  graded or cut, so a decision made while away is a row to read back. */
+Then(
+  "the Decided-for-you list should show {string} to read",
+  async function (this: KoluWorld, text: string) {
+    await waitForAtLeastOne(
+      this,
+      `${WORK_COLUMN} [data-testid="decided-for-you"] [data-testid="decided-row"][data-unread="true"]:has-text(${JSON.stringify(text)})`,
+    );
+  },
+);
+
+Then(
+  "the Decided-for-you list should have nothing to read",
+  async function (this: KoluWorld) {
+    await waitForAtLeastOne(
+      this,
+      `${WORK_COLUMN} [data-testid="decided-nothing-to-read"]`,
+    );
+    await waitForCount(
+      this,
+      `${WORK_COLUMN} [data-testid="decided-row"][data-unread="true"]`,
+      0,
+    );
+  },
+);
+
+/** THE DECIDED ROW THAT SAYS `text` — on the board's group or the work's own
+ *  card, whichever is in front. */
+const decidedRow = (world: KoluWorld, text: string) =>
+  world.page
+    .locator(
+      `${WORK_COLUMN} [data-testid="decided-row"]:has-text(${JSON.stringify(text)})`,
+    )
+    .first();
+
+/** THE HUMAN'S MARK — pressed on the row that says `text`, and nothing is
+ *  sent to the agent: the mark moves the work's own record. */
+When("I mark {string} read", async function (this: KoluWorld, text: string) {
+  await decidedRow(this, text).locator('[data-testid="decided-read"]').click();
+});
+
+/** A ROW OPENED — the whole question, the options, and the hand-over it
+ *  caused, where the row was. */
+When(
+  "I open the decided row {string}",
+  async function (this: KoluWorld, text: string) {
+    await decidedRow(this, text).locator("button[aria-expanded]").click();
+  },
+);
+
+When("I open the read decisions", async function (this: KoluWorld) {
+  const fold = this.page.locator(
+    `${WORK_COLUMN} [data-testid="decided-read-fold"][aria-expanded="false"]`,
+  );
+  if ((await fold.count()) > 0) await fold.click();
+});
+
+/** BACK TO THE BOARD — the works column's own way back while a work is
+ *  picked. */
+When("I go back to all work", async function (this: KoluWorld) {
+  const back = this.page.locator(`${WORK_COLUMN} ${ALL_WORK}`);
+  if ((await back.count()) > 0) await back.click();
+});
+
+When("I open the work's details", async function (this: KoluWorld) {
+  await openWorkDetails(this);
+});
+
+/** THE QUIET COUNT on the Conductor's tab — outlined and neutral, never the
+ *  needs-you violet: nothing waits on you, there is something to read. */
+Then(
+  "the conductor tab should say {int} to read",
+  async function (this: KoluWorld, count: number) {
+    await waitForAtLeastOne(
+      this,
+      `${TAB} [data-testid="conductor-to-read"]:has-text("${count} to read")`,
+    );
+  },
+);
+
+Then(
+  "the conductor tab should show no to-read mark",
+  async function (this: KoluWorld) {
+    await waitForCount(this, `${TAB} [data-testid="conductor-to-read"]`, 0);
+  },
+);
+
 /** A HELD QUESTION REACHES YOU EXACTLY AS ONE DOES TODAY: the form stands in
  *  the chat where it was asked, headed by the words the Conductor used. */
 Then(
@@ -5724,18 +5813,30 @@ Then(
 );
 
 /** A DECISION THE CONDUCTOR MADE ITSELF: recorded like any other, but
- *  sourced `away` and wearing the tag that says so, so a person reading the
- *  card months later knows nobody was asked. */
+ *  sourced `away`, so it is drawn in the card's own “Decided for you”
+ *  section — every one, unread first, never cut to the latest three. A person
+ *  reading the card months later knows nobody was asked. */
 Then(
   "the work's decisions should include {string} decided while away",
   async function (this: KoluWorld, text: string) {
-    await waitForDecision(this, text, '[data-from="away"]', "while away");
-    await waitForDecision(
-      this,
-      "decided while away",
-      '[data-from="away"]',
-      "while away",
-    );
+    const putBack = await pickToRead(this);
+    await pollFor({
+      observe: async () =>
+        this.page
+          .locator(`${WORK_COLUMN} [data-testid="decided-row"]`)
+          .evaluateAll((all) =>
+            all.map((one) =>
+              (one.textContent ?? "").replace(/\s+/g, " ").trim(),
+            ),
+          ),
+      isDone: (read) => read.some((one) => one.includes(text)),
+      timeoutMs: POLL_TIMEOUT,
+      onTimeout: (read, ms) =>
+        new Error(
+          `no decision made for you reads ${JSON.stringify(text)} after ${ms}ms; the card holds ${JSON.stringify(read)}`,
+        ),
+    });
+    await putBack();
   },
 );
 

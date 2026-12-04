@@ -160,6 +160,10 @@ Going the other way is manual, because the takeover logic exists only in the
 newer binary. An older kolu meets the new daemon's socket, fails to speak its
 protocol, and refuses, so you clear the way yourself.
 
+Rolling back is safe for the works. An older release has no read mark, so
+when you return to the newer one, decisions on any work the older release
+saved read as unread again; a work it never saved keeps its marks.
+
 <Steps>
 
 1. **Stop the stack** with the procedure above, SIGTERM and all. The final

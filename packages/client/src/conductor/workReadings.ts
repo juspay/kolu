@@ -37,7 +37,9 @@ import {
   isAbout,
   isCheckEvent,
   isOnGreen,
+  isOwnDecision,
   isSettled,
+  type MadeForYou,
   type Membership,
   type NeedsYou,
   type OnGreen,
@@ -1163,10 +1165,21 @@ export function setupLine(work: Work): ReadonlyArray<SetupPart> {
 }
 
 /** EVERY OTHER DECISION — the questions put about the work, in the order
- *  they were put. A card shows the latest three. */
+ *  they were put, leaving out the ones the Conductor decided itself: those
+ *  are the card's “Decided for you” section, which lists every one (and says
+ *  whether it has been read). A card shows the latest three of these. */
 export function otherDecisions(work: Work): ReadonlyArray<DecisionRow> {
-  return decisionRows(work).filter((row) => row.topic.kind === "work");
+  return decisionRows(work).filter(
+    (row) => row.topic.kind === "work" && !row.decisions.some(isOwnDecision),
+  );
 }
+
+/** TWO READINGS OF ONE DECIDED ITEM are the same when they say the same thing
+ *  — the read mark, the work's standing and the picks included — so a work's
+ *  row memo holds its answer and the join beside it does not re-publish for a
+ *  record that moved elsewhere. */
+export const sameMadeForYou = (a: MadeForYou, b: MadeForYou): boolean =>
+  JSON.stringify(a) === JSON.stringify(b);
 
 /** The hour and minute an event or a decision carries — the one clock
  *  format a card speaks. */
@@ -1176,6 +1189,54 @@ export const clockOf = (at: string): string =>
     minute: "2-digit",
     hourCycle: "h23",
   });
+
+/** THE DAY NAMES A ROW SAYS, pinned to English: the browser's own language
+ *  would put the weekday in one language and "today" in another, and a row
+ *  must read in one. */
+const WEEKDAYS = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+] as const;
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+] as const;
+
+/** WHEN A DECISION WAS MADE, as the list says it: the clock alone for today,
+ *  **yesterday** for the day before, the weekday for the rest of the week,
+ *  and from seven days back the date — day and month, and the year when it
+ *  is not this one. kolu keeps twenty finished works, so the list spans
+ *  weeks, and a bare weekday would be read as last week's. `now` is the
+ *  caller's clock, so the reading is tested by handing it one. */
+export function whenOf(at: string, now: Date): string {
+  const then = new Date(at);
+  const dayOf = (one: Date): number =>
+    new Date(one.getFullYear(), one.getMonth(), one.getDate()).getTime();
+  const days = Math.round((dayOf(now) - dayOf(then)) / 86_400_000);
+  const clock = clockOf(at);
+  if (days <= 0) return `today ${clock}`;
+  if (days === 1) return `yesterday ${clock}`;
+  if (days < 7) return `${WEEKDAYS[then.getDay()] ?? ""} ${clock}`;
+  const date = `${then.getDate()} ${MONTHS[then.getMonth()] ?? ""}${
+    then.getFullYear() === now.getFullYear() ? "" : ` ${then.getFullYear()}`
+  }`;
+  return `${date} ${clock}`;
+}
 
 /** WHAT A MEMBER RUNS, for its row — `omp/Opus 5.5`. The harness is the one
  *  the setup chose for its role, else the agent kolu sees in the terminal;

@@ -24,7 +24,7 @@ import { createSharedRoot } from "../createSharedRoot";
 import { sameFields } from "../sameItems";
 import { app } from "../wire";
 import { useMemoryNeed } from "./memory/useMemory";
-import { useNeedsYou } from "./useWorks";
+import { useNeedsYou, useUnreadDecisions } from "./useWorks";
 import { waitingCount } from "./workReadings";
 
 /** The cell exactly as it arrived — `undefined` until kolu-server's first
@@ -125,11 +125,18 @@ export const useConductorBadge = createSharedRoot(() => {
   const facts = useConductorFacts();
   const needs = useNeedsYou();
   const memory = useMemoryNeed();
+  const unread = useUnreadDecisions();
   return {
     /** How many things are waiting on the human. */
     waiting: createMemo(
       () => waitingCount(needs(), facts().openAsks, memory()),
       { name: "conductorBadge.waiting" },
     ),
+    /** How many decisions made for the human they have not read yet — a
+     *  QUIET count, never the violet one: nothing is waiting on them, it is
+     *  something to read back. */
+    toRead: createMemo(() => unread().length, {
+      name: "conductorBadge.toRead",
+    }),
   };
 });

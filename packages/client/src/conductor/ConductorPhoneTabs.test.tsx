@@ -22,7 +22,13 @@ const AT = "2026-11-16T01:00:00.000Z";
 const needs = vi.hoisted((): { value: Accessor<ReadonlyArray<NeedsYou>> } => ({
   value: () => [],
 }));
-vi.mock("./useWorks", () => ({ useNeedsYou: () => needs.value }));
+const unread = vi.hoisted((): { value: Accessor<ReadonlyArray<unknown>> } => ({
+  value: () => [],
+}));
+vi.mock("./useWorks", () => ({
+  useNeedsYou: () => needs.value,
+  useUnreadDecisions: () => unread.value,
+}));
 // Nothing is proposed, so the Chat tab counts nothing: the Work tab's count
 // is what moves here.
 vi.mock("./memory/useMemory", () => ({ useMemoryNeed: () => () => undefined }));
@@ -49,6 +55,7 @@ afterEach(() => {
   dispose = undefined;
   root = undefined;
   setPhoneView("work");
+  unread.value = () => [];
 });
 
 const findings = (): ReadonlyArray<string> =>
@@ -92,5 +99,36 @@ describe("the phone's two tabs", () => {
     );
     expect(badge?.textContent).toBe("1");
     expect(findings()).toEqual([]);
+  });
+
+  it("wears the Work tab's to-read mark, and nothing at zero", () => {
+    const mount = (): HTMLElement => {
+      root = document.createElement("div");
+      document.body.append(root);
+      const el = root;
+      dispose = render(() => <ConductorPhoneTabs />, root);
+      flush();
+      return el;
+    };
+    unread.value = () => [{}, {}];
+    const el = mount();
+    const mark = el.querySelector<HTMLElement>(
+      '[data-testid="conductor-phone-to-read"]',
+    );
+    expect(mark?.textContent).toBe("2 to read");
+    // The WORK tab's — not the Chat tab's.
+    expect(mark?.closest('[data-tab="work"]')).not.toBeNull();
+    expect(
+      el.querySelector(
+        '[data-tab="chat"] [data-testid="conductor-phone-to-read"]',
+      ),
+    ).toBeNull();
+    // AT ZERO, absent rather than an empty capsule.
+    dispose?.();
+    root?.remove();
+    unread.value = () => [];
+    expect(
+      mount().querySelector('[data-testid="conductor-phone-to-read"]'),
+    ).toBeNull();
   });
 });

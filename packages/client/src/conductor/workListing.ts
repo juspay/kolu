@@ -179,13 +179,32 @@ export function cardShown(seq: number): void {
  *  row. The Conductor comes on screen, the reader gives way (the works are
  *  behind it), a phone shows its works (a desktop always does), and the work
  *  is picked and scrolled to — onto the question `ask` names, when one is
- *  given. */
-export function showWork(id: WorkId, ask: string | null = null): void {
+ *  given, and onto `view` when the caller knows which one it wants in front.
+ *  The view is part of the route so no caller has to remember to set it
+ *  AFTER the pick, which resets the choice. */
+export function showWork(
+  id: WorkId,
+  ask: string | null = null,
+  view?: PickedView,
+): void {
   asks += 1;
   const seq = asks;
   enterConductorMode();
   closeReader();
   setPhoneView("work");
   pickWork(id);
+  if (view !== undefined) setViewChoice(view);
   setWanted({ id, ask, seq });
+}
+
+/** A REQUEST TO BRING “DECIDED FOR YOU” INTO VIEW — a counter, so asking
+ *  twice scrolls twice. The board's own group answers it, because nothing
+ *  else knows where the group is; the request goes back to all the works
+ *  first, since a picked work takes the board down. */
+const [decidedWanted, setDecidedWanted] = createSignal(0);
+export { decidedWanted };
+
+export function showDecided(): void {
+  unpickWork();
+  setDecidedWanted((was) => was + 1);
 }

@@ -23,10 +23,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const cell = vi.hoisted(() => ({
   waiting: 0,
+  toRead: 0,
   away: null as { since: string; until: string; turnedAway: number } | null,
 }));
 vi.mock("./useConductorFacts", () => ({
-  useConductorBadge: () => ({ waiting: () => cell.waiting }),
+  useConductorBadge: () => ({
+    waiting: () => cell.waiting,
+    toRead: () => cell.toRead,
+  }),
   useConductorAway: () => () => cell.away,
 }));
 
@@ -38,6 +42,7 @@ let root: HTMLElement | undefined;
 
 beforeEach(() => {
   cell.waiting = 0;
+  cell.toRead = 0;
   cell.away = null;
   exitConductorMode();
 });
@@ -134,6 +139,18 @@ describe("the conductor's tab", () => {
     expect(badgeOf(el)?.dataset.asking).toBe("");
     // And the tab itself washes violet while it is not the current place.
     expect(entryOf(el).dataset.asking).toBe("");
+  });
+
+  it("carries a quiet to-read mark, and no violet badge, when only reading is left", () => {
+    cell.toRead = 3;
+    const el = mount();
+    const mark = el.querySelector<HTMLElement>(
+      '[data-testid="conductor-to-read"]',
+    );
+    expect(mark?.textContent).toBe("3 to read");
+    // NOT the needs-you badge: nothing is waiting on them, and the two marks
+    // are never one sum.
+    expect(badgeOf(el)).toBeNull();
   });
 
   it("never writes a host key — the selection is its own value", () => {
