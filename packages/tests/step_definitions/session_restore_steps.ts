@@ -270,7 +270,12 @@ Then(
       ({ selector, count }) =>
         document.querySelectorAll(selector).length === count,
       { selector: DOCK_ROW_SELECTOR, count: expected },
-      { timeout: 15000 },
+      // A DAEMON-DRIVEN WAIT, so it gets the daemon's budget: after a kaval
+      // restart the switcher is empty until padi has re-spawned the programs and
+      // the client's reseed lands. That is not a click's direct answer — the
+      // daemon's own wait allows 45s for a fresh spawn under CI load — and a
+      // fixed 15s here has already been outrun on a loaded shard.
+      { timeout: HYDRATION_TIMEOUT },
     );
     const actual = await entries.count();
     assert.strictEqual(

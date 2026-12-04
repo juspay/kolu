@@ -93,6 +93,7 @@ import {
   typeOnly,
 } from "./askForm";
 import { forgetAskDraft, setAskDraft, toggleAskDraft } from "./drafts";
+import QuestionBlock from "./QuestionBlock";
 import { openReader } from "./reader/useReader";
 import { sameFields } from "../sameItems";
 import { sameMembers } from "@kolu/surface/solid";
@@ -474,7 +475,7 @@ const WorkQuestion: Component<{
                 data-field={decision.id}
                 class="text-fg-2"
               >
-                <span class="font-mono text-[0.62rem] uppercase tracking-[0.1em] text-fg-3">
+                <span class="text-[0.66rem] text-fg-2">
                   {decisionLabel(decision)}
                 </span>
                 <span class="text-fg"> — {answerWords(decision)}</span>
@@ -486,11 +487,12 @@ const WorkQuestion: Component<{
 
       <Show when={!settled()}>
         <For each={fields()}>
-          {(field) => (
-            <fieldset class="mt-2" data-decision={field.decision.id}>
-              <legend class="font-mono text-[0.62rem] uppercase tracking-[0.1em] text-fg-3">
-                {field.decision.question}
-              </legend>
+          {(field, index) => (
+            <QuestionBlock
+              question={field.decision.question}
+              first={index() === 0}
+              decision={field.decision.id}
+            >
               {/* WHOSE QUESTION THIS IS, branched once: a decision is one
                   shape or the other for as long as it exists. */}
               {field.choice !== undefined ? (
@@ -531,7 +533,7 @@ const WorkQuestion: Component<{
                   </button>
                 )}
               </Show>
-            </fieldset>
+            </QuestionBlock>
           )}
         </For>
 

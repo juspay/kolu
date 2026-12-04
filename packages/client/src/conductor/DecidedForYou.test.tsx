@@ -205,22 +205,56 @@ describe("Decided for you", () => {
     expect(drained()).toEqual([]);
   });
 
-  it("opens a row to the whole question, the picked option and the hand-over", () => {
+  it("shows the selected decision's whole record beside the index", () => {
     const work = away(setUp("rename-the-badge", "merge"), [
       question("a", decide("Approve", "It covers the request.")),
     ]);
     reading.items = madeForYouOf(workIdOf(key("rename-the-badge")), work);
     const board = mount();
-    click(
-      board.querySelector('[data-testid="decided-row"] button[aria-expanded]'),
-    );
-    const detail = board.querySelector('[data-testid="decided-detail"]');
-    expect(detail?.textContent).toContain("Question a?");
-    expect(detail?.textContent).toContain("● Approve");
-    expect(detail?.textContent).toContain("picked by the Conductor");
-    expect(detail?.textContent).toContain(
+    const pane = board.querySelector('[data-testid="decided-pane"]');
+    expect(pane?.textContent).toContain("Question a?");
+    expect(pane?.textContent).toContain("● Approve");
+    expect(pane?.textContent).toContain("picked by the Conductor");
+    expect(pane?.textContent).toContain(
       "Because of this, kolu set the work to hand over on green",
     );
+    // The index is the scan; the record is there without a press.
+    expect(
+      board.querySelector('[data-testid="decided-row"]')?.textContent,
+    ).toContain("Approve");
+    expect(drained()).toEqual([]);
+  });
+
+  it("moves the record with the selection, by press and by arrow, and marks with r", () => {
+    const work = away(setUp("rename-the-badge", "hand-over"), [
+      question("a", decide("Approve", "It covers the request.")),
+      question("b", decide("Change it", "Too broad.")),
+    ]);
+    const id = workIdOf(key("rename-the-badge"));
+    reading.items = madeForYouOf(id, work);
+    const board = mount();
+    const pane = () => board.querySelector('[data-testid="decided-pane"]');
+    const row = (text: string): HTMLElement => {
+      const found = [
+        ...board.querySelectorAll<HTMLElement>('[data-testid="decided-row"]'),
+      ].find((one) => one.textContent?.includes(text));
+      if (found === undefined) throw new Error(`no row saying ${text}`);
+      return found;
+    };
+    expect(pane()?.textContent).toContain("Question a?");
+    click(row("Header b"));
+    expect(pane()?.textContent).toContain("Question b?");
+    expect(row("Header b").getAttribute("aria-current")).toBe("true");
+    row("Header b").dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }),
+    );
+    flush();
+    expect(pane()?.textContent).toContain("Question a?");
+    row("Header a").dispatchEvent(
+      new KeyboardEvent("keydown", { key: "r", bubbles: true }),
+    );
+    flush();
+    expect(verbs.markDecisions).toHaveBeenCalledWith(id, ["a"], "read");
     expect(drained()).toEqual([]);
   });
 
@@ -264,6 +298,9 @@ describe("Decided for you", () => {
       ...madeForYouOf(loginId, login),
     ];
     const board = mount();
+    expect(board.querySelectorAll('[data-testid="decided-work"]')).toHaveLength(
+      2,
+    );
     click(board.querySelector('[data-testid="decided-read-all"]'));
     expect(verbs.markDecisions).toHaveBeenCalledTimes(2);
     expect(verbs.markDecisions).toHaveBeenCalledWith(badgeId, ["a"], "read");
@@ -326,7 +363,7 @@ describe("Decided for you", () => {
     expect(board.querySelector('[data-testid="decided-row"]')).not.toBeNull();
     expect(board.querySelector('[data-testid="decided-reverse"]')).toBeNull();
     expect(
-      board.querySelector('[data-testid="decided-row"]')?.textContent,
+      board.querySelector('[data-testid="decided-pane"]')?.textContent,
     ).toContain("Stopped by you");
   });
 

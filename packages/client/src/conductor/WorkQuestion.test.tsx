@@ -467,7 +467,7 @@ const recorded = (el: HTMLElement): string[] =>
 
 /** The questions still drawn as FIELDS, by decision id. */
 const fields = (el: HTMLElement): string[] =>
-  [...el.querySelectorAll("fieldset[data-decision]")].map(
+  [...el.querySelectorAll("[data-decision]")].map(
     (one) => one.getAttribute("data-decision") ?? "",
   );
 

@@ -38,6 +38,7 @@ Feature: Away — the Conductor decides what it can while you are gone
     And I send the conductor the prompt "ask what only I can do"
     Then the chat should show the question "Deploy trial" about a work
     And the shut work card should show the work's question
+    And I capture the conductor's "card question" as "question-form"
     And the conductor tab should show a badge of 1
     And the conductor tab badge should be the needs-you one
     And there should be no page errors
@@ -92,6 +93,7 @@ Feature: Away — the Conductor decides what it can while you are gone
     And the conductor tab should say 1 to read
     And I capture the conductor's "conductor tab" as "pr2470-conductor-to-read"
     And I open the decided row "Retry strategy"
+    And I capture the conductor's "decided for you" wide as "decided-desk"
     And I capture the conductor's "decided for you" as "pr2470-decided-row-open"
     When I open the work card
     And I open the work's details

@@ -35,6 +35,7 @@ import {
 } from "kolu-common/conductor";
 import { type Component, createMemo, For, Match, Show, Switch } from "solid-js";
 import { askLead, askQuestions, askRecord } from "./askRecord";
+import QuestionBlock from "./QuestionBlock";
 import {
   askDraft,
   forgetAskDraft,
@@ -180,7 +181,7 @@ const ConductorAsk: Component<{
                     data-field={line.key}
                     class="text-fg-2"
                   >
-                    <span class="font-mono text-[0.62rem] uppercase tracking-[0.1em] text-fg-3">
+                    <span class="text-[0.66rem] text-fg-2">
                       {line.question}
                     </span>
                     <Show when={line.answer}>
@@ -200,18 +201,12 @@ const ConductorAsk: Component<{
         }
       >
         <For each={questions()}>
-          {(field) => (
-            <fieldset class="mt-2">
-              <Show when={field.label}>
-                {(label) => (
-                  <legend class="font-mono text-[0.62rem] uppercase tracking-[0.1em] text-fg-3">
-                    {label()}
-                  </legend>
-                )}
-              </Show>
-              <Show when={field.hint}>
-                {(hint) => <p class="text-fg-3 text-[0.7rem]">{hint()}</p>}
-              </Show>
+          {(field, index) => (
+            <QuestionBlock
+              question={field.label}
+              hint={field.hint}
+              first={index() === 0}
+            >
               <Switch
                 fallback={
                   <input
@@ -313,7 +308,7 @@ const ConductorAsk: Component<{
                   />
                 )}
               </Show>
-            </fieldset>
+            </QuestionBlock>
           )}
         </For>
         <div class="mt-2.5 flex gap-2">
