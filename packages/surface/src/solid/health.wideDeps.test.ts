@@ -3,14 +3,15 @@
  * subscriptions enrolled in one registry.
  *
  * A `useStream` subscription is a `createReactiveSubscription`, whose
- * `pending()` reads FOUR signals — `stamp`, `framed`, `failed`, `ended` —
- * and whose `error()` reads two of the same again
- * (`./createReactiveSubscription.ts:130-140`). So an enrolled row costs four
- * sources on whichever chunk reads it, not the two the fold assumed when it
- * put 64 rows in a chunk. That arithmetic put a 64-row chunk at 257 sources
- * and crossed Solid's 200-source `WIDE_SCOPE_DEPS` judge at fifty stream
- * subscriptions — a page with a stream per document reaches that on an
- * ordinary morning, and the reported break was 66 rows.
+ * `pending()` reads `stamp` and `framed`, short-circuits there while the row
+ * is live, and reads on through `failed` and `ended` while it is pending;
+ * `error()` adds `failed` again (`./createReactiveSubscription.ts:130-140`).
+ * So a stream row costs THREE sources live and FOUR while pending, not the
+ * two the fold assumed when it put 64 rows in a chunk. That arithmetic put a
+ * 64-row chunk at 193 on live rows alone and over Solid's 200-source
+ * `WIDE_SCOPE_DEPS` judge at eight pending rows inside it — the reported
+ * break was 207 sources at 21 open tabs. Every row here is left pending, so
+ * the measurement holds the four-source worst case.
  *
  * The count is MEASURED, not restated: an extra attribution hold lowers
  * `wideDeps` to 1 for this file, so the judge reports every computation's real
@@ -38,7 +39,7 @@ import { createSurfaceHealthRegistry } from "./health";
  *  `WIDE_SCOPE_DEPS` above 200 sources on one computation. */
 const WIDE = 200;
 
-/** The sizes that matter: 100 is past the 64-row chunk, 300 is a fleet. */
+/** The sizes that matter: 100 is past the first chunk, 300 is a fleet. */
 const SIZES = [100, 300] as const;
 
 interface Measured {
@@ -118,8 +119,7 @@ describe("the health fold's width", () => {
   for (const count of SIZES) {
     it(`keeps every chunk under ${WIDE} sources at ${count} subscriptions`, () => {
       const measured = measure(count);
-      // The measurement happened at all: one chunk memo per started 64-row
-      // chunk, each of which the judge reported with a real count.
+      // The measurement happened at all: one chunk memo per started chunk, each of which the judge reported with a real count.
       expect(measured.chunkDeps.length).toBeGreaterThan(0);
       expect(measured.chunkDeps.every((deps) => deps > 0)).toBe(true);
       // THE BAR: no scope the health fold built reads more than Solid's limit.

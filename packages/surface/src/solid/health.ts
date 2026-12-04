@@ -265,11 +265,14 @@ export function createSurfaceHealthRegistry(
   //   - `slots` reads the membership counter and nothing else (1 source);
   //   - ONE ROW MEMO PER ENROLLED SUB — the row is the unit whose cost is the
   //     subscription's, and it is not two: a `createReactiveSubscription`'s
-  //     `pending()` reads four signals (`stamp`, `framed`, `failed`, `ended`)
-  //     and `error()` reads two of those again, so a stream row is four
-  //     sources, a cell row two. Reading rows INSIDE a chunk charged the chunk
-  //     that whole cost per row, which put a 64-row chunk at 257 sources and
-  //     broke at fifty streams. A row memo absorbs the cost once;
+  //     `pending()` reads `stamp` and `framed`, then short-circuits while the
+  //     row is LIVE and reads on through `failed` and `ended` while it is
+  //     PENDING; `error()` adds `failed` again. So a stream row costs three
+  //     sources live and four while pending, and a cell row two. Reading rows
+  //     INSIDE a chunk charged the chunk that whole cost per row: a 64-row
+  //     chunk read 193 on live rows alone and crossed 200 once eight of them
+  //     were pending — a client with 64 standing streams, which the report
+  //     reached at 21 open tabs. A row memo absorbs the cost once;
   //   - the join over the row memos is `foldEach`'s (`./chunkedFold`), so a
   //     chunk reads its 128 row memos — one source each, whatever a row's own
   //     accessors touch — and membership churn re-runs only the rows that
