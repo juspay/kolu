@@ -51,7 +51,7 @@ import {
   type Owner,
   runWithOwner,
 } from "solid-js";
-import { joinChunks, sameMembers } from "./chunkedFold";
+import { foldEach, sameMembers } from "./chunkedFold";
 
 /** One enrolled subscription's health, read straight off its own reactive,
  *  self-clearing accessors. */
@@ -176,24 +176,6 @@ export interface SurfaceHealthRegistry {
   health: Accessor<SurfaceHealth>;
 }
 
-/** Two readings of the same subscriptions. Compared by VALUE — each reading
- *  allocates a fresh record per sub, so without this every re-fold would hand
- *  every bound indicator a new array to re-render on. */
-const sameSubs = (
-  was: readonly SubHealth[],
-  now: readonly SubHealth[],
-): boolean =>
-  was.length === now.length &&
-  was.every((sub, at) => {
-    const other = now[at];
-    return (
-      other !== undefined &&
-      sub.name === other.name &&
-      sub.pending === other.pending &&
-      sub.error === other.error
-    );
-  });
-
 /** Build a per-client subscription-health registry over a transport-`live`
  *  accessor. One per `surfaceClient`; every `.use()` enrols into it.
  *
@@ -281,15 +263,24 @@ export function createSurfaceHealthRegistry(
   // now, split so that no scope in it is wide:
   //
   //   - `slots` reads the membership counter and nothing else (1 source);
-  //   - the chunk memos and the join over them are `joinChunks`', the repo's
-  //     one chunked fold (`./chunkedFold`), sized at the call below for a row
-  //     that costs two sources;
+  //   - ONE ROW MEMO PER ENROLLED SUB — the row is the unit whose cost is the
+  //     subscription's, and it is not two: a `createReactiveSubscription`'s
+  //     `pending()` reads four signals (`stamp`, `framed`, `failed`, `ended`)
+  //     and `error()` reads two of those again, so a stream row is four
+  //     sources, a cell row two. Reading rows INSIDE a chunk charged the chunk
+  //     that whole cost per row, which put a 64-row chunk at 257 sources and
+  //     broke at fifty streams. A row memo absorbs the cost once;
+  //   - the join over the row memos is `foldEach`'s (`./chunkedFold`), so a
+  //     chunk reads its 128 row memos — one source each, whatever a row's own
+  //     accessors touch — and membership churn re-runs only the rows that
+  //     moved;
   //   - `live` is its own memo, so a transport flip re-folds no sub at all.
   //
   // This is NOT the per-subscription fold the readout's docstring rejects (a
   // standing computation per enrolled sub, each writing into a shared set):
-  // there is one computation per 64 subs plus two, no sub owns one, and the
-  // pass still runs only when the fact changes.
+  // each row memo writes nothing, every one of them is discarded with its key
+  // by the `mapArray` that owns it, and membership still re-runs the join only
+  // when the roster actually changed.
   let folded: Accessor<SurfaceHealth> | undefined;
   let dropFold: (() => void) | undefined;
 
@@ -342,27 +333,24 @@ export function createSurfaceHealthRegistry(
           },
           { name: "surfaceHealth.slots", equals: sameMembers },
         );
-        // 64 slots per chunk rather than the kernel's default 128, because a
-        // row here costs TWO sources (`pending()` and `error()`), so a chunk
-        // of 64 holds what a chunk of 128 does for a one-source row.
-        const subs = joinChunks<SubHealth>(
+        // A row memo per enrolled sub, then the chunked join over them —
+        // `foldEach` is the repo's one fold of that shape. Each read tracks
+        // that sub's self-clearing `error()`/`pending()`, so the row re-folds
+        // the instant ITS sub errors or recovers; the chunk above it reads one
+        // source per row memo, so its width is the chunk size and never the
+        // number of signals a row's own accessors happen to touch.
+        const subs = foldEach(
           "surfaceHealth.subs",
-          () => slots().length,
-          (start, end) => {
-            const reading: SubHealth[] = [];
-            for (const { name, source } of slots().slice(start, end)) {
-              // Each read tracks that sub's self-clearing error()/pending(),
-              // so the fact re-folds the instant any enrolled sub errors OR
-              // recovers.
-              reading.push({
-                name,
-                pending: source.pending(),
-                error: source.error(),
-              });
-            }
-            return reading;
-          },
-          { chunk: 64, equals: sameSubs },
+          slots,
+          ({ name, source }) => ({
+            name,
+            pending: source.pending(),
+            error: source.error(),
+          }),
+          (was, now) =>
+            was.name === now.name &&
+            was.pending === now.pending &&
+            was.error === now.error,
         );
         // `live` is the conjunction of the transport leg and every readiness
         // leg. Reading each `leg()` tracks the cell value it closes over, so the
