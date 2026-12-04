@@ -9,9 +9,9 @@
       },
       "branch": "main",
       "submodules": false,
-      "revision": "a6126d6fbe05afa138f7fbcefaca8e603efddbfa",
-      "url": "https://github.com/juspay/agent-distro/archive/a6126d6fbe05afa138f7fbcefaca8e603efddbfa.tar.gz",
-      "hash": "sha256-qkIenVIZwm8eYFV/MhI9yYJHXxcfOK+l2/ANJbnAwIQ="
+      "revision": "58c96b51e363ef0782101c01a8a4594c4bbf9a3e",
+      "url": "https://github.com/juspay/agent-distro/archive/58c96b51e363ef0782101c01a8a4594c4bbf9a3e.tar.gz",
+      "hash": "sha256-/beInkCaJvHrbtrKF3ZXl9NFPJlW3OS0N34yhTXlAgw="
     },
     "agent-distro-pre-models": {
       "type": "Git",
