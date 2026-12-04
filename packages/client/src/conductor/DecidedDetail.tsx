@@ -6,48 +6,49 @@
  *  Two faces draw it: a work's own card, where the record opens under the row
  *  it belongs to, and the works board's desk, where it is the selected
  *  decision's body. The wrapper belongs to the face — what it says belongs
- *  here, once.
- */
+ *  here, once. */
 
 import type { MadeForYou } from "kolu-work";
-import { type Component, createMemo, For, Show } from "solid-js";
+import { type Component, For, Show } from "solid-js";
 import { useShownClock } from "../ui/shown";
 import { whenOf } from "./workReadings";
+
+/** ONE OPTION, as the record marks it. A component rather than a row built in
+ *  the mapping callback: the pick is read in JSX, where it is tracked, and
+ *  the list itself walks the option STRINGS the decision holds — one value
+ *  per option, so a redraw keeps the rows it had instead of minting new ones.
+ *  (A list of freshly built `{option, picked}` objects trips Solid's
+ *  `UNSTABLE_LIST_IDENTITY` on the development runtime, which the e2e lane
+ *  fails on.) */
+const DecidedOption: Component<{
+  readonly item: MadeForYou;
+  readonly option: string;
+}> = (props) => {
+  const picked = (): boolean => props.item.picked.includes(props.option);
+  return (
+    <li class={["text-[0.68rem]", picked() ? "text-fg" : "text-fg-2"]}>
+      {picked() ? "● " : "○ "}
+      {props.option}
+      <Show when={picked()}>
+        <span class="text-[0.58rem] text-fg-3">
+          {" — picked by the Conductor"}
+        </span>
+      </Show>
+    </li>
+  );
+};
 
 const DecidedDetail: Component<{ readonly item: MadeForYou }> = (props) => {
   // "TODAY", "YESTERDAY" AND A WEEKDAY need a clock, and the one the board's
   // clocks read moves once a minute.
   const now = useShownClock();
   const when = (at: string): string => whenOf(at, new Date(now()));
-  /** THE OPTIONS WITH THE PICK ALREADY READ, in one tracked derivation: a
-   *  row's options are read in a mapping callback, where reading the item
-   *  again would be a read outside the tracker. */
-  const options = createMemo(() =>
-    props.item.options.map((option) => ({
-      option,
-      picked: props.item.picked.includes(option),
-    })),
-  );
   return (
     <>
       <p class="m-0 text-[0.7rem] text-fg-2">{props.item.question}</p>
       <ul class="m-0 mt-1.5 list-none p-0">
-        <For each={options()}>
-          {(one) => {
-            return (
-              <li
-                class={["text-[0.68rem]", one.picked ? "text-fg" : "text-fg-2"]}
-              >
-                {one.picked ? "● " : "○ "}
-                {one.option}
-                <Show when={one.picked}>
-                  <span class="text-[0.58rem] text-fg-3">
-                    {" — picked by the Conductor"}
-                  </span>
-                </Show>
-              </li>
-            );
-          }}
+        <For each={props.item.options}>
+          {(option) => <DecidedOption item={props.item} option={option} />}
         </For>
       </ul>
       <Show when={props.item.read.kind === "read" ? props.item.read : null}>
