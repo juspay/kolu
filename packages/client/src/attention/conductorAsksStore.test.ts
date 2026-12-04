@@ -55,6 +55,7 @@ vi.mock("./useAttentionFacts", () => ({ useAttentionFacts: () => ({}) }));
 vi.mock("../conductor/useWorks", () => ({
   useMembership: () => () => new Map(),
   useNeedsYou: () => () => [],
+  useUnreadDecisions: () => () => [],
   useWorkMap: () => () => new Map(),
   useWorkKeys: () => () => [],
   useWorkAt: () => undefined,

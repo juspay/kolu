@@ -635,6 +635,24 @@ export function implementKoluSurface(deps: KoluSurfaceDeps) {
           handOver(() => liveServerConductor().stopWork(input.work, "you")),
         reopenWork: ({ input }: { input: { work: string } }) =>
           handOver(() => liveServerConductor().reopenWork(input.work)),
+        // THE HUMAN'S READ MARK, bound here for the same reason: it writes the
+        // work's own record and asks the agent nothing.
+        markDecisions: ({
+          input,
+        }: {
+          input: {
+            work: string;
+            decisions: ReadonlyArray<string>;
+            to: "read" | "unread";
+          };
+        }) =>
+          handOver(() =>
+            liveServerConductor().markDecisions(
+              input.work,
+              input.decisions,
+              input.to,
+            ),
+          ),
         // THE AWAY SWITCH, bound beside them for the same reason: it moves
         // kolu's own state and asks the agent nothing, so a person can leave
         // (or come back) while the conversation is down. It refuses nothing;

@@ -93,6 +93,7 @@ import {
   ConductorAnswerOutputSchema,
   ConductorAnswerWorkInputSchema,
   ConductorWorkInputSchema,
+  ConductorMarkDecisionsInputSchema,
   ConductorSetAwayInputSchema,
   ConductorAnswerWorkOutputSchema,
   ConductorAttachInputSchema,
@@ -1507,6 +1508,15 @@ export const koluSurface = defineSurfaceWithPolicy<ToastOnlyPolicy>()({
        *  second card for the same branch. */
       reopenWork: {
         input: ConductorWorkInputSchema,
+        error: Schema.Union([ConductorRefused]),
+      },
+      /** MARK THE DECISIONS MADE FOR THE HUMAN READ, or unread again — the
+       *  human's own act, on a work in progress or an ended one. It moves
+       *  the work's own record and nothing else: no chat row, no event, and
+       *  nobody is woken. `ConductorRefused` alone, as the verbs beside it:
+       *  the record answers while the conversation is down. */
+      markDecisions: {
+        input: ConductorMarkDecisionsInputSchema,
         error: Schema.Union([ConductorRefused]),
       },
       /** THE AWAY SWITCH — the person is leaving for a fixed time, or back.

@@ -1,5 +1,6 @@
 export * from "./away.ts";
 export * from "./folds.ts";
+export * from "./madeForYou.ts";
 export * from "./needsYou.ts";
 export * from "./readings.ts";
 export * from "./record.ts";

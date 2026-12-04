@@ -45,10 +45,20 @@ export const decisionsOfAsk = (
 ): ReadonlyArray<Decision> => work.decisions.filter((one) => one.ask === ask);
 
 /** A QUESTION ABOUT THE WORK THE CONDUCTOR DECIDED ITSELF while the human
- *  was away — answered `from: "away"`, with what it picked and why. */
+ *  was away — answered `from: "away"`, with what it picked, why, and whether
+ *  the human has read it back. */
 export type OwnDecision = Extract<Settled, { readonly topic: "work" }> & {
   readonly answer: { readonly how: "answered"; readonly from: "away" };
 };
+
+/** Whether this decision is one of those — the one guard every reader of
+ *  them takes, so no two can disagree about which decisions are the
+ *  Conductor's own. */
+export const isOwnDecision = (one: Decision): one is OwnDecision =>
+  one.topic === "work" &&
+  one.kind === "settled" &&
+  one.answer.how === "answered" &&
+  one.answer.from === "away";
 
 /** THE CONDUCTOR'S OWN DECISIONS ON THIS WORK since a moment — the Away
  *  period that began then — oldest first. What the bound on them counts,
@@ -58,12 +68,7 @@ export const ownDecisionsSince = (
   since: string,
 ): ReadonlyArray<OwnDecision> =>
   work.decisions.filter(
-    (one): one is OwnDecision =>
-      one.topic === "work" &&
-      one.kind === "settled" &&
-      one.answer.how === "answered" &&
-      one.answer.from === "away" &&
-      one.at >= since,
+    (one): one is OwnDecision => isOwnDecision(one) && one.at >= since,
   );
 
 /** WHAT WAS SAID to a question about the work, in one phrase: the options

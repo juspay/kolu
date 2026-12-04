@@ -1200,6 +1200,17 @@ export const ConductorWorkInputSchema = Schema.Struct({
   work: Schema.String,
 });
 
+/** WHICH DECISIONS MADE FOR THE HUMAN, and what to do with their read mark —
+ *  the input of `conductor.markDecisions`. Never empty: marking nothing is
+ *  not a call. */
+export const ConductorMarkDecisionsInputSchema = Schema.Struct({
+  work: Schema.String,
+  decisions: Schema.NonEmptyArray(Schema.String),
+  to: Schema.Literals(["read", "unread"]),
+});
+export type ConductorMarkDecisionsInput =
+  typeof ConductorMarkDecisionsInputSchema.Type;
+
 /** The Away switch, as the person turned it — the input of
  *  `conductor.setAway`. Two things can be asked for and no third: be away
  *  for one of {@link AWAY_HOURS} hours, or come back. There is no Away with

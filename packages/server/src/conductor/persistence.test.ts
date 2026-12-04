@@ -167,9 +167,10 @@ const OTHER_KEY = {
  * where the Conductor compacts its conversation; 1.67.0 records who
  * holds each work from then on; 1.68.0 takes a work's facts off its
  * members; 1.69.0 gives every saved Away an end; 1.70.0 lets a member
- * remember what its agent was doing when its terminal went; and 1.71.0 which
- * kaval it ran under. */
-const STATE_SCHEMA_VERSION = "1.71.0";
+ * remember what its agent was doing when its terminal went; 1.71.0 which
+ * kaval it ran under; and 1.72.0 gives every decision the Conductor made for
+ * the human a read mark. */
+const STATE_SCHEMA_VERSION = "1.72.0";
 
 const log = {
   debug() {},

@@ -35,13 +35,15 @@
  *  the number changes. ABSENT at zero, never a `0`: a badge that renders its
  *  own silence is one every reader has to parse before ignoring.
  *
- *  ONE BADGE, ONE COLOUR, ONE MEANING. It is always the needs-you violet,
- *  because it only ever counts one thing: your turn. The count of work in
- *  flight is a readout rather than a call to act, and it lives on the status
- *  line above the composer, where there is room to say what it counts. Two
- *  numbers on one tab is a sum the reader has to do. The tab itself washes
- *  violet while it is not the current one, the same `data-asking` channel a
- *  host tab uses. */
+ *  ONE VIOLET BADGE, AND ONE QUIETER MARK BESIDE IT. The badge is always the
+ *  needs-you violet, because it only ever counts one thing: your turn. The
+ *  mark says how many decisions made in your place you have not read — `N to
+ *  read`, outlined and in neutral ink, never violet, because nothing waits on
+ *  you there: it is something to read back. The two are differently shaped on
+ *  purpose, so they are never read as one sum; the count of work in flight
+ *  stays on the status line above the composer, where there is room to say
+ *  what it counts. The tab itself washes violet while it is not the current
+ *  one, the same `data-asking` channel a host tab uses. */
 
 import { type Component, Show } from "solid-js";
 import { ACTIONS } from "../input/actions";
@@ -69,9 +71,15 @@ const ConductorTab: Component = () => {
       ? ""
       : ` · away until ${awayEndsAt(on.until)}: it decides what it can for you`;
   };
+  /** ... and what has been decided for them and not read: quiet, because it
+   *  is something to read back rather than something waiting on them. */
+  const toReadTip = (): string =>
+    badge.toRead() > 0
+      ? ` · ${badge.toRead()} decided for you, not read yet`
+      : "";
   return (
     <Tip
-      label={`Conductor (${formatKeybind(ACTIONS.toggleConductor.keybind)})${awayTip()}`}
+      label={`Conductor (${formatKeybind(ACTIONS.toggleConductor.keybind)})${awayTip()}${toReadTip()}`}
     >
       <button
         type="button"
@@ -98,6 +106,19 @@ const ConductorTab: Component = () => {
             to disagree about which state it is in. */}
         <span aria-hidden="true">{away() === null ? "◆" : "◇"}</span>
         Conductor
+        {/* A SECOND, QUIETER MARK: decisions made for you that you have not
+            read. Outlined and in neutral ink rather than violet, because it
+            is not a call to act — nothing waits on you — and differently
+            shaped from the count, so the two are never read as one sum. */}
+        <Show when={badge.toRead() > 0}>
+          <span
+            data-testid="conductor-to-read"
+            data-to-read={badge.toRead()}
+            class="rounded-full border border-edge px-1 text-[0.58rem] font-normal text-fg-3 tabular-nums"
+          >
+            {badge.toRead()} to read
+          </span>
+        </Show>
         <Show when={badge.waiting() > 0}>
           <span
             data-testid="conductor-badge"

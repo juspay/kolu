@@ -24,6 +24,7 @@ import { Array as Arr, Option, Schema } from "effect";
 import {
   holdStep,
   isCheckEvent,
+  isOwnDecision,
   letsGo,
   NOBODY_HOLDS,
   prOf,
@@ -32,7 +33,7 @@ import {
 import {
   ABOUT_WORK,
   type AnsweredFromFace,
-  type AnswerFrom,
+  type PersonAnswerFrom,
   AwayReasonSchema,
   type AwayHold,
   type Asked,
@@ -461,12 +462,60 @@ export const decideOwn = (
         picked: decided.picked,
         text: decided.because,
       },
+      read: { kind: "unread" },
     },
   };
   return append(
     { ...work, decisions: [...work.decisions, settled] },
     { at, by: "agent", kind: "answered", about: ABOUT_WORK, ask },
   );
+};
+
+/** WHAT MARKING CAME TO: the work it became — the same reference when nothing
+ *  moved — or the ids that name no decision the Conductor made for the
+ *  human. */
+export type OwnDecisionsMarked =
+  | { readonly kind: "marked"; readonly work: Work }
+  | { readonly kind: "refused"; readonly decisions: ReadonlyArray<string> };
+
+/** THE HUMAN MARKED DECISIONS MADE FOR THEM READ, or unread again — the one
+ *  thing that moves `read`, and the one that moves nothing else: no event is
+ *  appended and nobody is woken. Every id must name a decision the Conductor
+ *  itself made; the ids that do not are answered back and nothing is
+ *  half-applied. Marking one already read keeps its first `at` — the moment
+ *  it was first read — and when nothing changes the work comes back as the
+ *  SAME reference, so the caller can write nothing. An ended work can be
+ *  marked like one in progress. */
+export const markOwnDecisions = (
+  work: Work,
+  marked: {
+    readonly decisions: ReadonlyArray<string>;
+    readonly to: "read" | "unread";
+    readonly at: string;
+  },
+): OwnDecisionsMarked => {
+  const ids = new Set(marked.decisions);
+  const own = new Set(
+    work.decisions.filter(isOwnDecision).map((one) => one.id),
+  );
+  const refused = [...ids].filter((id) => !own.has(id));
+  if (refused.length > 0) return { kind: "refused", decisions: refused };
+  let changed = false;
+  const decisions = work.decisions.map((one): Decision => {
+    if (!ids.has(one.id) || !isOwnDecision(one)) return one;
+    if (marked.to === "read") {
+      if (one.answer.read.kind === "read") return one;
+      changed = true;
+      return {
+        ...one,
+        answer: { ...one.answer, read: { kind: "read", at: marked.at } },
+      };
+    }
+    if (one.answer.read.kind === "unread") return one;
+    changed = true;
+    return { ...one, answer: { ...one.answer, read: { kind: "unread" } } };
+  });
+  return { kind: "marked", work: changed ? { ...work, decisions } : work };
 };
 
 /** ... AND THE WORK'S PULL REQUEST IS HANDED OVER ON GREEN: a settled
@@ -656,7 +705,7 @@ const saidOf = (
 export const answeredWith = (
   one: Asked,
   at: string,
-  from: AnswerFrom,
+  from: PersonAnswerFrom,
   sent: SentAnswer,
 ): Option.Option<Settled> => {
   if (one.topic === "work")
