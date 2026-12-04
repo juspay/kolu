@@ -5,7 +5,7 @@
  * A `useStream` subscription is a `createReactiveSubscription`, whose
  * `pending()` reads FOUR signals — `stamp`, `framed`, `failed`, `ended` —
  * and whose `error()` reads two of the same again
- * (`./createReactiveSubscription.ts:128-137`). So an enrolled row costs four
+ * (`./createReactiveSubscription.ts:130-140`). So an enrolled row costs four
  * sources on whichever chunk reads it, not the two the fold assumed when it
  * put 64 rows in a chunk. That arithmetic put a 64-row chunk at 257 sources
  * and crossed Solid's 200-source `WIDE_SCOPE_DEPS` judge at fifty stream
@@ -28,7 +28,7 @@
 
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { Stream } from "effect";
-import { createMemo, createRoot, flush } from "solid-js";
+import { createRoot, flush } from "solid-js";
 import { attribution } from "solid-js/attribution";
 import { describe, expect, it } from "vitest";
 import { createReactiveSubscription } from "./createReactiveSubscription";
@@ -83,7 +83,7 @@ function measure(count: number): Measured {
       }
       // One reading is all it takes to build the fold; the flush is when a
       // memoised fact reports the roster the enrolments put in it.
-      createMemo(() => reg.health())();
+      reg.health();
       flush();
       return disposeRoot;
     });

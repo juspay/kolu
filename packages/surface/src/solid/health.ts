@@ -348,9 +348,9 @@ export function createSurfaceHealthRegistry(
             error: source.error(),
           }),
           (was, now) =>
-            was.name === now.name &&
-            was.pending === now.pending &&
-            was.error === now.error,
+            // `name` is the row's own identity (its key), not a reading that
+            // can drift, so only the two facts a frame writes are compared.
+            was.pending === now.pending && was.error === now.error,
         );
         // `live` is the conjunction of the transport leg and every readiness
         // leg. Reading each `leg()` tracks the cell value it closes over, so the
