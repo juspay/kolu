@@ -23,13 +23,11 @@ import { Option } from "effect";
 import type { MadeForYou, WorkId } from "kolu-work";
 import { type Component, createMemo, createSignal, For, Show } from "solid-js";
 import { useShownClock } from "../ui/shown";
-import { aboutWork, showAllChat } from "./chatScope";
 import DecidedDetail from "./DecidedDetail";
-import { putDraftInComposer } from "./drafts";
-import { setPhoneView } from "./phoneView";
+import { followUpDraft, reverseDraft } from "./decidedDrafts";
 import { useConductor } from "./useConductor";
 import { ACTION } from "./WorkCardActions";
-import { outcomeWords, whenOf } from "./workReadings";
+import { outcomeWords, pickedWords, whenOf } from "./workReadings";
 import { showWork } from "./workListing";
 
 /** HOW A WORK STANDS, in the words every face says it by. */
@@ -85,7 +83,7 @@ const DecidedIndexRow: Component<{
             —
           </span>
           <span class="min-w-0 flex-1 truncate text-[0.7rem] font-medium text-fg">
-            {props.item.picked.join(" · ")}
+            {pickedWords(props.item)}
           </span>
           <Show when={props.inRead}>
             <span class="max-w-[8rem] shrink-0 truncate text-[0.58rem] text-fg-3">
@@ -154,8 +152,12 @@ const DecidedDesk: Component<{
   });
   const current = (): string | undefined => chosen()?.key;
 
-  const mark = (item: MadeForYou, to: "read" | "unread"): void => {
-    conductor.markDecisions(item.work, [item.decision], to);
+  const toggleMark = (item: MadeForYou): void => {
+    conductor.markDecisions(
+      item.work,
+      [item.decision],
+      item.read.kind === "unread" ? "read" : "unread",
+    );
   };
 
   const rows = (): ReadonlyArray<HTMLElement> => [
@@ -189,7 +191,7 @@ const DecidedDesk: Component<{
       const item = chosen();
       if (item === undefined) return;
       event.preventDefault();
-      mark(item, item.read.kind === "unread" ? "read" : "unread");
+      toggleMark(item);
       pane
         ?.querySelector<HTMLElement>(
           '[data-testid="decided-read"], [data-testid="decided-unread"]',
@@ -321,7 +323,7 @@ const DecidedDesk: Component<{
                   {item().label}
                 </h4>
                 <p class="m-0 mt-0.5 text-[0.95rem] font-medium leading-tight text-fg">
-                  {item().picked.join(" · ")}
+                  {pickedWords(item())}
                 </p>
                 <Show when={Option.getOrUndefined(item().because)}>
                   {(because) => (
@@ -342,12 +344,7 @@ const DecidedDesk: Component<{
                         : "decided-unread"
                     }
                     class={ACTION}
-                    onClick={() =>
-                      mark(
-                        item(),
-                        item().read.kind === "unread" ? "read" : "unread",
-                      )
-                    }
+                    onClick={() => toggleMark(item())}
                   >
                     {item().read.kind === "unread"
                       ? "Mark read"
@@ -359,12 +356,7 @@ const DecidedDesk: Component<{
                       data-testid="decided-reverse"
                       title="Tell the Conductor you want something else. Nothing is sent until you press Send."
                       class={ACTION}
-                      onClick={() => {
-                        aboutWork(item().work);
-                        putDraftInComposer(
-                          `About “${item().label}” on this work: while I was away, “${item().picked.join(" · ")}” was decided for me. I want this instead: `,
-                        );
-                      }}
+                      onClick={() => reverseDraft(item())}
                     >
                       Reverse…
                     </button>
@@ -374,16 +366,7 @@ const DecidedDesk: Component<{
                     data-testid="decided-follow-up"
                     title="Draft a request for a new piece of work about this. Nothing is sent until you press Send."
                     class={ACTION}
-                    onClick={() => {
-                      showAllChat();
-                      setPhoneView("chat");
-                      const was = `Start a new piece of work that follows up on «${item().title}». There, “${item().label}: ${item().picked.join(" · ")}” was decided for me`;
-                      const because = Option.match(item().because, {
-                        onNone: () => ".",
-                        onSome: (text) => `, because “${text}”.`,
-                      });
-                      putDraftInComposer(`${was}${because} What I want done: `);
-                    }}
+                    onClick={() => followUpDraft(item())}
                   >
                     Follow up…
                   </button>

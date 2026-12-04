@@ -15,13 +15,11 @@ import { Option } from "effect";
 import type { MadeForYou } from "kolu-work";
 import { type Component, createSignal, Show } from "solid-js";
 import { useShownClock } from "../ui/shown";
-import { aboutWork, showAllChat } from "./chatScope";
 import DecidedDetail from "./DecidedDetail";
-import { putDraftInComposer } from "./drafts";
-import { setPhoneView } from "./phoneView";
+import { followUpDraft, reverseDraft } from "./decidedDrafts";
 import { useConductor } from "./useConductor";
 import { ACTION } from "./WorkCardActions";
-import { whenOf } from "./workReadings";
+import { pickedWords, whenOf } from "./workReadings";
 
 const DecidedRow: Component<{
   readonly item: MadeForYou;
@@ -33,7 +31,6 @@ const DecidedRow: Component<{
   // "yesterday" after it.
   const now = useShownClock();
   const when = (at: string): string => whenOf(at, new Date(now()));
-  const pickedWords = (): string => props.item.picked.join(" · ");
   return (
     <li
       data-testid="decided-row"
@@ -59,7 +56,7 @@ const DecidedRow: Component<{
         <span class="shrink-0 text-fg-3">{props.item.label}</span>
         <span class="min-w-0 flex-1 truncate text-fg">
           {" — "}
-          {pickedWords()}
+          {pickedWords(props.item)}
         </span>
       </button>
       <Show when={Option.getOrUndefined(props.item.because)}>
@@ -105,12 +102,7 @@ const DecidedRow: Component<{
             data-testid="decided-reverse"
             title="Tell the Conductor you want something else. Nothing is sent until you press Send."
             class={ACTION}
-            onClick={() => {
-              aboutWork(props.item.work);
-              putDraftInComposer(
-                `About “${props.item.label}” on this work: while I was away, “${pickedWords()}” was decided for me. I want this instead: `,
-              );
-            }}
+            onClick={() => reverseDraft(props.item)}
           >
             Reverse…
           </button>
@@ -122,16 +114,7 @@ const DecidedRow: Component<{
           data-testid="decided-follow-up"
           title="Draft a request for a new piece of work about this. Nothing is sent until you press Send."
           class={ACTION}
-          onClick={() => {
-            showAllChat();
-            setPhoneView("chat");
-            const was = `Start a new piece of work that follows up on «${props.item.title}». There, “${props.item.label}: ${pickedWords()}” was decided for me`;
-            const because = Option.match(props.item.because, {
-              onNone: () => ".",
-              onSome: (text) => `, because “${text}”.`,
-            });
-            putDraftInComposer(`${was}${because} What I want done: `);
-          }}
+          onClick={() => followUpDraft(props.item)}
         >
           Follow up…
         </button>

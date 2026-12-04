@@ -35,6 +35,7 @@ import {
 } from "kolu-common/conductor";
 import { type Component, createMemo, For, Match, Show, Switch } from "solid-js";
 import { askLead, askQuestions, askRecord } from "./askRecord";
+import QuestionBlock from "./QuestionBlock";
 import {
   askDraft,
   forgetAskDraft,
@@ -201,130 +202,113 @@ const ConductorAsk: Component<{
       >
         <For each={questions()}>
           {(field, index) => (
-            <>
-              <Show when={index() > 0}>
-                <div class="mt-3 border-t border-alert/25" aria-hidden="true" />
-              </Show>
-              <fieldset class="m-0 mt-2 min-w-0 border-0 p-0">
-                {/* THE QUESTION IS THE MOST LEGIBLE THING IN ITS BLOCK: the
-                  agent's own words, sentence case, in the body face at full
-                  contrast. It read as a pale uppercase label before, which
-                  made a sentence look like the name of a field. */}
-                <Show when={field.label}>
-                  {(label) => (
-                    <legend class="m-0 p-0 text-[0.82rem] font-medium leading-snug text-fg">
-                      {label()}
-                    </legend>
-                  )}
-                </Show>
-                <Show when={field.hint}>
-                  {(hint) => (
-                    <p class="m-0 mt-0.5 text-[0.72rem] text-fg-2">{hint()}</p>
-                  )}
-                </Show>
-                <Switch
-                  fallback={
-                    <input
-                      type={
-                        field.kind === "number" || field.kind === "integer"
-                          ? "number"
-                          : "text"
-                      }
-                      data-testid="conductor-ask-input"
-                      data-field={field.key}
-                      value={askDraft(props.row.id, field.key)[0] ?? ""}
-                      class="mt-1 w-full rounded-md border border-edge-bright bg-surface-0 px-2 py-1 text-fg outline-none focus:border-accent"
-                      onInput={(event) =>
-                        setAskDraft(
-                          props.row.id,
-                          field.key,
-                          event.currentTarget.value === ""
-                            ? []
-                            : [event.currentTarget.value],
-                        )
-                      }
-                    />
-                  }
+            <QuestionBlock
+              question={field.label}
+              hint={field.hint}
+              first={index() === 0}
+            >
+              <Switch
+                fallback={
+                  <input
+                    type={
+                      field.kind === "number" || field.kind === "integer"
+                        ? "number"
+                        : "text"
+                    }
+                    data-testid="conductor-ask-input"
+                    data-field={field.key}
+                    value={askDraft(props.row.id, field.key)[0] ?? ""}
+                    class="mt-1 w-full rounded-md border border-edge-bright bg-surface-0 px-2 py-1 text-fg outline-none focus:border-accent"
+                    onInput={(event) =>
+                      setAskDraft(
+                        props.row.id,
+                        field.key,
+                        event.currentTarget.value === ""
+                          ? []
+                          : [event.currentTarget.value],
+                      )
+                    }
+                  />
+                }
+              >
+                <Match
+                  when={field.kind === "choice" || field.kind === "choices"}
                 >
-                  <Match
-                    when={field.kind === "choice" || field.kind === "choices"}
-                  >
-                    <div class="mt-1.5 flex flex-wrap gap-1.5">
-                      <For each={field.choices}>
-                        {(choice) => {
-                          const on = () => picked(field.key, choice.value);
-                          return (
-                            <button
-                              type="button"
-                              data-testid="conductor-ask-option"
-                              data-field={field.key}
-                              data-value={choice.value}
-                              data-active={on() ? "" : undefined}
-                              title={choice.hint ?? undefined}
-                              class={[
-                                OPTION_CLASS,
-                                {
-                                  "border-accent bg-accent/15": on(),
-                                  "border-edge-bright bg-surface-2": !on(),
-                                },
-                              ]}
-                              onClick={() => pick(field, choice.value)}
-                            >
-                              {choice.label}
-                            </button>
-                          );
-                        }}
-                      </For>
-                    </div>
-                  </Match>
-                  <Match when={field.kind === "boolean"}>
-                    <div class="mt-1.5 flex gap-1.5">
-                      <For each={[YES_NO.yes, YES_NO.no]}>
-                        {(value) => {
-                          const on = () => picked(field.key, value);
-                          return (
-                            <button
-                              type="button"
-                              data-testid="conductor-ask-option"
-                              data-field={field.key}
-                              data-value={value}
-                              data-active={on() ? "" : undefined}
-                              class={[
-                                OPTION_CLASS,
-                                {
-                                  "border-accent bg-accent/15": on(),
-                                  "border-edge-bright bg-surface-2": !on(),
-                                },
-                              ]}
-                              onClick={() => pick(field, value)}
-                            >
-                              {value === YES_NO.yes ? "Yes" : "No"}
-                            </button>
-                          );
-                        }}
-                      </For>
-                    </div>
-                  </Match>
-                </Switch>
-                {/* The CLI's per-question "Other" box, drawn inside the block it
+                  <div class="mt-1.5 flex flex-wrap gap-1.5">
+                    <For each={field.choices}>
+                      {(choice) => {
+                        const on = () => picked(field.key, choice.value);
+                        return (
+                          <button
+                            type="button"
+                            data-testid="conductor-ask-option"
+                            data-field={field.key}
+                            data-value={choice.value}
+                            data-active={on() ? "" : undefined}
+                            title={choice.hint ?? undefined}
+                            class={[
+                              OPTION_CLASS,
+                              {
+                                "border-accent bg-accent/15": on(),
+                                "border-edge-bright bg-surface-2": !on(),
+                              },
+                            ]}
+                            onClick={() => pick(field, choice.value)}
+                          >
+                            {choice.label}
+                          </button>
+                        );
+                      }}
+                    </For>
+                  </div>
+                </Match>
+                <Match when={field.kind === "boolean"}>
+                  <div class="mt-1.5 flex gap-1.5">
+                    <For each={[YES_NO.yes, YES_NO.no]}>
+                      {(value) => {
+                        const on = () => picked(field.key, value);
+                        return (
+                          <button
+                            type="button"
+                            data-testid="conductor-ask-option"
+                            data-field={field.key}
+                            data-value={value}
+                            data-active={on() ? "" : undefined}
+                            class={[
+                              OPTION_CLASS,
+                              {
+                                "border-accent bg-accent/15": on(),
+                                "border-edge-bright bg-surface-2": !on(),
+                              },
+                            ]}
+                            onClick={() => pick(field, value)}
+                          >
+                            {value === YES_NO.yes ? "Yes" : "No"}
+                          </button>
+                        );
+                      }}
+                    </For>
+                  </div>
+                </Match>
+              </Switch>
+              {/* The CLI's per-question "Other" box, drawn inside the block it
                   extends because that is the question it answers. */}
-                <Show when={otherFor(field.key)}>
-                  {(other) => (
-                    <input
-                      type="text"
-                      data-testid="conductor-ask-other"
-                      data-field={other().key}
-                      placeholder={other().label ?? "Other…"}
-                      value={askDraft(props.row.id, other().key)[0] ?? ""}
-                      class="mt-1.5 w-full rounded-md border border-edge-bright bg-surface-0 px-2 py-1 text-fg outline-none focus:border-accent"
-                      onInput={(event) =>
-                        typeOther(field, other(), event.currentTarget.value)
-                      }
-                    />
-                  )}
-                </Show>
-              </fieldset>
-            </>
+              <Show when={otherFor(field.key)}>
+                {(other) => (
+                  <input
+                    type="text"
+                    data-testid="conductor-ask-other"
+                    data-field={other().key}
+                    placeholder={other().label ?? "Other…"}
+                    value={askDraft(props.row.id, other().key)[0] ?? ""}
+                    class="mt-1.5 w-full rounded-md border border-edge-bright bg-surface-0 px-2 py-1 text-fg outline-none focus:border-accent"
+                    onInput={(event) =>
+                      typeOther(field, other(), event.currentTarget.value)
+                    }
+                  />
+                )}
+              </Show>
+            </QuestionBlock>
           )}
         </For>
         <div class="mt-2.5 flex gap-2">

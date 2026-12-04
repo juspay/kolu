@@ -93,6 +93,7 @@ import {
   typeOnly,
 } from "./askForm";
 import { forgetAskDraft, setAskDraft, toggleAskDraft } from "./drafts";
+import QuestionBlock from "./QuestionBlock";
 import { openReader } from "./reader/useReader";
 import { sameFields } from "../sameItems";
 import { sameMembers } from "@kolu/surface/solid";
@@ -487,66 +488,52 @@ const WorkQuestion: Component<{
       <Show when={!settled()}>
         <For each={fields()}>
           {(field, index) => (
-            <>
-              <Show when={index() > 0}>
-                <div class="mt-3 border-t border-alert/25" aria-hidden="true" />
-              </Show>
-              <fieldset
-                data-decision={field.decision.id}
-                class="m-0 mt-2 min-w-0 border-0 p-0"
-              >
-                {/* THE QUESTION IS THE MOST LEGIBLE THING IN ITS BLOCK: the
-                  words the asker wrote, sentence case, in the body face at
-                  full contrast — not a pale uppercase label above the answer
-                  it belongs to. Every face of this form (the card, the chat,
-                  the reader) gets it from here. */}
-                <legend class="m-0 p-0 text-[0.82rem] font-medium leading-snug text-fg">
-                  {field.decision.question}
-                </legend>
-                {/* WHOSE QUESTION THIS IS, branched once: a decision is one
+            <QuestionBlock
+              question={field.decision.question}
+              first={index() === 0}
+              decision={field.decision.id}
+            >
+              {/* WHOSE QUESTION THIS IS, branched once: a decision is one
                   shape or the other for as long as it exists. */}
-                {field.choice !== undefined ? (
-                  <WorkChoiceQuestion
-                    work={props.work}
-                    ask={props.ask}
-                    decision={field.decision}
-                    field={field.choice}
-                  />
-                ) : (
-                  <OfferedQuestion
-                    decision={field.decision}
-                    standing={field.standing}
-                  />
-                )}
-                {/* THE ONE THING THEY MUST READ BEFORE ANSWERING. Offered
+              {field.choice !== undefined ? (
+                <WorkChoiceQuestion
+                  work={props.work}
+                  ask={props.ask}
+                  decision={field.decision}
+                  field={field.choice}
+                />
+              ) : (
+                <OfferedQuestion
+                  decision={field.decision}
+                  standing={field.standing}
+                />
+              )}
+              {/* THE ONE THING THEY MUST READ BEFORE ANSWERING. Offered
                   where the reader is not already open — in the reader
                   itself the file IS on screen, and a button to open what
                   you are looking at is noise. */}
-                <Show
-                  when={
-                    field.decision.topic === "work" &&
-                    field.decision.file.kind === "file" &&
-                    (props.from === "card" || props.from === "chat")
-                      ? field.decision.file.path
-                      : undefined
-                  }
-                >
-                  {(path) => (
-                    <button
-                      type="button"
-                      data-testid="work-question-read"
-                      data-path={path()}
-                      class="mt-1.5 rounded-md border border-edge-bright px-2.5 py-1 text-fg-2 hover:text-fg cursor-pointer"
-                      onClick={() =>
-                        openReader({ work: props.id, path: path() })
-                      }
-                    >
-                      {readWords(path())}
-                    </button>
-                  )}
-                </Show>
-              </fieldset>
-            </>
+              <Show
+                when={
+                  field.decision.topic === "work" &&
+                  field.decision.file.kind === "file" &&
+                  (props.from === "card" || props.from === "chat")
+                    ? field.decision.file.path
+                    : undefined
+                }
+              >
+                {(path) => (
+                  <button
+                    type="button"
+                    data-testid="work-question-read"
+                    data-path={path()}
+                    class="mt-1.5 rounded-md border border-edge-bright px-2.5 py-1 text-fg-2 hover:text-fg cursor-pointer"
+                    onClick={() => openReader({ work: props.id, path: path() })}
+                  >
+                    {readWords(path())}
+                  </button>
+                )}
+              </Show>
+            </QuestionBlock>
           )}
         </For>
 
