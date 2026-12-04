@@ -5748,17 +5748,34 @@ const decidedRow = (world: KoluWorld, text: string) =>
     .first();
 
 /** THE HUMAN'S MARK — pressed on the row that says `text`, and nothing is
- *  sent to the agent: the mark moves the work's own record. */
+ *  sent to the agent: the mark moves the work's own record. The board keeps
+ *  the mark in the record beside its index, so the row is selected first and
+ *  the pane's button pressed; a card's row still carries its own. */
 When("I mark {string} read", async function (this: KoluWorld, text: string) {
-  await decidedRow(this, text).locator('[data-testid="decided-read"]').click();
+  const row = decidedRow(this, text);
+  const own = row.locator('[data-testid="decided-read"]');
+  if ((await own.count()) > 0) {
+    await own.click();
+    return;
+  }
+  await row.click();
+  await this.page
+    .locator(
+      `${WORK_COLUMN} [data-testid="decided-pane"] [data-testid="decided-read"]`,
+    )
+    .click();
 });
 
 /** A ROW OPENED — the whole question, the options, and the hand-over it
- *  caused, where the row was. */
+ *  caused. On the board the record already stands beside the index, so the
+ *  row is selected; on a card the row's own record opens under it. */
 When(
   "I open the decided row {string}",
   async function (this: KoluWorld, text: string) {
-    await decidedRow(this, text).locator("button[aria-expanded]").click();
+    const row = decidedRow(this, text);
+    const expander = row.locator("button[aria-expanded]");
+    if ((await expander.count()) > 0) await expander.click();
+    else await row.click();
   },
 );
 

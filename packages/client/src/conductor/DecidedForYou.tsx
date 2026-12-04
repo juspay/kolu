@@ -10,6 +10,10 @@
  *  Every item is drawn: nothing is graded, and no face cuts the list down to
  *  a "latest few". A finished work's decisions are here too, so a return to
  *  an empty board still shows what was decided while away.
+ *
+ *  THE GROUP IS A DESK: the index and the selected record are one thing
+ *  ({@link ./DecidedDesk}), because what the person came back to read is a
+ *  decision, not a stack of rows.
  */
 
 import {
@@ -17,11 +21,10 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  For,
   Show,
 } from "solid-js";
 import type { WorkId } from "kolu-work";
-import DecidedRow from "./DecidedRow";
+import DecidedDesk from "./DecidedDesk";
 import { useConductor } from "./useConductor";
 import { useMadeForYou } from "./useWorks";
 import { decidedWanted } from "./workListing";
@@ -98,41 +101,12 @@ const DecidedForYou: Component = () => {
             </button>
           </Show>
         </div>
-        <Show
-          when={unread().length > 0}
-          fallback={
-            <p
-              data-testid="decided-nothing-to-read"
-              class="m-0 mb-1.5 text-[0.66rem] text-fg-3"
-            >
-              Nothing to read
-            </p>
-          }
-        >
-          <ul class="m-0 flex list-none flex-col divide-y divide-edge overflow-hidden rounded-xl border border-edge p-0">
-            <For each={unread()}>
-              {(one) => <DecidedRow item={one} onBoard />}
-            </For>
-          </ul>
-        </Show>
-        <Show when={read().length > 0}>
-          <button
-            type="button"
-            data-testid="decided-read-fold"
-            aria-expanded={readOpen() ? "true" : "false"}
-            class="mt-2 cursor-pointer font-mono text-[0.58rem] uppercase tracking-[0.12em] text-fg-3 hover:text-fg-2"
-            onClick={() => setReadOpen((was) => !was)}
-          >
-            {readOpen() ? "▾" : "▸"} Read · {read().length}
-          </button>
-          <Show when={readOpen()}>
-            <ul class="m-0 mt-1.5 flex list-none flex-col divide-y divide-edge overflow-hidden rounded-xl border border-edge p-0">
-              <For each={read()}>
-                {(one) => <DecidedRow item={one} onBoard />}
-              </For>
-            </ul>
-          </Show>
-        </Show>
+        <DecidedDesk
+          unread={unread()}
+          read={read()}
+          readOpen={readOpen()}
+          onReadFold={() => setReadOpen((was) => !was)}
+        />
       </section>
     </Show>
   );
