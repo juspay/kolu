@@ -5651,11 +5651,37 @@ retirements:
     defectSurface: [conductor, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-e31ba9631b486ad3968a]
+    survivorRevisionIds: [revision-38a24b961c3ae1a11c4f]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-away.feature
       symbol: "Scenario: What the Conductor decided is listed for you to read back, and the mark stays"
       test: Same scenario, same steps and assertions. It gains the evidence captures for its other faces — the row opened, the picked card, the Conductor tab and the list with two rows — and the tip is put away inside the shot rather than by a step of its own.
+  - id: revise-e31ba9631b486ad3968a
+    revisionId: revision-e31ba9631b486ad3968a
+    action: revised
+    status: landed
+    promise: What the Conductor decided while you were away is listed for you to read back
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-38a24b961c3ae1a11c4f]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-away.feature
+      symbol: "Scenario: What the Conductor decided is listed for you to read back, and the mark stays"
+      test: Same scenario, same steps and assertions. It gains one wide evidence capture of the desk; the row is still opened, marked read and read back, and nothing is asserted differently.
+  - id: revise-f7bcfbb4abeaa7e8ca1d
+    revisionId: revision-f7bcfbb4abeaa7e8ca1d
+    action: revised
+    status: landed
+    promise: A question that needs a person is held, and still counts on the tab
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-93b407277f33492059ed]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-away.feature
+      symbol: "Scenario: A question that needs a person is held, and still counts on the tab"
+      test: Same scenario, same steps and assertions. It gains one evidence capture of the question form on the shut card; the held question, the tab badge and the absence of page errors are asserted exactly as before.
   - id: revise-1fd10c2ce11c91a981cc
     revisionId: revision-1fd10c2ce11c91a981cc
     action: revised

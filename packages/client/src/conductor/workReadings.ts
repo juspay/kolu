@@ -728,6 +728,12 @@ function askedIn(work: Work, ask: string): Option.Option<Decision> {
   );
 }
 
+/** WHAT WAS PICKED FOR THE HUMAN, in words — the one joining of a decision's
+ *  picks that every face says it by, and every draft quotes back. */
+export function pickedWords(item: MadeForYou): string {
+  return item.picked.join(" · ");
+}
+
 /** What a decision came to, in one phrase: the value a setup question was
  *  answered with, what was said to a question about the work — or how it
  *  ended when nobody answered it, and `waiting` while it is still asked. */

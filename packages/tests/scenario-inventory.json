@@ -14272,6 +14272,30 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "38f7946f7e937a7a80e1843f3eb1a3870beab491"
+    },
+    {
+      "revisionId": "revision-93b407277f33492059ed",
+      "scenarioKey": "scenario-2f2bd342e57d749e4d1e",
+      "feature": "features/conductor-away.feature",
+      "scenario": "A question that needs a person is held, and still counts on the tab",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "9b6556e2b3e26aba90f7ccd847e645f35187f86ccdd0f88ad50fd77bb6b3f5a2",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "b8afc2ab15fc5735ffc4ed0f4351d1dac93b32eb"
+    },
+    {
+      "revisionId": "revision-38a24b961c3ae1a11c4f",
+      "scenarioKey": "scenario-dd165d2998cdab2d94f8",
+      "feature": "features/conductor-away.feature",
+      "scenario": "What the Conductor decided is listed for you to read back, and the mark stays",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "6e394cedbfa7230a9a7d19cf4ef1e89f3515d81f672056e7f7dbc79127238436",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "b8afc2ab15fc5735ffc4ed0f4351d1dac93b32eb"
     }
   ]
 }
