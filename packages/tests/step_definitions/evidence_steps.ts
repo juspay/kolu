@@ -40,6 +40,10 @@ const REGION: Record<string, string> = {
   "decided for you": '[data-testid="decided-for-you"]',
   "conductor tab": '[data-testid="conductor-tab"]',
   "work card": '[data-testid="works-picked"] [data-testid="work-card"]',
+  // A QUESTION, by the face that drew it — the form itself is what changed,
+  // not the card or the chat around it.
+  "card question": '[data-testid="work-question"][data-from="card"]',
+  "chat question": '[data-testid="work-question"][data-from="chat"]',
 };
 
 async function shoot(
@@ -73,5 +77,22 @@ When(
   "I capture the conductor's {string} as {string}",
   async function (this: KoluWorld, region: string, slug: string) {
     await shoot(this, region, slug);
+  },
+);
+
+/** A SHOT OF A TWO-PANE THING TAKEN WIDE — a desk that asks for width cannot
+ *  be judged at the evidence run's denser 1280, where it correctly stacks.
+ *  The window is put back afterwards, so the scenario carries on where it
+ *  was. Still under `KOLU_EVIDENCE`, like every capture. */
+When(
+  "I capture the conductor's {string} wide as {string}",
+  async function (this: KoluWorld, region: string, slug: string) {
+    const was = this.page.viewportSize();
+    await this.page.setViewportSize({ width: 1600, height: 1000 });
+    try {
+      await shoot(this, region, slug);
+    } finally {
+      if (was !== null) await this.page.setViewportSize(was);
+    }
   },
 );
