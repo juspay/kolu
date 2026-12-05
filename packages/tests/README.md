@@ -99,10 +99,9 @@ production build.
 **Both lanes pass on the FIRST attempt.** A retry is the one thing that can
 hide a failure or a diagnostic — the diagnostics verdict is thrown from an
 `After` hook on a per-attempt World, so a scenario raising a finding on
-attempt one and not on attempt two would pass. Neither lane sets a
-`CUCUMBER_RETRY` budget, and `governance/devLaneRetry.test.ts` keeps it that
-way against the real suite (and the production set to its tag and its missing
-budget). Two further gates hold:
+attempt one and not on attempt two would pass. Two gates hold, and
+`governance/devLaneRetry.test.ts` keeps them closed against the real suite (and
+the production set to its tag and its missing budget):
 
 1. **The recipes set no retry budget.** `ci::e2e` and `ci::e2e-prod` run at
    budget 0, so every scenario passes first time or fails the lane. The one
