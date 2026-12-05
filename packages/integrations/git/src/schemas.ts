@@ -111,10 +111,12 @@ export const WorktreePushedSchema = Schema.Union([
 ]);
 export type WorktreePushed = typeof WorktreePushedSchema.Type;
 
-/** WHY A WORKTREE WAS KEPT — every arm kolu can be told, and the ONE list the
- *  card, the record and the Conductor's `works` resource share. A git reason
- *  and padi's own (a terminal or a program still standing in the folder) sit
- *  in one sum because they are one answer to one question. */
+/** WHY A WORKTREE WAS KEPT — every arm the WORK'S MACHINE can answer. It is
+ *  not the whole list a reader sees: `kolu-work`'s record adds the two reasons
+ *  only kolu can know (a host it could not reach, files it could not save), and
+ *  the card and the Conductor's `works` resource phrase the record's sum. A git
+ *  reason and padi's own (a terminal or a program still standing in the
+ *  folder) sit in one sum here because they are one answer to one question. */
 export const WorktreeRetireWhySchema = Schema.Union([
   /** The folder is the repository's own main checkout. */
   Schema.Struct({ kind: Schema.Literal("main-checkout") }),
@@ -134,6 +136,10 @@ export const WorktreeRetireWhySchema = Schema.Union([
   }),
   /** git refused the removal, in its own words (locked, submodules, …). */
   Schema.Struct({ kind: Schema.Literal("git-refused"), words: Schema.String }),
+  /** git says the branch is checked out in a folder that is NOT the one kolu
+   *  listed and saved the work's files from — so the two disagree about what
+   *  the work's folder is, and nothing is removed. */
+  Schema.Struct({ kind: Schema.Literal("folder-moved") }),
 ]);
 export type WorktreeRetireWhy = typeof WorktreeRetireWhySchema.Type;
 
@@ -148,6 +154,10 @@ export const WorktreeRetireInputSchema = Schema.Struct({
   repoPath: Schema.String,
   branch: Schema.String,
   pushed: WorktreePushedSchema,
+  /** THE FOLDER KOLU LISTED AND SAVED THE WORK'S FILES FROM — a GUARD, never
+   *  the target: when git says the branch is checked out somewhere else, the
+   *  two disagree about what the work's folder is, and nothing is removed. */
+  savedFrom: Schema.String,
 });
 export type WorktreeRetireInput = typeof WorktreeRetireInputSchema.Type;
 

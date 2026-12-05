@@ -11,7 +11,12 @@
  * A host that is not connected REJECTS with a sentence rather than answering
  * "kept": the work's own record then says `host {words}`, which is a machine
  * that did not answer — a waiting reason, asked about again the next time the
- * Conductor closes a terminal on that host. */
+ * Conductor closes a terminal on that host.
+ *
+ * THE CALL HAS NO DEADLINE OF ITS OWN. It is an Effect RPC request over the
+ * host's standing link, and the surface has no per-call timeout (the
+ * heartbeat's probe is a separate request), so a removal that takes a minute
+ * is waited out rather than cut in half. */
 import { Effect, Result } from "effect";
 import type { WorktreeRetire } from "kolu-conductor";
 import type { FleetHosts } from "kolu-mcp";
@@ -36,7 +41,7 @@ export function worktreeRetireOverHosts(deps: {
   };
 
   return {
-    retire: async ({ host, repo, branch, pushed }) => {
+    retire: async ({ host, repo, branch, pushed, savedFrom }) => {
       const padi = clientOf(host);
       log.info({ host, repo, branch }, "conductor: retiring a work's worktree");
       const answer = await Effect.runPromise(
@@ -45,6 +50,7 @@ export function worktreeRetireOverHosts(deps: {
             repoPath: repo,
             branch,
             pushed,
+            savedFrom,
           }),
         ),
       );

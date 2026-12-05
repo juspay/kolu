@@ -12,7 +12,11 @@ import { Option } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   ABOUT_WORK,
+  type KeptFile,
   endWork,
+  keepFailed,
+  keepFiles,
+  notKeptOf,
   openWork,
   prEnded,
   recordEvent,
@@ -277,5 +281,86 @@ describe("the worktree verdict", () => {
     expect(worktreeKeptWords({ kind: "processes-unknown", words: "x" })).toBe(
       "its machine could not say which programs are in it",
     );
+    expect(worktreeKeptWords({ kind: "folder-moved" })).toBe(
+      "its branch is checked out in another folder",
+    );
+  });
+});
+
+describe("the files a later copy keeps", () => {
+  const plan: KeptFile = { path: ".waterfall/plan.md", bytes: 9 };
+
+  it("adds no row when the copy kept the same files", () => {
+    const first = keepFiles(mergedWork(), { files: [plan], at: LATER });
+    expect(first.events.filter((one) => one.kind === "kept")).toHaveLength(1);
+    // A later attempt copies again and finds the same files: no second row.
+    const again = keepFiles(first, { files: [plan], at: LATER });
+    expect(again).toBe(first);
+    const changed = keepFiles(first, {
+      files: [{ path: plan.path, bytes: 99 }],
+      at: LATER,
+    });
+    expect(changed.events.filter((one) => one.kind === "kept")).toHaveLength(2);
+    expect(changed.state).toMatchObject({
+      kind: "ended",
+      kept: [{ path: plan.path, bytes: 99 }],
+    });
+  });
+
+  it("reads the LATEST copy's outcome, not any failure since the ending", () => {
+    const failed = keepFailed(mergedWork(), "the host did not answer", LATER);
+    expect(notKeptOf(failed)).toEqual(Option.some("the host did not answer"));
+    // ... a later copy that saved everything clears it, so the card stops
+    // saying "Not kept" and the folder is not held for that reason.
+    const recovered = keepFiles(failed, { files: [plan], at: LATER });
+    expect(notKeptOf(recovered)).toEqual(Option.none());
+    // ... and a later partial copy says so again.
+    const partial = keepFailed(recovered, "one file was too big", LATER);
+    expect(notKeptOf(partial)).toEqual(Option.some("one file was too big"));
+  });
+});
+
+describe("a verdict that speaks only about THIS ending", () => {
+  it("records the same reason again after a reopen and a second merge", () => {
+    const waiting = worktreeKept(
+      mergedWork(),
+      { kind: "terminals", count: 1 },
+      LATER,
+    );
+    // Reopened and merged again — a NEW ending, so the same reason is news;
+    // without it the work would have no verdict since its ending and would be
+    // asked about for ever.
+    const again = worktreeKept(
+      prEnded(
+        reopenWork(waiting, LATER),
+        {
+          kind: "merged",
+          head: { kind: "commit", sha: "b2" },
+        },
+        LATER,
+      ),
+      { kind: "terminals", count: 1 },
+      LATER,
+    );
+    expect(
+      again.events.filter((one) => one.kind === "worktree-kept"),
+    ).toHaveLength(2);
+  });
+
+  it("stops saying kept once the record no longer has the folder", () => {
+    const kept = worktreeKept(
+      mergedWork(),
+      { kind: "terminals", count: 1 },
+      LATER,
+    );
+    expect(worktreeSaid(kept)).toEqual({
+      kind: "kept",
+      why: { kind: "terminals", count: 1 },
+    });
+    // The verb answered `absent` — somebody else removed it — which writes no
+    // event; the waiting verdict must go quiet rather than lie.
+    expect(worktreeSaid(recordWorktree(kept, { kind: "absent" }))).toEqual({
+      kind: "silent",
+    });
   });
 });

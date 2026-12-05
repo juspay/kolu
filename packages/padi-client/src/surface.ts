@@ -920,10 +920,12 @@ export * from "./transcriptSchema.ts";
  *  `pullRequest` class: a minor.
  *
  *  7.20 (additive · minor) — A MERGED WORK'S WORKTREE CAN BE RETIRED. A new
- *  member, `git.worktreeRetire` (`{ repoPath, branch, pushed }` →
+ *  member, `git.worktreeRetire` (`{ repoPath, branch, pushed, savedFrom }` →
  *  {@link WorktreeRetireOutputSchema}): remove the branch's worktree git says
  *  it is checked out in if nothing in it could be lost, and the local branch
- *  only by compare-and-delete at the commit the check saw. It answers
+ *  only by compare-and-delete at the commit the check saw. `savedFrom` is the
+ *  folder kolu listed and saved the work's files from, a GUARD: git's answer
+ *  for another folder is `kept: folder-moved`, never a removal. It answers
  *  `removed` (with whether the branch went), `kept` with a closed reason, or
  *  `absent` (the branch is checked out nowhere). A member added — the
  *  `pullRequest` class: a minor.

@@ -144,6 +144,54 @@ describe("worktreeCheck", () => {
     });
   });
 
+  it("sees an untracked file even when the repo hides untracked files", async () => {
+    // The person's own `status.showUntrackedFiles=no` must not decide whether
+    // a file is lost: kolu's check is the only gate before git deletes the
+    // folder.
+    const { dir, git } = await repo("hidden-untracked");
+    const worktree = await linked(dir);
+    await git.raw(["config", "status.showUntrackedFiles", "no"]);
+    fs.writeFileSync(path.join(worktree, "left-behind.txt"), "x\n");
+    const head = await headOf(worktree);
+    expect(await worktreeCheck(dir, "feature", pushedAt(head))).toEqual({
+      kind: "kept",
+      why: { kind: "changes", count: 1 },
+    });
+    expect(fs.existsSync(worktree)).toBe(true);
+  });
+
+  it("keeps a folder holding a skip-worktree file, modified or not", async () => {
+    // `skip-worktree` hides a path from `status` BY DESIGN, so the status
+    // alone would call this folder clean and git would delete the edit.
+    const { dir } = await repo("skip-worktree");
+    const worktree = await linked(dir);
+    await testGit(worktree).raw(["update-index", "--skip-worktree", "README"]);
+    fs.writeFileSync(path.join(worktree, "README"), "edited but hidden\n");
+    const head = await headOf(worktree);
+    expect(await worktreeCheck(dir, "feature", pushedAt(head))).toEqual({
+      kind: "kept",
+      why: { kind: "changes", count: 1 },
+    });
+    expect(fs.existsSync(worktree)).toBe(true);
+  });
+
+  it("keeps a folder holding an assume-unchanged file, modified or not", async () => {
+    const { dir } = await repo("assume-unchanged");
+    const worktree = await linked(dir);
+    await testGit(worktree).raw([
+      "update-index",
+      "--assume-unchanged",
+      "README",
+    ]);
+    fs.writeFileSync(path.join(worktree, "README"), "edited but assumed\n");
+    const head = await headOf(worktree);
+    expect(await worktreeCheck(dir, "feature", pushedAt(head))).toEqual({
+      kind: "kept",
+      why: { kind: "changes", count: 1 },
+    });
+    expect(fs.existsSync(worktree)).toBe(true);
+  });
+
   it("counts a modified file as a change", async () => {
     const { dir, git } = await repo("modified");
     const worktree = await linked(dir);
@@ -302,6 +350,28 @@ describe("worktreeRetire", () => {
     if (answer.why.kind !== "git-refused") throw new Error("unreachable");
     expect(answer.why.words).toMatch(/locked/);
     expect(await branchExists(dir, "feature")).toBe(true);
+  });
+
+  it("answers removed when only the branch's config section could not be dropped", async () => {
+    // AFTER THE FOLDER IS GONE the answer is `removed`: a leftover
+    // `branch.<name>` section is a nuisance, not a failed removal. A held
+    // config lock makes the drop fail for real.
+    const { dir, git } = await repo("config-locked");
+    const worktree = await linked(dir);
+    await git.raw(["config", "branch.feature.remote", "origin"]);
+    const head = await headOf(worktree);
+    const lock = path.join(dir, ".git", "config.lock");
+    fs.writeFileSync(lock, "");
+
+    try {
+      expect(
+        await worktreeRetire(dir, "feature", { path: worktree, head }),
+      ).toEqual({ kind: "removed", branch: "deleted" });
+    } finally {
+      fs.rmSync(lock, { force: true });
+    }
+    expect(fs.existsSync(worktree)).toBe(false);
+    expect(await branchExists(dir, "feature")).toBe(false);
   });
 
   it("refuses a worktree with an untracked file, never forcing it", async () => {

@@ -1015,15 +1015,32 @@ export const reopenWork = (work: Work, at: string): Work => {
   );
 };
 
+/** TWO KEPT LISTS, the same files or not — the one comparison `keepFiles`
+ *  makes. Order and bytes both: a file that grew is a different file. */
+const sameKept = (
+  was: ReadonlyArray<KeptFile>,
+  now: ReadonlyArray<KeptFile>,
+): boolean =>
+  was.length === now.length &&
+  was.every(
+    (one, at) => one.path === now[at]?.path && one.bytes === now[at]?.bytes,
+  );
+
 /** The files copied when the work ended. Only an ENDED work has anywhere to
- *  put them, so an open one is returned untouched. */
+ *  put them, so an open one is returned untouched.
+ *
+ *  A COPY THAT KEPT THE SAME FILES ADDS NO ROW: a later worktree attempt
+ *  copies `.waterfall/` again, and a timeline saying "3 files kept" twice
+ *  would report a change nobody made. The list is replaced either way. */
 export const keepFiles = (
   work: Work,
   kept: { readonly files: ReadonlyArray<KeptFile>; readonly at: string },
 ): Work => {
   if (work.state.kind !== "ended") return work;
+  if (sameKept(work.state.kept, kept.files)) return work;
+  const state = { ...work.state, kept: [...kept.files] };
   return append(
-    { ...work, state: { ...work.state, kept: [...kept.files] } },
+    { ...work, state },
     {
       at: kept.at,
       by: "kolu",
@@ -1062,17 +1079,21 @@ export const worktreeRemoved = (
 
 const sameWhy = Schema.toEquivalence(WorktreeKeptWhySchema);
 
-/** ... OR KEPT IT, with the one reason. The same verdict twice in a row adds
- *  no second event: a tidy that runs again and finds the same thing says
- *  nothing new. */
+/** ... OR KEPT IT, with the one reason. The same verdict twice in a row since
+ *  THIS ending adds no second event: a tidy that runs again and finds the same
+ *  thing says nothing new. A work reopened and merged again is a new ending,
+ *  so the same reason is news there — and without that, the work would have no
+ *  verdict since its ending and would be asked about for ever. */
 export const worktreeKept = (
   work: Work,
   why: WorktreeKeptWhy,
   at: string,
 ): Work => {
   if (work.state.kind !== "ended") return work;
+  const ending = work.events.findLastIndex((one) => one.kind === "ended");
   const last = work.events.findLast(
-    (one): one is EventOf<"worktree-kept"> => one.kind === "worktree-kept",
+    (one, at): one is EventOf<"worktree-kept"> =>
+      at > ending && one.kind === "worktree-kept",
   );
   if (last !== undefined && sameWhy(last.why, why)) return work;
   return append(work, {

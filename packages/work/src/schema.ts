@@ -471,6 +471,9 @@ export const WorktreeKeptWhySchema = Schema.Union([
     words: Schema.String,
   }),
   Schema.Struct({ kind: Schema.Literal("main-checkout") }),
+  /** git says the branch's folder is not the one kolu saved the work's files
+   *  from. Final: the two must agree before anything is removed. */
+  Schema.Struct({ kind: Schema.Literal("folder-moved") }),
 ]);
 export type WorktreeKeptWhy = typeof WorktreeKeptWhySchema.Type;
 
@@ -488,6 +491,7 @@ export const isWaitingWorktreeWhy = (why: WorktreeKeptWhy): boolean => {
     case "git-refused":
     case "processes-unknown":
     case "main-checkout":
+    case "folder-moved":
       return false;
     default:
       return why satisfies never;

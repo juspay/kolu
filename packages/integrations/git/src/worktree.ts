@@ -213,16 +213,47 @@ async function exitCode(run: Promise<unknown>): Promise<number | null> {
   }
 }
 
-/** How many entries `git status --porcelain` names — modified, staged,
- *  untracked. Ignored files (`.waterfall/` among them) are not listed, so
- *  they are not changes. */
+/** How many entries are changes in this folder — modified, staged, untracked
+ *  — with the repo's OWN SETTINGS taken out of the answer.
+ *
+ *  `kolu`'s check is the only gate before git deletes the folder, and a
+ *  person's `status.showUntrackedFiles=no` (or `diff.ignoreSubmodules`)
+ *  telling status to print nothing must not turn into "the folder is clean".
+ *  Both are passed EXPLICITLY, so the reading is the same on every install.
+ *
+ *  Two entries git hides from status BY DESIGN are counted too: a
+ *  `skip-worktree` or `assume-unchanged` path is invisible to `status`
+ *  however it is changed, so a folder holding either is kept. Finding them is
+ *  `git ls-files -v`: `S` marks skip-worktree and a lower-case tag marks
+ *  assume-unchanged. Ignored files (`.waterfall/` among them) stay out of the
+ *  count: they are not changes, by kolu's rule.
+ *
+ *  No deadline: this reads a whole tree, and a bound that fits a warehouse
+ *  checkout is a bound nobody can name. A killed status would answer nothing,
+ *  and "nothing" here is the answer that lets the folder go. */
 async function changedCount(folder: string): Promise<number> {
-  const { stdout } = await execFileAsync("git", ["status", "--porcelain"], {
+  const { stdout } = await execFileAsync(
+    "git",
+    [
+      "status",
+      "--porcelain",
+      "--untracked-files=normal",
+      "--ignore-submodules=none",
+    ],
+    { cwd: folder, encoding: "utf-8" },
+  );
+  let count = stdout.split("\n").filter((line) => line !== "").length;
+  const { stdout: hidden } = await execFileAsync("git", ["ls-files", "-v"], {
     cwd: folder,
     encoding: "utf-8",
-    timeout: GIT_QUERY_TIMEOUT_MS,
   });
-  return stdout.split("\n").filter((line) => line !== "").length;
+  for (const line of hidden.split("\n")) {
+    if (line === "") continue;
+    const tag = line[0];
+    if (tag === "S" || (tag !== undefined && tag >= "a" && tag <= "z"))
+      count += 1;
+  }
+  return count;
 }
 
 /** WHETHER THE BRANCH'S HEAD IS ON THE FORGE — zero when it is, otherwise how
@@ -372,10 +403,13 @@ export async function worktreeRetire(
     "retiring a merged work's worktree",
   );
   try {
+    // NO DEADLINE: deleting a whole tree (installed packages, a build
+    // directory) takes as long as it takes, and a kill here leaves a
+    // half-deleted folder that git then refuses to touch. This is not a
+    // query — it is the removal itself, and it runs to its end.
     await execFileAsync("git", ["worktree", "remove", at.path], {
       cwd: root,
       encoding: "utf-8",
-      timeout: GIT_QUERY_TIMEOUT_MS,
     });
   } catch (error) {
     return {
@@ -397,6 +431,19 @@ export async function worktreeRetire(
       "the worktree went, but its branch did not (it moved, or git refused)",
     );
   }
-  if (deleted) await dropBranchSection(root, branch, log);
+  if (deleted) {
+    // AFTER THE FOLDER IS GONE the answer is `removed`: a leftover
+    // `branch.<name>` section is a nuisance, not a failed removal, and
+    // reporting one would put "its machine did not answer" on a folder that
+    // no longer exists. Loud in the log, never a verdict.
+    try {
+      await dropBranchSection(root, branch, log);
+    } catch (error) {
+      log?.warn(
+        { branch, err: gitWords(error) },
+        "the branch went, but its config section did not",
+      );
+    }
+  }
   return { kind: "removed", branch: deleted ? "deleted" : "kept" };
 }

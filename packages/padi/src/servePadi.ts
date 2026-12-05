@@ -17,7 +17,7 @@
  * `setPadiActivityFeedStore`, see `./confStores.ts`); the wire members live here.
  */
 
-import { rmSync } from "node:fs";
+import { realpathSync, rmSync } from "node:fs";
 import {
   DEFAULT_PADI_ROSTER,
   DEFAULT_PADI_VERSION,
@@ -301,19 +301,60 @@ const scopeRefused = (message: string, idField: "id" | "ids"): Error =>
  *  (waiting for a restore) names the folder it was in when the reboot killed
  *  it. A new arm of the terminal record fails this switch's type check rather
  *  than silently counting as "not in it". */
-function terminalsStandingIn(path: string): number {
+function terminalsStandingIn(folder: string): number {
+  /** What a spelling of a folder came to, once per record — a fleet holds few
+   *  distinct folders, and every arm asks the same question. */
+  const seen = new Map<string, "inside" | "outside" | "unknown">();
   let count = 0;
   for (const record of registryMap<PadiTerminal>(composePadiTerminal).values())
     switch (record.state) {
       case "active":
       case "sleeping":
-      case "parked":
-        if (isInsideFolder(path, record.cwd)) count += 1;
+      case "parked": {
+        // COMPARED BY REAL PATH. A sleeping or parked record's `cwd` is the
+        // shell's own spelling — a home reached through a link,
+        // `/tmp` against a Mac's `/private/tmp` — and it has no program for
+        // the process read to catch it, so the record is its only guard. A
+        // spelling kolu cannot resolve is counted as inside: unknown keeps
+        // the folder.
+        let said = seen.get(record.cwd);
+        if (said === undefined) {
+          const real = realPathOf(record.cwd);
+          said =
+            real.kind === "gone"
+              ? "outside"
+              : real.kind === "unknown"
+                ? "unknown"
+                : isInsideFolder(folder, real.path)
+                  ? "inside"
+                  : "outside";
+          seen.set(record.cwd, said);
+        }
+        if (said !== "outside") count += 1;
         break;
+      }
       default:
         record satisfies never;
     }
   return count;
+}
+
+/** A FOLDER'S REAL PATH, or why it cannot be compared: gone (nothing is in
+ *  it) or unreadable (kolu must not conclude anything). */
+function realPathOf(
+  path: string,
+):
+  | { readonly kind: "at"; readonly path: string }
+  | { readonly kind: "gone" }
+  | { readonly kind: "unknown" } {
+  try {
+    return { kind: "at", path: realpathSync(path) };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return {
+      kind: code === "ENOENT" || code === "ENOTDIR" ? "gone" : "unknown",
+    };
+  }
 }
 
 /** The DAEMON-LIFETIME teardown for everything `buildPadiSurfaceDeps` stands up
@@ -1293,6 +1334,17 @@ export function buildPadiSurfaceDeps(deps: {
                 worktreeCheck(input.repoPath, input.branch, input.pushed),
               );
               if (check.kind !== "clean") return check;
+              // THE FOLDER KOLU SAVED FROM IS A GUARD, NEVER THE TARGET.
+              // After a work ends its record stops moving, so the folder kolu
+              // listed `.waterfall/` from and the folder git names now can be
+              // two different places — and a `.waterfall/` nobody copied
+              // would go with the wrong one.
+              const saved = realPathOf(input.savedFrom);
+              if (saved.kind !== "at" || saved.path !== check.path)
+                return {
+                  kind: "kept" as const,
+                  why: { kind: "folder-moved" as const },
+                };
               const terminals = terminalsStandingIn(check.path);
               if (terminals > 0)
                 return {

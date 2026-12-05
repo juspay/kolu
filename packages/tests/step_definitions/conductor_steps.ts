@@ -3268,7 +3268,7 @@ Then(
     await pollFor({
       observe: async () => {
         const line = workCard(this)
-          .locator('[data-testid="work-worktree"]')
+          .locator('[data-testid="work-worktree-verdict"]')
           .first();
         return (await line.textContent({ timeout: 1_000 }).catch(() => null))
           ?.replace(/\s+/g, " ")
@@ -3279,7 +3279,7 @@ Then(
       onTick: async () => {
         seen =
           (await workCard(this)
-            .locator('[data-testid="work-worktree"]')
+            .locator('[data-testid="work-worktree-verdict"]')
             .first()
             .textContent({ timeout: 500 })
             .catch(() => null)) ?? "(no worktree line on the card)";

@@ -30,7 +30,8 @@ export type RetireKeptWhy = Extract<
       | "terminals"
       | "processes"
       | "processes-unknown"
-      | "git-refused";
+      | "git-refused"
+      | "folder-moved";
   }
 >;
 
@@ -42,12 +43,15 @@ export type RetireAnswer =
   | { readonly kind: "absent" };
 
 /** WHAT A TIDY ASKS THE MACHINE — the work's key and the merge's head.
- *  `repo` is the repository's root as the key names it. */
+ *  `repo` is the repository's root as the key names it, and `savedFrom` is the
+ *  folder kolu listed and saved the work's files from: a GUARD, never the
+ *  target, so a machine whose git names a different folder removes nothing. */
 export interface RetireAsked {
   readonly host: string;
   readonly repo: string;
   readonly branch: string;
   readonly pushed: CheckHead;
+  readonly savedFrom: string;
 }
 
 export interface WorktreeRetire {

@@ -55,6 +55,8 @@ import {
   hostOf,
   notKeptOf,
   recordWorktree,
+  isWaitingWorktreeWhy,
+  worktreeVerdictOf,
   reopenWork,
   type RequestWords,
   takeOver as takeOverRecord,
@@ -576,6 +578,10 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
    *  a time, so the end of an ending and a terminal closing in the same
    *  instant ask once. */
   const tidying = new Set<WorkId>();
+  /** ... and the works a trigger reached WHILE one was running. The second
+   *  trigger exists for a terminal closing during an attempt, and dropping it
+   *  is how a folder waits for ever: it earns ONE more attempt after. */
+  const again = new Set<WorkId>();
 
   /** THE HEAD THE MERGE NAMED, off the work's latest `merged` event — what
    *  the branch's own HEAD is compared with. `unreported` for a merge
@@ -599,11 +605,22 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
   /** RETIRE A MERGED WORK'S WORKTREE — the careful removal, in the one order
    *  that can lose nothing, and one at a time per work.
    *
+   *  `ending` is the ending that just ran, with the words of its own file
+   *  listing (none when the listing was read): that copy FEEDS this attempt, so
+   *  a merged ending lists and copies `.waterfall/` once, and only a later
+   *  attempt copies again.
+   *
    *  The work is re-read after every await: a reopen, a restore or another
    *  ending's write while this runs makes the tidy moot, and the check is
    *  {@link tidyOwed} each time rather than a snapshot of it. */
-  const tidy = async (id: WorkId): Promise<void> => {
-    if (tidying.has(id)) return;
+  const tidy = async (
+    id: WorkId,
+    ending?: { readonly unreachable: string | null },
+  ): Promise<void> => {
+    if (tidying.has(id)) {
+      again.add(id);
+      return;
+    }
     const due = value.works.get(id);
     if (due === undefined || !tidyOwed(due) || due.key.kind !== "branch")
       return;
@@ -613,8 +630,11 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
     tidying.add(id);
     try {
       // THE FILES FIRST: they are about to become unrecoverable, and a copy
-      // that did not complete keeps the folder rather than losing them.
-      const unreachable = await keepEnding(id, at.value);
+      // that did not complete keeps the folder rather than losing them. An
+      // ending that just copied them hands that copy on.
+      const unreachable = ending
+        ? ending.unreachable
+        : await keepEnding(id, at.value);
       const kept = value.works.get(id);
       if (kept === undefined || !tidyOwed(kept)) return;
       if (unreachable !== null) {
@@ -633,6 +653,9 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
           repo: root.value,
           branch: kept.key.branch,
           pushed: mergedHead(kept),
+          // THE FOLDER KOLU SAVED FROM: this attempt's copy, or the ending's.
+          // A guard on the machine, never the target.
+          savedFrom: at.value.worktree,
         });
       } catch (err) {
         recordKept(id, { kind: "host", words: sentenceOf(err) }, kept);
@@ -662,6 +685,10 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
       }
     } finally {
       tidying.delete(id);
+      // A TRIGGER THAT ARRIVED DURING THIS ATTEMPT RUNS ONCE MORE. Fresh, so
+      // the second attempt copies the files again; a reopen or a new ending
+      // makes `tidyOwed` false and it stops there.
+      if (again.delete(id)) void tidy(id);
     }
   };
 
@@ -679,7 +706,9 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
   ): Promise<void> => {
     const ending = value.works.get(id);
     if (ending === undefined || ending.state.kind !== "ended") return;
-    if (Option.isSome(at)) await keepEnding(id, at.value);
+    const unreachable = Option.isSome(at)
+      ? await keepEnding(id, at.value)
+      : null;
     if (cap) {
       dropWorks(
         capFinished(everyWork(), FINISHED_KEPT).dropped.map(
@@ -690,7 +719,7 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
     }
     changed();
     deps.records.now("works");
-    void tidy(id);
+    void tidy(id, { unreachable });
   };
 
   /** WRITE A WORK BACK — and close it out when this is the change that ended
@@ -1163,8 +1192,26 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
       changed();
     },
     tidyHost: (host) => {
-      for (const [id, work] of value.works)
-        if (hostOf(work) === host && tidyOwed(work)) void tidy(id);
+      // ONLY A WAITING VERDICT IS ASKED AGAIN. A work that ended before this
+      // change has no verdict at all, and sweeping every such work the first
+      // time a terminal closes after an upgrade would start a delete nobody
+      // asked for: the ending starts the first attempt, and this trigger only
+      // re-asks one the machine already answered "not yet" for.
+      for (const [id, work] of value.works) {
+        if (hostOf(work) !== host || !tidyOwed(work)) continue;
+        const verdict = worktreeVerdictOf(work);
+        const waiting =
+          Option.isSome(verdict) &&
+          verdict.value.kind === "kept" &&
+          isWaitingWorktreeWhy(verdict.value.why);
+        // A WORK ALREADY BEING RETIRED IS TOLD, even before it has a verdict:
+        // the close may be the very thing the attempt is waiting on, and
+        // `tidy` turns this into one more attempt after it. A work kolu is
+        // NOT attempting and that has no verdict is left alone — the ending
+        // starts the first attempt, and an upgrade's finished works are not a
+        // sweep.
+        if (waiting || tidying.has(id)) void tidy(id);
+      }
     },
   };
 };

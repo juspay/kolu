@@ -5,15 +5,17 @@ order: 52.54
 section: "Agents & Attention"
 ---
 
-A [work](/conductor) is a branch in a repository, usually checked out in a linked worktree of its own. kolu reads that folder for the work's files and its Code view, and when the pull request merges it removes the folder itself, unless something in it could be lost.
+A [work](/conductor) is a branch in a repository, usually checked out in a linked worktree of its own. kolu reads that folder for the work's files and its Code view, and when the pull request merges it removes the folder itself, unless a change, an unpushed commit, a terminal or a program means work would be lost.
 
 ## Where a work's files are
 
-kolu asks git where the work's branch is checked out, on the work's own machine. That folder is the work's worktree, and every terminal in the work reads nothing from it by proxy. The [work card](/work-card) lists its `.waterfall/` files as they appear, and its Code view reads the tree, the changes and the files from it. Both stay after the work's terminals have closed.
+kolu asks git where the work's branch is checked out, on the work's own machine. That folder is the work's worktree, read from git rather than from any one terminal: a terminal standing somewhere else does not change it. The [work card](/work-card) lists its `.waterfall/` files as they appear, and its Code view reads the tree, the changes and the files from it. Both stay after the work's terminals have closed.
 
 ## When the work ends
 
 kolu copies the worktree's `.waterfall/` files into its own storage first. When the pull request merged, it then removes the folder and its local branch, by git's plain `worktree remove` and no force. The branch goes only while it still points at the commit kolu checked, so a branch that moved is left alone.
+
+Files git ignores go with the folder: build output, installed packages, and a hand-made secrets file left there. `.waterfall/` is the exception, because kolu saved its own copy. Only files a commit would carry count as changes.
 
 When something would be lost, the folder stays and the card says why:
 
@@ -26,8 +28,11 @@ When something would be lost, the folder stays and the card says why:
 | A machine that did not answer | **Worktree kept · its machine did not answer**, asked again when a terminal on that machine closes |
 | Files kolu could not all save | **Worktree kept · its .waterfall files could not all be saved** |
 | git refusing, for a lock or a submodule | **Worktree kept** with git's own words |
+| git unable to say which programs are in it | **Worktree kept · its machine could not say which programs are in it** |
+| The folder is the repository's main checkout | **Worktree kept · it is the repository's main folder** |
+| git says the branch is checked out somewhere other than the folder kolu saved from | **Worktree kept · its branch is checked out in another folder** |
 
-A kept removal is asked about again when the Conductor closes a terminal on that machine. A final reason is not asked about again: the folder stays until you remove it or reopen the work and merge it again.
+A reason that can change is asked about again when the Conductor closes a terminal on that machine. A final reason is not: the folder stays until you remove it, or reopen the work and merge it again.
 
 ## A closed or stopped work
 

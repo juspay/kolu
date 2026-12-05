@@ -523,20 +523,25 @@ export const filesSeen = (work: Work): ReadonlySet<string> =>
   );
 
 /** WHAT KOLU DID NOT KEEP WHEN THE WORK LAST ENDED, in its own sentence —
- *  none for a work that is open, or whose latest ending kept everything.
+ *  none for a work that is open, or whose LATEST copy kept everything.
  *
- *  Read off the `keep-failed` event that ending wrote, which covers both a
- *  copy that failed outright and a partial one (files over the size budget,
- *  a listing cut short); an earlier ending's sentence is about files that
+ *  The latest copy's outcome, not any failure since the ending: a copy that
+ *  failed while the machine was unreachable, followed by one that saved
+ *  everything, is a work whose files ARE kept, and a card still saying they
+ *  were not would keep the folder for good. Every copy writes either `kept`
+ *  or `keep-failed` (a partial one writes both, failed second), so the last of
+ *  the two is the outcome. An earlier ending's rows are about files that
  *  ending had, not the ones on the card now. */
 export const notKeptOf = (work: Work): Option.Option<string> => {
   if (work.state.kind !== "ended") return Option.none();
   const ending = work.events.findLastIndex((one) => one.kind === "ended");
-  const failed = work.events.findLast(
-    (one, at): one is EventOf<"keep-failed"> =>
-      at > ending && one.kind === "keep-failed",
+  const last = work.events.findLast(
+    (one, at): one is EventOf<"kept"> | EventOf<"keep-failed"> =>
+      at > ending && (one.kind === "kept" || one.kind === "keep-failed"),
   );
-  return failed === undefined ? Option.none() : Option.some(failed.why);
+  return last !== undefined && last.kind === "keep-failed"
+    ? Option.some(last.why)
+    : Option.none();
 };
 
 // ── The worktree verdict ─────────────────────────────────────────────────
@@ -607,14 +612,19 @@ export const worktreeSaid = (work: Work): WorktreeSaid => {
   const key = work.key;
   if (state.kind !== "ended" || key.kind !== "branch")
     return { kind: "silent" };
-  // A VERDICT IS THE CARD'S ANSWER WHATEVER THE FOLDER READS NOW: a removal
-  // moves `worktree` to absent in the same write, and the card still says the
-  // folder is gone.
+  // A REMOVAL IS THE CARD'S ANSWER WHATEVER THE FOLDER READS NOW: it moves
+  // `worktree` to absent in the same write, and the card says the folder is
+  // gone. A KEPT verdict speaks only while the record still HAS the folder: a
+  // folder somebody else removed (the verb answers `absent`, which writes no
+  // event) must not keep saying "a terminal is still open in it".
   const verdict = worktreeVerdictOf(work);
-  if (Option.isSome(verdict))
-    return verdict.value.kind === "removed"
-      ? { kind: "removed", branch: verdict.value.branch }
-      : { kind: "kept", why: verdict.value.why };
+  if (Option.isSome(verdict)) {
+    if (verdict.value.kind === "removed")
+      return { kind: "removed", branch: verdict.value.branch };
+    return work.worktree.kind === "at"
+      ? { kind: "kept", why: verdict.value.why }
+      : { kind: "silent" };
+  }
   if (work.worktree.kind !== "at") return { kind: "silent" };
   const root = rootOf(key);
   if (Option.isNone(root) || work.worktree.path === root.value)
@@ -648,6 +658,8 @@ export const worktreeKeptWords = (why: WorktreeKeptWhy): string => {
       return "its machine could not say which programs are in it";
     case "main-checkout":
       return "it is the repository's main folder";
+    case "folder-moved":
+      return "its branch is checked out in another folder";
     default:
       return why satisfies never;
   }

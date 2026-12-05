@@ -231,10 +231,9 @@ Nothing else is dropped, and kolu keeps the **last 20** finished works with thei
 
 ## How a work ends
 
-A work ends four ways: the forge merges or closes its pull request, you click **Stop** on the card and confirm, the Conductor stops it, or kolu stops it when another work runs its branch. Declining the setup of a work nothing has happened in removes it.
+A work ends four ways: the forge merges or closes its pull request, you click **Stop** and confirm, the Conductor stops it, or kolu stops it when another work runs its branch. Declining a setup on a work nothing has happened in removes it.
 
-An ended card's line says how it ended, such as **Merged #181 · 1d ago**. Open, it shows where the time went, the kept files, the decisions and the timeline, where the merge and the end it caused are one row. It never shows terminals, a lock or a question, and it offers **Reopen**.
-
+An ended card's line says how it ended, such as **Merged #181 · 1d ago**. Open, it shows where the time went, the kept files, the decisions and the timeline; the merge and its end are one row. It never shows terminals, a lock or a question, and offers **Reopen**. [What becomes of its worktree](/worktree).
 
 kolu copies the work's `.waterfall/` files when it ends, up to 50 MiB per work. Under **Files (kept)**, a line starting **Not kept:** names what was left out and why: a file past that size, a listing that stopped at 200 files and folders, or a copy that failed.
 

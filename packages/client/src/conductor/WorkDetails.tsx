@@ -99,7 +99,7 @@ const WorkDetails: Component<{
             <Show when={worktreeWords(props.work)}>
               {(said) => (
                 <p
-                  data-testid="work-worktree"
+                  data-testid="work-worktree-verdict"
                   class="m-0 mt-0.5 text-[0.68rem] text-fg-2"
                 >
                   {said()}

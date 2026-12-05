@@ -1550,7 +1550,7 @@ describe("what the card says about a finished work's worktree", () => {
   /** A MERGED work in a linked folder — the only kind kolu ever asks about. */
   const merged = (over: Partial<Work> = {}): Work =>
     work({
-      worktree: { kind: "at", path: "/home/srid/code/kolu/.worktrees/update" },
+      worktree: { kind: "at", path: "/srv/code/kestrel/.worktrees/update" },
       state: {
         kind: "ended",
         at: AT,
@@ -1621,7 +1621,7 @@ describe("what the card says about a finished work's worktree", () => {
 
   it("says nothing for a work in the main folder or still in progress", () => {
     const atRoot = merged({
-      worktree: { kind: "at", path: "/home/srid/code/kolu" },
+      worktree: { kind: "at", path: "/srv/code/kestrel" },
     });
     expect(worktreeKeptLine(atRoot)).toBeUndefined();
     expect(worktreeWords(atRoot)).toBeUndefined();
