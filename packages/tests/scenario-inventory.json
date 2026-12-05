@@ -14296,6 +14296,30 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "b8afc2ab15fc5735ffc4ed0f4351d1dac93b32eb"
+    },
+    {
+      "revisionId": "revision-04f11ab7974199843d21",
+      "scenarioKey": "scenario-433b5d34c995e3cc44d7",
+      "feature": "features/conductor-work.feature",
+      "scenario": "A merged work's worktree is kept, and the card says why",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "2cf76936fbb1afa33fec861e29e1c9e2008aed4f0122b93443dc7e3291f4d7a8",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "6ac0729f276925199c7a914f7211da95a0feab16"
+    },
+    {
+      "revisionId": "revision-19f849c6da6a97b1933d",
+      "scenarioKey": "scenario-b34683f76fdaccd91473",
+      "feature": "features/conductor-work.feature",
+      "scenario": "A merged work's worktree is removed, and its branch with it",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "1f679c0e5d66b1b7f5bd973e398bb1faf2b04b107534d43b8835517431985d26",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "6ac0729f276925199c7a914f7211da95a0feab16"
     }
   ]
 }

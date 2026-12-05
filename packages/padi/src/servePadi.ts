@@ -1283,51 +1283,53 @@ export function buildPadiSurfaceDeps(deps: {
         // says are in the folder, LAST and after every git child above has
         // exited; then the plain, unforced removal.
         worktreeRetire: ({ input }) =>
-          handle(async () => {
-            log.info(
-              { repo: input.repoPath, branch: input.branch },
-              "worktree retire",
-            );
-            const check = await worktreeCheck(
-              input.repoPath,
-              input.branch,
-              input.pushed,
-            );
-            if (check.kind !== "clean") return check;
-            const terminals = terminalsStandingIn(check.path);
-            if (terminals > 0)
-              return {
-                kind: "kept" as const,
-                why: { kind: "terminals" as const, count: terminals },
-              };
-            // THE LAST READ BEFORE REMOVING — a shell, a build or an editor
-            // with the folder as its cwd keeps it.
-            const processes = await readProcessesInside(check.path, log);
-            if (processes.kind === "unknown")
-              return {
-                kind: "kept" as const,
-                why: {
-                  kind: "processes-unknown" as const,
-                  words: processes.words,
-                },
-              };
-            if (processes.count > 0)
-              return {
-                kind: "kept" as const,
-                why: { kind: "processes" as const, count: processes.count },
-              };
-            const answer = await worktreeRetire(
-              input.repoPath,
-              input.branch,
-              { path: check.path, head: check.head },
-              log,
-            );
-            log.info(
-              { repo: input.repoPath, branch: input.branch, answer },
-              "worktree retired",
-            );
-            return answer;
-          }),
+          handleEffect(
+            Effect.gen(function* () {
+              log.info(
+                { repo: input.repoPath, branch: input.branch },
+                "worktree retire",
+              );
+              const check = yield* Effect.promise(() =>
+                worktreeCheck(input.repoPath, input.branch, input.pushed),
+              );
+              if (check.kind !== "clean") return check;
+              const terminals = terminalsStandingIn(check.path);
+              if (terminals > 0)
+                return {
+                  kind: "kept" as const,
+                  why: { kind: "terminals" as const, count: terminals },
+                };
+              // THE LAST READ BEFORE REMOVING — a shell, a build or an editor
+              // with the folder as its cwd keeps it.
+              const processes = yield* readProcessesInside(check.path, log);
+              if (processes.kind === "unknown")
+                return {
+                  kind: "kept" as const,
+                  why: {
+                    kind: "processes-unknown" as const,
+                    words: processes.words,
+                  },
+                };
+              if (processes.count > 0)
+                return {
+                  kind: "kept" as const,
+                  why: { kind: "processes" as const, count: processes.count },
+                };
+              const answer = yield* Effect.promise(() =>
+                worktreeRetire(
+                  input.repoPath,
+                  input.branch,
+                  { path: check.path, head: check.head },
+                  log,
+                ),
+              );
+              log.info(
+                { repo: input.repoPath, branch: input.branch, answer },
+                "worktree retired",
+              );
+              return answer;
+            }),
+          ),
       },
 
       scratch: {

@@ -80,55 +80,71 @@ export function countProcessesInside(
   };
 }
 
+const reasonOf = (err: unknown): string =>
+  err instanceof Error ? err.message : String(err);
+
 /** THE FOLDER'S REAL PATH, or why it cannot be compared: a folder that has
  *  gone cannot hold a process, while one kolu may not read is a blindness the
  *  caller must not mistake for it. */
-async function realPathOf(
+const realPathOf = (
   dir: string,
   log?: Logger,
-): Promise<
+): Effect.Effect<
   | { readonly kind: "real"; readonly path: string }
   | { readonly kind: "gone" }
   | { readonly kind: "unknown"; readonly words: string }
-> {
-  try {
-    return { kind: "real", path: await fs.promises.realpath(dir) };
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return { kind: "gone" };
-    log?.debug(
-      { err, dir },
-      "process read: the folder's real path is unreadable",
-    );
-    return {
-      kind: "unknown",
-      words: err instanceof Error ? err.message : String(err),
-    };
-  }
-}
+> =>
+  Effect.map(
+    Effect.result(
+      Effect.tryPromise({
+        try: () => fs.promises.realpath(dir),
+        catch: (err) => err,
+      }),
+    ),
+    (real) => {
+      if (Result.isSuccess(real)) return { kind: "real", path: real.success };
+      const err = real.failure;
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") return { kind: "gone" };
+      log?.debug(
+        { err, dir },
+        "process read: the folder's real path is unreadable",
+      );
+      return { kind: "unknown", words: reasonOf(err) };
+    },
+  );
 
 /** THE READ — a host-wide cwd snapshot through the baked helper, folded
- *  against the folder's real path.
+ *  against the folder's real path. An Effect with NO failure channel: every
+ *  way the read can miss is a value of {@link ProcessesInside}, and the caller
+ *  (padi) is where it is run.
  *
- *  The binary is resolved HERE rather than at module load: this package is
- *  imported by code that never reads a folder (the watchers), and a package
- *  whose boot depends on the bake would drag that requirement into them. A
- *  missing bake still throws — it is a packaging defect, and the caller sees
- *  it as one rather than as "nobody is in the folder". */
-export async function readProcessesInside(
+ *  The binary is resolved when the read runs rather than at module load: this
+ *  package is imported by code that never reads a folder (the watchers), and a
+ *  package whose boot depends on the bake would drag that requirement into
+ *  them. A missing bake still throws — it is a packaging defect, and the caller
+ *  sees it as one rather than as "nobody is in the folder". */
+export function readProcessesInside(
   dir: string,
   log?: Logger,
-): Promise<ProcessesInside> {
-  const bin = bakedOsFactsBin("KOLU_OSFACTS_BIN");
-  const real = await realPathOf(dir, log);
-  if (real.kind === "gone") return { kind: "read", count: 0 };
-  if (real.kind === "unknown") return { kind: "unknown", words: real.words };
-  const read = await Effect.runPromise(
-    Effect.result(snapshotHost(bin, { cwd: true })),
-  );
-  if (Result.isFailure(read)) {
-    log?.debug({ err: read.failure, dir }, "process read unavailable");
-    return { kind: "unknown", words: read.failure.message };
-  }
-  return countProcessesInside(read.success, real.path);
+): Effect.Effect<ProcessesInside> {
+  return Effect.suspend(() => {
+    const bin = bakedOsFactsBin("KOLU_OSFACTS_BIN");
+    return Effect.flatMap(realPathOf(dir, log), (real) => {
+      if (real.kind === "gone")
+        return Effect.succeed({ kind: "read", count: 0 });
+      if (real.kind === "unknown")
+        return Effect.succeed({ kind: "unknown", words: real.words });
+      return Effect.map(
+        Effect.result(snapshotHost(bin, { cwd: true })),
+        (read) => {
+          if (Result.isFailure(read)) {
+            log?.debug({ err: read.failure, dir }, "process read unavailable");
+            return { kind: "unknown", words: read.failure.message };
+          }
+          return countProcessesInside(read.success, real.path);
+        },
+      );
+    });
+  });
 }

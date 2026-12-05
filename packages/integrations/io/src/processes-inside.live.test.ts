@@ -23,6 +23,7 @@ import {
   assertDaemonSpawnAllowed,
   describeDaemon,
 } from "@kolu/daemon-test-gate";
+import { Effect } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
 import { readProcessesInside } from "./processes-inside.ts";
 
@@ -58,13 +59,13 @@ describeDaemon("processes inside a folder (the real helper)", () => {
     // still, the OS is allowed a moment to finish publishing it.
     await vi.waitFor(
       async () =>
-        expect(await readProcessesInside(here)).toEqual({
+        expect(await Effect.runPromise(readProcessesInside(here))).toEqual({
           kind: "read",
           count: 1,
         }),
       { timeout: 5_000, interval: 50 },
     );
-    expect(await readProcessesInside(elsewhere)).toEqual({
+    expect(await Effect.runPromise(readProcessesInside(elsewhere))).toEqual({
       kind: "read",
       count: 0,
     });
@@ -75,7 +76,7 @@ describeDaemon("processes inside a folder (the real helper)", () => {
     const child = childIn(here);
     await vi.waitFor(
       async () =>
-        expect(await readProcessesInside(here)).toEqual({
+        expect(await Effect.runPromise(readProcessesInside(here))).toEqual({
           kind: "read",
           count: 1,
         }),
@@ -86,7 +87,7 @@ describeDaemon("processes inside a folder (the real helper)", () => {
     await once(child, "exit");
     await vi.waitFor(
       async () =>
-        expect(await readProcessesInside(here)).toEqual({
+        expect(await Effect.runPromise(readProcessesInside(here))).toEqual({
           kind: "read",
           count: 0,
         }),
@@ -97,7 +98,7 @@ describeDaemon("processes inside a folder (the real helper)", () => {
   it("answers nobody for a folder that is not there any more", async () => {
     const gone = tempFolder("kolu-processes-vanished-");
     fs.rmdirSync(gone);
-    expect(await readProcessesInside(gone)).toEqual({
+    expect(await Effect.runPromise(readProcessesInside(gone))).toEqual({
       kind: "read",
       count: 0,
     });
