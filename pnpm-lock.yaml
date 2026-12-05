@@ -1112,6 +1112,9 @@ importers:
       '@kolu/log':
         specifier: workspace:*
         version: link:../../log
+      effect:
+        specifier: 4.1.5
+        version: 4.1.5
       osfacts-client:
         specifier: workspace:*
         version: link:../../../osfacts-client

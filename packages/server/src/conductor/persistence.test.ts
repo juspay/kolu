@@ -248,6 +248,9 @@ const recordDeps = () => ({
     sweep: async () => {},
     move: () => {},
   },
+  // These scenarios never end a merged work in a linked folder, so the
+  // machine is never asked.
+  retire: { retire: async () => ({ kind: "absent" }) as const },
 });
 
 /** A STORED WORK AND ITS MEMBERS, in today's shape — the two keys a previous

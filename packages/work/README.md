@@ -189,6 +189,26 @@ notification must say the same short thing and three copies would be three
 places to drift. The refusal SENTENCES are composed by `kolu-conductor`,
 which names its own tool calls.
 
+**A merged work's worktree gets its own last chapter.** The `merged` event
+carries the head commit it merged (`head`, a `CheckHead`), and the two events
+kolu adds when it retires the folder close the record's story of it:
+`worktree-removed { branch }` — the folder is gone, and the removal moves
+`worktree` to `absent` in the same write — and `worktree-kept { why }`, whose
+`why` is a closed sum of reasons (`WorktreeKeptWhySchema`), WAITING or FINAL.
+`isWaitingWorktreeWhy` is the one statement of which is which: a terminal or a
+program still inside, or a machine that did not answer, are asked about again;
+changes, unpushed commits, files kolu could not save, git's refusal and a
+branch that is in the main folder are settled. The same verdict twice in a row
+writes no second event. `worktreeVerdictOf` reads the latest verdict since the
+last ending. Two readings say when a tidy happens, and they answer different
+questions: `tidyMayRun` is the one statement of the ATTEMPT's precondition
+(ended MERGED, a branch key whose root git has named, a folder that is not that
+root, and no verdict or a waiting one), and `verdictWaiting` is the close
+trigger's (the latest verdict is a waiting one) — so a work that ended before
+any of this is never swept. `worktreeSaid` is the card's token, and
+`worktreeKeptWords` the one phrase for a reason — used by the card, its Details
+and the timeline row, so one verdict never reads two ways.
+
 **Who is typing into a terminal is a reading too.** The Conductor drives the
 members of a work whose mode is `full` or `trivial`; a person takes one over
 (`takeOver`) and gives it back (`handBack`), and `driverOf` answers

@@ -100,7 +100,11 @@ export {
   WorktreeCreateInputSchema,
   WorktreeCreateOutputSchema,
   WorktreeNameSchema,
+  WorktreePushedSchema,
   WorktreeRemoveInputSchema,
+  WorktreeRetireInputSchema,
+  WorktreeRetireOutputSchema,
+  WorktreeRetireWhySchema,
 } from "./schemas.ts";
 // Working-tree watcher (axis 4, parcel-watcher backed)
 export {
@@ -112,6 +116,11 @@ export {
 // Worktree operations
 export {
   detectDefaultBranch,
+  type WorktreeCheck,
+  type WorktreeCheckWhy,
+  worktreeCheck,
   worktreeCreate,
+  type WorktreeRetire,
   worktreeRemove,
+  worktreeRetire,
 } from "./worktree.ts";

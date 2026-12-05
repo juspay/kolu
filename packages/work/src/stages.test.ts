@@ -171,7 +171,7 @@ const mergeState = (
 
 /** The forge says the work's PR merged — `prEnded`, the one door. */
 const merged = (work: Work, minute: number): Work =>
-  prEnded(work, "merged", at(minute));
+  prEnded(work, { kind: "merged", head: { kind: "unreported" } }, at(minute));
 
 /** The Conductor hands the work to a member (`agent_say`). */
 const told = (work: Work, terminal: string, minute: number): Work =>
@@ -411,7 +411,7 @@ const chaotic = (seed: number, steps: number): Work => {
     } else if (roll < 0.64 && live) {
       work = merged(work, when);
     } else if (roll < 0.68 && live) {
-      work = prEnded(work, "closed", at(when));
+      work = prEnded(work, { kind: "closed" }, at(when));
     } else if (roll < 0.72 && live) {
       work = endWork(work, {
         outcome: { kind: "stopped", by: "you" },
@@ -898,7 +898,7 @@ describe("where a work's stages stand", () => {
   it("is where its holder left it on a second attempt after the first PR was closed", () => {
     let work = join(opened(), "implementor", 0);
     work = prOpened(work, 10);
-    work = prEnded(work, "closed", at(20));
+    work = prEnded(work, { kind: "closed" }, at(20));
     work = reopenWork(work, at(30));
     work = prOpened(work, 45, 8);
     // 20 before the close, 20 since the reopen; the ten it spent closed are

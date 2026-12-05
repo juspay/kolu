@@ -143,6 +143,18 @@ export interface FleetWorkRow {
   readonly settledQuestions: ReadonlyArray<SettledQuestion>;
 }
 
+/** WHAT BECAME OF A FINISHED WORK'S WORKTREE, in the words an agent reads —
+ *  the same verdict its card shows (`kolu-work`'s `worktreeSaid`), so the
+ *  Conductor can answer "why is it still there" without opening a browser. */
+export type FleetFinishedWorktree =
+  | { readonly kind: "removed"; readonly branch: "deleted" | "kept" }
+  | { readonly kind: "kept"; readonly why: string }
+  /** Kept because nobody asked: the pull request was closed without merging,
+   *  or the work was stopped — a person may reopen it. */
+  | { readonly kind: "kept-unasked"; readonly ending: "closed" | "stopped" }
+  /** It ran in the repository's main folder, or never had one. */
+  | { readonly kind: "none" };
+
 /** A finished work, as the resource still names it: enough to say what
  *  happened and to ask about it, and no more. */
 export interface FleetFinishedWorkRow {
@@ -150,6 +162,8 @@ export interface FleetFinishedWorkRow {
   readonly title: string;
   readonly outcome: Outcome;
   readonly endedAt: string;
+  /** THE FOLDER IT LEFT, and what became of it. */
+  readonly worktree: FleetFinishedWorktree;
 }
 
 export interface FleetWorksRows {

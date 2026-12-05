@@ -27,13 +27,34 @@ Functions accept `log?: Logger` (from `anyagent`). Pass a pino child logger in p
 | `schemas.ts`   | `GitInfoSchema`, `GitDiffOutputSchema`, etc.                                      | Effect Schema definitions (re-exported by `kolu-common`)                 |
 | `resolve.ts`   | `resolveGitInfo`, `repositoryRootOf`, `watchGitHead`, `gitInfoEqual`, `hasGitDir`, `subscribeGitInfo` | Repo context resolution (`GitInfo.isBare` says the root has no working tree) + `.git/HEAD` watching + combined subscribe loop |
 | `branch-checkout.ts` | `branchCheckout`, `subscribeBranchCheckout`, `parseWorktreeList` | Where a BRANCH is checked out: the repository's root and the worktree holding it (or none), re-read when HEAD moves in any checkout listed last, a worktree is cut or removed, or the path becomes a repository; an answer that is no listing keeps every watcher, and an `unavailable` one is asked again on a spaced timer (its dedup predicate, `branchCheckoutEqual`, sits with the others in `equals.ts`) |
-| `worktree.ts`  | `worktreeCreate`, `worktreeRemove`, `detectDefaultBranch`                         | Worktree lifecycle                                                       |
+| `worktree.ts`  | `worktreeCreate`, `worktreeRemove`, `worktreeCheck`, `worktreeRetire`, `detectDefaultBranch` | Worktree lifecycle, and the careful unforced removal a merged work's folder gets |
 | `review.ts`    | `getStatus`, `getDiff`, `parseNameStatus`                                         | Diff review (local + branch modes)                                       |
 | `browse.ts`    | `listAll`, `listIgnored`, `listDirectory`, `readFile`, `filePreviewTag`           | Code-tab listings + file reads (`listDirectory` opens a collapsed ignored dir, and every folder of a bare repo's folder) |
 | `safe-path.ts` | `resolveUnder`                                                                    | Path traversal guard                                                     |
 | `errors.ts`    | `GitError`, `GitResult`, `ok`, `err`                                              | Sum-type error types and constructors                                    |
 | `repo-change.ts` | `subscribeRepoChange`, `subscribeFileChange`                                    | The Code tab's composed watchers (HEAD, reflog, index, working tree)     |
 | `working-tree-watcher.ts` | `watchWorkingTree`, `listWorkingTreeWatcherRows`                       | The shared `@parcel/watcher` subscription per repo, and its diagnostic rows |
+
+## The careful removal
+
+`worktreeRemove` is the canvas's human verb and is forced: a person pressed
+the button. `worktreeCheck` and `worktreeRetire` are kolu's own, run when a
+merged work's folder is about to go, and neither passes `--force`.
+
+- **`worktreeCheck(repoPath, branch, pushed)`** asks git where the branch is
+  checked out NOW (never a caller's path) and answers `absent`, `kept` with a
+  reason, or `clean` with the folder and its HEAD. The reasons, in order:
+  `main-checkout`, `changes {count}` from `git status --porcelain` (ignored
+  files, `.waterfall/` included, are not changes), `unpushed {count}`. Pushed
+  means HEAD is the merged pull request's head or an ancestor of it, or
+  `git rev-list --count HEAD --not --remotes` is zero; a head sha this clone
+  does not have proves nothing.
+- **`worktreeRetire(repoPath, branch, {path, head})`** runs
+  `git worktree remove <path>` from the main root; a refusal is `kept` with
+  git's words. The branch then goes by compare-and-delete,
+  `git update-ref -d refs/heads/<branch> <head>`, so a branch that moved is
+  left alone, and a deleted branch's `branch.<name>` config section goes with
+  it.
 
 ## Who asked for a watch
 

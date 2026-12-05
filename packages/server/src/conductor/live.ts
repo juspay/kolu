@@ -47,6 +47,7 @@ import { log } from "../log.ts";
 import { store } from "../state.ts";
 import { TRANSCRIPT_FILE_VERSION } from "../stateShape.ts";
 import { transcriptFilePath, transcriptFileStore } from "./transcriptFile.ts";
+import { worktreeRetireOverHosts } from "./retire.ts";
 import { workFilesOverHosts } from "./workFiles.ts";
 
 /** Where the fleet MCP face is listening, or `null` while it is not. */
@@ -369,6 +370,16 @@ export function liveServerConductor(): ConductorHost {
         state: (key) => requireFleet().state(key),
       },
       stateRoot: dirname(store.path),
+      log,
+    }),
+    // ... and its FOLDER, retired on that same machine once its files are
+    // safe — the same fleet thunk, read per call for the same reason.
+    retire: worktreeRetireOverHosts({
+      hosts: {
+        padi: (key) => requireFleet().padi(key),
+        display: (key) => requireFleet().display(key),
+        state: (key) => requireFleet().state(key),
+      },
       log,
     }),
     // The composition root is the one place that knows BOTH that a

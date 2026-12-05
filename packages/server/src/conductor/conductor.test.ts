@@ -103,7 +103,10 @@ import {
   type WatchGit,
   type WatchLevel,
   type WatchObservation,
+  type RetireAnswer,
+  type RetireAsked,
   type WorkFiles,
+  type WorktreeRetire,
   workDirOf,
 } from "kolu-conductor";
 import { KOLU_FLEET_EXPOSE, KOLU_FLEET_TOOL_NAMES } from "kolu-mcp";
@@ -472,6 +475,8 @@ interface FakeFiles {
   readonly tooBig: (paths: ReadonlyArray<string>) => void;
   /** ... or the host cannot be read at all, until it is handed `null` again. */
   readonly listFails: (why: string | null) => void;
+  /** ... or the copy itself fails, until it is handed `null` again. */
+  readonly keepFails: (why: string | null) => void;
   readonly listed: () => ReadonlyArray<{ host: string; worktree: string }>;
   readonly kept: () => ReadonlyArray<{
     work: string;
@@ -484,11 +489,67 @@ interface FakeFiles {
   readonly moved: () => ReadonlyArray<{ from: string; to: string }>;
 }
 
+/** The worktree port's stand-in — every ask, and what the machine answers.
+ *  `refuse` makes the call reject, which is a machine that did not answer. */
+interface FakeRetire {
+  readonly port: WorktreeRetire;
+  readonly asked: ReadonlyArray<RetireAsked>;
+  readonly answer: (next: RetireAnswer) => void;
+  readonly refuse: (words: string | null) => void;
+  /** Hold the NEXT call open until `release()` — how a test gets a trigger to
+   *  arrive while an attempt is running. */
+  readonly hold: () => { readonly release: () => void };
+}
+
+function fakeRetire(): FakeRetire {
+  const asked: RetireAsked[] = [];
+  let answer: RetireAnswer = { kind: "removed", branch: "deleted" };
+  let refusal: string | null = null;
+  let gate: Promise<void> | null = null;
+  return {
+    port: {
+      retire: async (at) => {
+        asked.push({
+          host: at.host,
+          repo: at.repo,
+          branch: at.branch,
+          pushed: at.pushed,
+          savedFrom: at.savedFrom,
+        });
+        // WHAT THE MACHINE ANSWERED when the call was MADE — a held call is
+        // still the call that was made, so a test can change the answer for
+        // the attempt that follows.
+        const said = answer;
+        if (gate !== null) {
+          const open = gate;
+          gate = null;
+          await open;
+        }
+        if (refusal !== null) throw new Error(refusal);
+        return said;
+      },
+    },
+    asked,
+    answer: (next) => {
+      answer = next;
+    },
+    refuse: (words) => {
+      refusal = words;
+    },
+    hold: () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      gate = promise;
+      return { release: resolve };
+    },
+  };
+}
+
 function fakeFiles(): FakeFiles {
   let holding: ReadonlyArray<string> = [];
   let holdingMore = false;
   let tooBig: ReadonlyArray<string> = [];
   let listFails: string | null = null;
+  let keepFails: string | null = null;
   const listed: Array<{ host: string; worktree: string }> = [];
   const kept: Array<{ work: string; paths: ReadonlyArray<string> }> = [];
   const swept: Array<ReadonlyArray<string>> = [];
@@ -501,6 +562,7 @@ function fakeFiles(): FakeFiles {
         return { paths: holding, more: holdingMore };
       },
       keep: async (at) => {
+        if (keepFails !== null) throw new Error(keepFails);
         kept.push({ work: at.work, paths: [...at.paths] });
         return {
           kept: at.paths
@@ -525,6 +587,9 @@ function fakeFiles(): FakeFiles {
     },
     listFails: (why) => {
       listFails = why;
+    },
+    keepFails: (why) => {
+      keepFails = why;
     },
     listed: () => listed,
     kept: () => kept,
@@ -656,6 +721,7 @@ interface Rig {
   members: Counted<PersistedMembers>;
   memory: Counted<PersistedMemory>;
   files: FakeFiles;
+  retire: FakeRetire;
   /** Every frame a reader was actually given, in order. The host publishes
    *  only when the frame says something different from the last one, so this
    *  is what a browser's panel would have been redrawn from. */
@@ -709,6 +775,7 @@ function rig(over: Remembered = {}): Rig {
     over.memory ?? EMPTY_PERSISTED_MEMORY,
   );
   const files = fakeFiles();
+  const retiring = fakeRetire();
   const published: ConductorState[] = [];
   let worksMoved = 0;
   let watchScopeMoved = 0;
@@ -760,6 +827,7 @@ function rig(over: Remembered = {}): Rig {
     watchScopeMoved: () => {
       watchScopeMoved += 1;
     },
+    retire: retiring.port,
     store: record.store,
     transcript: transcript.store,
     works: works.store,
@@ -781,6 +849,7 @@ function rig(over: Remembered = {}): Rig {
     members,
     memory,
     files,
+    retire: retiring,
     published: () => published,
     worksPublished: () => worksPublished,
     readingsPublished: () => readingsPublished,
@@ -1802,6 +1871,7 @@ describe("teardown (B2)", () => {
       memory: countingStore(EMPTY_PERSISTED_MEMORY).store,
       workCodeViews: countingStore<PersistedWorkCodeViews>({}).store,
       workFiles: fakeFiles().port,
+      retire: fakeRetire().port,
       storePath: () => "/state/config.json",
       transcriptPath: () => "/state/conductor/transcript.json",
       stateRoot: "/state",
@@ -1882,6 +1952,7 @@ describe("teardown (B2)", () => {
       memory: countingStore(EMPTY_PERSISTED_MEMORY).store,
       workCodeViews: countingStore<PersistedWorkCodeViews>({}).store,
       workFiles: fakeFiles().port,
+      retire: fakeRetire().port,
       storePath: () => "/state/config.json",
       transcriptPath: () => "/state/conductor/transcript.json",
       stateRoot: "/state",
@@ -5023,6 +5094,335 @@ describe("the timeline a reading writes", () => {
     });
     // ... and an ended work is no longer asked about.
     expect(r.host.branchWatches()).toEqual([]);
+  });
+
+  /** A WORK IN A LINKED WORKTREE THAT ENDED AS MERGED — its folder known to
+   *  git, its pull request read, its ending landed. */
+  const mergedInLinkedFolder = async (
+    r: Rig,
+    checkout: BranchCheckout = checkedOut,
+  ): Promise<WorkId> => {
+    const { work } = await running(r);
+    r.host.observedCheckout(work, checkout);
+    await drained();
+    r.host.observedPr(work, forgeSays({ state: "merged", checks: "pass" }));
+    await vi.waitFor(() => {
+      expect(theWork(r).state).toMatchObject({
+        kind: "ended",
+        outcome: { kind: "merged" },
+      });
+    });
+    return work;
+  };
+
+  const verdicts = (r: Rig): ReadonlyArray<string> =>
+    kindsOf(theWork(r)).filter(
+      (kind) => kind === "worktree-removed" || kind === "worktree-kept",
+    );
+
+  it("removes a merged work's worktree, with the merge's head as what is pushed", async () => {
+    const r = rig();
+    await mergedInLinkedFolder(r);
+    await vi.waitFor(() => {
+      expect(verdicts(r)).toEqual(["worktree-removed"]);
+    });
+    expect(theWork(r).worktree).toEqual({ kind: "absent" });
+    expect(r.retire.asked).toHaveLength(1);
+    expect(r.retire.asked[0]).toMatchObject({
+      host: "local",
+      repo: "/srv/repo",
+      branch: "fix-the-parser",
+      pushed: { kind: "commit", sha: HEAD },
+      savedFrom: inRepo.worktree,
+    });
+  });
+
+  it("keeps a folder with a terminal in it, and asks again when a terminal on that host closes", async () => {
+    const r = rig();
+    r.retire.answer({ kind: "kept", why: { kind: "terminals", count: 1 } });
+    await mergedInLinkedFolder(r);
+    await vi.waitFor(() => {
+      expect(verdicts(r)).toEqual(["worktree-kept"]);
+    });
+    expect(theWork(r).events.at(-1)).toMatchObject({
+      kind: "worktree-kept",
+      why: { kind: "terminals", count: 1 },
+    });
+
+    r.retire.answer({ kind: "removed", branch: "deleted" });
+    r.host.closedTerminal(A);
+    await vi.waitFor(() => {
+      expect(verdicts(r)).toEqual(["worktree-kept", "worktree-removed"]);
+    });
+    expect(r.retire.asked).toHaveLength(2);
+    expect(theWork(r).worktree).toEqual({ kind: "absent" });
+  });
+
+  it("records a host that did not answer, and asks it again on the next close", async () => {
+    const r = rig();
+    r.retire.refuse("box is offline, not connected");
+    await mergedInLinkedFolder(r);
+    await vi.waitFor(() => {
+      expect(verdicts(r)).toEqual(["worktree-kept"]);
+    });
+    expect(theWork(r).events.at(-1)).toMatchObject({
+      kind: "worktree-kept",
+      why: { kind: "host", words: "box is offline, not connected" },
+    });
+
+    r.retire.refuse(null);
+    r.host.closedTerminal(A);
+    await vi.waitFor(() => {
+      expect(verdicts(r)).toEqual(["worktree-kept", "worktree-removed"]);
+    });
+  });
+
+  it("keeps a folder whose `.waterfall` files it could not all save, and does not ask", async () => {
+    const r = rig();
+    r.files.holds([".waterfall/plan.md"]);
+    r.files.tooBig([".waterfall/plan.md"]);
+    await mergedInLinkedFolder(r);
+    await vi.waitFor(() => {
+      expect(verdicts(r)).toEqual(["worktree-kept"]);
+    });
+    expect(theWork(r).events.at(-1)).toMatchObject({
+      kind: "worktree-kept",
+      why: { kind: "files-not-kept" },
+    });
+    expect(r.retire.asked).toEqual([]);
+  });
+
+  it("records a folder whose files could not even be listed as a host that did not answer", async () => {
+    const r = rig();
+    r.files.listFails("the host never answered");
+    await mergedInLinkedFolder(r);
+    await vi.waitFor(() => {
+      expect(verdicts(r)).toEqual(["worktree-kept"]);
+    });
+    expect(theWork(r).events.at(-1)).toMatchObject({
+      kind: "worktree-kept",
+      why: { kind: "host", words: "the host never answered" },
+    });
+    expect(r.retire.asked).toEqual([]);
+  });
+
+  it("recovers when a later copy fails and the next saves the same files", async () => {
+    // THE SEQUENCE: files kept at the ending, the folder waits on a terminal,
+    // a later copy fails, the next saves the SAME files. A success that kept
+    // the same files must still be news — otherwise the failure stays the
+    // latest outcome, the work records `files-not-kept`, and the folder waits
+    // for ever.
+    const r = rig();
+    r.files.holds([".waterfall/plan.md"]);
+    r.retire.answer({ kind: "kept", why: { kind: "terminals", count: 1 } });
+    const { work } = await running(r);
+    r.host.observedCheckout(work, checkedOut);
+    r.host.observe([seeing(A, "stopped", { git: inRepo })]);
+    await vi.waitFor(() => {
+      expect(kindsOf(theWork(r))).toContain("file");
+    });
+    r.host.observedPr(work, forgeSays({ state: "merged" }));
+    await vi.waitFor(() => {
+      expect(verdicts(r)).toEqual(["worktree-kept"]);
+    });
+
+    // The later attempt cannot reach the machine at all.
+    r.files.listFails("the host is offline");
+    r.files.keepFails("the host is offline");
+    r.host.closedTerminal(A);
+    await vi.waitFor(() => {
+      expect(verdicts(r)).toEqual(["worktree-kept", "worktree-kept"]);
+      expect(theWork(r).events.at(-1)).toMatchObject({
+        kind: "worktree-kept",
+        why: { kind: "host", words: "the host is offline" },
+      });
+    });
+
+    // ... and the NEXT attempt saves the same files and the folder goes.
+    r.files.listFails(null);
+    r.files.keepFails(null);
+    r.retire.answer({ kind: "removed", branch: "deleted" });
+    r.host.closedTerminal(A);
+    await vi.waitFor(() => {
+      expect(verdicts(r).at(-1)).toBe("worktree-removed");
+    });
+    expect(
+      theWork(r).events.filter((one) => one.kind === "worktree-kept"),
+    ).toHaveLength(2);
+    expect(
+      theWork(r)
+        .events.filter((one) => one.kind === "worktree-kept")
+        .at(-1),
+    ).toMatchObject({ why: { kind: "host", words: "the host is offline" } });
+    expect(theWork(r).worktree).toEqual({ kind: "absent" });
+  });
+
+  it("never asks about a work that ended closed or stopped", async () => {
+    const closed = rig();
+    const { work: closedWork } = await running(closed);
+    // A PR that closed was open before: the first reading takes it up.
+    closed.host.observedPr(closedWork, forgeSays({}));
+    await vi.waitFor(() => {
+      expect(kindsOf(theWork(closed))).toContain("pr-opened");
+    });
+    closed.host.observedPr(closedWork, forgeSays({ state: "closed" }));
+    await vi.waitFor(() => {
+      expect(theWork(closed).state).toMatchObject({
+        kind: "ended",
+        outcome: { kind: "closed" },
+      });
+    });
+    closed.host.closedTerminal(A);
+    await drained();
+    expect(closed.retire.asked).toEqual([]);
+
+    const stopped = rig();
+    const { work } = await running(stopped);
+    stopped.host.observedCheckout(work, checkedOut);
+    await drained();
+    stopped.host.stopWork(work, "you");
+    await vi.waitFor(() => {
+      expect(theWork(stopped).state).toMatchObject({
+        kind: "ended",
+        outcome: { kind: "stopped" },
+      });
+    });
+    stopped.host.closedTerminal(A);
+    await drained();
+    expect(stopped.retire.asked).toEqual([]);
+  });
+
+  it("never asks about the repository's own main folder", async () => {
+    const r = rig();
+    await mergedInLinkedFolder(r, {
+      kind: "repository",
+      root: "/srv/repo",
+      checkout: { kind: "at", path: "/srv/repo" },
+    });
+    await drained();
+    expect(r.retire.asked).toEqual([]);
+  });
+
+  it("runs one more attempt when a trigger arrives during one", async () => {
+    // THE RACE THE SECOND TRIGGER EXISTS FOR: kolu sees the merge, starts the
+    // attempt, and the Conductor closes both terminals while the files are
+    // being copied. A trigger dropped there is a folder that waits for ever.
+    const r = rig();
+    r.retire.answer({ kind: "kept", why: { kind: "terminals", count: 2 } });
+    const gate = r.retire.hold();
+    await mergedInLinkedFolder(r);
+    await vi.waitFor(() => {
+      expect(r.retire.asked).toHaveLength(1);
+    });
+
+    r.retire.answer({ kind: "removed", branch: "deleted" });
+    r.host.closedTerminal(A);
+    gate.release();
+    await vi.waitFor(() => {
+      expect(verdicts(r)).toEqual(["worktree-kept", "worktree-removed"]);
+    });
+    expect(r.retire.asked).toHaveLength(2);
+  });
+
+  it("does not sweep a merged work that ended before this change", async () => {
+    // A work with NO verdict is asked about by its own ending, never by
+    // whatever terminal closes next: the last twenty finished works of an
+    // upgrade are not a delete anybody asked for.
+    const work = storedWork({
+      state: {
+        kind: "ended",
+        at: T0,
+        outcome: { kind: "merged", pr: 181 },
+        kept: [],
+      },
+      worktree: { kind: "at", path: inRepo.worktree },
+    });
+    const r = rig({ works: { [workIdOf(workKey())]: work } });
+    r.host.closedTerminal(A);
+    await drained();
+    expect(r.retire.asked).toEqual([]);
+  });
+
+  it("copies the files ONCE at the ending, and again only on a later attempt", async () => {
+    const r = rig();
+    r.files.holds([".waterfall/plan.md"]);
+    r.retire.answer({ kind: "kept", why: { kind: "terminals", count: 1 } });
+    await mergedInLinkedFolder(r);
+    await vi.waitFor(() => {
+      expect(verdicts(r)).toEqual(["worktree-kept"]);
+    });
+    // The ending's copy fed the first attempt: one listing, one kept row.
+    expect(r.files.listed()).toHaveLength(1);
+    expect(theWork(r).events.filter((one) => one.kind === "kept")).toHaveLength(
+      1,
+    );
+
+    r.retire.answer({ kind: "removed", branch: "deleted" });
+    r.host.closedTerminal(A);
+    await vi.waitFor(() => {
+      expect(verdicts(r)).toEqual(["worktree-kept", "worktree-removed"]);
+    });
+    // ... and the later attempt copied again, without a second row: the same
+    // files were kept.
+    expect(r.files.listed()).toHaveLength(2);
+    expect(theWork(r).events.filter((one) => one.kind === "kept")).toHaveLength(
+      1,
+    );
+  });
+
+  it("recovers from an outage at merge time instead of giving up on the files", async () => {
+    // The copy fails while the machine is out; a later attempt saves
+    // everything. The folder then goes, and the old failure must not be read
+    // as this copy's outcome — that is what kept it for good.
+    const r = rig();
+    r.files.holds([".waterfall/plan.md"]);
+    const { work } = await running(r);
+    r.host.observedCheckout(work, checkedOut);
+    r.host.observe([seeing(A, "stopped", { git: inRepo })]);
+    await vi.waitFor(() => {
+      expect(kindsOf(theWork(r))).toContain("file");
+    });
+
+    r.files.listFails("the host is offline");
+    r.files.keepFails("the host is offline");
+    r.host.observedPr(work, forgeSays({ state: "merged" }));
+    await vi.waitFor(() => {
+      expect(verdicts(r)).toEqual(["worktree-kept"]);
+    });
+    expect(theWork(r).events.at(-1)).toMatchObject({
+      kind: "worktree-kept",
+      why: { kind: "host", words: "the host is offline" },
+    });
+
+    r.files.listFails(null);
+    r.files.keepFails(null);
+    r.retire.answer({ kind: "removed", branch: "deleted" });
+    r.host.closedTerminal(A);
+    await vi.waitFor(() => {
+      expect(verdicts(r)).toEqual(["worktree-kept", "worktree-removed"]);
+    });
+    expect(
+      theWork(r).events.filter((one) => one.kind === "worktree-kept"),
+    ).toHaveLength(1);
+    expect(theWork(r).worktree).toEqual({ kind: "absent" });
+  });
+
+  it("does not ask again for a work that was reopened", async () => {
+    const r = rig();
+    r.retire.answer({ kind: "kept", why: { kind: "processes", count: 1 } });
+    const work = await mergedInLinkedFolder(r);
+    await vi.waitFor(() => {
+      expect(verdicts(r)).toEqual(["worktree-kept"]);
+    });
+
+    r.host.reopenWork(work);
+    await vi.waitFor(() => {
+      expect(theWork(r).state).toEqual({ kind: "open" });
+    });
+    r.retire.answer({ kind: "removed", branch: "deleted" });
+    r.host.closedTerminal(A);
+    await drained();
+    expect(r.retire.asked).toHaveLength(1);
   });
 
   it("tracks the checks of a work that has no terminals at all", async () => {

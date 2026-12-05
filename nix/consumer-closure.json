@@ -1128,7 +1128,9 @@
         "@kolu/log",
         "osfacts-client"
       ],
-      "external": {}
+      "external": {
+        "effect": "4.1.5"
+      }
     },
     "kolu-mcp": {
       "dir": "packages/kolu-mcp",

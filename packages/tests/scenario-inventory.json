@@ -14298,6 +14298,30 @@
       "firstSeenSha": "b8afc2ab15fc5735ffc4ed0f4351d1dac93b32eb"
     },
     {
+      "revisionId": "revision-04f11ab7974199843d21",
+      "scenarioKey": "scenario-433b5d34c995e3cc44d7",
+      "feature": "features/conductor-work.feature",
+      "scenario": "A merged work's worktree is kept, and the card says why",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "2cf76936fbb1afa33fec861e29e1c9e2008aed4f0122b93443dc7e3291f4d7a8",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "6ac0729f276925199c7a914f7211da95a0feab16"
+    },
+    {
+      "revisionId": "revision-19f849c6da6a97b1933d",
+      "scenarioKey": "scenario-b34683f76fdaccd91473",
+      "feature": "features/conductor-work.feature",
+      "scenario": "A merged work's worktree is removed, and its branch with it",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "1f679c0e5d66b1b7f5bd973e398bb1faf2b04b107534d43b8835517431985d26",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "6ac0729f276925199c7a914f7211da95a0feab16"
+    },
+    {
       "revisionId": "revision-4c931bfa4d8bdaa01b6c",
       "scenarioKey": "scenario-68c8d60f2ce6539c547d",
       "feature": "features/printed-url.feature",
@@ -14307,7 +14331,7 @@
       "bodyHash": "094e3803e64700daf127afdbfed6fee1d4f9a3dcdbddc7d1b68e82148caace13",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "a3542ad27f501f96bfac7d38c7fa9c87a826acb0"
+      "firstSeenSha": "b56ec5f06f752314f21f3527f4885c06d960649d"
     },
     {
       "revisionId": "revision-de224e0e2cc37f3bbb86",
@@ -14319,7 +14343,7 @@
       "bodyHash": "94d467ca03deb564cfc29f314f1947e6cdff794a2a976da31dcbf33b29dd2ad6",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "a3542ad27f501f96bfac7d38c7fa9c87a826acb0"
+      "firstSeenSha": "b56ec5f06f752314f21f3527f4885c06d960649d"
     }
   ]
 }

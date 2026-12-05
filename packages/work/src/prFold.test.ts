@@ -78,7 +78,8 @@ const forgeEvent = (pick: () => number, pr: number): WorkEvent => {
       pr,
       draft: pick() < 0.5 ? "draft" : "ready",
     };
-  if (roll < 0.8) return { ...base, by: "kolu", kind: "merged", pr };
+  if (roll < 0.8)
+    return { ...base, by: "kolu", kind: "merged", pr, head: HEAD };
   if (roll < 0.88) return { ...base, by: "kolu", kind: "pr-closed", pr };
   return { ...base, by: "kolu", kind: "reopened" };
 };

@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@kolu/log": "workspace:*",
+    "effect": "4.1.5",
     "osfacts-client": "workspace:*"
   },
   "devDependencies": {

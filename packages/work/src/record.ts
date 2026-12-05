@@ -25,6 +25,8 @@ import {
   holdStep,
   isCheckEvent,
   isOwnDecision,
+  lastCopyOf,
+  lastEndingIndexOf,
   letsGo,
   NOBODY_HOLDS,
   prOf,
@@ -38,8 +40,10 @@ import {
   type AwayHold,
   type Asked,
   aboutMember,
+  type CheckHead,
   type Decision,
   type EventKind,
+  type EventOf,
   type Header,
   isOnGreen,
   ON_GREEN,
@@ -55,6 +59,8 @@ import {
   type Work,
   type WorkEvent,
   type WorkRole,
+  type WorktreeKeptWhy,
+  WorktreeKeptWhySchema,
   type WorkWorktree,
 } from "./schema.ts";
 
@@ -874,7 +880,9 @@ export type RecordableEvent = Exclude<
       | "hand-offs-kept"
       | "requested"
       | "merged"
-      | "pr-closed";
+      | "pr-closed"
+      | "worktree-removed"
+      | "worktree-kept";
   }
 >;
 
@@ -882,28 +890,32 @@ export type RecordableEvent = Exclude<
 export const recordEvent = (work: Work, event: RecordableEvent): Work =>
   append(work, event);
 
+/** HOW THE FORGE SAID THE PULL REQUEST ENDED — a close says nothing more,
+ *  a merge names the head commit it merged, which a later worktree removal
+ *  compares the branch's own HEAD with. */
+export type PrEnding =
+  | { readonly kind: "merged"; readonly head: CheckHead }
+  | { readonly kind: "closed" };
+
 /** THE FORGE SAYS THE WORK'S PR MERGED, OR WAS CLOSED — the event on the
  *  timeline and the ending, in one step, both naming the number the timeline
  *  reads ({@link prOf}): the outcome's PR cannot differ from the timeline's.
  *  A work with no PR on its timeline is returned unchanged. */
-export const prEnded = (
-  work: Work,
-  how: "merged" | "closed",
-  at: string,
-): Work =>
+export const prEnded = (work: Work, how: PrEnding, at: string): Work =>
   Option.match(prOf(work), {
     onNone: () => work,
     onSome: (pr) =>
       ended(
         append(
           work,
-          how === "merged"
+          how.kind === "merged"
             ? {
                 at,
                 by: "kolu",
                 kind: "merged",
                 about: ABOUT_WORK,
                 pr: pr.number,
+                head: how.head,
               }
             : {
                 at,
@@ -913,7 +925,7 @@ export const prEnded = (
                 pr: pr.number,
               },
         ),
-        { outcome: { kind: how, pr: pr.number }, at },
+        { outcome: { kind: how.kind, pr: pr.number }, at },
       ),
   });
 
@@ -1005,15 +1017,40 @@ export const reopenWork = (work: Work, at: string): Work => {
   );
 };
 
+/** TWO KEPT LISTS, the same files or not — the one comparison `keepFiles`
+ *  makes. Order and bytes both: a file that grew is a different file. */
+const sameKept = (
+  was: ReadonlyArray<KeptFile>,
+  now: ReadonlyArray<KeptFile>,
+): boolean =>
+  was.length === now.length &&
+  was.every(
+    (one, at) => one.path === now[at]?.path && one.bytes === now[at]?.bytes,
+  );
+
 /** The files copied when the work ended. Only an ENDED work has anywhere to
- *  put them, so an open one is returned untouched. */
+ *  put them, so an open one is returned untouched.
+ *
+ *  A COPY THAT KEPT THE SAME FILES ADDS NO ROW — unless the copy before it
+ *  FAILED. A later worktree attempt copies `.waterfall/` again, and a timeline
+ *  saying "3 files kept" twice would report a change nobody made; but that
+ *  same silence after a failure would leave the failure as the latest copy's
+ *  outcome, so a quiet recovery would read as "not kept" and keep the folder
+ *  for good. A success is news when the last thing the timeline heard was a
+ *  failure. The list is replaced either way. */
 export const keepFiles = (
   work: Work,
   kept: { readonly files: ReadonlyArray<KeptFile>; readonly at: string },
 ): Work => {
   if (work.state.kind !== "ended") return work;
+  if (
+    sameKept(work.state.kept, kept.files) &&
+    Option.exists(lastCopyOf(work), (copy) => copy.kind === "kept")
+  )
+    return work;
+  const state = { ...work.state, kept: [...kept.files] };
   return append(
-    { ...work, state: { ...work.state, kept: [...kept.files] } },
+    { ...work, state },
     {
       at: kept.at,
       by: "kolu",
@@ -1027,3 +1064,53 @@ export const keepFiles = (
 /** Copying the files failed — said on the timeline rather than swallowed. */
 export const keepFailed = (work: Work, why: string, at: string): Work =>
   append(work, { at, by: "kolu", kind: "keep-failed", about: ABOUT_WORK, why });
+
+/** KOLU TOOK THE ENDED WORK'S WORKTREE AWAY — the folder is gone, and the
+ *  record says so; the WORKTREE reading moves with the event, so "the work's
+ *  folder" is absent from the same write. An open work has no verdict to
+ *  take, so it is returned untouched. */
+export const worktreeRemoved = (
+  work: Work,
+  branch: "deleted" | "kept",
+  at: string,
+): Work => {
+  if (work.state.kind !== "ended") return work;
+  return append(
+    { ...work, worktree: { kind: "absent" } },
+    {
+      at,
+      by: "kolu",
+      kind: "worktree-removed",
+      about: ABOUT_WORK,
+      branch,
+    },
+  );
+};
+
+const sameWhy = Schema.toEquivalence(WorktreeKeptWhySchema);
+
+/** ... OR KEPT IT, with the one reason. The same verdict twice in a row since
+ *  THIS ending adds no second event: a tidy that runs again and finds the same
+ *  thing says nothing new. A work reopened and merged again is a new ending,
+ *  so the same reason is news there — and without that, the work would have no
+ *  verdict since its ending and would be asked about for ever. */
+export const worktreeKept = (
+  work: Work,
+  why: WorktreeKeptWhy,
+  at: string,
+): Work => {
+  if (work.state.kind !== "ended") return work;
+  const ending = lastEndingIndexOf(work);
+  const last = work.events.findLast(
+    (one, at): one is EventOf<"worktree-kept"> =>
+      at > ending && one.kind === "worktree-kept",
+  );
+  if (last !== undefined && sameWhy(last.why, why)) return work;
+  return append(work, {
+    at,
+    by: "kolu",
+    kind: "worktree-kept",
+    about: ABOUT_WORK,
+    why,
+  });
+};
