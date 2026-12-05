@@ -8,12 +8,12 @@
  * so a scenario that fails on attempt one and not on attempt two would pass.
  * Two gates close that, and this file is what keeps them closed:
  *
- *  1. **The lane retries nothing but one named scenario.** `cucumber.js`
- *     emits a `retryTagFilter` when `KOLU_E2E_SOLID_DEV=1`, and Cucumber's
- *     own `retriesForPickle` then gives the budget to matching pickles and 0
- *     to every other. Judged against the REAL suite — every pickle of every
- *     feature file — so a second tolerated scenario cannot appear without
- *     this failing.
+ *  1. **The lane sets no retry budget at all.** `ci/mod.just`'s `_e2e-suite`
+ *     carries no `CUCUMBER_RETRY`, so every scenario passes on its first
+ *     attempt or fails the lane. Judged against the REAL suite — every pickle
+ *     of every feature file, through Cucumber's own `retriesForPickle` — so a
+ *     budget reintroduced for one scenario cannot appear without this
+ *     failing.
  *  2. **A verdict raised on any attempt fails the scenario for good.**
  *     `SolidVerdictLedger` is the worker-long memory that survives the fresh
  *     World, keyed by pickle id because every attempt of one pickle runs in
@@ -50,9 +50,6 @@ const helpers: {
     options: { retry: number; retryTagFilter: string },
   ) => number;
 } = require(path.join(cucumberLib, "runtime", "helpers.js"));
-
-/** The scenario kolu#2440 tolerates, by name. */
-const TOLERATED = "Tile chrome lights up with the Xyne badge";
 
 /** The cucumber profile this repo's `pnpm test` runs, loaded with the
  *  environment a lane sets. The config reads `process.env` at module scope,
@@ -115,17 +112,37 @@ const head = execFileSync("git", ["rev-parse", "HEAD"], {
 }).trim();
 const suite = readCurrentSuite(packageRoot, head);
 
-test("the e2e lane retries exactly one named scenario, and nothing else", async () => {
-  const ui = await profile({ KOLU_E2E_SOLID_DEV: "1", CUCUMBER_RETRY: "1" });
-  assert.equal(ui.retry, 1);
-  assert.equal(ui.retryTagFilter, "@flaky-2440");
+test("the e2e lane runs the whole suite at budget 0", async () => {
+  // The lane's own recipe file, so a budget reintroduced in CI fails here
+  // rather than passing unnoticed in a lane nobody re-reads.
+  assert.doesNotMatch(
+    readFileSync(path.resolve(packageRoot, "../../ci/mod.just"), "utf8"),
+    /^\s+CUCUMBER_RETRY=/m,
+  );
+  const ui = await profile({
+    KOLU_E2E_SOLID_DEV: "1",
+    CUCUMBER_RETRY: undefined,
+  });
+  assert.equal(ui.retry, undefined);
+  assert.equal(ui.retryTagFilter, undefined);
 
-  const retryable = suite.pickles
-    .filter((pickle) => retriesFor(pickle, ui) > 0)
-    .map((pickle) => pickle.name);
-  assert.deepEqual(retryable, [TOLERATED]);
+  const retryable = suite.pickles.filter(
+    (pickle) => retriesFor(pickle, ui) > 0,
+  );
+  assert.deepEqual(
+    retryable.map((pickle) => pickle.name),
+    [],
+  );
   // And the suite is really being judged, not an empty list.
   assert.ok(suite.pickles.length > 100, `only ${suite.pickles.length} pickles`);
+});
+
+// A locally set budget stays a LOCAL choice: nothing in the profile narrows it,
+// so the CI claim above cannot be met by a filter that happens to match nothing.
+test("nothing narrows a locally set retry budget", async () => {
+  const ui = await profile({ KOLU_E2E_SOLID_DEV: "1", CUCUMBER_RETRY: "2" });
+  assert.equal(ui.retry, 2);
+  assert.equal(ui.retryTagFilter, undefined);
 });
 
 /** The production set, by name: the fewest scenarios that prove the shipped
@@ -166,17 +183,6 @@ test("the production set is the tagged scenarios, run once each", async () => {
     .map((pickle) => pickle.name)
     .sort();
   assert.deepEqual(tagged, SHIPPED_BUILD);
-});
-
-// Cucumber refuses a filter with no budget, so a local run (`just
-// test-quick`, `CUCUMBER_RETRY` unset) must emit neither.
-test("no retry budget means no filter either", async () => {
-  const ui = await profile({
-    KOLU_E2E_SOLID_DEV: "1",
-    CUCUMBER_RETRY: undefined,
-  });
-  assert.equal(ui.retry, undefined);
-  assert.equal(ui.retryTagFilter, undefined);
 });
 
 // THE SECOND GATE. The verdict of attempt one is what attempt two fails

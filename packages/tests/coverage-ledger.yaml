@@ -5448,19 +5448,19 @@ retirements:
       file: packages/tests/features/conductor-needs-you.feature
       symbol: "Scenario: A reply to a wake stays on screen once something newer is said"
       test: The same journey — answer a work's question on its card, read the wake's reply, send a message, see that reply still — with the promise reversed on purpose, because the folded line is gone. The scenario now asserts the reply is drawn whole and stays on screen after something newer is said; the step that opened the folded line went with the fold.
-  - id: revise-xyne-badge-flaky-tag
-    revisionId: revision-5ff5cea3e93fef1e1167
+  - id: revise-xyne-badge-tag-removed
+    revisionId: revision-83afd996fa4c09f6d23a
     action: revised
     status: landed
     promise: A mocked Xyne session lights the tile chrome with the waiting badge
     defectSurface: [xyne, agent-status]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-83afd996fa4c09f6d23a]
+    survivorRevisionIds: [revision-5ff5cea3e93fef1e1167]
     sameCodePathEvidence:
       file: packages/tests/features/xyne.feature
       symbol: "Scenario: Tile chrome lights up with the Xyne badge"
-      test: Same scenario, same steps; it carries the @flaky-2440 tag that names it as the only scenario the Solid-diagnostics lane may retry (juspay/kolu#2440).
+      test: Same scenario, same steps; the @flaky-2440 retry tag it briefly carried is gone because the flake it named (juspay/kolu#2440) was fixed in the mock's launch line, so the scenario is back to its untagged revision and runs at the lane's zero retry budget.
   - id: revise-be8884ea3daf7fd98484
     revisionId: revision-be8884ea3daf7fd98484
     action: revised
