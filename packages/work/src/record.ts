@@ -1029,15 +1029,25 @@ const sameKept = (
 /** The files copied when the work ended. Only an ENDED work has anywhere to
  *  put them, so an open one is returned untouched.
  *
- *  A COPY THAT KEPT THE SAME FILES ADDS NO ROW: a later worktree attempt
- *  copies `.waterfall/` again, and a timeline saying "3 files kept" twice
- *  would report a change nobody made. The list is replaced either way. */
+ *  A COPY THAT KEPT THE SAME FILES ADDS NO ROW — unless the copy before it
+ *  FAILED. A later worktree attempt copies `.waterfall/` again, and a timeline
+ *  saying "3 files kept" twice would report a change nobody made; but that
+ *  same silence after a failure would leave the failure as the latest copy's
+ *  outcome, so a quiet recovery would read as "not kept" and keep the folder
+ *  for good. A success is news when the last thing the timeline heard was a
+ *  failure. The list is replaced either way. */
 export const keepFiles = (
   work: Work,
   kept: { readonly files: ReadonlyArray<KeptFile>; readonly at: string },
 ): Work => {
   if (work.state.kind !== "ended") return work;
-  if (sameKept(work.state.kept, kept.files)) return work;
+  const ending = work.events.findLastIndex((one) => one.kind === "ended");
+  const lastCopy = work.events.findLast(
+    (one, at): one is EventOf<"kept"> | EventOf<"keep-failed"> =>
+      at > ending && (one.kind === "kept" || one.kind === "keep-failed"),
+  );
+  if (sameKept(work.state.kept, kept.files) && lastCopy?.kind === "kept")
+    return work;
   const state = { ...work.state, kept: [...kept.files] };
   return append(
     { ...work, state },

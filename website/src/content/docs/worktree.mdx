@@ -28,11 +28,13 @@ When something would be lost, the folder stays and the card says why:
 | A machine that did not answer | **Worktree kept · its machine did not answer**, asked again when a terminal on that machine closes |
 | Files kolu could not all save | **Worktree kept · its .waterfall files could not all be saved** |
 | git refusing, for a lock or a submodule | **Worktree kept** with git's own words |
-| git unable to say which programs are in it | **Worktree kept · its machine could not say which programs are in it** |
+| The machine unable to say which programs are in it | **Worktree kept · its machine could not say which programs are in it** |
 | The folder is the repository's main checkout | **Worktree kept · it is the repository's main folder** |
 | git says the branch is checked out somewhere other than the folder kolu saved from | **Worktree kept · its branch is checked out in another folder** |
 
-A reason that can change is asked about again when the Conductor closes a terminal on that machine. A final reason is not: the folder stays until you remove it, or reopen the work and merge it again.
+A terminal still open in it, a program still running in it, and a machine that did not answer are asked about again when the Conductor closes a terminal on that machine. Every other reason is final: the folder stays until you remove it, or reopen the work and merge it again.
+
+A file git was told to stop watching (`skip-worktree` or `assume-unchanged`) counts as a changed file, so a `git status` that looks empty can still show **Worktree kept · 1 changed file**.
 
 ## A closed or stopped work
 

@@ -228,9 +228,13 @@ async function exitCode(run: Promise<unknown>): Promise<number | null> {
  *  assume-unchanged. Ignored files (`.waterfall/` among them) stay out of the
  *  count: they are not changes, by kolu's rule.
  *
- *  No deadline: this reads a whole tree, and a bound that fits a warehouse
- *  checkout is a bound nobody can name. A killed status would answer nothing,
- *  and "nothing" here is the answer that lets the folder go. */
+ *  No deadline and NO OUTPUT LIMIT: this reads a whole tree, and a bound that
+ *  fits a warehouse checkout is a bound nobody can name. `execFile`'s default
+ *  1 MiB buffer is one such bound — a repository with roughly twenty thousand
+ *  tracked files goes over it, the read rejects, and every merged work there
+ *  would be kept for ever as "its machine did not answer". A killed or
+ *  truncated read answers nothing, and "nothing" here is the answer that lets
+ *  the folder go, so both reads are unbounded. */
 async function changedCount(folder: string): Promise<number> {
   const { stdout } = await execFileAsync(
     "git",
@@ -240,12 +244,13 @@ async function changedCount(folder: string): Promise<number> {
       "--untracked-files=normal",
       "--ignore-submodules=none",
     ],
-    { cwd: folder, encoding: "utf-8" },
+    { cwd: folder, encoding: "utf-8", maxBuffer: Infinity },
   );
   let count = stdout.split("\n").filter((line) => line !== "").length;
   const { stdout: hidden } = await execFileAsync("git", ["ls-files", "-v"], {
     cwd: folder,
     encoding: "utf-8",
+    maxBuffer: Infinity,
   });
   for (const line of hidden.split("\n")) {
     if (line === "") continue;

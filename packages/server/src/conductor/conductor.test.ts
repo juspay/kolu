@@ -5206,6 +5206,57 @@ describe("the timeline a reading writes", () => {
     expect(r.retire.asked).toEqual([]);
   });
 
+  it("recovers when a later copy fails and the next saves the same files", async () => {
+    // THE SEQUENCE: files kept at the ending, the folder waits on a terminal,
+    // a later copy fails, the next saves the SAME files. A success that kept
+    // the same files must still be news — otherwise the failure stays the
+    // latest outcome, the work records `files-not-kept`, and the folder waits
+    // for ever.
+    const r = rig();
+    r.files.holds([".waterfall/plan.md"]);
+    r.retire.answer({ kind: "kept", why: { kind: "terminals", count: 1 } });
+    const { work } = await running(r);
+    r.host.observedCheckout(work, checkedOut);
+    r.host.observe([seeing(A, "stopped", { git: inRepo })]);
+    await vi.waitFor(() => {
+      expect(kindsOf(theWork(r))).toContain("file");
+    });
+    r.host.observedPr(work, forgeSays({ state: "merged" }));
+    await vi.waitFor(() => {
+      expect(verdicts(r)).toEqual(["worktree-kept"]);
+    });
+
+    // The later attempt cannot reach the machine at all.
+    r.files.listFails("the host is offline");
+    r.files.keepFails("the host is offline");
+    r.host.closedTerminal(A);
+    await vi.waitFor(() => {
+      expect(verdicts(r)).toEqual(["worktree-kept", "worktree-kept"]);
+      expect(theWork(r).events.at(-1)).toMatchObject({
+        kind: "worktree-kept",
+        why: { kind: "host", words: "the host is offline" },
+      });
+    });
+
+    // ... and the NEXT attempt saves the same files and the folder goes.
+    r.files.listFails(null);
+    r.files.keepFails(null);
+    r.retire.answer({ kind: "removed", branch: "deleted" });
+    r.host.closedTerminal(A);
+    await vi.waitFor(() => {
+      expect(verdicts(r).at(-1)).toBe("worktree-removed");
+    });
+    expect(
+      theWork(r).events.filter((one) => one.kind === "worktree-kept"),
+    ).toHaveLength(2);
+    expect(
+      theWork(r)
+        .events.filter((one) => one.kind === "worktree-kept")
+        .at(-1),
+    ).toMatchObject({ why: { kind: "host", words: "the host is offline" } });
+    expect(theWork(r).worktree).toEqual({ kind: "absent" });
+  });
+
   it("never asks about a work that ended closed or stopped", async () => {
     const closed = rig();
     const { work: closedWork } = await running(closed);

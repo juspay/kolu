@@ -10,6 +10,7 @@
  * sha instead.
  */
 
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -190,6 +191,39 @@ describe("worktreeCheck", () => {
       why: { kind: "changes", count: 1 },
     });
     expect(fs.existsSync(worktree)).toBe(true);
+  });
+
+  it("reads a listing larger than execFile's 1 MiB default without failing", async () => {
+    // A warehouse checkout's `ls-files -v` and `status` outputs pass 1 MiB.
+    // The default buffer rejects there, and the rejection would keep EVERY
+    // merged work as "its machine did not answer" — so both reads are
+    // unbounded. The index carries the bulk: 26,000 staged paths are over the
+    // limit and need no files on disk.
+    const FILES = 26_000;
+    const { dir } = await repo("large-listing");
+    const worktree = await linked(dir);
+    const blob = (
+      await testGit(worktree).raw(["rev-parse", "HEAD:README"])
+    ).trim();
+    const rows = Array.from(
+      { length: FILES },
+      (_, at) =>
+        `100644 ${blob} 0\ttiny/${String(at).padStart(5, "0")}-file-with-a-name-long-enough.txt\n`,
+    ).join("");
+    execFileSync("git", ["update-index", "--index-info"], {
+      cwd: worktree,
+      input: rows,
+      encoding: "utf-8",
+    });
+    const head = await headOf(worktree);
+
+    const answer = await worktreeCheck(dir, "feature", pushedAt(head));
+    expect(answer.kind).toBe("kept");
+    if (answer.kind !== "kept" || answer.why.kind !== "changes")
+      throw new Error(
+        `expected a big change count, got ${JSON.stringify(answer)}`,
+      );
+    expect(answer.why.count).toBe(FILES);
   });
 
   it("counts a modified file as a change", async () => {

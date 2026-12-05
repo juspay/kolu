@@ -307,6 +307,19 @@ describe("the files a later copy keeps", () => {
     });
   });
 
+  it("says a quiet recovery IS news: the same files after a failure add a row", () => {
+    const first = keepFiles(mergedWork(), { files: [plan], at: LATER });
+    const failed = keepFailed(first, "the host did not answer", LATER);
+    // The next copy saves the SAME files. Silence here would leave the failure
+    // as the latest outcome, so the work would read as "not kept" for ever.
+    const recovered = keepFiles(failed, { files: [plan], at: LATER });
+    expect(recovered).not.toBe(failed);
+    expect(recovered.events.filter((one) => one.kind === "kept")).toHaveLength(
+      2,
+    );
+    expect(notKeptOf(recovered)).toEqual(Option.none());
+  });
+
   it("reads the LATEST copy's outcome, not any failure since the ending", () => {
     const failed = keepFailed(mergedWork(), "the host did not answer", LATER);
     expect(notKeptOf(failed)).toEqual(Option.some("the host did not answer"));
