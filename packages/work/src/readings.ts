@@ -27,8 +27,9 @@ import type {
   WaterfallRole,
   Work,
   WorkEvent,
+  WorktreeKeptWhy,
 } from "./schema.ts";
-import { isWaterfallRole } from "./schema.ts";
+import { isWaitingWorktreeWhy, isWaterfallRole, rootOf } from "./schema.ts";
 
 /** THE WORDS A QUESTION ABOUT THE WORK IS NAMED BY — its short header, or
  *  the whole question when it was given none. The one reading every face
@@ -536,4 +537,118 @@ export const notKeptOf = (work: Work): Option.Option<string> => {
       at > ending && one.kind === "keep-failed",
   );
   return failed === undefined ? Option.none() : Option.some(failed.why);
+};
+
+// ── The worktree verdict ─────────────────────────────────────────────────
+
+/** THE LAST THING KOLU SAID ABOUT THE ENDED WORK'S WORKTREE, since the
+ *  ending that ended the work — an earlier ending's verdict was about a
+ *  folder the work has since had again. */
+export type WorktreeVerdict =
+  | { readonly kind: "removed"; readonly branch: "deleted" | "kept" }
+  | { readonly kind: "kept"; readonly why: WorktreeKeptWhy };
+
+export const worktreeVerdictOf = (
+  work: Work,
+): Option.Option<WorktreeVerdict> => {
+  const ending = work.events.findLastIndex((one) => one.kind === "ended");
+  const verdict = work.events.findLast(
+    (one, at): one is EventOf<"worktree-removed"> | EventOf<"worktree-kept"> =>
+      at > ending &&
+      (one.kind === "worktree-removed" || one.kind === "worktree-kept"),
+  );
+  if (verdict === undefined) return Option.none();
+  return Option.some(
+    verdict.kind === "worktree-removed"
+      ? { kind: "removed", branch: verdict.branch }
+      : { kind: "kept", why: verdict.why },
+  );
+};
+
+/** WHETHER KOLU OWES THIS WORK A TIDY — the ONE statement of it, read by the
+ *  store's tidy and by every reader that explains a folder still being there.
+ *
+ *  A tidy is owed when the work ended MERGED, its key is a branch whose root
+ *  git has named, its worktree is a linked folder (not that root), and kolu
+ *  has no verdict yet or only a WAITING one. A closed or stopped work is
+ *  never tidied (the person may reopen it), and neither is a watch. */
+export const tidyOwed = (work: Work): boolean => {
+  if (work.state.kind !== "ended") return false;
+  if (work.state.outcome.kind !== "merged") return false;
+  const key = work.key;
+  if (key.kind !== "branch") return false;
+  const root = rootOf(key);
+  if (Option.isNone(root)) return false;
+  if (work.worktree.kind !== "at") return false;
+  if (work.worktree.path === root.value) return false;
+  return Option.match(worktreeVerdictOf(work), {
+    onNone: () => true,
+    onSome: (verdict) =>
+      verdict.kind === "kept" && isWaitingWorktreeWhy(verdict.why),
+  });
+};
+
+/** WHAT A FINISHED WORK'S CARD SAYS ABOUT ITS WORKTREE — a TOKEN; the words
+ *  are the face's ({@link worktreeKeptWords} is the one shared phrase for a
+ *  reason).
+ *
+ *  `silent` covers every work with nothing to say: one still in progress, a
+ *  watch, one that ran in the repository's main folder, one whose merged
+ *  worktree is about to be removed and has no verdict yet, and one with no
+ *  folder at all. */
+export type WorktreeSaid =
+  | { readonly kind: "removed"; readonly branch: "deleted" | "kept" }
+  | { readonly kind: "kept"; readonly why: WorktreeKeptWhy }
+  | { readonly kind: "kept-unasked"; readonly ending: "closed" | "stopped" }
+  | { readonly kind: "silent" };
+
+export const worktreeSaid = (work: Work): WorktreeSaid => {
+  const state = work.state;
+  const key = work.key;
+  if (state.kind !== "ended" || key.kind !== "branch")
+    return { kind: "silent" };
+  // A VERDICT IS THE CARD'S ANSWER WHATEVER THE FOLDER READS NOW: a removal
+  // moves `worktree` to absent in the same write, and the card still says the
+  // folder is gone.
+  const verdict = worktreeVerdictOf(work);
+  if (Option.isSome(verdict))
+    return verdict.value.kind === "removed"
+      ? { kind: "removed", branch: verdict.value.branch }
+      : { kind: "kept", why: verdict.value.why };
+  if (work.worktree.kind !== "at") return { kind: "silent" };
+  const root = rootOf(key);
+  if (Option.isNone(root) || work.worktree.path === root.value)
+    return { kind: "silent" };
+  // Nobody asked: a closed or stopped work keeps its folder on purpose, and
+  // a merged one is either about to be tidied or was never tidied.
+  return state.outcome.kind === "merged"
+    ? { kind: "silent" }
+    : { kind: "kept-unasked", ending: state.outcome.kind };
+};
+
+/** A KEPT REASON IN WORDS — the ONE phrase, used by the card's face, its
+ *  Details and the timeline row, so one verdict never reads two ways. */
+export const worktreeKeptWords = (why: WorktreeKeptWhy): string => {
+  switch (why.kind) {
+    case "terminals":
+      return "a terminal is still open in it";
+    case "processes":
+      return "a program is still running in it";
+    case "host":
+      return "its machine did not answer";
+    case "changes":
+      return `${why.count} changed file${why.count === 1 ? "" : "s"}`;
+    case "unpushed":
+      return `${why.count} commit${why.count === 1 ? "" : "s"} not pushed`;
+    case "files-not-kept":
+      return "its .waterfall files could not all be saved";
+    case "git-refused":
+      return why.words;
+    case "processes-unknown":
+      return "its machine could not say which programs are in it";
+    case "main-checkout":
+      return "it is the repository's main folder";
+    default:
+      return why satisfies never;
+  }
 };

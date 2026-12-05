@@ -57,6 +57,13 @@ export {
   readProcessSnapshot,
 } from "./process-snapshot.ts";
 
+export {
+  countProcessesInside,
+  isInsideFolder,
+  type ProcessesInside,
+  readProcessesInside,
+} from "./processes-inside.ts";
+
 export { type StampedCache, stampedCache } from "./stamped-read.ts";
 
 export { readOpenFileNames } from "./open-files.ts";

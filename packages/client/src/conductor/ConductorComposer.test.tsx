@@ -203,7 +203,7 @@ const WORKS: WorkRow[] = [
         url: { kind: "link", href: "https://github.com/o/r/pull/2401" },
         draft: "ready",
       }),
-      "merged",
+      { kind: "merged", head: { kind: "unreported" } },
       "2026-11-16T03:25:00.000Z",
     ),
   ],

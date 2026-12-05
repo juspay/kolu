@@ -67,6 +67,8 @@ import {
   wantedWords,
   type Work,
   type WorkEvent,
+  worktreeSaid,
+  worktreeKeptWords,
   type WorkId,
   type WorkMember,
   WORK_ROLES,
@@ -938,6 +940,12 @@ export function eventReader(work: Work): (event: WorkEvent) => string {
         return `Checks failed${event.failing.length === 0 ? "" : ` · ${event.failing.join(", ")}`}${commitWords(heads, event)}`;
       case "merged":
         return `Merged #${event.pr}`;
+      case "worktree-removed":
+        return event.branch === "kept"
+          ? "Worktree removed · branch kept"
+          : "Worktree removed";
+      case "worktree-kept":
+        return `Worktree kept · ${worktreeKeptWords(event.why)}`;
       case "pr-closed":
         return `Closed #${event.pr}`;
       case "merge-state":
@@ -1299,4 +1307,55 @@ export function worksStatusWords(live: number, waiting: number): string {
   if (waiting > 0)
     parts.push(`${waiting} ${waiting === 1 ? "needs" : "need"} you`);
   return parts.join(" · ");
+}
+
+// ── What the card says about the worktree ────────────────────────────────
+
+/** THE FINISHED CARD'S FACE, when the worktree was KEPT — one line, in the
+ *  words the alert's reasons are phrased in. None for every other ending: a
+ *  removal is said in Details, where a person asking "where did it go" looks,
+ *  and a work with nothing to say says nothing. */
+export const worktreeKeptLine = (work: Work): string | undefined => {
+  const said = worktreeSaid(work);
+  switch (said.kind) {
+    case "kept":
+      return `Worktree kept · ${worktreeKeptWords(said.why)}`;
+    case "kept-unasked":
+      return `Worktree kept · ${keptUnaskedWords(said.ending)}`;
+    case "removed":
+    case "silent":
+      return undefined;
+    default:
+      said satisfies never;
+      return undefined;
+  }
+};
+
+/** ... and DETAILS' line, for every ending with something to say: removed
+ *  (with the branch, when it stayed), or kept with why. */
+export const worktreeWords = (work: Work): string | undefined => {
+  const said = worktreeSaid(work);
+  switch (said.kind) {
+    case "removed":
+      return said.branch === "kept"
+        ? "Worktree removed · branch kept"
+        : "Worktree removed";
+    case "kept":
+      return `Worktree kept · ${worktreeKeptWords(said.why)}`;
+    case "kept-unasked":
+      return `Worktree kept · ${keptUnaskedWords(said.ending)}`;
+    case "silent":
+      return undefined;
+    default:
+      said satisfies never;
+      return undefined;
+  }
+};
+
+/** WHY NOBODY ASKED TO REMOVE IT — the ending that keeps a folder on purpose,
+ *  because the person may reopen the work. */
+function keptUnaskedWords(ending: "closed" | "stopped"): string {
+  return ending === "closed"
+    ? "the pull request was closed without merging"
+    : "the work was stopped";
 }

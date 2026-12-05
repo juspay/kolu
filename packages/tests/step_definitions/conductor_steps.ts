@@ -30,7 +30,11 @@ import {
   fixtureClaudeRelay,
 } from "../support/agentDistroFixture.ts";
 import { readBufferText } from "../support/buffer.ts";
-import { type PrFixture, statePullRequest } from "../support/fake-gh.ts";
+import {
+  PR_FIXTURE_FILE,
+  type PrFixture,
+  statePullRequest,
+} from "../support/fake-gh.ts";
 import { workBranchOf } from "../support/workBranch.ts";
 import {
   expectNoDiagramError,
@@ -3181,6 +3185,140 @@ Given(
   },
 );
 
+/** THE WORK'S BRANCH MOVES TO A LINKED WORKTREE, and a COMMITTED file marks
+ *  the folder. Moving it is what makes a work's folder a worktree kolu may
+ *  retire; the marker is how the Code view proves kolu is reading THAT folder
+ *  rather than the repository it shares with every other work.
+ *
+ *  The main checkout is put back on `main` first — git refuses to check the
+ *  same branch out twice — and the scenario reaps the folder with the repo. */
+When(
+  "the work's branch moves to a linked worktree",
+  async function (this: KoluWorld) {
+    const repo = workRepo(this);
+    assert.ok(this.workTitle, "this scenario never opened a work");
+    const branch = workBranchOf(this.workTitle);
+    const dir = fs.mkdtempSync(
+      path.join(os.tmpdir(), `kolu-work-worktree-${process.pid}-`),
+    );
+    workRepos.push(dir);
+    // `git worktree add` wants to create the folder itself.
+    fs.rmdirSync(dir);
+    run("git", ["checkout", "main"], repo);
+    run("git", ["worktree", "add", dir, branch], repo);
+    fs.writeFileSync(
+      path.join(dir, "worktree-marker.md"),
+      "# the linked worktree\n",
+    );
+    run("git", ["add", "-A"], dir);
+    run("git", ["commit", "-m", "a marker the Code view can see"], dir);
+    // THE HARNESS'S OWN PULL-REQUEST FIXTURE IS NOT THE WORK'S CHANGE. The
+    // fake `gh` reads it from gh's cwd, which is now this folder, so the
+    // scenario states it here — and excludes it, so a kept-worktree assertion
+    // is about what the scenario left, not about kolu's plumbing.
+    const exclude = path.resolve(
+      dir,
+      execFileSync("git", ["rev-parse", "--git-path", "info/exclude"], {
+        cwd: dir,
+        encoding: "utf-8",
+      }).trim(),
+    );
+    fs.appendFileSync(exclude, `${PR_FIXTURE_FILE}\n`);
+    this.workWorktreeDir = dir;
+  },
+);
+
+/** THE BRANCH IS ON THE REMOTE, as a pushed branch is — the remote-tracking
+ *  ref the merge's removal reads. kolu never dials it; the fixture's head is
+ *  a commit this clone has, and `git rev-list --count HEAD --not --remotes`
+ *  then answers zero. */
+When("the work's branch is pushed", async function (this: KoluWorld) {
+  const dir = this.workWorktreeDir;
+  assert.ok(dir, "this scenario never moved the work's branch to a worktree");
+  assert.ok(this.workTitle, "this scenario never opened a work");
+  run(
+    "git",
+    [
+      "update-ref",
+      `refs/remotes/origin/${workBranchOf(this.workTitle)}`,
+      "HEAD",
+    ],
+    dir,
+  );
+});
+
+/** SOMETHING LEFT IN THE FOLDER that git counts as a change — the file a
+ *  person forgets, and the only reason this scenario's worktree is kept. */
+When(
+  "an untracked file is left in the work's worktree",
+  async function (this: KoluWorld) {
+    const dir = this.workWorktreeDir;
+    assert.ok(dir, "this scenario never moved the work's branch to a worktree");
+    fs.writeFileSync(path.join(dir, "left-behind.txt"), "still here\n");
+  },
+);
+
+/** THE CARD'S OWN VERDICT, in Details — what became of the worktree, in the
+ *  words the timeline uses too. */
+Then(
+  "the work card should say its worktree is {string}",
+  async function (this: KoluWorld, said: string) {
+    const putBack = await pickToRead(this);
+    let seen = "(no worktree line on the card)";
+    await pollFor({
+      observe: async () => {
+        const line = workCard(this)
+          .locator('[data-testid="work-worktree"]')
+          .first();
+        return (await line.textContent({ timeout: 1_000 }).catch(() => null))
+          ?.replace(/\s+/g, " ")
+          .trim();
+      },
+      isDone: (words) => words === said,
+      timeoutMs: POLL_TIMEOUT,
+      onTick: async () => {
+        seen =
+          (await workCard(this)
+            .locator('[data-testid="work-worktree"]')
+            .first()
+            .textContent({ timeout: 500 })
+            .catch(() => null)) ?? "(no worktree line on the card)";
+      },
+      onTimeout: (_last, ms) =>
+        new Error(
+          `the card said ${JSON.stringify(seen)} after ${ms}ms, not ${JSON.stringify(said)}`,
+        ),
+    });
+    await putBack();
+  },
+);
+
+Then(
+  "the work's worktree folder should be gone",
+  async function (this: KoluWorld) {
+    const dir = this.workWorktreeDir;
+    assert.ok(dir, "this scenario never moved the work's branch to a worktree");
+    assert.equal(
+      fs.existsSync(dir),
+      false,
+      `the worktree is still there at ${dir}, so kolu kept it`,
+    );
+  },
+);
+
+Then(
+  "the work's worktree folder should still be there",
+  async function (this: KoluWorld) {
+    const dir = this.workWorktreeDir;
+    assert.ok(dir, "this scenario never moved the work's branch to a worktree");
+    assert.equal(
+      fs.existsSync(dir),
+      true,
+      `the worktree at ${dir} is gone, so kolu did not keep it`,
+    );
+  },
+);
+
 /** OPEN THE WORK. The fixture's `open <title>` is a real `work_open` on the
  *  fleet face with the setup all given except what to do on green — so the
  *  card and its one open question appear at once, and the turn stays in flight
@@ -3767,6 +3905,10 @@ function restatePullRequest(world: KoluWorld, pr: PrFixture): void {
   const repo = workRepo(world);
   statedPr = pr;
   statePullRequest(repo, pr);
+  // GH IS ASKED FROM THE BRANCH'S CHECKOUT, which a scenario may have moved
+  // into a linked worktree — so the fixture is stated where gh will read it.
+  const at = world.workWorktreeDir;
+  if (at !== undefined) statePullRequest(at, pr);
   run("git", ["commit", "--allow-empty", "-q", "-m", "restate the PR"], repo);
 }
 

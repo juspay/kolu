@@ -48,7 +48,12 @@ import {
   type PadiEntryFailure,
   padiHostMap,
 } from "kolu-common/surfacesWithPadi";
-import { type FleetMemory, type FleetWorks, serveKoluFleetMcp } from "kolu-mcp";
+import {
+  type FleetFinishedWorktree,
+  type FleetMemory,
+  type FleetWorks,
+  serveKoluFleetMcp,
+} from "kolu-mcp";
 import { MemoryRefused } from "kolu-common/conductorMemory";
 import { fleetMemoryView } from "./conductor/fleetMemory.ts";
 import {
@@ -59,8 +64,30 @@ import {
   policyOf,
   settledQuestions,
   standing,
+  type Work,
+  worktreeKeptWords,
+  worktreeSaid,
 } from "kolu-work";
 import { placement } from "kolu-conductor";
+
+/** WHAT BECAME OF A FINISHED WORK'S WORKTREE, as the `works` resource says it
+ *  — `kolu-work`'s one reading, with a kept reason in the same words the
+ *  card uses. */
+function finishedWorktree(work: Work): FleetFinishedWorktree {
+  const said = worktreeSaid(work);
+  switch (said.kind) {
+    case "removed":
+      return { kind: "removed", branch: said.branch };
+    case "kept":
+      return { kind: "kept", why: worktreeKeptWords(said.why) };
+    case "kept-unasked":
+      return { kind: "kept-unasked", ending: said.ending };
+    case "silent":
+      return { kind: "none" };
+    default:
+      return said satisfies never;
+  }
+}
 import { dirname } from "node:path";
 import type { KoluBootFlags } from "./bootFlags.ts";
 import { koluOfferOver } from "./conductor/koluOffer.ts";
@@ -763,6 +790,9 @@ export async function bootKoluWeb(flags: KoluBootFlags): Promise<void> {
                   title: work.title,
                   outcome: work.state.outcome,
                   endedAt: work.state.at,
+                  // THE CARD'S OWN VERDICT, in the words an agent reads, so
+                  // "why is it still there" has an answer without a browser.
+                  worktree: finishedWorktree(work),
                 },
               ]
             : [],

@@ -77,8 +77,10 @@ describe("recording an event", () => {
       outcome: { kind: "merged", pr: 181 },
       at: AT,
     });
-    expect(prEnded(work, "merged", AT)).toBe(work);
-    expect(prEnded(work, "closed", AT)).toBe(work);
+    expect(
+      prEnded(work, { kind: "merged", head: { kind: "unreported" } }, AT),
+    ).toBe(work);
+    expect(prEnded(work, { kind: "closed" }, AT)).toBe(work);
   });
 });
 

@@ -1,0 +1,281 @@
+/**
+ * THE WORKTREE VERDICT — the record's new last chapter.
+ *
+ * A merged work's folder is removed by kolu itself, and the record says what
+ * happened: `worktree-removed` takes the folder away from the reading with
+ * it, `worktree-kept` says why and repeats nothing. `tidyOwed` is the ONE
+ * statement of when a tidy is still owed, and the card's reading is derived
+ * from the same events — never a second fact.
+ */
+
+import { Option } from "effect";
+import { describe, expect, it } from "vitest";
+import {
+  ABOUT_WORK,
+  endWork,
+  openWork,
+  prEnded,
+  recordEvent,
+  recordWorktree,
+  reopenWork,
+  tidyOwed,
+  type Work,
+  worktreeKept,
+  worktreeKeptWords,
+  worktreeRemoved,
+  worktreeSaid,
+  worktreeVerdictOf,
+} from "./index.ts";
+
+const AT = "2026-11-24T19:00:00.000Z";
+const LATER = "2026-11-24T20:00:00.000Z";
+const ROOT = "/repo";
+const FOLDER = "/repo/.worktrees/csv";
+
+/** A merged branch work whose folder is a linked worktree. */
+function mergedWork(): Work {
+  let work = openWork({
+    key: {
+      kind: "branch",
+      host: "local",
+      repo: ROOT,
+      branch: "csv",
+      repoBy: { kind: "git" },
+    },
+    title: "csv",
+    at: AT,
+    request: { kind: "none" },
+  });
+  work = recordWorktree(work, { kind: "at", path: FOLDER });
+  work = recordEvent(work, {
+    at: AT,
+    by: "kolu",
+    about: ABOUT_WORK,
+    kind: "pr-opened",
+    pr: 7,
+    title: "csv",
+    url: { kind: "unrecorded" },
+    draft: "ready",
+  });
+  return prEnded(
+    work,
+    { kind: "merged", head: { kind: "commit", sha: "a1" } },
+    LATER,
+  );
+}
+
+describe("the worktree verdict", () => {
+  it("is owed for a merged work in a linked folder, and not before it ends", () => {
+    const work = mergedWork();
+    expect(tidyOwed(work)).toBe(true);
+
+    // A work still in progress is never tidy-owed, however its worktree reads.
+    const open = openWork({
+      key: {
+        kind: "branch",
+        host: "local",
+        repo: ROOT,
+        branch: "csv",
+        repoBy: { kind: "git" },
+      },
+      title: "csv",
+      at: AT,
+      request: { kind: "none" },
+    });
+    expect(tidyOwed(recordWorktree(open, { kind: "at", path: FOLDER }))).toBe(
+      false,
+    );
+  });
+
+  it("is not owed for the repository's own folder, an unread one, or a watch", () => {
+    const atRoot = recordWorktree(mergedWork(), { kind: "at", path: ROOT });
+    expect(tidyOwed(atRoot)).toBe(false);
+    const unread = recordWorktree(mergedWork(), { kind: "unread" });
+    expect(tidyOwed(unread)).toBe(false);
+
+    let watch = openWork({
+      key: { kind: "watch", host: "local", id: "t1" },
+      title: "watch t1",
+      at: AT,
+      request: { kind: "none" },
+    });
+    watch = recordWorktree(watch, { kind: "at", path: FOLDER });
+    watch = endWork(watch, {
+      outcome: { kind: "stopped", by: "you" },
+      at: LATER,
+    });
+    expect(tidyOwed(watch)).toBe(false);
+  });
+
+  it("is not owed for a closed or stopped work, and is owed again after a reopen and a new merge", () => {
+    const closed = prEnded(
+      (() => {
+        let work = recordWorktree(mergedWork(), { kind: "at", path: FOLDER });
+        work = reopenWork(work, LATER);
+        return work;
+      })(),
+      { kind: "closed" },
+      LATER,
+    );
+    expect(tidyOwed(closed)).toBe(false);
+
+    // A STOPPED work, built from an open one: an ending does not re-end.
+    const stopped = endWork(
+      recordWorktree(
+        openWork({
+          key: {
+            kind: "branch",
+            host: "local",
+            repo: ROOT,
+            branch: "csv",
+            repoBy: { kind: "git" },
+          },
+          title: "csv",
+          at: AT,
+          request: { kind: "none" },
+        }),
+        { kind: "at", path: FOLDER },
+      ),
+      { outcome: { kind: "stopped", by: "you" }, at: LATER },
+    );
+    expect(tidyOwed(stopped)).toBe(false);
+
+    // Reopening the ended work keeps the verdict out of the reading, so a
+    // second merge is owed a tidy again.
+    const again = prEnded(
+      reopenWork(mergedWork(), LATER),
+      {
+        kind: "merged",
+        head: { kind: "commit", sha: "b2" },
+      },
+      LATER,
+    );
+    expect(tidyOwed(again)).toBe(true);
+    expect(Option.isNone(worktreeVerdictOf(again))).toBe(true);
+  });
+
+  it("keeps a waiting reason owed and a final one settled", () => {
+    const waiting = worktreeKept(
+      mergedWork(),
+      { kind: "terminals", count: 1 },
+      LATER,
+    );
+    expect(tidyOwed(waiting)).toBe(true);
+
+    for (const why of [
+      { kind: "changes", count: 2 },
+      { kind: "unpushed", count: 1 },
+      { kind: "files-not-kept" },
+      { kind: "git-refused", words: "fatal: locked" },
+      { kind: "processes-unknown", words: "cwd unreadable" },
+      { kind: "main-checkout" },
+    ] as const) {
+      expect(tidyOwed(worktreeKept(mergedWork(), why, LATER)), why.kind).toBe(
+        false,
+      );
+    }
+  });
+
+  it("records a kept verdict once, and a different one after it", () => {
+    const first = worktreeKept(
+      mergedWork(),
+      { kind: "processes", count: 1 },
+      LATER,
+    );
+    expect(
+      first.events.filter((one) => one.kind === "worktree-kept"),
+    ).toHaveLength(1);
+    // The same verdict twice in a row says nothing new.
+    expect(worktreeKept(first, { kind: "processes", count: 1 }, LATER)).toBe(
+      first,
+    );
+    // ... but a different one is news.
+    expect(
+      worktreeKept(first, { kind: "processes", count: 2 }, LATER).events.filter(
+        (one) => one.kind === "worktree-kept",
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("takes the folder away from the reading in the same write as the removal", () => {
+    const removed = worktreeRemoved(mergedWork(), "deleted", LATER);
+    expect(removed.worktree).toEqual({ kind: "absent" });
+    expect(worktreeVerdictOf(removed)).toEqual(
+      Option.some({ kind: "removed", branch: "deleted" }),
+    );
+    expect(tidyOwed(removed)).toBe(false);
+  });
+
+  it("does not write a verdict on a work that has not ended", () => {
+    const open = recordWorktree(mergedWork(), { kind: "at", path: FOLDER });
+    const stillOpen = reopenWork(open, LATER);
+    expect(worktreeRemoved(stillOpen, "deleted", LATER)).toBe(stillOpen);
+    expect(worktreeKept(stillOpen, { kind: "changes", count: 1 }, LATER)).toBe(
+      stillOpen,
+    );
+  });
+
+  it("says on the card what happened, and for a closed work what did not", () => {
+    expect(worktreeSaid(mergedWork())).toEqual({ kind: "silent" });
+    expect(worktreeSaid(worktreeRemoved(mergedWork(), "kept", LATER))).toEqual({
+      kind: "removed",
+      branch: "kept",
+    });
+    expect(
+      worktreeSaid(
+        worktreeKept(mergedWork(), { kind: "changes", count: 1 }, LATER),
+      ),
+    ).toEqual({ kind: "kept", why: { kind: "changes", count: 1 } });
+
+    const closed = prEnded(
+      (() => {
+        const work = mergedWork();
+        const reopened = reopenWork(work, LATER);
+        return recordWorktree(reopened, { kind: "at", path: FOLDER });
+      })(),
+      { kind: "closed" },
+      LATER,
+    );
+    expect(worktreeSaid(closed)).toEqual({
+      kind: "kept-unasked",
+      ending: "closed",
+    });
+    // A work at the repository's own folder says nothing.
+    expect(
+      worktreeSaid(recordWorktree(mergedWork(), { kind: "at", path: ROOT })),
+    ).toEqual({ kind: "silent" });
+  });
+
+  it("phrases every kept reason once, in the card's words", () => {
+    expect(worktreeKeptWords({ kind: "changes", count: 1 })).toBe(
+      "1 changed file",
+    );
+    expect(worktreeKeptWords({ kind: "changes", count: 2 })).toBe(
+      "2 changed files",
+    );
+    expect(worktreeKeptWords({ kind: "unpushed", count: 1 })).toBe(
+      "1 commit not pushed",
+    );
+    expect(worktreeKeptWords({ kind: "unpushed", count: 3 })).toBe(
+      "3 commits not pushed",
+    );
+    expect(worktreeKeptWords({ kind: "terminals", count: 1 })).toBe(
+      "a terminal is still open in it",
+    );
+    expect(worktreeKeptWords({ kind: "processes", count: 1 })).toBe(
+      "a program is still running in it",
+    );
+    expect(worktreeKeptWords({ kind: "host", words: "no answer" })).toBe(
+      "its machine did not answer",
+    );
+    expect(worktreeKeptWords({ kind: "files-not-kept" })).toBe(
+      "its .waterfall files could not all be saved",
+    );
+    expect(
+      worktreeKeptWords({ kind: "git-refused", words: "fatal: locked" }),
+    ).toBe("fatal: locked");
+    expect(worktreeKeptWords({ kind: "processes-unknown", words: "x" })).toBe(
+      "its machine could not say which programs are in it",
+    );
+  });
+});

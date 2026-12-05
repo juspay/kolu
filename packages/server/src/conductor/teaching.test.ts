@@ -1043,6 +1043,18 @@ describe("the waterfall", () => {
     expect(step("Closing").trivial).toMatch(/implementor, and nothing else/);
   });
 
+  it("R90: kolu retires a merged work's worktree, and the Conductor never does", () => {
+    for (const column of [step("Closing").full, step("Closing").trivial]) {
+      // WHAT KOLU DOES, and when it will not.
+      expect(column).toMatch(/kolu removes .* worktree itself/);
+      expect(column).toMatch(/why when it keeps one/);
+      // ... and the rule the Conductor must not break instead.
+      expect(column).toMatch(
+        /never remove a worktree or a branch yourself, and never ask an agent to/,
+      );
+    }
+  });
+
   it("R91, R89: the rules it never breaks", () => {
     expect(says(NEVER, /never implement/)).toBe(true);
     expect(says(NEVER, /no new agent/, /no new PR/, /approval/)).toBe(true);

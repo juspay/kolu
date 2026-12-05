@@ -98,6 +98,73 @@ export const WorktreeRemoveInputSchema = Schema.Struct({
   worktreePath: Schema.String,
 });
 
+/** WHETHER THE WORK'S HEAD IS ON THE FORGE, as the record knows it — the
+ *  merged pull request's head commit, or `unreported` for a merge recorded
+ *  before kolu kept one. A commit git does not have proves nothing either;
+ *  both are why the check also asks the branch's own unpushed count. */
+export const WorktreePushedSchema = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("unreported") }),
+  Schema.Struct({
+    kind: Schema.Literal("commit"),
+    sha: Schema.NonEmptyString,
+  }),
+]);
+export type WorktreePushed = typeof WorktreePushedSchema.Type;
+
+/** WHY A WORKTREE WAS KEPT — every arm kolu can be told, and the ONE list the
+ *  card, the record and the Conductor's `works` resource share. A git reason
+ *  and padi's own (a terminal or a program still standing in the folder) sit
+ *  in one sum because they are one answer to one question. */
+export const WorktreeRetireWhySchema = Schema.Union([
+  /** The folder is the repository's own main checkout. */
+  Schema.Struct({ kind: Schema.Literal("main-checkout") }),
+  /** Modified, staged or untracked files — git's own porcelain. */
+  Schema.Struct({ kind: Schema.Literal("changes"), count: Schema.Int }),
+  /** Commits the remote does not have. */
+  Schema.Struct({ kind: Schema.Literal("unpushed"), count: Schema.Int }),
+  /** A terminal this host holds stands in the folder (any arm: awake,
+   *  asleep, or waiting to be restored). */
+  Schema.Struct({ kind: Schema.Literal("terminals"), count: Schema.Int }),
+  /** A program is running with the folder as its current directory. */
+  Schema.Struct({ kind: Schema.Literal("processes"), count: Schema.Int }),
+  /** The OS would not say which programs are in the folder. */
+  Schema.Struct({
+    kind: Schema.Literal("processes-unknown"),
+    words: Schema.String,
+  }),
+  /** git refused the removal, in its own words (locked, submodules, …). */
+  Schema.Struct({ kind: Schema.Literal("git-refused"), words: Schema.String }),
+]);
+export type WorktreeRetireWhy = typeof WorktreeRetireWhySchema.Type;
+
+/** THE ONE CAREFUL ACTION A WORK'S MACHINE LEARNS: remove this branch's
+ *  worktree if nothing in it could be lost, and its local branch only while
+ *  the branch still points at the commit kolu checked.
+ *
+ *  The folder is NEVER taken from the caller — git says where the branch is
+ *  checked out NOW, so a caller cannot name a folder into a removal. */
+export const WorktreeRetireInputSchema = Schema.Struct({
+  /** The repository's root, as the work's key names it. */
+  repoPath: Schema.String,
+  branch: Schema.String,
+  pushed: WorktreePushedSchema,
+});
+export type WorktreeRetireInput = typeof WorktreeRetireInputSchema.Type;
+
+/** What the careful action came to. `absent` is the branch checked out
+ *  nowhere on this host — there is no folder to remove. */
+export const WorktreeRetireOutputSchema = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("removed"),
+    /** `kept` when the branch moved or could not be deleted; the worktree
+     *  is gone either way. */
+    branch: Schema.Literals(["deleted", "kept"]),
+  }),
+  Schema.Struct({ kind: Schema.Literal("kept"), why: WorktreeRetireWhySchema }),
+  Schema.Struct({ kind: Schema.Literal("absent") }),
+]);
+export type WorktreeRetireOutput = typeof WorktreeRetireOutputSchema.Type;
+
 // --- Local diff review ---
 
 /** Single-letter git porcelain status code, narrowed to what `git.status`

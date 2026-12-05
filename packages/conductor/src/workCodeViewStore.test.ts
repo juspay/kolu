@@ -51,6 +51,7 @@ function rig() {
       sweep: async () => {},
       move: () => {},
     },
+    retire: { retire: async () => ({ kind: "absent" }) as const },
     publishWork: () => {},
     publishMember: () => {},
     publishReading: () => {},

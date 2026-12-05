@@ -70,6 +70,8 @@ import {
   workHost,
   workSubtitle,
   worksStatusWords,
+  worktreeKeptLine,
+  worktreeWords,
 } from "./workReadings";
 
 const AT = "2026-01-01T10:00:00.000Z";
@@ -1541,5 +1543,88 @@ describe("when a decision was made", () => {
     expect(whenOf(at(2025, 11, 31, 22, 15), now)).toBe(
       "31 December 2025 22:15",
     );
+  });
+});
+
+describe("what the card says about a finished work's worktree", () => {
+  /** A MERGED work in a linked folder — the only kind kolu ever asks about. */
+  const merged = (over: Partial<Work> = {}): Work =>
+    work({
+      worktree: { kind: "at", path: "/home/srid/code/kolu/.worktrees/update" },
+      state: {
+        kind: "ended",
+        at: AT,
+        outcome: { kind: "merged", pr: 9 },
+        kept: [],
+      },
+      ...over,
+    });
+
+  it("keeps a removal off the face and says it in Details", () => {
+    const said = event({ kind: "worktree-removed", branch: "deleted" });
+    const removed = merged({
+      events: [
+        event({ kind: "ended", outcome: { kind: "merged", pr: 9 } }),
+        said,
+      ],
+      worktree: { kind: "absent" },
+    });
+    expect(words(removed, said)).toBe("Worktree removed");
+    expect(worktreeKeptLine(removed)).toBeUndefined();
+    expect(worktreeWords(removed)).toBe("Worktree removed");
+  });
+
+  it("says the branch stayed, on both the timeline and the card", () => {
+    const said = event({ kind: "worktree-removed", branch: "kept" });
+    const removed = merged({
+      events: [
+        event({ kind: "ended", outcome: { kind: "merged", pr: 9 } }),
+        said,
+      ],
+      worktree: { kind: "absent" },
+    });
+    expect(words(removed, said)).toBe("Worktree removed · branch kept");
+    expect(worktreeWords(removed)).toBe("Worktree removed · branch kept");
+  });
+
+  it("puts a kept reason on the face and in Details, in one phrasing", () => {
+    const said = event({
+      kind: "worktree-kept",
+      why: { kind: "changes", count: 1 },
+    });
+    const kept = merged({
+      events: [
+        event({ kind: "ended", outcome: { kind: "merged", pr: 9 } }),
+        said,
+      ],
+    });
+    expect(words(kept, said)).toBe("Worktree kept · 1 changed file");
+    expect(worktreeKeptLine(kept)).toBe("Worktree kept · 1 changed file");
+    expect(worktreeWords(kept)).toBe("Worktree kept · 1 changed file");
+  });
+
+  it("says why a closed or stopped work kept its folder, with no event", () => {
+    for (const [outcome, why] of [
+      [
+        { kind: "closed", pr: 9 },
+        "Worktree kept · the pull request was closed without merging",
+      ],
+      [{ kind: "stopped", by: "you" }, "Worktree kept · the work was stopped"],
+    ] as const) {
+      const ended = merged({
+        state: { kind: "ended", at: AT, outcome, kept: [] },
+      });
+      expect(worktreeKeptLine(ended)).toBe(why);
+      expect(worktreeWords(ended)).toBe(why);
+    }
+  });
+
+  it("says nothing for a work in the main folder or still in progress", () => {
+    const atRoot = merged({
+      worktree: { kind: "at", path: "/home/srid/code/kolu" },
+    });
+    expect(worktreeKeptLine(atRoot)).toBeUndefined();
+    expect(worktreeWords(atRoot)).toBeUndefined();
+    expect(worktreeWords(work())).toBeUndefined();
   });
 });

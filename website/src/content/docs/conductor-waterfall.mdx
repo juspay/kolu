@@ -27,7 +27,7 @@ The steps run in order, and none is skipped.
 5. **Review** (full only). The planner reviews the PR, and each review ends in one line: accepted, or not yet. If not yet, the implementor makes the fixes and stops, and they go back to the planner. At most three rounds: the first asks for everything, later rounds only check the fixes. If the third does not accept, the Conductor asks you about what is left, says what it would do, and waits. A request mid-round waits for the next.
 6. **Finish.** The implementor makes a final refactor pass, then runs CI the way the repo says to run it, fixing it until it is green. In a full waterfall this starts only once the planner accepts, and nothing is merged before.
 7. **On green.** The Conductor does what the work's recorded decision says: it merges the PR, or hands it to you. Green means a PR out of draft that GitHub would merge, with no check running or failing; one awaiting required review stays with the agents. Once a PR merges, another open PR on that repo gets the latest master merged into its branch only when the two conflict.
-8. **Close up.** Once the PR is merged or closed, the work ends with that outcome and the Conductor closes the terminals it opened for it.
+8. **Close up.** Once the PR is merged or closed, the work ends with that outcome and the Conductor closes the terminals it opened for it. When the merge was clean, kolu then removes the worktree and its local branch itself; when something in the folder holds it back, the card says why. The Conductor never removes a worktree or a branch, and never asks an agent to.
 
 </Steps>
 

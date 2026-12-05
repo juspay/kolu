@@ -60,6 +60,7 @@ import {
   type WorkWorktree,
 } from "kolu-work";
 import type { ConductorWakeEvent } from "kolu-common/conductor";
+import { splitFleetTerminalRef } from "kolu-mcp/fleetRef";
 import type { Logger } from "pino";
 import { MemberWatchSchema, observed, saved, spokenTo } from "./members.ts";
 import type { Member, MemberStore } from "./memberStore.ts";
@@ -377,12 +378,12 @@ export const prEvents = (work: Work, pr: WatchPr, at: string): Work => {
     pr.state.kind === "merged" &&
     !Option.exists(prOf(next), (one) => one.state === "merged")
   )
-    next = prEnded(next, "merged", at);
+    next = prEnded(next, { kind: "merged", head: pr.head }, at);
   if (
     pr.state.kind === "closed" &&
     !Option.exists(prOf(next), (one) => one.state === "closed")
   )
-    next = prEnded(next, "closed", at);
+    next = prEnded(next, { kind: "closed" }, at);
   return next;
 };
 
@@ -721,6 +722,12 @@ export const observing = (deps: {
       deps.records.schedule("members");
     },
     closedTerminal: (ref) => {
+      // A MERGED WORK'S FOLDER MAY HAVE WAITED ON THIS TERMINAL, or on any
+      // other on its host — so every tidy-owed work on that host is asked
+      // now, before the early return below (a terminal that belongs to no
+      // work closed without a `left`, and it still freed a folder).
+      const host = splitFleetTerminalRef(ref);
+      if (host !== null) deps.store.tidyHost(host.host);
       const found = deps.store.at(ref);
       const withdrew = deps.withdraw(ref);
       if (found === undefined && !withdrew) return;

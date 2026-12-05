@@ -25,7 +25,12 @@ import { useConductor } from "./useConductor";
 import WorkDecisions from "./WorkDecisions";
 import WorkFiles from "./WorkFiles";
 import type { WorkFileSource } from "./workFile";
-import { clockOf, outcomeWords, timeSpentWords } from "./workReadings";
+import {
+  clockOf,
+  outcomeWords,
+  timeSpentWords,
+  worktreeWords,
+} from "./workReadings";
 import WorkTimeline from "./WorkTimeline";
 
 /** What **Stop** warns about before it acts — the whole of what a person
@@ -88,6 +93,19 @@ const WorkDetails: Component<{
                 {clockOf(done().at)}
               </span>
             </p>
+            {/* WHAT BECAME OF ITS WORKTREE — removed, or kept with the one
+                reason. A work that ran in the main folder says nothing, and
+                neither does one still in progress. */}
+            <Show when={worktreeWords(props.work)}>
+              {(said) => (
+                <p
+                  data-testid="work-worktree"
+                  class="m-0 mt-0.5 text-[0.68rem] text-fg-2"
+                >
+                  {said()}
+                </p>
+              )}
+            </Show>
           </section>
         )}
       </Show>

@@ -53,6 +53,8 @@ import {
   openWork,
   parseStore,
   hostOf,
+  notKeptOf,
+  recordWorktree,
   reopenWork,
   type RequestWords,
   takeOver as takeOverRecord,
@@ -63,12 +65,18 @@ import {
   rekeyed,
   rootOf,
   runningOn,
+  tidyOwed,
   type WorkMember,
   type WorkRole,
   WorkRefusal,
+  type EventOf,
   type WorkStoreValue,
   workIdOf,
   watchedRef,
+  worktreeKept,
+  worktreeRemoved,
+  type CheckHead,
+  type WorktreeKeptWhy,
 } from "kolu-work";
 import type { Logger } from "pino";
 import { dropOpenAsks, type SettledAsk } from "./askNews.ts";
@@ -87,6 +95,7 @@ import type {
   PersistedWorks,
 } from "./persisted.ts";
 import type { RecordWrites } from "./recordWrites.ts";
+import type { RetireAnswer, WorktreeRetire } from "./retire.ts";
 import type { WorkCodeViewStore } from "./workCodeViewStore.ts";
 import { type WorkFiles, workDirOf } from "./workFiles.ts";
 
@@ -284,6 +293,10 @@ export interface WorkStore {
    *  on a machine. Read off the works' own keys, so there is no second list
    *  that can disagree with the cards. */
   readonly branchWatches: () => ReadonlyArray<BranchWatch>;
+  /** A TERMINAL ON THIS HOST CLOSED — ask every work on it that still owes a
+   *  worktree removal whether it can go now. One of the two moments a tidy is
+   *  triggered (the other is the end of an ending); see {@link tidyOwed}. */
+  readonly tidyHost: (host: string) => void;
 }
 
 /** The sentence behind a thrown thing — the harness's refusals and the wire
@@ -322,6 +335,8 @@ const publishMoved = <K, T>(
 
 export interface WorkStoreDeps {
   readonly workFiles: WorkFiles;
+  /** A MERGED WORK'S WORKTREE, retired on the machine it lives on. */
+  readonly retire: WorktreeRetire;
   readonly publishWork: (id: WorkId, work: Work | null) => void;
   readonly publishMember: (terminal: string, member: WorkMember | null) => void;
   readonly publishReading: (
@@ -501,40 +516,45 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
       ? Option.some({ host: hostOf(work), worktree: work.worktree.path })
       : Option.none();
 
-  /** THE WORK IS OVER — keep its files, then cap the history. An ending a
-   *  re-key caused (`cap: false`) keeps its files and caps NOTHING: a re-key
-   *  never removes a work or its kept files, so the finished list holds one
-   *  more until the next ordinary ending. */
-  const closeOut = async (
+  /** THE COPY HALF OF AN ENDING — list `.waterfall/` in the work's folder and
+   *  copy it into kolu, sharing one function between the ending and a tidy so
+   *  a folder's files are saved the same way whenever they are saved.
+   *
+   *  Answers the HOST'S WORDS when the listing could not be read (the keep
+   *  then holds only the files kolu saw appear) and `null` otherwise. The
+   *  copy's own outcome is caught and written as `keep-failed`; the WRITE of
+   *  it is not — a store fault there is a defect, never a sentence on the
+   *  timeline. */
+  const keepEnding = async (
     id: WorkId,
-    at: Option.Option<{ host: string; worktree: string }>,
-    cap: boolean,
-  ): Promise<void> => {
-    const ending = value.works.get(id);
-    if (ending === undefined || ending.state.kind !== "ended") return;
+    at: { host: string; worktree: string },
+  ): Promise<string | null> => {
     closing.add(id);
+    const ending = value.works.get(id);
+    if (ending === undefined || ending.state.kind !== "ended") {
+      closing.delete(id);
+      return null;
+    }
     const paths = new Set(filesSeen(ending));
     let more = false;
-    if (Option.isSome(at)) {
-      try {
-        const listed = await deps.workFiles.list(at.value);
-        for (const path of listed.paths) paths.add(path);
-        more = listed.more;
-      } catch (err) {
-        deps.log.warn(
-          { err, work: id },
-          "kolu-server: the conductor could not list a finished work's files",
-        );
-      }
+    let unreachable: string | null = null;
+    try {
+      const listed = await deps.workFiles.list(at);
+      for (const path of listed.paths) paths.add(path);
+      more = listed.more;
+    } catch (err) {
+      unreachable = sentenceOf(err);
+      deps.log.warn(
+        { err, work: id },
+        "kolu-server: the conductor could not list a finished work's files",
+      );
     }
     const ended = value.works.get(id);
-    if (ended !== undefined && Option.isSome(at) && paths.size > 0) {
-      // The copy's outcome is caught; the WRITE of it is not — a store fault
-      // there is a defect, never a sentence on the timeline.
+    if (ended !== undefined && paths.size > 0) {
       let kept: Work;
       try {
         const done = await deps.workFiles.keep({
-          ...at.value,
+          ...at,
           work: workDirOf(id),
           paths: [...paths],
         });
@@ -549,6 +569,117 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
       setWork(id, kept);
     }
     closing.delete(id);
+    return unreachable;
+  };
+
+  /** THE WORKS WHOSE FOLDER IS BEING RETIRED RIGHT NOW — one tidy per work at
+   *  a time, so the end of an ending and a terminal closing in the same
+   *  instant ask once. */
+  const tidying = new Set<WorkId>();
+
+  /** THE HEAD THE MERGE NAMED, off the work's latest `merged` event — what
+   *  the branch's own HEAD is compared with. `unreported` for a merge
+   *  recorded before kolu kept one. */
+  const mergedHead = (work: Work): CheckHead => {
+    const merged = work.events.findLast(
+      (one): one is EventOf<"merged"> => one.kind === "merged",
+    );
+    return merged === undefined ? { kind: "unreported" } : merged.head;
+  };
+
+  /** Record a kept verdict — and nothing at all when it is the one already on
+   *  the timeline. */
+  const recordKept = (id: WorkId, why: WorktreeKeptWhy, work: Work): void => {
+    const next = worktreeKept(work, why, nowIso());
+    if (next === work) return;
+    setWork(id, next);
+    changed();
+  };
+
+  /** RETIRE A MERGED WORK'S WORKTREE — the careful removal, in the one order
+   *  that can lose nothing, and one at a time per work.
+   *
+   *  The work is re-read after every await: a reopen, a restore or another
+   *  ending's write while this runs makes the tidy moot, and the check is
+   *  {@link tidyOwed} each time rather than a snapshot of it. */
+  const tidy = async (id: WorkId): Promise<void> => {
+    if (tidying.has(id)) return;
+    const due = value.works.get(id);
+    if (due === undefined || !tidyOwed(due) || due.key.kind !== "branch")
+      return;
+    const at = worktreeOf(due);
+    const root = rootOf(due.key);
+    if (Option.isNone(at) || Option.isNone(root)) return;
+    tidying.add(id);
+    try {
+      // THE FILES FIRST: they are about to become unrecoverable, and a copy
+      // that did not complete keeps the folder rather than losing them.
+      const unreachable = await keepEnding(id, at.value);
+      const kept = value.works.get(id);
+      if (kept === undefined || !tidyOwed(kept)) return;
+      if (unreachable !== null) {
+        recordKept(id, { kind: "host", words: unreachable }, kept);
+        return;
+      }
+      if (Option.isSome(notKeptOf(kept))) {
+        recordKept(id, { kind: "files-not-kept" }, kept);
+        return;
+      }
+      if (kept.key.kind !== "branch") return;
+      let answer: RetireAnswer;
+      try {
+        answer = await deps.retire.retire({
+          host: hostOf(kept),
+          repo: root.value,
+          branch: kept.key.branch,
+          pushed: mergedHead(kept),
+        });
+      } catch (err) {
+        recordKept(id, { kind: "host", words: sentenceOf(err) }, kept);
+        return;
+      }
+      const now = value.works.get(id);
+      if (now === undefined || !tidyOwed(now)) return;
+      switch (answer.kind) {
+        case "removed": {
+          setWork(id, worktreeRemoved(now, answer.branch, nowIso()));
+          changed();
+          return;
+        }
+        case "kept":
+          recordKept(id, answer.why, now);
+          return;
+        case "absent": {
+          const absent = recordWorktree(now, { kind: "absent" });
+          if (absent !== now) {
+            setWork(id, absent);
+            changed();
+          }
+          return;
+        }
+        default:
+          return answer satisfies never;
+      }
+    } finally {
+      tidying.delete(id);
+    }
+  };
+
+  /** THE WORK IS OVER — keep its files, then cap the history. An ending a
+   *  re-key caused (`cap: false`) keeps its files and caps NOTHING: a re-key
+   *  never removes a work or its kept files, so the finished list holds one
+   *  more until the next ordinary ending.
+   *
+   *  A MERGED WORK IS TIDIED LAST, after its files are kept: that is the one
+   *  moment kolu knows the work is over and what it produced is safe. */
+  const closeOut = async (
+    id: WorkId,
+    at: Option.Option<{ host: string; worktree: string }>,
+    cap: boolean,
+  ): Promise<void> => {
+    const ending = value.works.get(id);
+    if (ending === undefined || ending.state.kind !== "ended") return;
+    if (Option.isSome(at)) await keepEnding(id, at.value);
     if (cap) {
       dropWorks(
         capFinished(everyWork(), FINISHED_KEPT).dropped.map(
@@ -559,6 +690,7 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
     }
     changed();
     deps.records.now("works");
+    void tidy(id);
   };
 
   /** WRITE A WORK BACK — and close it out when this is the change that ended
@@ -1029,6 +1161,10 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
           : handBackRecord(found.work, ref, stamp),
       );
       changed();
+    },
+    tidyHost: (host) => {
+      for (const [id, work] of value.works)
+        if (hostOf(work) === host && tidyOwed(work)) void tidy(id);
     },
   };
 };

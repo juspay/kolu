@@ -57,7 +57,13 @@ import {
   DEFAULT_MIRROR_SCROLLBACK,
   SNAPSHOT_SCROLLBACK,
 } from "kaval";
-import { worktreeCreate, worktreeRemove } from "kolu-git";
+import { isInsideFolder, readProcessesInside } from "kolu-io";
+import {
+  worktreeCheck,
+  worktreeCreate,
+  worktreeRemove,
+  worktreeRetire,
+} from "kolu-git";
 import type { Logger } from "pino";
 import { createFinishQuiet } from "./activity/finishQuiet.ts";
 import { createLiveActivitySource } from "./activity/liveActivity.ts";
@@ -288,6 +294,27 @@ const scopeRefused = (message: string, idField: "id" | "ids"): Error =>
   new Error(
     `${message} Omit \`${idField}\` to watch the whole fleet, or drop it from \`ignoreIds\`.`,
   );
+
+/** HOW MANY TERMINALS THIS HOST HOLDS STAND IN `folder` — every arm, because
+ *  a terminal's folder is a fact about its record, not about whether its PTY is
+ *  alive: an asleep one keeps the folder it will come back to, and a parked one
+ *  (waiting for a restore) names the folder it was in when the reboot killed
+ *  it. A new arm of the terminal record fails this switch's type check rather
+ *  than silently counting as "not in it". */
+function terminalsStandingIn(path: string): number {
+  let count = 0;
+  for (const record of registryMap<PadiTerminal>(composePadiTerminal).values())
+    switch (record.state) {
+      case "active":
+      case "sleeping":
+      case "parked":
+        if (isInsideFolder(path, record.cwd)) count += 1;
+        break;
+      default:
+        record satisfies never;
+    }
+  return count;
+}
 
 /** The DAEMON-LIFETIME teardown for everything `buildPadiSurfaceDeps` stands up
  *  and keeps running past its own return: the finish-quiet tracker (its kaval
@@ -1250,6 +1277,56 @@ export function buildPadiSurfaceDeps(deps: {
           handle(async () => {
             log.info({ worktree: input.worktreePath }, "worktree remove");
             unwrapGit(await worktreeRemove(input.worktreePath, log));
+          }),
+        // THE CAREFUL REMOVAL, in the one order that can lose nothing: git's
+        // read-only check; the terminals this host holds; the programs the OS
+        // says are in the folder, LAST and after every git child above has
+        // exited; then the plain, unforced removal.
+        worktreeRetire: ({ input }) =>
+          handle(async () => {
+            log.info(
+              { repo: input.repoPath, branch: input.branch },
+              "worktree retire",
+            );
+            const check = await worktreeCheck(
+              input.repoPath,
+              input.branch,
+              input.pushed,
+            );
+            if (check.kind !== "clean") return check;
+            const terminals = terminalsStandingIn(check.path);
+            if (terminals > 0)
+              return {
+                kind: "kept" as const,
+                why: { kind: "terminals" as const, count: terminals },
+              };
+            // THE LAST READ BEFORE REMOVING — a shell, a build or an editor
+            // with the folder as its cwd keeps it.
+            const processes = await readProcessesInside(check.path, log);
+            if (processes.kind === "unknown")
+              return {
+                kind: "kept" as const,
+                why: {
+                  kind: "processes-unknown" as const,
+                  words: processes.words,
+                },
+              };
+            if (processes.count > 0)
+              return {
+                kind: "kept" as const,
+                why: { kind: "processes" as const, count: processes.count },
+              };
+            const answer = await worktreeRetire(
+              input.repoPath,
+              input.branch,
+              { path: check.path, head: check.head },
+              log,
+            );
+            log.info(
+              { repo: input.repoPath, branch: input.branch, answer },
+              "worktree retired",
+            );
+            return answer;
           }),
       },
 

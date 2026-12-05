@@ -1,0 +1,42 @@
+---
+title: A work's worktree
+description: "Where a piece of work's files live, and what kolu does with the folder when its pull request merges: removed when clean, kept with a reason when not."
+order: 52.54
+section: "Agents & Attention"
+---
+
+A [work](/conductor) is a branch in a repository, usually checked out in a linked worktree of its own. kolu reads that folder for the work's files and its Code view, and when the pull request merges it removes the folder itself, unless something in it could be lost.
+
+## Where a work's files are
+
+kolu asks git where the work's branch is checked out, on the work's own machine. That folder is the work's worktree, and every terminal in the work reads nothing from it by proxy. The [work card](/work-card) lists its `.waterfall/` files as they appear, and its Code view reads the tree, the changes and the files from it. Both stay after the work's terminals have closed.
+
+## When the work ends
+
+kolu copies the worktree's `.waterfall/` files into its own storage first. When the pull request merged, it then removes the folder and its local branch, by git's plain `worktree remove` and no force. The branch goes only while it still points at the commit kolu checked, so a branch that moved is left alone.
+
+When something would be lost, the folder stays and the card says why:
+
+| What holds the folder | What the card says |
+| --- | --- |
+| A changed file: modified, staged or untracked | **Worktree kept · 2 changed files** |
+| A commit the remote does not have | **Worktree kept · 1 commit not pushed** |
+| A terminal of any kind, awake, asleep or waiting to be restored | **Worktree kept · a terminal is still open in it** |
+| A running program whose folder it is | **Worktree kept · a program is still running in it** |
+| A machine that did not answer | **Worktree kept · its machine did not answer**, asked again when a terminal on that machine closes |
+| Files kolu could not all save | **Worktree kept · its .waterfall files could not all be saved** |
+| git refusing, for a lock or a submodule | **Worktree kept** with git's own words |
+
+A kept removal is asked about again when the Conductor closes a terminal on that machine. A final reason is not asked about again: the folder stays until you remove it or reopen the work and merge it again.
+
+## A closed or stopped work
+
+A pull request that closed without merging, and a work you or the Conductor stopped, keep their worktree, because you may reopen the work. The card says **Worktree kept · the pull request was closed without merging** or **Worktree kept · the work was stopped**. A work that ran in the repository's main folder says nothing, and kolu never removes that folder.
+
+When a merge removed the folder, the card says **Worktree removed**, and **Worktree removed · branch kept** when the branch had moved since kolu checked. The timeline says the same sentence once, and the work's Code view is gone with the folder.
+
+On a Mac, a `.DS_Store` file that Finder left counts as a changed file unless git ignores it, so the worktree is kept.
+
+## What kolu never does
+
+kolu never forces a worktree removal, never removes one with changes or unpushed commits, and never removes a closed or stopped work's folder. The Conductor is told the same: it never removes a worktree or a branch, and never asks an agent to. A removal is kolu's own step, at the end of a merged work, and on the machine the work ran on.
