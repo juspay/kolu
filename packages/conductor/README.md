@@ -300,15 +300,16 @@ appending what it observes.
   outlives the worktree, and the history is capped at the twenty most recently
   finished; what falls off has its kept files deleted.
 - **The worktree, after a merge** — a work that ended MERGED is tidied once
-  its files are safe (`kolu-work`'s `tidyOwed` is the one statement of when):
-  its `.waterfall/` is listed and copied again, and if that copy is complete
-  the machine is asked to retire the folder (`WorktreeRetire`, padi's
+  its files are safe. The attempt's precondition is `kolu-work`'s
+  `tidyMayRun`, and the rule for which CLOSES re-ask is `verdictWaiting`
+  beside it: its `.waterfall/` is listed and copied again, and if that copy is
+  complete the machine is asked to retire the folder (`WorktreeRetire`, padi's
   `git.worktreeRetire`). A kept verdict whose reason is WAITING — a terminal
   or a program still inside, a host that did not answer — is asked again
   every time the Conductor closes a terminal on that host (`closedTerminal` →
   `tidyHost`); a final one is a sentence on the card. Not a closed work, not a
-  stopped one, and not a work in the repository's main folder: kolu never
-  asks about those.
+  stopped one, not a work in the repository's main folder, and not a work that
+  ended before this change and has no verdict: kolu never asks about those.
 - **The baselines** — a state the Conductor itself caused is never news.
   `saidTo(ref)`, which the fleet face calls when `agent_say` lands its keys,
   withdraws that terminal's held slot and re-baselines `told` at the level it

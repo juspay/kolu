@@ -3,9 +3,10 @@
  *
  * A merged work's folder is removed by kolu itself, and the record says what
  * happened: `worktree-removed` takes the folder away from the reading with
- * it, `worktree-kept` says why and repeats nothing. `tidyOwed` is the ONE
- * statement of when a tidy is still owed, and the card's reading is derived
- * from the same events — never a second fact.
+ * it, `worktree-kept` says why and repeats nothing. `tidyMayRun` is the ONE
+ * statement of the attempt's precondition and `verdictWaiting` the one read
+ * by the close trigger, and the card's reading is derived from the same
+ * events — never a second fact.
  */
 
 import { Option } from "effect";
@@ -22,8 +23,9 @@ import {
   recordEvent,
   recordWorktree,
   reopenWork,
-  tidyOwed,
+  tidyMayRun,
   type Work,
+  verdictWaiting,
   worktreeKept,
   worktreeKeptWords,
   worktreeRemoved,
@@ -71,7 +73,7 @@ function mergedWork(): Work {
 describe("the worktree verdict", () => {
   it("is owed for a merged work in a linked folder, and not before it ends", () => {
     const work = mergedWork();
-    expect(tidyOwed(work)).toBe(true);
+    expect(tidyMayRun(work)).toBe(true);
 
     // A work still in progress is never tidy-owed, however its worktree reads.
     const open = openWork({
@@ -86,16 +88,16 @@ describe("the worktree verdict", () => {
       at: AT,
       request: { kind: "none" },
     });
-    expect(tidyOwed(recordWorktree(open, { kind: "at", path: FOLDER }))).toBe(
+    expect(tidyMayRun(recordWorktree(open, { kind: "at", path: FOLDER }))).toBe(
       false,
     );
   });
 
   it("is not owed for the repository's own folder, an unread one, or a watch", () => {
     const atRoot = recordWorktree(mergedWork(), { kind: "at", path: ROOT });
-    expect(tidyOwed(atRoot)).toBe(false);
+    expect(tidyMayRun(atRoot)).toBe(false);
     const unread = recordWorktree(mergedWork(), { kind: "unread" });
-    expect(tidyOwed(unread)).toBe(false);
+    expect(tidyMayRun(unread)).toBe(false);
 
     let watch = openWork({
       key: { kind: "watch", host: "local", id: "t1" },
@@ -108,7 +110,26 @@ describe("the worktree verdict", () => {
       outcome: { kind: "stopped", by: "you" },
       at: LATER,
     });
-    expect(tidyOwed(watch)).toBe(false);
+    expect(tidyMayRun(watch)).toBe(false);
+  });
+
+  it("says which closes re-ask: a waiting verdict only, never none or a final one", () => {
+    // The ending starts the first attempt; a close only re-asks what the
+    // machine already answered "not yet" for.
+    expect(verdictWaiting(mergedWork())).toBe(false);
+    expect(
+      verdictWaiting(
+        worktreeKept(mergedWork(), { kind: "processes", count: 1 }, LATER),
+      ),
+    ).toBe(true);
+    expect(
+      verdictWaiting(
+        worktreeKept(mergedWork(), { kind: "changes", count: 1 }, LATER),
+      ),
+    ).toBe(false);
+    expect(
+      verdictWaiting(worktreeRemoved(mergedWork(), "deleted", LATER)),
+    ).toBe(false);
   });
 
   it("is not owed for a closed or stopped work, and is owed again after a reopen and a new merge", () => {
@@ -121,7 +142,7 @@ describe("the worktree verdict", () => {
       { kind: "closed" },
       LATER,
     );
-    expect(tidyOwed(closed)).toBe(false);
+    expect(tidyMayRun(closed)).toBe(false);
 
     // A STOPPED work, built from an open one: an ending does not re-end.
     const stopped = endWork(
@@ -142,7 +163,7 @@ describe("the worktree verdict", () => {
       ),
       { outcome: { kind: "stopped", by: "you" }, at: LATER },
     );
-    expect(tidyOwed(stopped)).toBe(false);
+    expect(tidyMayRun(stopped)).toBe(false);
 
     // Reopening the ended work keeps the verdict out of the reading, so a
     // second merge is owed a tidy again.
@@ -154,7 +175,7 @@ describe("the worktree verdict", () => {
       },
       LATER,
     );
-    expect(tidyOwed(again)).toBe(true);
+    expect(tidyMayRun(again)).toBe(true);
     expect(Option.isNone(worktreeVerdictOf(again))).toBe(true);
   });
 
@@ -164,7 +185,7 @@ describe("the worktree verdict", () => {
       { kind: "terminals", count: 1 },
       LATER,
     );
-    expect(tidyOwed(waiting)).toBe(true);
+    expect(tidyMayRun(waiting)).toBe(true);
 
     for (const why of [
       { kind: "changes", count: 2 },
@@ -174,7 +195,7 @@ describe("the worktree verdict", () => {
       { kind: "processes-unknown", words: "cwd unreadable" },
       { kind: "main-checkout" },
     ] as const) {
-      expect(tidyOwed(worktreeKept(mergedWork(), why, LATER)), why.kind).toBe(
+      expect(tidyMayRun(worktreeKept(mergedWork(), why, LATER)), why.kind).toBe(
         false,
       );
     }
@@ -207,7 +228,7 @@ describe("the worktree verdict", () => {
     expect(worktreeVerdictOf(removed)).toEqual(
       Option.some({ kind: "removed", branch: "deleted" }),
     );
-    expect(tidyOwed(removed)).toBe(false);
+    expect(tidyMayRun(removed)).toBe(false);
   });
 
   it("does not write a verdict on a work that has not ended", () => {

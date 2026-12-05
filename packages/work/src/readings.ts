@@ -606,20 +606,35 @@ export const linkedFolderOf = (work: Work): Option.Option<LinkedFolder> => {
   return Option.some({ root: root.value, folder: work.worktree.path });
 };
 
-/** WHETHER KOLU OWES THIS WORK A TIDY — the ONE statement of when, read by
- *  the store's tidy and by the close trigger that re-asks a waiting one.
+/** Whether a verdict is a WAITING kept one — the one place the two facts
+ *  meet: it was KEPT, and the reason can change. */
+const keptWaiting = (verdict: WorktreeVerdict): boolean =>
+  verdict.kind === "kept" && isWaitingWorktreeWhy(verdict.why);
+
+/** WHETHER THE WORK'S LATEST VERDICT IS A WAITING ONE — the close trigger's
+ *  reading, beside {@link tidyMayRun}: a terminal closing re-asks only a work
+ *  the machine already answered "not yet" for. A work with NO verdict is not
+ *  this one: its ending starts the first attempt, and sweeping the finished
+ *  works of an upgrade is a delete nobody asked for. */
+export const verdictWaiting = (work: Work): boolean =>
+  Option.exists(worktreeVerdictOf(work), keptWaiting);
+
+/** WHETHER KOLU MAY ATTEMPT A TIDY for this work — the ONE statement of the
+ *  attempt's precondition, read by the store's tidy at its entry and again
+ *  after every await.
  *
- *  A tidy is owed when the work ended MERGED, it has a linked folder of its
+ *  A tidy may run when the work ended MERGED, it has a linked folder of its
  *  own, and kolu has no verdict yet or only a WAITING one. A closed or stopped
- *  work is never tidied (the person may reopen it), and neither is a watch. */
-export const tidyOwed = (work: Work): boolean => {
+ *  work is never tidied (the person may reopen it), and neither is a watch.
+ *  (Which CLOSES re-ask it is {@link verdictWaiting}'s question, not this
+ *  one.) */
+export const tidyMayRun = (work: Work): boolean => {
   if (work.state.kind !== "ended") return false;
   if (work.state.outcome.kind !== "merged") return false;
   if (Option.isNone(linkedFolderOf(work))) return false;
   return Option.match(worktreeVerdictOf(work), {
     onNone: () => true,
-    onSome: (verdict) =>
-      verdict.kind === "kept" && isWaitingWorktreeWhy(verdict.why),
+    onSome: keptWaiting,
   });
 };
 

@@ -53,12 +53,10 @@ import {
   openWork,
   parseStore,
   hostOf,
-  isWaitingWorktreeWhy,
   linkedFolderOf,
   mergedHeadOf,
   notKeptOf,
   recordWorktree,
-  worktreeVerdictOf,
   reopenWork,
   type RequestWords,
   takeOver as takeOverRecord,
@@ -69,13 +67,14 @@ import {
   rekeyed,
   rootOf,
   runningOn,
-  tidyOwed,
+  tidyMayRun,
   type WorkMember,
   type WorkRole,
   WorkRefusal,
   type WorkStoreValue,
   workIdOf,
   watchedRef,
+  verdictWaiting,
   worktreeKept,
   worktreeRemoved,
   type WorktreeKeptWhy,
@@ -295,9 +294,11 @@ export interface WorkStore {
    *  on a machine. Read off the works' own keys, so there is no second list
    *  that can disagree with the cards. */
   readonly branchWatches: () => ReadonlyArray<BranchWatch>;
-  /** A TERMINAL ON THIS HOST CLOSED — ask every work on it that still owes a
-   *  worktree removal whether it can go now. One of the two moments a tidy is
-   *  triggered (the other is the end of an ending); see {@link tidyOwed}. */
+  /** A TERMINAL ON THIS HOST CLOSED — re-ask every work a tidy may run on
+   *  ({@link tidyMayRun}) whose latest verdict is a WAITING one
+   *  ({@link verdictWaiting}), or whose attempt is running right now. One of
+   *  the two moments a tidy is triggered; the other is the end of an ending,
+   *  which asks unconditionally. */
   readonly tidyHost: (host: string) => void;
 }
 
@@ -602,7 +603,7 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
    *
    *  The work is re-read after every await: a reopen, a restore or another
    *  ending's write while this runs makes the tidy moot, and the check is
-   *  {@link tidyOwed} each time rather than a snapshot of it. */
+   *  {@link tidyMayRun} each time rather than a snapshot of it. */
   const tidy = async (
     id: WorkId,
     ending?: { readonly unreachable: string | null },
@@ -613,7 +614,7 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
     }
     const due = value.works.get(id);
     const first = due === undefined ? Option.none() : linkedFolderOf(due);
-    if (due === undefined || !tidyOwed(due) || Option.isNone(first)) return;
+    if (due === undefined || !tidyMayRun(due) || Option.isNone(first)) return;
     tidying.add(id);
     try {
       // THE FILES FIRST: they are about to become unrecoverable, and a copy
@@ -626,7 +627,7 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
             worktree: first.value.folder,
           });
       const kept = value.works.get(id);
-      if (kept === undefined || !tidyOwed(kept) || kept.key.kind !== "branch")
+      if (kept === undefined || !tidyMayRun(kept) || kept.key.kind !== "branch")
         return;
       if (unreachable !== null) {
         recordKept(id, { kind: "host", words: unreachable }, kept);
@@ -652,7 +653,7 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
         return;
       }
       const now = value.works.get(id);
-      if (now === undefined || !tidyOwed(now)) return;
+      if (now === undefined || !tidyMayRun(now)) return;
       switch (answer.kind) {
         case "removed": {
           setWork(id, worktreeRemoved(now, answer.branch, nowIso()));
@@ -677,7 +678,7 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
       tidying.delete(id);
       // A TRIGGER THAT ARRIVED DURING THIS ATTEMPT RUNS ONCE MORE. Fresh, so
       // the second attempt copies the files again; a reopen or a new ending
-      // makes `tidyOwed` false and it stops there.
+      // makes `tidyMayRun` false and it stops there.
       if (again.delete(id)) void tidy(id);
     }
   };
@@ -1182,25 +1183,17 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
       changed();
     },
     tidyHost: (host) => {
-      // ONLY A WAITING VERDICT IS ASKED AGAIN. A work that ended before this
-      // change has no verdict at all, and sweeping every such work the first
-      // time a terminal closes after an upgrade would start a delete nobody
-      // asked for: the ending starts the first attempt, and this trigger only
-      // re-asks one the machine already answered "not yet" for.
+      // THE RECORD'S PART OF "WHICH CLOSES ASK" IS {@link verdictWaiting}: a
+      // work the machine already answered "not yet" for. A work with NO
+      // verdict is not asked — its ending starts the first attempt, and
+      // sweeping the finished works of an upgrade would be a delete nobody
+      // asked for.
       for (const [id, work] of value.works) {
-        if (hostOf(work) !== host || !tidyOwed(work)) continue;
-        const verdict = worktreeVerdictOf(work);
-        const waiting =
-          Option.isSome(verdict) &&
-          verdict.value.kind === "kept" &&
-          isWaitingWorktreeWhy(verdict.value.why);
+        if (hostOf(work) !== host || !tidyMayRun(work)) continue;
         // A WORK ALREADY BEING RETIRED IS TOLD, even before it has a verdict:
         // the close may be the very thing the attempt is waiting on, and
-        // `tidy` turns this into one more attempt after it. A work kolu is
-        // NOT attempting and that has no verdict is left alone — the ending
-        // starts the first attempt, and an upgrade's finished works are not a
-        // sweep.
-        if (waiting || tidying.has(id)) void tidy(id);
+        // `tidy` turns this into one more attempt after it.
+        if (verdictWaiting(work) || tidying.has(id)) void tidy(id);
       }
     },
   };
