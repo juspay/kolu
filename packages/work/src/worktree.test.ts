@@ -71,7 +71,7 @@ function mergedWork(): Work {
 }
 
 describe("the worktree verdict", () => {
-  it("is owed for a merged work in a linked folder, and not before it ends", () => {
+  it("may run for a merged work in a linked folder, and not before it ends", () => {
     const work = mergedWork();
     expect(tidyMayRun(work)).toBe(true);
 
@@ -93,7 +93,7 @@ describe("the worktree verdict", () => {
     );
   });
 
-  it("is not owed for the repository's own folder, an unread one, or a watch", () => {
+  it("may not run for the repository's own folder, an unread one, or a watch", () => {
     const atRoot = recordWorktree(mergedWork(), { kind: "at", path: ROOT });
     expect(tidyMayRun(atRoot)).toBe(false);
     const unread = recordWorktree(mergedWork(), { kind: "unread" });
@@ -132,7 +132,7 @@ describe("the worktree verdict", () => {
     ).toBe(false);
   });
 
-  it("is not owed for a closed or stopped work, and is owed again after a reopen and a new merge", () => {
+  it("may not run for a closed or stopped work, and may again after a reopen and a new merge", () => {
     const closed = prEnded(
       (() => {
         let work = recordWorktree(mergedWork(), { kind: "at", path: FOLDER });
@@ -179,7 +179,7 @@ describe("the worktree verdict", () => {
     expect(Option.isNone(worktreeVerdictOf(again))).toBe(true);
   });
 
-  it("keeps a waiting reason owed and a final one settled", () => {
+  it("keeps a waiting reason open to another attempt and a final one settled", () => {
     const waiting = worktreeKept(
       mergedWork(),
       { kind: "terminals", count: 1 },
