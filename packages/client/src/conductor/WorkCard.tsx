@@ -48,7 +48,6 @@ import {
   type StageName,
   type Work,
   type WorkId,
-  worktreeSaid,
 } from "kolu-work";
 import type { JSX } from "@solidjs/web";
 import {
@@ -477,7 +476,6 @@ const WorkCard: Component<{
           ? props.work.state.outcome.kind
           : undefined
       }
-      data-worktree={worktreeSaid(props.work).kind}
       // A card has its own border, and its needs-you edge is the one piece of
       // colour a card on the board carries: a column of works must say which one is
       // on you without being read. A row is one line of its group's table,

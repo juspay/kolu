@@ -67,14 +67,15 @@ import {
   wantedWords,
   type Work,
   type WorkEvent,
-  worktreeSaid,
-  worktreeKeptWords,
   type WorkId,
   type WorkMember,
+  type WorktreeKeptWhy,
   WORK_ROLES,
   type WorkRole,
   waterfallFileName,
   workIdOf,
+  worktreeKeptWords,
+  worktreeSaid,
 } from "kolu-work";
 import { type NonEmpty, nonEmpty } from "nonempty";
 import { hostLabel } from "../host/hostChipTone";
@@ -941,11 +942,9 @@ export function eventReader(work: Work): (event: WorkEvent) => string {
       case "merged":
         return `Merged #${event.pr}`;
       case "worktree-removed":
-        return event.branch === "kept"
-          ? "Worktree removed · branch kept"
-          : "Worktree removed";
+        return removedWorktreeLine(event.branch);
       case "worktree-kept":
-        return `Worktree kept · ${worktreeKeptWords(event.why)}`;
+        return keptWorktreeLine({ why: event.why });
       case "pr-closed":
         return `Closed #${event.pr}`;
       case "merge-state":
@@ -1311,17 +1310,36 @@ export function worksStatusWords(live: number, waiting: number): string {
 
 // ── What the card says about the worktree ────────────────────────────────
 
-/** THE FINISHED CARD'S FACE, when the worktree was KEPT — one line, in the
- *  words the alert's reasons are phrased in. None for every other ending: a
- *  removal is said in Details, where a person asking "where did it go" looks,
- *  and a work with nothing to say says nothing. */
+/** ONE REMOVAL, in words — the timeline row and Details say the same one,
+ *  with the branch when it stayed. */
+const removedWorktreeLine = (branch: "deleted" | "kept"): string =>
+  branch === "kept" ? "Worktree removed · branch kept" : "Worktree removed";
+
+/** ONE KEPT LINE, in words — the timeline row, the card's face and its
+ *  Details all open the same way, for a recorded reason or for the ending
+ *  that kept the folder on purpose (the person may reopen the work). */
+const keptWorktreeLine = (
+  kept:
+    | { readonly why: WorktreeKeptWhy }
+    | { readonly ending: "closed" | "stopped" },
+): string =>
+  `Worktree kept · ${
+    "why" in kept
+      ? worktreeKeptWords(kept.why)
+      : kept.ending === "closed"
+        ? "the pull request was closed without merging"
+        : "the work was stopped"
+  }`;
+
+/** THE FINISHED CARD'S FACE, when the worktree was KEPT — one line. None for
+ *  every other ending: a removal is said in Details, where a person asking
+ *  "where did it go" looks, and a work with nothing to say says nothing. */
 export const worktreeKeptLine = (work: Work): string | undefined => {
   const said = worktreeSaid(work);
   switch (said.kind) {
     case "kept":
-      return `Worktree kept · ${worktreeKeptWords(said.why)}`;
     case "kept-unasked":
-      return `Worktree kept · ${keptUnaskedWords(said.ending)}`;
+      return keptWorktreeLine(said);
     case "removed":
     case "silent":
       return undefined;
@@ -1337,13 +1355,10 @@ export const worktreeWords = (work: Work): string | undefined => {
   const said = worktreeSaid(work);
   switch (said.kind) {
     case "removed":
-      return said.branch === "kept"
-        ? "Worktree removed · branch kept"
-        : "Worktree removed";
+      return removedWorktreeLine(said.branch);
     case "kept":
-      return `Worktree kept · ${worktreeKeptWords(said.why)}`;
     case "kept-unasked":
-      return `Worktree kept · ${keptUnaskedWords(said.ending)}`;
+      return keptWorktreeLine(said);
     case "silent":
       return undefined;
     default:
@@ -1351,11 +1366,3 @@ export const worktreeWords = (work: Work): string | undefined => {
       return undefined;
   }
 };
-
-/** WHY NOBODY ASKED TO REMOVE IT — the ending that keeps a folder on purpose,
- *  because the person may reopen the work. */
-function keptUnaskedWords(ending: "closed" | "stopped"): string {
-  return ending === "closed"
-    ? "the pull request was closed without merging"
-    : "the work was stopped";
-}

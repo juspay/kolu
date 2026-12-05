@@ -312,21 +312,26 @@ until it answers. Neither keeps state of its own.
 
 ## A merged work's worktree, retired carefully — `git.worktreeRetire`
 
-`git.worktreeRetire` (`{ repoPath, branch, pushed }` → `removed | kept |
-absent`) is the one action a work's machine learns for a folder that is about
-to go. It is **kolu's own step**, never an agent's: the MCP face denies it
-(`packages/kolu-mcp/src/expose.ts`). It composes, in this order:
+`git.worktreeRetire` (`{ repoPath, branch, pushed, savedFrom }` →
+`removed | kept | absent`) is the one action a work's machine learns for a
+folder that is about to go. It is **kolu's own step**, never an agent's: the
+MCP face denies it (`packages/kolu-mcp/src/expose.ts`). It composes, in this
+order:
 
 1. `kolu-git`'s `worktreeCheck` — git says where the branch is checked out
    now, and whether that folder is the main checkout, has changes, or has
    commits the remotes do not. Every git child has exited when it answers.
-2. The terminal records THIS host holds whose `cwd` is the folder or below it
+2. The folder kolu saved the work's files from (`savedFrom`) is a GUARD: when
+   git's answer is any other folder, the answer is `kept: folder-moved` and
+   nothing is removed.
+3. The terminal records THIS host holds whose `cwd` — by real path — is the
+   folder or below it
    — all three arms (`active`, `sleeping`, `parked`), so an asleep terminal
    keeps the folder it will come back to.
-3. `kolu-io`'s `readProcessesInside` — one host-wide `osfacts` cwd read,
+4. `kolu-io`'s `readProcessesInside` — one host-wide `osfacts` cwd read,
    identical on Linux and Mac. Unknown is `kept: processes-unknown` with the
    read's words; a program inside is `kept: processes`.
-4. `worktreeRetire` — plain `git worktree remove` (never forced) and then the
+5. `worktreeRetire` — plain `git worktree remove` (never forced) and then the
    branch by compare-and-delete at the checked sha.
 
 Every answer is a value on the procedure's output; the only failures are

@@ -43,6 +43,7 @@ import {
   type SnapshotSourceErrorRow,
   snapshotHost,
 } from "osfacts-client";
+import { pathAbsenceOf } from "./real-path.ts";
 
 /** WHAT A FOLDER'S PROCESS READ ANSWERED — a count, or the words of the read
  *  that could not see. */
@@ -104,8 +105,7 @@ const realPathOf = (
     (real) => {
       if (Result.isSuccess(real)) return { kind: "real", path: real.success };
       const err = real.failure;
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === "ENOENT" || code === "ENOTDIR") return { kind: "gone" };
+      if (pathAbsenceOf(err) === "gone") return { kind: "gone" };
       log?.debug(
         { err, dir },
         "process read: the folder's real path is unreadable",

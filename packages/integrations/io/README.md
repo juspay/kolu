@@ -8,7 +8,7 @@ No `kolu-*` dependency except `@kolu/log` and the baked `osfacts-client`, so any
 
 | Entry | Holds |
 | --- | --- |
-| `.` | `createDirFilenameWatcher` and `listDirWatcherRows`, `subscribeFileAppends`, `createCoalesceSchedule`, `watchDirWhenReady`, `readProcessSnapshot`, `readOpenFileNames`, `readProcessesInside`, `isInsideFolder`, `stampedCache`, the child meter (`installChildMeter`, `runInChildScope`, `meterSyncChild`, `readChildren`, `childKind`), the `Measured` / `TimingSummary` shapes, and their constants. |
+| `.` | `createDirFilenameWatcher` and `listDirWatcherRows`, `subscribeFileAppends`, `createCoalesceSchedule`, `watchDirWhenReady`, `readProcessSnapshot`, `readOpenFileNames`, `readProcessesInside`, `isInsideFolder`, `pathAbsenceOf`, `stampedCache`, the child meter (`installChildMeter`, `runInChildScope`, `meterSyncChild`, `readChildren`, `childKind`), the `Measured` / `TimingSummary` shapes, and their constants. |
 | `./types` | `ProcessSnapshot` alone, free of `node:` imports, so a consumer that only names the shape takes no node-typed graph. `anyagent` imports this. |
 | `./suppress-fs-watch.testlib` | `suppressFsWatchEdges`, a test helper that makes `fs.watch` deliver nothing so the poll floor is exercised alone. |
 
@@ -21,6 +21,7 @@ No `kolu-*` dependency except `@kolu/log` and the baked `osfacts-client`, so any
 - **`watchDirWhenReady`** attaches to the nearest existing ancestor and descends as levels appear, then fires once on attach. A non-ENOENT attach failure is logged once and final; there is deliberately no retry.
 - **`readProcessSnapshot`** reads `/proc/<pid>` on Linux and the baked `osfacts` binary on darwin for exact argv tokens. Darwin env comes back `null`, meaning unreadable, which is a different fact from an empty map. An unbaked `KOLU_OSFACTS_BIN` throws at module load so the daemon dies at boot.
 - **`readOpenFileNames`** lists the link target of each descriptor in `/proc/<pid>/fd` on Linux: names only, never contents. Every other platform, and a failed read, answers `null`, meaning unknown, which is a different fact from a process holding nothing.
+- **`pathAbsenceOf`** is the one statement of what a failed real path means: `ENOENT`/`ENOTDIR` is **gone** (nothing is in it), anything else is **unknown** (kolu could not look). Both the process read and padi's worktree check take their answer from it.
 - **`readProcessesInside`** asks the baked `osfacts` binary for every process's current directory on BOTH platforms (one code path, no Mac branch) and folds it against the folder's real path, so `/tmp` and `/private/tmp` are one folder. It is an Effect with no failure channel and answers a count, or `unknown` with the read's own words — never an empty count — when the cwd source is blind or the helper cannot be spawned. A `U … cwd` row is that pid's alone and is skipped, the port scan's rule. `countProcessesInside(reading, dir)` is the pure fold, so a Mac's path shapes are tested on a Linux lane.
 - **`stampedCache`** keys a read on `(mtimeMs, size)`. Absence is never cached: the reader is still called with no stat, so it decides what a missing file means.
 

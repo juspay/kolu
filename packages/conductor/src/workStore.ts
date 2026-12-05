@@ -53,9 +53,11 @@ import {
   openWork,
   parseStore,
   hostOf,
+  isWaitingWorktreeWhy,
+  linkedFolderOf,
+  mergedHeadOf,
   notKeptOf,
   recordWorktree,
-  isWaitingWorktreeWhy,
   worktreeVerdictOf,
   reopenWork,
   type RequestWords,
@@ -71,13 +73,11 @@ import {
   type WorkMember,
   type WorkRole,
   WorkRefusal,
-  type EventOf,
   type WorkStoreValue,
   workIdOf,
   watchedRef,
   worktreeKept,
   worktreeRemoved,
-  type CheckHead,
   type WorktreeKeptWhy,
 } from "kolu-work";
 import type { Logger } from "pino";
@@ -583,16 +583,6 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
    *  is how a folder waits for ever: it earns ONE more attempt after. */
   const again = new Set<WorkId>();
 
-  /** THE HEAD THE MERGE NAMED, off the work's latest `merged` event — what
-   *  the branch's own HEAD is compared with. `unreported` for a merge
-   *  recorded before kolu kept one. */
-  const mergedHead = (work: Work): CheckHead => {
-    const merged = work.events.findLast(
-      (one): one is EventOf<"merged"> => one.kind === "merged",
-    );
-    return merged === undefined ? { kind: "unreported" } : merged.head;
-  };
-
   /** Record a kept verdict — and nothing at all when it is the one already on
    *  the timeline. */
   const recordKept = (id: WorkId, why: WorktreeKeptWhy, work: Work): void => {
@@ -622,11 +612,8 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
       return;
     }
     const due = value.works.get(id);
-    if (due === undefined || !tidyOwed(due) || due.key.kind !== "branch")
-      return;
-    const at = worktreeOf(due);
-    const root = rootOf(due.key);
-    if (Option.isNone(at) || Option.isNone(root)) return;
+    const first = due === undefined ? Option.none() : linkedFolderOf(due);
+    if (due === undefined || !tidyOwed(due) || Option.isNone(first)) return;
     tidying.add(id);
     try {
       // THE FILES FIRST: they are about to become unrecoverable, and a copy
@@ -634,9 +621,13 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
       // ending that just copied them hands that copy on.
       const unreachable = ending
         ? ending.unreachable
-        : await keepEnding(id, at.value);
+        : await keepEnding(id, {
+            host: hostOf(due),
+            worktree: first.value.folder,
+          });
       const kept = value.works.get(id);
-      if (kept === undefined || !tidyOwed(kept)) return;
+      if (kept === undefined || !tidyOwed(kept) || kept.key.kind !== "branch")
+        return;
       if (unreachable !== null) {
         recordKept(id, { kind: "host", words: unreachable }, kept);
         return;
@@ -645,17 +636,16 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
         recordKept(id, { kind: "files-not-kept" }, kept);
         return;
       }
-      if (kept.key.kind !== "branch") return;
       let answer: RetireAnswer;
       try {
         answer = await deps.retire.retire({
           host: hostOf(kept),
-          repo: root.value,
+          repo: first.value.root,
           branch: kept.key.branch,
-          pushed: mergedHead(kept),
+          pushed: mergedHeadOf(kept),
           // THE FOLDER KOLU SAVED FROM: this attempt's copy, or the ending's.
           // A guard on the machine, never the target.
-          savedFrom: at.value.worktree,
+          savedFrom: first.value.folder,
         });
       } catch (err) {
         recordKept(id, { kind: "host", words: sentenceOf(err) }, kept);

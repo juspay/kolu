@@ -57,7 +57,7 @@ import {
   DEFAULT_MIRROR_SCROLLBACK,
   SNAPSHOT_SCROLLBACK,
 } from "kaval";
-import { isInsideFolder, readProcessesInside } from "kolu-io";
+import { isInsideFolder, pathAbsenceOf, readProcessesInside } from "kolu-io";
 import {
   worktreeCheck,
   worktreeCreate,
@@ -340,7 +340,8 @@ function terminalsStandingIn(folder: string): number {
 }
 
 /** A FOLDER'S REAL PATH, or why it cannot be compared: gone (nothing is in
- *  it) or unreadable (kolu must not conclude anything). */
+ *  it) or unreadable (kolu must not conclude anything). The meaning of the
+ *  failure is kolu-io's `pathAbsenceOf`, the one statement of it. */
 function realPathOf(
   path: string,
 ):
@@ -350,10 +351,7 @@ function realPathOf(
   try {
     return { kind: "at", path: realpathSync(path) };
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    return {
-      kind: code === "ENOENT" || code === "ENOTDIR" ? "gone" : "unknown",
-    };
+    return { kind: pathAbsenceOf(error) };
   }
 }
 

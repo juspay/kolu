@@ -12,7 +12,7 @@ import { simpleGit } from "simple-git";
 import { branchCheckout } from "./branch-checkout.ts";
 import { err, type GitResult, ok } from "./errors.ts";
 import { GIT_QUERY_TIMEOUT_MS } from "./git-dir.ts";
-import type { WorktreePushed } from "./schemas.ts";
+import type { WorktreePushed, WorktreeRetireWhy } from "./schemas.ts";
 
 /** Resolve the main repo root from any path inside a repo (including worktrees). */
 async function resolveMainRepoRoot(repoPath: string): Promise<string> {
@@ -174,11 +174,12 @@ export type WorktreeCheck =
   | { readonly kind: "kept"; readonly why: WorktreeCheckWhy }
   | { readonly kind: "clean"; readonly path: string; readonly head: string };
 
-/** The three reasons git alone decides, in the order they are asked. */
-export type WorktreeCheckWhy =
-  | { readonly kind: "main-checkout" }
-  | { readonly kind: "changes"; readonly count: number }
-  | { readonly kind: "unpushed"; readonly count: number };
+/** The three reasons git alone decides, in the order they are asked — the
+ *  git-decided arms of the wire's reason sum, so a git reason is added once. */
+export type WorktreeCheckWhy = Extract<
+  WorktreeRetireWhy,
+  { readonly kind: "main-checkout" | "changes" | "unpushed" }
+>;
 
 /** What the removal came to. A refused branch delete leaves the branch —
  *  the worktree is gone either way. */
@@ -399,12 +400,12 @@ async function dropBranchSection(
 export async function worktreeRetire(
   repoPath: string,
   branch: string,
-  at: { readonly path: string; readonly head: string },
+  checked: { readonly path: string; readonly head: string },
   log?: Logger,
 ): Promise<WorktreeRetire> {
   const root = await resolveMainRepoRoot(repoPath);
   log?.info(
-    { root, path: at.path, branch },
+    { root, path: checked.path, branch },
     "retiring a merged work's worktree",
   );
   try {
@@ -412,7 +413,7 @@ export async function worktreeRetire(
     // directory) takes as long as it takes, and a kill here leaves a
     // half-deleted folder that git then refuses to touch. This is not a
     // query — it is the removal itself, and it runs to its end.
-    await execFileAsync("git", ["worktree", "remove", at.path], {
+    await execFileAsync("git", ["worktree", "remove", checked.path], {
       cwd: root,
       encoding: "utf-8",
     });
@@ -426,7 +427,7 @@ export async function worktreeRetire(
   try {
     await execFileAsync(
       "git",
-      ["update-ref", "-d", `refs/heads/${branch}`, at.head],
+      ["update-ref", "-d", `refs/heads/${branch}`, checked.head],
       { cwd: root, encoding: "utf-8", timeout: GIT_QUERY_TIMEOUT_MS },
     );
   } catch (error) {

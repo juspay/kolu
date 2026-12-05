@@ -522,26 +522,40 @@ export const filesSeen = (work: Work): ReadonlySet<string> =>
     work.events.filter((one) => one.kind === "file").map((one) => one.path),
   );
 
-/** WHAT KOLU DID NOT KEEP WHEN THE WORK LAST ENDED, in its own sentence —
- *  none for a work that is open, or whose LATEST copy kept everything.
- *
- *  The latest copy's outcome, not any failure since the ending: a copy that
- *  failed while the machine was unreachable, followed by one that saved
- *  everything, is a work whose files ARE kept, and a card still saying they
- *  were not would keep the folder for good. Every copy writes either `kept`
- *  or `keep-failed` (a partial one writes both, failed second), so the last of
- *  the two is the outcome. An earlier ending's rows are about files that
- *  ending had, not the ones on the card now. */
-export const notKeptOf = (work: Work): Option.Option<string> => {
-  if (work.state.kind !== "ended") return Option.none();
-  const ending = work.events.findLastIndex((one) => one.kind === "ended");
+/** WHERE THE WORK'S LATEST ENDING SITS on the timeline, or -1 when it has
+ *  none — what "since this ending" means for every reading that must not see
+ *  an earlier ending's rows (the files kept then, the worktree verdict then). */
+export const lastEndingIndexOf = (work: Work): number =>
+  work.events.findLastIndex((one) => one.kind === "ended");
+
+/** WHAT THE WORK'S LATEST COPY OF ITS FILES CAME TO — the latest `kept` or
+ *  `keep-failed` since the last ending. Every copy writes one of the two (a
+ *  partial one writes both, failed second), so the last of them IS the
+ *  outcome, and a failure followed by a later complete copy is a work whose
+ *  files are kept. An earlier ending's rows are about files that ending had. */
+export type CopyOutcome =
+  | { readonly kind: "kept" }
+  | { readonly kind: "failed"; readonly why: string };
+
+export const lastCopyOf = (work: Work): Option.Option<CopyOutcome> => {
+  const ending = lastEndingIndexOf(work);
   const last = work.events.findLast(
     (one, at): one is EventOf<"kept"> | EventOf<"keep-failed"> =>
       at > ending && (one.kind === "kept" || one.kind === "keep-failed"),
   );
-  return last !== undefined && last.kind === "keep-failed"
-    ? Option.some(last.why)
-    : Option.none();
+  if (last === undefined) return Option.none();
+  return Option.some(
+    last.kind === "kept" ? { kind: "kept" } : { kind: "failed", why: last.why },
+  );
+};
+
+/** WHAT KOLU DID NOT KEEP WHEN THE WORK LAST ENDED, in its own sentence —
+ *  none for a work that is open, or whose LATEST copy kept everything. */
+export const notKeptOf = (work: Work): Option.Option<string> => {
+  if (work.state.kind !== "ended") return Option.none();
+  return Option.flatMap(lastCopyOf(work), (copy) =>
+    copy.kind === "failed" ? Option.some(copy.why) : Option.none(),
+  );
 };
 
 // ── The worktree verdict ─────────────────────────────────────────────────
@@ -556,7 +570,7 @@ export type WorktreeVerdict =
 export const worktreeVerdictOf = (
   work: Work,
 ): Option.Option<WorktreeVerdict> => {
-  const ending = work.events.findLastIndex((one) => one.kind === "ended");
+  const ending = lastEndingIndexOf(work);
   const verdict = work.events.findLast(
     (one, at): one is EventOf<"worktree-removed"> | EventOf<"worktree-kept"> =>
       at > ending &&
@@ -570,22 +584,38 @@ export const worktreeVerdictOf = (
   );
 };
 
-/** WHETHER KOLU OWES THIS WORK A TIDY — the ONE statement of it, read by the
- *  store's tidy and by every reader that explains a folder still being there.
+/** THE WORK'S OWN LINKED FOLDER — the folder git says its branch is checked
+ *  out in, when that is NOT the key's root. The one reading of "this work has
+ *  a worktree of its own": what a tidy removes, what the card talks about, and
+ *  what a folder moved elsewhere is measured against. None for a watch, a
+ *  folder git has not answered or that is checked out nowhere, a key whose
+ *  root git has not said, and the repository's own main folder. */
+export interface LinkedFolder {
+  /** The repository's root, as the key names it. */
+  readonly root: string;
+  /** The linked worktree the branch is checked out in. */
+  readonly folder: string;
+}
+
+export const linkedFolderOf = (work: Work): Option.Option<LinkedFolder> => {
+  if (work.key.kind !== "branch") return Option.none();
+  const root = rootOf(work.key);
+  if (Option.isNone(root)) return Option.none();
+  if (work.worktree.kind !== "at") return Option.none();
+  if (work.worktree.path === root.value) return Option.none();
+  return Option.some({ root: root.value, folder: work.worktree.path });
+};
+
+/** WHETHER KOLU OWES THIS WORK A TIDY — the ONE statement of when, read by
+ *  the store's tidy and by the close trigger that re-asks a waiting one.
  *
- *  A tidy is owed when the work ended MERGED, its key is a branch whose root
- *  git has named, its worktree is a linked folder (not that root), and kolu
- *  has no verdict yet or only a WAITING one. A closed or stopped work is
- *  never tidied (the person may reopen it), and neither is a watch. */
+ *  A tidy is owed when the work ended MERGED, it has a linked folder of its
+ *  own, and kolu has no verdict yet or only a WAITING one. A closed or stopped
+ *  work is never tidied (the person may reopen it), and neither is a watch. */
 export const tidyOwed = (work: Work): boolean => {
   if (work.state.kind !== "ended") return false;
   if (work.state.outcome.kind !== "merged") return false;
-  const key = work.key;
-  if (key.kind !== "branch") return false;
-  const root = rootOf(key);
-  if (Option.isNone(root)) return false;
-  if (work.worktree.kind !== "at") return false;
-  if (work.worktree.path === root.value) return false;
+  if (Option.isNone(linkedFolderOf(work))) return false;
   return Option.match(worktreeVerdictOf(work), {
     onNone: () => true,
     onSome: (verdict) =>
@@ -625,10 +655,7 @@ export const worktreeSaid = (work: Work): WorktreeSaid => {
       ? { kind: "kept", why: verdict.value.why }
       : { kind: "silent" };
   }
-  if (work.worktree.kind !== "at") return { kind: "silent" };
-  const root = rootOf(key);
-  if (Option.isNone(root) || work.worktree.path === root.value)
-    return { kind: "silent" };
+  if (Option.isNone(linkedFolderOf(work))) return { kind: "silent" };
   // Nobody asked: a closed or stopped work keeps its folder on purpose, and
   // a merged one is either about to be tidied or was never tidied.
   return state.outcome.kind === "merged"
@@ -663,4 +690,15 @@ export const worktreeKeptWords = (why: WorktreeKeptWhy): string => {
     default:
       return why satisfies never;
   }
+};
+
+/** THE HEAD COMMIT THE WORK'S LATEST MERGE NAMED — what the branch's own HEAD
+ *  is compared with when kolu asks a machine to retire the folder.
+ *  `unreported` for a merge recorded before kolu kept one, and for a work
+ *  kolu has not seen merge. */
+export const mergedHeadOf = (work: Work): CheckHead => {
+  const merged = work.events.findLast(
+    (one): one is EventOf<"merged"> => one.kind === "merged",
+  );
+  return merged === undefined ? { kind: "unreported" } : merged.head;
 };

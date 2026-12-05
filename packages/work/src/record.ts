@@ -25,6 +25,8 @@ import {
   holdStep,
   isCheckEvent,
   isOwnDecision,
+  lastCopyOf,
+  lastEndingIndexOf,
   letsGo,
   NOBODY_HOLDS,
   prOf,
@@ -1041,12 +1043,10 @@ export const keepFiles = (
   kept: { readonly files: ReadonlyArray<KeptFile>; readonly at: string },
 ): Work => {
   if (work.state.kind !== "ended") return work;
-  const ending = work.events.findLastIndex((one) => one.kind === "ended");
-  const lastCopy = work.events.findLast(
-    (one, at): one is EventOf<"kept"> | EventOf<"keep-failed"> =>
-      at > ending && (one.kind === "kept" || one.kind === "keep-failed"),
-  );
-  if (sameKept(work.state.kept, kept.files) && lastCopy?.kind === "kept")
+  if (
+    sameKept(work.state.kept, kept.files) &&
+    Option.exists(lastCopyOf(work), (copy) => copy.kind === "kept")
+  )
     return work;
   const state = { ...work.state, kept: [...kept.files] };
   return append(
@@ -1100,7 +1100,7 @@ export const worktreeKept = (
   at: string,
 ): Work => {
   if (work.state.kind !== "ended") return work;
-  const ending = work.events.findLastIndex((one) => one.kind === "ended");
+  const ending = lastEndingIndexOf(work);
   const last = work.events.findLast(
     (one, at): one is EventOf<"worktree-kept"> =>
       at > ending && one.kind === "worktree-kept",

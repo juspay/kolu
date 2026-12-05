@@ -58,6 +58,11 @@ export {
 } from "./process-snapshot.ts";
 
 export {
+  type PathAbsence,
+  pathAbsenceOf,
+} from "./real-path.ts";
+
+export {
   countProcessesInside,
   isInsideFolder,
   type ProcessesInside,
