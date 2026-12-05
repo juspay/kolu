@@ -33,7 +33,7 @@ import {
 import type { TerminalSnapshot } from "@kolu/terminal-vocab/schema";
 import { Effect, Schema } from "effect";
 import type { WorktreeRetireInput } from "kolu-git/schemas";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, expect, it } from "vitest";
 import { buildPadiSurfaceDeps } from "./servePadi.ts";
 import { fakeEndpoint, stubLog, testDiagnostics } from "./servePadi.testlib.ts";
 import {

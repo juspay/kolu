@@ -75,7 +75,7 @@ const pushedAt = (sha: string): WorktreePushed => ({ kind: "commit", sha });
 
 describe("worktreeCheck", () => {
   it("answers clean for a checked-out branch with nothing changed and its head merged", async () => {
-    const { dir, git } = await repo("clean");
+    const { dir } = await repo("clean");
     const worktree = await linked(dir);
     const head = await headOf(worktree);
     // No remote-tracking refs at all, so only the merged head can make it
@@ -103,7 +103,7 @@ describe("worktreeCheck", () => {
   });
 
   it("keeps a tree whose only leftovers are ignored, `.waterfall/` included", async () => {
-    const { dir, git } = await repo("ignored-only");
+    const { dir } = await repo("ignored-only");
     const worktree = await linked(dir);
     fs.writeFileSync(path.join(worktree, ".gitignore"), "build/\n");
     await testGit(worktree).add(".gitignore");
@@ -135,7 +135,7 @@ describe("worktreeCheck", () => {
   });
 
   it("counts an untracked file as a change", async () => {
-    const { dir, git } = await repo("untracked");
+    const { dir } = await repo("untracked");
     const worktree = await linked(dir);
     fs.writeFileSync(path.join(worktree, "left-behind.txt"), "x\n");
     const head = await headOf(worktree);
@@ -227,7 +227,7 @@ describe("worktreeCheck", () => {
   });
 
   it("counts a modified file as a change", async () => {
-    const { dir, git } = await repo("modified");
+    const { dir } = await repo("modified");
     const worktree = await linked(dir);
     fs.writeFileSync(path.join(worktree, "README"), "changed\n");
     const head = await headOf(worktree);
@@ -238,7 +238,7 @@ describe("worktreeCheck", () => {
   });
 
   it("counts a staged file as a change", async () => {
-    const { dir, git } = await repo("staged");
+    const { dir } = await repo("staged");
     const worktree = await linked(dir);
     fs.writeFileSync(path.join(worktree, "staged.txt"), "x\n");
     await testGit(worktree).add("staged.txt");
@@ -250,7 +250,7 @@ describe("worktreeCheck", () => {
   });
 
   it("keeps commits the remotes do not have", async () => {
-    const { dir, git } = await repo("unpushed");
+    const { dir } = await repo("unpushed");
     const worktree = await linked(dir);
     await testGit(worktree).raw(["commit", "--allow-empty", "-m", "only here"]);
     expect(await worktreeCheck(dir, "feature", { kind: "unreported" })).toEqual(
@@ -279,7 +279,7 @@ describe("worktreeCheck", () => {
   });
 
   it("takes a merged head the branch sits on, even when no remote ref survived", async () => {
-    const { dir, git } = await repo("pruned");
+    const { dir } = await repo("pruned");
     const worktree = await linked(dir);
     const head = await headOf(worktree);
     expect(await worktreeCheck(dir, "feature", pushedAt(head))).toEqual({
@@ -409,7 +409,7 @@ describe("worktreeRetire", () => {
   });
 
   it("refuses a worktree with an untracked file, never forcing it", async () => {
-    const { dir, git } = await repo("refused");
+    const { dir } = await repo("refused");
     const worktree = await linked(dir);
     const head = await headOf(worktree);
     fs.writeFileSync(path.join(worktree, "untracked.txt"), "x\n");
