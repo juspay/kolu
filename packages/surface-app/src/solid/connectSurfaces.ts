@@ -994,6 +994,12 @@ export async function connectSurfaces(
     // they are read inside memos, which a plain `let` would never re-run. ONE
     // writer moves both, so they cannot diverge, and nothing else writes either.
     //
+    // The mirror carries ONE BIT — gone or not — because that is the only thing
+    // its two readers ask. A mirror of all three states woke every memo on
+    // either face at the start of every roster move (`live` → `redialing`) and
+    // again at its end, for a fact none of them reads; a page with a reader per
+    // row paid that once per row, twice per move.
+    //
     // Reading the authority through a function also costs nothing in honesty:
     // TypeScript narrows a `let` from the last assignment it can SEE, so a
     // direct read after an `await` would be typed `"redialing"` and the `"gone"`
@@ -1002,18 +1008,17 @@ export async function connectSurfaces(
     // suspended.
     type ConnectionState = "live" | "redialing" | "gone";
     let state: ConnectionState = "live";
-    const [stateReactive, setStateReactive] =
-      createSignal<ConnectionState>("live");
+    const [goneReactive, setGoneReactive] = createSignal(false);
     const stateNow = (): ConnectionState => state;
     const setState = (next: ConnectionState): void => {
       state = next;
-      setStateReactive(next);
+      setGoneReactive(next === "gone");
     };
     /** Is this connection given up? Subscribes to the MIRROR (so a memo reading
-     *  either folded face re-runs when the state moves) and answers from the
+     *  either folded face re-runs when the connection goes) and answers from the
      *  AUTHORITY (so the answer is never one flush behind a `dispose()`). */
     const goneNow = (): boolean => {
-      stateReactive();
+      goneReactive();
       return state === "gone";
     };
     /** Come back to `live` — but ONLY if this redial still holds the transition.
