@@ -299,17 +299,19 @@ agent-published: install nix
 # lands on the dev-mode client too (`.#koluBin-solid-dev-next-padi-build`).
 # The shipped build is driven by `e2e-prod` below.
 #
-# IT PASSES ON THE FIRST ATTEMPT. `KOLU_E2E_SOLID_DEV=1` below does more than
-# assert the server: `packages/tests/cucumber.js` reads it and emits a
-# `retryTagFilter`, so the shared `CUCUMBER_RETRY` budget reaches ONLY the
-# `@flaky-2440` scenario (juspay/kolu#2440, a functional flake in the mocked
-# Xyne session). And a diagnostic raised on any attempt fails the scenario for
-# good — the verdict is carried across attempts by `SolidVerdictLedger`
-# (packages/tests/support/solidDevBuild.ts) — so even that scenario cannot
-# retry a finding away. A retry is what hid a real defect behind a green lane
-# when the full suite also ran on the production build with a budget for
-# every scenario. `packages/tests/governance/devLaneRetry.test.ts` holds both
-# halves to the real suite.
+# IT PASSES ON THE FIRST ATTEMPT. The lane sets no `CUCUMBER_RETRY` budget at
+# all, so every scenario either passes first time or fails the lane. It used
+# to narrow a shared budget to one flaky scenario (`@flaky-2440`); that flake
+# was fixed at its source (juspay/kolu#2440), and a budget narrowed to nobody
+# would still be a retry arm waiting to be re-pointed. `KOLU_E2E_SOLID_DEV=1`
+# below asserts the server, and a diagnostic raised on any attempt fails the
+# scenario for good — the verdict is carried across attempts by
+# `SolidVerdictLedger` (packages/tests/support/solidDevBuild.ts), so a retry
+# a developer sets locally cannot hide a finding either. A retry is what hid a
+# real defect behind a green lane when the full suite also ran on the
+# production build with a budget for every scenario.
+# `packages/tests/governance/devLaneRetry.test.ts` holds both halves to the
+# real suite.
 #
 # Depends on `nix` as well as the shared pnpm install, so the two server
 # builds are already-realized lookups, not concurrent Nix builds.
@@ -375,18 +377,15 @@ _e2e-suite:
       export CUCUMBER_SHARD="$((ODU_SHARD_INDEX + 1))/$ODU_SHARD_TOTAL"
       echo "e2e: shard=$CUCUMBER_SHARD (odu index=$ODU_SHARD_INDEX of $ODU_SHARD_TOTAL)"
     fi
-    # CUCUMBER_RETRY: 2 on darwin, 1 on linux — the residual budget for the
-    # darwin fs-event-drop flake class (#955). The lane NARROWS it to one
-    # scenario: `e2e` exports KOLU_E2E_SOLID_DEV=1 before calling this recipe,
-    # and `packages/tests/cucumber.js` answers that with a `retryTagFilter`,
-    # so only `@flaky-2440` is retried and every other scenario has to pass on
-    # its first attempt. See the `e2e` comment above. Local `just test-quick`
-    # leaves it unset (0 = off).
+    # No CUCUMBER_RETRY: every scenario passes on its first attempt or the
+    # lane fails. Retries are what hid a real defect behind a green lane before,
+    # and the one scenario that had a budget (`@flaky-2440`) was fixed at its
+    # source. See the `e2e` comment above.
     # `--no-deps`: ci::install already installed the workspace; without it the
     # `test: install` dep re-runs `pnpm install` concurrently with the unit lane
     # and the two races corrupt the shared node_modules/.bin (vitest exit 126).
     # See the funnel rule at the top of this file and the `test` recipe comment.
-    CUCUMBER_RETRY=$([ "$(uname)" = Darwin ] && echo 2 || echo 1) {{ nix_shell }} just --no-deps test
+    {{ nix_shell }} just --no-deps test
 
 # Wave 0's non-browser guard: parse the real Gherkin suite, compare its
 # immutable inventory with every committed inventory reachable from HEAD, and

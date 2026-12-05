@@ -50,11 +50,21 @@ async function cdTerminalInto(world: KoluWorld, cwd: string): Promise<void> {
 /** Launch the fake `xyne` binary — a renamed bash that stays resident with
  *  comm="xyne" so `readForegroundBasename() === "xyne"` matches. Wait for
  *  the PID line the PROCESS prints (not the echoed command line — only its
- *  own output carries the `XYNE_PID=<digits>` shape). */
+ *  own output carries the `XYNE_PID=<digits>` shape).
+ *
+ *  The trailing `:` is load-bearing, the same seam pi/codex/grok/opencode use:
+ *  bash's `-c` execve-optimises its LAST command, so a payload ending in
+ *  `sleep 99999` replaces the process with `sleep` — the foreground reads as
+ *  "sleep", not "xyne", and only during the ~3 ms between the fork and the
+ *  exec does any foreground sample name the agent. A compound payload keeps
+ *  bash resident as `xyne` for the whole scenario, so detection no longer
+ *  depends on a sample landing in that window (juspay/kolu#2440). */
 async function startFakeAgent(world: KoluWorld): Promise<void> {
   const bin = process.env.KOLU_FAKE_XYNE_BIN;
   if (!bin) throw new Error("KOLU_FAKE_XYNE_BIN must be set");
-  await world.page.keyboard.type(`${bin} -c 'echo XYNE_PID=$$; sleep 99999'`);
+  await world.page.keyboard.type(
+    `${bin} -c 'echo XYNE_PID=$$; sleep 99999 ; :'`,
+  );
   await world.page.keyboard.press("Enter");
   await pollFor({
     observe: () => readBufferText(world.page, ACTIVE_TERMINAL),
