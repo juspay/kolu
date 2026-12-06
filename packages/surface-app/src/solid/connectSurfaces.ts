@@ -1035,10 +1035,36 @@ export async function connectSurfaces(
     const resumeLive = (): void => {
       if (stateNow() === "redialing") setState("live");
     };
-    /** Wakes a `redial` that is waiting for its replacement to open, so a
-     *  `dispose()` landing in that wait is heard at once. One slot: a connection
-     *  runs one redial at a time. */
+    /** Wakes {@link replacementSettles} while it waits, so a `dispose()` landing
+     *  in that wait is heard at once. One slot: a connection runs one redial at
+     *  a time. */
     let wakeOpening: (() => void) | undefined;
+    /** HOW A REDIAL'S REPLACEMENT ENDS ITS WAIT, before anything is handed
+     *  over: it is `open`; it is `retired` (a stale-process close — it will
+     *  never open); or the caller gave this connection up (`gone`), which wakes
+     *  the wait itself. A replacement that closes before it opens re-dials
+     *  itself (`closed`, then `connecting`), so any other status is simply
+     *  waited past. No timer: a replacement that never opens is the same fact a
+     *  first dial that never opens is, and the watchdog on the standing wire
+     *  still runs. */
+    const replacementSettles = async (
+      replacement: SurfaceSocket,
+    ): Promise<"open" | "retired" | "gone"> => {
+      for (;;) {
+        if (stateNow() === "gone") return "gone";
+        const status = replacement.link.wire.status();
+        if (status === "open" || status === "retired") return status;
+        await new Promise<void>((resolve) => {
+          const done = (): void => {
+            stop();
+            wakeOpening = undefined;
+            resolve();
+          };
+          const stop = replacement.link.wire.onStatus(done);
+          wakeOpening = done;
+        });
+      }
+    };
     // The wire's establishment count, as a Solid accessor — the fact is the
     // standing wire's (`followingWire.establishments`), and all this seam does is
     // give it the shape an app reads. Tracked like every other allocation: the
@@ -1214,36 +1240,13 @@ export async function connectSurfaces(
         // and closes the open socket the page is riding, so for the length of a
         // handshake every reader of the connection sees it down — for a move
         // that loses nothing. So the standing wire keeps serving while this
-        // waits, and the wait ends three ways: the replacement is `open`; it is
-        // `retired` (a stale-process close — it will never open); or the caller
-        // disposed this connection, which wakes the wait itself (`wakeOpening`).
-        // A replacement that closes before it opens re-dials itself (`closed`,
-        // then `connecting`), so any other status is simply waited past. No
-        // timer: a replacement that never opens is the same fact a first dial
-        // that never opens is, and the watchdog on the standing wire still runs.
-        for (;;) {
-          const status = generation.link.wire.status();
-          if (
-            stateNow() === "gone" ||
-            status === "open" ||
-            status === "retired"
-          )
-            break;
-          await new Promise<void>((resolve) => {
-            const done = (): void => {
-              stop();
-              wakeOpening = undefined;
-              resolve();
-            };
-            const stop = generation.link.wire.onStatus(done);
-            wakeOpening = done;
-          });
-        }
+        // waits.
+        const settled = await replacementSettles(generation);
         // A `dispose()` during the dial or the wait means the caller has GIVEN UP
         // this connection — so the wire just dialled is one nobody holds. Release
         // it and fail, rather than adopting it onto a connection whose clients
         // and watchdog are already released.
-        if (stateNow() === "gone") {
+        if (settled === "gone") {
           await generation.dispose();
           throw new Error(
             "connectSurfaces: this connection was disposed while `redial` was dialling — " +
@@ -1251,7 +1254,7 @@ export async function connectSurfaces(
               "new roster.",
           );
         }
-        if (generation.link.wire.status() === "retired") {
+        if (settled === "retired") {
           await generation.dispose();
           resumeLive();
           throw new Error(
