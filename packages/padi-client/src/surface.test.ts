@@ -200,7 +200,9 @@ describe("padiSurface contract", () => {
     // member added, the `pullRequest` class: a minor.
     // 7.19 ADDS `replaced-at-start` to `autoRecoveredWhy` — a value added to
     // an emitted union: a minor.
-    expect(PADI_SURFACE_VERSION).toBe("7.19");
+    // 7.20 ADDS `git.worktreeRetire` — a member added, the `pullRequest`
+    // class: a minor.
+    expect(PADI_SURFACE_VERSION).toBe("7.20");
     expect(DEFAULT_PADI_VERSION.contractVersion).toBe(PADI_SURFACE_VERSION);
     expect(
       Schema.decodeUnknownSync(PadiVersionSchema)(DEFAULT_PADI_VERSION),
@@ -346,6 +348,7 @@ describe("padiSurface contract", () => {
       "getDiff",
       "worktreeCreate",
       "worktreeRemove",
+      "worktreeRetire",
     ]);
     expect(Object.keys(procs.scratch ?? {})).toEqual(["write"]);
     expect(Object.keys(procs.preview ?? {})).toEqual([

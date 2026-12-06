@@ -58,7 +58,8 @@ thing that does it.
 | `askNews.ts` | what a settled ask says — to its transcript row and to the Conductor — and the drop that an ending performs, read by `asking` and by the writer alike |
 | `attachments.ts` | a prompt's files on their way up, and the rule that reaps them |
 | `recordWrites.ts` | how often any of it hits disk — one leading-edge timer, one flag per record |
-| `workFiles.ts` | the port kolu-server implements over padi |
+| `workFiles.ts` | the port kolu-server implements over padi — a work's files, listed on its host and copied in when it ends |
+| `retire.ts` | the port kolu-server implements over padi for a MERGED work's worktree: one careful, unforced removal on the machine the work runs on (`git.worktreeRetire`), which kolu knows by a verdict — removed, kept with a reason, or absent |
 | `persisted.ts` | the six records a restart reads (works, members, memory, where each work's Code view was left, the conversation's own record, the transcript), decoded through `kolu-work`'s `parseStore` so a store that breaks an invariant fails with the sentence naming it, and the re-validation that refuses a file with holes in it. The conversation's own record carries `taught` — whether the standing prompt has already gone out in the session it names — because the agent's memory of it outlives the subprocess holding it, and a restart that assumed nothing taught a chat in progress again |
 | `memoryStore.ts` · `memoryBlock.ts` | the memory's single writer (propose, approve, decline, save, remove, import, restore) and the `# [kolu] What you remember` block the standing prompt ends with |
 | `awayBlock.ts` | pure: the `# [kolu] Away` block the standing prompt carries between the rules and the memory — the human is here, or away since when until when — ALWAYS present, so the Conductor never reads "here" out of a missing block, and read at the moment the rules go out |
@@ -298,6 +299,17 @@ appending what it observes.
   and copied into kolu (`WorkFiles`, implemented by kolu-server), so the plan
   outlives the worktree, and the history is capped at the twenty most recently
   finished; what falls off has its kept files deleted.
+- **The worktree, after a merge** — a work that ended MERGED is tidied once
+  its files are safe. The attempt's precondition is `kolu-work`'s
+  `tidyMayRun`, and the rule for which CLOSES re-ask is `verdictWaiting`
+  beside it: its `.waterfall/` is listed and copied again, and if that copy is
+  complete the machine is asked to retire the folder (`WorktreeRetire`, padi's
+  `git.worktreeRetire`). A kept verdict whose reason is WAITING — a terminal
+  or a program still inside, a host that did not answer — is asked again
+  every time the Conductor closes a terminal on that host (`closedTerminal` →
+  `tidyHost`); a final one is a sentence on the card. Not a closed work, not a
+  stopped one, not a work in the repository's main folder, and not a work that
+  ended before this change and has no verdict: kolu never asks about those.
 - **The baselines** — a state the Conductor itself caused is never news.
   `saidTo(ref)`, which the fleet face calls when `agent_say` lands its keys,
   withdraws that terminal's held slot and re-baselines `told` at the level it

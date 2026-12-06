@@ -84,6 +84,7 @@ export {
 // script and its test) that needs the names without minting a face.
 export type {
   FleetFinishedWorkRow,
+  FleetFinishedWorktree,
   FleetWatchJoin,
   FleetWorkIntent,
   FleetWorkMemberRow,

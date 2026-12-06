@@ -252,6 +252,7 @@ import { rekeyWork } from "./rekeyWork.ts";
 import { teaching } from "./teaching.ts";
 import { wakes } from "./wakes.ts";
 import type { WorkFiles } from "./workFiles.ts";
+import type { WorktreeRetire } from "./retire.ts";
 import { workCodeViewStore } from "./workCodeViewStore.ts";
 import { type MemberDetail, type RekeyDone, workStore } from "./workStore.ts";
 
@@ -1005,6 +1006,10 @@ export interface ConductorDeps {
   /** A WORK'S FILES, where they live: listed on the host the work is on, and
    *  copied into kolu when it ends ({@link WorkFiles}). */
   readonly workFiles: WorkFiles;
+  /** A MERGED WORK'S WORKTREE: the careful, unforced removal on the machine
+   *  the work runs on ({@link WorktreeRetire}), asked for after its files are
+   *  safe. */
+  readonly retire: WorktreeRetire;
   /** The FILE behind `store` (and `works`), named in the refusal a corrupt
    *  record raises — the one thing a person holding a bad state-root can act
    *  on. */
@@ -1157,6 +1162,7 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
     memory: memoryCell,
     workCodeViews: workCodeViewsCell,
     workFiles,
+    retire,
     storePath,
     transcriptPath,
     stateRoot,
@@ -1410,6 +1416,7 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
 
   const works = workStore({
     workFiles,
+    retire,
     publishWork,
     publishMember,
     publishReading,

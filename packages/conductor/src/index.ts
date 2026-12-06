@@ -126,6 +126,12 @@ export {
   recordName,
 } from "./readings.ts";
 export { type RecordWrites, recordWrites } from "./recordWrites.ts";
+export type {
+  RetireAnswer,
+  RetireAsked,
+  RetireKeptWhy,
+  WorktreeRetire,
+} from "./retire.ts";
 export { conductorSurfaceMembers } from "./surface.ts";
 export { parseTeaching, teaching } from "./teaching.ts";
 export { conductorTranscriptSource } from "./transcriptStream.ts";

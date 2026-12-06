@@ -304,6 +304,19 @@ export const FleetFinishedWorkSchema = Schema.Struct({
   title: Schema.String,
   outcome: OutcomeSchema,
   endedAt: Schema.String,
+  /** WHAT BECAME OF ITS WORKTREE — the card's own verdict, in words. */
+  worktree: Schema.Union([
+    Schema.Struct({
+      kind: Schema.Literal("removed"),
+      branch: Schema.Literals(["deleted", "kept"]),
+    }),
+    Schema.Struct({ kind: Schema.Literal("kept"), why: Schema.String }),
+    Schema.Struct({
+      kind: Schema.Literal("kept-unasked"),
+      ending: Schema.Literals(["closed", "stopped"]),
+    }),
+    Schema.Struct({ kind: Schema.Literal("none") }),
+  ]),
 });
 
 /** WHAT THIS CONVERSATION IS RUNNING — every piece of work in progress, and

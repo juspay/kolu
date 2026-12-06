@@ -1291,7 +1291,11 @@ describe("opening, ending, reopening", () => {
       kind: "open",
       pr: { number: 181 },
     });
-    const merged = prEnded(withPr, "merged", T(5));
+    const merged = prEnded(
+      withPr,
+      { kind: "merged", head: { kind: "unreported" } },
+      T(5),
+    );
     expect(heldPr(merged)).toMatchObject({
       kind: "ended",
       pr: { number: 181, state: "merged" },

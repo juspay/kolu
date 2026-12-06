@@ -196,6 +196,11 @@ export const RUN_EDGE_ALLOWLIST: readonly RunEdge[] = [
     why: "kolu-conductor's `KoluOffer` port is Promise-shaped and `kolu-conductor` knows nothing of Effect, so this adapter is the boundary where a host's padi reads are run — its `agentDistro.models` answer and its `agentDistroStatus` frame, both through the one `settled` helper that turns a failure into its own words; the same edge, and the same reason, as `workFiles.ts`'s row",
   },
   {
+    path: "packages/server/src/conductor/retire.ts",
+    sites: 1,
+    why: "the same edge as `workFiles.ts`, for the other port a merged work's ending reaches: kolu-conductor's `WorktreeRetire` is Promise-shaped, and padi's `git.worktreeRetire` is an Effect-typed client call. Composing it into the caller would push Effect into kolu-conductor, and the conductor is the one package that must not know it",
+  },
+  {
     path: "packages/server/src/conductor/watcher.ts",
     sites: 2,
     why: "the Conductor's watcher: the whole watch — every connected host's standing subscription, each watched terminal's record lineage, and the host-map and watch-list triggers that re-scope them — is ONE long-lived stream, forked once when kolu-server boots (`startConductorWatcher` is called from synchronous wiring that hands down no Effect), and interrupted once by `dispose`, which the shutdown awaits as a Promise",

@@ -105,6 +105,8 @@ import {
   WorktreeCreateInputSchema,
   WorktreeCreateOutputSchema,
   WorktreeRemoveInputSchema,
+  WorktreeRetireInputSchema,
+  WorktreeRetireOutputSchema,
 } from "kolu-git/schemas";
 import {
   CanvasLayoutSchema,
@@ -917,6 +919,17 @@ export * from "./transcriptSchema.ts";
  *  its alone: a process restart starts empty. A member added — the
  *  `pullRequest` class: a minor.
  *
+ *  7.20 (additive · minor) — A MERGED WORK'S WORKTREE CAN BE RETIRED. A new
+ *  member, `git.worktreeRetire` (`{ repoPath, branch, pushed, savedFrom }` →
+ *  {@link WorktreeRetireOutputSchema}): remove the branch's worktree git says
+ *  it is checked out in if nothing in it could be lost, and the local branch
+ *  only by compare-and-delete at the commit the check saw. `savedFrom` is the
+ *  folder kolu listed and saved the work's files from, a GUARD: git's answer
+ *  for another folder is `kept: folder-moved`, never a removal. It answers
+ *  `removed` (with whether the branch went), `kept` with a closed reason, or
+ *  `absent` (the branch is checked out nowhere). A member added — the
+ *  `pullRequest` class: a minor.
+ *
  *  7.19 (additive · minor) — kolu RESTORES BY ITSELF when it replaced a kaval
  *  at start. `daemonStatus`'s `autoRecoveredWhy` gains `replaced-at-start` — a
  *  NEW EMITTED VARIANT, the 4.1 class: a newer binder against an older padi
@@ -924,7 +937,7 @@ export * from "./transcriptSchema.ts";
  *  newer padi is build-mismatched and drained by the build axis, so no client
  *  schema without the literal ever reads a status that carries it. kaval and
  *  its contract are untouched. */
-export const PADI_SURFACE_VERSION = "7.19";
+export const PADI_SURFACE_VERSION = "7.20";
 
 /** The `version` cell payload — padi's self-declared surface contract version. */
 export const PadiVersionSchema = Schema.Struct({
@@ -3116,6 +3129,15 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
       worktreeRemove: {
         input: WorktreeRemoveInputSchema,
         error: FsGitReadErrorSchema,
+      },
+      /** THE ONE CAREFUL ACTION A WORK'S MACHINE LEARNS, when a merged work's
+       *  folder is about to go: remove the branch's worktree if nothing in it
+       *  could be lost, and its local branch only while the branch still
+       *  points at the commit kolu checked. The folder comes from git, never
+       *  from the caller. kolu's own step, never an agent's verb. */
+      worktreeRetire: {
+        input: WorktreeRetireInputSchema,
+        output: WorktreeRetireOutputSchema,
       },
     },
     /** Byte writes — the scratch write half of paste/upload. The AUTHORITATIVE
