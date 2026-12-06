@@ -1252,6 +1252,59 @@ describe("connectSurfaces — a ROSTER CHANGE moves the WIRE, not the connection
     });
   });
 
+  it("starting a roster move wakes no reader of `readout` or `health`", async () => {
+    // Both folded faces ask the connection ONE thing — is it gone? — and a move
+    // starting is not an answer to that. A page holds a reader per row on
+    // either face, so a move that woke them all would run every one of them
+    // for a fact none of them asked about.
+    const d = dialRecorder();
+    await createRoot(async (dispose) => {
+      const conn = await connectSurfaces({
+        surfaces: {},
+        core: { surface: core, name: "floor" },
+        url: "ws://test",
+        retired: () => {},
+        connect: d.connect,
+      });
+      (await d.nth(1)).open();
+      await settle();
+      let readoutRuns = 0;
+      let healthRuns = 0;
+      // Under a ROOT of their own, as the re-fold test above explains.
+      const dropCounts = createRoot((drop) => {
+        const readout = createMemo(() => {
+          readoutRuns += 1;
+          return conn.readout();
+        });
+        const health = createMemo(() => {
+          healthRuns += 1;
+          return conn.health();
+        });
+        createEffect(
+          () => [readout(), health()],
+          () => {},
+        );
+        return drop;
+      });
+      await settle();
+      const before = { readout: readoutRuns, health: healthRuns };
+
+      // NOT awaited: the move has started and is waiting on its dial.
+      const moving = conn.redial({ b: later });
+      flush();
+      expect({ readout: readoutRuns, health: healthRuns }).toEqual(before);
+
+      (await d.nth(2)).open();
+      await settle();
+      await moving;
+      expect(conn.readout().status).toBe("live");
+
+      dropCounts();
+      await conn.dispose();
+      dispose();
+    });
+  });
+
   it("dials NOTHING for a roster this connection is already on", async () => {
     // Idempotence, not a fallback. The documented pattern publishes the roster as
     // a cell and drives `redial` off its changes, so a redundant call is ordinary
