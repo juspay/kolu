@@ -10,6 +10,7 @@ import type { Work, WorkId } from "kolu-work";
 import type { Logger } from "pino";
 import { type Observing, observing } from "./observing.ts";
 import type { RecordWrites } from "./recordWrites.ts";
+import type { RetireAnswer, RetireAsked } from "./retire.ts";
 import {
   type WorkCodeViewStore,
   workCodeViewStore,
@@ -40,6 +41,14 @@ export interface FilesRig {
   during?: () => void;
 }
 
+/** The worktree port's stand-in: every ask, and what it answers — including
+ *  a refusal, which is a machine that did not answer. */
+export interface RetireRig {
+  readonly asked: Array<RetireAsked>;
+  answer(next: RetireAnswer): void;
+  refuse(words: string | null): void;
+}
+
 export interface WorkRig {
   readonly works: WorkStore;
   readonly watch: Observing;
@@ -47,6 +56,7 @@ export interface WorkRig {
   /** Every work published, and `null` for one published gone. */
   readonly publishedWorks: Array<{ id: WorkId; work: Work | null }>;
   readonly files: FilesRig;
+  readonly retire: RetireRig;
   readonly views: WorkCodeViewStore;
   /** How many times the observer said the watch's SCOPE may have moved. */
   readonly scope: { moves: number };
@@ -89,8 +99,29 @@ export function workRig(): WorkRig {
     publish: () => {},
   });
   const scope = { moves: 0 };
+  /** THE WORKTREE PORT — every ask, and what it answers. A rig that ends a
+   *  merged work in a linked folder can say whether the machine removes it. */
+  const asked: Array<RetireAsked> = [];
+  let retiring: RetireAnswer = { kind: "absent" };
+  let refusal: string | null = null;
+  const retire: RetireRig = {
+    asked,
+    answer: (next) => {
+      retiring = next;
+    },
+    refuse: (words) => {
+      refusal = words;
+    },
+  };
   const works = workStore({
     workFiles,
+    retire: {
+      retire: async (at) => {
+        asked.push(at);
+        if (refusal !== null) throw new Error(refusal);
+        return retiring;
+      },
+    },
     publishWork: (id, work) => publishedWorks.push({ id, work }),
     publishMember: () => {},
     publishReading: () => {},
@@ -127,6 +158,7 @@ export function workRig(): WorkRig {
     published,
     publishedWorks,
     files,
+    retire,
     views,
     scope,
     errors,

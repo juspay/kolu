@@ -17,7 +17,7 @@
  * `setPadiActivityFeedStore`, see `./confStores.ts`); the wire members live here.
  */
 
-import { rmSync } from "node:fs";
+import { realpathSync, rmSync } from "node:fs";
 import {
   DEFAULT_PADI_ROSTER,
   DEFAULT_PADI_VERSION,
@@ -57,7 +57,13 @@ import {
   DEFAULT_MIRROR_SCROLLBACK,
   SNAPSHOT_SCROLLBACK,
 } from "kaval";
-import { worktreeCreate, worktreeRemove } from "kolu-git";
+import { isInsideFolder, pathAbsenceOf, readProcessesInside } from "kolu-io";
+import {
+  worktreeCheck,
+  worktreeCreate,
+  worktreeRemove,
+  worktreeRetire,
+} from "kolu-git";
 import type { Logger } from "pino";
 import { createFinishQuiet } from "./activity/finishQuiet.ts";
 import { createLiveActivitySource } from "./activity/liveActivity.ts";
@@ -288,6 +294,66 @@ const scopeRefused = (message: string, idField: "id" | "ids"): Error =>
   new Error(
     `${message} Omit \`${idField}\` to watch the whole fleet, or drop it from \`ignoreIds\`.`,
   );
+
+/** HOW MANY TERMINALS THIS HOST HOLDS STAND IN `folder` — every arm, because
+ *  a terminal's folder is a fact about its record, not about whether its PTY is
+ *  alive: an asleep one keeps the folder it will come back to, and a parked one
+ *  (waiting for a restore) names the folder it was in when the reboot killed
+ *  it. A new arm of the terminal record fails this switch's type check rather
+ *  than silently counting as "not in it". */
+function terminalsStandingIn(folder: string): number {
+  /** What a spelling of a folder came to, once per record — a fleet holds few
+   *  distinct folders, and every arm asks the same question. */
+  const seen = new Map<string, "inside" | "outside" | "unknown">();
+  let count = 0;
+  for (const record of registryMap<PadiTerminal>(composePadiTerminal).values())
+    switch (record.state) {
+      case "active":
+      case "sleeping":
+      case "parked": {
+        // COMPARED BY REAL PATH. A sleeping or parked record's `cwd` is the
+        // shell's own spelling — a home reached through a link,
+        // `/tmp` against a Mac's `/private/tmp` — and it has no program for
+        // the process read to catch it, so the record is its only guard. A
+        // spelling kolu cannot resolve is counted as inside: unknown keeps
+        // the folder.
+        let said = seen.get(record.cwd);
+        if (said === undefined) {
+          const real = realPathOf(record.cwd);
+          said =
+            real.kind === "gone"
+              ? "outside"
+              : real.kind === "unknown"
+                ? "unknown"
+                : isInsideFolder(folder, real.path)
+                  ? "inside"
+                  : "outside";
+          seen.set(record.cwd, said);
+        }
+        if (said !== "outside") count += 1;
+        break;
+      }
+      default:
+        record satisfies never;
+    }
+  return count;
+}
+
+/** A FOLDER'S REAL PATH, or why it cannot be compared: gone (nothing is in
+ *  it) or unreadable (kolu must not conclude anything). The meaning of the
+ *  failure is kolu-io's `pathAbsenceOf`, the one statement of it. */
+function realPathOf(
+  path: string,
+):
+  | { readonly kind: "at"; readonly path: string }
+  | { readonly kind: "gone" }
+  | { readonly kind: "unknown" } {
+  try {
+    return { kind: "at", path: realpathSync(path) };
+  } catch (error) {
+    return { kind: pathAbsenceOf(error) };
+  }
+}
 
 /** The DAEMON-LIFETIME teardown for everything `buildPadiSurfaceDeps` stands up
  *  and keeps running past its own return: the finish-quiet tracker (its kaval
@@ -1251,6 +1317,69 @@ export function buildPadiSurfaceDeps(deps: {
             log.info({ worktree: input.worktreePath }, "worktree remove");
             unwrapGit(await worktreeRemove(input.worktreePath, log));
           }),
+        // THE CAREFUL REMOVAL, in the one order that can lose nothing: git's
+        // read-only check; the terminals this host holds; the programs the OS
+        // says are in the folder, LAST and after every git child above has
+        // exited; then the plain, unforced removal.
+        worktreeRetire: ({ input }) =>
+          handleEffect(
+            Effect.gen(function* () {
+              log.info(
+                { repo: input.repoPath, branch: input.branch },
+                "worktree retire",
+              );
+              const check = yield* Effect.promise(() =>
+                worktreeCheck(input.repoPath, input.branch, input.pushed),
+              );
+              if (check.kind !== "clean") return check;
+              // THE FOLDER KOLU SAVED FROM IS A GUARD, NEVER THE TARGET.
+              // After a work ends its record stops moving, so the folder kolu
+              // listed `.waterfall/` from and the folder git names now can be
+              // two different places — and a `.waterfall/` nobody copied
+              // would go with the wrong one.
+              const saved = realPathOf(input.savedFrom);
+              if (saved.kind !== "at" || saved.path !== check.path)
+                return {
+                  kind: "kept" as const,
+                  why: { kind: "folder-moved" as const },
+                };
+              const terminals = terminalsStandingIn(check.path);
+              if (terminals > 0)
+                return {
+                  kind: "kept" as const,
+                  why: { kind: "terminals" as const, count: terminals },
+                };
+              // THE LAST READ BEFORE REMOVING — a shell, a build or an editor
+              // with the folder as its cwd keeps it.
+              const processes = yield* readProcessesInside(check.path, log);
+              if (processes.kind === "unknown")
+                return {
+                  kind: "kept" as const,
+                  why: {
+                    kind: "processes-unknown" as const,
+                    words: processes.words,
+                  },
+                };
+              if (processes.count > 0)
+                return {
+                  kind: "kept" as const,
+                  why: { kind: "processes" as const, count: processes.count },
+                };
+              const answer = yield* Effect.promise(() =>
+                worktreeRetire(
+                  input.repoPath,
+                  input.branch,
+                  { path: check.path, head: check.head },
+                  log,
+                ),
+              );
+              log.info(
+                { repo: input.repoPath, branch: input.branch, answer },
+                "worktree retired",
+              );
+              return answer;
+            }),
+          ),
       },
 
       scratch: {

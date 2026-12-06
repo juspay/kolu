@@ -138,6 +138,8 @@ function hostOver(): ConductorHost {
       sweep: async () => {},
       move: () => {},
     },
+    // Nothing here retires a worktree: every scenario is a bring-up.
+    retire: { retire: async () => ({ kind: "absent" }) as const },
     spawn: async () => {
       throw new Error("these scenarios never reach an agent");
     },

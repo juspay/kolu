@@ -34,7 +34,7 @@
  * in a worktree) is read where it lives and never copied in.
  */
 
-import { Option, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 
 /** What a member is there to do. `other` is a terminal the human asked the
  *  Conductor to keep an eye on without a part in a waterfall. */
@@ -373,6 +373,8 @@ export const EVENT_KINDS = [
   "folded",
   "told",
   "hand-offs-kept",
+  "worktree-removed",
+  "worktree-kept",
 ] as const;
 export const EventKindSchema = Schema.Literals(EVENT_KINDS);
 export type EventKind = typeof EventKindSchema.Type;
@@ -442,6 +444,59 @@ export const CheckHeadSchema = Schema.Union([
   }),
 ]);
 export type CheckHead = typeof CheckHeadSchema.Type;
+
+/** WHY A MERGED WORK'S WORKTREE WAS KEPT — a closed sum, and every arm says
+ *  whether it is worth asking again:
+ *
+ *  - WAITING (`terminals`, `processes`, `host`): something kolu could not see
+ *    past this time — a terminal still standing in the folder, a program still
+ *    running in it, or a machine that did not answer. kolu asks again the next
+ *    time the Conductor closes a terminal on that host;
+ *  - FINAL (`changes`, `unpushed`, `files-not-kept`, `git-refused`,
+ *    `processes-unknown`, `main-checkout`): nothing will change by asking
+ *    again without somebody doing something to the folder, so the work's
+ *    worktree stays and the card says why.
+ *
+ *  `isWaitingWorktreeWhy` is the ONE statement of which is which. */
+export const WorktreeKeptWhySchema = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("terminals"), count: Schema.Int }),
+  Schema.Struct({ kind: Schema.Literal("processes"), count: Schema.Int }),
+  Schema.Struct({ kind: Schema.Literal("host"), words: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("changes"), count: Schema.Int }),
+  Schema.Struct({ kind: Schema.Literal("unpushed"), count: Schema.Int }),
+  Schema.Struct({ kind: Schema.Literal("files-not-kept") }),
+  Schema.Struct({ kind: Schema.Literal("git-refused"), words: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("processes-unknown"),
+    words: Schema.String,
+  }),
+  Schema.Struct({ kind: Schema.Literal("main-checkout") }),
+  /** git says the branch's folder is not the one kolu saved the work's files
+   *  from. Final: the two must agree before anything is removed. */
+  Schema.Struct({ kind: Schema.Literal("folder-moved") }),
+]);
+export type WorktreeKeptWhy = typeof WorktreeKeptWhySchema.Type;
+
+/** Whether asking again later could find the folder clean — see
+ *  {@link WorktreeKeptWhySchema}. */
+export const isWaitingWorktreeWhy = (why: WorktreeKeptWhy): boolean => {
+  switch (why.kind) {
+    case "terminals":
+    case "processes":
+    case "host":
+      return true;
+    case "changes":
+    case "unpushed":
+    case "files-not-kept":
+    case "git-refused":
+    case "processes-unknown":
+    case "main-checkout":
+    case "folder-moved":
+      return false;
+    default:
+      return why satisfies never;
+  }
+};
 
 /** What a check event says: the PR it is about, the head commit it ran on
  *  and the gates that are red.
@@ -557,7 +612,16 @@ export const WorkEventSchema = Schema.Union([
   /** The PR was marked ready for review, or turned back into a draft —
    *  recorded when the forge's word changes for an open PR. */
   eventOf("draft-state", { pr: Schema.Int, draft: PrDraftSchema }),
-  eventOf("merged", { pr: Schema.Int }),
+  /** THE PR MERGED, and the head commit it merged — what a later removal
+   *  compares the branch's HEAD with. A merge recorded before kolu kept one
+   *  decodes as `unreported`: the check falls back to the branch's own
+   *  unpushed count, so an old record loses no safety. */
+  eventOf("merged", {
+    pr: Schema.Int,
+    head: CheckHeadSchema.pipe(
+      Schema.withDecodingDefaultKey(Effect.succeed({ kind: "unreported" })),
+    ),
+  }),
   eventOf("pr-closed", { pr: Schema.Int }),
   eventOf("note", { text: Schema.String }),
   eventOf("ended", { outcome: OutcomeSchema }),
@@ -575,6 +639,14 @@ export const WorkEventSchema = Schema.Union([
   /** Written once, by the upgrade, on every work saved before kolu kept
    *  hand-offs: who held the work before it was not recorded. */
   eventOf("hand-offs-kept", {}),
+  /** KOLU TOOK A MERGED WORK'S WORKTREE AWAY — or took the folder and left
+   *  the branch, which moved or could not be deleted. */
+  eventOf("worktree-removed", {
+    branch: Schema.Literals(["deleted", "kept"]),
+  }),
+  /** ... OR KEPT IT, and why. A waiting reason is asked again the next time
+   *  the Conductor closes a terminal on the work's host. */
+  eventOf("worktree-kept", { why: WorktreeKeptWhySchema }),
 ]);
 export type WorkEvent = typeof WorkEventSchema.Type;
 

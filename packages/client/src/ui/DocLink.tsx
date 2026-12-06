@@ -55,6 +55,7 @@ export const DOC_SLUGS = [
   "tiles",
   "troubleshooting",
   "work-card",
+  "worktree",
 ] as const;
 
 export type DocSlug = (typeof DOC_SLUGS)[number];

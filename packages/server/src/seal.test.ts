@@ -249,6 +249,10 @@ const WEB_SHELL_FILES = [
   // remote-safe read the preview route uses. Shell code — it holds no PTY and
   // reads every host the way any other consumer does.
   "conductor/workFiles",
+  // ...and the RETIRE port a merged work's ending reaches: the Promise-shaped
+  // edge into a host's Effect-typed `git.worktreeRetire`, over the wire like
+  // every other read here. Shell code — no PTY, no terminal domain.
+  "conductor/retire",
   // ...and the RECOVERY the Conductor's screen offers when one of those
   // records will not decode: the backup-ring walk and the keep-aside write
   // behind `conductor.recoverStore`. Shell code for the same reason the two

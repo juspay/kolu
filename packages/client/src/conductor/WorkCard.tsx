@@ -94,6 +94,7 @@ import {
   sameStages,
   stagesOf,
   timeSpentOnYou,
+  worktreeKeptLine,
 } from "./workReadings";
 import WorkTerminals from "./WorkTerminals";
 import WorkHeld from "./WorkHeld";
@@ -584,6 +585,19 @@ const WorkCard: Component<{
               {endedAgo()}
             </span>
           </div>
+          {/* ONE LINE WHEN THE FOLDER WAS KEPT AND WHY — the question a
+              finished work's row cannot answer otherwise: "why is it still
+              there". A removal says nothing here; Details says it. */}
+          <Show when={worktreeKeptLine(props.work)}>
+            {(said) => (
+              <p
+                data-testid="work-line-worktree"
+                class="pointer-events-none m-0 mt-0.5 truncate font-mono text-[0.6rem] text-fg-3"
+              >
+                {said()}
+              </p>
+            )}
+          </Show>
         </div>
       </Show>
 

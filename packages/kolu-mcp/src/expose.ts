@@ -267,6 +267,11 @@ export const KOLU_MCP_DENIED: readonly { member: string; reason: string }[] = [
       "write-side beyond terminal control — expandable later, on demand, one row at a time",
   },
   {
+    member: "git.worktreeRetire",
+    reason:
+      "kolu's own step when a merged work ends — it saves the work's files and then asks the work's machine to remove a folder that could lose nothing. An agent that called it would be deleting its own worktree, which the Conductor's rules forbid it from doing",
+  },
+  {
     member: "scratch.write",
     reason:
       "write-side beyond terminal control — expandable later, on demand, one row at a time",
