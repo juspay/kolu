@@ -214,6 +214,9 @@ export class KoluWorld extends World {
    *  Its `.waterfall/` files, its branch and its stated pull request are what
    *  kolu observes the work through. */
   workRepoDir?: string;
+  /** The linked worktree this scenario moved the work's branch into, when it
+   *  did — the folder kolu retires when the merge is clean, or keeps. */
+  workWorktreeDir?: string;
   /** Where the conductor transcript was scrolled when a scenario noted it —
    *  the pixel a pick on the works side must not move. */
   notedTranscriptTop?: number;

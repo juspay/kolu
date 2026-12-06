@@ -570,3 +570,49 @@ Feature: A piece of work is a stored thing
     When I open the work's file ".waterfall/plan.md"
     Then the reader should render "The plan" as a heading
     And there should be no page errors
+
+  Scenario: A merged work's worktree is removed, and its branch with it
+    # THE FOLDER GOES WHEN NOTHING IN IT COULD BE LOST: the pull request
+    # merged, the branch is on the remote, nothing changed, no terminal and no
+    # program stands in the folder. kolu itself removes it, after the work's
+    # `.waterfall/` files are safe, and says so on the card.
+    Given a repo for the work
+    When I ask the conductor to open the work "retire the worktree"
+    And I answer the work's question with "merge" in the chat
+    And I ask the conductor to run the implementor in the work's repo
+    And the work's branch moves to a linked worktree
+    And the work's branch is pushed
+    # The Code view reads the work's own folder, so the marker's arrival is
+    # how this scenario knows kolu has caught up with where the branch moved.
+    And I open the work card
+    And I show the work's code
+    Then the work's Code view should list "worktree-marker.md" in its tree
+    When the work's pull request opens as #11 "Retire the worktree"
+    And the work's pull request is merged
+    # The board's Finished list, not the rail behind a picked work.
+    And I go back to all work
+    Then the work should be finished as "merged"
+    And the work card should say its worktree is "Worktree removed"
+    And the work's worktree folder should be gone
+    And there should be no page errors
+
+  Scenario: A merged work's worktree is kept, and the card says why
+    # ONE FILE THE WORK DID NOT COMMIT is enough: the folder is kept, and the
+    # line a person reads says what stopped it.
+    Given a repo for the work
+    When I ask the conductor to open the work "keep the worktree"
+    And I answer the work's question with "merge" in the chat
+    And I ask the conductor to run the implementor in the work's repo
+    And the work's branch moves to a linked worktree
+    And the work's branch is pushed
+    And an untracked file is left in the work's worktree
+    And I open the work card
+    And I show the work's code
+    Then the work's Code view should list "worktree-marker.md" in its tree
+    When the work's pull request opens as #12 "Keep the worktree"
+    And the work's pull request is merged
+    And I go back to all work
+    Then the work should be finished as "merged"
+    And the work card should say its worktree is "Worktree kept · 1 changed file"
+    And the work's worktree folder should still be there
+    And there should be no page errors

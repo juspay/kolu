@@ -76,6 +76,7 @@ import type {
   FleetMemoryView,
 } from "./memory.ts";
 import {
+  type FleetFinishedWorktree,
   type FleetWatchJoin,
   type FleetWorkMemberRow,
   type FleetWorkOpened,
@@ -684,8 +685,9 @@ function fakeWorks(): FleetWorks & {
   /** What kolu-server records as the work's settled questions — answered by
    *  the human, or decided by the Conductor while they were away. */
   settle(id: string, settled: ReadonlyArray<SettledQuestion>): void;
-  /** End a work, as kolu-server would when its PR merged. */
-  end(id: string): void;
+  /** End a work, as kolu-server would when its PR merged — with what became
+   *  of its worktree, which the record decides and this fixture states. */
+  end(id: string, worktree?: FleetFinishedWorktree): void;
   readonly saids: string[];
   /** Every `closed` the face told the record, in order. */
   readonly closeds: string[];
@@ -724,7 +726,10 @@ function fakeWorks(): FleetWorks & {
   readonly steps: string[];
 } {
   const works = new Map<string, FleetWorkRow>();
-  const ended = new Map<string, string>();
+  const ended = new Map<
+    string,
+    { title: string; worktree: FleetFinishedWorktree }
+  >();
   const listeners = new Set<() => void>();
   const saids: string[] = [];
   const closeds: string[] = [];
@@ -771,11 +776,12 @@ function fakeWorks(): FleetWorks & {
   const self = {
     rows: () => ({
       works: [...works.values()],
-      finished: [...ended.entries()].map(([id, title]) => ({
+      finished: [...ended.entries()].map(([id, one]) => ({
         id,
-        title,
+        title: one.title,
         outcome: { kind: "merged" as const, pr: 1 },
         endedAt: "2026-01-02",
+        worktree: one.worktree,
       })),
     }),
     subscribe(cb: () => void) {
@@ -954,10 +960,10 @@ function fakeWorks(): FleetWorks & {
       works.set(id, { ...work, settledQuestions: settled });
       moved();
     },
-    end(id: string) {
+    end(id: string, worktree: FleetFinishedWorktree = { kind: "none" }) {
       const work = works.get(id);
       if (work === undefined) return;
-      ended.set(id, work.title);
+      ended.set(id, { title: work.title, worktree });
       works.delete(id);
       moved();
     },
@@ -2943,6 +2949,25 @@ describe("the conductor's pieces of work", () => {
           title: "the merged one",
           outcome: { kind: "merged", pr: 1 },
         },
+      ],
+    });
+  });
+
+  it("says what became of a finished work's worktree", async () => {
+    // WHY IT IS STILL THERE is a question the Conductor answers from this
+    // row, not from a browser.
+    const { fleet } = twoHostFleet();
+    const works = fakeWorks();
+    works.seed("work:1", "the kept one");
+    const mcp = await servedFleet(fleet.hosts, works);
+
+    works.end("work:1", { kind: "kept", why: "1 changed file" });
+
+    expect(
+      jsonOf(await mcp.readResource({ uri: "surface://cells/works" })),
+    ).toMatchObject({
+      finished: [
+        { id: "work:1", worktree: { kind: "kept", why: "1 changed file" } },
       ],
     });
   });
