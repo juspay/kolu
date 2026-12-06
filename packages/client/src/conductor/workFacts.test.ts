@@ -154,6 +154,10 @@ describe("one work's reading", () => {
     expect(p2).toBe(p);
     expect(i2).not.toBe(i);
     expect(i2?.standing).toEqual(here("c"));
+    // The moved line is a new object, but its SPLIT did not move: a
+    // `<Show when={one().split}>` gate is a memo over that value, and a
+    // fresh-but-equal `{ host, id }` here is Solid's UNSTABLE_MEMO_OUTPUT.
+    expect(i2?.split).toBe(i?.split);
     dispose();
   });
 
