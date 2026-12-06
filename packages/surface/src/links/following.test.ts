@@ -15,9 +15,15 @@
  *      own, so nothing above it has to know a generation changed.
  */
 
-import { Cause, Effect, Exit, Stream } from "effect";
+import { Cause, Effect, Exit, Option, Stream } from "effect";
 import { describe, expect, it, vi } from "vitest";
-import { isTransportError } from "../client";
+import {
+  fenceStream,
+  isTransportError,
+  STREAM_RETRY_DELAY_MS,
+  shouldRetryStreamError,
+} from "../client";
+import { SurfaceTransportRetired } from "../errors";
 import {
   brandHalfOpenDispatch,
   isHalfOpenDispatch,
@@ -83,6 +89,64 @@ function generation(
   };
 }
 
+/** A generation whose link behaves as a REAL one does once its owner lets it
+ *  go (`./wire.ts`): a call that first reaches it after its release answers
+ *  the link's own tagged error, the one `shouldRetryStreamError` refuses by
+ *  design. Until then a stream on it either parks (`never`) or yields the
+ *  generation's name once; a unary parks. `reached` counts the calls that got
+ *  as far as the link's own check.
+ *
+ *  A stream reaches that check a scheduler turn after it binds, on its own. A
+ *  unary reaches it in the same turn unless its fiber is yielded in between,
+ *  which Effect's scheduler may do at any operation (its op budget); this
+ *  stand-in yields once there, so the unary test binds before the adopt and
+ *  has not reached its link when the adopt runs. */
+function releasedLink(name: string, answers: "never" | "name") {
+  let disposed = false;
+  let reached = 0;
+  const retired = () =>
+    new SurfaceTransportRetired({
+      death: "disposed",
+      reason: "the link was disposed by its owner",
+    });
+  const wire: WatchableWire = {
+    status: () => "open",
+    onStatus: () => () => {},
+    forceReconnect: () => {},
+  };
+  const dispatch: SurfaceDispatch = brandHalfOpenDispatch({
+    unary: () =>
+      Effect.yieldNow.pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            reached += 1;
+            return disposed ? Effect.fail(retired()) : Effect.never;
+          }),
+        ),
+      ),
+    stream: () =>
+      Stream.unwrap(
+        Effect.suspend((): Effect.Effect<Stream.Stream<unknown, unknown>> => {
+          reached += 1;
+          if (disposed) return Effect.succeed(Stream.fail(retired()));
+          return Effect.succeed(
+            answers === "never" ? Stream.never : Stream.make(name),
+          );
+        }),
+      ),
+  });
+  return {
+    transport: { dispatch, wire } satisfies WireTransport,
+    dispose: async () => {
+      disposed = true;
+    },
+    reached: () => reached,
+  };
+}
+
+/** How many calls a test issues across one adopt. */
+const N = 5;
+
 /** Flush past the microtask queue AND the macrotask boundary. */
 const settle = (): Promise<unknown> =>
   new Promise((resolve) => setTimeout(resolve, 0));
@@ -141,6 +205,91 @@ describe("followingWire — one wire over a succession of links", () => {
     );
     await wire.adopt(generation("second"));
     expect(await running).toMatch(/adopted a new generation beneath this call/);
+  });
+
+  it("a stream that bound to a generation and first reaches its link after the adopt fails as the transport error the fence retries on", async () => {
+    // THE ORDER that strands a feed (juspay/olai#770): the call has run its
+    // outer `suspend` — bound to generation 1 and taken that generation's
+    // dispatch — the adopt advances the mark and starts releasing generation 1,
+    // and only THEN does the call reach generation 1's link, which answers as
+    // a link nobody follows does: retired, for good. The wire it was issued on
+    // is alive one generation on, so that answer is the wrong one.
+    const first = releasedLink("first", "never");
+    const wire = followingWire(first);
+    const running = Array.from({ length: N }, () =>
+      Effect.runPromiseExit(
+        Stream.runDrain(wire.dispatch.stream("surface/x", {})),
+      ),
+    );
+    // The arrangement: every call has bound, and none has reached its link.
+    expect(first.reached()).toBe(0);
+    await wire.adopt(releasedLink("second", "never"));
+    const errors = (await Promise.all(running)).map((exit) =>
+      Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined,
+    );
+    // ...and every one of them DID reach the released link.
+    expect(first.reached()).toBe(N);
+    expect(errors.filter((error) => !shouldRetryStreamError(error))).toEqual(
+      [],
+    );
+    for (const error of errors) {
+      expect(String(error)).toMatch(
+        /adopted a new generation beneath this call/,
+      );
+    }
+  });
+
+  it("the same streams, fenced, each start again once on the new generation", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const first = releasedLink("first", "never");
+      const wire = followingWire(first);
+      const retries = Array.from({ length: N }, () => 0);
+      const heads = Array.from({ length: N }, (_, at) =>
+        Effect.runPromiseExit(
+          Stream.runHead(
+            fenceStream(wire.dispatch.stream("surface/x", {}), {
+              onRetry: () => {
+                retries[at] = (retries[at] ?? 0) + 1;
+              },
+            }),
+          ),
+        ),
+      );
+      expect(first.reached()).toBe(0);
+      await wire.adopt(releasedLink("second", "name"));
+      await vi.advanceTimersByTimeAsync(STREAM_RETRY_DELAY_MS);
+      const exits = await Promise.all(heads);
+      // None ended: each yielded its next frame, from the new generation.
+      expect(
+        exits.map((exit) =>
+          Exit.isSuccess(exit) ? Option.getOrUndefined(exit.value) : "ended",
+        ),
+      ).toEqual(Array.from({ length: N }, () => "second"));
+      expect(retries).toEqual(Array.from({ length: N }, () => 1));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a unary that bound to a generation and has not reached its link at the adopt fails as the transport error", async () => {
+    // The unary leg's own guard is raced against the call from the moment it
+    // binds, so the sweep inside the adopt fails it before the release starts
+    // and the link's own check is never reached. Held here so the two legs
+    // keep one rule: whatever ends a call after its mark moved is the fence's.
+    const first = releasedLink("first", "never");
+    const wire = followingWire(first);
+    const running = Array.from({ length: N }, () =>
+      Effect.runPromiseExit(wire.dispatch.unary("surface/x", {})),
+    );
+    expect(first.reached()).toBe(0);
+    await wire.adopt(releasedLink("second", "never"));
+    const errors = (await Promise.all(running)).map((exit) =>
+      Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined,
+    );
+    expect(errors.filter((error) => !shouldRetryStreamError(error))).toEqual(
+      [],
+    );
   });
 
   it("funnels status: a generation's own changes, and the change an adopt itself is", async () => {
