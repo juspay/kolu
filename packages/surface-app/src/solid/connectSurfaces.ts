@@ -993,12 +993,9 @@ export async function connectSurfaces(
     // guard. The signal beside it is a MIRROR for the two folded faces below:
     // they are read inside memos, which a plain `let` would never re-run. ONE
     // writer moves both, so they cannot diverge, and nothing else writes either.
-    //
     // The mirror carries ONE BIT — gone or not — because that is the only thing
-    // its two readers ask. A mirror of all three states woke every memo on
-    // either face at the start of every roster move (`live` → `redialing`) and
-    // again at its end, for a fact none of them reads; a page with a reader per
-    // row paid that once per row, twice per move.
+    // those faces ask: a roster move (`live` → `redialing` → `live`) wakes none
+    // of their memos, and a page holds one per row.
     //
     // Reading the authority through a function also costs nothing in honesty:
     // TypeScript narrows a `let` from the last assignment it can SEE, so a
