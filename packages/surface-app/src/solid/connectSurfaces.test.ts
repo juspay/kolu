@@ -1198,6 +1198,51 @@ describe("connectSurfaces — a ROSTER CHANGE moves the WIRE, not the connection
     });
   });
 
+  it("a replacement that drops before it opens re-dials itself and is waited for again", async () => {
+    // A drop is not a retirement: the replacement's own link dials again, and
+    // the move waits for THAT socket to open. Meanwhile the old wire carries
+    // the page and the roster stays the old one.
+    const d = dialRecorder();
+    await createRoot(async (dispose) => {
+      const conn = await connectSurfaces({
+        surfaces: { a: surface },
+        core: { surface: core, name: "floor" },
+        url: "ws://test",
+        retired: () => {},
+        connect: d.connect,
+      });
+      const firstSocket = await d.nth(1);
+      firstSocket.open();
+      await settle();
+      const recorded: string[] = [];
+      conn.link.wire.onStatus((status) => {
+        recorded.push(status);
+      });
+      let moved = false;
+
+      const moving = conn.redial({ b: later }).then(() => {
+        moved = true;
+      });
+      const replacement = await d.nth(2);
+      replacement.close(1006);
+      await settle();
+      expect(moved).toBe(false);
+      expect(firstSocket.readyState).toBe(1);
+      expect(Object.keys(conn.clients)).toEqual(["a"]);
+
+      const again = await d.nth(3);
+      again.open();
+      await moving;
+      expect(moved).toBe(true);
+      expect(recorded).toEqual([]);
+      expect(Object.keys(conn.clients)).toEqual(["b"]);
+      expect(d.dialled.length).toBe(3);
+
+      await conn.dispose();
+      dispose();
+    });
+  });
+
   it("a dispose during a FAILING dial is not erased — the connection stays gone", async () => {
     // One boolean could not carry two facts: the dial-failure path restored it
     // unconditionally, so a dispose that landed in that window was erased and the
