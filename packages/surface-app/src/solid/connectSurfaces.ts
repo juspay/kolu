@@ -62,6 +62,7 @@ import {
   type Surface,
   type SurfaceSpec,
 } from "@kolu/surface/define";
+import type { WireStatus } from "@kolu/surface/link";
 import {
   followingWire,
   type WireGeneration,
@@ -1039,21 +1040,24 @@ export async function connectSurfaces(
      *  in that wait is heard at once. One slot: a connection runs one redial at
      *  a time. */
     let wakeOpening: (() => void) | undefined;
-    /** HOW A REDIAL'S REPLACEMENT ENDS ITS WAIT, before anything is handed
-     *  over: it is `open`; it is `retired` (a stale-process close — it will
-     *  never open); or the caller gave this connection up (`gone`), which wakes
-     *  the wait itself. A replacement that closes before it opens re-dials
-     *  itself (`closed`, then `connecting`), so any other status is simply
-     *  waited past. No timer: a replacement that never opens is the same fact a
-     *  first dial that never opens is, and the watchdog on the standing wire
-     *  still runs. */
+    /** WAIT FOR A REDIAL'S REPLACEMENT, before anything is handed over, and
+     *  answer its status: `open`; `retired` (a stale-process close — it will
+     *  never open); or whatever it is when the caller gives this connection up,
+     *  which wakes the wait. Whether the connection was given up is NOT
+     *  answered here: `redial` reads that itself after the await, in the same
+     *  synchronous stretch as the handover, so a `dispose()` landing between
+     *  this return and that read is still heard. A replacement that closes
+     *  before it opens re-dials itself (`closed`, then `connecting`), so any
+     *  other status is simply waited past. No timer: a replacement that never
+     *  opens is the same fact a first dial that never opens is, and the
+     *  watchdog on the standing wire still runs. */
     const replacementSettles = async (
       replacement: SurfaceSocket,
-    ): Promise<"open" | "retired" | "gone"> => {
+    ): Promise<WireStatus> => {
       for (;;) {
-        if (stateNow() === "gone") return "gone";
         const status = replacement.link.wire.status();
-        if (status === "open" || status === "retired") return status;
+        if (status === "open" || status === "retired" || stateNow() === "gone")
+          return status;
         await new Promise<void>((resolve) => {
           const done = (): void => {
             stop();
@@ -1245,8 +1249,9 @@ export async function connectSurfaces(
         // A `dispose()` during the dial or the wait means the caller has GIVEN UP
         // this connection — so the wire just dialled is one nobody holds. Release
         // it and fail, rather than adopting it onto a connection whose clients
-        // and watchdog are already released.
-        if (settled === "gone") {
+        // and watchdog are already released. Read HERE, after the await: from
+        // this line to the end of the handover nothing yields.
+        if (stateNow() === "gone") {
           await generation.dispose();
           throw new Error(
             "connectSurfaces: this connection was disposed while `redial` was dialling — " +
