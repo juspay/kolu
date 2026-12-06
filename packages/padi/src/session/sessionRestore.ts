@@ -60,6 +60,7 @@ import {
   getSavedSession,
   saveSession,
   setSavedSession,
+  setSavedSessionFromSnapshot,
 } from "./session.ts";
 import { padiStateBackupRing } from "./stateStore.ts";
 
@@ -546,9 +547,19 @@ export function persistSettledRestoreSnapshot(
     seen.add(t.id);
     extras.push(t);
   }
-  saveSession({
-    ...live,
+  // THE SAME NO-SHRINK RECEPTACLE THE RESTART CAPTURE USES, not a raw
+  // `saveSession`. A settle can land AFTER a `Restart kaval` began: the client's
+  // earlier restore was still awaiting its spawns when the restart captured the
+  // session and its drain emptied the registry, and this handler then ran with
+  // nothing live and nothing re-parked. `saveSession` treats an empty set as
+  // "clear" (empty→null), which would erase the capture the reattach is about to
+  // read — `parkSavedSession` would see no session, and the restart would leave
+  // the canvas empty with nothing to restore. The receptacle preserves an
+  // existing session on an empty snapshot and merges the on-disk records when a
+  // restore is pending, so a settle can only ever retain, never clear.
+  setSavedSessionFromSnapshot({
     terminals: [...live.terminals, ...extras],
+    activeTerminalId: live.activeTerminalId,
   });
 }
 

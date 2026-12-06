@@ -1209,6 +1209,35 @@ describe("persistSettledRestoreSnapshot — post-settle persistence (F5)", () =>
     // ...AND A's re-parked record was retained (CONF-6, not shrunk).
     expect(saved.some((t) => t.cwd === "/f5-mixed-parked")).toBe(true);
   });
+
+  it("EMPTY live registry — a settle landing after a restart's drain PRESERVES the capture", () => {
+    // The restart race: the client's earlier restore had not settled when
+    // `Restart kaval` captured the session, and the restart's drain emptied the
+    // registry on purpose. The settle then runs with nothing live and nothing
+    // re-parked. It must not clear the capture the reattach is about to park —
+    // that would leave 0 terminals and an empty restore card after the restart.
+    const CAPTURED_ID = "12121212-1212-4212-8212-121212121212";
+    const captured: SavedActiveTerminal = {
+      ...base,
+      id: CAPTURED_ID,
+      state: "active",
+      cwd: "/captured-before-drain",
+      lastActivityAt: 1,
+      promptedAt: null,
+      restoreTarget: { kind: "none" },
+    };
+    setSavedSession({
+      terminals: [captured],
+      activeTerminalId: CAPTURED_ID,
+      savedAt: 1,
+    });
+
+    persistSettledRestoreSnapshot([]);
+
+    expect(getSavedSession()?.terminals.map((t) => t.id)).toEqual([
+      CAPTURED_ID,
+    ]);
+  });
 });
 
 // ── forfeit snapshots into the state-backup ring BEFORE it destroys ──
