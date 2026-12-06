@@ -116,6 +116,13 @@ export function supersession(): Supersession {
       });
     });
 
+  /** What a call bound at `bound` fails with: the supersession once the mark
+   *  has passed it, its own error otherwise. One rule for both legs. */
+  const failureOf =
+    (bound: number) =>
+    (error: unknown): unknown =>
+      mark > bound ? superseded(bound, mark) : error;
+
   return {
     advance: (notify) => {
       mark += 1;
@@ -131,21 +138,15 @@ export function supersession(): Supersession {
     // object. A wire dispatch that lost the brand would be accepted by
     // `surfaceClient` with no watchdog — the green-dot-over-a-dead-link lie
     // (#1564).
-    wrap: (inner) => {
-      /** What a call bound at `bound` ends with: the supersession once the mark
-       *  has passed it, its own error otherwise. One rule for both legs. */
-      const ownedFailure =
-        (bound: number) =>
-        (error: unknown): unknown =>
-          mark > bound ? superseded(bound, mark) : error;
-      return brandHalfOpenDispatch({
+    wrap: (inner) =>
+      brandHalfOpenDispatch({
         unary: (tag: string, payload: unknown) =>
           Effect.suspend(() => {
             const bound = mark;
             return Effect.raceFirst(
               inner().unary(tag, payload),
               guard(bound),
-            ).pipe(Effect.mapError(ownedFailure(bound)));
+            ).pipe(Effect.mapError(failureOf(bound)));
           }),
         stream: (tag: string, payload: unknown) =>
           Stream.suspend(() => {
@@ -153,9 +154,8 @@ export function supersession(): Supersession {
             return Stream.interruptWhen(
               inner().stream(tag, payload),
               guard(bound),
-            ).pipe(Stream.mapError(ownedFailure(bound)));
+            ).pipe(Stream.mapError(failureOf(bound)));
           }),
-      });
-    },
+      }),
   };
 }
