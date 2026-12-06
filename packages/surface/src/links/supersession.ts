@@ -23,6 +23,15 @@
  * so a throwing consumer callback cannot leave calls bound below the mark with
  * nothing left to fail them.
  *
+ * **The fence, not the superseded link, says why a superseded call ended.** A
+ * call can bind to a generation and first reach that generation's link only
+ * after the adopt has started releasing it. The link then answers as a link
+ * nobody follows does — retired, which the retry fence refuses by design — and
+ * that answer is wrong for a call whose wire is alive one generation on: the
+ * feed would stop for good (juspay/olai#770). So once the mark has passed what a
+ * call bound to, whatever it fails with is the supersession's transport error.
+ * A call whose mark has not moved fails with its own error, untouched.
+ *
  * Package-internal: not exported through any `@kolu/surface/*` subpath. It is
  * the following wire’s generation fence, not a public contract.
  */
@@ -45,9 +54,11 @@ export interface Supersession {
   /** The branded dispatch that enforces the fence.
    *
    *  `inner` is read PER CALL (so a dispatch that moves with the mark — a
-   *  following wire's generation — is fine). Each call binds to the current
-   *  mark. Both legs are `suspend`ed, so the reads happen when
-   *  the call RUNS, never when its lazy value was built.
+   *  following wire's generation — is fine). Each call reads the mark it binds
+   *  to BEFORE it reads that dispatch, and a failure that arrives once the mark
+   *  has passed that binding is the supersession's. Both legs are `suspend`ed,
+   *  so the reads happen when the call RUNS, never when its lazy value was
+   *  built.
    *
    *  Streams use `interruptWhen`, not `haltWhen`: a superseded subscription is
    *  parked ON a pull that will never complete, and `haltWhen` waits for the
@@ -105,6 +116,13 @@ export function supersession(): Supersession {
       });
     });
 
+  /** What a call bound at `bound` fails with: the supersession once the mark
+   *  has passed it, its own error otherwise. One rule for both legs. */
+  const failureOf =
+    (bound: number) =>
+    (error: unknown): unknown =>
+      mark > bound ? superseded(bound, mark) : error;
+
   return {
     advance: (notify) => {
       mark += 1;
@@ -123,13 +141,21 @@ export function supersession(): Supersession {
     wrap: (inner) =>
       brandHalfOpenDispatch({
         unary: (tag: string, payload: unknown) =>
-          Effect.suspend(() =>
-            Effect.raceFirst(inner().unary(tag, payload), guard(mark)),
-          ),
+          Effect.suspend(() => {
+            const bound = mark;
+            return Effect.raceFirst(
+              inner().unary(tag, payload),
+              guard(bound),
+            ).pipe(Effect.mapError(failureOf(bound)));
+          }),
         stream: (tag: string, payload: unknown) =>
-          Stream.suspend(() =>
-            Stream.interruptWhen(inner().stream(tag, payload), guard(mark)),
-          ),
+          Stream.suspend(() => {
+            const bound = mark;
+            return Stream.interruptWhen(
+              inner().stream(tag, payload),
+              guard(bound),
+            ).pipe(Stream.mapError(failureOf(bound)));
+          }),
       }),
   };
 }
