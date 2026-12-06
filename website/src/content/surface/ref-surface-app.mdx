@@ -693,10 +693,11 @@ conn.clients.kolu.cells.terminals.use();   // the arrival is on the map you hold
 
 `redial` re-uses every option this connection was dialled with: the `url` (thunk included), the heartbeat tuning, `extraGroups`, `onClientError` and the socket options. A consumer cannot drift them by re-spelling the call.
 
-- It owns the order. Every refusal the new roster earns is raised before anything is dialled, the replacement wire is dialled before the old one is given up, and the handover (adopt the wire, move the clients, re-fold the health) is synchronous.
-- A dial that throws costs you nothing: the connection is untouched and still on its current roster.
-- "Resolved" is the seam's own await, not an open socket. `connectSurfaces` hands back a connection whose wire may still be connecting, exactly as a first dial does.
-- A `dispose()` that lands while the dial is in flight is terminal and wins. The replacement wire is released and the redial rejects, rather than adopting a wire onto a connection the caller has already given up.
+- It owns the order. Every refusal the new roster earns is raised before anything is dialled. The replacement wire is dialled and waited for until it is open before the old one is given up, and the handover (adopt the wire, move the clients, re-fold the health) is synchronous.
+- While the replacement opens, the standing wire keeps serving: nothing in flight is failed and no status is published, so the readout stays `live` through a move. A replacement whose socket drops before it opens re-dials itself and is waited for again; there is no timer.
+- "Resolved" means the roster moved onto an open wire.
+- A dial that throws, or a replacement retired before it opens, costs you nothing: the replacement is released, the redial rejects, and the connection is untouched and still on its current roster.
+- A `dispose()` that lands while the dial is in flight, or while the replacement is opening, is terminal and wins. The replacement wire is released and the redial rejects, rather than adopting a wire onto a connection the caller has already given up.
 - A redial while another is in flight is refused, because this connection dials one wire at a time. A queue belongs to the caller that has two rosters in hand. A redial after `dispose` is refused too.
 - The returned value is this same connection, retyped to the roster it now carries. A binding still typed on the old roster keeps claiming departed keys exist, so re-bind through the result: `conn = await conn.redial(next)`.
 
@@ -728,9 +729,8 @@ It counts a usable connection being established, and only that:
 | | counts |
 | --- | --- |
 | a reconnect inside the current wire generation | ✔ |
-| a redial that lands on a connection — including the ordinary case where the replacement was already open, which the transport status has nothing to say about | ✔ |
-| a redial whose replacement is still `connecting` | ✔ when it opens, not when it is adopted |
-| a redial whose dial failed | ✘ — no new connection was established, and the one you had is the one you still have |
+| a redial that lands on a connection — the replacement is open when it is adopted, which the transport status has nothing to say about | ✔ |
+| a redial whose dial failed, or whose replacement was retired before it opened | ✘ — no new connection was established, and the one you had is the one you still have |
 
 - It reads 0 before the first connection, and is monotonic for the connection's whole life: it does not restart with the underlying link.
 - It is not a rebuild signal. Re-fetch what the connection itself answered, and leave the tree standing.

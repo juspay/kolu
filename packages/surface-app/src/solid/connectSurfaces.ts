@@ -62,6 +62,7 @@ import {
   type Surface,
   type SurfaceSpec,
 } from "@kolu/surface/define";
+import type { WireStatus } from "@kolu/surface/link";
 import {
   followingWire,
   type WireGeneration,
@@ -391,11 +392,12 @@ export interface SurfacesConnection<
    *  else on this connection will ever mention that.
    *
    *  Both edges count, and only these: a RECONNECT inside the wire's current
-   *  generation, and a REDIAL that lands on a connection — including the ordinary
-   *  case where the replacement was already open, which the transport status has
-   *  nothing to say about (it was `live` before and is `live` after). A redial
-   *  whose dial FAILED counts never: no new connection was established, and the
-   *  one you had is the one you still have.
+   *  generation, and a REDIAL that lands on a connection — whose replacement is
+   *  open when it is adopted, which the transport status has nothing to say
+   *  about (it was `live` before and is `live` after). A redial whose dial
+   *  FAILED, or whose replacement was retired before it opened, counts never: no
+   *  new connection was established, and the one you had is the one you still
+   *  have.
    *
    *  Not a rebuild signal. Re-fetch what the connection itself answered; leave
    *  the tree standing.
@@ -497,16 +499,21 @@ export interface SurfacesConnection<
    *  failure `connectSurfaces` itself exists to stop (juspay/kolu#2222).
    *
    *  And the ORDER: every refusal the new roster earns is raised BEFORE anything is
-   *  dialled, the replacement wire is dialled BEFORE the old one is given up, and
-   *  the handover itself — adopt the wire, move the clients, re-fold the health —
-   *  is synchronous. A dial that throws costs the caller nothing: the connection is
-   *  untouched and still on its current roster. ("Resolved" is this seam's own
-   *  await and not an OPEN socket — `connectSurfaces` hands back a connection whose
-   *  wire may still be connecting, exactly as a first dial does.)
+   *  dialled, the replacement wire is dialled and waited for until it is OPEN
+   *  before the old one is given up, and the handover itself — adopt the wire,
+   *  move the clients, re-fold the health — is synchronous. While the replacement
+   *  opens, the standing wire keeps serving: nothing in flight is failed and no
+   *  status is published, so a page never reads a connection between wires. A
+   *  replacement whose socket drops before it opens re-dials itself and is waited
+   *  for again. "Resolved" means the roster moved onto an open wire. A dial that
+   *  throws, or a replacement RETIRED before it opens, costs the caller nothing:
+   *  the replacement is released, this call rejects, and the connection is
+   *  untouched and still on its current roster.
    *
-   *  A `dispose()` landing while the dial is in flight is TERMINAL and wins: the
-   *  replacement wire is released and this call rejects, rather than adopting a
-   *  wire onto a connection the caller has already given up.
+   *  A `dispose()` landing while the dial is in flight, or while the replacement
+   *  is opening, is TERMINAL and wins: the replacement wire is released and this
+   *  call rejects, rather than adopting a wire onto a connection the caller has
+   *  already given up.
    *
    *  THE ROOT DOES NOT MOVE. Only the siblings are re-rostered: the root is the
    *  member on every serve this wire can reach, which is what makes it the
@@ -1031,6 +1038,39 @@ export async function connectSurfaces(
     const resumeLive = (): void => {
       if (stateNow() === "redialing") setState("live");
     };
+    /** Wakes {@link replacementSettles} while it waits, so a `dispose()` landing
+     *  in that wait is heard at once. One slot: a connection runs one redial at
+     *  a time. */
+    let wakeOpening: (() => void) | undefined;
+    /** WAIT FOR A REDIAL'S REPLACEMENT, before anything is handed over, and
+     *  answer its status: `open`; `retired` (a stale-process close — it will
+     *  never open); or whatever it is when the caller gives this connection up,
+     *  which wakes the wait. Whether the connection was given up is NOT
+     *  answered here: `redial` reads that itself after the await, in the same
+     *  synchronous stretch as the handover, so a `dispose()` landing between
+     *  this return and that read is still heard. A replacement that closes
+     *  before it opens re-dials itself (`closed`, then `connecting`), so any
+     *  other status is simply waited past. No timer: a replacement that never
+     *  opens is the same fact a first dial that never opens is, and the
+     *  watchdog on the standing wire still runs. */
+    const replacementSettles = async (
+      replacement: SurfaceSocket,
+    ): Promise<WireStatus> => {
+      for (;;) {
+        const status = replacement.link.wire.status();
+        if (status === "open" || status === "retired" || stateNow() === "gone")
+          return status;
+        await new Promise<void>((resolve) => {
+          const done = (): void => {
+            stop();
+            wakeOpening = undefined;
+            resolve();
+          };
+          const stop = replacement.link.wire.onStatus(done);
+          wakeOpening = done;
+        });
+      }
+    };
     // The wire's establishment count, as a Solid accessor — the fact is the
     // standing wire's (`followingWire.establishments`), and all this seam does is
     // give it the shape an app reads. Tracked like every other allocation: the
@@ -1189,7 +1229,8 @@ export async function connectSurfaces(
           // group and probe target replaced. A dial that throws leaves this
           // connection exactly as it was — nothing has been given up — so the
           // caller keeps a working wire on its current roster and hears the
-          // failure.
+          // failure. The dial resolves when the socket EXISTS, not when it is
+          // open; the wait below is what makes it usable.
           generation = await createSurfaceSocket({
             ...socketOptions,
             url: dialUrl,
@@ -1200,16 +1241,33 @@ export async function connectSurfaces(
           resumeLive();
           throw dialError;
         }
-        // A `dispose()` during the dial means the caller has GIVEN UP this
-        // connection — so the wire just dialled is one nobody holds. Release it
-        // and fail, rather than adopting it onto a connection whose clients and
-        // watchdog are already released.
+        // THE REPLACEMENT OPENS BEFORE ANYTHING IS HANDED OVER. Adopting a wire
+        // that is still connecting publishes `connecting` on the standing wire
+        // and closes the open socket the page is riding, so for the length of a
+        // handshake every reader of the connection sees it down — for a move
+        // that loses nothing. So the standing wire keeps serving while this
+        // waits.
+        const settled = await replacementSettles(generation);
+        // A `dispose()` during the dial or the wait means the caller has GIVEN UP
+        // this connection — so the wire just dialled is one nobody holds. Release
+        // it and fail, rather than adopting it onto a connection whose clients
+        // and watchdog are already released. Read HERE, after the await: from
+        // this line to the end of the handover nothing yields.
         if (stateNow() === "gone") {
           await generation.dispose();
           throw new Error(
             "connectSurfaces: this connection was disposed while `redial` was dialling — " +
               "the replacement wire has been released. A disposed connection takes no " +
               "new roster.",
+          );
+        }
+        if (settled === "retired") {
+          await generation.dispose();
+          resumeLive();
+          throw new Error(
+            "connectSurfaces: the replacement wire was retired before it opened — " +
+              "the server closed it as a stale process. It has been released, and this " +
+              "connection is still on its wire and its roster.",
           );
         }
         // THE HANDOVER, and every line of it is SYNCHRONOUS. There is no window in
@@ -1273,8 +1331,10 @@ export async function connectSurfaces(
       // looking correct. One list, two exits (`release` here, `unwind` below).
       dispose: async () => {
         // Terminal, and set BEFORE the release so an in-flight `redial` observing
-        // it after its dial knows the caller has given the connection up.
+        // it after its dial knows the caller has given the connection up — and
+        // one waiting for its replacement to open is woken to hear it.
         setState("gone");
+        wakeOpening?.();
         await allocations.release();
       },
     };
