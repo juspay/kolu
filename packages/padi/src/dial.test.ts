@@ -244,24 +244,61 @@ function gatePid(gatePath: string): number | undefined {
   }
 }
 
+/** Is this pid gone within `ms`? A daemon we signalled is not a gone daemon: a
+ *  SIGKILL'd process stays the kernel's for a moment, and a padi stopped with
+ *  SIGTERM tears sockets down on the way out. */
+async function pidGone(pid: number, ms: number): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (!isHolderLive(pid)) return true;
+    await sleep(100);
+  }
+  return !isHolderLive(pid);
+}
+
+/** Wait out a pid we signalled, and fail loud if it never leaves. The per-file
+ *  runtime root is removed in `afterAll`; a removal that races a daemon's socket
+ *  teardown raises ENOTEMPTY (`rmSync` walks a tree something is still changing).
+ *  Every signalled pid is waited out, so the root is quiescent before removal. */
+async function waitPidGone(
+  pid: number,
+  ms: number,
+  what: string,
+): Promise<void> {
+  if (await pidGone(pid, ms)) return;
+  throw new Error(
+    `${what} ${pid} was still alive ${ms}ms after it was signalled`,
+  );
+}
+
+/** Kill the detached kaval a padi spawned, and wait for it to be gone. The
+ *  kaval outlives padi by design (PTYs survive a padi restart), so its gate is
+ *  read after padi has exited and it is reaped on its own. */
+async function reapKaval(p: Padi): Promise<void> {
+  const kavalPid = gatePid(join(dirname(p.kavalSocket), "kaval.pid"));
+  if (kavalPid === undefined) return;
+  try {
+    process.kill(kavalPid, "SIGKILL");
+  } catch {
+    // Already gone — nothing to reap.
+  }
+  await waitPidGone(kavalPid, 10_000, "kaval");
+}
+
 /** Reap a padi AND the detached kaval it spawned (which outlives padi by design
  *  — the PTYs survive a padi restart). */
 async function reap(p: Padi): Promise<void> {
   p.child.kill("SIGTERM");
   await p.exited;
-  const kavalPid = gatePid(join(dirname(p.kavalSocket), "kaval.pid"));
-  if (kavalPid !== undefined) {
-    try {
-      process.kill(kavalPid, "SIGKILL");
-    } catch {
-      // Already gone — nothing to reap.
-    }
-  }
+  await reapKaval(p);
 }
 
 afterEach(async () => {
   for (const p of spawned.splice(0)) {
     if (p.child.exitCode === null) await reap(p);
+    // A padi that exited BY ITSELF (the drain arm, the bound-pid self-reap)
+    // left its kaval standing; the same wait applies.
+    else await reapKaval(p);
   }
 });
 
@@ -357,17 +394,33 @@ async function stdioClient(front: PadiStdioFront): Promise<Conn> {
 }
 
 /** Reap a stdio front AND the durable padi it fronted AND that padi's kaval — the
- *  front is a mere proxy, so killing it leaves the detached daemon standing. */
+ *  front is a mere proxy, so killing it leaves the detached daemon standing.
+ *  Every daemon signalled here is waited out: the runtime root is removed in
+ *  `afterAll`, and a removal that races a daemon's socket teardown is ENOTEMPTY
+ *  (see {@link waitPidGone}). The durable padi does not outlive its own SIGTERM,
+ *  so a padi that is still there is killed rather than left to race the removal. */
 async function reapStdioFront(front: PadiStdioFront): Promise<void> {
   front.child.kill("SIGTERM");
   await front.exited;
   const padiPid = gatePid(padiGatePath(front.socketPath));
-  if (padiPid !== undefined) {
+  if (padiPid !== undefined && isHolderLive(padiPid)) {
     try {
       process.kill(padiPid, "SIGTERM");
     } catch {
       // Already gone.
     }
+    if (isHolderLive(padiPid)) {
+      // The drain is bounded; a padi that outlives it is not leaving on its own,
+      // and the runtime root cannot be removed under it.
+      if (!(await pidGone(padiPid, 5_000))) {
+        try {
+          process.kill(padiPid, "SIGKILL");
+        } catch {
+          // Already gone.
+        }
+      }
+    }
+    await waitPidGone(padiPid, 10_000, "the durable padi");
   }
   const kavalPid = gatePid(join(dirname(front.kavalSocket), "kaval.pid"));
   if (kavalPid !== undefined) {
@@ -376,12 +429,15 @@ async function reapStdioFront(front: PadiStdioFront): Promise<void> {
     } catch {
       // Already gone.
     }
+    await waitPidGone(kavalPid, 10_000, "kaval");
   }
 }
 
 afterEach(async () => {
   for (const f of stdioFronts.splice(0)) {
-    if (f.child.exitCode === null) await reapStdioFront(f);
+    // A front that exited by itself (the detach test SIGTERMs it) still leaves
+    // the durable padi it fronted standing; reap it the same way.
+    await reapStdioFront(f);
   }
 });
 

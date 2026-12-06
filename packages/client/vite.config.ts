@@ -136,6 +136,15 @@ export default defineConfig(({ mode }) => ({
     allowedHosts: true,
     // Prevent browser from caching dev assets — stale modules cause subtle bugs on refresh.
     headers: { "Cache-Control": "no-store" },
+    // TRANSFORM THE APP'S OWN ENTRY BEFORE THE FIRST REQUEST. Vite discovers a
+    // dependency it did not scan for on the request that first reaches it; it then
+    // re-bundles and reloads, and every module the in-flight page still needs gets
+    // a `504 (Outdated Optimize Dep)` in between (ci::dev-smoke saw it once in 530
+    // runs). Warming the entry graph at server start moves that discovery before
+    // the page can load.
+    warmup: {
+      clientFiles: ["./src/index.tsx"],
+    },
     proxy: {
       "/api": `http://localhost:${serverPort}`,
       "/manifest.webmanifest": `http://localhost:${serverPort}`,
@@ -144,6 +153,16 @@ export default defineConfig(({ mode }) => ({
         ws: true,
       },
     },
+  },
+  // A DEPENDENCY REACHED ONLY FROM A LINKED WORKSPACE PACKAGE IS NOT IN THE COLD
+  // SCAN. `@corvu-next/tooltip` is served as source from outside this app's root,
+  // and `@floating-ui/dom` is imported only from inside it — reachable from that
+  // package's own `node_modules`, not this app's — so Vite first found it on the
+  // page's own request: it re-optimized and reloaded, and the modules the page was
+  // already asking for came back `504 (Outdated Optimize Dep)`. The `a > b` form
+  // resolves `b` from `a`'s directory, which is the only place it exists.
+  optimizeDeps: {
+    include: ["@corvu-next/tooltip > @floating-ui/dom"],
   },
   define: {
     __XTERM_VERSION__: JSON.stringify(xtermVersion),

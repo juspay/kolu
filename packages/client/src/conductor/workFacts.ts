@@ -133,17 +133,42 @@ export function readWorkFacts(
   // memo's `equals`, and a list in which none did keeps its own through the
   // join's — so a change to another work's membership, or to another
   // terminal's record, rebuilds nothing drawn from these lines.
-  const slots = createMemo(() => rows().map((_, at) => at), {
-    name: "workFacts.memberSlots",
-    equals: sameMembers,
-  });
+  const splits = new Map<string, MemberRef | null>();
+  const slots = createMemo(
+    () => {
+      const list = rows();
+      // A SPLIT IS A PURE VALUE OF ITS REF: drop the ones this list no longer
+      // names, so the cache below is what the work holds, not what it ever held.
+      const live = new Set(list.map((one) => one.terminal));
+      for (const ref of splits.keys()) if (!live.has(ref)) splits.delete(ref);
+      return list.map((_, at) => at);
+    },
+    {
+      name: "workFacts.memberSlots",
+      equals: sameMembers,
+    },
+  );
+  /** THE SAME TERMINAL KEEPS THE SAME SPLIT — a line rebuilt because its
+   *  terminal's record moved still hands `<Show when={one().split}>` the object
+   *  it already had. The gate is a memo over that value, and a fresh-but-equal
+   *  `{ host, id }` on four consecutive rebuilds is Solid's
+   *  UNSTABLE_MEMO_OUTPUT: the equality gate never closes, so every subscriber
+   *  re-runs and the e2e lane (which fails on the diagnostic) goes red for a
+   *  mark that only moved. */
+  const splitOf = (terminal: string): MemberRef | null => {
+    const kept = splits.get(terminal);
+    if (kept !== undefined) return kept;
+    const split = splitMemberRef(terminal);
+    splits.set(terminal, split);
+    return split;
+  };
   const members = foldEach(
     "workFacts.members",
     slots,
     (at): MemberLine | undefined => {
       const row = rows()[at];
       if (row === undefined) return undefined;
-      const split = splitMemberRef(row.terminal);
+      const split = splitOf(row.terminal);
       const standing =
         split === null
           ? undefined
