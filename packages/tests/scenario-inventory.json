@@ -14584,6 +14584,18 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "b34d5a43804e394487ecce803b1d24a70bbfb1b0"
+    },
+    {
+      "revisionId": "revision-f0a4a3df0a2531fa4f54",
+      "scenarioKey": "scenario-53766c893e986572efad",
+      "feature": "features/conductor-work.feature",
+      "scenario": "The board shows the works in every stage beside the agents at work",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "f6fc0f50b69b3e1ecf6e949bf601055c3654e329a471b4cb1ffe29c6c07f72ef",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "6e6fe01572a1e77e83d88b13db9869c28d3dc87f"
     }
   ]
 }

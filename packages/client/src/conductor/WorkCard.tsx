@@ -889,13 +889,17 @@ const WorkCard: Component<{
         },
       ]}
     >
-      {/* ONE PLACE CHOOSES THE FACE — the shape, and nothing else. */}
-      <Switch>
-        <Match when={props.shape === "line"}>{lineFace()}</Match>
-        <Match when={props.shape === "card"}>{boardFace()}</Match>
-        <Match when={props.shape === "needs"}>{needsFace()}</Match>
-        <Match when={props.shape === "picked"}>{pickedFace()}</Match>
-      </Switch>
+      {/* ONE PLACE CHOOSES THE FACE — the shape, and nothing else. The
+          wrapper is the face's own box, so a picture of it ends where its
+          content does. */}
+      <div data-testid="work-card-content">
+        <Switch>
+          <Match when={props.shape === "line"}>{lineFace()}</Match>
+          <Match when={props.shape === "card"}>{boardFace()}</Match>
+          <Match when={props.shape === "needs"}>{needsFace()}</Match>
+          <Match when={props.shape === "picked"}>{pickedFace()}</Match>
+        </Switch>
+      </div>
     </article>
   );
 };

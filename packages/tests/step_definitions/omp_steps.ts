@@ -30,7 +30,7 @@ import {
   OMP_REPORTS,
   type OmpFixture,
   ompMockPayload,
-  ompTranscriptPath,
+  mintOmpTranscriptPath,
   stageOmpPrompt,
   updateOmpFixture,
 } from "../support/agent-mock-omp.ts";
@@ -160,7 +160,7 @@ async function mockOmpSession(
 
   cleanup();
   mockCwd = fs.mkdtempSync(path.join(os.tmpdir(), `kolu-omp-${process.pid}-`));
-  mockFixture = ompTranscriptPath({ ompDir, cwd: mockCwd });
+  mockFixture = mintOmpTranscriptPath({ ompDir, cwd: mockCwd });
   mockStagePath = path.join(mockCwd, "omp-session-pending.jsonl");
   if (state) stageOmpPrompt(mockStagePath, state);
 

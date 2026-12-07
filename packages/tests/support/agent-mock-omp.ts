@@ -97,9 +97,11 @@ export function ompSessionDirName(cwd: string): string {
   return `--${canonicalCwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
 }
 
-/** The transcript path a real `omp` launched in `cwd` would write, plus the
- *  session id its filename carries. Nothing is created. */
-export function ompTranscriptPath(opts: {
+/** MINT A SESSION a real `omp` launched in `cwd` would write: a fresh id and
+ *  transcript path on each call (a scenario can hold several sessions at
+ *  once), plus the session id the filename carries. Nothing is created —
+ *  the fake process writes the file when it is prompted. */
+export function mintOmpTranscriptPath(opts: {
   ompDir: string;
   cwd: string;
 }): OmpFixture {

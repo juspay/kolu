@@ -930,6 +930,71 @@ describe("where it stands", () => {
     expect(line.quiet).toBe(false);
   });
 
+  describe("the clock's last working-to-not-working move", () => {
+    const at = (minute: number): string =>
+      new Date(
+        Date.parse("2026-01-01T09:00:00.000Z") + minute * 60_000,
+      ).toISOString();
+    const on = (
+      kind: "stopped" | "asking" | "asleep" | "exited" | "cut-off" | "left",
+      terminal: string,
+      minute: number,
+    ): WorkEvent =>
+      event({
+        kind,
+        about: aboutMember(terminal),
+        at: at(minute),
+        why: { kind: "none" },
+      } as never) as WorkEvent;
+    const back = (
+      kind: "ready" | "resumed" | "told" | "joined",
+      terminal: string,
+      minute: number,
+    ): WorkEvent =>
+      event({
+        kind,
+        about: aboutMember(terminal),
+        at: at(minute),
+      } as never) as WorkEvent;
+    const idle = (events: ReadonlyArray<WorkEvent>): string => {
+      const line = standingLine(
+        planning(events),
+        Option.none(),
+        live(staged("build"), [member({ level: "stopped" })]),
+      );
+      expect(line.lead).toBe("Nobody working");
+      return line.since;
+    };
+
+    it("counts a stop, and a sleep after it does not move the clock", () => {
+      expect(
+        idle([on("stopped", "local/a", 10), on("asleep", "local/a", 50)]),
+      ).toBe(at(10));
+    });
+
+    it("counts a stop, and a cut-off after it does not move the clock", () => {
+      expect(
+        idle([
+          on("stopped", "local/a", 10),
+          on("cut-off", "local/a", 50),
+          back("ready", "local/a", 60),
+        ]),
+      ).toBe(at(10));
+    });
+
+    it("counts a cut-off that lands while the terminal is working", () => {
+      expect(
+        idle([back("ready", "local/a", 5), on("cut-off", "local/a", 50)]),
+      ).toBe(at(50));
+    });
+
+    it("counts an agent that stops to ask", () => {
+      expect(
+        idle([back("ready", "local/a", 5), on("asking", "local/a", 50)]),
+      ).toBe(at(50));
+    });
+  });
+
   it("says Nobody working for a work with no members at all", () => {
     const line = standingLine(
       planning(),

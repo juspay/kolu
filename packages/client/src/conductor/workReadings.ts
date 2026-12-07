@@ -816,26 +816,66 @@ const AT_WORK: ReadonlySet<ConductorReadingLevel> = new Set([
   "resuming",
 ]);
 
-/** THE KINDS OF EVENT THAT END A STRETCH OF AGENT WORK — an agent stopped,
- *  exited, slept, was cut off, or the terminal left. */
-const AGENT_STOPPED: ReadonlySet<WorkEvent["kind"]> = new Set([
+/** A STOP OR AN ASK ALWAYS COUNTS: an agent only stops or asks after it has
+ *  been working. */
+const REST_THEIR_TURN: ReadonlySet<WorkEvent["kind"]> = new Set([
   "stopped",
-  "exited",
+  "asking",
+]);
+
+/** ... AND THESE COUNT ONLY WHEN THE TERMINAL WAS STILL WORKING. Going to
+ *  sleep, exiting, being cut off or leaving after the agent had already
+ *  stopped says nothing about when the work stopped — the agent stopped
+ *  earlier. */
+const REST_IF_WORKING: ReadonlySet<WorkEvent["kind"]> = new Set([
   "asleep",
+  "exited",
   "cut-off",
   "left",
 ]);
 
-/** WHEN AN AGENT LAST STOPPED, off the work's OWN TIMELINE — the one clock
- *  that outlives a kolu restart and a terminal going to sleep. None when no
- *  agent has ever stopped on it. */
+/** THE EVENTS THAT PUT A TERMINAL BACK TO WORK, clearing "already stopped":
+ *  it was started, came up, was told something by the Conductor, or came
+ *  back. */
+const BACK_TO_WORK: ReadonlySet<WorkEvent["kind"]> = new Set([
+  "joined",
+  "ready",
+  "told",
+  "resumed",
+]);
+
+/** WHEN THE WORK LAST STOPPED, off the work's OWN TIMELINE — the last time
+ *  any of its terminals went from working to not working, which is the one
+ *  clock that outlives a kolu restart and a terminal being put to sleep.
+ *  None when no agent has ever stopped on it.
+ *
+ *  A terminal that has already stopped and is then put to sleep, exited, cut
+ *  off or left is not a second stop: the clock stays at the stop. Being
+ *  started, coming up, being told something or coming back makes the next
+ *  such ending a stop again. */
 export const lastStoppedAt = (work: Work): Option.Option<string> => {
-  for (let index = work.events.length - 1; index >= 0; index -= 1) {
-    const event = work.events[index];
-    if (event !== undefined && AGENT_STOPPED.has(event.kind))
-      return Option.some(event.at);
+  const stopped = new Set<string>();
+  let last: string | undefined;
+  const count = (at: string): void => {
+    if (last === undefined || Date.parse(at) > Date.parse(last)) last = at;
+  };
+  for (const event of work.events) {
+    const terminal =
+      event.about.kind === "member" ? event.about.terminal : undefined;
+    if (terminal === undefined) continue;
+    if (REST_THEIR_TURN.has(event.kind)) {
+      stopped.add(terminal);
+      count(event.at);
+    } else if (REST_IF_WORKING.has(event.kind)) {
+      // A terminal already stopped stays stopped: a sleep is not a stop.
+      if (stopped.has(terminal)) continue;
+      stopped.add(terminal);
+      count(event.at);
+    } else if (BACK_TO_WORK.has(event.kind)) {
+      stopped.delete(terminal);
+    }
   }
-  return Option.none();
+  return Option.fromUndefinedOr(last);
 };
 
 /** THE MEMBER THE AGENTS' WORDS ARE ABOUT: the one at work, else the first

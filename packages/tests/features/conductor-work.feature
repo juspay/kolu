@@ -539,6 +539,8 @@ Feature: A piece of work is a stored thing
 
   @mobile
   Scenario: On a phone the board stacks into one list
+    # ONE WORK, so one drawn column: the step must prove the board's shape,
+    # not that a single column shares its own edge.
     Given a repo for the work
     When I ask the conductor to open the work "stack the board"
     And I answer the work's question with "hand-over" in the chat
@@ -710,6 +712,10 @@ Feature: A piece of work is a stored thing
     And the implementor's agent stops
     Then the work's status line should say "Nobody working"
     And the work should be in the "build" column
+    # A WORK THAT NEEDS YOU, above the board: its setup question is still
+    # open, so the card waits for you with its form.
+    When I ask the conductor to open the work "Answer my setup questions"
+    Then the work should be waiting on you
     # FIXING CHECKS, with its own pull request number.
     When I ask the conductor to open the work "Tighten the parser"
     And I answer the work's question with "hand-over" in the chat
@@ -720,6 +726,9 @@ Feature: A piece of work is a stored thing
     Then the work's status line should say "Fixing checks · 1 failing"
     And the work should be in the "build" column
     When I open the work column
+    # A DESK THAT FITS FOUR COLUMNS: at the evidence run's dense 1280 the
+    # works' own width stacks them, and the picture must show the board.
+    And I resize the viewport to 1600x1000
     And I click the settings button
     Then the settings popover should be visible
     When I click the "light" color scheme button
@@ -735,10 +744,12 @@ Feature: A piece of work is a stored thing
     Then I capture the conductor's "work column" as "board-phone"
     # THE OPENED WORK, cropped to the card itself: the shot starts at the
     # card's own top edge, so no label from the pane around it is in frame.
-    When I resize the viewport to 1280x800
+    # TALL ENOUGH FOR THE WHOLE CARD: the picked pane scrolls, and a still of
+    # a card taller than its pane carries a blank band under the content.
+    When I resize the viewport to 1280x1100
     And I open the work card
     # DETAILS IN FRONT: a live terminal would show the shell it was started
     # from, and no picture of a real machine leaves this repository.
     And I show the work's details
-    Then I capture the conductor's "work card" as "picked-failing"
+    Then I capture the conductor's "work card content" as "picked-failing"
     And there should be no page errors

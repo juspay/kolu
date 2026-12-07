@@ -5955,3 +5955,16 @@ retirements:
       file: packages/tests/features/conductor-work.feature
       symbol: "Scenario: A work whose agents have all stopped says Nobody working"
       test: "The same stop and the same words. The scenario now also reads the card's clock: it says it counts from the last stop and shows a duration in seconds, not a stale reading."
+  - id: revise-4e76738889209dfa9729
+    revisionId: revision-4e76738889209dfa9729
+    action: revised
+    status: landed
+    promise: The board shows the works in every stage beside the agents at work
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-f0a4a3df0a2531fa4f54]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: The board shows the works in every stage beside the agents at work"
+      test: "The same board and the same assertions. The scenario adds one work waiting on you above it and takes its stills at a desk wide enough for the four columns, then opens the failing work on a viewport tall enough for its whole card."

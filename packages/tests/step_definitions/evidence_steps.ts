@@ -40,6 +40,10 @@ const REGION: Record<string, string> = {
   "decided for you": '[data-testid="decided-for-you"]',
   "conductor tab": '[data-testid="conductor-tab"]',
   "work card": '[data-testid="works-picked"] [data-testid="work-card"]',
+  // THE CARD'S OWN BOX: the picked card can stretch to its pane, and a still
+  // of the stretched box carries an empty band under the content.
+  "work card content":
+    '[data-testid="works-picked"] [data-testid="work-card-content"]',
   // A QUESTION, by the face that drew it — the form itself is what changed,
   // not the card or the chat around it.
   "card question": '[data-testid="work-question"][data-from="card"]',

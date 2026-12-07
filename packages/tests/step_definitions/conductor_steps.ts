@@ -21,7 +21,7 @@ import { After, Given, Then, When } from "@cucumber/cucumber";
 import type { Locator } from "playwright";
 import {
   ompMockPayload,
-  ompTranscriptPath,
+  mintOmpTranscriptPath,
   appendOmpTodoList,
   stageOmpPrompt,
   updateOmpFixture,
@@ -2253,7 +2253,7 @@ When(
     // The directory is the work's repository too: the harness makes it one,
     // and the fixture conductor opens what it is given.
     run("git", ["init", "-q", "-b", "main"], conductorAgentCwd);
-    const fixture = ompTranscriptPath({ ompDir, cwd: conductorAgentCwd });
+    const fixture = mintOmpTranscriptPath({ ompDir, cwd: conductorAgentCwd });
     const stagePath = path.join(conductorAgentCwd, "omp-session-pending.jsonl");
     // What its FIRST prompt writes: a session already thinking, which is what
     // a real omp's first prompt leaves on disk — so `agent_say`'s "did it
@@ -3724,7 +3724,7 @@ When(
     const ompDir = process.env.KOLU_OMP_DIR;
     if (!ompDir) throw new Error("KOLU_OMP_DIR must be set");
     const repo = workRepo(this);
-    const fixture = ompTranscriptPath({ ompDir, cwd: repo });
+    const fixture = mintOmpTranscriptPath({ ompDir, cwd: repo });
     agentSessions.set("implementor", fixture);
     // The program only has to be somewhere the repo is not, so the worktree
     // stays the work's own files: beside the relay, in the fixture's own
@@ -3757,7 +3757,7 @@ async function runPlannerIn(world: KoluWorld, repo: string): Promise<void> {
   if (!bin) throw new Error("KOLU_FAKE_OMP_BIN must be set");
   const ompDir = process.env.KOLU_OMP_DIR;
   if (!ompDir) throw new Error("KOLU_OMP_DIR must be set");
-  const beside = ompTranscriptPath({ ompDir, cwd: repo });
+  const beside = mintOmpTranscriptPath({ ompDir, cwd: repo });
   // ITS OWN SESSION FILE, and its own id in the name: a worktree can hold a
   // planner and an implementor, and one scenario several of each.
   const fixture = {
@@ -5412,23 +5412,58 @@ Then(
 );
 
 /** THE BOARD IS ONE LIST when the works' own width is too narrow for four
- *  columns: every column drawn starts at the same left edge, and an empty
- *  column is not drawn at all (it would be a box of "Nothing here."). */
+ *  columns.
+ *
+ *  IT MEASURES THE COLUMNS THAT ARE DRAWN, not every column element: an empty
+ *  column is deliberately not drawn when the board is stacked, and a
+ *  `display: none` box measures at 0, which is what made the old left-edge
+ *  test read "0, 16, 0, 0". And it checks a fact only a stacked board has:
+ *  the grid has ONE track and each drawn column fills it. Four columns side
+ *  by side have four tracks and columns a quarter as wide, so one drawn
+ *  column cannot pass this by default. */
 Then("the board should stack into one list", async function (this: KoluWorld) {
   await showWorkColumn(this);
-  const lefts = await this.page
-    .locator(`${WORK_COLUMN} [data-testid="board-column"]`)
-    .evaluateAll((columns) =>
-      columns.map((column) => Math.round(column.getBoundingClientRect().left)),
-    );
+  const drawn = this.page.locator(
+    `${WORK_COLUMN} [data-testid="board-column"]`,
+  );
+  await drawn.first().waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+  const board = await drawn.first().evaluate((one) => {
+    const grid = one.parentElement;
+    if (grid === null) throw new Error("a board column has no grid around it");
+    const box = grid.getBoundingClientRect();
+    const columns = Array.from(
+      grid.querySelectorAll<HTMLElement>('[data-testid="board-column"]'),
+    )
+      .map((column) => {
+        const rect = column.getBoundingClientRect();
+        return { width: Math.round(rect.width), left: Math.round(rect.left) };
+      })
+      // A column the board did not draw has no box at all.
+      .filter((column) => column.width > 0);
+    return {
+      width: Math.round(box.width),
+      tracks: getComputedStyle(grid)
+        .gridTemplateColumns.split(/\s+/)
+        .filter((track) => track !== "").length,
+      columns,
+    };
+  });
   assert.ok(
-    lefts.length > 0,
+    board.columns.length > 0,
     "the board drew no columns, and the works have nowhere to stand",
   );
   assert.equal(
-    new Set(lefts).size,
+    board.tracks,
     1,
-    `the columns do not stack: their left edges are ${lefts.join(", ")}`,
+    `the board's grid has ${board.tracks} column tracks, so it is not stacked`,
+  );
+  const spread = board.columns
+    .filter((column) => Math.abs(column.width - board.width) > 2)
+    .map((column) => `${column.width}px`);
+  assert.equal(
+    spread.length,
+    0,
+    `drawn columns do not fill the stacked board (${board.width}px): ${spread.join(", ")}`,
   );
 });
 
