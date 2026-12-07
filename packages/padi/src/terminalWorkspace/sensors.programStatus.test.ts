@@ -61,6 +61,7 @@ const WORKING: readonly ProgramStatusRecord[] = [
 const programStatus: NonNullable<
   AgentAdapter<number, AgentInfoShape>["programStatus"]
 > = {
+  app: "fake",
   apply: (info, records) =>
     records.some((r) => r.id === null && r.state === "blocked") &&
     info.state === "tool_use"

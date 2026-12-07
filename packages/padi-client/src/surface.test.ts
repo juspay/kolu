@@ -202,7 +202,9 @@ describe("padiSurface contract", () => {
     // an emitted union: a minor.
     // 7.20 ADDS `git.worktreeRetire` — a member added, the `pullRequest`
     // class: a minor.
-    expect(PADI_SURFACE_VERSION).toBe("7.20");
+    // 7.21 ADDS `program` to the active arm, decoding to `null` when an
+    // older padi omits it — a field on an emitted value: a minor.
+    expect(PADI_SURFACE_VERSION).toBe("7.21");
     expect(DEFAULT_PADI_VERSION.contractVersion).toBe(PADI_SURFACE_VERSION);
     expect(
       Schema.decodeUnknownSync(PadiVersionSchema)(DEFAULT_PADI_VERSION),

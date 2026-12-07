@@ -100,6 +100,13 @@ const APP = SEGMENT;
  *  leading zero, no fraction. Anything else is treated as absent. */
 const PROGRESS = /^(?:100|[1-9]?[0-9])$/;
 
+/** Is `name` an `app` a report can carry (`[A-Za-z0-9_.+-]{1,32}`)? A name
+ *  outside it can never match a record, so an agent that declared one would
+ *  read nothing and claim nothing. */
+export function isProgramStatusApp(name: string): boolean {
+  return APP.test(name);
+}
+
 /** `OSC 7501 ;` and the longest terminator, around the text a handler sees. */
 const SEQUENCE_OVERHEAD = "\x1b]7501;".length + "\x1b\\".length;
 const MAX_SEQUENCE_BYTES = 4096;

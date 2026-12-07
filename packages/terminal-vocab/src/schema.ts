@@ -720,7 +720,11 @@ export type TerminalEvent =
   | { kind: "foreground"; foreground: Foreground | null }
   | { kind: "agent"; agent: Known<AgentObservation | null> }
   | { kind: "ports"; ports: TerminalPorts }
-  | { kind: "grid"; grid: TerminalGrid };
+  | { kind: "grid"; grid: TerminalGrid }
+  /** The terminal's main Program Status record as a PROGRAM (a name no known
+   *  agent reports under), or `null`. The fold applies it only while no agent
+   *  is detected — see `foldSnapshot`. */
+  | { kind: "program"; program: TerminalProgram | null };
 
 /** A fresh terminal's initial `TerminalSnapshot`: spawn-time cwd, everything else at
  *  its "not yet resolved" seed (git unresolved, PR pending, no agent, no foreground, no

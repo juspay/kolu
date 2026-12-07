@@ -936,8 +936,20 @@ export * from "./transcriptSchema.ts";
  *  fails the minor rule and drains it first, and an older binder against a
  *  newer padi is build-mismatched and drained by the build axis, so no client
  *  schema without the literal ever reads a status that carries it. kaval and
- *  its contract are untouched. */
-export const PADI_SURFACE_VERSION = "7.20";
+ *  its contract are untouched.
+ *
+ *  7.21 (additive · minor) — A PROGRAM THAT IS NOT AN AGENT SAYS HOW IT IS.
+ *  The ACTIVE arm gains `program`: the terminal's main Program Status record
+ *  (OSC 7501, from kaval's 9.3 `programStatus` stream) when no agent is
+ *  detected there and the record's name is not one a known agent reports
+ *  under — its state, kind, name, cleaned message and progress — or `null`.
+ *  It is a live fact, so the sleeping and parked arms and every saved session
+ *  are untouched. The `urgency` lists now fold it in: a blocked or failed
+ *  program is in `awaitingIds`, a working one in `workingIds`, a done one in
+ *  `finishedIds`. A new field on an emitted value with a decoding default —
+ *  the 7.12 / 7.16 class, the rolling-deploy precedent of `finishedIds`: a
+ *  7.20 padi's record omits the key and reads as "no program". */
+export const PADI_SURFACE_VERSION = "7.21";
 
 /** The `version` cell payload — padi's self-declared surface contract version. */
 export const PadiVersionSchema = Schema.Struct({
@@ -1358,8 +1370,11 @@ export function tileTerminalOf(
  *  carried on the wire. */
 export const PadiUrgencySchema = Schema.Struct({
   /** The ids of the terminals whose agent is awaiting the user
-   *  (`awaiting_user`) — for a badge deep-link to focus one, and for the badge
-   *  COUNT (`.length`), read at the consumer, never duplicated here. */
+   *  (`awaiting_user`) — or, with no agent, whose program reports `blocked`
+   *  or `error` (`attentionClass`; the other lists take a program the same
+   *  way: `working` here is working, `done` is finished) — for a badge
+   *  deep-link to focus one, and for the badge COUNT (`.length`), read at the
+   *  consumer, never duplicated here. */
   awaitingIds: Schema.Array(TerminalIdSchema),
   /** The ids of the terminals whose agent just FINISHED its turn and is idling
    *  (`waiting`) — the other half of the attention model. Carried so the ONE

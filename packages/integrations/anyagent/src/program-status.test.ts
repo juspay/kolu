@@ -1,6 +1,9 @@
-import type { ProgramStatusRecord } from "@kolu/terminal-protocol/programStatus";
+import {
+  onShellPrompt,
+  type ProgramStatusRecord,
+} from "@kolu/terminal-protocol/programStatus";
 import { describe, expect, it } from "vitest";
-import { programStatusReading } from "./program-status.ts";
+import { programStatusApps, programStatusReading } from "./program-status.ts";
 
 type State =
   | "thinking"
@@ -155,5 +158,55 @@ describe("programStatusReading", () => {
         root("working"),
       ]),
     ).toBe(before);
+  });
+});
+
+describe("a failed report the next prompt ends — the one change for a known agent", () => {
+  it("with the failed record gone, every state reads as the transcript says: the reading returns its input", () => {
+    // An agent that died leaving `error` on file: the next shell prompt now
+    // removes it, so the next agent of the same kind reads its own transcript.
+    const records = onShellPrompt([root("error")]);
+    expect(records).toEqual([]);
+    for (const state of STATES) {
+      const before = info(state);
+      expect(reading.apply(before, records), state).toBe(before);
+    }
+  });
+
+  it("before this build the leftover held a working agent at rest — the exception, stated", () => {
+    expect(reading.apply(info("thinking"), [root("error")]).state).toBe(
+      "waiting",
+    );
+  });
+
+  it("a done leftover still stands past the prompt, as before", () => {
+    expect(onShellPrompt([root("done")])).toEqual([root("done")]);
+  });
+});
+
+describe("programStatusApps — the names known agents report under", () => {
+  it("collects each reading's declared name, skipping an agent with none", () => {
+    expect([
+      ...programStatusApps([
+        { kind: "a", programStatus: reading },
+        { kind: "b" },
+        { kind: "c", programStatus: programStatusReading<TestInfo>("other") },
+      ]),
+    ]).toEqual(["test-agent", "other"]);
+  });
+
+  it("fails for an agent that declares a reading without a name a report can carry", () => {
+    const unnamed = { apply: reading.apply } as unknown as {
+      readonly app: string;
+    };
+    expect(() =>
+      programStatusApps([{ kind: "nameless", programStatus: unnamed }]),
+    ).toThrow(/nameless/);
+    expect(() =>
+      programStatusApps([{ kind: "empty", programStatus: { app: "" } }]),
+    ).toThrow(/empty/);
+    expect(() =>
+      programStatusApps([{ kind: "spaced", programStatus: { app: "my app" } }]),
+    ).toThrow(/spaced/);
   });
 });
