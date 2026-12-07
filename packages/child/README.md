@@ -41,6 +41,13 @@ the command its own POSIX group, so `stop()` reaches the CLI an adapter spawned
 in turn — the thing holding a credential store open. Ordinary callers keep the
 single-process behaviour.
 
+**A process group ends with whoever started it.** Its own group is also out of
+reach of everything that ends its spawner (a Ctrl-C, a runner killing its own
+group, a crash, a `kill -9`), so `start` ties it: a `/bin/sh` watcher, a child
+of the spawner, reads a pipe only the spawner holds and sends the group
+SIGTERM when that pipe ends — which the kernel does the moment the spawner is
+gone, however it went. The watcher is ended once the group's leader closes.
+
 ## Who depends on it
 
 In kolu, [`@kolu/acp-client`](../acp-client) — the ACP adapter it runs, the
@@ -66,6 +73,9 @@ in the other repository's build.
   signal that reaches only zombies with EPERM, not ESRCH. `kill` takes that as
   done once the leader's exit is seen, otherwise asks the leader by pid; a
   leader that refuses too is an EPERM that is thrown.
+- **A group never outlives its spawner.** The watcher is the spawner's own
+  child, and the pipe's end-of-file is the only cue: no poll, no clock, no pid
+  read back after its owner is gone.
 - **No dependency arrives here.** A sibling or a runtime library would put a
   package between a caller and the ability to start a process.
 

@@ -8,6 +8,8 @@
  * gone. Both are asserted here, against processes this host actually starts.
  */
 
+import { once } from "node:events";
+import { createInterface } from "node:readline";
 import { expect, test, vi } from "vitest";
 
 import { Hung, run, start } from "./child.ts";
@@ -222,6 +224,45 @@ test("run throws Hung on a hang, with what the child said", async () => {
     if (!(cause instanceof Hung)) return;
     expect(cause.said).toContain("working");
     expect(cause.message).toContain("did not finish");
+  }
+});
+
+test("a process group ends when the process that started it is killed outright", async () => {
+  // A spawner — standing in for a test worker or a server — starts a group
+  // whose member writes into the very pipe the spawner's own stdout is. This
+  // test holds the read end, so the pipe ends only once EVERY writer is gone:
+  // the spawner, and the member it left behind.
+  const childTs = new URL("./child.ts", import.meta.url).href;
+  const spawner = start(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { start } from ${JSON.stringify(childTs)};
+       const member = start(process.execPath, ["-e", "setInterval(() => {}, 1000)"],
+         { processGroup: true, stdio: ["ignore", "inherit", "ignore"] });
+       process.stdout.write(member.pid + "\\n");
+       setInterval(() => {}, 1000);`,
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  const [line] = (await once(
+    createInterface({ input: spawner.stdout! }),
+    "line",
+  )) as [string];
+  const member = Number(line);
+  expect(Number.isInteger(member)).toBe(true);
+
+  // SIGKILL: no handler, no `exit` listener, no clean-up of its own runs.
+  spawner.kill("SIGKILL");
+  // `closed` is the spawner gone AND its stdout drained — and that pipe ends
+  // only once the member is gone too. `wait`'s clock is only the hang detector:
+  // a broken tie throws here, after ending the member it left behind.
+  try {
+    await spawner.wait(10_000, "the spawner's group outlived it");
+  } catch (cause) {
+    process.kill(member, "SIGKILL");
+    throw cause;
   }
 });
 

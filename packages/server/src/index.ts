@@ -37,9 +37,15 @@ import {
   projectConnection,
   sessionConnection,
 } from "@kolu/surface-remote/connection";
+import {
+  type ProcessIdentity,
+  runTieFromEnv,
+  watchRun,
+} from "@kolu/surface-daemon";
 import { Cause, Effect, Layer, Option, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
 import { discoverKavalDaemons, legacyKavalSocketPath } from "kaval";
+import { processIdentityFromEnv } from "osfacts-client";
 import { agentDiagnostics } from "kolu-agents";
 import { decodeHostKey, encodeHostKey } from "kolu-common/hostKey";
 import {
@@ -257,24 +263,25 @@ export async function bootKoluWeb(flags: KoluBootFlags): Promise<void> {
   // would spawn a second set beside them. (The same ordering padi's
   // `serveDaemonSurfaces.close` had, carried over with the hosting.)
   let shuttingDown = false;
+  const shutDown = (why: Record<string, unknown>): void => {
+    // A second signal while the first teardown is in flight must not start a
+    // second one — the dispose is idempotent, but a double `process.exit`
+    // would cut the first one off mid-write.
+    if (shuttingDown) return;
+    shuttingDown = true;
+    log.info(why, "shutting down");
+    void (async () => {
+      // The watch first: its subscriptions are what could still start a turn,
+      // and a wake delivered into a conversation that is being disposed is a
+      // row written to a file the next boot reads as unfinished business.
+      await conductorWatcher?.dispose();
+      await disposeServerConductor();
+      releaseLocalSupervisor?.();
+      process.exit(0);
+    })();
+  };
   for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
-    process.on(sig, () => {
-      // A second signal while the first teardown is in flight must not start a
-      // second one — the dispose is idempotent, but a double `process.exit`
-      // would cut the first one off mid-write.
-      if (shuttingDown) return;
-      shuttingDown = true;
-      log.info({ signal: sig }, "shutting down");
-      void (async () => {
-        // The watch first: its subscriptions are what could still start a turn,
-        // and a wake delivered into a conversation that is being disposed is a
-        // row written to a file the next boot reads as unfinished business.
-        await conductorWatcher?.dispose();
-        await disposeServerConductor();
-        releaseLocalSupervisor?.();
-        process.exit(0);
-      })();
-    });
+    process.on(sig, () => shutDown({ signal: sig }));
   }
   process.on("uncaughtException", (err) => {
     log.fatal({ err }, "uncaught exception");
@@ -293,6 +300,23 @@ export async function bootKoluWeb(flags: KoluBootFlags): Promise<void> {
     );
     process.exit(1);
   });
+
+  // --- The run tie ---
+  // A server started FOR a run — an e2e worker, a dev session, an evidence
+  // capture — names that run in `KOLU_DAEMON_BIND_PID`, and ends when the run
+  // does, through the same teardown a signal takes. Without it a run cut short
+  // (its runner killed before its own clean-up ran) left this server listening
+  // and redialling its helpers indefinitely. Reading the tie PINS it to the run's
+  // identity in this process's env, BEFORE the padi binding below forwards it,
+  // so every padi this server spawns names the run exactly. Absent for the
+  // installed service: it has no run, and stays up until it is told to stop.
+  const readProcessIdentity = (pid: number): ProcessIdentity | undefined =>
+    processIdentityFromEnv("KOLU_OSFACTS_BIN", pid);
+  const run = runTieFromEnv(readProcessIdentity);
+  if (run !== undefined)
+    watchRun(run, readProcessIdentity, () =>
+      shutDown({ run, reason: "the run this server was started for is gone" }),
+    );
 
   // ─────────────────────────────────────────────────────────────────────────────
   // ASYNC BOOT — bind the padi PROCESS, re-serve its surface, assemble the router.

@@ -162,13 +162,15 @@ export function daemonEnv(
   env.KOLU_PADI_STATE_DIR = resolvedStateRoot;
   if (process.env.KOLU_KAVAL_SPAWN)
     env.KOLU_KAVAL_SPAWN = process.env.KOLU_KAVAL_SPAWN;
-  // Forward the run-bind pid so a harness/smoke-spawned padi binds its lifetime to
-  // the run (dies with it, never outlives it) — and padi's OWN kaval driver forwards
-  // it one hop further. UNSET in production → padi stays `forever`. Forward every
-  // DEFINED value (including an empty one from a broken expansion) so it propagates
-  // to padi and crashes there via `daemonLifetimeFromEnv`'s fail-fast, never silently
-  // dropped mid-hop back to `forever`. The exact twin of the KOLU_KAVAL_SPAWN forward
-  // above, not a new knob class.
+  // Forward the run tie so a harness/smoke-spawned padi binds its lifetime to the
+  // run (dies with it, never outlives it) — and padi's OWN kaval driver forwards it
+  // one hop further. The server's boot has PINNED it (`<pid>:<startUnixUs>`, see
+  // `bootKoluWeb`), so a padi spawned or respawned at any later moment names the run
+  // exactly, never a bare pid the kernel may have reused. UNSET in production → padi
+  // stays `forever`. Forward every DEFINED value (including an empty one from a
+  // broken expansion) so it propagates to padi and crashes there, never silently
+  // dropped mid-hop back to `forever`. The exact twin of the KOLU_KAVAL_SPAWN
+  // forward above, not a new knob class.
   if (process.env[DAEMON_BIND_PID_ENV] !== undefined)
     env[DAEMON_BIND_PID_ENV] = process.env[DAEMON_BIND_PID_ENV];
   // Carry the effective log level to padi's pino domain logger across the unit's env
@@ -776,7 +778,7 @@ export function ensurePadiBindingWith(
       // no matter which dial discovers it. Same ENOENT-only proof as the daemon
       // side (`anchorGone`, single-sourced in `@kolu/surface-daemon`). A deletion
       // landing in the check→spawn window is a DOCUMENTED RESIDUAL, not
-      // engineered around (the `boundToPid` pid-reuse stance): the spawned padi
+      // engineered around: the spawned padi
       // recreates the dir, its own anchor poll reaps it within two ticks, and the
       // reconnect dial that follows lands back here — one bounded extra cycle,
       // never a leaked class.
