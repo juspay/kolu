@@ -607,6 +607,27 @@ export const ConductorReadingLevelSchema = Schema.Literals([
 ]);
 export type ConductorReadingLevel = typeof ConductorReadingLevelSchema.Type;
 
+/** The program states that WAKE the Conductor — the three a program that is
+ *  not an agent can put a terminal in a list with: `blocked` and `error` file
+ *  it under asking, `done` under finished. `working` and `idle` never ring. */
+export const ConductorWakeProgramStateSchema = Schema.Literals([
+  "blocked",
+  "error",
+  "done",
+]);
+export type ConductorWakeProgramState =
+  typeof ConductorWakeProgramStateSchema.Type;
+
+/** A PROGRAM THAT IS NOT AN AGENT, as a wake names it: the name it reports
+ *  under (`null` for a report that names none) and the state that rang. Never
+ *  the program's own line — that is untrusted terminal output, and a wake is
+ *  a prompt; the Conductor reads the screen when it needs more. */
+export const ConductorWakeProgramSchema = Schema.Struct({
+  name: Schema.NullOr(Schema.String),
+  state: ConductorWakeProgramStateSchema,
+});
+export type ConductorWakeProgram = typeof ConductorWakeProgramSchema.Type;
+
 /** One terminal's part of a wake — what a person sees when the line opens and
  *  what the agent's account is composed from. The ref is joined
  *  (`host/id`) because that is the name the agent acts on; `host` and
@@ -621,14 +642,17 @@ export const ConductorWakeEventSchema = Schema.Struct({
   /** The terminal's own name, as kolu last read it. */
   name: Schema.String,
   /** The agent kolu detected in it (`claude-code`, `codex`, …), or EMPTY for
-   *  a terminal no agent was ever seen in — which is `ended` and nothing
-   *  else: every other level is about an agent, so every other level names
-   *  one. A reader draws the terminal alone rather than inventing a word for
-   *  an agent that never existed. */
+   *  a terminal no agent was ever seen in — `ended`, and a wake a program
+   *  rang ({@link program}). A reader draws the terminal alone rather than
+   *  inventing a word for an agent that never existed. */
   agent: Schema.String,
   level: ConductorWakeLevelSchema,
   /** When kolu saw it enter this level. */
   at: Schema.String,
+  /** The PROGRAM whose report rang this wake — present only on an `asking`
+   *  or `stopped` wake that a program that is not an agent caused. Absent on
+   *  every agent's wake, and on a row written before programs rang. */
+  program: Schema.optionalKey(ConductorWakeProgramSchema),
 });
 export type ConductorWakeEvent = typeof ConductorWakeEventSchema.Type;
 

@@ -35,6 +35,11 @@ import type { PadiTerminal, PadiUrgency } from "@kolu/padi-client/surface";
 // for them and not this module's.
 import { agentBucket } from "@kolu/terminal-vocab/agentProjection";
 import type { PrResult } from "@kolu/terminal-vocab/schema";
+import { Schema } from "effect";
+import {
+  type ConductorWakeProgram,
+  ConductorWakeProgramStateSchema,
+} from "kolu-common/conductor";
 import { fleetTerminalRef } from "kolu-mcp/fleetRef";
 import type {
   WatchGit,
@@ -42,6 +47,23 @@ import type {
   WatchObservation,
   WatchPr,
 } from "./observation.ts";
+
+const isWakeProgramState = Schema.is(ConductorWakeProgramStateSchema);
+
+/** THE PROGRAM A READING NAMES — the record's program when no agent is in the
+ *  terminal and its state is one that files it under asking or finished (the
+ *  states that wake: `ConductorWakeProgramStateSchema`). padi's fold already
+ *  drops the program when an agent is detected; the agent test here keeps a
+ *  reading from naming one the lists did not count. */
+const wakeProgramOf = (
+  live: Extract<PadiTerminal, { state: "active" }> | undefined,
+): ConductorWakeProgram | null => {
+  const program = live?.agent === null ? live.program : null;
+  if (program === null) return null;
+  return isWakeProgramState(program.state)
+    ? { name: program.name, state: program.state }
+    : null;
+};
 
 /** padi's own terminal-id type, read off the urgency cell this module already
  *  takes — the watch list carries plain strings, and the one place they are
@@ -362,6 +384,7 @@ export const readingsOf = (view: HostView): ReadonlyArray<WatchObservation> => {
       // remembered ({@link MemberWatch.name}).
       name: recordName(record),
       agent: live?.agent?.kind ?? null,
+      program: wakeProgramOf(live),
       // WHERE IT IS WORKING, off the record this leg has already read, because
       // the watcher is the one reader of every host: a work whose members are
       // on a machine nobody has a browser on still gets its files listed. The

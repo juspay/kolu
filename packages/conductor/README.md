@@ -339,7 +339,10 @@ appending what it observes.
   who speaks, each terminal as `host/id` with the work it belongs to and the
   part it plays ("the planner of «…»"), its name, host, agent and how it
   stands, and what to do about it — read the screen, answer with `agent_say`,
-  then end the turn.
+  then end the turn. A wake a PROGRAM that is not an agent rang (`wakeEventOf`
+  in `./wakes.ts`, off the reading's `program`) names the program and says it
+  reported blocked, failed or done — never "its agent is asking", and never
+  the program's own line, which is untrusted terminal output.
 - **A wake that could not go** — one `notice` row naming the terminals still
   waiting and why, the news put back, and an event-driven retry with no timer:
   the next time the conversation goes idle, the next time the agent comes up,

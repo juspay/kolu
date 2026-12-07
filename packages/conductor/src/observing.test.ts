@@ -906,6 +906,7 @@ describe("a loss kolu learned from the kaval stamp, on the timeline", () => {
     hostName: "local",
     name: "the implementor",
     agent: level === "cut-off" ? null : "omp",
+    program: null,
     level,
     foregroundShell: level === "cut-off" ? null : false,
     git: null,

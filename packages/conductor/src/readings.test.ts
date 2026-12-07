@@ -215,12 +215,12 @@ describe("a member terminal whose program, not an agent, reports", () => {
         records: { [SPLIT]: { program: program("error") } },
       }),
     );
-    expect(seen.map((one) => [one.level, one.agent])).toEqual([
-      ["asking", null],
+    expect(seen.map((one) => [one.level, one.agent, one.program])).toEqual([
+      ["asking", null, { name: "deploy", state: "error" }],
     ]);
   });
 
-  it("reads as stopped from the finished list, and working from the working list", () => {
+  it("reads as stopped from the finished list, and working from the working list — naming only the program that rings", () => {
     expect(
       readingsOf(
         reading({
@@ -231,8 +231,24 @@ describe("a member terminal whose program, not an agent, reports", () => {
             [PLANNER]: { program: program("working") },
           },
         }),
-      ).map((one) => one.level),
-    ).toEqual(["stopped", "working"]);
+      ).map((one) => [one.level, one.program]),
+    ).toEqual([
+      ["stopped", { name: "deploy", state: "done" }],
+      ["working", null],
+    ]);
+  });
+
+  it("names no program on an agent's reading, whatever record sits beside it", () => {
+    const seen = readingsOf(
+      reading({
+        watched: [SPLIT],
+        urgency: { awaitingIds: [SPLIT] },
+        records: { [SPLIT]: { agent: true, program: program("blocked") } },
+      }),
+    );
+    expect(seen.map((one) => [one.level, one.agent, one.program])).toEqual([
+      ["asking", "claude-code", null],
+    ]);
   });
 });
 
@@ -434,6 +450,7 @@ describe("what a host's frames say about each watched terminal", () => {
         hostName: "this machine",
         name: "write the migration",
         agent: "claude-code",
+        program: null,
         // No git fact on this record: it is said as `null` rather than
         // invented, so the timeline records nothing about where it works. The
         // PULL REQUEST is not on a reading at all — it belongs to the work's

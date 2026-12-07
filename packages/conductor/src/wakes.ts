@@ -386,22 +386,44 @@ export const wakes = (deps: {
       held.hold(
         HERE,
         seen.ref,
-        {
-          ref: seen.ref,
-          host: seen.host,
-          terminalId: seen.terminalId,
-          hostName: seen.hostName,
-          name: member.name,
-          // EMPTY is a real answer here, and exactly one level gives it: `ended`
-          // is about a terminal no agent was ever seen in, so there is no name to
-          // put. Every other level is about an agent, and the sticky reading has
-          // one (`./members.ts`).
-          agent: member.agent ?? "",
-          level,
-          at: new Date().toISOString(),
-        },
+        wakeEventOf(member, seen, level, new Date().toISOString()),
         seen.ref,
       );
     },
+  };
+};
+
+/** ONE TERMINAL'S WAKE EVENT, from the member, the reading that rang and the
+ *  level the watch concluded. Pure, so what the Conductor is told about a
+ *  program is a value a test reads.
+ *
+ *  A PROGRAM RANG IT when the level is one a list put it at — asking or
+ *  stopped — and the reading names the program that filed it there. Then the
+ *  event carries the program and names no agent: the sticky agent may be one
+ *  that ran here earlier, and is not what this news is about. */
+export const wakeEventOf = (
+  member: Pick<MemberState, "name" | "agent">,
+  seen: WatchObservation,
+  level: ConductorWakeLevel,
+  at: string,
+): ConductorWakeEvent => {
+  const program =
+    (level === "asking" || level === "stopped") && seen.program !== null
+      ? seen.program
+      : null;
+  return {
+    ref: seen.ref,
+    host: seen.host,
+    terminalId: seen.terminalId,
+    hostName: seen.hostName,
+    name: member.name,
+    // EMPTY is a real answer here, and two cases give it: `ended` is about a
+    // terminal no agent was ever seen in, and a program's wake is not about an
+    // agent. Every other level is about an agent, and the sticky reading has
+    // one (`./members.ts`).
+    agent: program === null ? (member.agent ?? "") : "",
+    level,
+    at,
+    ...(program === null ? {} : { program }),
   };
 };
