@@ -6,15 +6,20 @@
  *  at its top, each with how long it has waited, and — under them — one row
  *  saying how many decisions made for you have not been read, which goes back
  *  to all the works and scrolls the “Decided for you” group into view. The
- *  other groups scroll under the pinned box. Each group's heading counts its
- *  works; Finished folds, on the same switch the overview's Finished list
- *  uses.
+ *  other groups scroll under the pinned box: the board's four columns (Plan,
+ *  Build, Review, Checks & merge), each with the stage's dot and its count,
+ *  and empty ones drawn nowhere; then Watching and Finished. Finished folds,
+ *  on the same switch the overview's Finished list uses.
  *
- *  A WORK'S ENTRY is two lines: the repository's monogram, the title and how
- *  long the work has stood where it is — the Dock's violet wait chip while it
- *  waits on you; then the Dock's status mark for each of its terminals (three
- *  at most, then "+N"), its PR pip, and where it stands in words. Every part
- *  is read by the same readings the work's card reads (`createWorkFacts`).
+ *  A WORK'S ENTRY is two lines: the repository's monogram, the title (up to
+ *  two lines, never cut at one) and how long the work has stood where it is —
+ *  the Dock's violet wait chip while it waits on you; then the status line
+ *  every face says, in the stage's own colour (`Building · 7/12`, `In review ·
+ *  round 2`, `Nobody working · in Build`). A needs-you entry says what is
+ *  wanted, in violet, because the group's heading already says who it waits
+ *  on. There is no agent mark and no PR pip here: those belong to the work's
+ *  card. Every part is read by the same readings the work's card reads
+ *  (`createWorkFacts`).
  *
  *  WIDE, IT IS RESIZED BY DRAGGING ITS RIGHT EDGE — the Dock's own drag
  *  (`ui/WidthResizeHandle.tsx`), with this sidebar's own stored width and
@@ -25,7 +30,6 @@
  *  An entry is a way to a work, not the work: it carries no `work-card` test
  *  id and no `data-work`, which belong to the work's card alone. */
 
-import { PrPip } from "@kolu/solid-dockrow";
 import { identityColor, recencyText } from "@kolu/solid-dockrow/rowValues";
 import { NeedsYouCapsule } from "@kolu/solid-statepip";
 import { Option } from "effect";
@@ -42,10 +46,8 @@ import RepoMonogram from "../ui/RepoMonogram";
 import { resizableWidth } from "../ui/resizableWidth";
 import { useShownClock } from "../ui/shown";
 import { createWidthDrag, WidthResizeHandle } from "../ui/WidthResizeHandle";
-import MemberMarks from "./MemberMarks";
 import { sameFields } from "../sameItems";
 import { createWorkFacts } from "./workFacts";
-import { standingClock } from "./WorkStanding";
 import {
   isFinishedOpen,
   isPicked,
@@ -56,13 +58,20 @@ import {
   unpickWork,
 } from "./workListing";
 import { useUnreadDecisions } from "./useWorks";
-import { WAITER_INK, WORK_DOT, workWhere } from "./workReadings";
+import {
+  BOARD_COLUMNS,
+  leadUnderHeading,
+  STAGE_INK,
+  WORK_DOT,
+  workWhere,
+} from "./workReadings";
+import WorkStanding, { standingClock } from "./WorkStanding";
 
 /** The sidebar's own width, remembered per device. */
 const SIDEBAR_WIDTH = resizableWidth("kolu-conductor-sidebar-width", {
   // The width the sidebar had before it could be resized.
   defaultPx: 240,
-  // A title, its time and three marks stay legible.
+  // A title, its time and the status line stay legible.
   minPx: 192,
   maxPx: 448,
   // Room kept for the works beside it.
@@ -80,7 +89,7 @@ function initialsOf(title: string): string {
 
 const Line: Component<{ id: WorkId; work: Work }> = (props) => {
   const now = useShownClock();
-  const { members, pr, at } = createWorkFacts(
+  const { at } = createWorkFacts(
     () => props.id,
     () => props.work,
   );
@@ -109,26 +118,23 @@ const Line: Component<{ id: WorkId; work: Work }> = (props) => {
         : { wait: false, text: standingClock(at(), now()) },
     { equals: sameFields },
   );
-  /** Where it stands, in words: the lead, then what is wanted. */
-  const standing = () => [at().lead, ...Option.toArray(at().what)].join(" · ");
-  const ink = () => {
-    const who = at().who;
-    return who === "done" ? "text-fg-2" : WAITER_INK[who].text;
-  };
+  /** Where it stands, in words — the new status line, with `Needs you` named
+   *  only in the strip's tooltip, where no heading says it. */
+  const standing = () => leadUnderHeading(at());
+
   return (
     <div
       data-testid="works-rail-line"
       data-rail-work={props.id}
       data-who={at().who}
       aria-current={isPicked(props.id) ? "true" : undefined}
-      title={`${props.work.title} — ${standing()} · ${since().text}`}
+      title={`${props.work.title} — ${[standing(), ...Option.toArray(at().what)].join(" · ")} · ${since().text}`}
       class={[
         "relative min-w-0 rounded-md",
         isPicked(props.id) ? "bg-surface-2" : "hover:bg-surface-2",
       ]}
     >
-      {/* The entry's press: a button laid under the text, so the PR pip on
-          it is a link of its own. */}
+      {/* The entry's press: a button laid under the text. */}
       <button
         type="button"
         aria-label={props.work.title}
@@ -136,14 +142,14 @@ const Line: Component<{ id: WorkId; work: Work }> = (props) => {
         onClick={() => pickWork(props.id)}
       />
       <div class="pointer-events-none relative px-2 py-1">
-        {/* WIDE: two lines. */}
+        {/* WIDE: two lines — the title may take them both. */}
         <div class="hidden min-w-0 flex-col gap-0.5 conductor-md:flex">
-          <div class="flex min-w-0 items-center gap-1.5">
+          <div class="flex min-w-0 items-start gap-1.5">
             <Show
               when={where()}
               fallback={
                 <span
-                  class={`mx-1 h-2 w-2 shrink-0 rounded-full ${WORK_DOT[at().who]}`}
+                  class={`mx-1 mt-1 h-2 w-2 shrink-0 rounded-full ${WORK_DOT[at().who]}`}
                 />
               }
             >
@@ -158,7 +164,7 @@ const Line: Component<{ id: WorkId; work: Work }> = (props) => {
             <span
               data-testid="works-rail-title"
               class={[
-                "min-w-0 flex-1 truncate text-[0.72rem]",
+                "line-clamp-2 min-w-0 flex-1 text-[0.72rem] leading-snug",
                 isPicked(props.id) ? "font-semibold text-fg" : "text-fg-2",
               ]}
             >
@@ -183,21 +189,13 @@ const Line: Component<{ id: WorkId; work: Work }> = (props) => {
               </NeedsYouCapsule>
             </Show>
           </div>
-          <div class="flex min-w-0 items-center gap-1">
-            <MemberMarks members={members()} />
-            <Show when={Option.getOrUndefined(pr())}>
-              {(one) => (
-                <span class="pointer-events-auto relative flex">
-                  <PrPip pr={one()} />
-                </span>
-              )}
-            </Show>
-            <span
-              data-testid="works-rail-standing"
-              class={`min-w-0 truncate text-[0.64rem] ${ink()}`}
-            >
-              {standing()}
-            </span>
+          <div class="flex min-w-0 items-center">
+            <WorkStanding
+              work={props.work}
+              line={at()}
+              testId="works-rail-standing"
+              underNeedsYou
+            />
           </div>
         </div>
         {/* NARROW: the initials, ringed while the work needs you. */}
@@ -218,16 +216,18 @@ const Line: Component<{ id: WorkId; work: Work }> = (props) => {
   );
 };
 
-/** One group: its heading with its count, and its works, keyed by the work's
- *  id — the `works` cell mints a fresh row for every change of any work, and
- *  an entry keyed by the row would be built again on each one. A group with
- *  no works draws nothing. */
+/** One group: its heading with its count and, for a board column, the stage's
+ *  dot; and its works, keyed by the work's id — the `works` cell mints a fresh
+ *  row for every change of any work, and an entry keyed by the row would be
+ *  built again on each one. A group with no works draws nothing. */
 const Group: Component<{
-  /** The overview group it mirrors, as data: `waiting`, `in-progress`,
+  /** The overview group it mirrors, as data: `waiting`, a column's key,
    *  `watching` or `finished`. */
   group: string;
   name: string;
   rows: ReadonlyArray<WorkRow>;
+  /** The stage's hue for the heading's dot, on a board column. */
+  tone?: string;
   /** Finished folds, on the overview's switch. */
   folds?: boolean;
 }> = (props) => (
@@ -240,7 +240,15 @@ const Group: Component<{
       <Show
         when={props.folds}
         fallback={
-          <h3 class="m-0 mb-1 hidden px-2 font-mono text-[0.55rem] uppercase tracking-[0.12em] text-fg-3 conductor-md:block">
+          <h3 class="m-0 mb-1 hidden items-baseline gap-1.5 px-2 font-mono text-[0.55rem] uppercase tracking-[0.12em] text-fg-3 conductor-md:flex">
+            <Show when={props.tone}>
+              {(tone) => (
+                <i
+                  aria-hidden="true"
+                  class={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${tone()}`}
+                />
+              )}
+            </Show>
             {props.name} · {props.rows.length}
           </h3>
         }
@@ -268,13 +276,16 @@ const Group: Component<{
   </Show>
 );
 
-/** THE SIDEBAR'S FOUR GROUPS, the overview's own: four fixed places, each
- *  handed its rows. Fixed, not a list of group objects: the groups are minted
- *  afresh whenever any work changes, and a list keyed by them would take down
- *  every group — and every entry in it — on each change. */
+/** THE SIDEBAR'S GROUPS, the overview's own: the works that need you, a place
+ *  for each of the board's four columns, the watches, and the finished works.
+ *  Fixed places, each handed its rows — not a list of group objects, which
+ *  would be minted afresh on each change and take every group down. */
 export interface RailGroups {
   readonly waiting: ReadonlyArray<WorkRow>;
-  readonly moving: ReadonlyArray<WorkRow>;
+  readonly plan: ReadonlyArray<WorkRow>;
+  readonly build: ReadonlyArray<WorkRow>;
+  readonly review: ReadonlyArray<WorkRow>;
+  readonly checks: ReadonlyArray<WorkRow>;
   readonly watching: ReadonlyArray<WorkRow>;
   readonly finished: ReadonlyArray<WorkRow>;
 }
@@ -363,10 +374,31 @@ const WorkRail: Component<{ groups: RailGroups }> = (props) => {
         </div>
       </Show>
       <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden px-1.5 py-3">
+        {/* THE BOARD'S FOUR COLUMNS, in their own order — four fixed places,
+            so a work changing column rebuilds its own entry and no other. */}
         <Group
-          group="in-progress"
-          name="In progress"
-          rows={props.groups.moving}
+          group={BOARD_COLUMNS[0].key}
+          name={BOARD_COLUMNS[0].name}
+          rows={props.groups.plan}
+          tone={STAGE_INK[BOARD_COLUMNS[0].stage].fill}
+        />
+        <Group
+          group={BOARD_COLUMNS[1].key}
+          name={BOARD_COLUMNS[1].name}
+          rows={props.groups.build}
+          tone={STAGE_INK[BOARD_COLUMNS[1].stage].fill}
+        />
+        <Group
+          group={BOARD_COLUMNS[2].key}
+          name={BOARD_COLUMNS[2].name}
+          rows={props.groups.review}
+          tone={STAGE_INK[BOARD_COLUMNS[2].stage].fill}
+        />
+        <Group
+          group={BOARD_COLUMNS[3].key}
+          name={BOARD_COLUMNS[3].name}
+          rows={props.groups.checks}
+          tone={STAGE_INK[BOARD_COLUMNS[3].stage].fill}
         />
         <Group group="watching" name="Watching" rows={props.groups.watching} />
         <Group

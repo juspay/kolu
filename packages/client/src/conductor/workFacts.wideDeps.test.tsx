@@ -102,6 +102,8 @@ vi.mock("./useWorks", () => ({
   useWorkAt: () => undefined,
   useWorkMembers: () => held.members,
   useWorkPrs: () => () => new Map(),
+  // The members' watch readings are not what this file judges.
+  useSeen: () => () => new Map(),
 }));
 vi.mock("./WorkCode", () => ({ default: () => <div /> }));
 vi.mock("./WorkLive", () => ({ default: () => <div /> }));

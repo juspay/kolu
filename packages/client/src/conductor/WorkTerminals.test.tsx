@@ -153,6 +153,10 @@ const line = (
     split: { host, id: id as TerminalId },
     standing,
     up: standing !== undefined && liveArm(standing) !== undefined,
+    level: null,
+    since: null,
+    doing: null,
+    tasks: null,
   };
 };
 

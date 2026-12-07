@@ -22,6 +22,7 @@
 
 import { activeArm } from "@kolu/padi-client/surface";
 import { Option } from "effect";
+import type { ConductorReadingLevel } from "kolu-common/conductor";
 import type { Work, WorkId } from "kolu-work";
 import { type Accessor, createMemo } from "solid-js";
 import { createSharedRoot } from "../createSharedRoot";
@@ -33,15 +34,18 @@ import { agentName } from "../ui/agentDisplay";
 import { foldEach, sameMembers } from "@kolu/surface/solid";
 import { type MemberRef, splitMemberRef } from "./memberRef";
 import { type ChecksTally, checksTally } from "./prReadings";
-import { hasLiveArm } from "./terminalStatus";
-import { useWorkMembers } from "./useWorks";
+import { liveArm, terminalStatus, watchLevelOf } from "./terminalStatus";
+import { useSeen, useWorkMembers } from "./useWorks";
 import { useWorkPr, type WorkPr } from "./workPr";
 import {
   membersByWork,
+  type MemberLive,
+  restingStages,
   roleRuns,
   sameStandingLine,
   type StandingLine,
   standingLine,
+  type WorkLive,
   type WorkMemberRow,
 } from "./workReadings";
 import { createWorkRecord } from "./workRecord";
@@ -59,6 +63,17 @@ export interface MemberLine extends WorkMemberRow {
    *  scope, which for a card asking "is any terminal up?" is the whole
    *  membership on one scope. */
   readonly up: boolean;
+  /** THE WATCH'S LEVEL for this terminal (`watchLevelOf`), or null where the
+   *  watch has none for it — what the status line reads to tell whether an
+   *  agent is at work. */
+  readonly level: ConductorReadingLevel | null;
+  /** When the watch entered that level, only when it is the level the
+   *  browser sees, as `StateFor` reads it. */
+  readonly since: string | null;
+  /** What the agent in it says it is doing, when it says anything. */
+  readonly doing: string | null;
+  /** How far through its own tasks it is, when it reports a list. */
+  readonly tasks: { readonly done: number; readonly total: number } | null;
 }
 
 /** WHAT A MEMBER RUNS, as its row and the chip's hover card say it: the
@@ -162,6 +177,7 @@ export function readWorkFacts(
     splits.set(terminal, split);
     return split;
   };
+  const seen = useSeen();
   const members = foldEach(
     "workFacts.members",
     slots,
@@ -173,11 +189,29 @@ export function readWorkFacts(
         split === null
           ? undefined
           : fleetTerminalStanding(split.host, split.id);
+      // THE LIVE WORDS, read on THIS member's own row: what the agent says it
+      // is doing, its task list, and kolu's watch of the terminal. A card's
+      // status line then reads one plain value per member instead of the
+      // membership's store leaves on its own scope.
+      const words =
+        standing === undefined ? undefined : terminalStatus(standing);
+      const arm = standing === undefined ? undefined : liveArm(standing);
+      const tasks = arm?.agent?.taskProgress ?? null;
+      const level = standing === undefined ? null : watchLevelOf(standing);
+      const reading = seen().get(row.terminal);
       return {
         ...row,
         split,
         standing,
-        up: standing !== undefined && hasLiveArm(standing),
+        up: arm !== undefined,
+        level,
+        since:
+          reading !== undefined && reading.level === level
+            ? reading.since
+            : null,
+        doing: words?.doing ?? null,
+        tasks:
+          tasks === null ? null : { done: tasks.completed, total: tasks.total },
       };
     },
     sameLine,
@@ -199,7 +233,21 @@ const sameLine = (a: MemberLine, b: MemberLine): boolean =>
   a.terminal === b.terminal &&
   a.member === b.member &&
   a.up === b.up &&
+  a.level === b.level &&
+  a.since === b.since &&
+  a.doing === b.doing &&
+  sameTasks(a.tasks, b.tasks) &&
   sameStanding(a.standing, b.standing);
+
+/** The same task fraction — a row mints it afresh on every run. */
+const sameTasks = (a: MemberLine["tasks"], b: MemberLine["tasks"]): boolean =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    a !== undefined &&
+    b !== undefined &&
+    a.done === b.done &&
+    a.total === b.total);
 
 /** A face's reading of its work. Call from a component body: it lives as long
  *  as the face, and follows the face's id.
@@ -220,12 +268,27 @@ export function createWorkFacts(
   // every event.
   const pr = useWorkPr(id, record);
   const checks = createMemo(() => checksTally(pr()));
+  // THE LIVE HALF the status line reads: the watch's level for each member,
+  // when it entered it, and what the agent in it says of itself — all read on
+  // the member's own row ({@link readWorkFacts}), so the line is one pure
+  // fold over plain values and a test can build one without a terminal.
+  const live = (): WorkLive => ({
+    stages: restingStages(record()),
+    members: members().map(
+      (one): MemberLive => ({
+        level: one.level,
+        since: one.since,
+        doing: one.doing,
+        tasks: one.tasks,
+      }),
+    ),
+  });
   // GATED: `standingLine` folds the snapshot again on every move of the
   // record and mints a fresh line — and a fresh `Option` inside it — for a
   // work standing exactly where it stood, so every face drawn from it (the
-  // rail's clock and its dot, the card's line, the chip's hover card) would
+  // rail's clock and its word, the card's line, the chip's hover card) would
   // re-run for nothing.
-  const at = createMemo(() => standingLine(record(), checks()), {
+  const at = createMemo(() => standingLine(record(), checks(), live()), {
     equals: sameStandingLine,
   });
   return { record, members, pr, checks, at };

@@ -90,6 +90,9 @@ const standing = (who: StandingLine["who"], lead: string): StandingLine => ({
   who,
   lead,
   what: Option.none(),
+  tasks: Option.none(),
+  ink: who === "you" ? "text-alert" : "text-fg-2",
+  quiet: false,
   since: "2026-01-01T00:07:00Z",
   clock: "for",
 });
@@ -165,9 +168,12 @@ function mount(initial: Groups): HTMLElement {
           get waiting() {
             return groups().waiting ?? [];
           },
-          get moving() {
+          get plan() {
             return groups().moving ?? [];
           },
+          build: [],
+          review: [],
+          checks: [],
           watching: [],
           get finished() {
             return groups().finished ?? [];
@@ -188,10 +194,13 @@ const entry = (el: HTMLElement, id: string) => {
 
 describe("the works sidebar", () => {
   it("shows the wait chip only while the work waits on you", () => {
-    world.facts.set("a", { members: 1, at: standing("you", "Needs you") });
+    world.facts.set("a", {
+      members: 1,
+      at: standing("you", "Approve the plan?"),
+    });
     world.facts.set("b", {
       members: 1,
-      at: standing("agent", "Agents at work"),
+      at: standing("agent", "Building"),
     });
     const el = mount({
       waiting: [row("a", "Dark mode")],
@@ -209,21 +218,21 @@ describe("the works sidebar", () => {
     expect(
       entry(el, "b").querySelector('[data-testid="works-rail-since"]')
         ?.textContent,
-    ).toBe(standingClock(standing("agent", "Agents at work"), NOW));
+    ).toBe(standingClock(standing("agent", "Building"), NOW));
     expect(
       entry(el, "b").querySelector('[data-testid="works-rail-standing"]')
         ?.textContent,
-    ).toBe("Agents at work");
+    ).toBe("Building");
   });
 
   it("keeps an entry and its marks when the works are handed over again", () => {
     world.facts.set("a", {
       members: 2,
-      at: standing("agent", "Agents at work"),
+      at: standing("agent", "Building"),
     });
     world.facts.set("b", {
       members: 1,
-      at: standing("agent", "Agents at work"),
+      at: standing("agent", "Building"),
     });
     const el = mount({ moving: [row("a", "CSV export"), row("b", "Docs")] });
     const before = entry(el, "a");
@@ -245,23 +254,27 @@ describe("the works sidebar", () => {
     expect(after.textContent).toContain("CSV export, renamed");
   });
 
-  it("draws three terminal marks, then counts the rest", () => {
+  it("says the card's own status line, and draws no agent mark and no PR pip", () => {
     world.facts.set("a", {
       members: 5,
-      at: standing("agent", "Agents at work"),
+      at: standing("agent", "Building"),
     });
     const one = entry(mount({ moving: [row("a", "Busy work")] }), "a");
     expect(
-      one.querySelectorAll('[data-testid="member-pip-stub"]'),
-    ).toHaveLength(3);
-    expect(one.textContent).toContain("+2");
+      one.querySelector('[data-testid="works-rail-standing"]')?.textContent,
+    ).toBe("Building");
+    expect(one.querySelector('[data-testid="member-pip-stub"]')).toBeNull();
+    expect(one.querySelector('[data-testid="dock-row-pr-pip"]')).toBeNull();
   });
 
   it("pins the works that need you above the rest", () => {
-    world.facts.set("a", { members: 0, at: standing("you", "Needs you") });
+    world.facts.set("a", {
+      members: 0,
+      at: standing("you", "Approve the plan?"),
+    });
     world.facts.set("b", {
       members: 0,
-      at: standing("agent", "Agents at work"),
+      at: standing("agent", "Building"),
     });
     const el = mount({
       waiting: [row("a", "Dark mode")],
@@ -276,7 +289,7 @@ describe("the works sidebar", () => {
   it("keeps an entry's clock and its repository while the record moves five times", () => {
     world.facts.set("a", {
       members: 1,
-      at: standing("agent", "Agents at work"),
+      at: standing("agent", "Building"),
     });
     const el = mount({ moving: [branchRow("a", "CSV export")] });
     const before = entry(el, "a");
@@ -314,7 +327,7 @@ describe("the works sidebar", () => {
   it("offers the way back to all the works only while one is picked", () => {
     world.facts.set("a", {
       members: 0,
-      at: standing("agent", "Agents at work"),
+      at: standing("agent", "Building"),
     });
     const el = mount({ moving: [row("a", "CSV export")] });
     expect(el.querySelector('[data-testid="works-all"]')).toBeNull();
@@ -327,7 +340,7 @@ describe("the works sidebar", () => {
     unread.value = () => [{}, {}];
     world.facts.set("a", {
       members: 0,
-      at: standing("agent", "Agents at work"),
+      at: standing("agent", "Building"),
     });
     pickWork("a" as WorkId);
     const el = mount({ moving: [row("a", "CSV export")] });

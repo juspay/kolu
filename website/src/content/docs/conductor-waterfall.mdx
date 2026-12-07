@@ -32,3 +32,31 @@ The steps run in order, and none is skipped.
 </Steps>
 
 kolu, not the Conductor, offers the harness and the model, and starts each agent on exactly what you chose: see [the setup form](/conductor-setup).
+
+## Which stage the work is in
+
+The stage is who holds the work. The Conductor hands it to an agent by starting it, or by speaking to it while it is not at work. An agent lets go when it stops, exits, sleeps or leaves; asking you a question is not letting go. The holder is the agent handed the work last among those still holding it, or the last one handed it.
+
+| The work is | Stage |
+| --- | --- |
+| merged | **Merge** |
+| waiting on CI, whoever holds it | **Checks** |
+| a green PR handed to you | **Merge** |
+| waiting on your answer, before any implementor | **Approve** once a planner has joined, **Plan** before that |
+| waiting on your answer, later | the stage it is in |
+| with the agents, before any implementor | **Plan**. A plan you answered stays in **Approve** until the implementor starts. |
+| held by the planner | **Review** |
+| held by the implementor | **Build** |
+
+A draft PR decides no stage. It only cannot be merged.
+
+Which stages a work has comes from its mode:
+
+| Mode | Its stages |
+| --- | --- |
+| Full | All six. |
+| Trivial | **Build**, **Checks** and **Merge**. Nobody plans, approves or reviews, so those stages are dashed. |
+| Watch | None, and no map. |
+
+- In a full work, answering the setup form counts as Plan time. A trivial work has no Plan, so its setup is in no stage; that time still counts as **you** in the time line.
+- A doubt ends at the first hand-off after the upgrade. With no planner, as in a trivial work, it is **Build**.

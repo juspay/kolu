@@ -162,6 +162,12 @@ const inside: MemberLine = {
   terminal: `remote:build-box/${INSIDE}`,
   member: { work: ID, role: "implementor" } as never,
   split: { host: "remote:build-box", id: INSIDE },
+  // Nothing this fixture asks the status line: the member is standing in its
+  // worktree, with no words of its own.
+  level: "shell",
+  since: null,
+  doing: null,
+  tasks: null,
   standing: {
     kind: "here",
     meta: {

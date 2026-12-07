@@ -5,51 +5,97 @@ order: 52.6
 section: "Agents & Attention"
 ---
 
-Every piece of work the [Conductor](/conductor) runs has a card or a row. Shut, it says where the work stands, where its time went and what each of its terminals is doing, and carries any question waiting for you. Open, it stays short; the full history is one click away.
+Every piece of work the [Conductor](/conductor) runs has a card, and an ended work a line in the Finished list. A card says where the work stands in plain words, and a work that needs you carries its question.
 
 ## Where the cards are
 
-The works take the wide side of the Conductor. While a file is open, [the reader](/read-a-plan) takes their place; **← Work** brings them back as they were.
+The works take the wide side of the Conductor.
 
-On a phone the works are the **Work** tab, beside **Chat**. The status line's **N pieces of work** opens it, as does tapping a work chip in the chat.
+On a phone the works are the **Work** tab, beside **Chat**, opened by the status line's count or a work chip.
 
 The works come in four groups:
 
 | Group | What is in it |
 | --- | --- |
-| **Needs you · N** | Works waiting on you, as cards with their question: one asked a question, another holds a green PR handed over for you to merge. |
-| **In progress · N** | Every other work that is building something, one row each. |
-| **Watching · N** | Terminals you asked the Conductor to watch, one row each. |
+| **Needs you · N** | Works waiting on you, as full-width cards with the question on them: one asked something, another holds a green PR handed over for you to merge. |
+| **In progress · N** | Every other work in progress, on a board of four columns. |
+| **Watching · N** | Terminals you asked the Conductor to watch, a card each. |
 | **Finished** | Works that ended, collapsed until you click it, one line each: title and repository, how it ended, how long it ran, and when. |
 
-When the works column is narrower than about 830px, a row's terminals drop under its title. On a phone every work in progress is a card. With nothing in progress the list says **Nothing in progress.**
+With nothing in progress the list says **Nothing in progress.**
+
+### The board
+
+One column per stage:
+
+| Column | Holds works in |
+| --- | --- |
+| **Plan** | Plan, Approve, or a mode you have not answered. |
+| **Build** | Build, the setup, or the doubt between Build and Review. |
+| **Review** | Review. |
+| **Checks & merge** | Checks or Merge. |
+
+A work leaves its column when its stage changes, and within one the work started first is on top. Narrower than about 640px the columns stack into one list with a heading per stage; a phone always shows that list.
 
 ## The works sidebar
 
-A sidebar beside the works lists every work, one entry each, whether a work is picked or not. A phone has no sidebar.
+A sidebar beside the works lists every work, picked or not. A phone has no sidebar.
 
 | Part | What it shows |
 | --- | --- |
 | Top row | **All work** names where you are. With a work picked it is **← All work**, which goes back. |
 | **Needs you · N** | Pinned at the top, each work with the violet chip saying how long it has waited. |
-| Groups | **In progress**, **Watching** and **Finished**, each counting its works. **Finished** folds with the list's own **Finished**. |
-| An entry's first line | The repository's monogram, the title, and how long the work has stood. |
-| An entry's second line | The [dock](/dock) status mark of each terminal (three, then **+N**), the dock's PR mark, and where the work stands. |
+| Groups | **Plan**, **Build**, **Review**, **Checks & merge**, **Watching** and **Finished**, each with the stage's dot and its count. Empty groups are not drawn. **Finished** folds with the list's own **Finished**. |
+| An entry's first line | The repository's monogram, the title on up to two lines, and how long the work has stood. |
+| An entry's second line | The status line below, in the stage's own colour. |
+
+The sidebar groups by the board's own rule, so a work cannot be in different stages in the two. It carries no terminal or PR marks; those are on the card.
 
 Drag the sidebar's edge to make it wider or narrower, as you do the Dock's; double-click to reset it. kolu remembers it on this device.
 
 In a window under 1280px wide the sidebar is a strip of initials. A work that needs you wears a violet ring; hovering shows its title, standing and time.
 
+## A work's card
+
+A card's top line names the repository and the machine, then how long the work has been in this state. Under it the whole title wraps rather than cuts, then the status line in its stage's colour. Its foot holds one icon per terminal, the pull request as a link and a bar of its checks.
+
+A card nobody is working on has a dashed edge, a quieter title and a clock counting from the last agent's stop. Press a terminal's icon for its [Look window](/tiles#look-from-the-conductor); press the card to open the work.
+
+### The status line
+
+One line, the first match winning, on every face:
+
+| The work | Says |
+| --- | --- |
+| asked you something | what is wanted, in violet |
+| handed you a green PR | **Merge PR #n · green**, in violet |
+| waits on CI | **Checks running · 14/23**, in amber |
+| is a watch | **Watching**, with what the watched terminal is doing |
+| has no agent at work | **Nobody working · in Build**, grey, on a dashed card |
+| has failed checks | **Fixing checks · 2 failing**, red |
+| has a PR that conflicts | **Resolving conflicts**, in the stage's colour |
+| is being planned | **Planning** |
+| had its plan answered | **Starting the build** |
+| is being built | **Building · 7/12**, with a bar of the agent's tasks |
+| came back after a review | **Fixing review · round 2** |
+| is being reviewed | **In review · round 2** |
+| is in its setup | **Setting up** |
+| is between two stages | **Planning or starting the build**, or **Building or in review** |
+
+The word wears the stage's own colour (Plan grey, Approve pink, Build teal, Review blue, Checks amber, Merge green) and the detail after it is muted. Nobody working appears and clears with the agents, at once. A round counted from a doubt reads **round 2+**, and an ended work says how it ended, as in **Merged #700 · 1d ago**.
+
 ## A work's face
+
+A work that needs you names its stage in a chip and how long it has waited. A merge that is yours offers **Open PR #n ↗**. The opened work keeps the full record:
 
 | Line | What it says |
 | --- | --- |
 | Title and age | What the work is, and how long it has run. |
-| **repo · branch · host · mode** | Where it is: the repository's monogram, the branch in the dock's colour, then the PR as a link (`PR #n`, `draft PR #n`) and, while live, the dock's PR mark. In progress, **you 12m** is its total wait on you. |
-| Where it stands | Who it waits on and why, coloured by them, and for how long. Under **Needs you** it leads with what is wanted, as in **Needs you · Merge PR #700 · green for 12m**. |
-| Stage map | Its six stages and the loops it has gone round, below. |
-| Terminals | One row each: its [dock](/dock) status mark, its role, its name (click it to go to the tile), what it runs, how it stands and for how long, **Look** (a [live window](/tiles#look-from-the-conductor)), and **Take over** or **Hand back**. |
-| The question waiting for you | Its form, to answer without picking the work. The same decision the chat and the reader show: answering it in any of them answers it. |
+| **repo · branch · host · mode** | The repository's monogram, the branch in the dock's colour, the PR as a link (`PR #n`, `draft PR #n`) and, while live, the dock's PR mark. **you 12m** is its total wait on you. |
+| Where it stands | The status line, led by **Needs you** while it waits. |
+| Stage map | Its six stages and the loops it has gone round. |
+| Terminals | One row each: its [dock](/dock) mark, role, name (click to go to the tile), what it runs, how it stands and for how long, **Look** and **Take over** or **Hand back**. |
+| The question waiting for you | Its form, the same decision the chat and the reader show. |
 
 The PR and its mark are the work's own branch's; a terminal elsewhere says so on its row, as **elsewhere · kolu · main**.
 
@@ -118,51 +164,19 @@ On a work saved before kolu kept hand-offs, time that could have been either of 
 - A hatched stage may have had a doubt's time.
 - A doubt's mark, **▨ 1h 20m**, sits between its two stages: their time together. Both are ringed while the work is in it.
 
-On a narrow card a stage shows its first letter; hover for its name. Before the mode is chosen, all six are faint. Clicking a stage that happened, or a doubt's mark, opens its events.
+The opened work draws the map; the board's column says the stage without it. On a narrow window a stage shows its first letter. Before the mode is chosen, all six are faint. Clicking a stage that happened, or a doubt's mark, shows its events.
 
-### Which stage the work is in
-
-The stage is who holds the work. The Conductor hands it to an agent by starting it, or by speaking to it while it is not at work. An agent lets go when it stops, exits, sleeps or leaves; asking you a question is not letting go. The holder is the agent handed the work last among those still holding it, or the last one handed it.
-
-| The work is | Stage |
-| --- | --- |
-| merged | **Merge** |
-| waiting on CI, whoever holds it | **Checks** |
-| a green PR handed to you | **Merge** |
-| waiting on your answer, before any implementor | **Approve** once a planner has joined, **Plan** before that |
-| waiting on your answer, later | the stage it is in |
-| with the agents, before any implementor | **Plan**. A plan you answered stays in **Approve** until the implementor starts. |
-| held by the planner | **Review** |
-| held by the implementor | **Build** |
-
-A draft PR decides no stage. It only cannot be merged.
-
-Which stages a work has comes from its mode:
-
-| Mode | Its stages |
-| --- | --- |
-| Full | All six. |
-| Trivial | **Build**, **Checks** and **Merge**. Nobody plans, approves or reviews, so those stages are dashed. |
-| Watch | None, and no map. |
-
-- In a full work, answering the setup form counts as Plan time. A trivial work has no Plan, so its setup is in no stage; that time still counts as **you** in the time line.
-- A doubt ends at the first hand-off after the upgrade. With no planner, as in a trivial work, it is **Build**.
-
-## What every card offers
-
-Under a card's stage map, and at the top of an open row, a card offers **Open PR #N ↗**, to the pull request on its forge, while a green PR waits for you to merge it. There is no merge button: you merge on the forge, or tell the Conductor to.
-
-Picking a work points the chat at it. A work chip in the conversation, which names a work rather than picks it, also offers **About this work**.
+The stage is who holds the work; [Run a waterfall](/conductor-waterfall#which-stage-the-work-is-in) owns the rule.
 
 ## Reach a work from anywhere
 
-Every work has an address, `#/work/…`. Opening it enters the Conductor, picks that work and scrolls to it, or to one question of it. A link to a work kolu no longer holds says so. [Link to any view](/power-features#link-to-any-view) lists the address forms.
+Every work has an address, `#/work/…`, which opens the Conductor on it, or on one of its questions. A link to a work kolu no longer holds says so; [Link to any view](/power-features#link-to-any-view) lists the forms.
 
-The command palette lists what needs you first: a **Needs you** row says what is wanted and then names its work, and a **Works** row gives the title and where the work stands. Both keep their own headers while you search. The **◆** mark on a [dock row](/dock#a-row-in-a-piece-of-work) is a link to that terminal's work.
+The command palette lists what needs you first: a **Needs you** row says what is wanted and names its work, and a **Works** row gives the title and where the work stands. The **◆** mark on a [dock row](/dock#a-row-in-a-piece-of-work) links to its work.
 
 ## The picked work
 
-Click a work, a card or a row, or its entry in the sidebar, and it is picked: it fills the works' side. The chat narrows to the picked work. Click **← All work**, or the work's head again, to go back.
+Click a card or a sidebar entry and it is picked: it fills the works' side. The chat narrows to the picked work. Click **← All work**, or the work's head again, to go back.
 
 A work that needs you and a finished work can be picked too. On a phone it is a page of its own with **← All work** above it. A reload stays on it.
 

@@ -52,7 +52,7 @@ import {
 } from "./drafts";
 import ConductorComposer from "./ConductorComposer";
 import { pickedWork, unpickWork } from "./workListing";
-import { standingLine } from "./workReadings";
+import { leadUnderHeading, standingFace } from "./workReadings";
 import { Shown } from "../ui/shown";
 
 /** The index is the ONE thing this test controls: everything downstream of it
@@ -360,7 +360,7 @@ describe("the `@` menu offers the works first", () => {
       [AGENTS, PANE, FOLDERS].map((id) => {
         const record = new Map(WORKS).get(id);
         if (record === undefined) throw new Error(`no record for ${id}`);
-        return standingLine(record, Option.none()).lead;
+        return leadUnderHeading(standingFace(record, Option.none()));
       }),
     );
     // …which for the one waiting on a person names them, and for the one

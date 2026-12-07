@@ -46,7 +46,7 @@ import type {
   WorkCandidate,
 } from "./mentions";
 import { workSlug } from "./mentions";
-import { ROLE_WORD, standingLine } from "./workReadings";
+import { leadUnderHeading, ROLE_WORD, standingFace } from "./workReadings";
 
 /** What tells a terminal apart from the others the menu offers under the same
  *  name — and same-named terminals are ordinary (one repo, several branches
@@ -120,7 +120,9 @@ export const workMentionOf = (
   work,
   record: held,
   title: record.title,
-  standing: standingLine(record, Option.none()).lead,
+  // THE CARD'S OWN WORDS, with `Needs you` named: a menu row has no heading
+  // over it that would say who a work waits on.
+  standing: leadUnderHeading(standingFace(record, Option.none())),
 });
 
 /** EVERY WORK'S OWN WORD after `@`, in the order given. A work is its title's

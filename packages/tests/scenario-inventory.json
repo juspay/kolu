@@ -14320,6 +14320,90 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "6ac0729f276925199c7a914f7211da95a0feab16"
+    },
+    {
+      "revisionId": "revision-5120deb6521e999521dc",
+      "scenarioKey": "scenario-6f815142995959099c5c",
+      "feature": "features/conductor-layout.feature",
+      "scenario": "A work's card keeps its title readable beside the sidebar, at its default and at its widest",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "b517cffa96c3814e4c564551c31e2900ebb613dde1efac1a09a5ff40cc4ed20d",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "7007b56e3322df37e5a8908fa245d3ae7ee2f674"
+    },
+    {
+      "revisionId": "revision-a12fab70ccde6062be95",
+      "scenarioKey": "scenario-1fd32c954a7b64f20e12",
+      "feature": "features/conductor-needs-you.feature",
+      "scenario": "Picking a work shows it alone, with the others in a rail and the chat about it",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "6e8fc82cbbd2d0e6298e5eb640d3c024f0298047031ccea21caa7a88604f9322",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "7007b56e3322df37e5a8908fa245d3ae7ee2f674"
+    },
+    {
+      "revisionId": "revision-85f8750649f9d5c1af36",
+      "scenarioKey": "scenario-47a27836aeda2b00ae6c",
+      "feature": "features/conductor-work.feature",
+      "scenario": "A work in review sits in the Review column, and the sidebar says so",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "51252b41a8d1de7f358c995f255ef98de9b511a6aeff2452005cb47fc7b2978e",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "7007b56e3322df37e5a8908fa245d3ae7ee2f674"
+    },
+    {
+      "revisionId": "revision-de600643d5af9ec55a33",
+      "scenarioKey": "scenario-4e818acd6b25904c85e3",
+      "feature": "features/conductor-work.feature",
+      "scenario": "A work whose agents have all stopped says Nobody working",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "ca3b9220e383053b03080e23cac0b9a53fada8434e16651b4800527adb3c98be",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "7007b56e3322df37e5a8908fa245d3ae7ee2f674"
+    },
+    {
+      "revisionId": "revision-08772805b0b6ac7ce325",
+      "scenarioKey": "scenario-6100255ec10201f99600",
+      "feature": "features/conductor-work.feature",
+      "scenario": "A work's card keeps every part inside it at four widths",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "62f3bff2f868f1a3d5ba64837a40e8a3f48abfead9e8e211bf5fb086a284f3b0",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "7007b56e3322df37e5a8908fa245d3ae7ee2f674"
+    },
+    {
+      "revisionId": "revision-e8a78ec0f1b6d29458af",
+      "scenarioKey": "scenario-90b1f295961c04104ba7",
+      "feature": "features/conductor-work.feature",
+      "scenario": "A work's terminals are icons on its card, and Look works from there",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "db294a4950aef703125feacc89df93a020d87d28875be4d36589a8d8a6023683",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "7007b56e3322df37e5a8908fa245d3ae7ee2f674"
+    },
+    {
+      "revisionId": "revision-c530f341bde6731d9bd8",
+      "scenarioKey": "scenario-a5a16e2bccc2e711ff90",
+      "feature": "features/conductor-work.feature",
+      "scenario": "On a phone the board stacks into one list",
+      "kind": "scenario",
+      "tags": ["@mobile"],
+      "bodyHash": "f0f82d438c44f7fdd0083f3c6fc141f6bc7b236e8e1f82765e1a37e339b05ee3",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "7007b56e3322df37e5a8908fa245d3ae7ee2f674"
     }
   ]
 }

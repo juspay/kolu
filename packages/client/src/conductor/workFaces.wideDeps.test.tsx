@@ -334,7 +334,7 @@ afterEach(() => {
 
 /** The board's own shape: the card is drawn for the work the mirror holds,
  *  and nothing before its first frame. */
-const cardOf = (shape: "card" | "picked") => () => (
+const cardOf = (shape: "needs" | "card" | "picked") => () => (
   <Show when={served()}>
     {(one) => <WorkCard id={ID} work={one()} shape={shape} />}
   </Show>
@@ -342,7 +342,9 @@ const cardOf = (shape: "card" | "picked") => () => (
 
 describe("a card drawn over a long record", () => {
   it("says where the work is, with its PR a link, from one read", async () => {
-    const el = mount(cardOf("card"));
+    // THE SUBTITLE is the picked work's line now — the board's card names the
+    // repository and machine on its top line instead.
+    const el = mount(cardOf("picked"));
     await serve(grown());
 
     expect(textOf(el, "work-subtitle")).toBe(SUBTITLE);
@@ -353,7 +355,7 @@ describe("a card drawn over a long record", () => {
   });
 
   it("draws the question of every open ask", async () => {
-    const el = mount(cardOf("card"));
+    const el = mount(cardOf("needs"));
     await serve(grown());
 
     const asked = [...el.querySelectorAll('[data-testid="work-question"]')].map(
@@ -379,7 +381,7 @@ describe("a card drawn over a long record", () => {
   });
 
   it("follows one more event without widening a scope", async () => {
-    const el = mount(cardOf("card"));
+    const el = mount(cardOf("picked"));
     await serve(grown());
     expect(findings()).toEqual([]);
 

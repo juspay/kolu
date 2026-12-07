@@ -5040,7 +5040,7 @@ retirements:
     defectSurface: [conductor]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-b999a65e55b882b432f2]
+    survivorRevisionIds: [revision-08772805b0b6ac7ce325]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-work.feature
       symbol: "Scenario: A work's row keeps every part inside it at four widths"
@@ -5773,3 +5773,55 @@ retirements:
       file: packages/tests/features/conductor-work.feature
       symbol: "Scenario: A kaval restart keeps the work's terminal a member"
       test: Same steps and assertions. It now leaves the conductor for the host tab before opening the kaval rail dialog, whose host chip is not on screen while the conductor pane is open.
+  - id: revise-b999a65e55b882b432f2
+    revisionId: revision-b999a65e55b882b432f2
+    action: revised
+    status: landed
+    promise: A work's row keeps every part inside it at four widths
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-08772805b0b6ac7ce325]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A work's card keeps every part inside it at four widths"
+      test: The same four widths, now reading the board card's parts on the face and the opened work's terminal rows and stage map.
+  - id: revise-17a28d45fd711f055a14
+    revisionId: revision-17a28d45fd711f055a14
+    action: renamed
+    status: landed
+    promise: A work's row keeps its title readable beside the sidebar, at its default and at its widest
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-5120deb6521e999521dc]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-layout.feature
+      symbol: "Scenario: A work's card keeps its title readable beside the sidebar, at its default and at its widest"
+      test: The same two sidebar widths, now measuring the board card that replaced the row.
+  - id: revise-5d0e27caf1056866ff3a
+    revisionId: revision-5d0e27caf1056866ff3a
+    action: revised
+    status: landed
+    promise: Picking a work shows it alone, with the others in a rail and the chat about it
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-a12fab70ccde6062be95]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-needs-you.feature
+      symbol: "Scenario: Picking a work shows it alone, with the others in a rail and the chat about it"
+      test: The same pick, now asserting the rail's entry draws its title whole across up to two lines.
+  - id: rename-6f7298f5445e97e92da4
+    revisionId: revision-6f7298f5445e97e92da4
+    action: renamed
+    status: landed
+    promise: A work lists its terminals without being opened, and Look works from there
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-e8a78ec0f1b6d29458af]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A work's terminals are icons on its card, and Look works from there"
+      test: The same shut work and the same Look window, now opened by pressing the terminal's icon on the card.

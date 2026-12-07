@@ -24,6 +24,7 @@
 
 import { dualPhrase } from "@kolu/terminal-vocab/duration";
 import { Option } from "effect";
+import type { ConductorReadingLevel } from "kolu-common/conductor";
 import type { MemoryNeed } from "kolu-common/conductorMemory";
 import { decodeHostKey, isEncodedHostKey } from "kolu-common/hostKey";
 import { fleetTerminalRef } from "kolu-mcp/fleetRef";
@@ -52,11 +53,11 @@ import {
   roleSetupOf,
   setupKeyOf,
   type SetupKey,
-  type StandingWhy,
   setupOf,
   standing,
   type Filed,
   type Stage,
+  type StageName,
   type Stages,
   type StageState,
   type Visit,
@@ -64,6 +65,7 @@ import {
   timeSpent,
   type Waiter,
   WAITER_OF,
+  visitedTimes,
   wantedWords,
   type Work,
   type WorkEvent,
@@ -79,7 +81,7 @@ import {
 } from "kolu-work";
 import { type NonEmpty, nonEmpty } from "nonempty";
 import { hostLabel } from "../host/hostChipTone";
-import { type ChecksTally, checksProgress, mergeWords } from "./prReadings";
+import { type ChecksTally, mergeWords } from "./prReadings";
 import { sameEach } from "../sameItems";
 import { sameMembers } from "@kolu/surface/solid";
 
@@ -126,6 +128,7 @@ export const HATCH = {
   fill: "bg-[repeating-linear-gradient(135deg,color-mix(in_oklch,var(--color-fg-3)_45%,transparent)_0_2px,transparent_2px_5px)]",
   edge: "border-dashed border-fg-3",
   tint: "bg-fg-3/20",
+  text: "text-fg-2",
 } as const;
 
 /** THE COLOUR THAT NAMES A STAGE — the same on the map and on the trail, so a
@@ -138,40 +141,59 @@ export const HATCH = {
  *  timeline shows. */
 export const STAGE_INK: Record<
   Filed,
-  { readonly fill: string; readonly edge: string; readonly tint: string }
+  {
+    readonly fill: string;
+    readonly edge: string;
+    readonly tint: string;
+    /** The stage's hue as WORDS — the status line's own word while the
+     *  agents have the work (`Planning`, `In review`). A stage's name, never
+     *  whose time it was. */
+    readonly text: string;
+  }
 > = {
-  setup: { fill: "bg-fg-3/40", edge: "border-fg-3", tint: "bg-fg-3/20" },
+  setup: {
+    fill: "bg-fg-3/40",
+    edge: "border-fg-3",
+    tint: "bg-fg-3/20",
+    text: "text-fg-2",
+  },
   "plan-or-approve": HATCH,
   "build-or-review": HATCH,
   plan: {
     fill: "bg-stage-plan",
     edge: "border-stage-plan",
     tint: "bg-stage-plan/20",
+    text: "text-stage-plan",
   },
   approve: {
     fill: "bg-stage-approve",
     edge: "border-stage-approve",
     tint: "bg-stage-approve/20",
+    text: "text-stage-approve",
   },
   build: {
     fill: "bg-stage-build",
     edge: "border-stage-build",
     tint: "bg-stage-build/20",
+    text: "text-stage-build",
   },
   review: {
     fill: "bg-stage-review",
     edge: "border-stage-review",
     tint: "bg-stage-review/20",
+    text: "text-stage-review",
   },
   checks: {
     fill: "bg-stage-checks",
     edge: "border-stage-checks",
     tint: "bg-stage-checks/20",
+    text: "text-stage-checks",
   },
   merge: {
     fill: "bg-stage-merge",
     edge: "border-stage-merge",
     tint: "bg-stage-merge/20",
+    text: "text-stage-merge",
   },
 };
 
@@ -182,6 +204,68 @@ export const NOW_RING = "ring-2 ring-fg ring-offset-1 ring-offset-surface-0";
 /** THE STAGES of a work, under its own policy. */
 export function stagesOf(work: Work, now: string): Stages {
   return stages(work, policyOf(work), now);
+}
+
+/** THE STAGES READ AT REST — folded to the work's LAST EVENT, never to the
+ *  ticking clock. Where a work is and how many visits it has made do not
+ *  depend on the second they are read, so a face that only asks "which column
+ *  is this work in" recomputes when the record moves, not once a second per
+ *  work. Every walk is {@link stages}' own; only the instant handed in is
+ *  different. */
+export function restingStages(work: Work): Stages {
+  const last = work.events.at(-1);
+  return stagesOf(work, last === undefined ? work.startedAt : last.at);
+}
+
+/** THE FOUR PLACES OF THE BOARD, in the order a work meets them. A fixed
+ *  reading of its own: the board draws four columns and the sidebar four
+ *  groups, and both take their names and hues from here. */
+export type ColumnKey = "plan" | "build" | "review" | "checks";
+
+export interface BoardColumn {
+  readonly key: ColumnKey;
+  readonly name: string;
+  /** The stage whose hue names the column — its edge and its heading's dot. */
+  readonly stage: StageName;
+}
+
+export const BOARD_COLUMNS = [
+  { key: "plan", name: "Plan", stage: "plan" },
+  { key: "build", name: "Build", stage: "build" },
+  { key: "review", name: "Review", stage: "review" },
+  { key: "checks", name: "Checks & merge", stage: "checks" },
+] as const satisfies ReadonlyArray<BoardColumn>;
+
+/** WHICH COLUMN A WORK IS IN — a total function of where its stages say it
+ *  is. Undefined for a work whose mode has no stages (a watch), which the
+ *  board keeps under Watching instead. A work that needs you is not in a
+ *  column either; the caller puts it in the Needs you block before asking. */
+export function columnOf(stages: Stages): ColumnKey | undefined {
+  switch (stages.kind) {
+    // A mode nobody has answered is still being set up: it is before Plan.
+    case "unset":
+      return "plan";
+    case "none":
+      return undefined;
+    case "staged":
+      switch (stages.where.place) {
+        case "plan":
+        case "approve":
+        case "plan-or-approve":
+          return "plan";
+        case "build":
+        case "build-or-review":
+        case "setup":
+          return "build";
+        case "review":
+          return "review";
+        case "checks":
+        case "merge":
+          return "checks";
+        default:
+          return stages.where.place satisfies never;
+      }
+  }
 }
 
 /** TWO READINGS OF THE STAGES THAT SAY THE SAME THING — field by field, as
@@ -527,6 +611,31 @@ export function workSubtitle(
   return [...lead.filter((part) => part !== ""), ...rest];
 }
 
+/** THE WORK'S PULL REQUEST, IN A CARD'S FOOT: `#77`, or `#77 draft` while it
+ *  is an open draft. The text a card hands {@link PrText}, which makes the
+ *  number a link to the address the work's own timeline recorded. */
+export const cardPrWords = (work: Work): Option.Option<string> =>
+  Option.map(prOf(work), (pr) =>
+    isOpenDraft(pr) ? `#${pr.number} draft` : `#${pr.number}`,
+  );
+
+/** THE CONDUCTOR'S LATEST NOTE on a work — the last `note` event's words and
+ *  when it was said. A card's tooltip says it, because a note is what the
+ *  Conductor wants a person to know and the card has no room for it. */
+export interface LatestNote {
+  readonly text: string;
+  readonly at: string;
+}
+
+export const latestNote = (work: Work): Option.Option<LatestNote> => {
+  for (let index = work.events.length - 1; index >= 0; index -= 1) {
+    const event = work.events[index];
+    if (event?.kind === "note")
+      return Option.some({ text: event.text, at: event.at });
+  }
+  return Option.none();
+};
+
 /** HOW A WORK ENDED, in the words the card says it in. There are three ways
  *  and no more — the forge merged it, the forge closed it, or somebody
  *  stopped it — so this is total over the outcome sum and cannot be asked
@@ -575,25 +684,96 @@ export const heldWords = (
   );
 };
 
-/** WHERE IT STANDS, in the words the card draws: a lead that names the waiter
- *  and the detail after it.
+/** WHAT ONE MEMBER TERMINAL IS DOING RIGHT NOW, as only a browser can read it
+ *  — kolu's watch of it (`useSeen`, `watchLevelOf`) and what the agent in it
+ *  says of itself. A face that holds no members (a chip's own name line, the
+ *  palette's rows) has none of this, and says the stage's words instead
+ *  ({@link standingFace}). */
+export interface MemberLive {
+  /** The level kolu's watch has the terminal at, or null where the watch has
+   *  none for it. */
+  readonly level: ConductorReadingLevel | null;
+  /** When the watch's clock entered that level — only when the watch's level
+   *  is the one the browser sees, as `StateFor` reads it. */
+  readonly since: string | null;
+  /** What the agent in it says it is doing, when it says anything. */
+  readonly doing: string | null;
+  /** How far through its own tasks it is, when it reports a list. */
+  readonly tasks: {
+    readonly done: number;
+    readonly total: number;
+  } | null;
+}
+
+/** THE LIVE HALF OF A WORK'S STATUS LINE — its stage folds, read at
+ *  {@link restingStages}, and one reading per member the face holds. */
+export interface WorkLive {
+  readonly stages: Stages;
+  readonly members: ReadonlyArray<MemberLive>;
+}
+
+/** WHERE IT STANDS, in the words every face draws: the word that differs
+ *  (`Planning`, `Building · 7/12`, `In review · round 2`, `Checks running ·
+ *  14/23`, `Nobody working · in Build`), the detail after it, and the ink the
+ *  word wears.
  *
  *  `standing()` answers a TOKEN — who is waited on and why — and every word
- *  below is this module's, beside the other word tables, except what a wait
- *  on the human ASKS FOR: that is `kolu-work`'s `wantedWords`, the words the
- *  palette and the notification say too. */
+ *  below is this module's, except what a wait on the human ASKS FOR: that is
+ *  `kolu-work`'s `wantedWords`, the words the palette and the notification say
+ *  too. */
 export interface StandingLine {
   readonly who: Waiter | "done";
+  /** THE WORD for where it stands. A face under a heading that already says
+   *  "Needs you" says this alone; every other face leads with `Needs you`
+   *  first ({@link leadUnderHeading}). */
   readonly lead: string;
-  /** The detail after the lead — none for a wait that has none to give (the
-   *  agents are simply at work), which the card draws as nothing at all
-   *  rather than as an empty clause. */
+  /** The detail after the word — none when the word has none to give (the
+   *  agents are simply at work), which a face draws as nothing at all rather
+   *  than as an empty clause. */
   readonly what: Option.Option<string>;
+  /** The task fraction the word names, when it names one (`Building · 7/12`),
+   *  so a card can draw the bar beside the same number. */
+  readonly tasks: Option.Option<{
+    readonly done: number;
+    readonly total: number;
+  }>;
+  /** The class the word wears: the stage's own hue while the agents have it,
+   *  violet when it is yours, amber while checks run, red when they fail, and
+   *  muted when nobody is working. */
+  readonly ink: string;
+  /** NOBODY IS WORKING ON IT — the one standing whose face is drawn apart (a
+   *  dashed edge, a quieter title), so a card reads it by what it is rather
+   *  than by parsing the word. */
+  readonly quiet: boolean;
   readonly since: string;
   /** HOW THE CLOCK AFTER IT READS — a plain duration, `asked … ago` for a
    *  question, `green for …` for a merge, `… ago` for a work that is over. */
   readonly clock: "for" | "asked" | "green" | "ended";
 }
+
+/** THE LEAD a face with no "Needs you" heading over it says: the wait is
+ *  named before what it wants. The hover card, the palette's rows and the
+ *  picked work say it; the sidebar's pinned group and the board have headings
+ *  of their own, and say the word alone. */
+export const NEEDS_YOU = "Needs you";
+
+export const leadUnderHeading = (line: StandingLine): string =>
+  line.who === "you" ? NEEDS_YOU : line.lead;
+
+const sameTasks = (
+  a: StandingLine["tasks"],
+  b: StandingLine["tasks"],
+): boolean => {
+  const left = Option.getOrUndefined(a);
+  const right = Option.getOrUndefined(b);
+  return (
+    left === right ||
+    (left !== undefined &&
+      right !== undefined &&
+      left.done === right.done &&
+      left.total === right.total)
+  );
+};
 
 /** TWO STANDING LINES THAT SAY THE SAME THING. The fold builds a fresh line
  *  (and a fresh `Option` inside it) on every move of the record, so the only
@@ -609,22 +789,9 @@ export const sameStandingLine = (
     a.lead === b.lead &&
     a.since === b.since &&
     a.clock === b.clock &&
+    a.ink === b.ink &&
+    sameTasks(a.tasks, b.tasks) &&
     Option.getOrUndefined(a.what) === Option.getOrUndefined(b.what));
-
-/** THE WORDS FOR WHERE A WORK STANDS — the lead beside the dot, by the reason
- *  `standing()` gives. `question` and `merge` share "Needs you": what differs
- *  is what is wanted after it. A work that is over is led by how it ended
- *  ({@link outcomeWords}), once, so it has no word here. */
-const WHY_LEAD: Record<
-  Exclude<StandingWhy, "merged" | "closed" | "stopped">,
-  string
-> = {
-  question: "Needs you",
-  merge: "Needs you",
-  ci: "CI running",
-  watching: "Watching",
-  working: "Agents at work",
-};
 
 /** WHO A WORK WAITS ON, off its own record alone — the standing line's dot,
  *  for a face that draws the dot and nothing else (a work's chip). The live
@@ -632,41 +799,266 @@ const WHY_LEAD: Record<
 export const waiterOf = (work: Work): Waiter | "done" =>
   WAITER_OF[standing(work, policyOf(work)).why];
 
-export function standingLine(
+/** WHETHER A MEMBER IS AT WORK — the three watch levels that mean an agent is
+ *  doing something. A work with no member at one of them is one nobody is
+ *  working on, at once: no timer, no threshold. */
+const AT_WORK: ReadonlySet<ConductorReadingLevel> = new Set([
+  "working",
+  "starting",
+  "resuming",
+]);
+
+/** THE NEWEST OF A SET OF INSTANTS — the moment the last agent stopped, when
+ *  nobody is working. */
+const newest = (times: ReadonlyArray<string>): string | undefined =>
+  times.reduce<string | undefined>(
+    (best, one) =>
+      best === undefined || Date.parse(one) > Date.parse(best) ? one : best,
+    undefined,
+  );
+
+/** THE MEMBER THE AGENTS' WORDS ARE ABOUT: the one at work, else the first
+ *  that says anything of itself. */
+const atWork = (members: ReadonlyArray<MemberLive>): MemberLive | undefined =>
+  members.find((one) => one.level !== null && AT_WORK.has(one.level));
+
+/** HOW A REVIEW COUNT READS after the word: `round 2`, `round 2+` when a
+ *  doubt could hide another. */
+const roundWords = (rounds: {
+  readonly kind: string;
+  readonly times: number;
+}): string => `round ${rounds.times}${rounds.kind === "at-least" ? "+" : ""}`;
+
+/** HOW MANY CHECKS HAVE LANDED, of how many — the live tally, the one number
+ *  only true for the instant it was read. */
+const checksFraction = (
+  checks: Option.Option<ChecksTally>,
+): Option.Option<string> =>
+  Option.map(checks, (one) => `${one.pass + one.fail}/${one.total}`);
+
+/** HOW MANY CHECKS ARE RED — the live tally while it is there, else the last
+ *  result the timeline kept. None when nothing is red. */
+const failingChecks = (
   work: Work,
   checks: Option.Option<ChecksTally>,
-): StandingLine {
+): Option.Option<number> =>
+  Option.isSome(checks)
+    ? checks.value.fail > 0
+      ? Option.some(checks.value.fail)
+      : Option.none()
+    : Option.flatMap(
+        Option.filter(prOf(work), (pr) => pr.checks === "failed"),
+        (pr) => Option.map(pr.lastCheck, (event) => event.failing.length),
+      );
+
+/** THE STATUS LINE — one reading, every face. `members` is the face's live
+ *  half: the array it holds says whether anybody is working (an empty array
+ *  means a work with no members, which is nobody), and `null` means the face
+ *  holds no members at all and says the stage's words instead. */
+const statusOf = (
+  work: Work,
+  checks: Option.Option<ChecksTally>,
+  stages: Stages,
+  members: ReadonlyArray<MemberLive> | null,
+): StandingLine => {
   const at = standing(work, policyOf(work));
   const line = (
     lead: string,
     what: Option.Option<string>,
+    ink: string,
     clock: StandingLine["clock"],
+    quiet = false,
+    since: string = at.since,
+    tasks: StandingLine["tasks"] = Option.none(),
   ): StandingLine => ({
     who: WAITER_OF[at.why],
     lead,
     what,
-    since: at.since,
+    tasks,
+    ink,
+    quiet,
+    since,
     clock,
   });
   switch (at.why) {
+    // WHAT IS WANTED, not "Needs you": the heading says that, where there is
+    // one, and where there is not the face names it ({@link leadUnderHeading}).
     case "question":
-      return line(WHY_LEAD[at.why], Option.some(wantedWords(at)), "asked");
+      return line(wantedWords(at), Option.none(), WAITER_INK.you.text, "asked");
     case "merge":
-      return line(WHY_LEAD[at.why], Option.some(wantedWords(at)), "green");
+      return line(
+        wantedWords(at),
+        Option.some("green"),
+        WAITER_INK.you.text,
+        "green",
+      );
     // The LIVE tally is the only honest detail while checks run: the timeline
     // says they are running, how many have landed is true only for the
     // instant it is read.
     case "ci":
-      return line(WHY_LEAD[at.why], Option.map(checks, checksProgress), "for");
-    // The agents are simply at work: no detail to give.
-    case "watching":
-    case "working":
-      return line(WHY_LEAD[at.why], Option.none(), "for");
+      return line(
+        "Checks running",
+        checksFraction(checks),
+        WAITER_INK.ci.text,
+        "for",
+      );
+    case "watching": {
+      const doing = members?.find((one) => one.doing !== null)?.doing;
+      return line(
+        "Watching",
+        Option.fromUndefinedOr(doing ?? undefined),
+        "text-fg-2",
+        "for",
+      );
+    }
+    case "working": {
+      // NOBODY WORKING, AT ONCE: true the moment no member's watch level is
+      // one of the three that mean an agent is doing something. A work with
+      // no members is included. Its clock counts from the moment the last
+      // agent stopped — the newest watch reading — else from the standing.
+      if (
+        members !== null &&
+        !members.some((one) => one.level !== null && AT_WORK.has(one.level))
+      ) {
+        const stopped = newest(
+          members.flatMap((one) => (one.since === null ? [] : [one.since])),
+        );
+        return line(
+          "Nobody working",
+          stages.kind === "staged"
+            ? Option.some(`in ${STAGE_LABEL[stages.where.place]}`)
+            : Option.none(),
+          "text-fg-3",
+          "for",
+          true,
+          stopped ?? at.since,
+        );
+      }
+      const failing = failingChecks(work, checks);
+      if (Option.isSome(failing))
+        return line(
+          "Fixing checks",
+          Option.map(failing, (count) => `${count} failing`),
+          "text-danger",
+          "for",
+        );
+      const conflicts = Option.exists(
+        prOf(work),
+        (pr) => pr.merge.kind === "cannot" && pr.merge.why === "conflicts",
+      );
+      if (stages.kind === "unset")
+        return line("Setting up", Option.none(), "text-fg-2", "for");
+      if (stages.kind === "none")
+        return line("Watching", Option.none(), "text-fg-2", "for");
+      const place = stages.where.place;
+      if (conflicts)
+        return line(
+          "Resolving conflicts",
+          Option.none(),
+          STAGE_INK[place].text,
+          "for",
+        );
+      switch (place) {
+        case "plan":
+          return line("Planning", Option.none(), STAGE_INK.plan.text, "for");
+        case "approve":
+          return line(
+            "Starting the build",
+            Option.none(),
+            STAGE_INK.approve.text,
+            "for",
+          );
+        case "build": {
+          const rounds = visitedTimes(stages.trail, "review");
+          if (rounds.times > 0)
+            return line(
+              "Fixing review",
+              Option.some(roundWords(rounds)),
+              STAGE_INK.build.text,
+              "for",
+            );
+          const working = members === null ? undefined : atWork(members);
+          const tasks = working?.tasks ?? null;
+          return line(
+            "Building",
+            Option.fromUndefinedOr(
+              tasks === null ? undefined : `${tasks.done}/${tasks.total}`,
+            ),
+            STAGE_INK.build.text,
+            "for",
+            false,
+            at.since,
+            tasks === null
+              ? Option.none()
+              : Option.some({ done: tasks.done, total: tasks.total }),
+          );
+        }
+        case "review":
+          return line(
+            "In review",
+            Option.some(roundWords(visitedTimes(stages.trail, "review"))),
+            STAGE_INK.review.text,
+            "for",
+          );
+        case "checks":
+          return line(
+            "Checks running",
+            checksFraction(checks),
+            WAITER_INK.ci.text,
+            "for",
+          );
+        case "merge":
+          return line("Merging", Option.none(), STAGE_INK.merge.text, "for");
+        case "setup":
+          return line("Setting up", Option.none(), STAGE_INK.setup.text, "for");
+        case "plan-or-approve":
+          return line(
+            "Planning or starting the build",
+            Option.none(),
+            STAGE_INK["plan-or-approve"].text,
+            "for",
+          );
+        case "build-or-review":
+          return line(
+            "Building or in review",
+            Option.none(),
+            STAGE_INK["build-or-review"].text,
+            "for",
+          );
+        default:
+          return place satisfies never;
+      }
+    }
     // HOW it ended, which for a stopped work is the whole fact: a person
     // reading "Stopped" wants to know whether they did it.
     default:
-      return line(outcomeWords(at.outcome), Option.none(), "ended");
+      return line(
+        outcomeWords(at.outcome),
+        Option.none(),
+        "text-fg-2",
+        "ended",
+      );
   }
+};
+
+/** WHERE A WORK STANDS, with its live members — the card's line, the
+ *  sidebar's entry, the hover card and the picked work. */
+export function standingLine(
+  work: Work,
+  checks: Option.Option<ChecksTally>,
+  live: WorkLive,
+): StandingLine {
+  return statusOf(work, checks, live.stages, live.members);
+}
+
+/** THE SAME LINE for a face that holds no members (the palette's works, the
+ *  chip's own name line): it says the stage's words, never "Nobody working",
+ *  because it cannot know. */
+export function standingFace(
+  work: Work,
+  checks: Option.Option<ChecksTally>,
+): StandingLine {
+  return statusOf(work, checks, restingStages(work), null);
 }
 
 /** ALL THE TIME A WORK HAS WAITED ON YOU — the card's "you 12m". */

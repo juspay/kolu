@@ -54,6 +54,8 @@ vi.mock("../palette/fleetTerminals", () => ({
 vi.mock("./useWorks", () => ({
   useWorkMembers: () => () => new Map(),
   useWorkPrs: () => () => new Map(),
+  // No terminal of this work has a reading of its own here.
+  useSeen: () => () => new Map(),
 }));
 
 import { createWorkFacts, readWorkFacts } from "./workFacts";
@@ -169,16 +171,14 @@ describe("one work's reading", () => {
     });
   });
 
-  it("keeps the line a merged frame did not re-identify — and that line reads the NEW values", async () => {
-    // The real store, the real rule: `readWorkFacts` holds a line while its
-    // terminal's record is the same object (`sameStanding`'s `a.meta === b.meta`),
-    // and the collection store MERGES a frame into the record standing at that key
-    // rather than replacing it — so the record IS the same object across a
-    // value-only frame. That is only safe because the kept line's record is the
-    // store's LIVE value: a face reading a field off it is woken by that field and
-    // reads what the frame carried. A store that handed over frozen copies, or a
-    // line that copied fields out at build time, would leave this face reading the
-    // previous frame forever.
+  it("rebuilds the line whose words moved on a merged frame, and keeps the other", async () => {
+    // The real store, the real rule: the collection store MERGES a frame into
+    // the record standing at that key rather than replacing it, so the record
+    // IS the same object across a value-only frame. A line COPIES what the
+    // status line reads (what the agent says it is doing, its task list, the
+    // watch's level) as it is built, so a value-only frame rebuilds the one
+    // line whose words moved and leaves the other alone — and the rebuilt
+    // line reads the NEW values, never the previous frame's.
     await driveDeltas<string, Row>(
       terminalRows,
       async ({ view, push, observe }) => {
@@ -219,6 +219,7 @@ describe("one work's reading", () => {
         expect(runs).toBe(1);
         expect(seen).toBe("a");
         const before = members()[0];
+        const other = members()[1];
 
         // A VALUE-ONLY delta on the planner's terminal: its foreground moved and
         // nothing else did, so the key set is untouched and the record keeps its
@@ -227,9 +228,11 @@ describe("one work's reading", () => {
         await settle();
         expect(seen).toBe("c");
         expect(runs).toBe(2);
-        // The line was KEPT — nothing drawn from the list was rebuilt — and it is
-        // not stale: the two facts are the same fact.
-        expect(members()[0]).toBe(before);
+        // The line whose words moved is new, and it says what the frame
+        // carried. The other terminal's line is untouched.
+        expect(members()[0]).not.toBe(before);
+        expect(members()[0]?.doing).toBe("c");
+        expect(members()[1]).toBe(other);
         expect(members()).toHaveLength(2);
       },
     );

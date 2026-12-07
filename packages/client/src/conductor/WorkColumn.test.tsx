@@ -42,6 +42,8 @@ vi.mock("./useWorks", async () => {
     useNeedsYou: () => mirror.needs,
     useMadeForYou: () => () => [],
     useUnreadDecisions: () => () => [],
+    useWorkRecords: () => () =>
+      new Map(mirror.works().map(([id, one]) => [id, () => one] as const)),
     useWorkSplit: () => ({
       live: () => inProgress(mirror.works()),
       done: () => finished(mirror.works()),

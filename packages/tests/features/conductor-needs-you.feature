@@ -110,7 +110,7 @@ Feature: The works that need you come first, and the chat goes quiet
     Then the conductor transcript should show a row of kind "agent" saying "hello back"
     When I open the work card
     Then the watched work's card should be open
-    And the works rail should list "the other one" in one line
+    And the works rail should list "the other one" whole
     And the chat should be about the work
     And my message "say hello" should be out of sight
     When I go back to all the works

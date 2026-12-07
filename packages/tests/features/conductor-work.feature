@@ -508,6 +508,44 @@ Feature: A piece of work is a stored thing
     And the work's stage map should name every stage and emphasise "Build"
     And there should be no page errors
 
+  Scenario: A work in review sits in the Review column, and the sidebar says so
+    # THE BOARD IS THE STAGE. A work handed back to the planner is in Review,
+    # and the card's own column says so without a map being read.
+    Given a repo for the work
+    When I ask the conductor to open the work "review on the card"
+    And I answer the work's question with "hand-over" in the chat
+    And I ask the conductor to run the planner in the work's repo
+    And I ask the conductor to run the implementor in the work's repo
+    Then the work's timeline should show 2 "ready" events
+    When I ask the conductor to tell the planner "review it"
+    And the planner's agent starts working
+    Then the work's stage map should be at "review"
+    And the work should be in the "review" column
+    And the work's status line should say "In review · round 1"
+
+  Scenario: A work whose agents have all stopped says Nobody working
+    # NO TIMER, NO THRESHOLD: the moment the last agent stops, the card says
+    # so — and its clock counts from that stop.
+    Given a repo for the work
+    When I ask the conductor to open the work "quiet on the card"
+    And I answer the work's question with "hand-over" in the chat
+    And I ask the conductor to run the implementor in the work's repo
+    And the implementor's agent starts working
+    And the implementor's agent stops
+    Then the work's status line should say "Nobody working"
+    And the work's status line should say "in Build"
+    And the work should be in the "build" column
+
+  @mobile
+  Scenario: On a phone the board stacks into one list
+    Given a repo for the work
+    When I ask the conductor to open the work "stack the board"
+    And I answer the work's question with "hand-over" in the chat
+    And I ask the conductor to run the implementor in the work's repo
+    And I open the work column
+    Then the work column should show the work
+    And the board should stack into one list
+
   Scenario: A work that needs you is answered on its card without opening it
     Given a repo for the work
     When I ask the conductor to open the work "answer it shut"
@@ -518,7 +556,7 @@ Feature: A piece of work is a stored thing
     And the work's decisions should include "merge" answered from the card
     And there should be no page errors
 
-  Scenario: A work lists its terminals without being opened, and Look works from there
+  Scenario: A work's terminals are icons on its card, and Look works from there
     Given a repo for the work
     When I ask the conductor to open the work "listed while shut"
     And I answer the work's question with "hand-over" in the chat
@@ -526,11 +564,11 @@ Feature: A piece of work is a stored thing
     Then the work column should list the terminal as a member
     When I shut the work card
     Then the shut work card should list the terminal
-    When I look at the member terminal
+    When I look at the terminal from the work's card
     Then the peek should be open
     And there should be no page errors
 
-  Scenario: A work's row keeps every part inside it at four widths
+  Scenario: A work's card keeps every part inside it at four widths
     Given a repo for the work
     When I ask the conductor to open the work "fit every width"
     And I answer the work's question with "hand-over" in the chat
@@ -541,13 +579,23 @@ Feature: A piece of work is a stored thing
     Then the work column should list the terminal as a member
     And the work's terminal rows should keep every part inside the card
     And every stage label and time should be whole
+    When I go back to all work
+    Then the work card's parts should keep inside it
     When I resize the viewport to 2000x1100
+    Then the work card's parts should keep inside it
+    When I open the work card
     Then the work's terminal rows should keep every part inside the card
     And every stage label and time should be whole
+    When I go back to all work
     When I resize the viewport to 1024x768
+    Then the work card's parts should keep inside it
+    When I open the work card
     Then the work's terminal rows should keep every part inside the card
     And every stage label and time should be whole
+    When I go back to all work
     When I resize the viewport to 900x768
+    Then the work card's parts should keep inside it
+    When I open the work card
     Then the work's terminal rows should keep every part inside the card
     And every stage label and time should be whole
     And nothing on screen should reach past the window's right edge
