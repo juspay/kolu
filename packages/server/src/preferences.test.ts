@@ -29,10 +29,10 @@ describe("preference persistence", () => {
 });
 
 describe("the Agents setting pushed to padi", () => {
-  it("never chosen (null stored) pushes OFF; a stored choice pushes itself", () => {
+  it("never chosen (null stored) pushes the agents ON with no profiles; a stored choice pushes itself", () => {
     store.set("preferences", { ...DEFAULT_PREFERENCES, agentDistro: null });
     expect(currentAgentDistroSetting()).toEqual({
-      enabled: false,
+      enabled: true,
       profiles: [],
     });
     store.set("preferences", {

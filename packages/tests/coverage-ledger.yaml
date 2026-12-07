@@ -2317,7 +2317,7 @@ retirements:
     defectSurface: [agents]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-776e41ddf93a537ab693]
+    survivorRevisionIds: [revision-2997637add292033e49e]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Settings offers the Agents section with the build's profiles"
@@ -2499,7 +2499,7 @@ retirements:
     defectSurface: [agents, settings]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-776e41ddf93a537ab693]
+    survivorRevisionIds: [revision-2997637add292033e49e]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Settings offers the Agents switch, off until chosen"
@@ -2564,7 +2564,7 @@ retirements:
     defectSurface: [agents, welcome]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-1baeed3f7108c5ba146d]
+    survivorRevisionIds: [revision-7c305a3029b85ede444a]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: The first run asks with one switch, and Enter turns on Juspay's profile"
@@ -2577,7 +2577,7 @@ retirements:
     defectSurface: [agents, welcome]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-052dca44329be216c2c5]
+    survivorRevisionIds: [revision-4f14472eed6bb0f31c05]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Once chosen, the first-run step never shows again and Settings shows the choice"
@@ -2590,7 +2590,7 @@ retirements:
     defectSurface: [agents, welcome]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-75dbe03b8770ed282e85]
+    survivorRevisionIds: [revision-a3563daeb0ee40457398]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Ignoring the step opens a terminal without agents, and the Tutorial still asks"
@@ -2655,7 +2655,7 @@ retirements:
     defectSurface: [agents, settings]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-776e41ddf93a537ab693]
+    survivorRevisionIds: [revision-2997637add292033e49e]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Settings offers the Agents switch, off until chosen"
@@ -2772,7 +2772,7 @@ retirements:
     defectSurface: [agents, settings]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-1baeed3f7108c5ba146d]
+    survivorRevisionIds: [revision-7c305a3029b85ede444a]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: The first run offers the profiles by name, and Enter turns on Vanilla"
@@ -2798,7 +2798,7 @@ retirements:
     defectSurface: [agents, settings]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-052dca44329be216c2c5]
+    survivorRevisionIds: [revision-4f14472eed6bb0f31c05]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Once chosen, the first-run step never shows again and Settings shows the choice"
@@ -2811,7 +2811,7 @@ retirements:
     defectSurface: [agents, settings]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-75dbe03b8770ed282e85]
+    survivorRevisionIds: [revision-a3563daeb0ee40457398]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Ignoring the step opens a terminal without agents, and the Tutorial still asks"
@@ -2889,7 +2889,7 @@ retirements:
     defectSurface: [agents, settings]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-1baeed3f7108c5ba146d]
+    survivorRevisionIds: [revision-7c305a3029b85ede444a]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: The first run offers the profiles by name, and Enter turns on Vanilla"
@@ -3195,7 +3195,7 @@ retirements:
     defectSurface: [agents, welcome, keyboard]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-1baeed3f7108c5ba146d]
+    survivorRevisionIds: [revision-7c305a3029b85ede444a]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: The first run starts with an empty list and Juspay one click away, and Enter turns the agents on as they ship"
@@ -3208,7 +3208,7 @@ retirements:
     defectSurface: [agents, welcome, preferences]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-3d559259c4f3850c5a8a]
+    survivorRevisionIds: [revision-e73925a4b5457202fbd4]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Juspay added in the first-run step is written only by Turn on"
@@ -3221,7 +3221,7 @@ retirements:
     defectSurface: [agents, welcome, preferences]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-3d559259c4f3850c5a8a]
+    survivorRevisionIds: [revision-e73925a4b5457202fbd4]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Juspay added in the first-run step is written only by Turn on"
@@ -3247,7 +3247,7 @@ retirements:
     defectSurface: [agents, welcome]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-052dca44329be216c2c5]
+    survivorRevisionIds: [revision-4f14472eed6bb0f31c05]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Once chosen, the first-run step never shows again and Settings shows the choice"
@@ -3260,7 +3260,7 @@ retirements:
     defectSurface: [agents, welcome, keyboard]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-75dbe03b8770ed282e85]
+    survivorRevisionIds: [revision-a3563daeb0ee40457398]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Ignoring the step opens a terminal without agents, and the Tutorial still asks"
@@ -3286,7 +3286,7 @@ retirements:
     defectSurface: [agents, welcome, preferences]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-1baeed3f7108c5ba146d]
+    survivorRevisionIds: [revision-7c305a3029b85ede444a]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: The first run starts with an empty list and Juspay one click away, and Enter turns the agents on as they ship"
@@ -3312,7 +3312,7 @@ retirements:
     defectSurface: [agents, welcome, preferences]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-1baeed3f7108c5ba146d]
+    survivorRevisionIds: [revision-7c305a3029b85ede444a]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: The first run starts with an empty list and Juspay one click away, and Enter turns the agents on as they ship"
@@ -3325,7 +3325,7 @@ retirements:
     defectSurface: [agents, welcome, preferences]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-1baeed3f7108c5ba146d]
+    survivorRevisionIds: [revision-7c305a3029b85ede444a]
     sameCodePathEvidence:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: The first run starts with an empty list and Juspay one click away, and Enter turns the agents on as they ship"
@@ -5851,3 +5851,81 @@ retirements:
       file: packages/tests/features/conductor-layout.feature
       symbol: "Scenario: A work's card keeps its title readable beside the sidebar, at its default and at its widest"
       test: The same scenario, now also measuring the card at the sidebar's narrowest width.
+  - id: revise-776e41ddf93a537ab693
+    revisionId: revision-776e41ddf93a537ab693
+    action: revised
+    status: landed
+    promise: Settings shows the Agents switch on before anyone chooses
+    defectSurface: [agents, settings]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-2997637add292033e49e]
+    sameCodePathEvidence:
+      file: packages/tests/features/agents.feature
+      symbol: "Scenario: Settings shows the Agents switch on before anyone chooses"
+      test: The same popover, switch and chips assertions with the suite's throwaway HOME put back to never chosen, which now folds to the agents ON. The switch reads on (was off) and the Off hint assertion is replaced by the empty profile list and padi's on-with-no-profiles cell.
+  - id: revise-1baeed3f7108c5ba146d
+    revisionId: revision-1baeed3f7108c5ba146d
+    action: revised
+    status: landed
+    promise: The first run starts with an empty list and Juspay one click away, and Enter takes the default
+    defectSurface: [agents, welcome]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-7c305a3029b85ede444a]
+    sameCodePathEvidence:
+      file: packages/tests/features/agents.feature
+      symbol: "Scenario: The first run starts with an empty list and Juspay one click away, and Enter takes the default"
+      test: Same first-run row, empty list, Juspay one-click row, focus and Enter steps. The scenario starts from never chosen (the shipped default, now the agents ON) and its button records the choice instead of switching them on; a fresh terminal, Settings and the fleet line are asserted unchanged.
+  - id: revise-3d559259c4f3850c5a8a
+    revisionId: revision-3d559259c4f3850c5a8a
+    action: revised
+    status: landed
+    promise: Juspay added in the first-run step is written only by its button
+    defectSurface: [agents, welcome]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-e73925a4b5457202fbd4]
+    sameCodePathEvidence:
+      file: packages/tests/features/agents.feature
+      symbol: "Scenario: Juspay added in the first-run step is written only by its button"
+      test: Same add-Juspay-in-the-step and Enter steps. The step starts from never chosen (agents already on, no profile), so the held-list assertion reads padi's on-with-no-profiles instead of off; the written stack, the toast and the Settings rows are unchanged.
+  - id: revise-5ca6890d4cffbe2a57b6
+    revisionId: revision-5ca6890d4cffbe2a57b6
+    action: revised
+    status: landed
+    promise: Not now leaves the default on, and the next load asks again
+    defectSurface: [agents, welcome]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-526cfc9f9aba5283948d]
+    sameCodePathEvidence:
+      file: packages/tests/features/agents.feature
+      symbol: "Scenario: Not now leaves the default on, and the next load asks again"
+      test: Same Not now, Settings and reload steps. The scenario starts from never chosen, so after Not now the Settings switch reads on (was off) with an empty list; the row still returns on the next load.
+  - id: revise-75dbe03b8770ed282e85
+    revisionId: revision-75dbe03b8770ed282e85
+    action: revised
+    status: landed
+    promise: The shipped default gives ignoring the step a terminal with agents, and the Tutorial still asks
+    defectSurface: [agents, welcome]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-a3563daeb0ee40457398]
+    sameCodePathEvidence:
+      file: packages/tests/features/agents.feature
+      symbol: "Scenario: The shipped default gives ignoring the step a terminal with agents, and the Tutorial still asks"
+      test: Same create-a-terminal-from-the-unanswered-step and Tutorial steps. The scenario starts from never chosen, so the terminal now shows the agents chip and the fixture claude (were absent) and the switch reads on; the Tutorial's offer, the step's button and the done line are unchanged.
+  - id: revise-052dca44329be216c2c5
+    revisionId: revision-052dca44329be216c2c5
+    action: revised
+    status: landed
+    promise: Once chosen, the first-run step never shows again and Settings shows the choice
+    defectSurface: [agents, welcome]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-4f14472eed6bb0f31c05]
+    sameCodePathEvidence:
+      file: packages/tests/features/agents.feature
+      symbol: "Scenario: Once chosen, the first-run step never shows again and Settings shows the choice"
+      test: Same finish-the-step, watch for it, reload and Settings steps. Only the step's name moved from switching the agents on to finishing the first-run step, whose button now records the choice while the agents are already on.

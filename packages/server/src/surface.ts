@@ -240,7 +240,8 @@ const agentProfilesStore: CellStore<AgentProfiles> =
 
 /** The Agents setting the padi pusher publishes — the user's preference read off
  *  the SAME store the `preferences` cell serves, through the one fold that turns
- *  "never chosen" (`null`) into off. padi's wire never sees the `null`. */
+ *  "never chosen" (`null`) into the agents on, as they ship. padi's wire never
+ *  sees the `null`. */
 export function currentAgentDistroSetting(): AgentDistroSetting {
   return agentDistroSettingOf(preferencesStore.get().agentDistro);
 }

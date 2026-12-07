@@ -117,9 +117,9 @@ const ready = (
 const AGO = (at: number) => `@${at}`;
 
 describe("the stored Agents value — `null` is never chosen", () => {
-  it("agentDistroSettingOf: null is off with no profiles; a value is itself", () => {
+  it("agentDistroSettingOf: null is the agents on with no profiles; a value is itself", () => {
     expect(agentDistroSettingOf(null)).toEqual({
-      enabled: false,
+      enabled: true,
       profiles: [],
     });
     // ONE shared value, so an unrelated preference write changes nothing.
@@ -146,16 +146,16 @@ describe("agentDistroChoice — the one writer of the Agents value", () => {
     );
   });
 
-  it("an edit of the list keeps the switch — off while nothing is chosen", () => {
+  it("an edit of the list keeps the switch — the default on while nothing is chosen", () => {
     expect(
       agentDistroChoice({ profiles: [EKALA_REF] }, on(JUSPAY_PROFILE)),
     ).toEqual(on(EKALA_REF));
     expect(agentDistroChoice({ profiles: [EKALA_REF] }, null)).toEqual(
-      off(EKALA_REF),
+      on(EKALA_REF),
     );
   });
 
-  it("both at once: the welcome step's Turn on with its profiles", () => {
+  it("both at once: the welcome step's Done with its profiles", () => {
     expect(
       agentDistroChoice({ on: true, profiles: [JUSPAY_PROFILE] }, null),
     ).toEqual(on(JUSPAY_PROFILE));
@@ -1178,13 +1178,13 @@ describe("the Agents row's words", () => {
     expect(agentsStepHint(UNAVAILABLE)).toBeUndefined();
   });
 
-  it("agentsHint: off is one sentence; on says nothing; nothing chosen reads as off", () => {
+  it("agentsHint: off is one sentence; on says nothing, and nothing chosen reads as on", () => {
     const offHint = {
       text: `Off. ${AGENTS_OFF_MEANS} Turn on and they start with these, kept up to date:`,
       tone: "muted",
     };
     expect(agentsHint({ stored: off(), listing: LISTING })).toEqual(offHint);
-    expect(agentsHint({ stored: null, listing: LISTING })).toEqual(offHint);
+    expect(agentsHint({ stored: null, listing: LISTING })).toBeUndefined();
     expect(
       agentsHint({ stored: on(JUSPAY_PROFILE), listing: LISTING }),
     ).toBeUndefined();
