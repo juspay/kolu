@@ -176,4 +176,6 @@ Feature: The Conductor reads as a conversation
     Then every work's card should fit its column, with room for its title
     When the works sidebar is at its widest
     Then every work's card should fit its column, with room for its title
+    When the works sidebar is at its narrowest
+    Then every work's card should fit its column, with room for its title
     And there should be no page errors

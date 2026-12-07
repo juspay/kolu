@@ -88,6 +88,17 @@ When("the works sidebar is at its widest", async function (this: KoluWorld) {
   await this.waitForReady();
 });
 
+/** THE SIDEBAR AT ITS NARROWEST — its stored width set to nothing, then the
+ *  page reloaded, so the page clamps it to the narrowest width it allows
+ *  beside the works (the same memory a drag of its edge writes). */
+When("the works sidebar is at its narrowest", async function (this: KoluWorld) {
+  await this.page.evaluate(() =>
+    localStorage.setItem("kolu-conductor-sidebar-width", "0"),
+  );
+  await this.page.reload();
+  await this.waitForReady();
+});
+
 /** A WORK'S CARD FITS ITS COLUMN: nothing of the card runs past the works
  *  column's right edge, and its title has room to be read — it wraps whole,
  *  so what it asks for is what it has. */

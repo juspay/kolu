@@ -5794,7 +5794,7 @@ retirements:
     defectSurface: [conductor]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-5120deb6521e999521dc]
+    survivorRevisionIds: [revision-29a388545bcf7905a86a]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-layout.feature
       symbol: "Scenario: A work's card keeps its title readable beside the sidebar, at its default and at its widest"
@@ -5838,3 +5838,16 @@ retirements:
       file: packages/tests/features/conductor-work.feature
       symbol: "Scenario: A work in review sits in the Review column, and the sidebar says so"
       test: The same scenario, now starting the planner's agent so the line reads In review rather than Nobody working.
+  - id: revise-5120deb6521e999521dc
+    revisionId: revision-5120deb6521e999521dc
+    action: revised
+    status: landed
+    promise: A work's card keeps its title readable beside the sidebar, at its default and at its widest
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-29a388545bcf7905a86a]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-layout.feature
+      symbol: "Scenario: A work's card keeps its title readable beside the sidebar, at its default and at its widest"
+      test: The same scenario, now also measuring the card at the sidebar's narrowest width.
