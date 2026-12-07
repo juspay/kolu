@@ -516,7 +516,9 @@ export interface ProgramStatusSubscription {
    *  {@link programStatusView} shows them) — empty when none. A consumer
    *  replays it as its first frame. */
   readonly current: readonly ProgramStatusRecord[];
-  /** The whole set again, each time it changes AFTER the reading. */
+  /** The whole set again, each time it changes AFTER the reading. A reader
+   *  that lags is never dropped: it holds only the newest set it has not
+   *  pulled ({@link FanOut}'s `keep: "latest"`), which is all it needs. */
   readonly frames: Stream.Stream<
     readonly ProgramStatusRecord[],
     SubscriberOverflow
@@ -586,7 +588,8 @@ export interface PtyHost {
   /** Per-PTY Program Status records (OSC 7501 reports, kept per the
    *  protocol's rules), with the CURRENT set read in the same synchronous step
    *  (see {@link ProgramStatusSubscription}). A frame is the whole set and is
-   *  published only when the set changes. */
+   *  published only when the set changes; a reader that falls behind gets the
+   *  newest set, never an overflow. */
   subscribeProgramStatus(
     id: PtyId,
   ): Effect.Effect<ProgramStatusSubscription, never, Scope.Scope>;
@@ -1278,7 +1281,10 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
       titleFanOut: new FanOut<string>(),
       commandRunFanOut: new FanOut<string>(),
       programStatus: NO_PROGRAM_STATUS,
-      programStatusFanOut: new FanOut<readonly ProgramStatusRecord[]>(),
+      // Whole sets: a reader that lags keeps only the newest.
+      programStatusFanOut: new FanOut<readonly ProgramStatusRecord[]>({
+        keep: "latest",
+      }),
       notificationBudget: FULL_PROGRAM_NOTIFICATION_BUDGET,
       osc99Pending: NO_OSC99_PENDING,
       lastCommand: undefined,
@@ -1440,7 +1446,8 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
         return true;
       }),
     );
-    // A new shell prompt (OSC 133 `A`) ends whatever was working or blocked.
+    // A new shell prompt (OSC 133 `A`) ends whatever was working, blocked or
+    // failed (`onShellPrompt`); idle and done records stay.
     // Not consumed (`false`): the mark is the shell's, not this tap's.
     entry.disposables.push(
       headless.parser.registerOscHandler(133, (data: string) => {

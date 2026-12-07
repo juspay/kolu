@@ -1,5 +1,9 @@
-import { agentBucket } from "@kolu/terminal-vocab/agentProjection";
-import { rowSubline } from "@kolu/solid-dockrow/rowValues";
+import {
+  agentBucket,
+  programAttentionClass,
+} from "@kolu/terminal-vocab/agentProjection";
+import type { TerminalProgram } from "@kolu/terminal-vocab/schema";
+import { programStateWords, rowSubline } from "@kolu/solid-dockrow/rowValues";
 import { activeArm } from "@kolu/padi-client/surface";
 import type { ConductorReadingLevel } from "kolu-common/conductor";
 import type { FleetTerminalStanding } from "../palette/fleetTerminals";
@@ -36,7 +40,7 @@ export interface TerminalStatus {
    *  `null` for one that does not (most states, and every agent that keeps no
    *  list). The fraction is the formatter the tile's meta line and the
    *  Inspector's card already print, so the Conductor does not spell progress
-   *  a second way.
+   *  a second way. A program that reports a percentage shows it here too.
    *
    *  It costs no reading of its own: it is on the record this line is already
    *  holding, which is what makes it drawable on the transcript's agent lines
@@ -65,6 +69,27 @@ export function hasLiveArm(standing: FleetTerminalStanding): boolean {
   return liveArm(standing) !== undefined;
 }
 
+/** A REPORTING PROGRAM'S standing, through the one fold the watch's lists are
+ *  built from (`programAttentionClass`): the level the watch reads it at, and
+ *  the dot it paints. `null` for no program, or an `idle` one — nothing to
+ *  tell, so the terminal reads as a shell. */
+function programStanding(
+  program: TerminalProgram | null,
+): { level: ConductorReadingLevel; tone: keyof typeof STATUS_DOT } | null {
+  if (program === null) return null;
+  switch (programAttentionClass(program.state)) {
+    case "asking":
+      return { level: "asking", tone: "alert" };
+    case "working":
+    case "linger":
+      return { level: "working", tone: "busy" };
+    case "finished":
+      return { level: "stopped", tone: "alert-linger" };
+    case "idle":
+      return null;
+  }
+}
+
 /** THE WATCH'S LEVEL FOR THE WORDS THE BROWSER SHOWS — which level of kolu's
  *  own watch (`ConductorReadingLevel`) a terminal standing as it does here
  *  would be read at, or `null` where the watch has no level for it (still
@@ -89,10 +114,14 @@ export function watchLevelOf(
     case "here": {
       const arm = liveArm(standing);
       if (arm === undefined) return "asleep";
-      // No agent YET where kolu typed the resume command — the watch's
-      // `resuming`, not a prompt an agent left.
+      // No agent: a program reporting its status stands where the watch's
+      // lists put it. With none, no agent YET where kolu typed the resume
+      // command is the watch's `resuming`, not a prompt an agent left.
       if (arm.agent === null)
-        return arm.restoreTarget?.kind === "exact" ? "resuming" : "shell";
+        return (
+          programStanding(arm.program)?.level ??
+          (arm.restoreTarget?.kind === "exact" ? "resuming" : "shell")
+        );
       switch (agentBucket(arm.agent.state)) {
         case "working":
           return "working";
@@ -167,6 +196,28 @@ export function terminalStatus(
                   title: taskProgressTitle(tasks),
                 },
           doing: agent.summary,
+        };
+      }
+      // A PROGRAM reporting its status: its name and kolu's words for its
+      // state and what it waits for (`programStateWords`, the row's own
+      // wording), how far it says it is — in its own slot, so the words are
+      // read without the percentage — and its own line: plain text, never
+      // markup.
+      const program = arm.program;
+      const standingOfProgram = programStanding(program);
+      if (program !== null && standingOfProgram !== null) {
+        const words = programStateWords({ ...program, progress: null });
+        return {
+          tone: standingOfProgram.tone,
+          state: program.name === null ? words : `${program.name} · ${words}`,
+          progress:
+            program.progress === null
+              ? null
+              : {
+                  text: `${program.progress}%`,
+                  title: `${program.progress}% done, as the program reports`,
+                },
+          doing: program.msg,
         };
       }
       // AT THE PROMPT there is no command to name. Anything else in front

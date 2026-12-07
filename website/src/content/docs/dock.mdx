@@ -40,6 +40,8 @@ The second says what that terminal is doing right now:
 - or its phase when it gives no summary: `Starting` then `Ready` before you
   prompt it, `Working` from your first Enter until it writes anything, then
   `Running tools` or `Awaiting input`;
+- or, for a [program that reports its status](/program-status), its name,
+  its state and its own line, such as `deploy · Failed · exit 1`;
 - or the foreground command in a plain shell.
 
 That line ends with the **model** the agent runs on, when it reports one.
@@ -60,7 +62,7 @@ Attention](/notifications).
 | Colour | moonlit, row dimmed | asleep. |
 | Colour | none, no badge, no wash | [starting or ready](/agent-detection), asking nothing of you yet. |
 | Motion | the glyph spins, glows, or holds still | active, blocked on you, or quiet. Reduced motion freezes it. |
-| Row wash | violet, with a chip in place of the timestamp | an agent is blocked on you, and the chip says how long it has waited, such as `14h`. |
+| Row wash | violet, with a chip in place of the timestamp | an agent or a program is blocked on you, and the chip says how long it has waited, such as `14h`. |
 | Row wash | amber, with a badge on the pip | a [background](/notifications#the-three-counts) ping you have not opened. It lifts when you open that terminal, look at it from the Conductor, or when its agent works again. |
 
 Blocked beats unopened when both apply. An active row hides the "Xs ago"
@@ -149,14 +151,15 @@ back in its old slot.
 ## The Needs-you strip
 
 When an agent is blocked on your input, it appears in a **Needs you** strip
-pinned to the top of the dock, showing how long it has been waiting. The row
-itself stays in its section and keeps its number, and an empty strip renders
-nothing.
+pinned to the top of the dock, showing how long it has been waiting. A
+[program](/program-status) that reports blocked or failed appears there too.
+The row itself stays in its section and keeps its number, and an empty strip
+renders nothing.
 
-Only an agent genuinely awaiting you earns the strip; one that has just finished
-does not. Clicking an entry jumps to that terminal, or to the tile that holds it
-when the entry is a split. Nothing dismisses the strip except the agent no
-longer needing you.
+Only a terminal genuinely awaiting you earns the strip; an agent that has just
+finished does not. Clicking an entry jumps to that terminal, or to the tile
+that holds it when the entry is a split. Nothing dismisses the strip except the
+terminal no longer needing you.
 
 Like the section counts, the strip reaches past the filters: a row aged out of
 the activity window, or one you have slept, still appears here.

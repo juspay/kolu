@@ -47,7 +47,8 @@ dependencies.
   the reading lives here once.
 - The bash and zsh wrappers print the prompt mark (OSC 133 `A`) at every
   prompt, beside the directory (OSC 7) and title hooks. kaval drops a
-  program's `working` and `blocked` status reports on it; without it an agent
-  killed while blocked leaves its tile on "awaiting you".
+  program's `working`, `blocked` and `error` status reports on it; without it
+  a program killed while blocked, or one that failed, leaves its terminal
+  needing you.
 
 `src/shell.test.ts` holds the contract.

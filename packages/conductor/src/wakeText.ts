@@ -28,7 +28,10 @@
  * compare rather than something only reachable by waking a real conversation.
  */
 
-import type { ConductorWakeEvent } from "kolu-common/conductor";
+import type {
+  ConductorWakeEvent,
+  ConductorWakeProgramState,
+} from "kolu-common/conductor";
 import type { AnsweredFromFace, Said, WorkRole } from "kolu-work";
 
 /** How each level reads in the account — a whole clause, because what the
@@ -212,10 +215,34 @@ export interface NoTerminalsNews {
 const noTerminalsLine = (news: NoTerminalsNews): string =>
   `- «${news.title}» (${news.work}) — NO TERMINALS: every terminal that was working on it is gone (${news.at}). The work is still open and everything it decided is still on it.`;
 
+/** How a PROGRAM that is not an agent stands, by the state it reported —
+ *  whole clauses for the same reason as {@link STANDS}, and said as the
+ *  program's own report: kolu knows only what it said about itself. Never its
+ *  own line: that is untrusted terminal output, and this text is a prompt. */
+const PROGRAM_STANDS: Readonly<Record<ConductorWakeProgramState, string>> = {
+  blocked:
+    "the program reports it is BLOCKED — it waits on someone before it can go on; read the screen to see what it waits for",
+  error:
+    "the program reports it FAILED — it is not asking a question; read the screen to see why it failed",
+  done: "the program reports it is DONE — it says it finished what it was doing",
+};
+
+/** What is running in the terminal, as the line names it: the agent, a
+ *  program that is not an agent (by the name it reports under, when kolu has
+ *  it — and no claim about a name when it does not), or nothing. */
+const runningOf = (event: ConductorWakeEvent): string => {
+  if (event.program !== undefined)
+    return `no agent in it, a program reporting its status${
+      event.program.name === null ? "" : ` as “${event.program.name}”`
+    }`;
+  return event.agent === "" ? "no agent in it" : `running ${event.agent}`;
+};
+
 /** One terminal's line. The ref comes first because it is what every tool
  *  takes; the prose after it is what a person would say about the same thing.
  *  An EMPTY agent is the `ended` case — no agent was ever in it — and the line
- *  says so rather than naming one that never existed.
+ *  says so rather than naming one that never existed. A wake a PROGRAM rang
+ *  names the program and says how it stands in its own report's terms.
  *
  *  An EMPTY NAME is the same kind of answer about a different fact: nothing
  *  kolu has read says what the terminal is for (no intent, no branch). It is
@@ -229,7 +256,11 @@ const lineOf = (
     member === null
       ? "no longer a member of any work in progress"
       : `the ${member.role} of «${member.title}»`
-  }, ${event.name === "" ? "an unnamed terminal" : `“${event.name}”`} on ${event.hostName}, ${event.agent === "" ? "no agent in it" : `running ${event.agent}`}: ${STANDS[event.level]} (seen ${event.at}).`;
+  }, ${event.name === "" ? "an unnamed terminal" : `“${event.name}”`} on ${event.hostName}, ${runningOf(event)}: ${
+    event.program === undefined
+      ? STANDS[event.level]
+      : PROGRAM_STANDS[event.program.state]
+  } (seen ${event.at}).`;
 
 /**
  * The account, for one wake carrying one or more terminals AND whatever the

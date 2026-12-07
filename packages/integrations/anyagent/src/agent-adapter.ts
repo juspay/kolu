@@ -262,8 +262,14 @@ export interface AgentAdapter<Session, Info extends AgentInfoShape> {
    *  Pure, and returns the same `info` when the records change nothing. The
    *  records are terminal output, so anything that prints in the terminal can
    *  forge one: an adapter reads only a record that names its own program, and
-   *  only ever changes the state the tile shows — never what kolu runs. */
+   *  only ever changes the state the tile shows — never what kolu runs.
+   *
+   *  `app` is that name — the `app` its reports carry. It is declared, not
+   *  buried in `apply`, because padi reads the set of them from the registry:
+   *  a record under one of these names is an agent's, never a program's to
+   *  show, even after the agent has quit. */
   programStatus?: {
+    readonly app: string;
     apply(info: Info, records: readonly ProgramStatusRecord[]): Info;
   };
 }

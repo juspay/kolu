@@ -5,6 +5,10 @@
 
 import { activeArm, type TerminalMetadata } from "@kolu/padi-client/surface";
 import {
+  paintClassOf,
+  programAttentionClass,
+} from "@kolu/terminal-vocab/agentProjection";
+import {
   type AgentInfo,
   type AgentPaintClass,
   agentPaintClass,
@@ -82,11 +86,18 @@ export function paintBucket(
   return agentPaintClass(agent.state);
 }
 
-/** Bucket a terminal by its live agent — `paintBucket` over the active arm. */
+/** Bucket a terminal by what is driving it — the live agent, or, with no
+ *  agent, the program reporting its status there, painted through the
+ *  vocabulary's own fold (`programAttentionClass` renamed by `paintClassOf`)
+ *  so the tile border and the minimap say what the row says. */
 export function metaBucket(
   meta: TerminalMetadata,
 ): Exclude<AgentBucketKind, "idle"> {
-  return paintBucket(activeArm(meta)?.agent);
+  const arm = activeArm(meta);
+  if (arm?.agent) return paintBucket(arm.agent);
+  return arm?.program
+    ? paintClassOf(programAttentionClass(arm.program.state))
+    : "none";
 }
 
 const BUCKET_BY_KEY: Record<AgentBucketKind, (typeof AGENT_BUCKETS)[number]> =

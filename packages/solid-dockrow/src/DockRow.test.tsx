@@ -43,7 +43,7 @@ function rowProps(overrides: Partial<DockRowProps> = {}): DockRowProps {
     label: "main",
     labelColor: "oklch(0.7 0.05 200)",
     renderLabel: (markdown) => markdown,
-    subline: { text: "Running tools", fromAgent: true },
+    subline: { text: "Running tools", reported: true },
     pr: null,
     recency: { mode: "hidden" },
     onSelect: () => {},
@@ -92,12 +92,30 @@ describe("DockRow's model tag", () => {
     const { host, dispose } = renderRow(
       rowProps({
         model: undefined,
-        subline: { text: "Awaiting input", fromAgent: true },
+        subline: { text: "Awaiting input", reported: true },
       }),
     );
     try {
       expect(modelTag(host)).toBeNull();
       expect(subline(host)).toBe("Awaiting input");
+    } finally {
+      dispose();
+    }
+  });
+});
+
+describe("DockRow's status words", () => {
+  it("renders a program's line as text, never markup, and hooks it for the needs-you wash", () => {
+    const { host, dispose } = renderRow(
+      rowProps({
+        model: undefined,
+        subline: { text: "deploy · Failed · <b>boom</b>", reported: true },
+      }),
+    );
+    try {
+      const line = host.querySelector("[data-dock-subline]");
+      expect(line?.textContent).toBe("deploy · Failed · <b>boom</b>");
+      expect(line?.querySelector("b")).toBeNull();
     } finally {
       dispose();
     }

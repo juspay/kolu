@@ -116,6 +116,7 @@ const STANDING: FleetTerminalStanding = {
     state: "active",
     foreground: null,
     agent: null,
+    program: null,
     grid: { cols: 80, rows: 24 },
   } as never,
 };

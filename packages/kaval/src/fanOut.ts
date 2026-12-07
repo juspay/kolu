@@ -52,6 +52,15 @@
  *      one channel for the publisher's own "what you have is worthless now"
  *      (kaval: a real PTY resize reflows the screen under every viewer), so a
  *      re-sync has ONE path in and no second frame kind to discriminate.
+ *
+ *   5. **A feed of whole states keeps only the newest** ({@link FanOutOptions}
+ *      `keep: "latest"`). When every value is the publisher's WHOLE state (a
+ *      terminal's program status records), a value superseded before the
+ *      subscriber pulled it is worth nothing, so lagging is not a fault there:
+ *      each subscriber holds at most ONE undelivered value, the newest, and a
+ *      burst of publishes replaces it rather than dropping the subscriber. The
+ *      overflow is decided here, where the queue is, so no reader can be told
+ *      to re-sync for a state it is about to receive anyway.
  */
 
 import { Cause, Data, Effect, Queue, type Scope, Stream } from "effect";
@@ -93,17 +102,26 @@ export interface FanOutByteBudget<T> {
   readonly limit: () => number;
 }
 
-export interface FanOutOptions<T> {
-  /** Per-subscriber buffered-item cap. A subscriber that cannot take a value
-   *  because its queue is full is dropped (its stream fails with
-   *  {@link SubscriberOverflow}) rather than buffering forever. Defaults to
-   *  10,000. */
-  maxQueue?: number;
-  /** Optional per-subscriber BYTE cap, checked after each offer. Omit it for a
-   *  feed whose items are small and uniform (every metadata tap): the item cap
-   *  alone bounds those. */
-  byteBudget?: FanOutByteBudget<T>;
-}
+/** How a fan-out bounds each subscriber: a queue of every value up to a cap
+ *  (the default), or only the newest value for a feed of whole states. */
+export type FanOutOptions<T> =
+  | {
+      /** Per-subscriber buffered-item cap. A subscriber that cannot take a
+       *  value because its queue is full is dropped (its stream fails with
+       *  {@link SubscriberOverflow}) rather than buffering forever. Defaults
+       *  to 10,000. */
+      maxQueue?: number;
+      /** Optional per-subscriber BYTE cap, checked after each offer. Omit it
+       *  for a feed whose items are small and uniform (every metadata tap):
+       *  the item cap alone bounds those. */
+      byteBudget?: FanOutByteBudget<T>;
+    }
+  | {
+      /** Every value is the publisher's whole state, so a subscriber keeps
+       *  only the newest one it has not pulled, and is never dropped for
+       *  lagging (property 5). */
+      keep: "latest";
+    };
 
 /** A live subscription: the stream of values published after it was registered,
  *  plus the caller's reading of publisher state taken in the SAME synchronous
@@ -139,10 +157,13 @@ export class FanOut<T> {
   private closed = false;
   private readonly maxQueue: number;
   private readonly byteBudget: FanOutByteBudget<T> | undefined;
+  private readonly latestOnly: boolean;
 
   constructor(options: FanOutOptions<T> = {}) {
-    this.maxQueue = options.maxQueue ?? DEFAULT_MAX_QUEUE;
-    this.byteBudget = options.byteBudget;
+    this.latestOnly = "keep" in options;
+    this.maxQueue =
+      "keep" in options ? 1 : (options.maxQueue ?? DEFAULT_MAX_QUEUE);
+    this.byteBudget = "keep" in options ? undefined : options.byteBudget;
   }
 
   /** Remove a subscriber from the live set and FAIL its stream. Removed first,
@@ -244,7 +265,12 @@ export class FanOut<T> {
     read: () => R,
   ): Effect.Effect<Subscription<T, R>, never, Scope.Scope> {
     return Effect.flatMap(
-      Queue.bounded<T, SubscriberOverflow | Cause.Done>(this.maxQueue),
+      // A latest-only subscriber's queue SLIDES: an offer to a full one
+      // replaces the value waiting there and always succeeds, so the drop
+      // in `publishUnsafe` can never reach it.
+      this.latestOnly
+        ? Queue.sliding<T, SubscriberOverflow | Cause.Done>(1)
+        : Queue.bounded<T, SubscriberOverflow | Cause.Done>(this.maxQueue),
       (queue) => {
         const sub: Subscriber<T> = { queue, bytes: 0 };
         const budget = this.byteBudget;

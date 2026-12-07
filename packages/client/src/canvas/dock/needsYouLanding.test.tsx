@@ -109,7 +109,7 @@ function blockedSplitRow() {
   return {
     id: SPLIT,
     parentId: PARENT,
-    kind: "agent" as const,
+    kind: "reporting" as const,
     bucket: "awaiting" as const,
     pip: "awaiting" as const,
     asking: true,

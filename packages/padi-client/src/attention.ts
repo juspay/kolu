@@ -166,6 +166,18 @@ export function frameByClass(
   };
 }
 
+/** A state a program reports (OSC 7501), as the urgency cell carries it. */
+export type ProgramState = PadiUrgency["programs"][number]["state"];
+
+/** Which listed terminals a PROGRAM put in the lists, and the state each
+ *  reported — the cell's `programs`, read as a map keyed by terminal. The one
+ *  translation of that field, beside the one of the lists. */
+export function programStatesOf(
+  urgency: PadiUrgency,
+): ReadonlyMap<TerminalId, ProgramState> {
+  return new Map(urgency.programs.map((p) => [p.id, p.state]));
+}
+
 /** Which class list holds this id — the per-terminal read of the frame every
  *  fold below runs over, and the ONLY place a terminal's class is decided on the
  *  consumer side. Not mentioned by any list means `idle`: no agent, or a host

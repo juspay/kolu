@@ -39,6 +39,7 @@ const seeing = (
     hostName: ref.slice(0, cut),
     name: ref,
     agent: "omp",
+    program: null,
     level,
     foregroundShell: false,
     git: folder === null ? null : { worktree: folder },

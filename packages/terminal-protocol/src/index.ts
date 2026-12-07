@@ -67,11 +67,13 @@ export {
 } from "./keyInput.ts";
 export {
   applyProgramStatusReport,
+  isProgramStatusApp,
   NO_PROGRAM_STATUS,
   onShellPrompt,
   PROGRAM_STATUS_CHECK_REPLY,
   PROGRAM_STATUS_KINDS,
   PROGRAM_STATUS_MAX_RECORDS,
+  PROGRAM_STATUS_MSG_MAX,
   PROGRAM_STATUS_OSC,
   PROGRAM_STATUS_STATES,
   type ProgramStatusKind,
@@ -103,7 +105,9 @@ export {
   PROGRAM_NOTIFICATION_TITLE_MAX,
   type ProgramNotification,
   type ProgramNotificationBudget,
+  type ProgramTokenTake,
   reduceOsc99,
+  takeProgramToken,
 } from "./programNotification.ts";
 export { isReadingReport } from "./readingReports.ts";
 export {

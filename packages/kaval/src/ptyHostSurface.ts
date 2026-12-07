@@ -358,8 +358,23 @@ const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
  *  per PTY, live only, in the shape of `activity`. The same 3.1 / 5.3 / 9.1
  *  precedent: a 9.1 survivor lacks the member, reports a lower minor, and is
  *  recycled before anything subscribes to it; nothing an existing member emits
- *  changes. */
-export const PTY_HOST_CONTRACT_VERSION = "9.2";
+ *  changes.
+ *
+ *  Bumped to 9.3 (MINOR · additive): each `programStatus` record gains two
+ *  REQUIRED fields, `msg` (the program's one line, already cleaned and cut by
+ *  `@kolu/terminal-protocol`, or `null`) and `progress` (0 to 100 beside
+ *  `working` / `blocked`, or `null`). Required, not optional, because a
+ *  record has no "unknown" reading: a program either said a line or did not.
+ *
+ *  The two skew directions, as the contract corpus drives them:
+ *  - an OLD (9.2) consumer meeting this daemon decodes every frame — a struct
+ *    ignores keys it does not declare — and reads what it read before. The
+ *    comparison admits it (`9.3 >= 9.2`), and nothing it shows changes.
+ *  - a NEW (9.3) consumer meeting a 9.2 survivor would reject every frame
+ *    (the two keys are missing), and the status tap has no retry. The lower
+ *    minor recycles that survivor before anything subscribes — the 9.1 / 9.2
+ *    route, paid once per deploy. */
+export const PTY_HOST_CONTRACT_VERSION = "9.3";
 
 /** PTY ids are opaque strings on the wire — the host neither mints nor
  *  interprets them. kolu validates against its own `TerminalIdSchema` at its
@@ -892,9 +907,12 @@ const ForegroundMsgSchema = Schema.Struct({
 
 /** One Program Status record (`@kolu/terminal-protocol` programStatus) as the
  *  `programStatus` stream carries it: `id` `null` for the root record, `kind`
- *  only beside `blocked`, `app` already inherited from the nearest ancestor.
- *  No `msg`, `title` or `progress` — the parser checks and drops them, so a
- *  report's words never cross this wire.
+ *  only beside `blocked`, `app` already inherited from the nearest ancestor,
+ *  `progress` only beside `working` / `blocked`, and `msg` the program's one
+ *  line as the parser CLEANED and cut it — untrusted words, shown as plain
+ *  text by a reader that names whose they are, never written back. The
+ *  report's `title` is checked and dropped at the parser and never crosses
+ *  this wire.
  *
  *  The states and kinds are written HERE, not read from the protocol module's
  *  lists: they move on the protocol's revisions, this contract on its own
@@ -906,6 +924,8 @@ const ProgramStatusRecordSchema = Schema.Struct({
   state: Schema.Literals(["idle", "working", "done", "blocked", "error"]),
   kind: Schema.NullOr(Schema.Literals(["permission", "question", "auth"])),
   app: Schema.NullOr(Schema.String),
+  msg: Schema.NullOr(Schema.String),
+  progress: Schema.NullOr(Schema.Int),
 });
 
 /** The running pty-host's self-declared build identity, surfaced on
@@ -1065,11 +1085,11 @@ export const ptyHostSurface = defineSurface({
       inputSchema: TerminalIdInputSchema,
       outputSchema: Schema.Struct({ exitCode: Schema.Int }),
     },
-    /** Program Status records (OSC 7501, contract 9.1) — the WHOLE set per
+    /** Program Status records (OSC 7501, contract 9.1; `msg` and `progress` since 9.3) — the WHOLE set per
      *  frame, the current set first (empty when the terminal holds none), then
      *  a frame each time the set changes. Kept by kaval per the protocol's
      *  rules: a report replaces its record, `clear` removes, a new prompt
-     *  (OSC 133 `A`) drops `working`/`blocked`, a full reset empties it.
+     *  (OSC 133 `A`) drops `working`/`blocked`/`error`, a full reset empties it.
      *  SENSOR DATA: what an agent's state means is its adapter's call. */
     programStatus: {
       inputSchema: TerminalIdInputSchema,

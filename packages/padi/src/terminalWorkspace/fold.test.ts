@@ -114,6 +114,52 @@ describe("foldSnapshot — last-write-wins over the six snapshot fields", () => 
   });
 });
 
+describe("foldSnapshot — a program shows only while no agent is detected", () => {
+  const blocked = {
+    state: "blocked",
+    kind: "permission",
+    name: "deploy",
+    msg: "Apply 3 to add?",
+    progress: null,
+  } as const;
+
+  it("applies a program's report to a terminal with no agent", () => {
+    const o = foldSnapshot(seedSnapshot("/a"), {
+      kind: "program",
+      program: blocked,
+    });
+    expect(o.program).toEqual(blocked);
+  });
+
+  it("an agent detected after the first report takes the program out in the same step", () => {
+    const withProgram = foldSnapshot(seedSnapshot("/a"), {
+      kind: "program",
+      program: blocked,
+    });
+    const next = foldSnapshot(withProgram, agentObs(claude("A", "thinking")));
+    expect(next.agent?.state).toBe("thinking");
+    expect(next.program).toBeNull();
+  });
+
+  it("a report while an agent is there is not shown, and the program comes back when it is offered again after the agent leaves", () => {
+    let o = foldSnapshot(seedSnapshot("/a"), agentObs(claude("A", "thinking")));
+    o = foldSnapshot(o, { kind: "program", program: blocked });
+    expect(o.program).toBeNull();
+    o = foldSnapshot(o, agentObs(null));
+    expect(o.program).toBeNull();
+    o = foldSnapshot(o, { kind: "program", program: blocked });
+    expect(o.program).toEqual(blocked);
+  });
+
+  it("an `unknown` agent reading leaves the program as it is", () => {
+    const o = foldSnapshot(seedSnapshot("/a"), {
+      kind: "program",
+      program: blocked,
+    });
+    expect(foldSnapshot(o, { kind: "agent", agent: "unknown" })).toBe(o);
+  });
+});
+
 describe("agentIdentityChanged — identity-only (kind + sessionId)", () => {
   it("false on a same-identity state/summary tick (the ~150ms firehose)", () => {
     expect(

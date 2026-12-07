@@ -345,6 +345,54 @@ async function stopEveryOpenWork(): Promise<void> {
   });
 }
 
+/** A decision the Conductor made for the human while they were away, as the
+ *  work record keeps it on the wire — the rule `isOwnDecision` (kolu-work)
+ *  reads, plus the human's read mark. */
+interface WireDecision {
+  readonly id: string;
+  readonly topic: string;
+  readonly kind: string;
+  readonly answer?: {
+    readonly how?: string;
+    readonly from?: string;
+    readonly read?: { readonly kind: string };
+  };
+}
+
+/** THE DECISIONS-FOR-YOU A PREVIOUS SCENARIO LEFT UNREAD, marked read over
+ *  the real wire. Stopping a work ends it, but what the Conductor decided on
+ *  it while you were away stays on the board to read back — so without this
+ *  a scenario that counts "to read", or waits for "nothing to read", counts
+ *  an earlier scenario's decision too, and passes or fails on which ones its
+ *  worker happened to run first. Marked through `markDecisions`, the human's
+ *  own verb, so the record says what a person who read them would. */
+async function readEveryDecisionForYou(): Promise<void> {
+  const ids = (await surfaceFirstFrame(
+    "surface/kolu/works/keys",
+  )) as readonly string[];
+  for (const id of ids) {
+    const work = (await surfaceFirstFrame("surface/kolu/works/get", {
+      key: id,
+    })) as { decisions: readonly WireDecision[] };
+    const unread = work.decisions
+      .filter(
+        (one) =>
+          one.topic === "work" &&
+          one.kind === "settled" &&
+          one.answer?.how === "answered" &&
+          one.answer.from === "away" &&
+          one.answer.read?.kind === "unread",
+      )
+      .map((one) => one.id);
+    if (unread.length > 0)
+      await surfaceCall("surface/kolu/conductor/markDecisions", {
+        work: id,
+        decisions: unread,
+        to: "read",
+      });
+  }
+}
+
 /** How long the transcript must hold still before the news a stop queued
  *  counts as landed, and how long that is waited for at most. */
 const NEWS_SETTLE_MS = 1_500;
@@ -373,6 +421,10 @@ Given(
     // proves padi is serving the floor, not merely that a switch moved.
     await turnAgentsOnReady(this);
     await stopEveryOpenWork();
+    // ... AND THEIR DECISIONS-FOR-YOU READ: an ended work still lists what
+    // the Conductor decided on it while you were away, unread until a
+    // person reads it back, and this scenario must not count those.
+    await readEveryDecisionForYou();
     // ... AND AWAY OFF. It is the person's, kept across New session by
     // design, so on the one server a worker serves every scenario, a scenario
     // that turned it on left every later one away: their own questions

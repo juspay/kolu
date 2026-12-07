@@ -14322,6 +14322,54 @@
       "firstSeenSha": "6ac0729f276925199c7a914f7211da95a0feab16"
     },
     {
+      "revisionId": "revision-d5dbd08fd559568a29be",
+      "scenarioKey": "scenario-ce92143689a801700a53",
+      "feature": "features/program-status.feature",
+      "scenario": "A blocked program needs you, with its words cleaned and its progress",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "58c5507fd047eb3f5e88f3fda012fee2154dd17260c5b5ed13245ff162505836",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "471b090f1c83226b5a7c4e13195cefc6f365751a"
+    },
+    {
+      "revisionId": "revision-27294f61cde44d3f52ae",
+      "scenarioKey": "scenario-8414573b9e03be6f12d3",
+      "feature": "features/program-status.feature",
+      "scenario": "A failed program needs you until the shell comes back",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "00d8643f0c280a5b74ed2f4d6fb694719b6450930572f1911893b6ed73f999ea",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "471b090f1c83226b5a7c4e13195cefc6f365751a"
+    },
+    {
+      "revisionId": "revision-b1fe4f8d5e1688413b1a",
+      "scenarioKey": "scenario-37f71374bca146dff7b6",
+      "feature": "features/program-status.feature",
+      "scenario": "A program that finishes while you look elsewhere chimes once and marks its row unread",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "ab247ff7f1adea1ff4c614bc23c1eb0149abcc94a7ad8e4eecd7facadbf0f796",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "471b090f1c83226b5a7c4e13195cefc6f365751a"
+    },
+    {
+      "revisionId": "revision-cfd111a4cfaa96bdf8c4",
+      "scenarioKey": "scenario-7e287604c68f937865b0",
+      "feature": "features/program-status.feature",
+      "scenario": "The terminal you are looking at does not ring",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "a09caa4059a1ad92c7ec925f00eca5fca1e2f398b1b9a9e9f5fb7d808567deae",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "471b090f1c83226b5a7c4e13195cefc6f365751a"
+    },
+    {
       "revisionId": "revision-e73925a4b5457202fbd4",
       "scenarioKey": "scenario-aeba891c4452eb554d3a",
       "feature": "features/agents.feature",
@@ -14331,7 +14379,7 @@
       "bodyHash": "11701c46e0af00b9898fd5f61e4985b20e1944e22627a3b33ffd35e42c5ae070",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "7007b56e3322df37e5a8908fa245d3ae7ee2f674"
+      "firstSeenSha": "ed58dfa521049601a2727e148697922a54769664"
     },
     {
       "revisionId": "revision-526cfc9f9aba5283948d",
@@ -14343,7 +14391,7 @@
       "bodyHash": "f06eb6c2f9077ba52d3e6b1cd7446611916745b744a08c5630da34c0be628da7",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "7007b56e3322df37e5a8908fa245d3ae7ee2f674"
+      "firstSeenSha": "ed58dfa521049601a2727e148697922a54769664"
     },
     {
       "revisionId": "revision-4f14472eed6bb0f31c05",
@@ -14355,7 +14403,7 @@
       "bodyHash": "0766cc7ddfd8154688ac453e5155864d377a600c647bc2bcfc8fb1d2971efcf6",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "7007b56e3322df37e5a8908fa245d3ae7ee2f674"
+      "firstSeenSha": "ed58dfa521049601a2727e148697922a54769664"
     },
     {
       "revisionId": "revision-2997637add292033e49e",
@@ -14367,7 +14415,7 @@
       "bodyHash": "dfbe97fb6496f4a814610d61e03df2558175ef95532245b27d3ed8c05a4e663c",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "7007b56e3322df37e5a8908fa245d3ae7ee2f674"
+      "firstSeenSha": "ed58dfa521049601a2727e148697922a54769664"
     },
     {
       "revisionId": "revision-7c305a3029b85ede444a",
@@ -14379,7 +14427,7 @@
       "bodyHash": "db6d0599c016854b8bb3e100877d76513249d81b0dc070753897e89d0a85c5a9",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "7007b56e3322df37e5a8908fa245d3ae7ee2f674"
+      "firstSeenSha": "ed58dfa521049601a2727e148697922a54769664"
     },
     {
       "revisionId": "revision-a3563daeb0ee40457398",
@@ -14391,7 +14439,7 @@
       "bodyHash": "32cd82ad15cf4683169828ce8ace434b5cd2f7bacaf209501da9852fd5177f63",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "7007b56e3322df37e5a8908fa245d3ae7ee2f674"
+      "firstSeenSha": "ed58dfa521049601a2727e148697922a54769664"
     }
   ]
 }
