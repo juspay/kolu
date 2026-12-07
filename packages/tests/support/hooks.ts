@@ -56,6 +56,7 @@ import {
   RpcCallFailed,
   setRpcBaseUrl,
   surfaceCall,
+  surfaceFirstFrame,
 } from "./rpcWire.ts";
 import {
   retryPadiScenarioReset,
@@ -1322,16 +1323,38 @@ async function waitForInheritPolicy(): Promise<void> {
   });
 }
 
-/** Block until padi's `agentDistro` cell reads OFF — what the suite's "never
- *  chosen" preference folds to, so a terminal a scenario opens never gets the
- *  fixture agents (or their `claude`, which would shadow the mock agent bins)
- *  unless the scenario turns them on itself. Same hop, same reason as the policy
- *  wait above. */
+/** Block until padi's `agentDistro` cell reads OFF — the suite's EXPLICIT Off
+ *  preference, so a terminal a scenario opens never gets the fixture agents
+ *  (or their `claude`, which would shadow the mock agent bins) unless the
+ *  scenario turns them on itself, or asks for the shipped never-chosen default
+ *  ({@link resetAgentsToNeverChosen}). Same hop, same reason as the policy wait
+ *  above. */
 async function waitForAgentsOff(): Promise<void> {
   await waitForPadiCell({
     memberVerb: "agentDistro/get",
     accept: (s) => (s as AgentDistroSetting).enabled === false,
     what: `the Agents setting off [worker:${workerId}]`,
+    timeoutMs: POLICY_PUSH_TIMEOUT,
+  });
+}
+
+/** Put the store back to NEVER CHOSEN (`null`, a fresh install), which folds to
+ *  the agents ON — the default `agents.feature` reads. The suite's own reset
+ *  keeps agents OFF so the fixture harnesses stay off every other scenario's
+ *  PATH; a scenario that wants the shipped default asks for it here, and blocks
+ *  until padi holds it. */
+export async function resetAgentsToNeverChosen(): Promise<void> {
+  const preferences = (await surfaceFirstFrame(
+    "surface/kolu/preferences/get",
+  )) as Record<string, unknown>;
+  await surfaceCall("surface/kolu/preferences/test__set", {
+    ...preferences,
+    agentDistro: null,
+  });
+  await waitForPadiCell({
+    memberVerb: "agentDistro/get",
+    accept: (s) => (s as AgentDistroSetting).enabled === true,
+    what: `the Agents setting never chosen, on [worker:${workerId}]`,
     timeoutMs: POLICY_PUSH_TIMEOUT,
   });
 }
@@ -1491,11 +1514,12 @@ Before(
         size: 0.25,
         codeTabTreeSize: 0.35,
       },
-      // Agents NEVER CHOSEN for the suite, as a fresh install ships (`null`, which
-      // behaves as off): the fixture bake gives every terminal a `claude` that
-      // would shadow the mock agent bins the agent-detection scenarios run, and
-      // the welcome card asks first. `agents.feature` chooses them itself.
-      agentDistro: null,
+      // Agents explicitly OFF for the suite: the fixture bake gives every
+      // terminal a `claude` that would shadow the mock agent bins the
+      // agent-detection scenarios run. `agents.feature` turns them on itself,
+      // or asks for the shipped never-chosen default (on) with
+      // `resetAgentsToNeverChosen`.
+      agentDistro: { enabled: false, profiles: [] },
       agentProfilesRecent: [],
       tipBarCollapsed: false,
       // No host arrangement: the strip is in pool order, local pinned first —

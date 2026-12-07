@@ -14,34 +14,37 @@ import LinkCard from "../../components/docs/LinkCard.astro";
 import Steps from "../../components/docs/Steps.astro";
 
 kolu can bring the AI coding agents along: **Claude Code, Codex, OpenCode, Pi,
-Oh My Pi and Antigravity CLI**, kept up to date, with nothing to install.
-Switch them on, open a new terminal and type `claude`. Each agent starts with
+Oh My Pi and Antigravity CLI**, kept up to date, with nothing to install. They
+are on by default: open a new terminal and type `claude`. Each agent starts with
 kolu's plugin loaded, so it can drive your other kolu terminals.
 
 The **agents** are a switch: on, every new terminal gets them, as
 [agent-distro](https://github.com/juspay/agent-distro) ships them. **Profiles**
 are an ordered list on top of them, each a git repository of skills, MCP
-servers and settings, such as **Juspay**'s (`github:juspay/skills`).
+servers and settings, such as **Juspay**'s (`github:juspay/skills`) — none
+unless you add one.
 
 ## First run
 
-kolu adds no agents until you switch them on. It asks in the **welcome card**
-whenever no terminals are open, in the palette's **Tutorial**, and in
-**Settings → Agents**.
+A fresh install already gives every new terminal the agents, with no profile
+over them. A **profile** is the optional part: the **welcome card** (whenever
+no terminals are open), the palette's **Tutorial**, and **Settings → Agents**
+offer one.
 
 <Steps>
 
 1. Add a profile, if you want one: one click adds **+ Juspay — Juspay skills +
    Kolu, via Juspay's LiteLLM gateway**. The list is otherwise empty.
-2. Click **Turn on ⏎**. It has the keyboard already, so <kbd>Enter</kbd> does the
+2. Click **Done ⏎**. It has the keyboard already, so <kbd>Enter</kbd> does the
    same, and nothing is written until you do.
-3. Or click **Not now — plain terminals, ask again later**. The question comes
-   back the next time the welcome card appears.
+3. Or click **Not now — ask again later**. The offer comes back the next time
+   the welcome card appears.
 
 </Steps>
 
-Terminals your session brings back after an upgrade get no welcome card, and no
-agents until you switch them on.
+The agents themselves need no answer: a terminal started before you decide
+already has them. Terminals your session brings back after an upgrade get no
+welcome card, and still get the agents.
 
 ## Settings → Agents
 
