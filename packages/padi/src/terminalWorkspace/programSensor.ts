@@ -14,10 +14,11 @@
  *     program can flip states as fast as it writes, and every entry into
  *     "needs you" or "finished" is a new episode that chimes, notifies and
  *     marks the row unread on every client. So an ENTRY into either class
- *     spends a token from the same bucket a program's notifications spend
- *     (`takeProgramToken`: three back to back, then one per ten seconds). Over
- *     the limit the entry WAITS: the record keeps the program as last
- *     admitted, and the newest report is published once a token is earned.
+ *     spends a token from the gate's own bucket, on the rule a program's
+ *     notifications use (`takeProgramToken`: three back to back, then one per
+ *     ten seconds). Over the limit the entry WAITS: the record keeps the
+ *     program as last admitted, and the newest report is published once a
+ *     token is earned.
  *     Nothing is dropped, only held — at most ten seconds per entry. Changes
  *     that are no entry (new words, a new percentage, `blocked` to `error`,
  *     back to `working`, cleared) pass at once.

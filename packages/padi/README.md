@@ -735,9 +735,10 @@ channel. Two readers, both pure and neither able to make kolu run anything:
   of a program that is not an agent (its `app` is none of the names the agents
   declare, `AGENT_STATUS_APPS`) becomes the record's `program`. The fold shows
   it only while no agent is detected. Each entry into needs-you or finished
-  spends a token from the notification bucket (three back to back, one per
-  ten seconds); over the limit the record keeps the program as last admitted
-  and the newest report goes through when a token is earned. The
+  spends a token from the terminal's own bucket, on the notification limit's
+  rule (three back to back, one per ten seconds); over the limit the record
+  keeps the program as last admitted and the newest report goes through when
+  a token is earned. The
   `recomputeUrgency` pass folds it into the lists and names those ids in the
   urgency cell's `programs` (ids and states, never the words).
 
