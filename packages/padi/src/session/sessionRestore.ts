@@ -26,6 +26,11 @@ import {
 import type { TerminalId } from "@kolu/terminal-vocab/schema";
 import { resumeFormFor } from "kolu-agents/vocab";
 import { Schema } from "effect";
+import {
+  newTerminalLayerSettled,
+  stopWaitingForNewTerminalLayer,
+  whenNewTerminalLayerSettles,
+} from "../agentDistro/agentDistro.ts";
 import { log } from "../log.ts";
 import {
   arrangeTerminals,
@@ -198,6 +203,8 @@ function respawnActive(
 export async function restoreSession(
   input: { resumeAgents?: boolean; optOutIds?: readonly string[] } = {},
 ): Promise<{ activeTerminalId: string | null }> {
+  // This restore settles the session; one kolu owed itself is no longer owed.
+  forgetOwedRestore();
   const saved = getSavedSession();
   if (!saved) return { activeTerminalId: getActiveTerminalId() };
   const resumeAgents = input.resumeAgents ?? true;
@@ -372,22 +379,61 @@ export async function restoreSession(
   return { activeTerminalId: getActiveTerminalId() };
 }
 
+/** Drop the owed restore of {@link restoreAfterOwnRestart}, if any. */
+function forgetOwedRestore(): void {
+  stopWaitingForNewTerminalLayer(owedRestore);
+}
+
 /** RESTORE THE SAVED SESSION BECAUSE KOLU ENDED IT — the restore a person would
  *  press on the card, pressed by kolu, for the one case where kolu is why every
  *  program ended: it replaced the kaval the terminals were in (the Restart kaval
  *  button, the supervision repair, a boot that replaced a running kaval).
  *
- *  PARK, then RESTORE, in the SAME tick: no reader is ever shown an all-parked
- *  canvas, and a spawn that fails falls back to its own parked row in place, so
- *  the id never leaves the census. The restore is the card's untouched one —
- *  every resumable agent resumes, sleepers come back dormant — and it settles
- *  in the background. It never throws into its caller (a recycle that already
- *  succeeded must not be reported as failed): a rejection, and every record the
- *  settle left parked, is logged at `error` with the ids, and the browser offers
- *  those for Restore. Called once; a second call duplicates nothing, because a
- *  live id is skipped by the restore and never re-parked by the park. */
+ *  PARK first, always, so the ids never leave the census. Then RESTORE — in
+ *  the SAME tick when what a new terminal gets here is already known
+ *  ({@link newTerminalLayerSettled}; always, on a padi built without the
+ *  agent package): no reader is shown an all-parked canvas, and a spawn that
+ *  fails falls back to its own parked row in place. When it is NOT known — a
+ *  boot, or a repair of a padi nobody has bound yet, runs before kolu-server
+ *  has pushed the Agents setting, or while the setting's set is still on its
+ *  way to this host — the restore is OWED and runs once, the moment it is: a
+ *  terminal spawned now would get no agents while its agent's resume command
+ *  is typed into it. Until then the parked rows are the card's; a delivery
+ *  that fails leaves them there, and so does a kolu-server that never
+ *  connects.
+ *
+ *  The restore is the card's untouched one — every resumable agent resumes,
+ *  sleepers come back dormant — and it settles in the background. It never
+ *  throws into its caller (a recycle that already succeeded must not be
+ *  reported as failed): a rejection, and every record the settle left parked,
+ *  is logged at `error` with the ids, and the browser offers those for
+ *  Restore. A second call duplicates nothing: a live id is skipped by the
+ *  restore and never re-parked by the park, and there is one owed restore at
+ *  most. A restore, import or forfeit the user asks for settles the session
+ *  itself, so it drops the owed one ({@link forgetOwedRestore}). */
 export function restoreAfterOwnRestart(): void {
   parkSavedSession();
+  if (newTerminalLayerSettled()) {
+    restoreInBackground();
+    return;
+  }
+  log.info(
+    { ids: parkedTerminalIds() },
+    "restore after kolu's own restart waits until this host knows what a new terminal gets (the Agents setting, and its set landed)",
+  );
+  whenNewTerminalLayerSettles(owedRestore);
+}
+
+/** The owed restore — one function, so registering it again adds nothing. */
+function owedRestore(): void {
+  log.info(
+    {},
+    "restore after kolu's own restart: this host now knows what a new terminal gets",
+  );
+  restoreInBackground();
+}
+
+function restoreInBackground(): void {
   void restoreSession().then(
     () => {
       const left = parkedTerminalIds();
@@ -593,6 +639,7 @@ export function forfeitSession(stateRoot: string): void {
       "refusing to forfeit the session: the state backup snapshot failed, so this discard would not be recoverable",
     );
   }
+  forgetOwedRestore();
   discardAllLocalParked();
   clearSavedSession();
 }
