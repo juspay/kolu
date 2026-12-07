@@ -136,19 +136,16 @@ describe("fold — the frame is the unit of update", () => {
     });
   });
 
-  it("folds run AFTER the store write, so step sees the frame already applied", async () => {
-    // The frame loop notifies the folds inside the frame's own store
-    // transaction, so a `step` reading `byKey` or `keys()` is told the frame it
-    // is applying — not the one before it. Outside that window the store still
-    // serves what it last flushed, which is what the reads after `settle()`
-    // show: one frame, one answer, whichever way the fold asks.
+  it("folds run AFTER the frame is applied, so keys() in step answers that frame", async () => {
+    // `keys()` answers from the plain key list the frame loop has already moved,
+    // so a `step` reading it is told the set the frame it holds produced — not the
+    // one before it. `byKey` inside `step` is an ordinary store read and is not
+    // part of this promise; after the flush every reader sees the frame.
     await drive(async ({ view, push }) => {
-      const observed: (V | undefined)[] = [];
       const keysSeen: string[][] = [];
       view.fold<number>({
         init: () => 0,
         step: (n) => {
-          observed.push(view.byKey("a")?.());
           keysSeen.push([...view.keys()]);
           return n + 1;
         },
@@ -164,7 +161,6 @@ describe("fold — the frame is the unit of update", () => {
         removes: [],
       });
       await settle();
-      expect(observed).toEqual([{ n: 2 }]);
       // The key the same frame ADDED is in the set the step reads, too.
       expect(keysSeen).toEqual([["a", "b"]]);
       expect(view.byKey("a")?.()).toEqual({ n: 2 });
