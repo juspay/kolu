@@ -3138,6 +3138,9 @@ importers:
       '@kolu/surface-app':
         specifier: workspace:*
         version: link:../surface-app
+      '@kolu/surface-daemon':
+        specifier: workspace:*
+        version: link:../surface-daemon
       '@kolu/surface-map':
         specifier: workspace:*
         version: link:../surface-map

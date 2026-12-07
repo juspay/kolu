@@ -21,8 +21,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { padiKavalSocketPath } from "@kolu/padi/stateRoot";
-import { padiGatePath, padiSocketPath } from "@kolu/padi-client/rendezvous";
+import { padiKavalHome } from "@kolu/padi/stateRoot";
+import { padiRuntimeHome } from "@kolu/padi-client/rendezvous";
+import { gatePid, isHolderLive } from "@kolu/surface-daemon";
 import type { Page } from "playwright";
 
 const REPO_ROOT = new URL("../../..", import.meta.url).pathname;
@@ -45,28 +46,15 @@ export interface DevRunHelpers {
   shell: number;
 }
 
-function gatePidOf(gate: string): number {
-  const pid = Number.parseInt(readFileSync(gate, "utf8"), 10);
-  if (!Number.isInteger(pid) || pid <= 0)
-    throw new Error(`no pid at gate ${gate}`);
+/** The pid holding a gate now; a run whose helper never took its gate fails. */
+function holderOf(gatePath: string): number {
+  const pid = gatePid(gatePath);
+  if (pid === undefined) throw new Error(`no pid at gate ${gatePath}`);
   return pid;
 }
 
-const padiPid = (): number =>
-  gatePidOf(padiGatePath(padiSocketPath(STATE_ROOT)));
-const kavalPid = (): number =>
-  gatePidOf(
-    path.join(path.dirname(padiKavalSocketPath(STATE_ROOT)), "kaval.pid"),
-  );
-
-function isLive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
+const padiPid = (): number => holderOf(padiRuntimeHome(STATE_ROOT).gatePath);
+const kavalPid = (): number => holderOf(padiKavalHome(STATE_ROOT).gatePath);
 
 /** Open a terminal on the run's padi through the `kolu` CLI and return the pid
  *  of the shell in it — the shell writes its own pid once it is at a prompt. */
@@ -162,11 +150,11 @@ export function helpersSurvived(before: DevRunHelpers): string[] {
   const failures: string[] = [];
   const padi = padiPid();
   const kaval = kavalPid();
-  if (padi !== before.padi || !isLive(before.padi))
+  if (padi !== before.padi || !isHolderLive(before.padi))
     failures.push(`hot reload replaced padi (${before.padi} → ${padi})`);
-  if (kaval !== before.kaval || !isLive(before.kaval))
+  if (kaval !== before.kaval || !isHolderLive(before.kaval))
     failures.push(`hot reload replaced kaval (${before.kaval} → ${kaval})`);
-  if (!isLive(before.shell))
+  if (!isHolderLive(before.shell))
     failures.push(`hot reload ended the terminal's shell (${before.shell})`);
   return failures;
 }
@@ -190,33 +178,28 @@ async function refuses(url: string): Promise<boolean> {
 }
 
 /** After the run is stopped: every helper gone and both ports closed. A helper
- *  still running at the deadline is reported — and ended, by the pid this check
- *  read, so a failed check leaves nothing behind. */
+ *  still running at the deadline is the defect this reports, by pid. It is not
+ *  ended here: this check started none of them, and the gates it read them from
+ *  are shared by every `just dev` in the worktree. */
 export async function runEnded(
   helpers: DevRunHelpers,
   urls: string[],
 ): Promise<string[]> {
   const deadline = Date.now() + RUN_END_TIMEOUT_MS;
   for (;;) {
-    const alive = Object.entries(helpers).filter(([, pid]) => isLive(pid));
+    const alive = Object.entries(helpers).filter(([, pid]) =>
+      isHolderLive(pid),
+    );
     const open: string[] = [];
     for (const url of urls) if (!(await refuses(url))) open.push(url);
     if (alive.length === 0 && open.length === 0) return [];
-    if (Date.now() > deadline) {
-      for (const [, pid] of alive) {
-        try {
-          process.kill(pid, "SIGKILL");
-        } catch {
-          // Ended on its own since the read above.
-        }
-      }
+    if (Date.now() > deadline)
       return [
         ...alive.map(
           ([name, pid]) => `stopping the dev run left ${name} (${pid}) running`,
         ),
         ...open.map((url) => `stopping the dev run left ${url} serving`),
       ];
-    }
     await sleep(250);
   }
 }

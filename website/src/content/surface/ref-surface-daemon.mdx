@@ -418,8 +418,8 @@ daemon's own output.
 Resolves the lifetime from the [run tie](#runtiefromenvreadprocessidentity--runisliverun-readprocessidentity--pid_watch_poll_ms)
 in `DAEMON_BIND_PID_ENV`, which is `KOLU_DAEMON_BIND_PID`.
 
-- A tie selects `boundToPid` on the run's identity: `{ kind: "boundToPid", pid,
-  startUnixUs }`.
+- A tie selects `boundToPid` on the run's identity: `{ kind: "boundToPid", run:
+  { pid, startUnixUs } }`.
 - True absence of the variable selects `fallback`. A production daemon cannot be
   weakened: only a harness or smoke run opts a spawned daemon into dying with
   it.
@@ -436,13 +436,13 @@ than `forever` plus flags.
 | --- | --- | --- |
 | `{ kind: "forever" }` | a signal or external abort | [kaval](/kaval) / padi in production |
 | `{ kind: "idleTimeout", ms, isIdle }` | `ms` of continuous idleness | `odu serve` |
-| `{ kind: "boundToPid", pid, startUnixUs, pollMs? }` | the run is gone: the pid answers for no process, or for one with another start instant | a test/smoke-spawned kaval/padi — dies with its run |
+| `{ kind: "boundToPid", run, pollMs? }` | the run is gone: `run.pid` answers for no process, or for one with another start instant | a test/smoke-spawned kaval/padi — dies with its run |
 
 - The table lists each lifetime's own trigger. Every lifetime is additionally
   subject to the [anchor self-reap](#the-anchor-self-reap).
 - `pollMs?` is a test-only seam, the liveness-poll interval. Production omits it
   and uses the fixed two-second `PID_WATCH_POLL_MS`.
-- The `pid` must be a single-process pid, a positive integer in `pid_t` range.
+- `run.pid` must be a single-process pid, a positive integer in `pid_t` range.
   An invalid value throws at consumption, rather than being reclassified into a
   clean shutdown.
 - Under `boundToPid`, `daemonProcessMain` also arms the
@@ -480,7 +480,8 @@ daemon can publish which lifetime it is running under.
 
 - The shape is `{ kind: "forever" } | { kind: "idleTimeout"; ms } | { kind:
   "boundToPid"; pid }`: the three kinds with the non-wire members dropped, which
-  are `idleTimeout`'s `isIdle` and `boundToPid`'s `startUnixUs` and `pollMs`.
+  are `idleTimeout`'s `isIdle` and `boundToPid`'s start instant and `pollMs`.
+  `boundToPid` publishes `run.pid` as `pid`.
 - kaval carries it on its `system.version` handshake, and padi on its `identity`
   cell.
 - kolu's Kaval and Padi info dialogs each render it as a **lifetime** row:

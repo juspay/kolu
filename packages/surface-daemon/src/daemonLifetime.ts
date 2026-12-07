@@ -32,7 +32,13 @@
 export type DaemonLifetime =
   | { kind: "forever" }
   | { kind: "idleTimeout"; ms: number; isIdle: () => boolean }
-  | { kind: "boundToPid"; pid: number; startUnixUs: number; pollMs?: number };
+  | {
+      kind: "boundToPid";
+      /** The run, by pid AND start instant — `ProcessIdentity`'s shape, spelled
+       *  structurally so this leaf imports nothing. */
+      run: { pid: number; startUnixUs: number };
+      pollMs?: number;
+    };
 
 /** The serializable projection of a {@link DaemonLifetime} — the same three
  *  kinds with the non-wire members dropped (`idleTimeout`'s `isIdle` closure,
@@ -58,7 +64,7 @@ export function lifetimeInfo(lifetime: DaemonLifetime): DaemonLifetimeInfo {
     case "idleTimeout":
       return { kind: "idleTimeout", ms: lifetime.ms };
     case "boundToPid":
-      return { kind: "boundToPid", pid: lifetime.pid };
+      return { kind: "boundToPid", pid: lifetime.run.pid };
   }
   // Exhaustiveness fence, the file's own idiom (mirrors `daemonExitCode` and
   // `waitForShutdown`): a new `DaemonLifetime` kind compile-fails here (`lifetime

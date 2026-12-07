@@ -234,18 +234,12 @@ async function main() {
       ...(await runEnded(helpers, [clientUrl, serverHealthUrl])),
     );
   }
-  if (runFailures.length > 0) {
-    console.error(
-      `\ndev-smoke: FAIL — the dev run did not keep or end what it started:\n`,
-    );
-    for (const f of runFailures) console.error(`  ${f}`);
-    process.exitCode = 1;
-  }
 
   // One verdict from everything the page said: console errors, uncaught
   // throws, and every Solid dev diagnostic the channel named, folded — only
   // an `info`-graded `EFFECT_RELAY_TEAR` is advisory and printed, everything
-  // else is a failure, exactly as the e2e lane's verdict grades them.
+  // else is a failure, exactly as the e2e lane's verdict grades them — and
+  // from the dev run's own lifetime.
   const graded = devSmokeFailures({ consoleErrors, pageErrors, diagnostics });
   if (graded.advisories.length > 0) {
     console.info(
@@ -253,24 +247,21 @@ async function main() {
     );
     for (const a of graded.advisories) console.info(`  ${a}`);
   }
-  const failures = [...probeFailures, ...graded.failures];
+  const loadFailures = [...probeFailures, ...graded.failures];
+  const failures = [...loadFailures, ...runFailures];
   if (failures.length > 0) {
-    console.error(`\ndev-smoke: FAIL — ${failures.length} browser error(s):\n`);
+    console.error(`\ndev-smoke: FAIL — ${failures.length} finding(s):\n`);
     for (const f of failures) console.error(`  ${f}`);
-    console.error(
-      "\nKolu did not load cleanly under `just dev`. Note that a production" +
-        "\nbuild can hide this: Rollup tree-shakes unused re-exports, so a" +
-        "\nserver-only module reached through a package barrel disappears from" +
-        "\n`nix build` output while dev still serves and executes it (kolu#2042)." +
-        "\n\nDev server output:\n",
-    );
-    console.error(devLog.join(""));
-    process.exitCode = 1;
-    return;
-  }
-  if (runFailures.length > 0) {
+    if (loadFailures.length > 0)
+      console.error(
+        "\nKolu did not load cleanly under `just dev`. Note that a production" +
+          "\nbuild can hide this: Rollup tree-shakes unused re-exports, so a" +
+          "\nserver-only module reached through a package barrel disappears from" +
+          "\n`nix build` output while dev still serves and executes it (kolu#2042).",
+      );
     console.error("\nDev server output:\n");
     console.error(devLog.join(""));
+    process.exitCode = 1;
     return;
   }
 

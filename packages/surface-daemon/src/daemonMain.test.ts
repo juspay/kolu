@@ -293,8 +293,7 @@ describeDaemon("daemonMain", () => {
       anchor: unanchored,
       lifetime: {
         kind: "boundToPid",
-        pid: watched.pid,
-        startUnixUs: startTime(watched.pid),
+        run: { pid: watched.pid, startUnixUs: startTime(watched.pid) },
         pollMs: 20,
       },
       log: silentLog,
@@ -326,8 +325,7 @@ describeDaemon("daemonMain", () => {
         anchor: unanchored,
         lifetime: {
           kind: "boundToPid",
-          pid: watched.pid,
-          startUnixUs: startTime(watched.pid),
+          run: { pid: watched.pid, startUnixUs: startTime(watched.pid) },
           pollMs: 20,
         },
         log: silentLog,
@@ -359,8 +357,7 @@ describeDaemon("daemonMain", () => {
       // BEFORE the first tick, so a slow poll must not be able to mask it.
       lifetime: {
         kind: "boundToPid",
-        pid: await deadPid(),
-        startUnixUs: 1,
+        run: { pid: await deadPid(), startUnixUs: 1 },
         pollMs: 60_000,
       },
       log: silentLog,
@@ -410,10 +407,10 @@ describeDaemon("daemonMain", () => {
           home,
           ...noSurface,
           anchor: unanchored,
-          lifetime: { kind: "boundToPid", pid, startUnixUs: 1 },
+          lifetime: { kind: "boundToPid", run: { pid, startUnixUs: 1 } },
           log: silentLog,
         }),
-      ).rejects.toThrow(/boundToPid\.pid/);
+      ).rejects.toThrow(/boundToPid\.run\.pid/);
       // The gate + socket the daemon bound before the throw are released by the
       // `finally`, so a retry is never blocked.
       expect(liveHolder(home.gatePath)).toBeUndefined();
@@ -622,7 +619,7 @@ describe("daemonLifetimeFromEnv — the run tie", () => {
     vi.stubEnv(DAEMON_BIND_PID_ENV, "4321");
     expect(
       daemonLifetimeFromEnv(forever, (pid) => ({ pid, startUnixUs: 777 })),
-    ).toEqual({ kind: "boundToPid", pid: 4321, startUnixUs: 777 });
+    ).toEqual({ kind: "boundToPid", run: { pid: 4321, startUnixUs: 777 } });
     // A child spawned with this env later — a respawned padi, its kaval —
     // inherits the identity, never the bare number.
     expect(process.env[DAEMON_BIND_PID_ENV]).toBe("4321:777");
@@ -632,8 +629,7 @@ describe("daemonLifetimeFromEnv — the run tie", () => {
     vi.stubEnv(DAEMON_BIND_PID_ENV, "4321:777");
     expect(daemonLifetimeFromEnv(forever, unasked)).toEqual({
       kind: "boundToPid",
-      pid: 4321,
-      startUnixUs: 777,
+      run: { pid: 4321, startUnixUs: 777 },
     });
   });
 
@@ -656,8 +652,7 @@ describe("daemonLifetimeFromEnv — the run tie", () => {
     expect(
       lifetimeInfo({
         kind: "boundToPid",
-        pid: 4321,
-        startUnixUs: 777,
+        run: { pid: 4321, startUnixUs: 777 },
         pollMs: 20,
       }),
     ).toEqual({ kind: "boundToPid", pid: 4321 });

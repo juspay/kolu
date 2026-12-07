@@ -95,7 +95,7 @@ export function daemonLifetimeFromEnv(
   readProcessIdentity: ReadProcessIdentity,
 ): DaemonLifetime {
   const run = runTieFromEnv(readProcessIdentity);
-  return run === undefined ? fallback : { kind: "boundToPid", ...run };
+  return run === undefined ? fallback : { kind: "boundToPid", run };
 }
 
 /** The process exit code for a `DaemonExit` — the success/failure classification
@@ -410,9 +410,9 @@ function waitForShutdown(opts: {
   // — into a clean "pid-gone" shutdown. Throw BEFORE the promise so no signal
   // listeners are registered on the crash path (a returning-then-rejecting daemon
   // would leak them across a test's many daemons).
-  if (lifetime.kind === "boundToPid" && !isSingleProcessPid(lifetime.pid)) {
+  if (lifetime.kind === "boundToPid" && !isSingleProcessPid(lifetime.run.pid)) {
     throw new Error(
-      `boundToPid.pid must be a positive integer within pid_t range; got ${lifetime.pid}`,
+      `boundToPid.run.pid must be a positive integer within pid_t range; got ${lifetime.run.pid}`,
     );
   }
   // `armed` gates BOTH enders: the first `finish` (resolve) or `disarm`
@@ -541,7 +541,7 @@ function waitForShutdown(opts: {
         // this daemon would serve is already over, so there is nothing to serve
         // (and no poll tick to wait for). The pid is already proven a
         // single-process pid by the guard clause above.
-        const run = { pid: lifetime.pid, startUnixUs: lifetime.startUnixUs };
+        const { run } = lifetime;
         if (!runIsLive(run, opts.readProcessIdentity)) {
           finish("pid-gone");
           break;
