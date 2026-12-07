@@ -257,9 +257,10 @@ export function applyProgramStatusReport(
 
 /** A new shell prompt (OSC 133 `A`): the shell is back, so `working`,
  *  `blocked` and `error` records go — the protocol requires the first two;
- *  `error` goes too because a failed program reads as needing the person, and
- *  the shell coming back is the end of that program (Herdr's rule). `idle` and
- *  `done` stay. */
+ *  `error` goes too: a failed report reads as needing the person, and once
+ *  the shell is back the program that failed is no longer running, so there is
+ *  nothing left in the terminal for the person to act on. `idle` and `done`
+ *  stay: they ask nothing of anyone. */
 export function onShellPrompt(
   records: readonly ProgramStatusRecord[],
 ): readonly ProgramStatusRecord[] {

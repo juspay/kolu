@@ -75,6 +75,19 @@ describe("terminalStatus — a program's status line", () => {
       tone: "alert-linger",
       state: "deploy · Done",
     });
+    // What a blocked program waits for is said as the row says it; the
+    // percentage stays in its own slot.
+    expect(
+      terminalStatus(
+        here({
+          program: program("blocked", { kind: "permission", progress: 60 }),
+        }),
+      ),
+    ).toMatchObject({
+      tone: "alert",
+      state: "deploy · Blocked, asks permission",
+      progress: { text: "60%" },
+    });
   });
 
   it("an idle program says what a shell says", () => {

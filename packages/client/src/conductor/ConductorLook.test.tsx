@@ -145,6 +145,7 @@ describe("an agent line", () => {
       meta: {
         state: "active",
         agent: null,
+        program: null,
         foreground: { name: "vim", title: null, shell: false },
       } as never,
     });
@@ -159,6 +160,7 @@ describe("an agent line", () => {
       meta: {
         state: "active",
         agent: null,
+        program: null,
         foreground: { name: "bash", title: null, shell: true },
       } as never,
     });

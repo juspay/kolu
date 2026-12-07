@@ -656,6 +656,7 @@ describe("the size the peek window opens on", () => {
         state: "active",
         foreground: null,
         agent: null,
+        program: null,
         grid: { cols, rows },
       },
     }) as never;

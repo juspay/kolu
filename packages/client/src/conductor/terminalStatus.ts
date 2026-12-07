@@ -3,7 +3,7 @@ import {
   programAttentionClass,
 } from "@kolu/terminal-vocab/agentProjection";
 import type { TerminalProgram } from "@kolu/terminal-vocab/schema";
-import { programStateLabels, rowSubline } from "@kolu/solid-dockrow/rowValues";
+import { programStateWords, rowSubline } from "@kolu/solid-dockrow/rowValues";
 import { activeArm } from "@kolu/padi-client/surface";
 import type { ConductorReadingLevel } from "kolu-common/conductor";
 import type { FleetTerminalStanding } from "../palette/fleetTerminals";
@@ -198,18 +198,18 @@ export function terminalStatus(
           doing: agent.summary,
         };
       }
-      // A PROGRAM reporting its status: its name and kolu's word for its
-      // state, how far it says it is, and its own line — plain text, never
+      // A PROGRAM reporting its status: its name and kolu's words for its
+      // state and what it waits for (`programStateWords`, the row's own
+      // wording), how far it says it is — in its own slot, so the words are
+      // read without the percentage — and its own line: plain text, never
       // markup.
       const program = arm.program;
       const standingOfProgram = programStanding(program);
-      if (program !== null && standingOfProgram !== null)
+      if (program !== null && standingOfProgram !== null) {
+        const words = programStateWords({ ...program, progress: null });
         return {
           tone: standingOfProgram.tone,
-          state:
-            program.name === null
-              ? programStateLabels[program.state]
-              : `${program.name} · ${programStateLabels[program.state]}`,
+          state: program.name === null ? words : `${program.name} · ${words}`,
           progress:
             program.progress === null
               ? null
@@ -219,6 +219,7 @@ export function terminalStatus(
                 },
           doing: program.msg,
         };
+      }
       // AT THE PROMPT there is no command to name. Anything else in front
       // is said as the Dock's row says it — the program's own title, else
       // its name (`rowSubline`, the one reading of a shell's words). A

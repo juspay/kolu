@@ -399,7 +399,8 @@ export function attentionClass(
  *
  *  - `blocked` is the protocol's "cannot continue until the user does
  *    something": needs you.
- *  - `error` is needs you too (Herdr's rule: "blocked or error: needs you").
+ *  - `error` is needs you too: a program that failed cannot go on, and the
+ *    person is the one who decides what happens next (retry, fix, give up).
  *    It survives the program's exit, and the next shell prompt ends it.
  *  - `done` is an explicit end: finished at once, with no quiet window to wait
  *    for, since the program said so itself.
