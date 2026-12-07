@@ -50,7 +50,15 @@ import type { JSX } from "@solidjs/web";
 import { render } from "@solidjs/web";
 import { flush, Show } from "solid-js";
 import type { Stream as StreamType } from "effect";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 
 /** The bound views this file serves, filled in once the mirrors below are
@@ -304,6 +312,17 @@ const findings = (): ReadonlyArray<string> =>
 
 const textOf = (host: HTMLElement, testId: string): string =>
   host.querySelector(`[data-testid="${testId}"]`)?.textContent ?? "(absent)";
+
+// The card's clock is the app's one 1 s tick (`time/clock.ts`). A real tick
+// landing between two frames re-folds `timeSpentOnYou` for a reason that is
+// not the event under test, so the tick is held still: these cases count
+// folds per RECORD change, and only the record moves.
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+});
+afterAll(() => {
+  vi.useRealTimers();
+});
 
 afterEach(() => {
   dispose?.();
