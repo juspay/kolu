@@ -130,7 +130,7 @@ async function withAttention(
       activeSubject: () => ({ title: "t", description: undefined }),
       terminalIds: () => [],
       activeAgentState: () => undefined,
-      activeProgram: () => null,
+      activeProgramLine: () => null,
     });
     return disposeRoot;
   });
@@ -411,7 +411,7 @@ it("a resumed first frame raises no mark before the preferences have arrived, no
       activeSubject: () => ({ title: "t", description: undefined }),
       terminalIds: () => [A],
       activeAgentState: () => undefined,
-      activeProgram: () => null,
+      activeProgramLine: () => null,
     });
     return disposeRoot;
   });
@@ -450,7 +450,7 @@ it("a question asked while the Conductor is in front of you chimes and raises no
       activeSubject: () => ({ title: "t", description: undefined }),
       terminalIds: () => [],
       activeAgentState: () => undefined,
-      activeProgram: () => null,
+      activeProgramLine: () => null,
     });
     return disposeRoot;
   });

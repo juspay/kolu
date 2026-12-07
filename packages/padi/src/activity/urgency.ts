@@ -42,6 +42,7 @@ export const EMPTY_URGENCY: PadiUrgency = {
   finishedIds: [],
   workingIds: [],
   lingerIds: [],
+  programs: [],
   settled: false,
 };
 
@@ -65,6 +66,7 @@ export function recomputeUrgency(
   const finishedIds: TerminalId[] = [];
   const workingIds: TerminalId[] = [];
   const lingerIds: TerminalId[] = [];
+  const programs: PadiUrgency["programs"][number][] = [];
   for (const [id, terminal] of terminals) {
     // Only LIVE (active) terminals can await the user. Gating on the composed
     // record's `active` discriminant is the collection-side twin of the old
@@ -86,9 +88,12 @@ export function recomputeUrgency(
     // A waiting agent splits on effective quiet + sticky-per-episode (EF2):
     // still lingering until it closes, finished after. Asking is ungated. With
     // no agent, the terminal's reporting program (if any) decides.
-    switch (
-      attentionClass(terminal.agent, isEpisodeFinished(id), terminal.program)
-    ) {
+    const klass = attentionClass(
+      terminal.agent,
+      isEpisodeFinished(id),
+      terminal.program,
+    );
+    switch (klass) {
       case "asking":
         awaitingIds.push(id);
         break;
@@ -104,9 +109,21 @@ export function recomputeUrgency(
       case "idle":
         break;
     }
+    // WHOSE class that was: the partition reads the program only with no
+    // agent, so a listed terminal with no agent and a program owes its class
+    // to the program — said here, in the same pass, so an alert can name it.
+    if (klass !== "idle" && !terminal.agent && terminal.program)
+      programs.push({ id, state: terminal.program.state });
   }
   // Every fold is of a fleet the gate admitted, so it is evidence.
-  return { awaitingIds, finishedIds, workingIds, lingerIds, settled: true };
+  return {
+    awaitingIds,
+    finishedIds,
+    workingIds,
+    lingerIds,
+    programs,
+    settled: true,
+  };
 }
 
 /** `PadiUrgency`'s wire dialect, read as the shared {@link AttentionFrame}.

@@ -64,7 +64,6 @@ import {
   type TerminalId,
 } from "kolu-common/surface";
 import "kolu-common/test-hooks";
-import type { TerminalProgram } from "@kolu/terminal-vocab/schema";
 import { fleetTerminalRef, splitFleetTerminalRef } from "kolu-mcp/fleetRef";
 import { Effect, Semaphore } from "effect";
 import {
@@ -132,6 +131,7 @@ import {
   dropHostLease,
   hostAskingIds,
   hostFrame,
+  hostProgramStates,
   hostProgramNotifications,
   liveAskingTotal,
   markedHosts,
@@ -155,7 +155,9 @@ import type { PadiProgramNotification } from "@kolu/padi-client/surface";
  *  copy, the focused pane, and the e2e simulate targets. Background hosts have
  *  none of this (we only mirror their `urgency` cell), so a background finish
  *  gets host-labeled copy — a CONTENT difference from data availability, never
- *  a RULE difference: every host's terminals are marked by the same rule. */
+ *  a RULE difference: every host's terminals are marked by the same rule. WHAT
+ *  a program did is on the `urgency` cell for every host, so an alert names it
+ *  wherever it rings; only its own LINE is the active host's to add. */
 export interface AttentionDeps {
   /** The active host's selected top-level tile (for tile-level navigation). */
   activeId: () => TerminalId | null;
@@ -170,9 +172,10 @@ export interface AttentionDeps {
   terminalIds: () => TerminalId[];
   /** The active host's live agent state for a terminal (simulate asking-ness). */
   activeAgentState: (id: TerminalId) => AgentInfo["state"] | undefined;
-  /** The program reporting its status in an active-host terminal (no agent
-   *  there), or `null` — so its alert says what the PROGRAM did. */
-  activeProgram: (id: TerminalId) => TerminalProgram | null;
+  /** The line the program reporting in an active-host terminal gave (no agent
+   *  there), or `null` — the body of its alert, on the host on screen only:
+   *  the cell every host serves carries no program's words. */
+  activeProgramLine: (id: TerminalId) => string | null;
 }
 
 export function useAttention(deps: AttentionDeps): {
@@ -357,16 +360,24 @@ export function useAttention(deps: AttentionDeps): {
       // caller-supplied dep that reads that host's terminal store: its throw
       // costs one terminal its rich copy, never this host's whole feed.
       const subjects = new Map<TerminalId, TerminalSubject>();
-      const programs = new Map<TerminalId, TerminalProgram | null>();
+      const lines = new Map<TerminalId, string | null>();
       if (active)
         for (const id of ids) {
           try {
             subjects.set(id, deps.activeSubject(id));
-            programs.set(id, deps.activeProgram(id));
+            lines.set(id, deps.activeProgramLine(id));
           } catch (err) {
             console.error("useAttention: reading a subject failed", err);
           }
         }
+      // What a PROGRAM did, for every host: the urgency cell's own word.
+      const programStates = hostProgramStates(encHost);
+      const programOf = (id: TerminalId) => {
+        const state = programStates.get(id);
+        return state === undefined
+          ? null
+          : { state, line: lines.get(id) ?? null };
+      };
       // IN FRONT OF THE PERSON: the canvas on screen and the shown host's
       // focused pane, or a screen of the terminal showing in the Conductor —
       // Look, or a live pane (`./attentionWatched.ts`).
@@ -395,7 +406,7 @@ export function useAttention(deps: AttentionDeps): {
                   id,
                   asking,
                   subject: subjects.get(id),
-                  program: programs.get(id) ?? null,
+                  program: programOf(id),
                 })
               : null,
             alertsEnabled: alerts,

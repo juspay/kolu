@@ -86,6 +86,7 @@ import {
   PrResultSchema,
   RepoChangePulseSchema,
   TerminalIdSchema,
+  TerminalProgramSchema,
   UNKNOWN_HOST_LISTENERS,
 } from "@kolu/terminal-vocab/schema";
 import { oduServiceSurface } from "@odu/service-client/surface";
@@ -948,7 +949,13 @@ export * from "./transcriptSchema.ts";
  *  program is in `awaitingIds`, a working one in `workingIds`, a done one in
  *  `finishedIds`. A new field on an emitted value with a decoding default —
  *  the 7.12 / 7.16 class, the rolling-deploy precedent of `finishedIds`: a
- *  7.20 padi's record omits the key and reads as "no program". */
+ *  7.20 padi's record omits the key and reads as "no program".
+ *
+ *  The same release gives the `urgency` cell `programs`: which of the ids in
+ *  its lists are a program's, with the state each reported — ids and states
+ *  only, never the words — so an alert for a host that is not on screen says
+ *  what the program did. Decodes to `[]` from a 7.20 padi, whose lists hold
+ *  agents only. */
 export const PADI_SURFACE_VERSION = "7.21";
 
 /** The `version` cell payload — padi's self-declared surface contract version. */
@@ -1433,6 +1440,25 @@ export const PadiUrgencySchema = Schema.Struct({
   settled: Schema.Boolean.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(true)),
   ),
+  /** WHICH OF THE TERMINALS IN THE LISTS ABOVE ARE A PROGRAM'S, and the state
+   *  each reported — every terminal whose class came from a program that is
+   *  not an agent (OSC 7501), written in the same `recomputeUrgency` pass,
+   *  under the same no-agent rule the partition reads. An alert for a host
+   *  that is not on screen has these ids and nothing else, so this is what
+   *  lets it say what the PROGRAM did ("failed") instead of naming an agent.
+   *
+   *  Ids and states ONLY, never the program's words: this cell is read for
+   *  every host, and a program's untrusted line stays on its terminal record.
+   *  In the lists' order; every id here is also in one of the lists.
+   *
+   *  Decodes to `[]` when ABSENT, the `finishedIds` precedent: a padi that
+   *  predates it lists agents only, so every id it serves is an agent's. */
+  programs: Schema.Array(
+    Schema.Struct({
+      id: TerminalIdSchema,
+      state: TerminalProgramSchema.fields.state,
+    }),
+  ).pipe(Schema.withDecodingDefaultKey(Effect.sync(() => []))),
 });
 export type PadiUrgency = typeof PadiUrgencySchema.Type;
 
@@ -1446,8 +1472,10 @@ export type PadiUrgency = typeof PadiUrgencySchema.Type;
  *  working→linger move (the same terminal, a different list) must reach the
  *  host tab or its activity count freezes. `settled` is load-bearing the same
  *  way: an unsettled empty frame and a settled empty one carry the same lists,
- *  and a quiet host that finished looking must still say so. Every count is
- *  derived (`.length`), so comparing these five is already complete. Lives
+ *  and a quiet host that finished looking must still say so. `programs` too:
+ *  a program going from blocked to failed stays in the asking list, and the
+ *  alert that names what it did must still learn of it. Every count is
+ *  derived (`.length`), so comparing these six is already complete. Lives
  *  here beside the value schema (it is a property of the `PadiUrgency` VALUE)
  *  so the spec can declare it directly — the bridge's "equals lives at the
  *  member, once" law — without `surface.ts` reaching into the fold module. */
@@ -1457,7 +1485,11 @@ export function urgencyEqual(a: PadiUrgency, b: PadiUrgency): boolean {
     sameIds(a.awaitingIds, b.awaitingIds) &&
     sameIds(a.finishedIds, b.finishedIds) &&
     sameIds(a.workingIds, b.workingIds) &&
-    sameIds(a.lingerIds, b.lingerIds)
+    sameIds(a.lingerIds, b.lingerIds) &&
+    a.programs.length === b.programs.length &&
+    a.programs.every(
+      (p, i) => p.id === b.programs[i]?.id && p.state === b.programs[i]?.state,
+    )
   );
 }
 
@@ -2618,6 +2650,7 @@ export const padiSurface = defineSurfaceWithPolicy<ClientErrorPolicy>()({
         finishedIds: [],
         workingIds: [],
         lingerIds: [],
+        programs: [],
         // Nothing has been looked at before padi's first frame.
         settled: false,
       } satisfies PadiUrgency,

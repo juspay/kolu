@@ -160,6 +160,7 @@ const QUIET: PadiUrgency = {
   workingIds: [],
   lingerIds: [],
   settled: true,
+  programs: [],
 };
 
 /** One READY host's last word, as a leg accumulates it: the watched ids, padi's

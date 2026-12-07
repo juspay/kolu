@@ -111,7 +111,7 @@ it("rings for a question that arrives in a LATER frame of the cell's store", asy
       activeSubject: () => ({ title: "t", description: undefined }),
       terminalIds: () => [],
       activeAgentState: () => undefined,
-      activeProgram: () => null,
+      activeProgramLine: () => null,
     });
     return disposeRoot;
   });

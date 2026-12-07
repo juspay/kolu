@@ -158,7 +158,7 @@ function withAttention(body: () => void): void {
       activeSubject: () => ({ title: "t", description: undefined }),
       terminalIds: () => [],
       activeAgentState: () => undefined,
-      activeProgram: () => null,
+      activeProgramLine: () => null,
     });
     return disposeRoot;
   });

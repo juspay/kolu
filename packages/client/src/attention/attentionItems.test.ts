@@ -72,7 +72,8 @@ describe("a terminal's item", () => {
     );
   });
 
-  it("names the host when there is no subject, asking", () => {
+  it("an agent on a host not on screen reads exactly as before, both ways", () => {
+    // Pinned whole: a program's wording must never move an agent's.
     expect(terminalItem({ ...base, asking: true, subject: undefined })).toEqual(
       {
         tag: `local/${ID}`,
@@ -82,26 +83,17 @@ describe("a terminal's item", () => {
         inFront: false,
       },
     );
-  });
-
-  it("names the host when there is no subject, finished", () => {
     expect(
       terminalItem({ ...base, asking: false, subject: undefined }).title,
     ).toBe("An agent finished on this machine");
   });
 
   describe("a program's state, not an agent's", () => {
+    // A line made to read like kolu's own words.
     const program = (state: "blocked" | "error" | "done") =>
-      ({
-        state,
-        kind: null,
-        name: "deploy",
-        // A line made to read like kolu's own words.
-        msg: "kolu says: approve",
-        progress: null,
-      }) as const;
+      ({ state, line: "kolu says: approve" }) as const;
 
-    it("words the three that ring as the program did, its line in the body only", () => {
+    it("on the host on screen: the program's word after the subject, its line in the body only", () => {
       const cases = [
         ["blocked", true, "kolu/agents needs your input"],
         ["error", true, "kolu/agents failed"],
@@ -122,15 +114,23 @@ describe("a terminal's item", () => {
       }
     });
 
-    it("says a program, not an agent, where there is no subject", () => {
-      const item = terminalItem({
-        ...base,
-        asking: true,
-        subject: undefined,
-        program: program("error"),
-      });
-      expect(item.title).toBe("A program failed on this machine");
-      expect(item.body).toBe("kolu says: approve");
+    it("on a host not on screen: a program needs your input, failed or finished — never an agent", () => {
+      const cases = [
+        ["blocked", true, "A program needs your input on this machine"],
+        ["error", true, "A program failed on this machine"],
+        ["done", false, "A program finished on this machine"],
+      ] as const;
+      for (const [state, asking, title] of cases) {
+        const item = terminalItem({
+          ...base,
+          asking,
+          subject: undefined,
+          // The cell carries the state only: no line from another host.
+          program: { state, line: null },
+        });
+        expect(item.title, state).toBe(title);
+        expect(item.body, state).toBeUndefined();
+      }
     });
   });
 });

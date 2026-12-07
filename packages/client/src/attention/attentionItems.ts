@@ -31,18 +31,22 @@ const PROGRAM_ALERT_WORDS: Record<TerminalProgram["state"], string | null> = {
  *  the terminal's subject where the active host can give one, and with the
  *  host where it cannot.
  *
- *  A terminal whose PROGRAM (not an agent) reported the state — known on the
- *  active host — is worded by what the program said: it needs your input, it
- *  failed, or it finished. The title is still kolu's words around the
- *  terminal's subject; the program's own line goes in the body only, so no
- *  program can write a title that reads as kolu's. */
+ *  A terminal whose PROGRAM (not an agent) reported the state — the urgency
+ *  cell says so for every host — is worded by what the program did: it needs
+ *  your input, it failed, or it finished, and with no subject "A program …",
+ *  never "An agent …". The title is kolu's words around the terminal's
+ *  subject; the program's own line (known on the host on screen) goes in the
+ *  body only, so no program can write a title that reads as kolu's. */
 export function terminalItem(args: {
   encHost: string;
   hostLabel: string;
   id: TerminalId;
   asking: boolean;
   subject: TerminalSubject | undefined;
-  program: TerminalProgram | null;
+  program: {
+    readonly state: TerminalProgram["state"];
+    readonly line: string | null;
+  } | null;
 }): AttentionItem {
   const { encHost, hostLabel, id, asking, subject, program } = args;
   const programWords =
@@ -51,8 +55,11 @@ export function terminalItem(args: {
   const title = subject
     ? `${subject.title} ${words}`
     : `${programWords === null ? "An agent" : "A program"} ${words} on ${hostLabel}`;
-  const body = [programWords === null ? null : program?.msg, subject?.description]
-    .filter((part) => part !== null && part !== undefined)
+  const body = [
+    programWords === null ? null : (program?.line ?? null),
+    subject?.description ?? null,
+  ]
+    .filter((part) => part !== null)
     .join("\n");
   return {
     tag: `${encHost}/${id}`,

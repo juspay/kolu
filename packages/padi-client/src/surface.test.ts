@@ -872,7 +872,17 @@ describe("PadiUrgency — the rolling-deploy defaults, in BYTES", () => {
       workingIds: [],
       lingerIds: [],
       settled: true,
+      programs: [],
     });
+  });
+
+  it("a 7.20 padi's frame, which never says `programs`, reads as agents only", () => {
+    // An older padi lists agents alone, so "no program among these ids" is
+    // exactly what its frame meant.
+    const older = JSON.parse(
+      `{"awaitingIds":["${ID}"],"finishedIds":[],"workingIds":[],"lingerIds":[],"settled":true}`,
+    );
+    expect(decode(older).programs).toEqual([]);
   });
 
   it("a frame from a 7.11 padi, which never says `settled`, reads as settled — what it always meant", () => {
@@ -888,7 +898,7 @@ describe("PadiUrgency — the rolling-deploy defaults, in BYTES", () => {
     // The half decode-equality cannot see — and the half that makes the encoded
     // bytes identical to what zod's `.default([])` produced.
     expect(JSON.stringify(encode(decode({ awaitingIds: [] })))).toBe(
-      '{"awaitingIds":[],"finishedIds":[],"workingIds":[],"lingerIds":[],"settled":true}',
+      '{"awaitingIds":[],"finishedIds":[],"workingIds":[],"lingerIds":[],"settled":true,"programs":[]}',
     );
     expect(
       JSON.stringify(
@@ -899,11 +909,12 @@ describe("PadiUrgency — the rolling-deploy defaults, in BYTES", () => {
             workingIds: [],
             lingerIds: [ID],
             settled: false,
+            programs: [{ id: ID, state: "error" }],
           }),
         ),
       ),
     ).toBe(
-      `{"awaitingIds":["${ID}"],"finishedIds":["${ID}"],"workingIds":[],"lingerIds":["${ID}"],"settled":false}`,
+      `{"awaitingIds":["${ID}"],"finishedIds":["${ID}"],"workingIds":[],"lingerIds":["${ID}"],"settled":false,"programs":[{"id":"${ID}","state":"error"}]}`,
     );
   });
 
@@ -929,6 +940,7 @@ describe("urgencyEqual — the one wire dedup point", () => {
     finishedIds: [],
     workingIds: [],
     lingerIds: [],
+    programs: [],
   };
 
   it("tells a frame nobody has looked at from an empty fleet that was looked at", () => {
@@ -941,6 +953,19 @@ describe("urgencyEqual — the one wire dedup point", () => {
     expect(
       urgencyEqual({ ...empty, settled: true }, { ...empty, settled: true }),
     ).toBe(true);
+  });
+
+  it("tells a blocked program from a failed one in the same list", () => {
+    // Blocked to failed keeps the id in the asking list; the alert's words
+    // change, so the frame must still publish.
+    const id = "123e4567-e89b-12d3-a456-426614174000";
+    const asking = { ...empty, awaitingIds: [id], settled: true };
+    expect(
+      urgencyEqual(
+        { ...asking, programs: [{ id, state: "blocked" }] },
+        { ...asking, programs: [{ id, state: "error" }] },
+      ),
+    ).toBe(false);
   });
 });
 
