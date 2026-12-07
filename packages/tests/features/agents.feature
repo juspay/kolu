@@ -1,27 +1,32 @@
 Feature: Agents come with kolu
-  Until agents are on, the welcome card asks for them; Turn on takes them with
-  the profiles the step holds (none to start with — Juspay only when its
-  one-click row is pressed), Not now leaves the
-  question for later. Settings → Agents is a switch and a list: the switch puts
-  agent-distro's coding agents on the PATH of NEW terminals, and the list stacks
-  profiles over them, in order — empty is the agents as they ship, and a
+  The agents come with kolu: a fresh install gets agent-distro's coding agents on
+  every new terminal. The welcome card's first-run step offers a profile over
+  them (Juspay only when its one-click row is pressed) and its button records
+  the choice — "Done" while the agents are already on, "Turn on" after someone
+  switched them off; "Not now" asks again later. Settings → Agents is the switch
+  and the list: the switch turns the agents off for NEW terminals, and the list
+  stacks profiles over them, in order — empty is the agents as they ship, and a
   repository's own plugin.json always composes last. A running terminal
   keeps what it started with, and every tile says what it got. What each
   MACHINE has lives in that machine's host details. The suite starts every
-  scenario never chosen, as a fresh install does. (kolu-server builds each
+  scenario with Agents explicitly off (so the fixture harnesses stay off every
+  other feature's PATH); a scenario reading the shipped default asks for it with
+  "nobody has chosen coding agents". (kolu-server builds each
   profile and delivers it with agent-distro's package; the suite's kolu-server
   is built from source and bakes no delivery, so with an empty list this
   machine serves its floor, and with any profile in the list padi has no set
   for that stack and new terminals get no agents. Profile delivery is
   unit-tested in kolu-server and padi.)
 
-  Scenario: Settings offers the Agents switch, off until chosen
-    Given the terminal is ready
+  Scenario: Settings shows the Agents switch on before anyone chooses
+    Given nobody has chosen coding agents
+    And the terminal is ready
     When I click the settings button
     Then the settings popover should be visible
-    And the Agents switch in Settings should be off
-    And the Agents hint should explain Off
+    And the Agents switch in Settings should be on
     And the Agents row should name the agents it would bring
+    And the Agents profile list should be empty
+    And padi should give new terminals the agents with no profiles
     And there should be no page errors
 
   Scenario: Turning Agents on reaches the next terminal, not the current one
@@ -199,11 +204,12 @@ Feature: Agents come with kolu
     Then the active terminal should show "v=unset pid=changed cwd=same"
     And there should be no page errors
 
-  Scenario: The first run starts with an empty list and Juspay one click away, and Enter turns the agents on as they ship
+  Scenario: The first run starts with an empty list and Juspay one click away, and Enter takes the default
+    Given nobody has chosen coding agents
     When I open the app
     Then the welcome card's first row should ask which agents I want
     And the first-run step should start with an empty list and Juspay one click away
-    And keyboard focus should be on the first-run Turn on button
+    And keyboard focus should be on the first-run step's button
     And the first-run step should say what kolu can bring
     When I press Enter
     Then a toast should say new terminals get the coding agents
@@ -220,12 +226,13 @@ Feature: Agents come with kolu
     And the Agents fleet line should say this machine is ready
     And there should be no page errors
 
-  Scenario: Juspay added in the first-run step is written only by Turn on
+  Scenario: Juspay added in the first-run step is written only by its button
+    Given nobody has chosen coding agents
     When I open the app
     Then the welcome card's first row should ask which agents I want
     When I add the Juspay profile in the first-run step
     Then the first-run step's profile rows should be "github:juspay/skills"
-    And Agents should still be off with no profiles
+    And the stored Agents profiles should be empty
     When I press Enter
     Then a toast should say new terminals get the coding agents with "github:juspay/skills"
     And the stored Agents profiles should be "github:juspay/skills"
@@ -236,14 +243,16 @@ Feature: Agents come with kolu
     And the "github:juspay/skills" profile row should be resolving
     And there should be no page errors
 
-  Scenario: Not now leaves nothing chosen, and the next load asks again
+  Scenario: Not now leaves the default on, and the next load asks again
+    Given nobody has chosen coding agents
     When I open the app
     Then the welcome card's first row should ask which agents I want
     When I press Not now on the first-run step
     Then the welcome card should not ask about agents
     And the welcome card's done line should not mention agents
     When I click the settings button
-    Then the Agents switch in Settings should be off
+    Then the Agents switch in Settings should be on
+    And the Agents profile list should be empty
     When I press Escape
     And I reload the page
     Then the welcome card's first row should ask which agents I want
@@ -273,7 +282,7 @@ Feature: Agents come with kolu
 
   Scenario: Once chosen, the first-run step never shows again and Settings shows the choice
     When I open the app
-    And I turn agents on from the first-run step
+    And I finish the first-run step
     Then padi should give new terminals the agents with no profiles
     And the welcome card should not ask about agents
     When I start watching for the first-run step
@@ -286,19 +295,21 @@ Feature: Agents come with kolu
     And the Agents profile list should be empty
     And there should be no page errors
 
-  Scenario: Ignoring the step opens a terminal without agents, and the Tutorial still asks
+  Scenario: The shipped default gives ignoring the step a terminal with agents, and the Tutorial still asks
+    Given nobody has chosen coding agents
     When I open the app
-    Then keyboard focus should be on the first-run Turn on button
+    Then keyboard focus should be on the first-run step's button
     When I create a terminal
-    Then the focused tile should show no agents chip
+    Then the focused tile's agents chip should show only the build it serves
+    And the terminal's claude should be the fixture
     When I click the settings button
-    Then the Agents switch in Settings should be off
+    Then the Agents switch in Settings should be on
     When I press Escape
     And I open the command palette
     And I type "Tutorial" in the palette
     And I select "Tutorial" in the palette
     Then the Tutorial should ask which agents I want
-    When I turn agents on from the first-run step
+    When I finish the first-run step
     Then padi should give new terminals the agents with no profiles
     And the Tutorial should not ask about agents
     When I press Escape

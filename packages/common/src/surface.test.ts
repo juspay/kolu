@@ -436,7 +436,7 @@ describe("applyPreferencesPatch — the Agents setting", () => {
     ).toBe(false);
   });
 
-  it("starts as never chosen (null) — kolu adds nothing to a PATH until asked", () => {
+  it("starts as never chosen (null) — which folds to the agents on, as they ship", () => {
     expect(DEFAULT_PREFERENCES.agentDistro).toBeNull();
   });
 });

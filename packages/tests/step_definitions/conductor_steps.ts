@@ -416,10 +416,9 @@ Given(
     // AND THE AGENTS ON, before anything is opened: a piece of work names the
     // harness its planner and implementor run, and kolu refuses to ask that
     // of a host whose coding agents are off — `agents-not-ready`, before the
-    // work exists. The suite starts every scenario never chosen (a fresh
-    // install), so this is where the conductor's machine gets them. The
-    // helper proves padi is serving the floor, not merely that a switch
-    // moved.
+    // work exists. The suite starts every scenario with Agents explicitly
+    // off, so this is where the conductor's machine gets them. The helper
+    // proves padi is serving the floor, not merely that a switch moved.
     await turnAgentsOnReady(this);
     await stopEveryOpenWork();
     // ... AND THEIR DECISIONS-FOR-YOU READ: an ended work still lists what

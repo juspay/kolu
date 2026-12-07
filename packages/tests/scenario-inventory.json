@@ -14368,6 +14368,78 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "471b090f1c83226b5a7c4e13195cefc6f365751a"
+    },
+    {
+      "revisionId": "revision-e73925a4b5457202fbd4",
+      "scenarioKey": "scenario-aeba891c4452eb554d3a",
+      "feature": "features/agents.feature",
+      "scenario": "Juspay added in the first-run step is written only by its button",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "11701c46e0af00b9898fd5f61e4985b20e1944e22627a3b33ffd35e42c5ae070",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "ed58dfa521049601a2727e148697922a54769664"
+    },
+    {
+      "revisionId": "revision-526cfc9f9aba5283948d",
+      "scenarioKey": "scenario-160d48a5e4ee5ced3e5f",
+      "feature": "features/agents.feature",
+      "scenario": "Not now leaves the default on, and the next load asks again",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "f06eb6c2f9077ba52d3e6b1cd7446611916745b744a08c5630da34c0be628da7",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "ed58dfa521049601a2727e148697922a54769664"
+    },
+    {
+      "revisionId": "revision-4f14472eed6bb0f31c05",
+      "scenarioKey": "scenario-de6f2a80e8a10c7282df",
+      "feature": "features/agents.feature",
+      "scenario": "Once chosen, the first-run step never shows again and Settings shows the choice",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "0766cc7ddfd8154688ac453e5155864d377a600c647bc2bcfc8fb1d2971efcf6",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "ed58dfa521049601a2727e148697922a54769664"
+    },
+    {
+      "revisionId": "revision-2997637add292033e49e",
+      "scenarioKey": "scenario-e9a92b084b2e7b249358",
+      "feature": "features/agents.feature",
+      "scenario": "Settings shows the Agents switch on before anyone chooses",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "dfbe97fb6496f4a814610d61e03df2558175ef95532245b27d3ed8c05a4e663c",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "ed58dfa521049601a2727e148697922a54769664"
+    },
+    {
+      "revisionId": "revision-7c305a3029b85ede444a",
+      "scenarioKey": "scenario-3f173049fdee88f1ebd2",
+      "feature": "features/agents.feature",
+      "scenario": "The first run starts with an empty list and Juspay one click away, and Enter takes the default",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "db6d0599c016854b8bb3e100877d76513249d81b0dc070753897e89d0a85c5a9",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "ed58dfa521049601a2727e148697922a54769664"
+    },
+    {
+      "revisionId": "revision-a3563daeb0ee40457398",
+      "scenarioKey": "scenario-cf37909f5f4171b5ab15",
+      "feature": "features/agents.feature",
+      "scenario": "The shipped default gives ignoring the step a terminal with agents, and the Tutorial still asks",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "32cd82ad15cf4683169828ce8ace434b5cd2f7bacaf209501da9852fd5177f63",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "ed58dfa521049601a2727e148697922a54769664"
     }
   ]
 }

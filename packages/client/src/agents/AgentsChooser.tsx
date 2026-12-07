@@ -10,9 +10,8 @@
  *  the switch. The welcome step's list is DEFERRED: it starts EMPTY, whatever
  *  is stored (a list kept from before agents were switched off included —
  *  Juspay is never there unless picked in this step, from its one-click row
- *  above the list), is held here, and is
- *  written only by "Turn on" (`turnOn`, agents on with the list), so "Not now"
- *  leaves nothing chosen.
+ *  above the list), is held here, and is written only by the step's button
+ *  (`accept`: agents on with the list), so "Not now" leaves nothing chosen.
  *
  *  It writes only the preference; kolu-server pushes it to every host, and each
  *  host applies it to its NEXT new terminal. */
@@ -96,30 +95,31 @@ export interface AgentsChooserParts {
   /** The welcome card's line: the package's agents by name. */
   readonly stepHint: () => string | undefined;
   /** The profile list — present only while agents are on, or in a deferred
-   *  chooser (the welcome step, where it comes before "Turn on"). */
+   *  chooser (the welcome step, where it comes before the button). */
   readonly profiles: JSX.Element;
   /** The agents the setting brings, one chip each. */
   readonly chips: JSX.Element;
   /** The ONE fleet line — present only while agents are on. */
   readonly fleet: JSX.Element;
-  /** Turn agents on with the list held RIGHT NOW — the welcome step's
-   *  button. A no-op until there is something to turn on
-   *  ({@link AgentsChooserParts.canTurnOn}). */
-  readonly turnOn: () => void;
-  /** Is there something to turn on? False until the listing arrives, and in a
-   *  kolu built without agents. */
-  readonly canTurnOn: () => boolean;
+  /** Take the list held RIGHT NOW as the setting — the welcome step's button
+   *  ("Done" while the agents are already on, "Turn on" when someone switched
+   *  them off). A no-op until the listing arrives
+   *  ({@link AgentsChooserParts.canAccept}). */
+  readonly accept: () => void;
+  /** Can the step's button be pressed? False until the listing arrives, and in
+   *  a kolu built without agents. */
+  readonly canAccept: () => boolean;
 }
 
 export default function AgentsChooser(props: {
-  /** Hold the list until {@link AgentsChooserParts.turnOn} (the welcome step,
-   *  where agents are still off). */
+  /** Hold the list until {@link AgentsChooserParts.accept} (the welcome step,
+   *  which writes nothing until its button is pressed). */
   deferred?: boolean;
   children: (parts: AgentsChooserParts) => JSX.Element;
 }): JSX.Element {
   const available = () => agentDistroListing()?.kind === "available";
-  /** The deferred list: empty to start with, edited here, written by
-   *  "Turn on". */
+  /** The deferred list: empty to start with, edited here, written by the
+   *  step's button. */
   const [held, setHeld] = createSignal<readonly string[]>([]);
   const list = () =>
     props.deferred === true ? (
@@ -188,10 +188,10 @@ export default function AgentsChooser(props: {
     ),
     // Read at PRESS time, never at mount: the list is edited after this
     // object is built, and a value captured here would freeze the first one.
-    turnOn: () => {
+    accept: () => {
       if (!available()) return;
       choose({ on: true, profiles: held() });
     },
-    canTurnOn: available,
+    canAccept: available,
   });
 }

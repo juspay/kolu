@@ -8,8 +8,11 @@
  * `agent-distro` picker. It bakes no delivery, so kolu-server builds no
  * profile: an empty list serves the floor, and any profile in the list leaves
  * padi with no set for that stack (`undelivered`). The suite resets Agents to
- * NEVER CHOSEN (`null`, a fresh install) before every scenario; these steps
- * switch agents and edit the list, then read the result where a user would —
+ * an explicit OFF before every scenario (the fixture harnesses would shadow the
+ * mock agent bins every other feature runs); these steps switch agents and edit
+ * the list, and `nobody has chosen coding agents` asks for the shipped default
+ * instead — never chosen (`null`), which is the agents ON with no profile.
+ * They read the result where a user would —
  * the welcome card's step, Settings' list and fleet line, a machine's host
  * details, the tile's pill and what runs in a terminal — and what padi itself
  * says it gives new terminals.
@@ -53,7 +56,7 @@ import {
   fixtureHistoryLog,
 } from "../support/agentDistroFixture.ts";
 import { readBufferText, waitForBufferContains } from "../support/buffer.ts";
-import { stateHomeDir } from "../support/hooks.ts";
+import { resetAgentsToNeverChosen, stateHomeDir } from "../support/hooks.ts";
 import { waitForPadiCell } from "../support/padiCellWait.ts";
 import { escapeRegExp } from "../support/regexp.ts";
 import { type KoluWorld, POLL_TIMEOUT } from "../support/world.ts";
@@ -447,16 +450,6 @@ Then(
     await storedIs(
       (s) => s.enabled && s.profiles.length === 0,
       "agents on with no profiles",
-    );
-  },
-);
-
-Then(
-  "Agents should still be off with no profiles",
-  async function (this: KoluWorld) {
-    await storedIs(
-      (s) => !s.enabled && s.profiles.length === 0,
-      "agents off with no profiles",
     );
   },
 );
@@ -959,9 +952,16 @@ Then(
   },
 );
 
-// ── The first-run step: the welcome card asks until agents are on ──────────
+// ── The first-run step: the welcome card asks until the choice is recorded ──
 
-const TURN_ON = `${FIRST_RUN} [data-testid="welcome-agents-turn-on"]`;
+const ACCEPT = `${FIRST_RUN} [data-testid="welcome-agents-accept"]`;
+
+/** The shipped default — never chosen, which is the agents ON with no profile.
+ *  The suite's own reset keeps them off (see `hooks.ts`); a scenario reading the
+ *  default asks for it here, before it opens the app or creates a terminal. */
+Given("nobody has chosen coding agents", async function (this: KoluWorld) {
+  await resetAgentsToNeverChosen();
+});
 
 Then(
   "the welcome card's first row should ask which agents I want",
@@ -1039,13 +1039,10 @@ Then(
   },
 );
 
-When(
-  "I turn agents on from the first-run step",
-  async function (this: KoluWorld) {
-    await this.page.click(TURN_ON);
-    await this.waitForFrame();
-  },
-);
+When("I finish the first-run step", async function (this: KoluWorld) {
+  await this.page.click(ACCEPT);
+  await this.waitForFrame();
+});
 
 When("I press Not now on the first-run step", async function (this: KoluWorld) {
   await this.page.click(`${FIRST_RUN} [data-testid="welcome-agents-not-now"]`);
@@ -1053,11 +1050,11 @@ When("I press Not now on the first-run step", async function (this: KoluWorld) {
 });
 
 Then(
-  "keyboard focus should be on the first-run Turn on button",
+  "keyboard focus should be on the first-run step's button",
   async function (this: KoluWorld) {
     await this.page.waitForFunction(
       (sel) => document.activeElement === document.querySelector(sel),
-      TURN_ON,
+      ACCEPT,
       { timeout: POLL_TIMEOUT },
     );
   },

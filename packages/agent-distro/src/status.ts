@@ -54,17 +54,18 @@ export const JUSPAY_OFFER = {
   description: "Juspay skills + Kolu, via Juspay's LiteLLM gateway",
 } as const;
 
-/** What "never chosen" means for new terminals: off, with no profiles. ONE
- *  shared value, so a reader of the fold sees no change on an unrelated
- *  preference write while nothing is chosen. */
+/** What "never chosen" means for new terminals: the agents as agent-distro
+ *  ships them, on, with no profiles. ONE shared value, so a reader of the fold
+ *  sees no change on an unrelated preference write while nothing is chosen. */
 const NEVER_CHOSEN_SETTING: AgentDistroSetting = Object.freeze({
-  enabled: false,
+  enabled: true,
   profiles: Object.freeze([]) as readonly string[],
 });
 
 /** Has anyone chosen yet? THE one test for "never chosen" — the absence of a
  *  value. Every fold here that cares asks it; read elsewhere only where that
- *  difference shows: the first-run step and the Agents control's hint. */
+ *  difference shows: the first-run step, which waits for an answer before it
+ *  stops offering a profile. */
 export function agentsChosen(
   stored: AgentDistroSetting | null,
 ): stored is AgentDistroSetting {
@@ -72,7 +73,8 @@ export function agentsChosen(
 }
 
 /** THE fold from the stored Agents preference to the setting it means. `null`
- *  is "nobody has chosen yet", and it behaves as off ({@link NEVER_CHOSEN_SETTING}).
+ *  is "nobody has chosen yet", and it behaves as the agents on, as
+ *  agent-distro ships them ({@link NEVER_CHOSEN_SETTING}).
  *  Every consumer that needs the effective setting (the push to padi, a tile's
  *  pill, the status lines) reads it through here, so `null` is handled in
  *  exactly one place and padi's wire schema never sees it. */
@@ -83,7 +85,7 @@ export function agentDistroSettingOf(
 }
 
 /** A change to the Agents control: the switch, the profile list, or both at
- *  once (the welcome step's "Turn on" with the profiles it picked). */
+ *  once (the welcome step's Done with the profiles it holds). */
 export interface AgentsChange {
   readonly on?: boolean;
   readonly profiles?: readonly string[];
@@ -166,17 +168,19 @@ export function profilesWithMoved(
  *
  *   - a kolu built without agents (`unavailable` listing): done — there is
  *     nothing to choose;
- *   - agents off — nothing chosen yet, or Off picked: not done. Off is not a
- *     final answer: until agents are on, the welcome card keeps the choice at
- *     the top;
- *   - agents on: done once this machine has settled with the setting's stack —
- *     the set is there (`ready`) or its padi has none to fetch
- *     (`unavailable`). While this machine is still being delivered it, or the
- *     delivery failed, the step stays, so a first-run user watches the agents
- *     arrive. Until this machine's status has caught up with the choice — no
- *     frame yet, padi still `off`, or a status for another stack — it is not
- *     known yet (`undefined`), so a user who already chose never sees the row
- *     flash on a reload.
+ *   - no choice recorded yet, or Off picked: not done. The default already IS
+ *     the agents (never chosen folds to them switched on), so the step is not
+ *     about turning them on: it offers a profile, and "Done" records the
+ *     default. Until one is recorded the welcome card keeps the offer at the
+ *     top;
+ *   - a stored choice with agents on: done once this machine has settled with
+ *     the setting's stack — the set is there (`ready`) or its padi has none
+ *     to fetch (`unavailable`). While this machine is still being delivered
+ *     it, or the delivery failed, the step stays, so a first-run user watches
+ *     the agents arrive. Until this machine's status has caught up with the
+ *     choice — no frame yet, padi still `off`, or a status for another stack —
+ *     it is not known yet (`undefined`), so a user who already chose never
+ *     sees the row flash on a reload.
  *
  *  Fenced over the status kind. */
 export function firstRunAgentsDone(input: {
