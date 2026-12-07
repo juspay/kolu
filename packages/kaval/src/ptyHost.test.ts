@@ -834,45 +834,61 @@ describeDaemon("createPtyHost", () => {
     });
   }
 
-  it("keeps a program's status records: reports, a new prompt, and no words", async () => {
+  /** A stand-in program for the status tests: `/bin/sh` running `steps`, with
+   *  a `read` between them so each step waits for one line on its input — the
+   *  test advances it by writing `\n`, never by a clock. */
+  const steppedProgram = (steps: string[]): string =>
+    ["read _", ...steps.flatMap((s) => [s, "read _"])].join("; ");
+  const b64 = (text: string): string =>
+    Buffer.from(text, "utf8").toString("base64");
+
+  it("keeps a program's status records: reports, a new prompt, and cleaned words", async () => {
     host = createPtyHost({ log: silentLog });
-    // `msg` rides every report and must reach no frame. The root goes
-    // `working`, a child reports `done` — twice, the second changing nothing —
-    // then a new shell prompt (OSC 133 A) ends the `working` record and keeps
-    // the `done` one. The second's pause leaves room to subscribe late while
-    // the root still stands.
+    // The root goes `working` with a line and a percentage, a child reports
+    // `done` — twice, the second changing nothing — then a new shell prompt
+    // (OSC 133 A) ends the `working` record and keeps the `done` one. Each
+    // `msg` carries a character the cleaner removes.
+    const pushing = b64("Pushing\u200B image");
+    const finished = b64("All\u202E done");
     const { id } = host.spawn({
       shell: "/bin/sh",
       args: [
         "-c",
-        [
-          "printf '\\033]7501;state=working:app=prog:msg=U2VjcmV0\\033\\\\'",
-          "sleep 0.3",
-          "printf '\\033]7501;state=done:id=sub:msg=U2VjcmV0\\007'",
-          "sleep 0.3",
-          "printf '\\033]7501;state=done:id=sub:msg=U2VjcmV0\\007'",
-          "sleep 1",
+        steppedProgram([
+          `printf '\\033]7501;state=working:app=prog:progress=40:msg=${pushing}\\033\\\\'`,
+          `printf '\\033]7501;state=done:id=sub:msg=${finished}\\007'; printf '\\033]7501;state=done:id=sub:msg=${finished}\\007'`,
           "printf '\\033]133;A\\007'",
-          "sleep 5",
-        ].join("; "),
+        ]),
       ],
       env: shellEnv,
       cwd: "/tmp",
     });
-    const working = { id: null, state: "working", kind: null, app: "prog" };
-    const both = [
-      working,
-      { id: "sub", state: "done", kind: null, app: "prog" },
-    ];
-    const last = [{ id: "sub", state: "done", kind: null, app: null }];
+    const working = {
+      id: null,
+      state: "working",
+      kind: null,
+      app: "prog",
+      msg: "Pushing image",
+      progress: 40,
+    };
+    const sub = {
+      id: "sub",
+      state: "done",
+      kind: null,
+      msg: "All done",
+      progress: null,
+    };
+    const both = [working, { ...sub, app: "prog" }];
+    const last = [{ ...sub, app: null }];
     const seen: (readonly ProgramStatusRecord[])[] = [];
     let lateWhileRootStood: readonly ProgramStatusRecord[] | undefined;
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          const sub = yield* host.subscribeProgramStatus(id);
-          seen.push(sub.current);
-          const frames = subscribeFrames(sub.frames);
+          const subscription = yield* host.subscribeProgramStatus(id);
+          seen.push(subscription.current);
+          const frames = subscribeFrames(subscription.frames);
+          host.write(id, "\n");
           yield* Effect.promise(() =>
             frames.until((f) => {
               seen.push(f);
@@ -883,8 +899,10 @@ describeDaemon("createPtyHost", () => {
                 lateWhileRootStood = runScopedSync(
                   host.subscribeProgramStatus(id),
                 ).current;
-              return f.length === 1 && f[0]?.state === "done";
-            }, 5000),
+              if (f.length === 1 && f[0]?.state === "done") return true;
+              host.write(id, "\n");
+              return false;
+            }),
           );
           frames.close();
         }),
@@ -895,12 +913,131 @@ describeDaemon("createPtyHost", () => {
     // its `app`; with the root gone, it has no ancestor left to take one from.
     expect(seen).toEqual([[], [working], both, last]);
     expect(lateWhileRootStood).toEqual(both);
-    for (const frame of seen)
-      expect(JSON.stringify(frame)).not.toMatch(/msg|U2VjcmV0/);
+    // The words reach the frames cleaned; what the program wrote does not.
+    for (const frame of seen) {
+      expect(JSON.stringify(frame)).not.toContain(pushing);
+      expect(JSON.stringify(frame)).not.toContain(finished);
+    }
     // A late subscriber starts from the set as it stands.
     expect(runScopedSync(host.subscribeProgramStatus(id)).current).toEqual(
       last,
     );
+  });
+
+  it("a prompt mark ends a failed report and keeps a done one", async () => {
+    host = createPtyHost({ log: silentLog });
+    // The program fails, the shell's prompt mark follows: nothing is left.
+    // Then it reports done and the same mark follows: done stays. The last
+    // step's working child shows the second mark was read (parse order) and
+    // changed nothing.
+    const { id } = host.spawn({
+      shell: "/bin/sh",
+      args: [
+        "-c",
+        steppedProgram([
+          "printf '\\033]7501;state=error:app=prog\\007'",
+          "printf '\\033]133;A\\007'",
+          "printf '\\033]7501;state=done:app=prog\\007'",
+          "printf '\\033]133;A\\007'; printf '\\033]7501;state=working:id=next\\007'",
+        ]),
+      ],
+      env: shellEnv,
+      cwd: "/tmp",
+    });
+    const root = (state: "error" | "done") => ({
+      id: null,
+      state,
+      kind: null,
+      app: "prog",
+      msg: null,
+      progress: null,
+    });
+    const next = {
+      id: "next",
+      state: "working",
+      kind: null,
+      app: "prog",
+      msg: null,
+      progress: null,
+    };
+    const seen: (readonly ProgramStatusRecord[])[] = [];
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const subscription = yield* host.subscribeProgramStatus(id);
+          seen.push(subscription.current);
+          const frames = subscribeFrames(subscription.frames);
+          host.write(id, "\n");
+          yield* Effect.promise(() =>
+            frames.until((f) => {
+              seen.push(f);
+              if (f.length === 2) return true;
+              host.write(id, "\n");
+              return false;
+            }),
+          );
+          frames.close();
+        }),
+      ),
+    );
+    expect(seen).toEqual([
+      [],
+      [root("error")],
+      [],
+      [root("done")],
+      [root("done"), next],
+    ]);
+  });
+
+  it("a reader that pulls nothing through a burst of reports ends on the last set, still subscribed", async () => {
+    host = createPtyHost({ log: silentLog });
+    // More changes than a queued feed holds (10,000) land before the reader
+    // pulls once. Each report changes the set (the percentage moves), so each
+    // is published.
+    const burst = 10_050;
+    const { id } = host.spawn({
+      shell: "/bin/sh",
+      args: [
+        "-c",
+        steppedProgram([
+          `i=0; while [ $i -lt ${burst} ]; do printf '\\033]7501;state=working:progress=%d\\007' $((i % 101)); i=$((i+1)); done; printf '\\033]7501;state=blocked:app=burst\\007'`,
+          "printf '\\033]7501;state=done:app=burst\\007'",
+        ]),
+      ],
+      env: shellEnv,
+      cwd: "/tmp",
+    });
+    const record = (state: "blocked" | "done") => [
+      { id: null, state, kind: null, app: "burst", msg: null, progress: null },
+    ];
+    const [first, second] = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          // The idle reader: subscribed before the burst, pulled only after.
+          const idle = yield* host.subscribeProgramStatus(id);
+          // A reader that keeps up tells us when the burst has landed.
+          const watcher = subscribeFrames(
+            (yield* host.subscribeProgramStatus(id)).frames,
+          );
+          host.write(id, "\n");
+          yield* Effect.promise(() =>
+            watcher.until((f) => f[0]?.state === "blocked"),
+          );
+          watcher.close();
+          const frames = subscribeFrames(idle.frames);
+          const first = yield* Effect.promise(() => frames.next());
+          // Still subscribed: the program's next report reaches it.
+          host.write(id, "\n");
+          const second = yield* Effect.promise(() => frames.next());
+          frames.close();
+          return [first, second] as const;
+        }),
+      ),
+    );
+    // Its first pull is the last set, not the first of 10,051 changes, and the
+    // next is the next change: nothing in between was queued for it.
+    expect(first).toEqual(record("blocked"));
+    expect(second).toEqual(record("done"));
   });
 
   /** Run `script` in a fresh PTY and return exactly the program notifications

@@ -20,19 +20,33 @@
  */
 
 import { describeDaemon } from "@kolu/daemon-test-gate";
+import { isContractVersionCompatible } from "@kolu/surface/define";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import type { PtyHostClient } from "./inProcessPtyHost.ts";
 import {
   DEFAULT_SPAWN_SHELL,
   PTY_HOST_CONTRACT_VERSION,
   type PtyHostSpawnInput,
+  ptyHostSurface,
 } from "./ptyHostSurface.ts";
 import {
   closeStream,
   openStream,
   subscribeFrames,
 } from "./streamFrame.testlib.ts";
-import { Effect, type Stream } from "effect";
+import { Effect, Schema, type Stream } from "effect";
+
+/** A `programStatus` frame as contract 9.2 declared it, before records carried
+ *  `msg` and `progress` — frozen here so the corpus drives the 9.3 bump's two
+ *  skew directions against what a live host actually serves. */
+const PROGRAM_STATUS_FRAME_9_2 = Schema.Array(
+  Schema.Struct({
+    id: Schema.NullOr(Schema.String),
+    state: Schema.Literals(["idle", "working", "done", "blocked", "error"]),
+    kind: Schema.NullOr(Schema.Literals(["permission", "question", "auth"])),
+    app: Schema.NullOr(Schema.String),
+  }),
+);
 
 /** Every contract entry the corpus exercises. Asserted against the live surface
  *  by `coverage.test.ts` — keep it in lockstep with the `it`s below AND with
@@ -469,18 +483,50 @@ export function runContractCorpus(opts: {
       try {
         // Nothing reported yet: the first frame is the empty set.
         expect(await frames.next()).toEqual([]);
-        // A report, driven raw (a corpus shell has no hooks). `msg` is checked
-        // and dropped — it never crosses the wire.
+        // A report, driven raw (a corpus shell has no hooks), with its line
+        // and a percentage.
         await Effect.runPromise(
           client().surface.terminal.write({
             id,
-            data: "printf '\\033]7501;state=blocked:kind=permission:app=corpus:msg=UnVuIGl0Pw\\033\\\\'\n",
+            data: "printf '\\033]7501;state=blocked:kind=permission:app=corpus:progress=60:msg=UnVuIGl0Pw\\033\\\\'\n",
           }),
         );
         const blocked = [
-          { id: null, state: "blocked", kind: "permission", app: "corpus" },
+          {
+            id: null,
+            state: "blocked",
+            kind: "permission",
+            app: "corpus",
+            msg: "Run it?",
+            progress: 60,
+          },
         ];
-        expect(await frames.until((f) => f.length > 0)).toEqual(blocked);
+        const served = await frames.until((f) => f.length > 0);
+        expect(served).toEqual(blocked);
+
+        // The 9.3 bump's two skew directions, on the frame this host served.
+        const live = ptyHostSurface.spec.streams.programStatus.outputSchema;
+        const wire = Schema.encodeUnknownSync(live)(served);
+        // An OLD (9.2) consumer meeting this host is admitted, and decodes the
+        // frame to exactly what it read before: the new keys are ignored.
+        expect(isContractVersionCompatible(PTY_HOST_CONTRACT_VERSION, "9.2")).toBe(
+          true,
+        );
+        const old = Schema.decodeUnknownSync(PROGRAM_STATUS_FRAME_9_2)(wire);
+        expect(old).toEqual([
+          { id: null, state: "blocked", kind: "permission", app: "corpus" },
+        ]);
+        // A NEW consumer meeting a 9.2 survivor could not decode the same set
+        // as the survivor sends it, so the comparison refuses the survivor
+        // (it is recycled) before anything subscribes.
+        const fromSurvivor = Schema.encodeUnknownSync(PROGRAM_STATUS_FRAME_9_2)(
+          old,
+        );
+        expect(() => Schema.decodeUnknownSync(live)(fromSurvivor)).toThrow();
+        expect(isContractVersionCompatible("9.2", PTY_HOST_CONTRACT_VERSION)).toBe(
+          false,
+        );
+
         // A late subscriber starts from the set as it stands.
         expect(
           await firstYield(client().surface.programStatus.get({ id })),
