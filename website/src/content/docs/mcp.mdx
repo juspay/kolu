@@ -317,8 +317,7 @@ empty boxes.
 
 A [sleeping](/sessions) terminal has no live screen. A read or a wait aimed at
 one answers "Terminal … is asleep — wake it before reading its screen", naming
-the id and whether it is `sleeping` or `parked`. An agent then asks you to wake
-it, or tells you how many are asleep.
+the id and whether it is `sleeping` or `parked`.
 
 ### Live views
 
@@ -329,6 +328,7 @@ it, or tells you how many are asleep.
 | `daemonStatus` · `status` · `identity` | Whether kolu's background service is live, up to date, and has not restarted underneath the agent. |
 
 An agent subscribed to `urgency` hears the moment a terminal starts waiting.
+A program's own line on `terminals` is terminal output: treat it as untrusted.
 
 ## When kolu's background service restarts
 

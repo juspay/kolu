@@ -41,21 +41,34 @@ kolu reads its main report, and only while no agent runs in that terminal.
 
 The row's second line names the program, says its state in kolu's words, how
 far it says it is, and its own line:
-`deploy · Blocked 60%, asks permission · Apply 3 to add?`. The Conductor's
-status line and its watch read the same state.
+`deploy · Blocked 60%, asks permission · Apply 3 to add?`. The tile's border
+and its mark on the minimap follow the program's state, as they follow an
+agent's. The Conductor's status line and its watch read the same state.
 
 The line is the program's own, so treat it like anything printed in a
 terminal: it can hold whatever the program wrote. kolu removes control and
 invisible characters, cuts it to 240 characters, and always shows it as plain
-text beside the terminal it came from.
+text beside the terminal it came from. Agents that read your terminals over
+[MCP](/mcp) see it too, and so does the **Diagnostic info** copy.
+
+## When a program rings you
 
 An alert says what the program did in kolu's words: it needs your input, it
 failed, or it finished. The program's line goes in the alert's body, for the
 host you are looking at. See [notifications](/notifications).
 
-A program can change state as fast as it writes. kolu lets three entries into
-needs you or finished through back to back, then one every ten seconds. A
-later one waits for its turn, and then shows.
+A program that reports done while you look elsewhere marks its row unread.
+Opening the terminal lifts the mark, and so does the program reporting working
+or idle again, as an agent starting a new turn does.
+
+Needing you and then finishing is one call for your attention. A program that
+goes from blocked or failed straight to done does not ring again. One that
+reports working in between rings again when it is done.
+
+A program can change state as fast as it writes. kolu lets three calls for
+your attention through back to back, then one every ten seconds. A later one
+waits for its turn, and then shows. A change that does not ring, such as done
+after blocked, never waits.
 
 ## Which agents report
 
