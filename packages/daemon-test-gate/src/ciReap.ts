@@ -186,12 +186,16 @@ export function readBindPidFromEnviron(pid: number): BindPidRead {
   }
 }
 
+/** Both spellings of the run tie (`@kolu/surface-daemon`'s `runTie.ts`): the bare
+ *  `<pid>` a run writes about itself, and the `<pid>:<startUnixUs>` every process
+ *  below the first reader inherits. The reaper needs the pid only. */
 export function parseBindPidFromEnvironBytes(buf: Buffer): BindPidRead {
   for (const entry of buf.toString("utf8").split("\0")) {
     if (!entry.startsWith("KOLU_DAEMON_BIND_PID=")) continue;
     const raw = entry.slice("KOLU_DAEMON_BIND_PID=".length);
-    if (!/^[1-9][0-9]*$/.test(raw)) return { kind: "unreadable" };
-    return { kind: "bound", pid: Number(raw) };
+    const m = /^([1-9][0-9]*)(?::[1-9][0-9]*)?$/.exec(raw);
+    if (m === null) return { kind: "unreadable" };
+    return { kind: "bound", pid: Number(m[1]) };
   }
   return { kind: "absent" };
 }

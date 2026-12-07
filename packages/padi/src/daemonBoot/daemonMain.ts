@@ -732,12 +732,17 @@ function padiDaemonProgram(
     ),
   );
 
-  // Resolve the lifetime ONCE: `forever` in production; `boundToPid` when a
-  // harness/smoke run set `KOLU_DAEMON_BIND_PID`. Seeded into the padiSurface
-  // `identity` cell (via `serveDaemonSurfaces` → `buildPadiSurfaceDeps`) AND handed
-  // to `daemonMain` below — the same value, reused so the readout and the actual
-  // policy can't drift.
-  const lifetime = daemonLifetimeFromEnv({ kind: "forever" });
+  // Resolve the lifetime ONCE: `forever` in production; `boundToPid` on the run's
+  // identity when a harness/smoke run set `KOLU_DAEMON_BIND_PID`. Resolving it
+  // PINS the tie in this process's env (`runTieFromEnv`), so the kaval padi spawns
+  // below inherits the run's exact identity, not a bare pid. Seeded into the
+  // padiSurface `identity` cell (via `serveDaemonSurfaces` → `buildPadiSurfaceDeps`)
+  // AND handed to `daemonMain` below — the same value, reused so the readout and
+  // the actual policy can't drift.
+  const lifetime = daemonLifetimeFromEnv(
+    { kind: "forever" },
+    readProcessIdentity,
+  );
 
   // ── The drain trigger ── control-core `drain` persists + exits; the caller observes
   // the socket close. Built HERE (not in a layer) so `onDrain` closes over

@@ -168,6 +168,31 @@ const slotIsPipe = (stdio: StdioOptions | undefined, slot: 1 | 2): boolean => {
   return item === "pipe" || item === undefined || item === null;
 };
 
+/** The watcher a group is tied with: it reads a pipe until end-of-file, then
+ *  sends the group SIGTERM — `stop()`'s own opening move. It ignores the
+ *  hang-up, interrupt and terminate signals that reach its spawner's process
+ *  group, so whatever ends the spawner cannot end the tie first. `$1` is the
+ *  group. */
+const GROUP_TIE = 'trap "" HUP INT TERM; read -r _; kill -s TERM -- "-$1"';
+
+/** Tie a process group to this process. The watcher is a child of THIS process
+ *  holding the read end of a pipe whose only write end this process holds (Node
+ *  opens it close-on-exec, so nothing this process starts later inherits it).
+ *  The kernel closes that write end when this process ends, however it ends —
+ *  SIGKILL included — and the watcher's `read` returns. No poll, no clock, and
+ *  no pid read back after its owner is gone: the end-of-file IS the spawner's
+ *  death. `/bin/sh` by absolute path, so a spawn environment without a PATH
+ *  still ties its groups. */
+const tieGroupToThisProcess = (pgid: number): ChildProcess => {
+  const watcher = spawn("/bin/sh", ["-c", GROUP_TIE, "sh", String(pgid)], {
+    stdio: ["pipe", "ignore", "ignore"],
+  });
+  // Neither the watcher nor its pipe keeps this process's event loop alive.
+  watcher.unref();
+  (watcher.stdin as { unref?: () => void } | null)?.unref?.();
+  return watcher;
+};
+
 export const start = (
   file: string,
   args: ReadonlyArray<string> = [],
@@ -227,6 +252,18 @@ export const start = (
       resolve({ code: code ?? null, signal: signal ?? null }),
     );
   });
+
+  // A GROUP ENDS WITH WHOEVER STARTED IT. Its own group is what lets `stop()`
+  // reach the CLI an adapter spawned in turn — and also what puts it out of
+  // reach of everything else that ends this process: a terminal's Ctrl-C, a
+  // runner killing its own group, this process dying. Only `stop()` ended it,
+  // so a spawner that died first (a test worker cut short, a server that
+  // crashed) left the group running with nobody on the other end of its pipes.
+  if (options.processGroup && child.pid !== undefined) {
+    const tie = tieGroupToThisProcess(child.pid);
+    // Its leader is closed: the group is `stop()`'s now, not the tie's.
+    void closed.then(() => tie.kill("SIGKILL"));
+  }
 
   const collected = () => ({ said: `${out}${err}`, out, err });
 

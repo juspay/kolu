@@ -22,7 +22,7 @@
     "happy-dom": "^21.0.4",
     "shiki": "^4.2.0",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.3"
+    "vitest": "^5.1.1"
   },
   "dependencies": {
     "@pierre/diffs": "^1.6.4",

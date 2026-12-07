@@ -60,7 +60,7 @@ Invoke the **`/ci` skill** — it owns the full CI procedure for this repo: the 
 
 ### PR evidence
 
-- **Produce:** write the throwaway section at `.saatchi/evidence.ts`, then `nix run github:juspay/saatchi` — it starts the app, drives it, and lands one shot per `shot()` call in `.saatchi/shots/`.
+- **Produce:** write the throwaway section at `.saatchi/evidence.ts`, then `nix run github:juspay/saatchi` — it starts the app through the tracked adapter `.saatchi/mod.just`, drives it, and lands one shot per `shot()` call in `.saatchi/shots/`. Never rewrite the adapter for one PR: it ties the server and the padi + kaval it starts to the run, so nothing outlives the capture.
 - **Publish:** `nix run github:juspay/saatchi#publish` prints a paste-ready markdown block (videos handled); paste it on the PR.
 - The full contract — the `serve` adapter, sections, video, exit codes: [saatchi's README](https://github.com/juspay/saatchi).
 

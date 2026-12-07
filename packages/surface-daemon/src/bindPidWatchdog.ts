@@ -17,11 +17,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isHolderLive } from "./pidGate.ts";
-
-/** How often the sibling asks whether the bind pid is still there. Keep
- *  equal to `PID_WATCH_POLL_MS` in daemonMain.ts — asserted in the unit
- *  test so this module does not import the daemon graph. */
-export const BIND_WATCH_POLL_MS = 2_000;
+import { PID_WATCH_POLL_MS } from "./runTie.ts";
 
 /** Grace the sibling gives the in-process `pid-gone` path before SIGKILL.
  *  Bound-to-pid is a test/smoke lifetime — there is no 25 G persist. A CI
@@ -89,7 +85,7 @@ export function runBindPidWatch(opts: {
   graceMs?: number;
   killMs?: number;
 }): void {
-  const pollMs = opts.pollMs ?? BIND_WATCH_POLL_MS;
+  const pollMs = opts.pollMs ?? PID_WATCH_POLL_MS;
   let ticking = false;
   const tick = (): void => {
     if (ticking) return;
