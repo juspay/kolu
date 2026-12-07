@@ -428,23 +428,27 @@ const WorkColumn: Component = () => {
                           whether they stand side by side or stack into one
                           list with a heading per stage (a container query,
                           like the card's). */}
-                      <div class="@container/board grid grid-cols-1 items-start gap-2 @min-[40rem]/board:grid-cols-4">
-                        <BoardColumnView
-                          column={BOARD_COLUMNS[0]}
-                          rows={groups().plan}
-                        />
-                        <BoardColumnView
-                          column={BOARD_COLUMNS[1]}
-                          rows={groups().build}
-                        />
-                        <BoardColumnView
-                          column={BOARD_COLUMNS[2]}
-                          rows={groups().review}
-                        />
-                        <BoardColumnView
-                          column={BOARD_COLUMNS[3]}
-                          rows={groups().checks}
-                        />
+                      <div class="@container/board">
+                        {/* The query names this box; the grid is its child —
+                            a container cannot query itself. */}
+                        <div class="grid grid-cols-1 items-start gap-2 @min-[40rem]/board:grid-cols-4">
+                          <BoardColumnView
+                            column={BOARD_COLUMNS[0]}
+                            rows={groups().plan}
+                          />
+                          <BoardColumnView
+                            column={BOARD_COLUMNS[1]}
+                            rows={groups().build}
+                          />
+                          <BoardColumnView
+                            column={BOARD_COLUMNS[2]}
+                            rows={groups().review}
+                          />
+                          <BoardColumnView
+                            column={BOARD_COLUMNS[3]}
+                            rows={groups().checks}
+                          />
+                        </div>
                       </div>
                     </section>
                   </Show>
@@ -454,16 +458,18 @@ const WorkColumn: Component = () => {
                         words={`Watching · ${groups().watching.length}`}
                       />
                       {/* THE SAME CARD, in the board's grid. */}
-                      <div class="@container/board grid grid-cols-1 items-start gap-2 @min-[40rem]/board:grid-cols-4">
-                        <For each={groups().watching} keyed={([id]) => id}>
-                          {(row) => (
-                            <WorkCard
-                              id={row()[0]}
-                              work={row()[1]}
-                              shape="card"
-                            />
-                          )}
-                        </For>
+                      <div class="@container/board">
+                        <div class="grid grid-cols-1 items-start gap-2 @min-[40rem]/board:grid-cols-4">
+                          <For each={groups().watching} keyed={([id]) => id}>
+                            {(row) => (
+                              <WorkCard
+                                id={row()[0]}
+                                work={row()[1]}
+                                shape="card"
+                              />
+                            )}
+                          </For>
+                        </div>
                       </div>
                     </section>
                   </Show>
