@@ -10,7 +10,7 @@
  * the manual.
  */
 
-import { type Accessor, flush } from "solid-js";
+import { type Accessor, createSignal, flush } from "solid-js";
 import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -20,6 +20,7 @@ import {
   type Work,
   type WorkId,
   type WorkRow,
+  workIdOf,
 } from "kolu-work";
 import { composerText, composerDraftRequest, setComposerText } from "./drafts";
 import { helpSheet } from "./helpContent";
@@ -34,8 +35,7 @@ const mirror = vi.hoisted(() => ({
 // file's imports, so the folds it builds on have to be reached inside it.
 vi.mock("./useWorks", async () => {
   // The board's two halves, cut from the SAME rows by the real folds — the
-  // column still draws exactly what these works say it should. The watches
-  // are the third reading the split publishes, cut the same way.
+  // column still draws exactly what these works say it should.
   const { finished, inProgress } = await import("kolu-work");
   return {
     useWorks: () => mirror.works,
@@ -47,12 +47,6 @@ vi.mock("./useWorks", async () => {
     useWorkSplit: () => ({
       live: () => inProgress(mirror.works()),
       done: () => finished(mirror.works()),
-      watching: () =>
-        new Set(
-          inProgress(mirror.works())
-            .filter(([, one]) => one.key.kind === "watch")
-            .map(([id]) => id),
-        ),
     }),
   };
 });
@@ -182,5 +176,55 @@ describe("the works column with a work in progress", () => {
 
     expect(el.querySelector('[data-testid="work-column-empty"]')).toBeNull();
     expect(el.querySelector('[data-testid="work-card-stub"]')).not.toBeNull();
+  });
+});
+
+describe("the board's columns", () => {
+  /** Two open works in the same column, each in its own repository. */
+  const workIn = (branch: string, title: string): WorkRow => {
+    const work = openWork({
+      key: {
+        kind: "branch",
+        host: "local",
+        repo: "/r",
+        branch,
+        repoBy: { kind: "git" },
+      },
+      title,
+      at: "2026-11-16T01:00:00.000Z",
+      request: { kind: "none" },
+    });
+    return [workIdOf(work.key), work];
+  };
+
+  it("keeps the work started first on top when a younger one changes", () => {
+    const older = workIn("older", "Started first");
+    const younger = workIn("younger", "Started later");
+    const [works, setWorks] = createSignal<ReadonlyArray<WorkRow>>([
+      older,
+      younger,
+    ]);
+    mirror.works = works;
+    mirror.needs = () => [];
+    root = document.createElement("div");
+    document.body.append(root);
+    dispose = render(
+      () => (
+        <Shown value={() => true}>
+          <WorkColumn />
+        </Shown>
+      ),
+      root,
+    );
+    const order = (): ReadonlyArray<string> =>
+      [...root!.querySelectorAll('[data-testid="work-card-stub"]')].map(
+        (one) => one.getAttribute("data-work") ?? "",
+      );
+    expect(order()).toEqual([older[0], younger[0]]);
+    // The younger work's record moves — a fresh row, a new title — and the
+    // list must not reshuffle: the order is the membership's, oldest first.
+    setWorks([older, [younger[0], { ...younger[1], title: "Changed" }]]);
+    flush();
+    expect(order()).toEqual([older[0], younger[0]]);
   });
 });

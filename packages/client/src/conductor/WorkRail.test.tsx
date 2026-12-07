@@ -88,6 +88,14 @@ import { standingClock } from "./WorkStanding";
 
 const standing = (who: StandingLine["who"], lead: string): StandingLine => ({
   who,
+  reason:
+    who === "you"
+      ? "question"
+      : who === "ci"
+        ? "ci"
+        : who === "agent"
+          ? "working"
+          : "merged",
   lead,
   what: Option.none(),
   tasks: Option.none(),
@@ -193,6 +201,20 @@ const entry = (el: HTMLElement, id: string) => {
 };
 
 describe("the works sidebar", () => {
+  it("says what a work wants in the strip's tooltip, not just who it waits on", () => {
+    world.facts.set("a", {
+      members: 1,
+      at: {
+        ...standing("you", "Merge PR #77"),
+        reason: "merge",
+        what: Option.some("green"),
+        clock: "green",
+      } satisfies StandingLine,
+    });
+    const el = mount({ waiting: [row("a", "Dark mode")] });
+    expect(entry(el, "a").title).toContain("Needs you · Merge PR #77 · green");
+  });
+
   it("shows the wait chip only while the work waits on you", () => {
     world.facts.set("a", {
       members: 1,

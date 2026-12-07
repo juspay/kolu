@@ -60,7 +60,8 @@ import {
 import { useUnreadDecisions } from "./useWorks";
 import {
   BOARD_COLUMNS,
-  leadUnderHeading,
+  NEEDS_YOU,
+  type StandingLine,
   STAGE_INK,
   WORK_DOT,
   workWhere,
@@ -118,9 +119,13 @@ const Line: Component<{ id: WorkId; work: Work }> = (props) => {
         : { wait: false, text: standingClock(at(), now()) },
     { equals: sameFields },
   );
-  /** Where it stands, in words — the new status line, with `Needs you` named
-   *  only in the strip's tooltip, where no heading says it. */
-  const standing = () => leadUnderHeading(at());
+  /** Where it stands, in the strip's tooltip: below 1280px the tooltip is the
+   *  only place the narrow strip says what a work wants, so it carries the
+   *  whole line — `Needs you` first, the wanted words, and the detail. */
+  const standing = (line: StandingLine): ReadonlyArray<string> =>
+    line.who === "you"
+      ? [NEEDS_YOU, line.lead, ...Option.toArray(line.what)]
+      : [line.lead, ...Option.toArray(line.what)];
 
   return (
     <div
@@ -128,7 +133,7 @@ const Line: Component<{ id: WorkId; work: Work }> = (props) => {
       data-rail-work={props.id}
       data-who={at().who}
       aria-current={isPicked(props.id) ? "true" : undefined}
-      title={`${props.work.title} — ${[standing(), ...Option.toArray(at().what)].join(" · ")} · ${since().text}`}
+      title={`${props.work.title} — ${[...standing(at()), since().text].join(" · ")}`}
       class={[
         "relative min-w-0 rounded-md",
         isPicked(props.id) ? "bg-surface-2" : "hover:bg-surface-2",

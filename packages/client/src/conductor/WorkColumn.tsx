@@ -101,7 +101,7 @@ const Heading: Component<{ words: string }> = (props) => (
   </h3>
 );
 
-/** THE BOARD'S CARD, ONCE — one column of the board, its heading (the
+/** ONE COLUMN OF THE BOARD — its heading (the
  *  stage's dot, its name and its count) and its works, each keyed by the
  *  work's id: a work that changes column rebuilds its own card and no other.
  *  An empty column says so, because a place with nothing in it is a fact a
@@ -120,6 +120,9 @@ const BoardColumnView: Component<{
     class={[
       "min-w-0 rounded-lg border-t-2 bg-surface-1 p-1.5 pb-1",
       STAGE_INK[props.column.stage].edge,
+      // AN EMPTY COLUMN IS A FACT IN FOUR COLUMNS AND NOISE IN ONE LIST:
+      // stacked, it would push the works down with "Nothing here.".
+      { "hidden @min-[40rem]/board:block": props.rows.length === 0 },
     ]}
   >
     <h4 class="m-0 mb-1.5 flex items-baseline gap-1.5 px-1 text-[0.72rem] font-semibold text-fg-2">
@@ -140,7 +143,14 @@ const BoardColumnView: Component<{
     >
       <div class="flex min-w-0 flex-col gap-1.5">
         <For each={props.rows} keyed={([id]) => id}>
-          {(row) => <WorkCard id={row()[0]} work={row()[1]} shape="card" />}
+          {(row) => (
+            <WorkCard
+              id={row()[0]}
+              work={row()[1]}
+              shape="card"
+              column={props.column.key}
+            />
+          )}
         </For>
       </div>
     </Show>
@@ -152,7 +162,7 @@ const BoardColumnView: Component<{
  *  would tear every work down — its open details, and a scroll a chip had
  *  just asked for — whenever anything happened anywhere.
  *
- *  The board draws its own columns ({@link Column}); this is for the
+ *  The board draws its own columns ({@link BoardColumnView}); this is for the
  *  needs-you cards, which stand apart, and the finished lines, which are one
  *  table with its lines ruled. */
 const Works: Component<{
@@ -269,9 +279,20 @@ const WorkColumn: Component = () => {
     (id) => {
       const record = records().get(id)?.();
       if (record === undefined) return undefined;
-      return { id, column: columnOf(restingStages(record)) };
+      const stages = restingStages(record);
+      if (stages.kind === "none")
+        return { id, placement: { kind: "watch" } as const };
+      const column = columnOf(stages);
+      if (column === undefined)
+        throw new Error(`the board has no column for the work ${id}`);
+      return { id, placement: { kind: "column", column } as const };
     },
-    (a, b) => a.id === b.id && a.column === b.column,
+    (a, b) =>
+      a.id === b.id &&
+      a.placement.kind === b.placement.kind &&
+      (a.placement.kind === "watch" ||
+        (b.placement.kind === "column" &&
+          a.placement.column === b.placement.column)),
   );
   /** THE GROUPS OF WHAT IS RUNNING, cut by the one needs-you reading and by
    *  `columnOf` — the SAME column rule the sidebar's groups read, so the
@@ -279,7 +300,7 @@ const WorkColumn: Component = () => {
    *  is under Watching. */
   const groups = createMemo(() => {
     const waiting = new Set(needs().map((one) => one.work));
-    const columns = new Map(placed().map((one) => [one.id, one.column]));
+    const placements = new Map(placed().map((one) => [one.id, one.placement]));
     const onYou: WorkRow[] = [];
     const byColumn: Record<ColumnKey, WorkRow[]> = {
       plan: [],
@@ -289,12 +310,18 @@ const WorkColumn: Component = () => {
     };
     const watching: WorkRow[] = [];
     for (const row of live()) {
-      if (waiting.has(row[0])) onYou.push(row);
-      else {
-        const column = columns.get(row[0]);
-        if (column === undefined) watching.push(row);
-        else byColumn[column].push(row);
+      if (waiting.has(row[0])) {
+        onYou.push(row);
+        continue;
       }
+      // A RUNNING WORK ALWAYS HAS A RECORD HERE: `live` and `records` read the
+      // same mirror in the same flush, so a work without a placement is an
+      // invariant broken, not a watch. A watch is placed as one above.
+      const placement = placements.get(row[0]);
+      if (placement === undefined)
+        throw new Error(`the board has no placement for the work ${row[0]}`);
+      if (placement.kind === "watch") watching.push(row);
+      else byColumn[placement.column].push(row);
     }
     return { onYou, ...byColumn, watching };
   });

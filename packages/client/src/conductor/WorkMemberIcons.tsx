@@ -5,8 +5,6 @@
  *  its tooltip says what it is. The full table of terminals, with roles,
  *  names and Take over, is in the picked work. */
 
-import { StatePip } from "@kolu/solid-statepip";
-import { TITLE_PIP_BOX } from "@kolu/solid-statepip/pipVariant";
 import { type Component, For, Show } from "solid-js";
 import { CONTEXTUAL_TIPS } from "../settings/tips";
 import { useTips } from "../settings/useTips";
@@ -31,7 +29,7 @@ const WorkMemberIcons: Component<{
   return (
     <span
       data-testid="work-member-icons"
-      class="flex min-w-0 shrink-0 items-center gap-1"
+      class="flex min-w-0 flex-wrap items-center gap-1"
     >
       <For each={props.members} keyed={(one) => one.terminal}>
         {(one) => {
@@ -55,7 +53,16 @@ const WorkMemberIcons: Component<{
                       title={label()}
                       class="flex shrink-0 items-center"
                     >
-                      <StatePip variant="empty" class={TITLE_PIP_BOX} />
+                      {/* A TERMINAL KOLU CANNOT READ — still being found,
+                          or on a machine not connected — is a mark, not a
+                          hole: a dashed ring says "not known", where an
+                          empty pip said nothing at all. */}
+                      <span
+                        aria-hidden="true"
+                        class="grid h-3.5 w-3.5 place-items-center rounded-full border border-dashed border-fg-3 text-[0.55rem] leading-none text-fg-3"
+                      >
+                        ?
+                      </span>
                     </span>
                   }
                 >

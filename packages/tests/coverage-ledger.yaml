@@ -5807,11 +5807,11 @@ retirements:
     defectSurface: [conductor]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-a12fab70ccde6062be95]
+    survivorRevisionIds: [revision-a28821f059045679ca0b]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-needs-you.feature
       symbol: "Scenario: Picking a work shows it alone, with the others in a rail and the chat about it"
-      test: The same pick, now asserting the rail's entry draws its title whole across up to two lines.
+      test: The same pick, now asserting the rail's entry shows its title unclipped rather than counting lines.
   - id: rename-6f7298f5445e97e92da4
     revisionId: revision-6f7298f5445e97e92da4
     action: renamed
@@ -5929,3 +5929,29 @@ retirements:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Once chosen, the first-run step never shows again and Settings shows the choice"
       test: Same finish-the-step, watch for it, reload and Settings steps. Only the step's name moved from switching the agents on to finishing the first-run step, whose button now records the choice while the agents are already on.
+  - id: revise-a12fab70ccde6062be95
+    revisionId: revision-a12fab70ccde6062be95
+    action: revised
+    status: landed
+    promise: Picking a work shows it alone, with the others in a rail and the chat about it
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-a28821f059045679ca0b]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-needs-you.feature
+      symbol: "Scenario: Picking a work shows it alone, with the others in a rail and the chat about it"
+      test: The same pick. Its rail step now asks for the title unclipped — the content against the box the entry gives it — instead of counting at most two lines, which a title cut after one line also passed.
+  - id: revise-de600643d5af9ec55a33
+    revisionId: revision-de600643d5af9ec55a33
+    action: revised
+    status: landed
+    promise: A work whose agents have all stopped says Nobody working
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-83d2bce4e76eef8c7909]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A work whose agents have all stopped says Nobody working"
+      test: "The same stop and the same words. The scenario now also reads the card's clock: it says it counts from the last stop and shows a duration in seconds, not a stale reading."

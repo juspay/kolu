@@ -47,10 +47,7 @@ const memberIn = (host: string, id: string, repoRoot: string): MemberLine => ({
   split: { host, id },
   // Nothing this fixture asks the status line: the member is standing in its
   // worktree, with no words of its own.
-  level: "shell",
-  since: null,
-  doing: null,
-  tasks: null,
+  live: { level: "shell", doing: null, tasks: null },
   standing: {
     kind: "here",
     meta: {

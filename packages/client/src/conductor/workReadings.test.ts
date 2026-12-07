@@ -788,7 +788,6 @@ const visit = (stage: Filed): Visit => ({
 /** What a browser reads of one member terminal. */
 const member = (over: Partial<MemberLive> = {}): MemberLive => ({
   level: "working",
-  since: "2026-01-01T09:30:00.000Z",
   doing: null,
   tasks: null,
   ...over,
@@ -797,7 +796,7 @@ const member = (over: Partial<MemberLive> = {}): MemberLive => ({
 const live = (
   stages: Stages,
   members: ReadonlyArray<MemberLive> = [member()],
-): WorkLive => ({ stages, members });
+): WorkLive => ({ stages: () => stages, members });
 
 /** A full waterfall that has not gone anywhere yet: its agents have it, in
  *  Plan. */
@@ -872,22 +871,37 @@ describe("where it stands", () => {
     expect(line.ink).toBe("text-fg-2");
   });
 
-  it("says Nobody working the moment no member is at work, and counts from the last one that stopped", () => {
+  it("says Nobody working the moment no member is at work, and counts from the last stop in the work's own history", () => {
+    const lastStop = "2026-01-01T09:50:00.000Z";
+    // A stop on the work's timeline, then a later event: the standing's own
+    // clock is the later event, so only the history can give the stop.
+    const idle = planning([
+      event({
+        kind: "stopped",
+        by: "agent",
+        about: aboutMember("local/a"),
+        why: { kind: "none" },
+        at: lastStop,
+      }),
+      event({ kind: "requested", by: "you", at: "2026-01-01T10:00:00.000Z" }),
+    ]);
     const line = standingLine(
-      planning(),
+      idle,
       Option.none(),
       live(staged("build"), [
-        member({ level: "asking", since: "2026-01-01T09:40:00.000Z" }),
-        member({ level: "stopped", since: "2026-01-01T09:50:00.000Z" }),
-        // A reading the watch has nothing for says nothing about the clock.
-        member({ level: null, since: null }),
+        member({ level: "asking" }),
+        member({ level: "stopped" }),
       ]),
     );
     expect(line.lead).toBe("Nobody working");
     expect(line.what).toEqual(Option.some("in Build"));
     expect(line.ink).toBe("text-fg-3");
     expect(line.quiet).toBe(true);
-    expect(line.since).toBe("2026-01-01T09:50:00.000Z");
+    // The clock is the stop, not the moment the standing began and not a
+    // clock a browser keeps: a restart or a terminal going to sleep cannot
+    // move it.
+    expect(line.since).toBe(lastStop);
+    expect(line.since).not.toBe(idle.startedAt);
     // It clears the moment a member works again.
     const back = standingLine(
       planning(),
@@ -899,6 +913,21 @@ describe("where it stands", () => {
     );
     expect(back.lead).toBe("Building");
     expect(back.quiet).toBe(false);
+  });
+
+  it("keeps the stage's words while a terminal's state is unknown", () => {
+    // A terminal still being found, or on a machine not connected: kolu does
+    // not know nobody is working, so it does not say so.
+    const line = standingLine(
+      planning(),
+      Option.none(),
+      live(staged("build"), [
+        member({ level: "stopped" }),
+        member({ level: null }),
+      ]),
+    );
+    expect(line.lead).toBe("Building");
+    expect(line.quiet).toBe(false);
   });
 
   it("says Nobody working for a work with no members at all", () => {

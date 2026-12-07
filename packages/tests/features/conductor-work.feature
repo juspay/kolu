@@ -534,6 +534,7 @@ Feature: A piece of work is a stored thing
     And the implementor's agent stops
     Then the work's status line should say "Nobody working"
     And the work's status line should say "in Build"
+    And the work's clock should count from the last agent's stop
     And the work should be in the "build" column
 
   @mobile
@@ -663,4 +664,81 @@ Feature: A piece of work is a stored thing
     Then the work should be finished as "merged"
     And the work card should say its worktree is "Worktree kept · 1 changed file"
     And the work's worktree folder should still be there
+    And there should be no page errors
+
+  Scenario: The board shows the works in every stage beside the agents at work
+    # FOUR WORKS AT ONCE, one in each state the board draws: Building with the
+    # agent's own task count, In review, Fixing review after a review, and
+    # Nobody working once its agent has stopped. The assertions are the
+    # scenario's point; the captures are the PR's evidence.
+    Given a repo for the work
+    When I ask the conductor to open the work "Ship the ledger"
+    And I answer the work's question with "hand-over" in the chat
+    And I ask the conductor to run the implementor in the work's repo
+    And the implementor's agent starts working
+    And the implementor's agent reports 12 tasks with 7 done
+    Then the work's status line should say "Building · 7/12"
+    And the work should be in the "build" column
+    When I ask the conductor to open the work "Audit the sign-in flow"
+    And I answer the work's question with "hand-over" in the chat
+    And I ask the conductor to run the planner in the work's repo
+    And I ask the conductor to run the implementor in the work's repo
+    And I ask the conductor to tell the planner "review it"
+    And the planner's agent starts working
+    Then the work's status line should say "In review · round 1"
+    And the work should be in the "review" column
+    When I ask the conductor to open the work "Replace the cache layer"
+    And I answer the work's question with "hand-over" in the chat
+    And I ask the conductor to run the planner in the work's repo
+    And I ask the conductor to run the implementor in the work's repo
+    And I ask the conductor to tell the planner "review it"
+    # A HAND-BACK WAITS FOR THE HOLDER TO STOP, as a real Conductor's does:
+    # the planner gives the work back once its turn is over, and only then is
+    # the implementor told to answer.
+    And the planner's agent starts working
+    Then the work's stage map should be at "review"
+    When the planner's agent stops
+    And I ask the conductor to tell the implementor "answer the review"
+    And the implementor's agent starts working
+    Then the work's trail should read "plan, build, review, build"
+    And the work's status line should say "Fixing review · round 1"
+    And the work should be in the "build" column
+    When I ask the conductor to open the work "Index the archive"
+    And I answer the work's question with "hand-over" in the chat
+    And I ask the conductor to run the implementor in the work's repo
+    And the implementor's agent starts working
+    And the implementor's agent stops
+    Then the work's status line should say "Nobody working"
+    And the work should be in the "build" column
+    # FIXING CHECKS, with its own pull request number.
+    When I ask the conductor to open the work "Tighten the parser"
+    And I answer the work's question with "hand-over" in the chat
+    And I ask the conductor to run the implementor in the work's repo
+    And the work's pull request opens as #12 "Tighten the parser"
+    And the work's pull request fails its checks
+    And the implementor's agent starts working
+    Then the work's status line should say "Fixing checks · 1 failing"
+    And the work should be in the "build" column
+    When I open the work column
+    And I click the settings button
+    Then the settings popover should be visible
+    When I click the "light" color scheme button
+    And I click the settings button
+    Then I capture the conductor's "work column" as "board-running-light"
+    When I click the settings button
+    And I click the "dark" color scheme button
+    And I click the settings button
+    Then I capture the conductor's "work column" as "board-running-dark"
+    When I resize the viewport to 390x844
+    # A PHONE OPENS ON A TAB, so the works are asked for again.
+    And I open the work column
+    Then I capture the conductor's "work column" as "board-phone"
+    # THE OPENED WORK, cropped to the card itself: the shot starts at the
+    # card's own top edge, so no label from the pane around it is in frame.
+    When I resize the viewport to 1280x800
+    And I open the work card
+    # DETAILS IN FRONT: a live terminal would show the shell it was started
+    # from, and no picture of a real machine leaves this repository.
+    And I show the work's details
+    Then I capture the conductor's "work card" as "picked-failing"
     And there should be no page errors

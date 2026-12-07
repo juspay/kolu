@@ -81,10 +81,7 @@ const line = (
   standing: { kind: "here", meta: { state: "active" } as never },
   // An active arm: there is a screen to watch.
   up: true,
-  level: "shell",
-  since: null,
-  doing: null,
-  tasks: null,
+  live: { level: "shell", doing: null, tasks: null },
 });
 
 const [members, setMembers] = createSignal<ReadonlyArray<MemberLine>>([]);

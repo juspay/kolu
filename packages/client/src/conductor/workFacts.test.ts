@@ -236,7 +236,7 @@ describe("one work's reading", () => {
         // The line whose words moved is new, and it says what the frame
         // carried. The other terminal's line is untouched.
         expect(members()[0]).not.toBe(before);
-        expect(members()[0]?.doing).toBe("c");
+        expect(members()[0]?.live.doing).toBe("c");
         expect(members()[1]).toBe(other);
         expect(members()).toHaveLength(2);
       },

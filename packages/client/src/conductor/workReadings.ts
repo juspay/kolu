@@ -30,6 +30,7 @@ import { decodeHostKey, isEncodedHostKey } from "kolu-common/hostKey";
 import { fleetTerminalRef } from "kolu-mcp/fleetRef";
 import {
   type AnswerFrom,
+  type Count,
   type Decision,
   type Driver,
   type EventAbout,
@@ -59,6 +60,7 @@ import {
   type Stage,
   type StageName,
   type Stages,
+  type StandingWhy,
   type StageState,
   type Visit,
   stages,
@@ -691,11 +693,9 @@ export const heldWords = (
  *  ({@link standingFace}). */
 export interface MemberLive {
   /** The level kolu's watch has the terminal at, or null where the watch has
-   *  none for it. */
+   *  none for it — which is also "kolu does not know yet" (still being
+   *  found, its machine not connected). */
   readonly level: ConductorReadingLevel | null;
-  /** When the watch's clock entered that level — only when the watch's level
-   *  is the one the browser sees, as `StateFor` reads it. */
-  readonly since: string | null;
   /** What the agent in it says it is doing, when it says anything. */
   readonly doing: string | null;
   /** How far through its own tasks it is, when it reports a list. */
@@ -706,10 +706,14 @@ export interface MemberLive {
 }
 
 /** THE LIVE HALF OF A WORK'S STATUS LINE — its stage folds, read at
- *  {@link restingStages}, and one reading per member the face holds. */
+ *  {@link restingStages} and only when the word needs them, and one reading
+ *  per member the face holds. A face with no members passes `null` for them
+ *  and says the stage's words. */
 export interface WorkLive {
-  readonly stages: Stages;
-  readonly members: ReadonlyArray<MemberLive>;
+  /** The work's stages, folded once per face and shared by its column, its
+   *  chip and its status line. */
+  readonly stages: () => Stages;
+  readonly members: ReadonlyArray<MemberLive> | null;
 }
 
 /** WHERE IT STANDS, in the words every face draws: the word that differs
@@ -723,6 +727,9 @@ export interface WorkLive {
  *  too. */
 export interface StandingLine {
   readonly who: Waiter | "done";
+  /** WHY IT WAITS — the standing's own token. A face that must know it waits
+   *  on the human for a merge reads that, never how the clock is worded. */
+  readonly reason: StandingWhy;
   /** THE WORD for where it stands. A face under a heading that already says
    *  "Needs you" says this alone; every other face leads with `Needs you`
    *  first ({@link leadUnderHeading}). */
@@ -786,6 +793,7 @@ export const sameStandingLine = (
   (a !== undefined &&
     b !== undefined &&
     a.who === b.who &&
+    a.reason === b.reason &&
     a.lead === b.lead &&
     a.since === b.since &&
     a.clock === b.clock &&
@@ -808,14 +816,27 @@ const AT_WORK: ReadonlySet<ConductorReadingLevel> = new Set([
   "resuming",
 ]);
 
-/** THE NEWEST OF A SET OF INSTANTS — the moment the last agent stopped, when
- *  nobody is working. */
-const newest = (times: ReadonlyArray<string>): string | undefined =>
-  times.reduce<string | undefined>(
-    (best, one) =>
-      best === undefined || Date.parse(one) > Date.parse(best) ? one : best,
-    undefined,
-  );
+/** THE KINDS OF EVENT THAT END A STRETCH OF AGENT WORK — an agent stopped,
+ *  exited, slept, was cut off, or the terminal left. */
+const AGENT_STOPPED: ReadonlySet<WorkEvent["kind"]> = new Set([
+  "stopped",
+  "exited",
+  "asleep",
+  "cut-off",
+  "left",
+]);
+
+/** WHEN AN AGENT LAST STOPPED, off the work's OWN TIMELINE — the one clock
+ *  that outlives a kolu restart and a terminal going to sleep. None when no
+ *  agent has ever stopped on it. */
+export const lastStoppedAt = (work: Work): Option.Option<string> => {
+  for (let index = work.events.length - 1; index >= 0; index -= 1) {
+    const event = work.events[index];
+    if (event !== undefined && AGENT_STOPPED.has(event.kind))
+      return Option.some(event.at);
+  }
+  return Option.none();
+};
 
 /** THE MEMBER THE AGENTS' WORDS ARE ABOUT: the one at work, else the first
  *  that says anything of itself. */
@@ -824,10 +845,8 @@ const atWork = (members: ReadonlyArray<MemberLive>): MemberLive | undefined =>
 
 /** HOW A REVIEW COUNT READS after the word: `round 2`, `round 2+` when a
  *  doubt could hide another. */
-const roundWords = (rounds: {
-  readonly kind: string;
-  readonly times: number;
-}): string => `round ${rounds.times}${rounds.kind === "at-least" ? "+" : ""}`;
+const roundWords = (rounds: Count): string =>
+  `round ${rounds.times}${rounds.kind === "at-least" ? "+" : ""}`;
 
 /** HOW MANY CHECKS HAVE LANDED, of how many — the live tally, the one number
  *  only true for the instant it was read. */
@@ -858,7 +877,7 @@ const failingChecks = (
 const statusOf = (
   work: Work,
   checks: Option.Option<ChecksTally>,
-  stages: Stages,
+  stagesOf: () => Stages,
   members: ReadonlyArray<MemberLive> | null,
 ): StandingLine => {
   const at = standing(work, policyOf(work));
@@ -872,6 +891,7 @@ const statusOf = (
     tasks: StandingLine["tasks"] = Option.none(),
   ): StandingLine => ({
     who: WAITER_OF[at.why],
+    reason: at.why,
     lead,
     what,
     tasks,
@@ -912,17 +932,21 @@ const statusOf = (
       );
     }
     case "working": {
-      // NOBODY WORKING, AT ONCE: true the moment no member's watch level is
-      // one of the three that mean an agent is doing something. A work with
-      // no members is included. Its clock counts from the moment the last
-      // agent stopped — the newest watch reading — else from the standing.
+      // NOBODY WORKING, AT ONCE — and only when kolu KNOWS: true the moment
+      // no member's watch level is one of the three that mean an agent is
+      // doing something, provided every member's state is known. A terminal
+      // still being found, or on a machine that is not connected, is its own
+      // case: while one is unknown the stage's words stand, as they do for a
+      // face that holds no members at all. A work with no members is
+      // included. Its clock is the last time an agent stopped, read off the
+      // work's own timeline so it survives a restart; the time in this
+      // standing is the fallback when no agent ever stopped.
       if (
         members !== null &&
-        !members.some((one) => one.level !== null && AT_WORK.has(one.level))
+        !members.some((one) => one.level !== null && AT_WORK.has(one.level)) &&
+        !members.some((one) => one.level === null)
       ) {
-        const stopped = newest(
-          members.flatMap((one) => (one.since === null ? [] : [one.since])),
-        );
+        const stages = stagesOf();
         return line(
           "Nobody working",
           stages.kind === "staged"
@@ -931,9 +955,10 @@ const statusOf = (
           "text-fg-3",
           "for",
           true,
-          stopped ?? at.since,
+          Option.getOrElse(lastStoppedAt(work), () => at.since),
         );
       }
+      const stages = stagesOf();
       const failing = failingChecks(work, checks);
       if (Option.isSome(failing))
         return line(
@@ -1058,7 +1083,9 @@ export function standingFace(
   work: Work,
   checks: Option.Option<ChecksTally>,
 ): StandingLine {
-  return statusOf(work, checks, restingStages(work), null);
+  // Folded at most once, and only if the word asks where the work is.
+  let stages: Stages | undefined;
+  return statusOf(work, checks, () => (stages ??= restingStages(work)), null);
 }
 
 /** ALL THE TIME A WORK HAS WAITED ON YOU — the card's "you 12m". */

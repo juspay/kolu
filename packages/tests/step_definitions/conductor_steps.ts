@@ -22,6 +22,7 @@ import type { Locator } from "playwright";
 import {
   ompMockPayload,
   ompTranscriptPath,
+  appendOmpTodoList,
   stageOmpPrompt,
   updateOmpFixture,
 } from "../support/agent-mock-omp.ts";
@@ -3757,10 +3758,12 @@ async function runPlannerIn(world: KoluWorld, repo: string): Promise<void> {
   const ompDir = process.env.KOLU_OMP_DIR;
   if (!ompDir) throw new Error("KOLU_OMP_DIR must be set");
   const beside = ompTranscriptPath({ ompDir, cwd: repo });
+  // ITS OWN SESSION FILE, and its own id in the name: a worktree can hold a
+  // planner and an implementor, and one scenario several of each.
   const fixture = {
     transcriptPath: path.join(
       path.dirname(beside.transcriptPath),
-      "2026-09-14T17-07-13-000Z_planner.jsonl",
+      `2026-09-14T17-07-13-000Z_${beside.sessionId}.jsonl`,
     ),
     sessionId: beside.sessionId,
   };
@@ -3915,6 +3918,14 @@ When("the implementor's agent starts working", startsWorking("implementor"));
 When("the implementor's agent stops", stops("implementor"));
 When("the planner's agent starts working", startsWorking("planner"));
 When("the planner's agent stops", stops("planner"));
+/** THE AGENT'S OWN TASK LIST, appended to the live transcript the agent
+ *  materialized — the count the card draws (`Building · 7/12`). */
+When(
+  "the implementor's agent reports {int} tasks with {int} done",
+  (total: number, done: number) => {
+    appendOmpTodoList(sessionOf("implementor"), total, done);
+  },
+);
 
 /** THE CONDUCTOR HANDS THE WORK TO A MEMBER, by speaking to it — the
  *  fixture's `tell the <role> <words>`, a real `agent_say` that kolu records
@@ -5401,7 +5412,8 @@ Then(
 );
 
 /** THE BOARD IS ONE LIST when the works' own width is too narrow for four
- *  columns: every column starts at the same left edge. */
+ *  columns: every column drawn starts at the same left edge, and an empty
+ *  column is not drawn at all (it would be a box of "Nothing here."). */
 Then("the board should stack into one list", async function (this: KoluWorld) {
   await showWorkColumn(this);
   const lefts = await this.page
@@ -5409,7 +5421,10 @@ Then("the board should stack into one list", async function (this: KoluWorld) {
     .evaluateAll((columns) =>
       columns.map((column) => Math.round(column.getBoundingClientRect().left)),
     );
-  assert.ok(lefts.length === 4, `the board drew ${lefts.length} columns`);
+  assert.ok(
+    lefts.length > 0,
+    "the board drew no columns, and the works have nowhere to stand",
+  );
   assert.equal(
     new Set(lefts).size,
     1,
@@ -5417,30 +5432,58 @@ Then("the board should stack into one list", async function (this: KoluWorld) {
   );
 });
 
-/** THE SIDEBAR LISTS THE WORK: its entry's title is drawn whole, in at most
- *  the two lines the entry gives it. */
+/** THE SIDEBAR SHOWS THE WORK'S TITLE UNCLIPPED. The entry gives a title two
+ *  lines and clamps what does not fit; this reads the clamp itself — the
+ *  content it hid — not a line count that is true of a title cut after one. */
 Then(
-  "the works rail should list {string} whole",
+  "the works rail should show {string} unclipped",
   async function (this: KoluWorld, title: string) {
     const line = this.page
       .locator(`${WORK_COLUMN} [data-testid="works-rail-title"]`)
       .filter({ hasText: title })
       .first();
     await line.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
-    const lines = await line.evaluate((el) => {
-      const style = getComputedStyle(el);
-      const height =
-        Number.parseFloat(style.lineHeight) ||
-        Number.parseFloat(style.fontSize) * 1.5;
-      const box = el.getBoundingClientRect();
-      const padding =
-        Number.parseFloat(style.paddingTop) +
-        Number.parseFloat(style.paddingBottom);
-      return (box.height - padding) / height;
+    const clipped = await line.evaluate((el) => {
+      const room = el.getBoundingClientRect();
+      return {
+        tall: el.scrollHeight > Math.ceil(room.height) + 1,
+        wide: el.scrollWidth > Math.ceil(room.width) + 1,
+        scrollHeight: el.scrollHeight,
+        scrollWidth: el.scrollWidth,
+        height: room.height,
+        width: room.width,
+      };
     });
     assert.ok(
-      lines < 2.5,
-      `the sidebar's title for ${JSON.stringify(title)} is ${lines.toFixed(1)} lines tall`,
+      !clipped.tall && !clipped.wide,
+      `the sidebar clips the title for ${JSON.stringify(title)}: content ${clipped.scrollWidth}x${clipped.scrollHeight} in ${clipped.width}x${clipped.height}`,
+    );
+  },
+);
+
+/** THE CARD'S CLOCK COUNTS FROM THE LAST AGENT'S STOP, not from whenever the
+ *  card happened to be read (a restart or a sleep would move that). The stop
+ *  just made leaves a live duration in seconds, and the face says which
+ *  moment it counts from. */
+Then(
+  "the work's clock should count from the last agent's stop",
+  async function (this: KoluWorld) {
+    const id = this.workId;
+    assert.ok(id, "this scenario never opened a work");
+    await showWorkColumn(this);
+    const clock = workCard(this)
+      .locator('[data-testid="work-card-since"]')
+      .first();
+    await clock.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    assert.equal(
+      await clock.getAttribute("title"),
+      "Since the last agent stopped",
+    );
+    const text = (await clock.textContent())?.trim() ?? "";
+    assert.match(
+      text,
+      /^(now|\d+s( \d+s)?|\d+m \d+s)$/,
+      `the work's clock reads ${JSON.stringify(text)}, not a count from the stop just made`,
     );
   },
 );
