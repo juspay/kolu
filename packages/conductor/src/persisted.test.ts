@@ -18,6 +18,7 @@ import { DEFAULT_CONDUCTOR_STATE } from "kolu-common/conductor";
 import {
   EMPTY_PERSISTED_CONDUCTOR,
   PersistedConductorSchema,
+  PersistedTranscriptSchema,
   persistedFrom,
 } from "./persisted.ts";
 
@@ -51,5 +52,54 @@ describe("the conversation a restart comes back to", () => {
     // is what makes the rung owed rather than optional.
     const { taught: _taught, ...older } = EMPTY_PERSISTED_CONDUCTOR;
     expect(decode(older)._tag).toBe("Failure");
+  });
+});
+
+describe("a saved wake row, before and after a wake could name a program", () => {
+  // `ConductorWakeEventSchema` gained `program` as an OPTIONAL key: a row
+  // written before it omits the key and decodes unaided — no rung on the
+  // ladder, no version move. These pin both halves through the persisted
+  // transcript schema the conductor reads its file with.
+  const event = {
+    ref: "local/11111111-1111-4111-8111-111111111111",
+    host: "local",
+    terminalId: "11111111-1111-4111-8111-111111111111",
+    hostName: "box",
+    name: "ship it",
+    agent: "",
+    level: "asking",
+    at: "2026-01-01T00:00:00.000Z",
+  };
+  const wakeRow = (events: readonly object[]) => ({
+    id: "wake:1",
+    seq: 1,
+    since: "2026-01-01T00:00:00.000Z",
+    kind: "wake",
+    from: "kolu",
+    events,
+    text: "ship it rang",
+  });
+  const readFile = (json: string) =>
+    Schema.decodeUnknownSync(PersistedTranscriptSchema)(JSON.parse(json));
+
+  it("reads a row written before, which has no program key", () => {
+    const [row] = readFile(JSON.stringify({ rows: [wakeRow([event])] })).rows;
+    if (row?.kind !== "wake") throw new Error("expected a wake row");
+    expect(row.events).toHaveLength(1);
+    expect("program" in (row.events[0] ?? {})).toBe(false);
+  });
+
+  it("keeps a row that names a program through a write and a read", () => {
+    const named = {
+      ...event,
+      program: { name: "deploy", state: "error" },
+    };
+    const read = readFile(JSON.stringify({ rows: [wakeRow([named])] }));
+    const written = JSON.stringify(
+      Schema.encodeSync(PersistedTranscriptSchema)(read),
+    );
+    const [row] = readFile(written).rows;
+    if (row?.kind !== "wake") throw new Error("expected a wake row");
+    expect(row.events[0]?.program).toEqual({ name: "deploy", state: "error" });
   });
 });
