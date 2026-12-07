@@ -34,6 +34,7 @@ import {
   createEffect,
   createStore,
   getOwner,
+  type NoFn,
   snapshot,
 } from "solid-js";
 import {
@@ -48,7 +49,6 @@ import {
   noLifetimeRefusal,
   type Subscription,
 } from "./createSubscription";
-import type { NoFn } from "./noFn";
 import { reconcileFrame } from "./writeValue";
 
 export type Authority = "server" | "local";
@@ -76,9 +76,10 @@ export interface UseCellLocalOptions<T extends object, P = T> {
   authority: "local";
   /** Default value for the local store; used until the first server yield.
    *  Never a FUNCTION — Solid 2 reads one handed to `createStore` as the
-   *  DERIVED-store form rather than as the value ({@link NoFn}). A cell's value
-   *  is wire data (schema-decoded), so the requirement costs a real call site
-   *  nothing; stating it here is what lets the store take it directly. */
+   *  DERIVED-store form rather than as the value (Solid's own {@link NoFn}).
+   *  A cell's value is wire data (schema-decoded), so the requirement costs a
+   *  real call site nothing; stating it here is what lets the store take it
+   *  directly. */
   initial: NoFn<T>;
   mutate: CellMutate<P>;
   /** Pure merge: returns the next value. Used when the patch shape `P`

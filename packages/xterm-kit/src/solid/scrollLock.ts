@@ -187,7 +187,16 @@ export function createScrollLock(
    *  items only — it means "output you have not seen", and a resize is not
    *  output. */
   let heldItems: PendingItem[] = [];
-  const [pendingMirror, setPendingMirror] = createSignal<PendingItem[]>([]);
+  /** `ownedWrite`: `attachToTerminal`'s teardown empties this mirror from an
+   *  `onCleanup` callback, an owned scope, and a signal written there must
+   *  declare it — without it a development build throws
+   *  `REACTIVE_WRITE_IN_OWNED_SCOPE` the moment the terminal goes. The clear
+   *  cannot move to a cleanup returned from `onSettled`: that registration
+   *  waits for the next settle, which is the #591 leak the comment there
+   *  names. */
+  const [pendingMirror, setPendingMirror] = createSignal<PendingItem[]>([], {
+    ownedWrite: true,
+  });
   const setPending = (next: PendingItem[]): void => {
     heldItems = next;
     setPendingMirror(next);

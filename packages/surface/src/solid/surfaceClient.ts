@@ -21,6 +21,7 @@ import {
   createRoot,
   createSignal,
   getOwner,
+  type NoFn,
   onCleanup,
 } from "solid-js";
 import type { Collection } from "../index";
@@ -76,7 +77,6 @@ import {
   stableOptsKey,
 } from "./keyedSubscriptionCache";
 import { isLiveSignalHandle, type LiveSignalHandle } from "./liveSignal";
-import type { NoFn } from "./noFn";
 import { type UseCellResult, useCell } from "./useCell";
 import {
   type CollectionFold,
