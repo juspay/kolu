@@ -64,7 +64,8 @@ const NEVER_CHOSEN_SETTING: AgentDistroSetting = Object.freeze({
 
 /** Has anyone chosen yet? THE one test for "never chosen" — the absence of a
  *  value. Every fold here that cares asks it; read elsewhere only where that
- *  difference shows: the first-run step and the Agents control's hint. */
+ *  difference shows: the first-run step, which waits for an answer before it
+ *  stops offering a profile. */
 export function agentsChosen(
   stored: AgentDistroSetting | null,
 ): stored is AgentDistroSetting {
