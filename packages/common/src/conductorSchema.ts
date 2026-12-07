@@ -619,7 +619,9 @@ export type ConductorWakeProgramState =
   typeof ConductorWakeProgramStateSchema.Type;
 
 /** A PROGRAM THAT IS NOT AN AGENT, as a wake names it: the name it reports
- *  under (`null` for a report that names none) and the state that rang. Never
+ *  under (`null` when kolu has none for it — the report named none, or the
+ *  terminal's record has not caught up with the lists) and the state that
+ *  rang, read off the same urgency value as the wake's level. Never
  *  the program's own line — that is untrusted terminal output, and a wake is
  *  a prompt; the Conductor reads the screen when it needs more. */
 export const ConductorWakeProgramSchema = Schema.Struct({

@@ -95,19 +95,21 @@ describe("a wake a program rang", () => {
     expect(text).not.toContain("its agent STOPPED");
   });
 
-  it("says so in words when the program reports under no name", () => {
+  it("makes no claim about a name kolu does not have", () => {
     const text = wakeText(
       [
         {
           ...base,
           agent: "",
           level: "asking",
-          program: { name: null, state: "blocked" },
+          program: { name: null, state: "error" },
         },
       ],
       about,
     );
-    expect(text).toContain("a program reporting its status under no name:");
+    expect(text).toContain(
+      "“ship it” on box, no agent in it, a program reporting its status: the program reports it FAILED",
+    );
   });
 });
 

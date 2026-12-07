@@ -50,20 +50,23 @@ import type {
 
 const isWakeProgramState = Schema.is(ConductorWakeProgramStateSchema);
 
-/** THE PROGRAM A READING NAMES — the record's program when no agent is in the
- *  terminal and its state is one that files it under asking or finished (the
- *  states that wake: `ConductorWakeProgramStateSchema`). padi's fold already
- *  drops the program when an agent is detected; the agent test here keeps a
- *  reading from naming one the lists did not count. */
+/** THE PROGRAM A READING NAMES — read off the SAME urgency value the level
+ *  is read from: its `programs` says which listed terminals a program put
+ *  there, and with what state, so the level and the program can never come
+ *  from two different moments (the server merges the lists and the records as
+ *  separate streams). Only the states that wake count
+ *  (`ConductorWakeProgramStateSchema`); `programs` holds no agent's terminal.
+ *
+ *  The NAME is the record's, when the record carries that program yet; a
+ *  record that lags the lists gives none, and the wake then makes no claim
+ *  about a name. */
 const wakeProgramOf = (
+  state: PadiUrgency["programs"][number]["state"] | undefined,
   live: Extract<PadiTerminal, { state: "active" }> | undefined,
-): ConductorWakeProgram | null => {
-  const program = live?.agent === null ? live.program : null;
-  if (program === null) return null;
-  return isWakeProgramState(program.state)
-    ? { name: program.name, state: program.state }
+): ConductorWakeProgram | null =>
+  state !== undefined && isWakeProgramState(state)
+    ? { name: live?.program?.name ?? null, state }
     : null;
-};
 
 /** padi's own terminal-id type, read off the urgency cell this module already
  *  takes — the watch list carries plain strings, and the one place they are
@@ -370,6 +373,8 @@ export const readingsOf = (view: HostView): ReadonlyArray<WatchObservation> => {
   // mean. `liveIds` is kaval's byte-motion feed, which a watcher leg does not
   // take and no level below asks about.
   const frame = { byClass: frameByClass(urgency), liveIds: [] };
+  // Which listed terminals a PROGRAM put in the lists, in the same value.
+  const programStates = new Map(urgency.programs.map((p) => [p.id, p.state]));
   const seen: Array<WatchObservation> = [];
   for (const id of view.watched) {
     const record = records.get(id);
@@ -384,7 +389,7 @@ export const readingsOf = (view: HostView): ReadonlyArray<WatchObservation> => {
       // remembered ({@link MemberWatch.name}).
       name: recordName(record),
       agent: live?.agent?.kind ?? null,
-      program: wakeProgramOf(live),
+      program: wakeProgramOf(programStates.get(id as PadiTerminalId), live),
       // WHERE IT IS WORKING, off the record this leg has already read, because
       // the watcher is the one reader of every host: a work whose members are
       // on a machine nobody has a browser on still gets its files listed. The

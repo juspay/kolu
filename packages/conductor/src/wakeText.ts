@@ -228,13 +228,12 @@ const PROGRAM_STANDS: Readonly<Record<ConductorWakeProgramState, string>> = {
 };
 
 /** What is running in the terminal, as the line names it: the agent, a
- *  program that is not an agent (by the name it reports under), or nothing. */
+ *  program that is not an agent (by the name it reports under, when kolu has
+ *  it — and no claim about a name when it does not), or nothing. */
 const runningOf = (event: ConductorWakeEvent): string => {
   if (event.program !== undefined)
-    return `no agent in it, a program reporting its status ${
-      event.program.name === null
-        ? "under no name"
-        : `as “${event.program.name}”`
+    return `no agent in it, a program reporting its status${
+      event.program.name === null ? "" : ` as “${event.program.name}”`
     }`;
   return event.agent === "" ? "no agent in it" : `running ${event.agent}`;
 };

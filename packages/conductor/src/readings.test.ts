@@ -33,6 +33,8 @@ import {
   readingsOf,
   recordName,
 } from "./readings.ts";
+import { wakeEventOf } from "./wakes.ts";
+import { wakeText } from "./wakeText.ts";
 
 const HOST = "local";
 const PLANNER = "11111111-1111-4111-8111-111111111111";
@@ -207,11 +209,27 @@ describe("a member terminal whose program, not an agent, reports", () => {
     progress: null,
   });
 
-  it("reads as asking when padi's fold puts it in the asking list, with no agent named", () => {
+  /** What the Conductor is told about one reading, at its own level. */
+  const told = (
+    seen: ReturnType<typeof readingsOf>[number],
+    agent: string | null,
+  ): string => {
+    if (seen.level !== "asking" && seen.level !== "stopped")
+      throw new Error(`no wake at ${seen.level}`);
+    return wakeText(
+      [wakeEventOf({ name: "ship it", agent }, seen, seen.level, "at")],
+      () => null,
+    );
+  };
+
+  it("reads as asking when padi's lists say a program put it there, with no agent named", () => {
     const seen = readingsOf(
       reading({
         watched: [SPLIT],
-        urgency: { awaitingIds: [SPLIT] },
+        urgency: {
+          awaitingIds: [SPLIT],
+          programs: [{ id: SPLIT, state: "error" }],
+        },
         records: { [SPLIT]: { program: program("error") } },
       }),
     );
@@ -225,7 +243,14 @@ describe("a member terminal whose program, not an agent, reports", () => {
       readingsOf(
         reading({
           watched: [SPLIT, PLANNER],
-          urgency: { finishedIds: [SPLIT], workingIds: [PLANNER] },
+          urgency: {
+            finishedIds: [SPLIT],
+            workingIds: [PLANNER],
+            programs: [
+              { id: SPLIT, state: "done" },
+              { id: PLANNER, state: "working" },
+            ],
+          },
           records: {
             [SPLIT]: { program: program("done") },
             [PLANNER]: { program: program("working") },
@@ -238,17 +263,53 @@ describe("a member terminal whose program, not an agent, reports", () => {
     ]);
   });
 
-  it("names no program on an agent's reading, whatever record sits beside it", () => {
-    const seen = readingsOf(
+  it("takes the program's state from the lists when the record has not caught up, and says a program reported", () => {
+    // The server merges the lists and the records as separate streams: here
+    // the lists already say a program is blocked, and the record carries no
+    // program yet. An agent ran in this terminal earlier, so the member
+    // still remembers one — and the wake must not fall back to it.
+    const [seen] = readingsOf(
+      reading({
+        watched: [SPLIT],
+        urgency: {
+          awaitingIds: [SPLIT],
+          programs: [{ id: SPLIT, state: "blocked" }],
+        },
+        records: { [SPLIT]: {} },
+      }),
+    );
+    expect([seen?.level, seen?.program]).toEqual([
+      "asking",
+      { name: null, state: "blocked" },
+    ]);
+    if (seen === undefined) throw new Error("no reading");
+    const text = told(seen, "claude-code");
+    expect(text).toContain(
+      "no agent in it, a program reporting its status: the program reports it is BLOCKED",
+    );
+    expect(text).not.toContain("running claude-code");
+    expect(text).not.toContain("ASKING someone");
+  });
+
+  it("names no program on an agent's reading — the lists name no program for it — and its wake reads exactly as before", () => {
+    // An agent's terminal in the asking list, with no `programs` entry,
+    // whatever record sits beside it.
+    const [seen] = readingsOf(
       reading({
         watched: [SPLIT],
         urgency: { awaitingIds: [SPLIT] },
         records: { [SPLIT]: { agent: true, program: program("blocked") } },
       }),
     );
-    expect(seen.map((one) => [one.level, one.agent, one.program])).toEqual([
-      ["asking", "claude-code", null],
+    expect([seen?.level, seen?.agent, seen?.program]).toEqual([
+      "asking",
+      "claude-code",
+      null,
     ]);
+    if (seen === undefined) throw new Error("no reading");
+    expect(told(seen, "claude-code")).toContain(
+      `- ${seen.ref} — no longer a member of any work in progress, “ship it” on this machine, running claude-code: its agent is ASKING someone — it is waiting on an answer (seen at).`,
+    );
   });
 });
 
