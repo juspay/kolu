@@ -129,3 +129,22 @@ export function runIsLive(
  *  to busy-poll. Fixed, not a knob (tests inject a small value via the
  *  `boundToPid` arm's `pollMs`). */
 export const PID_WATCH_POLL_MS = 2_000;
+
+/** Watch the run and call `onGone` once, on the first poll that finds it gone.
+ *  The one run poll every tied process uses: a daemon's `boundToPid` lifetime
+ *  and a web server started for a run alike. The timer is unref'd, so the watch
+ *  never keeps a process alive on its own. Returns the stop. */
+export function watchRun(
+  run: ProcessIdentity,
+  readProcessIdentity: ReadProcessIdentity,
+  onGone: () => void,
+  pollMs: number = PID_WATCH_POLL_MS,
+): () => void {
+  const timer = setInterval(() => {
+    if (runIsLive(run, readProcessIdentity)) return;
+    clearInterval(timer);
+    onGone();
+  }, pollMs);
+  timer.unref();
+  return () => clearInterval(timer);
+}

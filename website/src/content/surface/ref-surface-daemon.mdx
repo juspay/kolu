@@ -273,7 +273,7 @@ that decide when a daemon stops.
 | [`socketServeState(socketPath)` · `SOCKET_SERVE_PROBE_MS`](#socketservestatesocketpath--socket_serve_probe_ms) | `.` | The four-way socket probe. |
 | [`stderrLogger()` · `Logger` · `DaemonExit`](#stderrlogger--logger--daemonexit) | `.` | The logging contract and the exit record. |
 | [`daemonLifetimeFromEnv(fallback, readProcessIdentity)` · `DAEMON_BIND_PID_ENV`](#daemonlifetimefromenvfallback-readprocessidentity--daemon_bind_pid_env) | `.` | Reads the lifetime from the environment. |
-| [`runTieFromEnv(readProcessIdentity)` · `runIsLive(run, readProcessIdentity)` · `PID_WATCH_POLL_MS`](#runtiefromenvreadprocessidentity--runisliverun-readprocessidentity--pid_watch_poll_ms) | `.` | The run a process was started for, and whether it is still there. |
+| [`runTieFromEnv(readProcessIdentity)` · `runIsLive(run, readProcessIdentity)` · `watchRun(run, readProcessIdentity, onGone)` · `PID_WATCH_POLL_MS`](#runtiefromenvreadprocessidentity--runisliverun-readprocessidentity--watchrunrun-readprocessidentity-ongone--pid_watch_poll_ms) | `.` | The run a process was started for, and whether it is still there. |
 | [`lifetimeInfo(lifetime)` · `DaemonLifetimeInfo`](#lifetimeinfolifetime--daemonlifetimeinfo) | `.` | The serializable projection of a lifetime. |
 | [`anchorGone(path)` · `DaemonShutdownReason`](#anchorgonepath--daemonshutdownreason) | `.` | The proven-absent probe and the shutdown reasons. |
 | [`armRuntimeFaultExit({ done, log, subject, lastRites? })` · `DAEMON_RUNTIME_FAULT_MARKER`](#armruntimefaultexitopts--daemon_runtime_fault_marker) | `.` | Turns a dead runtime into a non-zero exit. |
@@ -415,7 +415,7 @@ daemon's own output.
 
 ### `daemonLifetimeFromEnv(fallback, readProcessIdentity)` · `DAEMON_BIND_PID_ENV`
 
-Resolves the lifetime from the [run tie](#runtiefromenvreadprocessidentity--runisliverun-readprocessidentity--pid_watch_poll_ms)
+Resolves the lifetime from the [run tie](#runtiefromenvreadprocessidentity--runisliverun-readprocessidentity--watchrunrun-readprocessidentity-ongone--pid_watch_poll_ms)
 in `DAEMON_BIND_PID_ENV`, which is `KOLU_DAEMON_BIND_PID`.
 
 - A tie selects `boundToPid` on the run's identity: `{ kind: "boundToPid", run:
@@ -449,7 +449,7 @@ than `forever` plus flags.
   [sibling reaper](#the-sibling-reaper). Constructing the lifetime object is not
   what arms it.
 
-### `runTieFromEnv(readProcessIdentity)` · `runIsLive(run, readProcessIdentity)` · `PID_WATCH_POLL_MS`
+### `runTieFromEnv(readProcessIdentity)` · `runIsLive(run, readProcessIdentity)` · `watchRun(run, readProcessIdentity, onGone)` · `PID_WATCH_POLL_MS`
 
 The run tie: how a process started for one run (a test worker, a smoke script,
 a dev session) ends when that run does.
@@ -471,6 +471,10 @@ a dev session) ends when that run does.
 - `runIsLive(run, readProcessIdentity)` is true while the pid answers with the
   same start instant, under the gate's `startTimesMatch` tolerance. A pid now
   held by another process, or by a thread, reads as the run gone.
+- `watchRun(run, readProcessIdentity, onGone, pollMs?)` polls `runIsLive` and
+  calls `onGone` once, on the first poll that finds the run gone. It returns the
+  stop, and its timer never keeps the process alive. A `boundToPid` daemon and
+  kolu's web server both watch their run through it.
 - `PID_WATCH_POLL_MS` is how often a tied process asks: two seconds.
 
 ### `lifetimeInfo(lifetime)` · `DaemonLifetimeInfo`

@@ -38,9 +38,9 @@ import {
 import {
   DAEMON_BIND_PID_ENV,
   isSingleProcessPid,
-  PID_WATCH_POLL_MS,
   runIsLive,
   runTieFromEnv,
+  watchRun,
 } from "./runTie.ts";
 
 // The lifetime union, its serializable projection, and the fold between them
@@ -433,8 +433,9 @@ function waitForShutdown(opts: {
     };
     // The poll-timer scaffold, single-sourced: create the interval, unref it so it
     // never keeps the event loop alive on its own, and register a clearInterval
-    // cleanup. Every poll site (idleTimeout, boundToPid, the anchor trigger)
-    // supplies only its period + predicate; the register/unref/cleanup idiom
+    // cleanup. The idleTimeout and anchor triggers (the run watch is
+    // `runTie.ts`'s `watchRun`, shared with every other tied process)
+    // supply only their period + predicate; the register/unref/cleanup idiom
     // lives here once.
     const registerPoll = (period: number, tick: () => void): void => {
       const t = setInterval(tick, period);
@@ -546,9 +547,14 @@ function waitForShutdown(opts: {
           finish("pid-gone");
           break;
         }
-        registerPoll(lifetime.pollMs ?? PID_WATCH_POLL_MS, () => {
-          if (!runIsLive(run, opts.readProcessIdentity)) finish("pid-gone");
-        });
+        cleanups.push(
+          watchRun(
+            run,
+            opts.readProcessIdentity,
+            () => finish("pid-gone"),
+            lifetime.pollMs,
+          ),
+        );
         break;
       }
       default:

@@ -38,10 +38,9 @@ import {
   sessionConnection,
 } from "@kolu/surface-remote/connection";
 import {
-  PID_WATCH_POLL_MS,
   type ProcessIdentity,
-  runIsLive,
   runTieFromEnv,
+  watchRun,
 } from "@kolu/surface-daemon";
 import { Cause, Effect, Layer, Option, Scope, Stream } from "effect";
 import { HttpRouter } from "effect/http";
@@ -314,14 +313,10 @@ export async function bootKoluWeb(flags: KoluBootFlags): Promise<void> {
   const readProcessIdentity = (pid: number): ProcessIdentity | undefined =>
     processIdentityFromEnv("KOLU_OSFACTS_BIN", pid);
   const run = runTieFromEnv(readProcessIdentity);
-  if (run !== undefined) {
-    const watch = setInterval(() => {
-      if (runIsLive(run, readProcessIdentity)) return;
-      clearInterval(watch);
-      shutDown({ run, reason: "the run this server was started for is gone" });
-    }, PID_WATCH_POLL_MS);
-    watch.unref();
-  }
+  if (run !== undefined)
+    watchRun(run, readProcessIdentity, () =>
+      shutDown({ run, reason: "the run this server was started for is gone" }),
+    );
 
   // ─────────────────────────────────────────────────────────────────────────────
   // ASYNC BOOT — bind the padi PROCESS, re-serve its surface, assemble the router.

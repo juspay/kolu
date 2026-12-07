@@ -123,6 +123,7 @@ export {
   PID_WATCH_POLL_MS,
   runIsLive,
   runTieFromEnv,
+  watchRun,
 } from "./runTie.ts";
 export {
   armRuntimeFaultExit,
