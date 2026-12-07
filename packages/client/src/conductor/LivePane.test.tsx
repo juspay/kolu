@@ -56,11 +56,13 @@ const [meta, setMeta] = createStore<{
   state: "active";
   foreground: null;
   agent: null;
+  program: null;
   grid: TerminalGrid;
 }>({
   state: "active",
   foreground: null,
   agent: null,
+  program: null,
   grid: { cols: 0, rows: 0 },
 });
 const [kind, setKind] = createSignal<FleetTerminalStanding["kind"]>("gone");
@@ -85,6 +87,7 @@ const setStanding = (
         state: "active" as const,
         foreground: null,
         agent: null,
+        program: null,
         grid: { ...next.grid },
       }),
     );

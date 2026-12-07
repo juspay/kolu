@@ -90,6 +90,7 @@ const activeSnapshot: TerminalSnapshot = {
   agent: null,
   foreground: null,
   ports: { status: "unknown" },
+  program: null,
 };
 
 // Parse through the authored-parked schema so the fixture is a VALID parked arm —
@@ -111,6 +112,7 @@ const parkedSnapshot: TerminalSnapshot = {
   agent: null,
   foreground: null,
   ports: { status: "unknown" },
+  program: null,
 };
 
 const base = {

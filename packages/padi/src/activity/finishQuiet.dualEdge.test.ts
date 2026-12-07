@@ -56,6 +56,7 @@ function activeTerminal(agent: AgentInfo | null): PadiTerminal {
     agent,
     foreground: null,
     ports: { status: "unknown" },
+    program: null,
   };
   return composeTerminalMetadata(
     {
@@ -121,6 +122,7 @@ describe("dual-edge urgency (finish quiet generation)", () => {
       finishedIds: [],
       workingIds: [],
       lingerIds: [],
+      programs: [],
       settled: true,
     });
 
@@ -134,6 +136,7 @@ describe("dual-edge urgency (finish quiet generation)", () => {
       finishedIds: [],
       workingIds: [A],
       lingerIds: [],
+      programs: [],
       settled: true,
     });
 
@@ -145,6 +148,7 @@ describe("dual-edge urgency (finish quiet generation)", () => {
       finishedIds: [],
       workingIds: [],
       lingerIds: [A],
+      programs: [],
       settled: true,
     });
 
@@ -154,6 +158,7 @@ describe("dual-edge urgency (finish quiet generation)", () => {
       finishedIds: [A],
       workingIds: [],
       lingerIds: [],
+      programs: [],
       settled: true,
     });
     finish.dispose();
@@ -209,6 +214,7 @@ describe("dual-edge urgency (finish quiet generation)", () => {
       finishedIds: [A],
       workingIds: [],
       lingerIds: [],
+      programs: [],
       settled: true,
     });
     finish.dispose();

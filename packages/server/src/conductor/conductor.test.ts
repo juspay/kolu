@@ -2699,6 +2699,7 @@ const seeing = (
   hostName: "box",
   name: over.name ?? "fix the parser",
   agent: over.agent === undefined ? "claude-code" : over.agent,
+  program: null,
   level,
   foregroundShell: over.foregroundShell ?? null,
   git: over.git ?? null,

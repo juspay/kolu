@@ -143,7 +143,7 @@ required prop and where its value comes from:
 | `model` | `dockRowFacts(meta).model`, or your wire's own model field — the model the SESSION is running, and `undefined` (never a placeholder) when the session has not named one |
 | `label` | `annotationLine(intent, branchLabel)` — exported; do not re-derive |
 | `labelColor` | `identityColor(branchLabel)` — exported; do not re-derive |
-| `subline` | `dockRowFacts(meta).subline` server-side (see below). From a flat wire: `{ text: summary ?? narrowAgentState(raw).label, fromAgent: true }` — the `summary ?? label` rule is the row's, do not drop the summary |
+| `subline` | `dockRowFacts(meta).subline` server-side (see below). From a flat wire: `{ text: summary ?? narrowAgentState(raw).label, reported: true }` — the `summary ?? label` rule is the row's, do not drop the summary. A program that is not an agent gets `name · state words · line` (`programStateWords`), also `reported: true` |
 | `recency` | `rowRecency(pip, { window, own }, { counting, glancing })` — ONE call. You own the two clocks; the package owns which rendering, which timestamp, which clock, and the words |
 | `pr` | `dockRowFacts(meta).pr`, or your own `PrInfo` |
 | `renderLabel` | your markdown renderer, or `(md) => md` |

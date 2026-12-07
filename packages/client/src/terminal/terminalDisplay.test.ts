@@ -21,6 +21,7 @@ function makeMeta(overrides: Partial<ActiveTerminal> = {}): ActiveTerminal {
     agent: null,
     foreground: null,
     ports: { status: "unknown" },
+    program: null,
     lastActivityAt: 0,
     promptedAt: null,
     ...overrides,

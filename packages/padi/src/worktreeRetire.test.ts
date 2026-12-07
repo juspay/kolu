@@ -132,6 +132,7 @@ const snapshotIn = (cwd: string): TerminalSnapshot => ({
   agent: null,
   foreground: null,
   ports: { status: "unknown" },
+  program: null,
 });
 
 /** A terminal of the given arm, in `cwd` — the three shapes the record has. */

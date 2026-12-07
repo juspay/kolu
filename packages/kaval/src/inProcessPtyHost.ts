@@ -338,8 +338,9 @@ export function servePtyHost(deps: InProcessPtyHostDeps) {
       },
       // Program Status records — the current set first (empty included, so a
       // consumer always learns where it stands), then the whole set again on
-      // each change. A reconnect re-reads the current set, so a missed frame
-      // cannot leave a stale record behind.
+      // each change. A consumer that lags is never dropped for it: it gets the
+      // newest set (the fan-out keeps only that), so it ends on the last set
+      // with its subscription open. A reconnect re-reads the current set.
       programStatus: {
         source: (input) =>
           Stream.unwrap(

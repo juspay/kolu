@@ -206,7 +206,9 @@ with no imports, so a consumer that must not take the MCP SDK can still split a
 reference). Nothing in the tree splits a fleet reference by hand.
 
 **Resources.** `terminals` (every host's roster, host-qualified) · `urgency`
-(who needs someone, fleet-wide) · `works` (the pieces of work kolu is storing,
+(who needs someone, fleet-wide — a program that is not an agent counts too, but
+padi's `programs` field is not carried: which program and what it said are on
+its `terminals` record) · `works` (the pieces of work kolu is storing,
 below) · `memory` (what the human approved, below) · `hosts` — the live roster, and it *changes
 under you*: name, reachability (`warming` · `connected` · `failed`), padi's
 commit, its surface version and boot time. Those last three are why there is no

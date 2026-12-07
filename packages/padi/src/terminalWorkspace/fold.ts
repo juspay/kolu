@@ -92,6 +92,13 @@ export function foldSnapshot(
       // resize — which matters because every attach republishes the grid it was
       // served at and almost none of those are a change.
       .with({ kind: "grid" }, ({ grid }) => ({ ...snapshot, grid }))
+      // A PROGRAM shows only while no agent is detected: with an agent here,
+      // the record says nothing about the terminal a program could. The
+      // producer re-offers its program when the agent leaves.
+      .with({ kind: "program" }, ({ program }) => ({
+        ...snapshot,
+        program: snapshot.agent === null ? program : null,
+      }))
       // `unknown` returns the SAME reference (no clobber) — callers rely on the
       // identity to detect "nothing changed"; `{ value }` applies authoritatively.
       .with({ kind: "agent", agent: "unknown" }, () => snapshot)
@@ -100,6 +107,9 @@ export function foldSnapshot(
         // The wire snapshot carries the info alone; the observation's argv is a
         // fold fact, not a snapshot field.
         agent: agent.value === null ? null : agent.value.info,
+        // An agent detected takes the program out IN THE SAME STEP, so no
+        // record ever carries both.
+        program: agent.value === null ? snapshot.program : null,
       }))
       .exhaustive()
   );

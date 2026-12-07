@@ -425,6 +425,37 @@ function refill(
   };
 }
 
+/** One take from a terminal's bucket at `now`: through, with the bucket after
+ *  the take, or held, with the bucket refilled to `now` and the instant the
+ *  next token is earned. The ONE bucket rule: the notification limiter below
+ *  spends it, and so does padi's gate on a program's state entering "needs
+ *  you" or "finished" (each such entry rings, as a notification does). */
+export type ProgramTokenTake =
+  | { readonly admitted: true; readonly budget: ProgramNotificationBudget }
+  | {
+      readonly admitted: false;
+      readonly budget: ProgramNotificationBudget;
+      readonly nextAt: number;
+    };
+
+/** Take one token at `now` — see {@link ProgramTokenTake}. */
+export function takeProgramToken(
+  budget: ProgramNotificationBudget,
+  now: number,
+): ProgramTokenTake {
+  const filled = refill(budget, now);
+  if (filled.tokens < 1)
+    return {
+      admitted: false,
+      budget: filled,
+      nextAt: filled.refilledAt + PROGRAM_NOTIFICATION_REFILL_MS,
+    };
+  return {
+    admitted: true,
+    budget: { ...filled, tokens: filled.tokens - 1, lastAdmittedAt: now },
+  };
+}
+
 /** Decide whether `notification`, arriving at `now`, gets through. A dropped
  *  notification is gone: nothing is queued. */
 export function admitProgramNotification(
@@ -437,10 +468,7 @@ export function admitProgramNotification(
     notification.type === "bell" &&
     filled.lastAdmittedAt !== null &&
     now - filled.lastAdmittedAt < PROGRAM_BELL_QUIET_MS;
-  if (quietBell || filled.tokens < 1)
-    return { budget: filled, admitted: false };
-  return {
-    budget: { ...filled, tokens: filled.tokens - 1, lastAdmittedAt: now },
-    admitted: true,
-  };
+  if (quietBell) return { budget: filled, admitted: false };
+  const take = takeProgramToken(filled, now);
+  return { budget: take.budget, admitted: take.admitted };
 }

@@ -191,6 +191,7 @@ function terminal(git: {
     agent: null,
     foreground: null,
     ports: { status: "unknown" },
+    program: null,
     lastActivityAt: 0,
     promptedAt: null,
   };
