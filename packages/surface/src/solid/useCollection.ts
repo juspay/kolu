@@ -573,8 +573,8 @@ export function useCollectionDeltas<Name extends string, K, T>(
    *  fresh copy is dropped on the floor. Seeding from `msg.entries` would therefore
    *  hand a fold objects the store itself refused, and make what `init` receives
    *  depend on WHEN the fold registered — the store's values when late, the wire's
-   *  when alive across a reconnect. One answer instead: a fold is seeded with what
-   *  `byKey` reads, whichever frame put it there.
+   *  when alive across a reconnect. One answer instead: a fold is seeded with the
+   *  very objects `byKey` serves, whichever frame put them there.
    *
    *  Costs N pairs on a path that is already O(N) in the frame it just applied, and
    *  only when a fold is registered at all. */
@@ -606,13 +606,10 @@ export function useCollectionDeltas<Name extends string, K, T>(
       // observes a half-applied frame: the store and key-list writes are staged
       // and land whole on the flush, and `pending` clears after it.
       //
-      // The folds are notified straight after the apply, with no store window
-      // around them. What a fold is told about the frame comes from the plain
-      // authorities, never from the store proxy: `step` is handed the frame,
-      // `init` the entries {@link syntheticSnapshot} rebuilds from `held`, and
-      // `keys()` answers from `heldOrder` — all three already this frame's. A
-      // `byKey` read inside `init`/`step` is an ordinary store read and answers
-      // the last flushed frame, as it does for any reader before the flush.
+      // What a fold is told about the frame comes from the plain authorities,
+      // never from the store: `step` is handed the frame, `init` the entries
+      // {@link syntheticSnapshot} rebuilds from `held`, and `keys()` answers from
+      // `heldOrder` — all three already this frame's before the flush.
       onFrame: (msg) => {
         if (msg.kind === "snapshot") {
           applySnapshot(msg.entries);
