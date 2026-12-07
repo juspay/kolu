@@ -151,6 +151,7 @@ const record = (over: { parentId?: string; intent?: string }): PadiTerminal =>
       agent: null,
       foreground: null,
       ports: { status: "unknown" },
+      program: null,
     },
   );
 

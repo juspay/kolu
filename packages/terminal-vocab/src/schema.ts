@@ -538,6 +538,27 @@ export function gridsEqual(a: TerminalGrid, b: TerminalGrid): boolean {
   return a.cols === b.cols && a.rows === b.rows;
 }
 
+/** A PROGRAM that is not an agent, as its main status record says (OSC 7501,
+ *  `@kolu/terminal-protocol` programStatus) — what a build, a deploy or a
+ *  test runner tells its terminal about itself. padi sets it only when no
+ *  agent is detected in the terminal and the record's name is not one a known
+ *  agent reports under, so it never stands beside an agent.
+ *
+ *  `name` is the report's `app` (`null` when it gave none); `msg` is its one
+ *  line, already cleaned and cut at the parser — untrusted words, shown only as
+ *  plain text and always beside the terminal they came from; `progress` is 0 to
+ *  100 beside `working` / `blocked`. The states and kinds are the protocol's
+ *  revision 0.4 lists, written here as the wire's own (the kaval contract
+ *  writes its own copy for the same reason). */
+export const TerminalProgramSchema = Schema.Struct({
+  state: Schema.Literals(["idle", "working", "done", "blocked", "error"]),
+  kind: Schema.NullOr(Schema.Literals(["permission", "question", "auth"])),
+  name: Schema.NullOr(Schema.String),
+  msg: Schema.NullOr(Schema.String),
+  progress: Schema.NullOr(Schema.Int),
+});
+export type TerminalProgram = typeof TerminalProgramSchema.Type;
+
 export const TerminalSnapshotSchema = Schema.Struct({
   cwd: Schema.String,
   /** The git context — see {@link GitFactSchema}. */
@@ -550,6 +571,17 @@ export const TerminalSnapshotSchema = Schema.Struct({
   foreground: Schema.NullOr(ForegroundSchema),
   /** What this terminal is serving — see {@link TerminalPortsSchema}. */
   ports: TerminalPortsSchema,
+  /** The PROGRAM reporting its status here — see {@link TerminalProgramSchema}
+   *  — or `null`. A LIVE fact like `agent` and `foreground`: it is absent from
+   *  the persisted projection, so a sleeping or parked terminal has none and
+   *  nothing saves it.
+   *
+   *  Decodes to `null` when ABSENT: a record from a padi that predates it reads
+   *  as "no program", which is what that padi could tell. Encoding always emits
+   *  the key. */
+  program: Schema.NullOr(TerminalProgramSchema).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
   /** The pty's CURRENT grid — cols × rows.
    *
    *  It exists so a viewer can learn it LOST last-attach-wins. Attaching is a
@@ -701,6 +733,7 @@ export function seedSnapshot(cwd: string): TerminalSnapshot {
     agent: null,
     foreground: null,
     ports: { status: "unknown" },
+    program: null,
   };
 }
 

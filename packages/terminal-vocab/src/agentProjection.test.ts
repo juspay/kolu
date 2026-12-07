@@ -16,6 +16,8 @@ import {
   agentUrgency,
   alertClass,
   attentionActive,
+  ATTENTION_CLASSES,
+  type AttentionClass,
   attentionClass,
   attentionCounted,
   compareAgents,
@@ -23,11 +25,16 @@ import {
   fleetStateLabel,
   isWaitState,
   relativeTime,
+  programAttentionClass,
   URGENCY_RANK,
   type Urgency,
   WATCH_DEFAULT_STATES,
 } from "./agentProjection.ts";
-import type { AgentInfo, TerminalSnapshot } from "./schema.ts";
+import type {
+  AgentInfo,
+  TerminalProgram,
+  TerminalSnapshot,
+} from "./schema.ts";
 
 /** A minimal agent for the projection (it reads only `kind`/`state`). */
 const agentVal = (
@@ -112,15 +119,15 @@ describe("alertClass", () => {
 
 describe("agentUrgency", () => {
   it("buckets awaiting → need, working → work, the rest → idle", () => {
-    expect(agentUrgency(agentVal("awaiting_user"))).toBe("need");
-    expect(agentUrgency(agentVal("thinking"))).toBe("work");
-    expect(agentUrgency(agentVal("tool_use"))).toBe("work");
-    expect(agentUrgency(agentVal("running_background"))).toBe("work");
-    expect(agentUrgency(agentVal("waiting"))).toBe("idle");
-    expect(agentUrgency(agentVal("brand_new" as AgentInfo["state"]))).toBe(
-      "idle",
-    );
-    expect(agentUrgency(null)).toBe("idle");
+    expect(agentUrgency(agentVal("awaiting_user"), null)).toBe("need");
+    expect(agentUrgency(agentVal("thinking"), null)).toBe("work");
+    expect(agentUrgency(agentVal("tool_use"), null)).toBe("work");
+    expect(agentUrgency(agentVal("running_background"), null)).toBe("work");
+    expect(agentUrgency(agentVal("waiting"), null)).toBe("idle");
+    expect(
+      agentUrgency(agentVal("brand_new" as AgentInfo["state"]), null),
+    ).toBe("idle");
+    expect(agentUrgency(null, null)).toBe("idle");
   });
 });
 
@@ -227,7 +234,9 @@ describe("compareAgents (needs-you-first)", () => {
     const work = e("2", "thinking", 100);
     const idle = e("1", "waiting", 100);
     expect(
-      [idle, work, need].sort(compareAgents).map((x) => agentUrgency(x.agent)),
+      [idle, work, need]
+        .sort(compareAgents)
+        .map((x) => agentUrgency(x.agent, null)),
     ).toEqual(["need", "work", "idle"]);
   });
 });
@@ -245,18 +254,20 @@ describe("an agent present with no session yet (starting / fresh)", () => {
     for (const state of PRESENCE) {
       const agent = agentVal(state, "omp");
       // The EF2 verdict cannot drag it into `finished` either.
-      expect(attentionClass(agent, false)).toBe("idle");
-      expect(attentionClass(agent, true)).toBe("idle");
-      expect(attentionCounted(attentionClass(agent, true), false)).toBe(false);
+      expect(attentionClass(agent, false, null)).toBe("idle");
+      expect(attentionClass(agent, true, null)).toBe("idle");
+      expect(attentionCounted(attentionClass(agent, true, null), false)).toBe(
+        false,
+      );
       expect(alertClass(state)).toBe("quiet");
       expect(agentPaintClass(state)).toBe("none");
-      expect(agentUrgency(agent)).toBe("idle");
+      expect(agentUrgency(agent, null)).toBe("idle");
       expect(agentLive(state)).toBe(false);
     }
   });
 
   it("moves only while its screen is drawn — the bytes are the only evidence", () => {
-    const klass = attentionClass(agentVal("starting", "omp"), false);
+    const klass = attentionClass(agentVal("starting", "omp"), false, null);
     expect(attentionActive(klass, true)).toBe(true);
     expect(attentionActive(klass, false)).toBe(false);
   });
@@ -266,5 +277,89 @@ describe("an agent present with no session yet (starting / fresh)", () => {
     expect(isWaitState("starting")).toBe(true);
     expect(WATCH_DEFAULT_STATES).not.toContain("fresh");
     expect(WATCH_DEFAULT_STATES).not.toContain("starting");
+  });
+});
+
+describe("a program that is not an agent", () => {
+  /** Every agent state, fenced: a state added to `AgentInfo` stops this
+   *  compiling, so the proof below can never skip one. */
+  const AGENT_STATES = Object.keys({
+    thinking: null,
+    tool_use: null,
+    running_background: null,
+    awaiting_user: null,
+    waiting: null,
+    starting: null,
+    fresh: null,
+    prompted: null,
+  } satisfies Record<AgentInfo["state"], null>) as AgentInfo["state"][];
+  /** Every program state, fenced the same way. */
+  const PROGRAM_STATES = Object.keys({
+    idle: null,
+    working: null,
+    done: null,
+    blocked: null,
+    error: null,
+  } satisfies Record<TerminalProgram["state"], null>) as TerminalProgram["state"][];
+  const program = (state: TerminalProgram["state"]): TerminalProgram => ({
+    state,
+    kind: state === "blocked" ? "permission" : null,
+    name: "deploy",
+    msg: "Apply 3 to add?",
+    progress: state === "working" || state === "blocked" ? 40 : null,
+  });
+  const programs = [null, ...PROGRAM_STATES.map(program)];
+
+  it("never moves an agent: every agent state × every program × finished gives the agent's own answer", () => {
+    let checked = 0;
+    for (const state of AGENT_STATES) {
+      const agent = agentVal(state);
+      for (const finished of [false, true]) {
+        const alone = attentionClass(agent, finished, null);
+        for (const p of programs) {
+          expect(attentionClass(agent, finished, p), `${state}/${p?.state}`).toBe(
+            alone,
+          );
+          expect(agentUrgency(agent, p), `${state}/${p?.state}`).toBe(
+            agentUrgency(agent, null),
+          );
+          checked++;
+        }
+      }
+    }
+    expect(checked).toBe(AGENT_STATES.length * 2 * programs.length);
+  });
+
+  it("with no agent, a program's state picks its class and its urgency", () => {
+    const table: Record<TerminalProgram["state"], [AttentionClass, Urgency]> = {
+      blocked: ["asking", "need"],
+      error: ["asking", "need"],
+      working: ["working", "work"],
+      done: ["finished", "idle"],
+      idle: ["idle", "idle"],
+    };
+    for (const state of PROGRAM_STATES) {
+      const [klass, urgency] = table[state];
+      expect(programAttentionClass(state), state).toBe(klass);
+      // The quiet-window verdict is an agent's; a program says done itself.
+      expect(attentionClass(null, false, program(state)), state).toBe(klass);
+      expect(attentionClass(undefined, true, program(state)), state).toBe(
+        klass,
+      );
+      expect(agentUrgency(null, program(state)), state).toBe(urgency);
+    }
+    // No agent and no program: nothing to tell.
+    expect(attentionClass(null, true, null)).toBe("idle");
+    expect(agentUrgency(undefined, undefined)).toBe("idle");
+  });
+
+  it("adds no class: the partition is still five", () => {
+    expect([...ATTENTION_CLASSES]).toEqual([
+      "asking",
+      "working",
+      "linger",
+      "finished",
+      "idle",
+    ]);
   });
 });

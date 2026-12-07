@@ -146,6 +146,7 @@ const here = (branch: string, value: PrResult): FleetTerminalStanding => ({
     agent: null,
     foreground: null,
     ports: { status: "unknown" },
+    program: null,
     lastActivityAt: 1,
     promptedAt: null,
   } satisfies TerminalMetadata,

@@ -170,6 +170,7 @@ function sleepingTerminal(): PadiTerminal {
       agent: null,
       foreground: null,
       ports: { status: "unknown" },
+      program: null,
     },
   );
 }

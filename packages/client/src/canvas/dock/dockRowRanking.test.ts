@@ -66,6 +66,7 @@ function makeMeta(overrides: Partial<ActiveTerminal> = {}): ActiveTerminal {
     agent: null,
     foreground: null,
     ports: { status: "unknown" },
+    program: null,
     lastActivityAt: null,
     promptedAt: null,
     ...overrides,
@@ -106,7 +107,10 @@ function pip(meta: TerminalMetadata, stale: boolean): DockRowBucket {
 function classOfMeta(
   getMeta: (id: TerminalId) => TerminalMetadata | undefined,
 ): (id: TerminalId) => AttentionClass {
-  return (id) => attentionClass(activeArm(getMeta(id))?.agent, false);
+  return (id) => {
+    const live = activeArm(getMeta(id));
+    return attentionClass(live?.agent, false, live?.program);
+  };
 }
 
 function rankOne(meta: TerminalMetadata, stale: boolean) {
@@ -357,7 +361,7 @@ describe("dock ⇄ agentProjection urgency parity (the cross-consumer differenti
         `an agent state must not route to the dock's own tail — got "${emitted}"`,
       ).toBe(true);
       expect(BUCKET_URGENCY[emitted as keyof typeof BUCKET_URGENCY]).toBe(
-        agentUrgency(makeAgent(state)),
+        agentUrgency(makeAgent(state), null),
       );
     });
   }

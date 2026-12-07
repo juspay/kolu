@@ -128,6 +128,7 @@ const record = (over: Over): PadiTerminal =>
           ? null
           : { name: "bash", title: null, shell: over.shellInFront },
       ports: { status: "unknown" },
+      program: null,
     },
   );
 

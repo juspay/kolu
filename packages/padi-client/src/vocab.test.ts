@@ -57,6 +57,7 @@ const snapshot = (over: Partial<TerminalSnapshot> = {}): TerminalSnapshot => ({
   agent: claude("ses-A"),
   foreground: { name: "vim", title: null, shell: false },
   ports: { status: "unknown" },
+  program: null,
   ...over,
 });
 

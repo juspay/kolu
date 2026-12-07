@@ -84,8 +84,11 @@ export function recomputeUrgency(
     // list (or none), which is what lets a consumer add the lists without
     // de-duplicating.
     // A waiting agent splits on effective quiet + sticky-per-episode (EF2):
-    // still lingering until it closes, finished after. Asking is ungated.
-    switch (attentionClass(terminal.agent, isEpisodeFinished(id))) {
+    // still lingering until it closes, finished after. Asking is ungated. With
+    // no agent, the terminal's reporting program (if any) decides.
+    switch (
+      attentionClass(terminal.agent, isEpisodeFinished(id), terminal.program)
+    ) {
       case "asking":
         awaitingIds.push(id);
         break;

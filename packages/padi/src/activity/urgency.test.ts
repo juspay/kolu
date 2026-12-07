@@ -50,6 +50,7 @@ function activeTerminal(agent: AgentInfo | null): PadiTerminal {
     agent,
     foreground: null,
     ports: { status: "unknown" },
+    program: null,
   };
   return composeTerminalMetadata(
     {
@@ -83,6 +84,7 @@ function sleepingTerminal(agent: AgentInfo | null): PadiTerminal {
     agent,
     foreground: null,
     ports: { status: "unknown" },
+    program: null,
   };
   return composeTerminalMetadata(
     {

@@ -111,10 +111,13 @@ function classifyDockRow(
   // a given state identically to every `agentProjection` consumer (pinned by the
   // parity test). `awaiting_user` → need, the working states → work, and
   // everything else — a `waiting` post-turn agent, an unknown state, or no
-  // agent at all — → idle. A never-touched plain shell (no agent, no recency)
-  // keeps its quieter `none` bucket below idle.
-  const agent = activeArm(meta)?.agent;
-  switch (agentUrgency(agent)) {
+  // agent at all — → idle. With no agent, the terminal's reporting program
+  // ranks through the same fold the attention partition reads, so a blocked
+  // or failed program is `awaiting` and a working one `working`. A
+  // never-touched plain shell (no agent, no program, no recency) keeps its
+  // quieter `none` bucket below idle.
+  const live = activeArm(meta);
+  switch (agentUrgency(live?.agent, live?.program)) {
     case "need":
       return "awaiting";
     case "work":
@@ -126,8 +129,9 @@ function classifyDockRow(
       // separate padi writes: the composed record carries a fresh agent before
       // `lastActivityAt` is stamped. Reading recency alone put that frame's row
       // in `none`, a bucket `rankSubRow` asserts an agent split cannot reach —
-      // and the throw escapes the dock's memo, taking the whole Dock down.
-      if (agent) return "idle";
+      // and the throw escapes the dock's memo, taking the whole Dock down. A
+      // program that has reported is not a plain shell either.
+      if (live?.agent || live?.program) return "idle";
       return meta.lastActivityAt !== null ? "idle" : "none";
   }
 }

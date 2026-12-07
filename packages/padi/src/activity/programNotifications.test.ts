@@ -139,6 +139,7 @@ describe("program notifications against the terminal registry", () => {
     agent,
     foreground: null,
     ports: { status: "unknown" },
+    program: null,
   });
   const active = (agent: TerminalSnapshot["agent"] = null) =>
     registerTerminal(A, {
