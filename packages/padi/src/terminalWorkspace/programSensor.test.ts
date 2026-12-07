@@ -21,7 +21,7 @@ import { inMemoryChannel } from "@kolu/surface/server";
 import type { TerminalEvent } from "@kolu/terminal-vocab/schema";
 import { AGENT_STATUS_APPS } from "kolu-agents";
 import pino from "pino";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { recomputeUrgency } from "../activity/urgency.ts";
 import {
   OPEN_PROGRAM_GATE,
@@ -223,6 +223,39 @@ describe("stepProgramGate — how often a program may ring", () => {
     expect(stepProgramGate(gate, working40, now).gate.shown).toEqual(working40);
     expect(stepProgramGate(gate, null, now).gate.shown).toBeNull();
   });
+
+  it("passes blocked or failed to done at once over the limit, and spends nothing: it rings for nobody", () => {
+    let gate = OPEN_PROGRAM_GATE;
+    const now = 11_000_000;
+    for (let i = 0; i < PROGRAM_NOTIFICATION_BURST - 1; i++) {
+      gate = stepProgramGate(gate, program("blocked"), now).gate;
+      gate = stepProgramGate(gate, program("working"), now).gate;
+    }
+    gate = stepProgramGate(gate, program("error"), now).gate;
+    expect(gate.shown?.state).toBe("error");
+    expect(gate.budget.tokens).toBe(0);
+    const done = stepProgramGate(gate, program("done"), now);
+    expect(done.gate.shown?.state).toBe("done");
+    expect(done.retryAt).toBeNull();
+    expect(done.gate.budget).toEqual(gate.budget);
+  });
+
+  it("never leaves the row on blocked after done, however often working → blocked → done repeats", () => {
+    const cycle = ["working", "blocked", "done"] as const;
+    let gate = OPEN_PROGRAM_GATE;
+    const now = 13_000_000;
+    for (let i = 0; i < 4 * PROGRAM_NOTIFICATION_BURST; i++) {
+      for (const state of cycle)
+        gate = stepProgramGate(gate, program(state), now).gate;
+      expect(gate.shown?.state).not.toBe("blocked");
+    }
+    // And it rings no more than the burst over the whole run.
+    const run = Array.from(
+      { length: 4 * PROGRAM_NOTIFICATION_BURST },
+      () => cycle,
+    ).flat();
+    expect(ringsFor(run).rings).toBeLessThanOrEqual(PROGRAM_NOTIFICATION_BURST);
+  });
 });
 
 describe("startProgramSensor", () => {
@@ -256,5 +289,75 @@ describe("startProgramSensor", () => {
       // Offered again — what the host asks for when an agent leaves.
       { kind: "program", program: { ...program("working"), progress: 20 } },
     ]);
+  });
+
+  describe("a held entry, on a clock the test moves", () => {
+    const start = () => {
+      const programStatus = inMemoryChannel<readonly ProgramStatusRecord[]>();
+      const emitted: TerminalEvent[] = [];
+      const sensor = startProgramSensor(
+        "t" as TerminalId,
+        { programStatus },
+        AGENT_STATUS_APPS,
+        (o) => emitted.push(o),
+        pino({ level: "silent" }),
+      );
+      const send = async (r: ProgramStatusRecord) => {
+        programStatus.publish([r]);
+        await flush();
+      };
+      return { emitted, sensor, send };
+    };
+    /** Spend the burst on entries, ending at working, and forget what that
+     *  emitted. */
+    const spendBurst = async (
+      send: (r: ProgramStatusRecord) => Promise<void>,
+      emitted: TerminalEvent[],
+    ) => {
+      for (let i = 0; i < PROGRAM_NOTIFICATION_BURST; i++) {
+        await send(record("blocked"));
+        await send(record("working"));
+      }
+      emitted.length = 0;
+    };
+
+    it("emits nothing for an entry over the limit, then the newest report exactly once when a token is earned", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      try {
+        const { emitted, sensor, send } = start();
+        await spendBurst(send, emitted);
+        await send(record("blocked", { msg: "first" }));
+        await send(record("blocked", { msg: "newest" }));
+        expect(emitted).toEqual([]);
+        vi.advanceTimersByTime(PROGRAM_NOTIFICATION_REFILL_MS - 1);
+        expect(emitted).toEqual([]);
+        vi.advanceTimersByTime(1);
+        expect(emitted).toEqual([
+          {
+            kind: "program",
+            program: { ...program("blocked"), msg: "newest" },
+          },
+        ]);
+        vi.advanceTimersByTime(3 * PROGRAM_NOTIFICATION_REFILL_MS);
+        expect(emitted).toHaveLength(1);
+        sensor.stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("stop cancels a pending retry", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      try {
+        const { emitted, sensor, send } = start();
+        await spendBurst(send, emitted);
+        await send(record("blocked"));
+        sensor.stop();
+        vi.advanceTimersByTime(3 * PROGRAM_NOTIFICATION_REFILL_MS);
+        expect(emitted).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

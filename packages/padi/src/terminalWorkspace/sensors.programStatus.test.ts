@@ -271,4 +271,37 @@ describe("an adapter's programStatus reading", () => {
       stop();
     }
   });
+
+  it("the shown state depends only on the latest set: a set replaced before it was read changes nothing", async () => {
+    // kaval keeps only the newest set for a subscriber that lags, so a set
+    // can be replaced before this sensor reads it. What a tile shows must not
+    // depend on having seen it.
+    const finalStates = async (sets: ReadonlyArray<typeof BLOCKED>) => {
+      const signals = signalsFor();
+      const { adapter, watcher } = fakeAdapter({ programStatus });
+      const { states, stop } = start(adapter, signals);
+      try {
+        signals.foreground.publish(agentSample);
+        await flush();
+        for (const set of sets) {
+          signals.programStatus.publish(set);
+          await flush();
+        }
+        const afterSets = states.at(-1);
+        watcher({ ...INFO, summary: "next" });
+        await flush();
+        return [afterSets, states.at(-1)];
+      } finally {
+        stop();
+      }
+    };
+    // Every set seen, or only the last: the same state shown, before and
+    // after the next watcher event.
+    expect(await finalStates([BLOCKED, WORKING, BLOCKED])).toEqual(
+      await finalStates([BLOCKED]),
+    );
+    expect(await finalStates([BLOCKED, WORKING])).toEqual(
+      await finalStates([WORKING]),
+    );
+  });
 });

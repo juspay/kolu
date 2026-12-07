@@ -13,15 +13,16 @@
  *   - {@link stepProgramGate}: the bound on how often a program may ring. A
  *     program can flip states as fast as it writes, and every entry into
  *     "needs you" or "finished" is a new episode that chimes, notifies and
- *     marks the row unread on every client. So an ENTRY into either class
- *     spends a token from the gate's own bucket, on the rule a program's
- *     notifications use (`takeProgramToken`: three back to back, then one per
- *     ten seconds). Over the limit the entry WAITS: the record keeps the
- *     program as last admitted, and the newest report is published once a
- *     token is earned.
- *     Nothing is dropped, only held — at most ten seconds per entry. Changes
- *     that are no entry (new words, a new percentage, `blocked` to `error`,
- *     back to `working`, cleared) pass at once.
+ *     marks the row unread on every client. So an ENTRY — a change the shared
+ *     transition rule says can ring: into asking from anything that is not
+ *     asking, into finished from neither — spends a token from the gate's own
+ *     bucket, on the rule a program's notifications use (`takeProgramToken`:
+ *     three back to back, then one per ten seconds). Over the limit the entry
+ *     WAITS: the record keeps the program as last admitted, and the newest
+ *     report is published once a token is earned. Nothing is dropped, only
+ *     held — at most ten seconds per entry. Changes that are no entry (new
+ *     words, a new percentage, `blocked` to `error`, `blocked` or `error` to
+ *     `done`, back to `working`, cleared) pass at once.
  *
  *  Gated HERE, in the producer, so one decision serves every reader of the
  *  record and of the urgency lists folded from it: the row, the strip, the
@@ -41,6 +42,10 @@ import {
   type AttentionClass,
   programAttentionClass,
 } from "@kolu/terminal-vocab/agentProjection";
+import {
+  type AttentionFrame,
+  attentionTransitions,
+} from "@kolu/terminal-vocab/attentionTransitions";
 import {
   type TerminalEvent,
   type TerminalId,
@@ -85,18 +90,32 @@ export const OPEN_PROGRAM_GATE: ProgramGate = {
 const classOf = (program: TerminalProgram | null): AttentionClass =>
   program === null ? "idle" : programAttentionClass(program.state);
 
+/** One terminal's attention frame, for asking the shared rule about it. */
+const ONE = "program";
+const frameOf = (klass: AttentionClass): AttentionFrame => ({
+  asking: klass === "asking" ? [ONE] : [],
+  finished: klass === "finished" ? [ONE] : [],
+});
+
+/** WHETHER `from` → `to` CAN RING — read off the shared transition rule
+ *  (`attentionTransitions`) on a one-terminal frame rather than restated: an
+ *  entry into asking from anything that is not asking, or into finished from
+ *  neither. A de-escalation (asking → finished) and a move inside asking
+ *  (blocked → error) ring for nobody, so they spend nothing here. */
+const rings = (from: AttentionClass, to: AttentionClass): boolean =>
+  attentionTransitions(frameOf(from), frameOf(to)).candidates.length > 0;
+
 /** Offer `candidate` at `now`. The gate after it — whose `shown` is what the
  *  record should carry — and, when the entry was held, the instant to offer
- *  the newest candidate again (`retryAt`). */
+ *  the newest candidate again (`retryAt`). Only a change that can ring is an
+ *  entry and spends a token; any other passes at once, over the limit too. */
 export function stepProgramGate(
   gate: ProgramGate,
   candidate: TerminalProgram | null,
   now: number,
 ): { readonly gate: ProgramGate; readonly retryAt: number | null } {
-  const to = classOf(candidate);
-  const entry =
-    (to === "asking" || to === "finished") && to !== classOf(gate.shown);
-  if (!entry) return { gate: { ...gate, shown: candidate }, retryAt: null };
+  if (!rings(classOf(gate.shown), classOf(candidate)))
+    return { gate: { ...gate, shown: candidate }, retryAt: null };
   const take = takeProgramToken(gate.budget, now);
   return take.admitted
     ? { gate: { budget: take.budget, shown: candidate }, retryAt: null }
