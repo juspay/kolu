@@ -5423,12 +5423,19 @@ Then(
  *  column cannot pass this by default. */
 Then("the board should stack into one list", async function (this: KoluWorld) {
   await showWorkColumn(this);
-  const drawn = this.page.locator(
-    `${WORK_COLUMN} [data-testid="board-column"]`,
+  // The board itself is visible; an empty column is not, so wait for the
+  // region and pick the drawn column inside it.
+  const region = this.page.locator(
+    `${WORK_COLUMN} [data-testid="work-in-progress"]`,
   );
-  await drawn.first().waitFor({ state: "visible", timeout: POLL_TIMEOUT });
-  const board = await drawn.first().evaluate((one) => {
-    const grid = one.parentElement;
+  await region.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+  const board = await region.evaluate((el) => {
+    const drawnOne = Array.from(
+      el.querySelectorAll<HTMLElement>('[data-testid="board-column"]'),
+    ).find((one) => one.getBoundingClientRect().width > 0);
+    if (drawnOne === undefined)
+      throw new Error("the board drew no column to measure");
+    const grid = drawnOne.parentElement;
     if (grid === null) throw new Error("a board column has no grid around it");
     const box = grid.getBoundingClientRect();
     const columns = Array.from(
