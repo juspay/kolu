@@ -58,7 +58,8 @@ packages/tests/
 ## Running
 
 ```bash
-# Against a running dev server (just dev)
+# Boots `just dev`'s own stack (devSmoke.ts): kolu loads clean, a hot reload
+# keeps the terminals, and stopping the run ends everything it started
 just test-dev
 
 # Full build + test (starts server via nix run)

@@ -8,6 +8,9 @@
  * gone. Both are asserted here, against processes this host actually starts.
  */
 
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
 import { expect, test, vi } from "vitest";
 
 import { Hung, run, start } from "./child.ts";
@@ -223,6 +226,49 @@ test("run throws Hung on a hang, with what the child said", async () => {
     expect(cause.said).toContain("working");
     expect(cause.message).toContain("did not finish");
   }
+});
+
+test("a process group ends when the process that started it is killed outright", async () => {
+  // A spawner — standing in for a test worker or a server — starts a group
+  // whose member writes into the very pipe the spawner's own stdout is. This
+  // test holds the read end, so the pipe ends only once EVERY writer is gone:
+  // the spawner, and the member it left behind.
+  const childTs = new URL("./child.ts", import.meta.url).href;
+  const spawner = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { start } from ${JSON.stringify(childTs)};
+       const member = start(process.execPath, ["-e", "setInterval(() => {}, 1000)"],
+         { processGroup: true, stdio: ["ignore", "inherit", "ignore"] });
+       process.stdout.write(member.pid + "\\n");
+       setInterval(() => {}, 1000);`,
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  const ended = once(spawner.stdout!, "end");
+  const [line] = (await once(
+    createInterface({ input: spawner.stdout! }),
+    "line",
+  )) as [string];
+  const member = Number(line);
+  expect(Number.isInteger(member)).toBe(true);
+
+  // SIGKILL: no handler, no `exit` listener, no clean-up of its own runs.
+  spawner.kill("SIGKILL");
+  // The awaited signal is the pipe's end. The clock is only a hang detector,
+  // so a broken tie fails here — and ends the member it left — instead of
+  // timing the whole test out with a stray process behind it.
+  const verdict = await Promise.race([
+    ended.then(() => "member gone" as const),
+    new Promise<"member still running">((resolve) =>
+      setTimeout(() => resolve("member still running"), 10_000).unref(),
+    ),
+  ]);
+  // Still running means still alive, so its pid is still its own to end.
+  if (verdict === "member still running") process.kill(member, "SIGKILL");
+  expect(verdict).toBe("member gone");
 });
 
 test("process groups stop descendants that ignore SIGTERM", async () => {

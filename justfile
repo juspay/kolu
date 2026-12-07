@@ -117,7 +117,9 @@ dev SERVER_PORT="" CLIENT_PORT="":
     echo "→ server http://localhost:${KOLU_DEV_SERVER_PORT:-7681}"
     echo "→ client http://localhost:${KOLU_DEV_CLIENT_PORT:-5173}"
     echo "→ agent source baked (restart to pick up an agent-tree edit)"
-    {{ nix_shell }} just _dev
+    # `exec`, so a stop sent to `just dev` reaches `_dev-run` below: just and
+    # nix develop pass SIGTERM/SIGINT/SIGHUP on to their child, a shell does not.
+    exec {{ nix_shell }} just _dev
 
 # Run server + client on two free random ports, printing the resolved URLs.
 # For agents / a second worktree that must not collide with a primary instance.
@@ -203,7 +205,31 @@ dev-clean SERVER_PORT="":
     echo "dev-clean: done — next bare \`just dev\` will spawn a fresh padi for this worktree"
 
 [private]
-_dev: install _dev-parallel
+_dev: install _dev-run
+
+# The dev stack as ONE run, which ends everything it started when it ends.
+# This shell is the run: it names itself in KOLU_DAEMON_BIND_PID, so the server
+# (across every hot reload — node --watch restarts it, this shell stays) and the
+# padi + kaval it starts end with this shell however it ends, `kill -9`
+# included. The stack runs in a process group of its own (`set -m`), so a stop
+# that reaches this shell — Ctrl-C, or a SIGTERM to the `just dev` pid — ends
+# the whole of it, the hot-reload wrappers too. Only a `kill -9` of this shell
+# leaves those wrappers: it cannot be caught. stdin is /dev/null because a
+# background group that read the terminal would be stopped by it.
+# `test-dev` drives this recipe, so the smoke checks the very tie `dev` uses.
+[private]
+_dev-run:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export KOLU_DAEMON_BIND_PID=$$
+    set -m
+    just _dev-parallel </dev/null &
+    stack=$!
+    trap 'kill -s TERM -- "-$stack" 2>/dev/null || true' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+    wait "$stack"
 
 [private]
 [parallel]

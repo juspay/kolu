@@ -1,6 +1,8 @@
 /**
  * Dev-mode smoke: boot `just dev`, load Kolu in a real browser, fail on any
- * console error, uncaught throw or Solid dev diagnostic.
+ * console error, uncaught throw or Solid dev diagnostic — then check the dev
+ * run's own lifetime: a hot reload keeps the terminals, and stopping the run
+ * ends everything it started (`support/devRun.ts`).
  *
  * WHY THIS EXISTS SEPARATELY FROM THE CUCUMBER SUITE
  *
@@ -39,6 +41,14 @@ import {
   SOLID_DIAGNOSTIC_BINDING,
   solidObserveInitScript,
 } from "./support/solidDevBuild.ts";
+import {
+  type DevRunHelpers,
+  devRunHelpers,
+  helpersSurvived,
+  hotReloadServer,
+  runEnded,
+  stopDevRun,
+} from "./support/devRun.ts";
 
 const REPO_ROOT = new URL("../..", import.meta.url).pathname;
 
@@ -82,40 +92,24 @@ async function waitForHttp(url: string, timeoutMs: number, proc: ChildProcess) {
   throw new Error(`timed out after ${timeoutMs}ms waiting for ${url}`);
 }
 
-/** `_dev-parallel` is the server/client half of `just dev`, without its
- *  workspace-install dependency. The caller (`test-dev`, and CI's install
- *  funnel above it) already owns installation; starting another `pnpm install`
- *  here races every concurrent consumer of `node_modules/.bin`.
+/** `_dev-run` is `just dev` without its workspace install and agent bake: the
+ *  same recipe, so the tie and the teardown this smoke checks are the ones a
+ *  developer's `just dev` runs. The caller (`test-dev`, and CI's install funnel
+ *  above it) already owns installation; starting another `pnpm install` here
+ *  races every concurrent consumer of `node_modules/.bin`.
  *
- *  The recipe forks a server and a client in parallel, so the child is a
- *  process GROUP. `detached: true` + `kill(-pid)` is what reaches both halves;
- *  killing the `just` pid alone orphans a Vite that keeps holding the port. */
+ *  One process is started, and stopping it is the whole teardown: the recipe
+ *  ties everything below it to itself (see `support/devRun.ts`). */
 function startDevServer(ports: { server: number; client: number }) {
-  return spawn("just", ["_dev-parallel"], {
+  return spawn("just", ["_dev-run"], {
     cwd: REPO_ROOT,
-    detached: true,
     stdio: ["ignore", "pipe", "pipe"],
-    // `just dev` deliberately detaches padi (and padi detaches kaval) so a
-    // normal developer server can restart without killing terminal sessions.
-    // A one-shot smoke run has the opposite lifetime: bind both daemons to this
-    // process so its exit reaps the detached tree as well as the foreground
-    // process group stopped below.
     env: {
       ...process.env,
       KOLU_DEV_SERVER_PORT: String(ports.server),
       KOLU_DEV_CLIENT_PORT: String(ports.client),
-      KOLU_DAEMON_BIND_PID: String(process.pid),
     },
   });
-}
-
-function stopDevServer(proc: ChildProcess) {
-  if (proc.pid === undefined || proc.exitCode !== null) return;
-  try {
-    process.kill(-proc.pid, "SIGTERM");
-  } catch {
-    // Group already gone — nothing to reap.
-  }
 }
 
 /** A console message worth failing on. `error` is the module-load crash class
@@ -140,16 +134,22 @@ async function main() {
 
   // What the browser said, kept apart by kind so `devSmokeFailures` can fold
   // and label them in one place. `probeFailures` is this harness's own verdict
-  // (the app never mounted), not something the page said.
+  // (the app never mounted), not something the page said. `runFailures` is the
+  // dev run's own lifetime: a hot reload keeps the terminals, a stop ends all.
   const probeFailures: string[] = [];
+  const runFailures: string[] = [];
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   const diagnostics: PageDiagnostic[] = [];
+  // The page is judged on LOADING. The hot reload below drops its connection on
+  // purpose, and what the page says about that is not a load defect.
+  let judging = true;
+  let helpers: DevRunHelpers | undefined;
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+  const clientUrl = `http://localhost:${ports.client}/`;
+  const serverHealthUrl = `http://localhost:${ports.server}/api/health`;
 
   try {
-    const clientUrl = `http://localhost:${ports.client}/`;
-    const serverHealthUrl = `http://localhost:${ports.server}/api/health`;
     await Promise.all([
       waitForHttp(clientUrl, DEV_READY_TIMEOUT_MS, dev),
       waitForHttp(serverHealthUrl, DEV_READY_TIMEOUT_MS, dev),
@@ -169,16 +169,20 @@ async function main() {
     const context = await browser.newContext();
     await context.exposeBinding(
       SOLID_DIAGNOSTIC_BINDING,
-      (_source, event: PageDiagnostic) => void diagnostics.push(event),
+      (_source, event: PageDiagnostic) => {
+        if (judging) diagnostics.push(event);
+      },
     );
     await context.addInitScript(solidObserveInitScript());
     const page = await context.newPage();
 
     page.on("console", (msg) => {
-      if (isFailure(msg)) consoleErrors.push(msg.text());
+      if (judging && isFailure(msg)) consoleErrors.push(msg.text());
     });
     // A module-load crash arrives as an uncaught exception, not a console call.
-    page.on("pageerror", (err) => pageErrors.push(err.message));
+    page.on("pageerror", (err) => {
+      if (judging) pageErrors.push(err.message);
+    });
 
     await page.goto(clientUrl, { waitUntil: "domcontentloaded" });
 
@@ -193,6 +197,7 @@ async function main() {
     // happens — and the console message is the one that names the cause. Letting
     // the timeout propagate would report `TimeoutError` and discard the
     // diagnosis the listeners above already captured.
+    let mounted = false;
     try {
       await page
         .locator("[data-ws-status]")
@@ -201,10 +206,18 @@ async function main() {
       // Only settle once mounted: a module-load crash in a lazily-imported chunk
       // surfaces slightly after first paint, and this is what catches it.
       await sleep(SETTLE_MS);
+      mounted = true;
     } catch {
       probeFailures.push(
         `app never mounted: no [data-ws-status] within ${APP_MOUNT_TIMEOUT_MS}ms`,
       );
+    }
+
+    if (mounted) {
+      judging = false;
+      helpers = await devRunHelpers();
+      await hotReloadServer(page, () => devLog.join(""), DEV_READY_TIMEOUT_MS);
+      runFailures.push(...helpersSurvived(helpers));
     }
   } catch (error) {
     console.error(
@@ -214,7 +227,19 @@ async function main() {
     throw error;
   } finally {
     await browser?.close();
-    stopDevServer(dev);
+    await stopDevRun(dev);
+  }
+  if (helpers !== undefined) {
+    runFailures.push(
+      ...(await runEnded(helpers, [clientUrl, serverHealthUrl])),
+    );
+  }
+  if (runFailures.length > 0) {
+    console.error(
+      `\ndev-smoke: FAIL — the dev run did not keep or end what it started:\n`,
+    );
+    for (const f of runFailures) console.error(`  ${f}`);
+    process.exitCode = 1;
   }
 
   // One verdict from everything the page said: console errors, uncaught
@@ -243,9 +268,14 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  if (runFailures.length > 0) {
+    console.error("\nDev server output:\n");
+    console.error(devLog.join(""));
+    return;
+  }
 
   console.log(
-    "dev-smoke: PASS — Kolu loaded with a clean console, nothing thrown and no Solid dev diagnostic",
+    "dev-smoke: PASS — Kolu loaded with a clean console, nothing thrown and no Solid dev diagnostic; a hot reload kept the terminals and stopping the run ended everything it started",
   );
 }
 

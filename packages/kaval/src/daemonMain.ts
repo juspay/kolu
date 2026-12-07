@@ -86,11 +86,15 @@ export function runKavalDaemon(opts: KavalDaemonOptions): Promise<DaemonExit> {
   const rcDir = home.file("rc");
 
   // Resolve the lifetime ONCE, before the router is built: `forever` in
-  // production; `boundToPid` when a harness/smoke run set `KOLU_DAEMON_BIND_PID`
-  // (padi forwards it into kaval's env) so a test-spawned kaval dies with its run.
-  // The same value is served on `system.version` (via `lifetimeInfo`) and handed
-  // to `daemonMain` below, so the readout and the actual policy can't drift.
-  const lifetime = daemonLifetimeFromEnv({ kind: "forever" });
+  // production; `boundToPid` on the run's identity when a harness/smoke run set
+  // `KOLU_DAEMON_BIND_PID` (padi forwards it into kaval's env) so a test-spawned
+  // kaval dies with its run. The same value is served on `system.version` (via
+  // `lifetimeInfo`) and handed to `daemonMain` below, so the readout and the
+  // actual policy can't drift.
+  const lifetime = daemonLifetimeFromEnv(
+    { kind: "forever" },
+    readProcessIdentity,
+  );
 
   const ptyHost = createInProcessPtyHost({
     log,

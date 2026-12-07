@@ -19,7 +19,6 @@ import { defineSurface } from "@kolu/surface/define";
 import { implementSurface } from "@kolu/surface/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  DAEMON_BIND_PID_ENV,
   type DaemonSpec,
   daemonExitCode,
   daemonLifetimeFromEnv,
@@ -27,34 +26,37 @@ import {
   lifetimeInfo,
 } from "./daemonMain.ts";
 import type { Logger } from "./logger.ts";
-import { isHolderLive, liveHolderPid } from "./pidGate.ts";
+import {
+  isHolderLive,
+  liveHolderPid,
+  type ReadProcessIdentity,
+} from "./pidGate.ts";
+import { DAEMON_BIND_PID_ENV } from "./runTie.ts";
 
 const SELF_IDENTITY = { pid: process.pid, startUnixUs: 1_000_000 };
 const startTime = (pid: number) => pid * 1_000;
+/** A stand-in for osfacts: this process is {@link SELF_IDENTITY}, any other
+ *  live pid started at {@link startTime}, a gone pid resolves to nothing. */
+const readIdentity: ReadProcessIdentity = (pid) =>
+  pid === process.pid
+    ? SELF_IDENTITY
+    : isHolderLive(pid)
+      ? { pid, startUnixUs: startTime(pid) }
+      : undefined;
 const daemonMain = (
   spec: Omit<DaemonSpec, "processIdentity" | "readProcessIdentity">,
+  readProcessIdentity: ReadProcessIdentity = readIdentity,
 ) =>
   daemonMainCore({
     ...spec,
     processIdentity: SELF_IDENTITY,
-    readProcessIdentity: (pid) =>
-      pid === process.pid
-        ? SELF_IDENTITY
-        : isHolderLive(pid)
-          ? { pid, startUnixUs: startTime(pid) }
-          : undefined,
+    readProcessIdentity,
   });
 
 /** The supervisor's read, composed from the shared primitives: the live
  *  holder's pid, or `undefined` (absent, malformed, or stale). */
 function liveHolder(gatePath: string): number | undefined {
-  return liveHolderPid(gatePath, (pid) =>
-    pid === process.pid
-      ? SELF_IDENTITY
-      : isHolderLive(pid)
-        ? { pid, startUnixUs: startTime(pid) }
-        : undefined,
-  );
+  return liveHolderPid(gatePath, readIdentity);
 }
 
 const silentLog: Logger = {
@@ -289,7 +291,12 @@ describeDaemon("daemonMain", () => {
       home,
       ...noSurface,
       anchor: unanchored,
-      lifetime: { kind: "boundToPid", pid: watched.pid, pollMs: 20 },
+      lifetime: {
+        kind: "boundToPid",
+        pid: watched.pid,
+        startUnixUs: startTime(watched.pid),
+        pollMs: 20,
+      },
       log: silentLog,
       onReady: () => ready(),
     });
@@ -303,6 +310,44 @@ describeDaemon("daemonMain", () => {
     expect(existsSync(home.socketPath)).toBe(false); // socket removed
   });
 
+  it("shuts down when the watched pid comes to name another process (boundToPid, pid reuse)", async () => {
+    // The field case: the run is gone but its number answers `kill(pid, 0)` —
+    // the kernel handed it to another process, or a thread. The number stays
+    // live here; only its start instant moves, which is all a reuse looks like.
+    const { home } = paths();
+    const watched = liveChild();
+    let reused = false;
+    const ready = Promise.withResolvers<void>();
+
+    const exitP = daemonMain(
+      {
+        home,
+        ...noSurface,
+        anchor: unanchored,
+        lifetime: {
+          kind: "boundToPid",
+          pid: watched.pid,
+          startUnixUs: startTime(watched.pid),
+          pollMs: 20,
+        },
+        log: silentLog,
+        onReady: () => ready.resolve(),
+      },
+      (pid) =>
+        reused && pid === watched.pid
+          ? { pid, startUnixUs: startTime(pid) + 60_000_000 }
+          : readIdentity(pid),
+    );
+
+    await ready.promise;
+    expect(liveHolder(home.gatePath)).toBe(process.pid); // serving while the run lives
+    reused = true; // the number now names a process that started a minute later
+    expect(isHolderLive(watched.pid)).toBe(true);
+
+    expect(await exitP).toEqual({ kind: "shutdown", reason: "pid-gone" });
+    expect(liveHolder(home.gatePath)).toBeUndefined();
+  });
+
   it("exits immediately when bound to an already-dead pid (boundToPid) — WITHOUT announcing readiness", async () => {
     const { home } = paths();
     let announced = 0;
@@ -312,7 +357,12 @@ describeDaemon("daemonMain", () => {
       anchor: unanchored,
       // A large poll would prove nothing here: the immediate check must fire
       // BEFORE the first tick, so a slow poll must not be able to mask it.
-      lifetime: { kind: "boundToPid", pid: await deadPid(), pollMs: 60_000 },
+      lifetime: {
+        kind: "boundToPid",
+        pid: await deadPid(),
+        startUnixUs: 1,
+        pollMs: 60_000,
+      },
       log: silentLog,
       // Shutdown won during arming, so the daemon was never meaningfully up:
       // announcing it would advertise an UNARMED process (the triggers
@@ -352,7 +402,7 @@ describeDaemon("daemonMain", () => {
 
   it("rejects a boundToPid lifetime with an invalid pid — releasing the gate (fail-fast at consumption)", async () => {
     // A direct caller can construct any `pid`; an out-of-range value must crash
-    // loudly, NOT be swallowed by `isHolderLive` into a clean "pid-gone" exit.
+    // loudly, NOT be swallowed by a liveness read into a clean "pid-gone" exit.
     for (const pid of [0, -1, 2.5, 2 ** 31]) {
       const { home } = paths();
       await expect(
@@ -360,7 +410,7 @@ describeDaemon("daemonMain", () => {
           home,
           ...noSurface,
           anchor: unanchored,
-          lifetime: { kind: "boundToPid", pid },
+          lifetime: { kind: "boundToPid", pid, startUnixUs: 1 },
           log: silentLog,
         }),
       ).rejects.toThrow(/boundToPid\.pid/);
@@ -543,14 +593,18 @@ describe("daemonMain — anchor self-reap", () => {
   });
 });
 
-describe("daemonLifetimeFromEnv", () => {
+describe("daemonLifetimeFromEnv — the run tie", () => {
   afterEach(() => vi.unstubAllEnvs());
 
   const forever = { kind: "forever" } as const;
+  /** A reader that must not be asked: a pinned or absent tie resolves nothing. */
+  const unasked: ReadProcessIdentity = (pid) => {
+    throw new Error(`resolved pid ${pid}, which this read must not do`);
+  };
 
   it("selects the fallback ONLY when the bind var is truly absent/unset (production untouched)", () => {
     vi.stubEnv(DAEMON_BIND_PID_ENV, undefined);
-    expect(daemonLifetimeFromEnv(forever)).toBe(forever);
+    expect(daemonLifetimeFromEnv(forever, unasked)).toBe(forever);
   });
 
   it("crashes loudly on an empty bind var (present-but-invalid, not absence)", () => {
@@ -559,36 +613,61 @@ describe("daemonLifetimeFromEnv", () => {
     // creeps back, so it must throw like any other malformed value — only a truly
     // unset var is absence.
     vi.stubEnv(DAEMON_BIND_PID_ENV, "");
-    expect(() => daemonLifetimeFromEnv(forever)).toThrow(DAEMON_BIND_PID_ENV);
+    expect(() => daemonLifetimeFromEnv(forever, unasked)).toThrow(
+      DAEMON_BIND_PID_ENV,
+    );
   });
 
-  it("selects boundToPid for a valid positive-integer pid value", () => {
+  it("binds a bare pid to its run's identity and pins it for what this process starts", () => {
     vi.stubEnv(DAEMON_BIND_PID_ENV, "4321");
-    expect(daemonLifetimeFromEnv(forever)).toEqual({
+    expect(
+      daemonLifetimeFromEnv(forever, (pid) => ({ pid, startUnixUs: 777 })),
+    ).toEqual({ kind: "boundToPid", pid: 4321, startUnixUs: 777 });
+    // A child spawned with this env later — a respawned padi, its kaval —
+    // inherits the identity, never the bare number.
+    expect(process.env[DAEMON_BIND_PID_ENV]).toBe("4321:777");
+  });
+
+  it("takes a pinned tie as written — a forwarded identity is never re-resolved", () => {
+    vi.stubEnv(DAEMON_BIND_PID_ENV, "4321:777");
+    expect(daemonLifetimeFromEnv(forever, unasked)).toEqual({
       kind: "boundToPid",
       pid: 4321,
+      startUnixUs: 777,
     });
   });
 
-  it("lifetimeInfo projects each arm to its serializable shape (drops the closure/pollMs)", () => {
+  it("crashes loudly on a bare pid whose run is already gone", () => {
+    // A run names itself only on what it is starting, so a bare pid nothing
+    // answers for means this process was started for a run that is over.
+    vi.stubEnv(DAEMON_BIND_PID_ENV, "4321");
+    expect(() => daemonLifetimeFromEnv(forever, () => undefined)).toThrow(
+      /not running/,
+    );
+  });
+
+  it("lifetimeInfo projects each arm to its serializable shape (drops the closure/start/pollMs)", () => {
     expect(lifetimeInfo({ kind: "forever" })).toEqual({ kind: "forever" });
     // idleTimeout keeps `ms`, drops the `isIdle` closure.
     expect(
       lifetimeInfo({ kind: "idleTimeout", ms: 5000, isIdle: () => true }),
     ).toEqual({ kind: "idleTimeout", ms: 5000 });
-    // boundToPid keeps `pid`, drops the test-only `pollMs`.
-    expect(lifetimeInfo({ kind: "boundToPid", pid: 4321, pollMs: 20 })).toEqual(
-      {
+    // boundToPid keeps `pid`, drops the start instant and test-only `pollMs`.
+    expect(
+      lifetimeInfo({
         kind: "boundToPid",
         pid: 4321,
-      },
-    );
+        startUnixUs: 777,
+        pollMs: 20,
+      }),
+    ).toEqual({ kind: "boundToPid", pid: 4321 });
   });
 
   it("crashes loudly on a malformed bind var (no silent degrade to fallback, no coercion)", () => {
     // Beyond the obvious garbage: non-canonical numeric spellings `Number()` would
     // silently coerce to the WRONG pid (`1e3`→1000, `0x10`→16, ` 10 `→10, `010`→10),
-    // a fractional pid, and a value past `pid_t` range must all throw, not bind.
+    // a fractional pid, a value past `pid_t` range, and a broken pinned form must
+    // all throw, not bind.
     for (const bad of [
       "nope",
       "0",
@@ -599,9 +678,17 @@ describe("daemonLifetimeFromEnv", () => {
       " 10 ",
       "010",
       "3000000000", // > 2**31 - 1
+      "4321:",
+      ":777",
+      "4321:0",
+      "4321:077",
+      "4321:777:1",
+      "4321:99999999999999999999", // past a safe integer
     ]) {
       vi.stubEnv(DAEMON_BIND_PID_ENV, bad);
-      expect(() => daemonLifetimeFromEnv(forever)).toThrow(DAEMON_BIND_PID_ENV);
+      expect(() => daemonLifetimeFromEnv(forever, unasked)).toThrow(
+        DAEMON_BIND_PID_ENV,
+      );
     }
   });
 });

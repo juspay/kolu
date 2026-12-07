@@ -272,7 +272,8 @@ that decide when a daemon stops.
 | [`isHolderLive(pid)`](#isholderlivepid) | `.` | A `kill(0)` liveness probe. |
 | [`socketServeState(socketPath)` · `SOCKET_SERVE_PROBE_MS`](#socketservestatesocketpath--socket_serve_probe_ms) | `.` | The four-way socket probe. |
 | [`stderrLogger()` · `Logger` · `DaemonExit`](#stderrlogger--logger--daemonexit) | `.` | The logging contract and the exit record. |
-| [`daemonLifetimeFromEnv(fallback)` · `DAEMON_BIND_PID_ENV`](#daemonlifetimefromenvfallback--daemon_bind_pid_env) | `.` | Reads the lifetime from the environment. |
+| [`daemonLifetimeFromEnv(fallback, readProcessIdentity)` · `DAEMON_BIND_PID_ENV`](#daemonlifetimefromenvfallback-readprocessidentity--daemon_bind_pid_env) | `.` | Reads the lifetime from the environment. |
+| [`runTieFromEnv(readProcessIdentity)` · `runIsLive(run, readProcessIdentity)` · `PID_WATCH_POLL_MS`](#runtiefromenvreadprocessidentity--runisliverun-readprocessidentity--pid_watch_poll_ms) | `.` | The run a process was started for, and whether it is still there. |
 | [`lifetimeInfo(lifetime)` · `DaemonLifetimeInfo`](#lifetimeinfolifetime--daemonlifetimeinfo) | `.` | The serializable projection of a lifetime. |
 | [`anchorGone(path)` · `DaemonShutdownReason`](#anchorgonepath--daemonshutdownreason) | `.` | The proven-absent probe and the shutdown reasons. |
 | [`armRuntimeFaultExit({ done, log, subject, lastRites? })` · `DAEMON_RUNTIME_FAULT_MARKER`](#armruntimefaultexitopts--daemon_runtime_fault_marker) | `.` | Turns a dead runtime into a non-zero exit. |
@@ -322,6 +323,9 @@ When the process is `boundToPid` (`KOLU_DAEMON_BIND_PID` set),
 - The sibling polls the bind pid on the same cadence, waits a grace so the clean
   `pid-gone` path can finish its release, then SIGKILLs a process that is still
   up.
+- The sibling watches the pid as a number, with `kill(pid, 0)`. Reading the run
+  by its identity is the daemon's own poll; a daemon that sees its run gone
+  exits and disarms the sibling on the way.
 - It does not SIGTERM. That handler is already gone on the clean path, and TERM
   does not help a wedged loop.
 - It is armed only here, never from in-process `daemonMain` tests, which share
@@ -409,21 +413,19 @@ daemon's own output.
 - A shutdown line names the signal that arrived (`signal: "SIGTERM"` or
   `"SIGINT"`).
 
-### `daemonLifetimeFromEnv(fallback)` · `DAEMON_BIND_PID_ENV`
+### `daemonLifetimeFromEnv(fallback, readProcessIdentity)` · `DAEMON_BIND_PID_ENV`
 
-Resolves the lifetime from `DAEMON_BIND_PID_ENV`, which is
-`KOLU_DAEMON_BIND_PID`.
+Resolves the lifetime from the [run tie](#runtiefromenvreadprocessidentity--runisliverun-readprocessidentity--pid_watch_poll_ms)
+in `DAEMON_BIND_PID_ENV`, which is `KOLU_DAEMON_BIND_PID`.
 
-- A valid positive-integer pid selects `boundToPid`. There is no liveness check,
-  so an already-dead pid still selects it and then exits at once.
+- A tie selects `boundToPid` on the run's identity: `{ kind: "boundToPid", pid,
+  startUnixUs }`.
 - True absence of the variable selects `fallback`. A production daemon cannot be
   weakened: only a harness or smoke run opts a spawned daemon into dying with
   it.
-- A set-but-malformed value throws, and never degrades to `fallback`. That
-  covers the empty string (a broken expansion, distinct from unset),
-  non-canonical decimal, fractional, and out of `pid_t` range.
+- A set-but-malformed value throws, and never degrades to `fallback`.
 - A `boundToPid` shutdown resolves `{ kind: "shutdown", reason: "pid-gone" }`,
-  exit code 0. Pid reuse inside the poll window is a documented residual.
+  exit code 0.
 
 #### The three lifetimes
 
@@ -434,7 +436,7 @@ than `forever` plus flags.
 | --- | --- | --- |
 | `{ kind: "forever" }` | a signal or external abort | [kaval](/kaval) / padi in production |
 | `{ kind: "idleTimeout", ms, isIdle }` | `ms` of continuous idleness | `odu serve` |
-| `{ kind: "boundToPid", pid, pollMs? }` | the watched `pid` is gone (in-process poll `kill(pid, 0)`) | a test/smoke-spawned kaval/padi — dies with its run |
+| `{ kind: "boundToPid", pid, startUnixUs, pollMs? }` | the run is gone: the pid answers for no process, or for one with another start instant | a test/smoke-spawned kaval/padi — dies with its run |
 
 - The table lists each lifetime's own trigger. Every lifetime is additionally
   subject to the [anchor self-reap](#the-anchor-self-reap).
@@ -447,6 +449,30 @@ than `forever` plus flags.
   [sibling reaper](#the-sibling-reaper). Constructing the lifetime object is not
   what arms it.
 
+### `runTieFromEnv(readProcessIdentity)` · `runIsLive(run, readProcessIdentity)` · `PID_WATCH_POLL_MS`
+
+The run tie: how a process started for one run (a test worker, a smoke script,
+a dev session) ends when that run does.
+
+| Value of `KOLU_DAEMON_BIND_PID` | Who writes it | `runTieFromEnv` returns |
+| --- | --- | --- |
+| unset | nobody: an installed service | `undefined` |
+| `<pid>` | a run, about itself, on what it starts | the identity `readProcessIdentity` reads for that pid now |
+| `<pid>:<startUnixUs>` | a process that already read the tie | that identity, as written |
+
+- Reading a bare `<pid>` pins it: the identity is written back into this
+  process's environment as `<pid>:<startUnixUs>`. Every process this one starts
+  later inherits the exact identity, never a number the kernel may have reused.
+- A bare pid that names no running process throws. A run names itself only on
+  what it is starting, so the run is already over.
+- Any other value throws, the empty string included (a broken expansion, not
+  absence). Both numbers must be canonical decimal, and the pid within `pid_t`
+  range.
+- `runIsLive(run, readProcessIdentity)` is true while the pid answers with the
+  same start instant, under the gate's `startTimesMatch` tolerance. A pid now
+  held by another process, or by a thread, reads as the run gone.
+- `PID_WATCH_POLL_MS` is how often a tied process asks: two seconds.
+
 ### `lifetimeInfo(lifetime)` · `DaemonLifetimeInfo`
 
 Projects a live `DaemonLifetime` to a serializable `DaemonLifetimeInfo`, so a
@@ -454,7 +480,7 @@ daemon can publish which lifetime it is running under.
 
 - The shape is `{ kind: "forever" } | { kind: "idleTimeout"; ms } | { kind:
   "boundToPid"; pid }`: the three kinds with the non-wire members dropped, which
-  are `idleTimeout`'s `isIdle` and `boundToPid`'s `pollMs`.
+  are `idleTimeout`'s `isIdle` and `boundToPid`'s `startUnixUs` and `pollMs`.
 - kaval carries it on its `system.version` handshake, and padi on its `identity`
   cell.
 - kolu's Kaval and Padi info dialogs each render it as a **lifetime** row:

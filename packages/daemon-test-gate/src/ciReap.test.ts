@@ -274,6 +274,12 @@ it("parseBindPid reads the canonical env spelling from /proc bytes and ps eww", 
       Buffer.from("PATH=/bin\0KOLU_DAEMON_BIND_PID=4321\0HOME=/tmp\0"),
     ),
   ).toEqual({ kind: "bound", pid: 4321 });
+  // The pinned identity a server forwards to padi, padi to kaval.
+  expect(
+    parseBindPidFromEnvironBytes(
+      Buffer.from("KOLU_DAEMON_BIND_PID=4321:1710000000123456\0"),
+    ),
+  ).toEqual({ kind: "bound", pid: 4321 });
   expect(
     parseBindPidFromEnvironBytes(Buffer.from("PATH=/bin\0HOME=/tmp\0")),
   ).toEqual({ kind: "absent" });

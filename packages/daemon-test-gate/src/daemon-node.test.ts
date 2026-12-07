@@ -26,10 +26,6 @@ const REPO_ROOT = join(
 );
 const CI = readFileSync(join(REPO_ROOT, "ci", "mod.just"), "utf8");
 const ROOT = readFileSync(join(REPO_ROOT, "justfile"), "utf8");
-const DEV_SMOKE = readFileSync(
-  join(REPO_ROOT, "packages", "tests", "devSmoke.ts"),
-  "utf8",
-);
 
 function recipeBody(source: string, recipe: string): string {
   const lines = source.split("\n");
@@ -221,11 +217,4 @@ test("the shipped janitor recipe drives ciReap.cli.ts", () => {
     body,
     "`_reap-ci-run` must pin the runtime root so nix develop cannot retarget TMPDIR",
   ).toContain("KOLU_CI_REAP_ROOT");
-});
-
-test("the dev smoke binds its detached daemon tree to the smoke process", () => {
-  expect(
-    DEV_SMOKE,
-    "`dev-smoke` must not leave its detached padi/kaval tree alive after CI",
-  ).toContain("KOLU_DAEMON_BIND_PID: String(process.pid)");
 });
