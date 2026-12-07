@@ -183,7 +183,7 @@ kaval surfaces six taps per terminal:
 | `cwd` | from OSC 7 reports |
 | `title` | from OSC 0/2 changes |
 | `command` | from OSC 633 preexec |
-| `programStatus` | a program's own OSC 7501 status reports |
+| `programStatus` | a program's own OSC 7501 status reports, with its cleaned line and progress |
 | `exit` | the child's exit code |
 
 Beside the taps, kaval serves two feeds for the whole machine: which terminals are producing output, and [program notifications](/notifications#when-a-program-asks-for-you) (a bell, or an OSC 9, 99 or 777 message), cleaned and capped per terminal.

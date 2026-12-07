@@ -237,6 +237,13 @@ empty lists as "nobody needs you". `urgencyEqual` compares `settled`, so a quiet
 host still publishes the moment it has looked. A frame without the key (a 7.11
 padi) decodes as settled.
 
+Beside the lists, `programs` (since 7.21) names which of their ids a program
+that is not an agent put there, with the state it reported — ids and states
+only, never the program's words. An alert for a host that is not on screen
+reads it to say what the program did. A 7.20 padi's frame decodes to `[]`: its
+lists hold agents only. The active terminal record carries the same program
+in full, as `program`.
+
 ## A program's notifications — `programNotifications` (since 7.17)
 
 The `programNotifications` cell is the latest bell or OSC 9 / 99 / 777

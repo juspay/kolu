@@ -127,7 +127,8 @@ const App: Component = () => {
     activeSubject: getSubject,
     terminalIds: store.terminalIds,
     activeAgentState: (id) => activeArm(store.getMetadata(id))?.agent?.state,
-    activeProgramLine: (id) => activeArm(store.getMetadata(id))?.program?.msg ?? null,
+    activeProgramLine: (id) =>
+      activeArm(store.getMetadata(id))?.program?.msg ?? null,
   });
   // Deep links: a `#/…` URL (bookmark, conductor tag, PWA launch) commands the
   // view onto a host / terminal / file / settings — through the SAME view actions,

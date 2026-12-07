@@ -509,9 +509,9 @@ export function runContractCorpus(opts: {
         const wire = Schema.encodeUnknownSync(live)(served);
         // An OLD (9.2) consumer meeting this host is admitted, and decodes the
         // frame to exactly what it read before: the new keys are ignored.
-        expect(isContractVersionCompatible(PTY_HOST_CONTRACT_VERSION, "9.2")).toBe(
-          true,
-        );
+        expect(
+          isContractVersionCompatible(PTY_HOST_CONTRACT_VERSION, "9.2"),
+        ).toBe(true);
         const old = Schema.decodeUnknownSync(PROGRAM_STATUS_FRAME_9_2)(wire);
         expect(old).toEqual([
           { id: null, state: "blocked", kind: "permission", app: "corpus" },
@@ -523,9 +523,9 @@ export function runContractCorpus(opts: {
           old,
         );
         expect(() => Schema.decodeUnknownSync(live)(fromSurvivor)).toThrow();
-        expect(isContractVersionCompatible("9.2", PTY_HOST_CONTRACT_VERSION)).toBe(
-          false,
-        );
+        expect(
+          isContractVersionCompatible("9.2", PTY_HOST_CONTRACT_VERSION),
+        ).toBe(false);
 
         // A late subscriber starts from the set as it stands.
         expect(

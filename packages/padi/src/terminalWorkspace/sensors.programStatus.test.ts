@@ -54,7 +54,14 @@ const BLOCKED: readonly ProgramStatusRecord[] = [
   },
 ];
 const WORKING: readonly ProgramStatusRecord[] = [
-  { id: null, state: "working", kind: null, app: "fake", msg: null, progress: null },
+  {
+    id: null,
+    state: "working",
+    kind: null,
+    app: "fake",
+    msg: null,
+    progress: null,
+  },
 ];
 
 /** The rule under test's stand-in: a blocked root record lifts a working state. */

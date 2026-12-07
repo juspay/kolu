@@ -73,8 +73,9 @@ describe("rowSubline — a program's line", () => {
 
   it("leaves out what the program did not say", () => {
     expect(
-      rowSubline(meta({ program: program("working", { name: null, msg: null }) }))
-        .text,
+      rowSubline(
+        meta({ program: program("working", { name: null, msg: null }) }),
+      ).text,
     ).toBe("Working");
   });
 

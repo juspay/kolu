@@ -725,11 +725,21 @@ foreground and names a shim for the adapters.
 
 A program's **Program Status** report (OSC 7501) is PTY output too. kaval keeps
 each terminal's records and padi carries them on the `programStatus` sensor
-channel to the agent detectors; only an adapter's pure `programStatus.apply`
-reads them, and only to change the state a tile shows (the agent shown is
-`apply(latest watcher info, latest records)`, re-derived when either changes —
-no clock). Six agents declare `anyagent`'s shared `programStatusReading`;
-Antigravity keeps its own narrower rule.
+channel. Two readers, both pure and neither able to make kolu run anything:
+
+- the agent detectors — an adapter's `programStatus.apply` changes the state a
+  tile shows (the agent shown is `apply(latest watcher info, latest records)`,
+  re-derived when either changes — no clock). Six agents declare `anyagent`'s
+  shared `programStatusReading`; Antigravity keeps its own narrower rule;
+- the program sensor (`terminalWorkspace/programSensor.ts`) — the main record
+  of a program that is not an agent (its `app` is none of the names the agents
+  declare, `AGENT_STATUS_APPS`) becomes the record's `program`. The fold shows
+  it only while no agent is detected. Each entry into needs-you or finished
+  spends a token from the notification bucket (three back to back, one per
+  ten seconds); over the limit the record keeps the program as last admitted
+  and the newest report goes through when a token is earned. The
+  `recomputeUrgency` pass folds it into the lists and names those ids in the
+  urgency cell's `programs` (ids and states, never the words).
 
 What wake replays is the fold-derived **`restoreTarget`**, a structured value:
 

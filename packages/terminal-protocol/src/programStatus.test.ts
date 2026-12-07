@@ -130,7 +130,9 @@ describe("parseProgramStatus", () => {
 
   it("cleans `msg`: a direction override and a zero-width character go, spaces collapse", () => {
     expect(
-      report(`state=done:msg=${b64("ok \u202Etxt.exe\u202C  zero\u200Bwidth ")}`),
+      report(
+        `state=done:msg=${b64("ok \u202Etxt.exe\u202C  zero\u200Bwidth ")}`,
+      ),
     ).toEqual(rec("done", { msg: "ok txt.exe zerowidth" }));
   });
 

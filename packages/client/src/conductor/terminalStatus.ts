@@ -3,10 +3,7 @@ import {
   programAttentionClass,
 } from "@kolu/terminal-vocab/agentProjection";
 import type { TerminalProgram } from "@kolu/terminal-vocab/schema";
-import {
-  programStateLabels,
-  rowSubline,
-} from "@kolu/solid-dockrow/rowValues";
+import { programStateLabels, rowSubline } from "@kolu/solid-dockrow/rowValues";
 import { activeArm } from "@kolu/padi-client/surface";
 import type { ConductorReadingLevel } from "kolu-common/conductor";
 import type { FleetTerminalStanding } from "../palette/fleetTerminals";

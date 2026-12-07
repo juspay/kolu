@@ -1,30 +1,61 @@
 ---
 title: Program Status
-description: "How coding agents tell kolu's terminal whose turn it is, which agents do, and what keeps a report from reaching a tile."
+description: "How programs and coding agents tell kolu's terminal how they are doing, which agents do, and how kolu shows each report."
 order: 81
 section: Agents
 koluHero:
-  eyebrow: in the agent's own words
-  headline: The agent says {whose turn} it is.
+  eyebrow: in the program's own words
+  headline: The program says {how it is doing}.
 ---
 
 import LinkCard from "../../components/docs/LinkCard.astro";
 import CardGrid from "../../components/docs/CardGrid.astro";
 
-A **status report** is a short, invisible message an agent prints into its
-terminal to say whether it is working, done or blocked on you. kolu reads these
-reports to show **Awaiting you** on a tile when the agent's session file cannot
-say so.
+A **status report** is a short, invisible message a program prints into its
+terminal to say whether it is working, done, failed or blocked on you. kolu
+reads these reports from coding agents and from any other program, such as a
+build or a deploy, and shows them where you look for attention.
 
 ## What a report is
 
 The reports follow the
 [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status)
-(OSC 7501). Some agents first ask the terminal whether it takes reports, and
+(OSC 7501). Some programs first ask the terminal whether it takes reports, and
 send none without an answer. kolu answers that check in every terminal.
 
 kolu reads reports on the host the terminal runs on, so they work for
 background, mobile and remote terminals too.
+
+## Programs that are not agents
+
+A program that is not one of the agents below is shown the way an agent is.
+kolu reads its main report, and only while no agent runs in that terminal.
+
+| The program reports | kolu shows |
+| --- | --- |
+| blocked | Needs you: a violet row, an entry in the needs-you strip, the counts, the app badge and an alert |
+| error | Needs you, worded **Failed** |
+| working | Active: a moving mark, counted on the repo header and the host tab |
+| done | Finished: an alert and an unread mark if you were looking elsewhere |
+| idle | Nothing. The row shows the program in front, as for a shell |
+
+The row's second line names the program, says its state in kolu's words, how
+far it says it is, and its own line:
+`deploy · Blocked 60%, asks permission · Apply 3 to add?`. The Conductor's
+status line and its watch read the same state.
+
+The line is the program's own, so treat it like anything printed in a
+terminal: it can hold whatever the program wrote. kolu removes control and
+invisible characters, cuts it to 240 characters, and always shows it as plain
+text beside the terminal it came from.
+
+An alert says what the program did in kolu's words: it needs your input, it
+failed, or it finished. The program's line goes in the alert's body, for the
+host you are looking at. See [notifications](/notifications).
+
+A program can change state as fast as it writes. kolu lets three entries into
+needs you or finished through back to back, then one every ten seconds. A
+later one waits for its turn, and then shows.
 
 ## Which agents report
 
@@ -39,11 +70,14 @@ background, mobile and remote terminals too.
 | Antigravity CLI | 1.4.0 | yes | `antigravity` |
 | Xyne | does not report | | |
 
+A report that carries one of these names is an agent's, never a program's. An
+agent that quits leaves its last report behind, and kolu shows nothing for it.
+
 ## What kolu reads from a report
 
-kolu reads only the agent's main report, and only one that carries the name in
-the table. Reports an agent sends about its background tasks or other sessions
-are not read.
+For an agent, kolu reads only the main report, and only one that carries the
+name in the table. Reports an agent sends about its background tasks or other
+sessions are not read.
 
 | The agent reports | The tile shows |
 | --- | --- |
@@ -55,43 +89,48 @@ A Claude Code tile working in the background keeps that state when Claude
 reports done. Antigravity CLI is narrower: its reports change only a tile that
 shows thinking or tool use, and only idle brings it back to Waiting.
 
-kolu keeps the state, what the agent is blocked on, and the name. The words a
-report carries, such as the command waiting for approval or the question
-asked, are dropped as soon as the report is read.
+For an agent, kolu keeps the state, what the agent is blocked on, and the
+name. The agent's own line is not shown. Its session file says what it is
+doing.
 
 ## When a report ends
 
-An agent sends a new report when its prompt closes, and the tile follows it.
+A program sends a new report when its state changes, and kolu follows it.
 
 In bash and zsh, kolu's shell prints a prompt mark at every prompt (see
-[shell integration](/shell-integration)). The mark ends any working or blocked
-report, so an agent killed while it was blocked does not leave its tile on
-Awaiting you. kolu adds no mark in other shells. A shell that prints the mark
+[shell integration](/shell-integration)). The mark ends any working, blocked
+or failed report, so a program that fails and exits, or is killed while
+blocked, does not leave its terminal needing you. A shell that prints the mark
 itself ends reports the same way, and fish's release notes say it marks its
 prompt.
 
-The mark ends only working and blocked reports. An idle, done or error report
-stays until the agent replaces or withdraws it. So if an agent dies at rest
-without withdrawing its report, and the next agent of the same kind in that
-terminal sends no reports, the old report keeps that tile on Waiting through
-the new agent's turns. A next agent that does report replaces it at once.
+kolu adds no mark in other shells. There a blocked or failed report stays
+until the program reports again, the terminal is reset or closed, or an agent
+starts in it.
+
+Idle and done reports stay through the mark, until the program replaces or
+withdraws them. So if an agent dies at rest without withdrawing its report,
+and the next agent of the same kind in that terminal sends no reports, the old
+report keeps that tile on Waiting through the new agent's turns. A next agent
+that does report replaces it at once.
 
 ## What keeps a report from reaching a tile
 
-- Inside tmux or screen, an agent's reports do not reach kolu.
-- A version older than the one in the table sends none.
+- Inside tmux or screen, a program's reports do not reach kolu.
+- An agent older than the version in the table sends none.
 - Claude Code sends none with `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1` set, and
   Oh My Pi none with its `terminal.programStatus` setting off.
 - Before your first message an agent has no session yet, so the tile shows
   Starting or Ready, and a report does not change that.
 - Xyne sends no reports, so a Xyne tile never shows Awaiting you.
 
-Two things show as Awaiting you that you may not expect:
+Two things show as needing you that you may not expect:
 
 - Claude Code reports blocked while a panel you opened yourself, such as a
   slash command's, is on screen.
-- Any program printing in the terminal can print a report that names an agent.
-  It can change only what the tile shows, never what kolu runs.
+- Anything printed in the terminal can carry a report, a file shown with
+  `cat` included. It can turn a row violet and ring you, but it never makes
+  kolu run anything.
 
 ## Make an agent report anyway
 
@@ -108,4 +147,5 @@ terminal's answer does not reach them:
 <CardGrid>
   <LinkCard title="Agent Detection" href="/agent-detection" description="how kolu finds each agent's session and reads its state from disk" />
   <LinkCard title="Shell Integration" href="/shell-integration" description="the invisible signals your shell prints, including the prompt mark" />
+  <LinkCard title="Notifications" href="/notifications" description="when kolu chimes, marks a row unread, or shows an alert" />
 </CardGrid>

@@ -93,12 +93,16 @@ export function stepProgramGate(
   now: number,
 ): { readonly gate: ProgramGate; readonly retryAt: number | null } {
   const to = classOf(candidate);
-  const entry = (to === "asking" || to === "finished") && to !== classOf(gate.shown);
+  const entry =
+    (to === "asking" || to === "finished") && to !== classOf(gate.shown);
   if (!entry) return { gate: { ...gate, shown: candidate }, retryAt: null };
   const take = takeProgramToken(gate.budget, now);
   return take.admitted
     ? { gate: { budget: take.budget, shown: candidate }, retryAt: null }
-    : { gate: { budget: take.budget, shown: gate.shown }, retryAt: take.nextAt };
+    : {
+        gate: { budget: take.budget, shown: gate.shown },
+        retryAt: take.nextAt,
+      };
 }
 
 const sameProgram = Schema.toEquivalence(Schema.NullOr(TerminalProgramSchema));

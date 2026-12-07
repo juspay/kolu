@@ -30,11 +30,7 @@ import {
   type Urgency,
   WATCH_DEFAULT_STATES,
 } from "./agentProjection.ts";
-import type {
-  AgentInfo,
-  TerminalProgram,
-  TerminalSnapshot,
-} from "./schema.ts";
+import type { AgentInfo, TerminalProgram, TerminalSnapshot } from "./schema.ts";
 
 /** A minimal agent for the projection (it reads only `kind`/`state`). */
 const agentVal = (
@@ -300,7 +296,10 @@ describe("a program that is not an agent", () => {
     done: null,
     blocked: null,
     error: null,
-  } satisfies Record<TerminalProgram["state"], null>) as TerminalProgram["state"][];
+  } satisfies Record<
+    TerminalProgram["state"],
+    null
+  >) as TerminalProgram["state"][];
   const program = (state: TerminalProgram["state"]): TerminalProgram => ({
     state,
     kind: state === "blocked" ? "permission" : null,
@@ -317,9 +316,10 @@ describe("a program that is not an agent", () => {
       for (const finished of [false, true]) {
         const alone = attentionClass(agent, finished, null);
         for (const p of programs) {
-          expect(attentionClass(agent, finished, p), `${state}/${p?.state}`).toBe(
-            alone,
-          );
+          expect(
+            attentionClass(agent, finished, p),
+            `${state}/${p?.state}`,
+          ).toBe(alone);
           expect(agentUrgency(agent, p), `${state}/${p?.state}`).toBe(
             agentUrgency(agent, null),
           );
