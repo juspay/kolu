@@ -92,6 +92,7 @@ describe("a redeploy at the fold — a survivor already idle is not news", () =>
         finishedIds: [T],
         workingIds: [],
         lingerIds: [],
+        programs: [],
         settled: true,
       });
       // And it stays finished: no quiet window was ever opened for it.
@@ -144,6 +145,7 @@ describe("a redeploy at the fold — a survivor already idle is not news", () =>
         finishedIds: [],
         workingIds: [],
         lingerIds: [],
+        programs: [],
         settled: true,
       });
       expect(padi.published.some((u) => u.workingIds.includes(T))).toBe(false);
@@ -170,6 +172,7 @@ function sleepingTerminal(): PadiTerminal {
       agent: null,
       foreground: null,
       ports: { status: "unknown" },
+      program: null,
     },
   );
 }
@@ -253,6 +256,7 @@ describe("a redeploy at the fold — the saved session's order does not matter",
           finishedIds: [A, B],
           workingIds: [],
           lingerIds: [],
+          programs: [],
           settled: true,
         });
       }

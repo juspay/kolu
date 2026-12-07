@@ -108,6 +108,7 @@ const emptyUrgency = {
   workingIds: [],
   lingerIds: [],
   finishedIds: [],
+  programs: [],
   settled: true,
 } as unknown as PadiUrgency;
 

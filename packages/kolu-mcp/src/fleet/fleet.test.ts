@@ -176,6 +176,7 @@ const EMPTY_URGENCY: PadiUrgency = {
   workingIds: [],
   lingerIds: [],
   settled: true,
+  programs: [],
 };
 
 interface FakePadi {

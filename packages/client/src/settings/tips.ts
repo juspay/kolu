@@ -139,8 +139,13 @@ export const AMBIENT_TIPS: readonly Tip[] = [
   },
   {
     id: "amb-attention-jump",
-    text: "A violet count means agents are blocked on you — click it to jump straight to one, and again to walk the rest. Rust counts what is working; amber counts what finished while you were away",
+    text: "A violet count means terminals are blocked on you — click it to jump straight to one, and again to walk the rest. Rust counts what is working; amber counts what finished while you were away",
     doc: "notifications",
+  },
+  {
+    id: "amb-program-status",
+    text: "Any program can say how it is doing: a build or a deploy that sends a Program Status report (OSC 7501) gets its state, progress and own line on its dock row, and calls you when it is blocked, fails or finishes",
+    doc: "program-status",
   },
   {
     id: "amb-program-notifications",

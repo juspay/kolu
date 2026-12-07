@@ -28,13 +28,23 @@
  * decided against exists on no other arm of that type.
  */
 
-import { frameByClass, frameClassOf } from "@kolu/padi-client/attention";
+import {
+  frameByClass,
+  frameClassOf,
+  type ProgramState,
+  programStatesOf,
+} from "@kolu/padi-client/attention";
 import type { PadiTerminal, PadiUrgency } from "@kolu/padi-client/surface";
 // The one fold that says what an agent STATE means — the same vocabulary the
 // dock and every wait read, so the two presence readings below are padi's word
 // for them and not this module's.
 import { agentBucket } from "@kolu/terminal-vocab/agentProjection";
 import type { PrResult } from "@kolu/terminal-vocab/schema";
+import { Schema } from "effect";
+import {
+  type ConductorWakeProgram,
+  ConductorWakeProgramStateSchema,
+} from "kolu-common/conductor";
 import { fleetTerminalRef } from "kolu-mcp/fleetRef";
 import type {
   WatchGit,
@@ -42,6 +52,26 @@ import type {
   WatchObservation,
   WatchPr,
 } from "./observation.ts";
+
+const isWakeProgramState = Schema.is(ConductorWakeProgramStateSchema);
+
+/** THE PROGRAM A READING NAMES — read off the SAME urgency value the level
+ *  is read from: its `programs` says which listed terminals a program put
+ *  there, and with what state, so the level and the program can never come
+ *  from two different moments (the server merges the lists and the records as
+ *  separate streams). Only the states that wake count
+ *  (`ConductorWakeProgramStateSchema`); `programs` holds no agent's terminal.
+ *
+ *  The NAME is the record's, when the record carries that program yet; a
+ *  record that lags the lists gives none, and the wake then makes no claim
+ *  about a name. */
+const wakeProgramOf = (
+  state: ProgramState | undefined,
+  live: Extract<PadiTerminal, { state: "active" }> | undefined,
+): ConductorWakeProgram | null =>
+  state !== undefined && isWakeProgramState(state)
+    ? { name: live?.program?.name ?? null, state }
+    : null;
 
 /** padi's own terminal-id type, read off the urgency cell this module already
  *  takes — the watch list carries plain strings, and the one place they are
@@ -348,6 +378,8 @@ export const readingsOf = (view: HostView): ReadonlyArray<WatchObservation> => {
   // mean. `liveIds` is kaval's byte-motion feed, which a watcher leg does not
   // take and no level below asks about.
   const frame = { byClass: frameByClass(urgency), liveIds: [] };
+  // Which listed terminals a PROGRAM put in the lists, in the same value.
+  const programStates = programStatesOf(urgency);
   const seen: Array<WatchObservation> = [];
   for (const id of view.watched) {
     const record = records.get(id);
@@ -362,6 +394,7 @@ export const readingsOf = (view: HostView): ReadonlyArray<WatchObservation> => {
       // remembered ({@link MemberWatch.name}).
       name: recordName(record),
       agent: live?.agent?.kind ?? null,
+      program: wakeProgramOf(programStates.get(id as PadiTerminalId), live),
       // WHERE IT IS WORKING, off the record this leg has already read, because
       // the watcher is the one reader of every host: a work whose members are
       // on a machine nobody has a browser on still gets its files listed. The

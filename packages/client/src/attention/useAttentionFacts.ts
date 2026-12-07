@@ -55,6 +55,8 @@ import { hostKeys, interpretClientError, padiMap } from "../wire";
 import {
   emptyByClass,
   type FrameClass,
+  type ProgramState,
+  programStatesOf,
   type TerminalAttention,
   urgencyListOf,
 } from "@kolu/padi-client/attention";
@@ -157,6 +159,19 @@ export const useAttentionFacts = createSharedRoot(() => {
             : previous,
         { name: "attentionFacts.byClass" },
       );
+      // WHICH LISTED TERMINALS ARE A PROGRAM'S, and what each reported —
+      // held with the lists (an unsettled frame keeps the last one), and
+      // copied into a map, never the store proxy itself.
+      const programStates = createMemo(
+        (
+          previous: ReadonlyMap<TerminalId, ProgramState> = new Map(),
+        ): ReadonlyMap<TerminalId, ProgramState> => {
+          const value = urgency();
+          if (value?.settled !== true) return previous;
+          return programStatesOf(value);
+        },
+        { name: "attentionFacts.programStates" },
+      );
       // The live set is a store array too, so it is copied the same way.
       const liveCopy = copyKeys(
         "attentionFacts.liveCopy",
@@ -217,6 +232,7 @@ export const useAttentionFacts = createSharedRoot(() => {
         // `null` until the cell's first frame: silence is not an empty list.
         programNotifications: () =>
           programNotes() === undefined ? null : programRows(),
+        programStates,
       });
       // Publish membership, independent of the live facts above. A store write
       // cannot happen in this mapper's own computation, so it lands in the
@@ -229,7 +245,13 @@ export const useAttentionFacts = createSharedRoot(() => {
       // are disposed with this owner, and what this browser saved about its
       // attention (a page reload does not run this). The ONE deleter.
       onCleanup(() => {
-        dropHostLease(encHost, "facts", "index", "programNotifications");
+        dropHostLease(
+          encHost,
+          "facts",
+          "index",
+          "programNotifications",
+          "programStates",
+        );
         setHostMarked(encHost, false);
         forgetAttentionRecord(encHost);
       });

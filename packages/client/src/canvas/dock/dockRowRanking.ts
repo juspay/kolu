@@ -111,10 +111,13 @@ function classifyDockRow(
   // a given state identically to every `agentProjection` consumer (pinned by the
   // parity test). `awaiting_user` → need, the working states → work, and
   // everything else — a `waiting` post-turn agent, an unknown state, or no
-  // agent at all — → idle. A never-touched plain shell (no agent, no recency)
-  // keeps its quieter `none` bucket below idle.
-  const agent = activeArm(meta)?.agent;
-  switch (agentUrgency(agent)) {
+  // agent at all — → idle. With no agent, the terminal's reporting program
+  // ranks through the same fold the attention partition reads, so a blocked
+  // or failed program is `awaiting` and a working one `working`. A
+  // never-touched plain shell (no agent, no program, no recency) keeps its
+  // quieter `none` bucket below idle.
+  const live = activeArm(meta);
+  switch (agentUrgency(live?.agent, live?.program)) {
     case "need":
       return "awaiting";
     case "work":
@@ -126,8 +129,9 @@ function classifyDockRow(
       // separate padi writes: the composed record carries a fresh agent before
       // `lastActivityAt` is stamped. Reading recency alone put that frame's row
       // in `none`, a bucket `rankSubRow` asserts an agent split cannot reach —
-      // and the throw escapes the dock's memo, taking the whole Dock down.
-      if (agent) return "idle";
+      // and the throw escapes the dock's memo, taking the whole Dock down. A
+      // program that has reported is not a plain shell either.
+      if (live?.agent || live?.program) return "idle";
       return meta.lastActivityAt !== null ? "idle" : "none";
   }
 }
@@ -199,18 +203,23 @@ type ShellSubDockOrderBucket = Extract<
   SubDockOrderBucket,
   "idle" | "none" | "sleeping"
 >;
-type AgentSubDockOrderBucket = Exclude<SubDockOrderBucket, "none" | "sleeping">;
+type ReportingSubDockOrderBucket = Exclude<
+  SubDockOrderBucket,
+  "none" | "sleeping"
+>;
 
-/** Kind tags the order-bucket arm once while ranking. Paint/pip/unread ride the
- * shared fold on every surface — never re-gated by kind at the render site. */
+/** Kind tags the order-bucket arm once while ranking: a `shell` split is quiet
+ *  by construction, a `reporting` one has an agent, or a program reporting its
+ *  status, that can rank it awaiting or working. Paint/pip/unread ride the
+ *  shared fold on every surface — never re-gated by kind at the render site. */
 type SubDockRow =
   | (SubDockRowCore & {
       kind: "shell";
       bucket: ShellSubDockOrderBucket;
     })
   | (SubDockRowCore & {
-      kind: "agent";
-      bucket: AgentSubDockOrderBucket;
+      kind: "reporting";
+      bucket: ReportingSubDockOrderBucket;
     });
 
 export type RankedDockRow = DockRowCore & {
@@ -522,8 +531,9 @@ export function needsYouEntries(row: RankedDockRow): NeedsYouEntry[] {
 }
 
 /** One split's entry. A sub-entry shares its parent's activity window fate, so
- *  it is never independently parked. Agent urgency buckets the entry; an
- *  agentless split naturally falls into the quiet tail. */
+ *  it is never independently parked. Agent urgency — or, with no agent, the
+ *  reporting program's — buckets the entry; a split with neither naturally
+ *  falls into the quiet tail. */
 function rankSubRow(
   id: TerminalId,
   parentId: TerminalId,
@@ -547,8 +557,8 @@ function rankSubRow(
     pip: paintDockRow(meta, klass, false),
     asking: klass === "asking",
   };
-  const agent = activeArm(meta)?.agent;
-  if (!agent) {
+  const live = activeArm(meta);
+  if (!live?.agent && !live?.program) {
     return match(bucket)
       .with(P.union("idle", "none", "sleeping"), (shellBucket) => ({
         ...core,
@@ -557,20 +567,20 @@ function rankSubRow(
       }))
       .with(P.union("awaiting", "working"), (invalidBucket) => {
         throw new Error(
-          `rankDockRows: agentless split ${id} classified as ${invalidBucket}`,
+          `rankDockRows: quiet split ${id} classified as ${invalidBucket}`,
         );
       })
       .exhaustive();
   }
   return match(bucket)
-    .with(P.union("awaiting", "working", "idle"), (agentBucket) => ({
+    .with(P.union("awaiting", "working", "idle"), (reportingBucket) => ({
       ...core,
-      kind: "agent" as const,
-      bucket: agentBucket,
+      kind: "reporting" as const,
+      bucket: reportingBucket,
     }))
     .with(P.union("none", "sleeping"), (invalidBucket) => {
       throw new Error(
-        `rankDockRows: agent split ${id} classified as ${invalidBucket}`,
+        `rankDockRows: reporting split ${id} classified as ${invalidBucket}`,
       );
     })
     .exhaustive();

@@ -24,7 +24,7 @@ import {
 } from "./core.ts";
 import { subscribeAntigravityDirs } from "./dir-watch.ts";
 import { type AntigravityInfo, antigravityVocab } from "./schemas.ts";
-import { applyAntigravityStatus } from "./status.ts";
+import { ANTIGRAVITY_STATUS_APP, applyAntigravityStatus } from "./status.ts";
 import { createAntigravityWatcher } from "./session-watcher.ts";
 
 export const antigravityAdapter: AgentAdapter<
@@ -62,6 +62,7 @@ export const antigravityAdapter: AgentAdapter<
   },
 
   programStatus: {
+    app: ANTIGRAVITY_STATUS_APP,
     apply: applyAntigravityStatus,
   },
 };

@@ -32,7 +32,7 @@ The evidence behind it is captures of `agy` **1.5.19** on Linux. Google publishe
 
 ## What it reads, and what it never reads
 
-It reads the transcript, the conversation's own annotations file, `cache/last_conversations.json`, names under `presence/`, the link names in `/proc/<pid>/fd`, and the terminal's Program Status records (state, kind and app only — a report's message never reaches it).
+It reads the transcript, the conversation's own annotations file, `cache/last_conversations.json`, names under `presence/`, the link names in `/proc/<pid>/fd`, and the terminal's Program Status records (it reads state, kind and app; a record's message and progress are never read here).
 
 It never reads the credential file in the same directory, the conversation databases, `history.jsonl`, the logs, or any process's environment. It never writes under `agy`'s directory.
 

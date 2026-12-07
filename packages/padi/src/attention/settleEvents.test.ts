@@ -28,6 +28,7 @@ const EMPTY: PadiUrgency = {
   workingIds: [],
   lingerIds: [],
   settled: true,
+  programs: [],
 };
 
 const urgency = (u: Partial<PadiUrgency>): PadiUrgency => ({ ...EMPTY, ...u });

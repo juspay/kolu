@@ -71,6 +71,7 @@ function shellMeta(): TerminalMetadata {
     agent: null,
     foreground: null,
     ports: { status: "unknown" },
+    program: null,
     lastActivityAt: 1,
     promptedAt: null,
     parentId: PARENT,

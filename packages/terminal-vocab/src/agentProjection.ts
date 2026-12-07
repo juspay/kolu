@@ -50,7 +50,7 @@
 import { agentVocab, isAgentKind } from "kolu-agents/vocab";
 import { DASH } from "./dash.ts";
 import { compactPhrase } from "./duration.ts";
-import type { AgentInfo, TerminalSnapshot } from "./schema.ts";
+import type { AgentInfo, TerminalProgram, TerminalSnapshot } from "./schema.ts";
 
 /** The em-dash sentinel for "no value / never observed" — the recency cell's
  *  empty state, and the answer this file gives for a terminal in no git repo,
@@ -373,7 +373,10 @@ export const ATTENTION_CLASSES = Object.keys(
 
 /** Partition a terminal into its attention class. `finished` is the caller's
  *  EF2 verdict for this terminal (padi's finish-quiet tracker); it is consulted
- *  only for a `waiting` agent, where it decides linger-vs-finished.
+ *  only for a `waiting` agent, where it decides linger-vs-finished. `program`
+ *  is the terminal's reporting program ({@link TerminalProgram}), consulted
+ *  ONLY when there is no agent — with an agent, the answer is the agent's
+ *  whatever the program says.
  *
  *  The ONE partition: padi's `recomputeUrgency` folds its terminals through it
  *  to build the four wire id-lists, and every kolu surface reads a terminal's
@@ -384,9 +387,43 @@ export const ATTENTION_CLASSES = Object.keys(
 export function attentionClass(
   agent: TerminalSnapshot["agent"] | undefined,
   finished: boolean,
+  program: TerminalProgram | null | undefined,
 ): AttentionClass {
-  if (!agent) return "idle";
-  return attentionClassOfState(agent.state, finished);
+  if (agent) return attentionClassOfState(agent.state, finished);
+  return program ? programAttentionClass(program.state) : "idle";
+}
+
+/** The ONE fold from a program's reported state to its attention class — the
+ *  no-agent arm of {@link attentionClass} and of {@link agentUrgency} both read
+ *  it, so there is no second switch over the protocol's states.
+ *
+ *  - `blocked` is the protocol's "cannot continue until the user does
+ *    something": needs you.
+ *  - `error` is needs you too: a program that failed cannot go on, and the
+ *    person is the one who decides what happens next (retry, fix, give up).
+ *    It survives the program's exit, and the next shell prompt ends it.
+ *  - `done` is an explicit end: finished at once, with no quiet window to wait
+ *    for, since the program said so itself.
+ *  - `idle` is nothing to tell. */
+export function programAttentionClass(
+  state: TerminalProgram["state"],
+): AttentionClass {
+  switch (state) {
+    case "blocked":
+    case "error":
+      return "asking";
+    case "working":
+      return "working";
+    case "done":
+      return "finished";
+    case "idle":
+      return "idle";
+    default:
+      // Exhaustiveness fence: a state a later protocol revision adds stops
+      // this compiling, forcing a class decision here.
+      state satisfies never;
+      return "idle";
+  }
 }
 
 /** The partition for a LIVE agent's state — the state-only core `attentionClass`
@@ -472,8 +509,9 @@ export function attentionCounted(
 }
 
 /** The coarse urgency of a terminal — drives the glyph, the colour/tone, and the
- *  needs-you-first sort. `need` = an agent awaiting you; `work` = an agent
- *  working; `idle` = everything else (waiting / unknown / no agent). */
+ *  needs-you-first sort. `need` = an agent (or, with no agent, a program)
+ *  awaiting you; `work` = one working; `idle` = everything else (waiting /
+ *  unknown / nothing reporting). */
 export type Urgency = "need" | "work" | "idle";
 
 /** Map an agent to its urgency. The exhaustive switch over the closed
@@ -481,11 +519,26 @@ export type Urgency = "need" | "work" | "idle";
  *  silently falling to idle. Accepts `undefined` as well as the schema's
  *  `AgentInfo | null` so a caller threading an optional-chained active arm
  *  (`activeArm(meta)?.agent`) needn't normalize `undefined`→`null` first — the
- *  truthiness check below treats both as "no agent". */
+ *  truthiness check below treats both as "no agent". With no agent, the
+ *  terminal's `program` decides, through {@link programAttentionClass} — the
+ *  same fold the attention partition reads, so the two cannot disagree. */
 export function agentUrgency(
   agent: TerminalSnapshot["agent"] | undefined,
+  program: TerminalProgram | null | undefined,
 ): Urgency {
-  if (!agent) return "idle";
+  if (!agent) {
+    if (!program) return "idle";
+    switch (programAttentionClass(program.state)) {
+      case "asking":
+        return "need";
+      case "working":
+        return "work";
+      case "linger":
+      case "finished":
+      case "idle":
+        return "idle";
+    }
+  }
   switch (agentBucket(agent.state)) {
     case "awaiting":
       return "need";
@@ -520,7 +573,7 @@ export function fleetStateLabel(
   agent: TerminalSnapshot["agent"],
   labels: Record<Urgency, string>,
 ): string {
-  const urgency = agentUrgency(agent);
+  const urgency = agentUrgency(agent, null);
   if (urgency !== "idle") return labels[urgency];
   if (!agent) return labels.idle;
   return agentStatusLabel(agent.state);
@@ -534,7 +587,9 @@ function urgencyRankDelta(
   a: TerminalSnapshot["agent"],
   b: TerminalSnapshot["agent"],
 ): number {
-  return URGENCY_RANK[agentUrgency(a)] - URGENCY_RANK[agentUrgency(b)];
+  return (
+    URGENCY_RANK[agentUrgency(a, null)] - URGENCY_RANK[agentUrgency(b, null)]
+  );
 }
 
 /** Order two agents by urgency alone, then a stable id tiebreak — the HOST-SAFE

@@ -188,6 +188,7 @@ it("raises and clears the dot in one chip run per change, three of each", async 
       activeSubject: () => ({ title: "t", description: undefined }),
       terminalIds: () => [],
       activeAgentState: () => undefined,
+      activeProgramLine: () => null,
     });
     const built = HOSTS.map((enc) => chipTab(enc, runs));
     // STANDING, as a mounted strip holds them: a binding nobody reads never

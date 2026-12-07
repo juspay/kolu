@@ -12,6 +12,7 @@ const source = vi.hoisted(() => ({
     finishedIds: [],
     lingerIds: [],
     settled: true,
+    programs: [],
   }),
 }));
 vi.mock("../createSharedRoot", () => ({
@@ -77,6 +78,7 @@ const frame = (over: Partial<PadiUrgency>): PadiUrgency => ({
   finishedIds: [],
   lingerIds: [],
   settled: true,
+  programs: [],
   ...over,
 });
 

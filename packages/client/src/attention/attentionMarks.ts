@@ -24,6 +24,7 @@ import {
   type HostAttentionFrame,
   hostActiveIds,
   frameClassOf,
+  type ProgramState,
   type TerminalAttention,
 } from "@kolu/padi-client/attention";
 import type { PadiProgramNotification } from "@kolu/padi-client/surface";
@@ -120,6 +121,22 @@ interface HostLease {
   /** The host's `programNotifications` cell, copied off the wire — `null`
    *  before its first frame. From `useAttentionFacts`' per-host root. */
   programNotifications?: () => readonly PadiProgramNotification[] | null;
+  /** Which of the host's listed terminals are a PROGRAM's, with the state it
+   *  reported — the `urgency` cell's `programs`, held with the lists. From
+   *  `useAttentionFacts`' per-host root. */
+  programStates?: () => ReadonlyMap<TerminalId, ProgramState>;
+}
+
+const NO_PROGRAM_STATES: ReadonlyMap<TerminalId, ProgramState> = new Map();
+
+/** Which of a host's listed terminals are a program's, and what each
+ *  reported — every host's, on screen or not. Empty before the host's owner
+ *  mounts, which is what an older padi (agents only) says too. */
+export function hostProgramStates(
+  encHost: string,
+): ReadonlyMap<TerminalId, ProgramState> {
+  void marks[encHost]; // Membership arrival/removal invalidates an early reader.
+  return leases.get(encHost)?.programStates?.() ?? NO_PROGRAM_STATES;
 }
 
 const leases = new Map<string, HostLease>();

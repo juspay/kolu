@@ -121,6 +121,7 @@ function activeSnapshot(cwd: string): TerminalSnapshot {
     agent: null,
     foreground: null,
     ports: { status: "unknown" },
+    program: null,
   };
 }
 function seedActive(id: string, cwd: string): void {

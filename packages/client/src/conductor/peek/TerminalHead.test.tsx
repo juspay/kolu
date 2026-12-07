@@ -51,6 +51,7 @@ const here = (opts: {
           taskProgress: null,
         }
       : null,
+    program: null,
     ...(opts.grid ? { grid: opts.grid } : {}),
   } as never,
 });
