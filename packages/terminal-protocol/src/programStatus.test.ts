@@ -260,13 +260,13 @@ describe("the records", () => {
     expect(records.at(-1)?.id).toBe("extra");
   });
 
-  it("a new shell prompt drops working and blocked records, and keeps the rest", () => {
+  it("a new shell prompt drops working, blocked and failed records, and keeps idle and done", () => {
     let records = apply(NO_PROGRAM_STATUS, "state=working:id=a");
     records = apply(records, "state=blocked:kind=auth:id=b");
     records = apply(records, "state=idle:id=c");
     records = apply(records, "state=done:id=d");
     records = apply(records, "state=error:id=e");
-    expect(onShellPrompt(records).map((r) => r.id)).toEqual(["c", "d", "e"]);
+    expect(onShellPrompt(records).map((r) => r.id)).toEqual(["c", "d"]);
   });
 
   it("a record with no `app` takes its nearest ancestor's, in the view", () => {

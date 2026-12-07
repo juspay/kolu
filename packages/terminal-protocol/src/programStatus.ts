@@ -248,11 +248,15 @@ export function applyProgramStatusReport(
   return [...kept, record];
 }
 
-/** A new shell prompt (OSC 133 `A`): `working` and `blocked` records go. */
+/** A new shell prompt (OSC 133 `A`): the shell is back, so `working`,
+ *  `blocked` and `error` records go — the protocol requires the first two;
+ *  `error` goes too because a failed program reads as needing the person, and
+ *  the shell coming back is the end of that program (Herdr's rule). `idle` and
+ *  `done` stay. */
 export function onShellPrompt(
   records: readonly ProgramStatusRecord[],
 ): readonly ProgramStatusRecord[] {
-  return records.filter((r) => r.state !== "working" && r.state !== "blocked");
+  return records.filter((r) => r.state === "idle" || r.state === "done");
 }
 
 /** The records as a reader sees them: a record with no `app` takes its nearest
