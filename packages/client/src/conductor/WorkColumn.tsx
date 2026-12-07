@@ -273,6 +273,15 @@ const WorkColumn: Component = () => {
    *  the fold is walked to the work's last event, never to the ticking clock,
    *  and a row that did not move keeps its own value. */
   const records = useWorkRecords();
+  /** The same placement, by kind; a watch and a column differ even when both
+   *  carry no column. */
+  const samePlacement = (
+    a: { kind: "watch" } | { kind: "column"; column: ColumnKey },
+    b: { kind: "watch" } | { kind: "column"; column: ColumnKey },
+  ): boolean =>
+    a.kind === b.kind &&
+    (a.kind === "watch" || (b.kind === "column" && a.column === b.column));
+
   const placed = foldEach(
     "workColumns",
     () => live().map(([id]) => id),
@@ -287,12 +296,7 @@ const WorkColumn: Component = () => {
         throw new Error(`the board has no column for the work ${id}`);
       return { id, placement: { kind: "column", column } as const };
     },
-    (a, b) =>
-      a.id === b.id &&
-      a.placement.kind === b.placement.kind &&
-      (a.placement.kind === "watch" ||
-        (b.placement.kind === "column" &&
-          a.placement.column === b.placement.column)),
+    (a, b) => a.id === b.id && samePlacement(a.placement, b.placement),
   );
   /** THE GROUPS OF WHAT IS RUNNING, cut by the one needs-you reading and by
    *  `columnOf` — the SAME column rule the sidebar's groups read, so the

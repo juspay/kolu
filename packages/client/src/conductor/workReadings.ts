@@ -816,45 +816,25 @@ const AT_WORK: ReadonlySet<ConductorReadingLevel> = new Set([
   "resuming",
 ]);
 
-/** A STOP OR AN ASK ALWAYS COUNTS: an agent only stops or asks after it has
- *  been working. */
-const REST_THEIR_TURN: ReadonlySet<WorkEvent["kind"]> = new Set([
-  "stopped",
-  "asking",
-]);
-
-/** ... AND THESE COUNT ONLY WHEN THE TERMINAL WAS STILL WORKING. Going to
- *  sleep, exiting, being cut off or leaving after the agent had already
- *  stopped says nothing about when the work stopped — the agent stopped
- *  earlier. */
-const REST_IF_WORKING: ReadonlySet<WorkEvent["kind"]> = new Set([
-  "asleep",
-  "exited",
-  "cut-off",
-  "left",
-]);
-
-/** THE EVENTS THAT PUT A TERMINAL BACK TO WORK, clearing "already stopped":
- *  it was started, came up, was told something by the Conductor, or came
- *  back. */
-const BACK_TO_WORK: ReadonlySet<WorkEvent["kind"]> = new Set([
-  "joined",
-  "ready",
-  "told",
-  "resumed",
-]);
+/** HOW A TERMINAL CAME TO REST, for the clock: its turn ended (a stop, or
+ *  an ask), or it was lost in the middle of one. */
+type Resting = "turn" | "lost";
 
 /** WHEN THE WORK LAST STOPPED, off the work's OWN TIMELINE — the last time
  *  any of its terminals went from working to not working, which is the one
  *  clock that outlives a kolu restart and a terminal being put to sleep.
  *  None when no agent has ever stopped on it.
  *
- *  A terminal that has already stopped and is then put to sleep, exited, cut
- *  off or left is not a second stop: the clock stays at the stop. Being
- *  started, coming up, being told something or coming back makes the next
- *  such ending a stop again. */
-export const lastStoppedAt = (work: Work): Option.Option<string> => {
-  const stopped = new Set<string>();
+ *  A TERMINAL IS STOPPED UNTIL IT IS TOLD TO WORK AGAIN. A stop or an ask
+ *  ends a turn; going to sleep, exiting, being cut off or leaving counts
+ *  only while the terminal was still in one. A terminal that was already
+ *  stopped and is then slept, cut off or lost is not a second stop. A return
+ *  continues the turn only when what it lost was a turn in progress — a
+ *  return after a turn ended is idle, and the stop still stands. Being told
+ *  something by the Conductor starts a new turn. The clock is the newest
+ *  counted moment across the work's terminals. */
+const lastStoppedAt = (work: Work): Option.Option<string> => {
+  const resting = new Map<string, Resting>();
   let last: string | undefined;
   const count = (at: string): void => {
     if (last === undefined || Date.parse(at) > Date.parse(last)) last = at;
@@ -863,16 +843,31 @@ export const lastStoppedAt = (work: Work): Option.Option<string> => {
     const terminal =
       event.about.kind === "member" ? event.about.terminal : undefined;
     if (terminal === undefined) continue;
-    if (REST_THEIR_TURN.has(event.kind)) {
-      stopped.add(terminal);
-      count(event.at);
-    } else if (REST_IF_WORKING.has(event.kind)) {
-      // A terminal already stopped stays stopped: a sleep is not a stop.
-      if (stopped.has(terminal)) continue;
-      stopped.add(terminal);
-      count(event.at);
-    } else if (BACK_TO_WORK.has(event.kind)) {
-      stopped.delete(terminal);
+    switch (event.kind) {
+      case "stopped":
+      case "asking":
+        resting.set(terminal, "turn");
+        count(event.at);
+        break;
+      case "asleep":
+      case "exited":
+      case "cut-off":
+      case "left":
+        if (resting.has(terminal)) break;
+        resting.set(terminal, "lost");
+        count(event.at);
+        break;
+      case "resumed":
+        // MID-TURN ONLY: a resume after a lost turn continues it; after a
+        // turn ended it came back idle.
+        if (resting.get(terminal) === "lost") resting.delete(terminal);
+        break;
+      case "joined":
+      case "told":
+        resting.delete(terminal);
+        break;
+      default:
+        break;
     }
   }
   return Option.fromUndefinedOr(last);

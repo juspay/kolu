@@ -738,10 +738,12 @@ Feature: A piece of work is a stored thing
     And I click the "dark" color scheme button
     And I click the settings button
     Then I capture the conductor's "work column" as "board-running-dark"
-    When I resize the viewport to 390x844
+    # A TALL PHONE, so the works fit above the tabs; the picture is of the
+    # works themselves, cropped at the Work and Chat tabs.
+    When I resize the viewport to 390x1200
     # A PHONE OPENS ON A TAB, so the works are asked for again.
     And I open the work column
-    Then I capture the conductor's "work column" as "board-phone"
+    Then I capture the conductor's "work board" as "board-phone"
     # THE OPENED WORK, cropped to the card itself: the shot starts at the
     # card's own top edge, so no label from the pane around it is in frame.
     # TALL ENOUGH FOR THE WHOLE CARD: the picked pane scrolls, and a still of

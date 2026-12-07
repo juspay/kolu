@@ -5963,8 +5963,21 @@ retirements:
     defectSurface: [conductor]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-f0a4a3df0a2531fa4f54]
+    survivorRevisionIds: [revision-15fe162f2d3479ec908d]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-work.feature
       symbol: "Scenario: The board shows the works in every stage beside the agents at work"
       test: "The same board and the same assertions. The scenario adds one work waiting on you above it and takes its stills at a desk wide enough for the four columns, then opens the failing work on a viewport tall enough for its whole card."
+  - id: revise-f0a4a3df0a2531fa4f54
+    revisionId: revision-f0a4a3df0a2531fa4f54
+    action: revised
+    status: landed
+    replacements: []
+    promise: The board shows the works in every stage beside the agents at work
+    defectSurface: [conductor]
+    destinationLayer: L5
+    survivorRevisionIds: [revision-15fe162f2d3479ec908d]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: The board shows the works in every stage beside the agents at work"
+      test: "The same board, assertions and stills. The phone still is taken of the works themselves (the board's own box), above the Work and Chat tabs, on a taller phone so the whole list fits."

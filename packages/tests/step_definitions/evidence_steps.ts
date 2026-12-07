@@ -37,6 +37,10 @@ const REGION: Record<string, string> = {
   conductor: '[data-testid="conductor-pane"]',
   chat: '[data-testid="conductor-chat"]',
   "work column": '[data-testid="work-column"]',
+  // THE WORKS THEMSELVES, on a phone: the column's element also holds the
+  // Work and Chat tabs and the drawer under them, which a still of the board
+  // does not want.
+  "work board": '[data-testid="works-board"]',
   "decided for you": '[data-testid="decided-for-you"]',
   "conductor tab": '[data-testid="conductor-tab"]',
   "work card": '[data-testid="works-picked"] [data-testid="work-card"]',

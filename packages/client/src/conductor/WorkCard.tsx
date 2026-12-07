@@ -632,6 +632,24 @@ const WorkCard: Component<{
     </div>
   );
 
+  /** THE WORK'S MARK at the start of a head: its repository's monogram, or
+   *  the dot of whoever it waits on for a work with no repository. */
+  const glyph = () => (
+    <Show
+      when={repo()}
+      fallback={
+        <span
+          aria-hidden="true"
+          class={`mx-0.5 h-2 w-2 shrink-0 rounded-full ${WORK_DOT[at().who]}`}
+        />
+      }
+    >
+      {(name) => (
+        <RepoMonogram group={name()} color={identityColor(name())} size="xs" />
+      )}
+    </Show>
+  );
+
   /** A CARD IN ITS STAGE'S COLUMN — a few lines: what it is, what is
    *  happening in it, who is on it, and for how long. */
   const boardFace = () => (
@@ -639,23 +657,7 @@ const WorkCard: Component<{
       {head()}
       <div class="pointer-events-none relative [&_a]:pointer-events-auto [&_button]:pointer-events-auto">
         <div class="flex min-w-0 items-center gap-1.5 text-[0.6rem] text-fg-3">
-          <Show
-            when={repo()}
-            fallback={
-              <span
-                aria-hidden="true"
-                class={`mx-0.5 h-2 w-2 shrink-0 rounded-full ${WORK_DOT[at().who]}`}
-              />
-            }
-          >
-            {(name) => (
-              <RepoMonogram
-                group={name()}
-                color={identityColor(name())}
-                size="xs"
-              />
-            )}
-          </Show>
+          {glyph()}
           {/* THE PLACE IN ORDINARY WORDS, the clock in the figures' own. */}
           <span class="min-w-0 flex-1 truncate">{whereTop()}</span>
           <span
@@ -700,23 +702,7 @@ const WorkCard: Component<{
         {head()}
         <div class="pointer-events-none relative [&_a]:pointer-events-auto [&_button]:pointer-events-auto">
           <div class="flex min-w-0 items-center gap-2">
-            <Show
-              when={repo()}
-              fallback={
-                <span
-                  aria-hidden="true"
-                  class={`mx-0.5 h-2 w-2 shrink-0 rounded-full ${WORK_DOT[at().who]}`}
-                />
-              }
-            >
-              {(name) => (
-                <RepoMonogram
-                  group={name()}
-                  color={identityColor(name())}
-                  size="xs"
-                />
-              )}
-            </Show>
+            {glyph()}
             {/* THE TITLE WRAPS WHOLE. On a phone the machine under it is the
                 first thing to go, not the work's name. */}
             <span

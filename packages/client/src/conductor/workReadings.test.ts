@@ -986,6 +986,27 @@ describe("where it stands", () => {
       expect(
         idle([back("ready", "local/a", 5), on("cut-off", "local/a", 50)]),
       ).toBe(at(50));
+      // ... and a return in the middle of that turn clears it, so the next
+      // loss is its own moment.
+      expect(
+        idle([
+          back("ready", "local/a", 5),
+          on("cut-off", "local/a", 20),
+          back("resumed", "local/a", 30),
+          on("asleep", "local/a", 50),
+        ]),
+      ).toBe(at(50));
+    });
+
+    it("keeps the stop when a stopped terminal is cut off, comes back idle and sleeps", () => {
+      expect(
+        idle([
+          on("stopped", "local/a", 10),
+          on("cut-off", "local/a", 20),
+          back("resumed", "local/a", 30),
+          on("asleep", "local/a", 50),
+        ]),
+      ).toBe(at(10));
     });
 
     it("counts an agent that stops to ask", () => {
