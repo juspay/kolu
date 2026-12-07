@@ -22,6 +22,8 @@ const root = (
   state,
   kind: null,
   app: "antigravity",
+  msg: null,
+  progress: null,
   ...extra,
 });
 
@@ -50,6 +52,8 @@ const cases: [
         state: "blocked",
         kind: "permission",
         app: "antigravity",
+        msg: null,
+        progress: null,
       },
     ],
     "none",
@@ -83,7 +87,7 @@ describe("applyAntigravityStatus", () => {
     const before = info("tool_use");
     expect(
       applyAntigravityStatus(before, [
-        { id: "worker", state: "idle", kind: null, app: "antigravity" },
+        root("idle", { id: "worker" }),
         root("blocked", { kind: "permission" }),
       ]).state,
     ).toBe("awaiting_user");

@@ -44,10 +44,17 @@ const INFO: AgentInfoShape = {
 };
 
 const BLOCKED: readonly ProgramStatusRecord[] = [
-  { id: null, state: "blocked", kind: "permission", app: "fake" },
+  {
+    id: null,
+    state: "blocked",
+    kind: "permission",
+    app: "fake",
+    msg: null,
+    progress: null,
+  },
 ];
 const WORKING: readonly ProgramStatusRecord[] = [
-  { id: null, state: "working", kind: null, app: "fake" },
+  { id: null, state: "working", kind: null, app: "fake", msg: null, progress: null },
 ];
 
 /** The rule under test's stand-in: a blocked root record lifts a working state. */

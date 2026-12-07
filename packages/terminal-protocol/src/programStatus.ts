@@ -12,13 +12,23 @@
  *
  * Nothing here knows a terminal, a clock, a file or an agent. kaval applies
  * it per terminal; an agent package decides what a record means for its own
- * state.
+ * state, and padi what it means for a program that is not an agent.
  *
- * Everything in a report is untrusted terminal output. `msg`, `title` and
- * `progress` are checked as the protocol demands and then DROPPED: a record
- * holds `id`, `state`, `kind` and `app` only, so the words a report carries
- * (the pending command, the question) never leave this parser.
+ * Everything in a report is untrusted terminal output. Every value is checked
+ * as the protocol demands, and a report that breaks a rule is discarded whole.
+ * A record then keeps `id`, `state`, `kind`, `app`, `progress` and `msg`:
+ *
+ *  - `msg` is kept CLEANED — through {@link cleanProgramText}, the one cleaner
+ *    a program's words pass before anyone shows them, cut to
+ *    {@link PROGRAM_STATUS_MSG_MAX} code points. It is the program's one line,
+ *    shown as plain text by whoever names whose it is; nothing reads meaning
+ *    into it, and it is never written back to the program.
+ *  - `progress` is kept only beside `working` or `blocked`, as the protocol
+ *    says; any value that is not an integer from 0 to 100 is absent.
+ *  - `title` is checked and DROPPED: no reader shows a record's label.
  */
+
+import { cleanProgramText } from "./programNotification.ts";
 
 /** The states a report may set (`clear` is an action, not a state) — the one
  *  list the parse accepts and the check's reply names. */
@@ -37,12 +47,16 @@ export type ProgramStatusKind = (typeof PROGRAM_STATUS_KINDS)[number];
 
 /** One record, as a terminal holds it. `id` is `null` for the root record;
  *  `kind` only ever accompanies `blocked`; `app` is what the report said,
- *  before inheritance (see {@link programStatusView}). */
+ *  before inheritance (see {@link programStatusView}); `progress` (0 to 100)
+ *  only ever accompanies `working` or `blocked`; `msg` is the program's one
+ *  line, already cleaned, never empty. */
 export interface ProgramStatusRecord {
   readonly id: string | null;
   readonly state: ProgramStatusState;
   readonly kind: ProgramStatusKind | null;
   readonly app: string | null;
+  readonly msg: string | null;
+  readonly progress: number | null;
 }
 
 /** One parsed report: set a record (replacing the one with its id), or clear
@@ -70,6 +84,11 @@ export const PROGRAM_STATUS_CHECK_REPLY = `\x1b]7501;?:states=${PROGRAM_STATUS_S
  *  recently goes. The protocol requires at least 64. */
 export const PROGRAM_STATUS_MAX_RECORDS = 64;
 
+/** The longest `msg` a record keeps, in code points (a longer one is cut,
+ *  ending with `…`). The protocol lets a terminal shorten it; this is one row's
+ *  line, the same length a program's notification body keeps. */
+export const PROGRAM_STATUS_MSG_MAX = 240;
+
 const STATES: ReadonlySet<string> = new Set(PROGRAM_STATUS_STATES);
 const KINDS: ReadonlySet<string> = new Set(PROGRAM_STATUS_KINDS);
 
@@ -77,6 +96,9 @@ const KEY = /^[a-z]+$/;
 const VALUE = /^[A-Za-z0-9_.,+/=-]*$/;
 const SEGMENT = /^[A-Za-z0-9_.+-]{1,32}$/;
 const APP = SEGMENT;
+/** `progress`: an integer from 0 to 100, written plainly — no sign, no
+ *  leading zero, no fraction. Anything else is treated as absent. */
+const PROGRESS = /^(?:100|[1-9]?[0-9])$/;
 
 /** `OSC 7501 ;` and the longest terminator, around the text a handler sees. */
 const SEQUENCE_OVERHEAD = "\x1b]7501;".length + "\x1b\\".length;
@@ -97,27 +119,28 @@ const byteLength = (s: string): number => encoder.encode(s).length;
 /** C0, DEL and C1 — never allowed in decoded `msg` or `title`. */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 
-/** True when a base64 free-text value is within its limits, decodes, and
- *  holds no control character. The decoded text is not kept. */
-function textIsValid(
+/** The decoded text of a base64 free-text value, or `null` when it breaks a
+ *  rule — over its limits, not base64, not UTF-8, or holding a control
+ *  character — and the whole report must be discarded. */
+function decodeText(
   value: string,
   [encoded, decoded]: readonly [number, number],
-): boolean {
-  if (value.length > encoded) return false;
+): string | null {
+  if (value.length > encoded) return null;
   let binary: string;
   try {
     binary = atob(value);
   } catch {
-    return false;
+    return null;
   }
-  if (binary.length > decoded) return false;
+  if (binary.length > decoded) return null;
   let text: string;
   try {
     text = utf8.decode(Uint8Array.from(binary, (c) => c.charCodeAt(0)));
   } catch {
-    return false;
+    return null;
   }
-  return !CONTROL.test(text);
+  return CONTROL.test(text) ? null : text;
 }
 
 /** An `id` value, or `undefined` when it does not fit the grammar (a report
@@ -145,9 +168,13 @@ export function parseProgramStatus(text: string): ProgramStatusMessage | null {
     if (!KEY.test(key) || !VALUE.test(value)) continue; // malformed pair
     pairs.set(key, value); // a repeated key: the last wins
   }
+  const texts = new Map<string, string>();
   for (const [key, limits] of Object.entries(TEXT_LIMITS)) {
     const value = pairs.get(key);
-    if (value !== undefined && !textIsValid(value, limits)) return null;
+    if (value === undefined) continue;
+    const text = decodeText(value, limits);
+    if (text === null) return null;
+    texts.set(key, text);
   }
   const state = pairs.get("state");
   if (state === undefined || (state !== "clear" && !STATES.has(state)))
@@ -167,9 +194,28 @@ export function parseProgramStatus(text: string): ProgramStatusMessage | null {
       : null;
   const rawApp = pairs.get("app");
   const app = rawApp !== undefined && APP.test(rawApp) ? rawApp : null;
+  const rawProgress = pairs.get("progress");
+  const progress =
+    (state === "working" || state === "blocked") &&
+    rawProgress !== undefined &&
+    PROGRESS.test(rawProgress)
+      ? Number(rawProgress)
+      : null;
+  const rawMsg = texts.get("msg");
+  const msg =
+    rawMsg === undefined
+      ? null
+      : cleanProgramText(rawMsg, PROGRAM_STATUS_MSG_MAX) || null;
   return {
     type: "set",
-    record: { id, state: state as ProgramStatusState, kind, app },
+    record: {
+      id,
+      state: state as ProgramStatusState,
+      kind,
+      app,
+      msg,
+      progress,
+    },
   };
 }
 

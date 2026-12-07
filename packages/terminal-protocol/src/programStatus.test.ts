@@ -6,6 +6,7 @@ import {
   onShellPrompt,
   PROGRAM_STATUS_CHECK_REPLY,
   PROGRAM_STATUS_MAX_RECORDS,
+  PROGRAM_STATUS_MSG_MAX,
   type ProgramStatusRecord,
   type ProgramStatusReport,
   parseProgramStatus,
@@ -33,6 +34,8 @@ const rec = (
   state,
   kind: null,
   app: null,
+  msg: null,
+  progress: null,
   ...extra,
 });
 
@@ -115,16 +118,69 @@ describe("parseProgramStatus", () => {
     expect(report("state=idle:app=a,b")).toEqual(rec("idle"));
   });
 
-  it("checks `msg` and `title`, then drops them", () => {
+  it("keeps `msg` as the program's line, and checks `title` and drops it", () => {
     const parsed = report(
       `state=blocked:kind=question:msg=${b64("Red or blue?")}:title=${b64("Ask")}`,
     );
-    expect(parsed).toEqual(rec("blocked", { kind: "question" }));
-    expect(JSON.stringify(parsed)).not.toContain("msg");
+    expect(parsed).toEqual(
+      rec("blocked", { kind: "question", msg: "Red or blue?" }),
+    );
+    expect(JSON.stringify(parsed)).not.toContain("Ask");
+  });
+
+  it("cleans `msg`: a direction override and a zero-width character go, spaces collapse", () => {
+    expect(
+      report(`state=done:msg=${b64("ok \u202Etxt.exe\u202C  zero\u200Bwidth ")}`),
+    ).toEqual(rec("done", { msg: "ok txt.exe zerowidth" }));
+  });
+
+  it("throws the whole report away for a C1 control or a newline in `msg`", () => {
+    expect(report(`state=blocked:msg=${b64("pay\u0085now")}`)).toBeNull();
+    expect(report(`state=blocked:msg=${b64("two\nlines")}`)).toBeNull();
+  });
+
+  it(`cuts \`msg\` at ${PROGRAM_STATUS_MSG_MAX} code points, ending with \`…\``, () => {
+    const whole = "é".repeat(PROGRAM_STATUS_MSG_MAX);
+    expect(report(`state=done:msg=${b64(whole)}`)).toEqual(
+      rec("done", { msg: whole }),
+    );
+    const cut = report(`state=done:msg=${b64(`${whole}é`)}`);
+    expect(cut).toEqual(
+      rec("done", { msg: `${"é".repeat(PROGRAM_STATUS_MSG_MAX - 1)}…` }),
+    );
+  });
+
+  it("reads an empty `msg`, or one with nothing left once cleaned, as none", () => {
+    expect(report("state=done:msg=")).toEqual(rec("done"));
+    expect(report(`state=done:msg=${b64("   ")}`)).toEqual(rec("done"));
+    expect(report(`state=done:msg=${b64("\u200B\u2066")}`)).toEqual(
+      rec("done"),
+    );
+  });
+
+  it("keeps `progress` beside `working` and `blocked` only", () => {
+    expect(report("state=working:progress=40")).toEqual(
+      rec("working", { progress: 40 }),
+    );
+    expect(report("state=blocked:kind=auth:progress=0")).toEqual(
+      rec("blocked", { kind: "auth", progress: 0 }),
+    );
+    expect(report("state=working:progress=100")).toEqual(
+      rec("working", { progress: 100 }),
+    );
+    for (const state of ["idle", "done", "error"] as const)
+      expect(report(`state=${state}:progress=40`)).toEqual(rec(state));
+  });
+
+  it("treats a `progress` out of range, or not a plain integer, as absent", () => {
+    for (const value of ["101", "-1", "abc", "4.5", "040", "+4", "1e2", ""])
+      expect(report(`state=working:progress=${value}`), value).toEqual(
+        rec("working"),
+      );
   });
 
   it("accepts base64 without its padding", () => {
-    expect(report("state=done:msg=aGk")).toEqual(rec("done"));
+    expect(report("state=done:msg=aGk")).toEqual(rec("done", { msg: "hi" }));
   });
 
   it("throws the whole report away for a bad `msg` or `title`", () => {

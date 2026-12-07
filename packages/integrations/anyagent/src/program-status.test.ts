@@ -39,6 +39,8 @@ const root = (
   state,
   kind: null,
   app: "test-agent",
+  msg: null,
+  progress: null,
   ...extra,
 });
 
@@ -130,6 +132,8 @@ describe("programStatusReading", () => {
           state: "blocked",
           kind: "permission",
           app: "test-agent",
+          msg: null,
+          progress: null,
         },
       ],
     ],
@@ -147,7 +151,7 @@ describe("programStatusReading", () => {
     const before = info("thinking");
     expect(
       reading.apply(before, [
-        { id: "task-1", state: "blocked", kind: "question", app: "test-agent" },
+        root("blocked", { id: "task-1", kind: "question" }),
         root("working"),
       ]),
     ).toBe(before);
