@@ -573,8 +573,8 @@ export function useCollectionDeltas<Name extends string, K, T>(
    *  fresh copy is dropped on the floor. Seeding from `msg.entries` would therefore
    *  hand a fold objects the store itself refused, and make what `init` receives
    *  depend on WHEN the fold registered — the store's values when late, the wire's
-   *  when alive across a reconnect. One answer instead: a fold is seeded with what
-   *  `byKey` reads, whichever frame put it there.
+   *  when alive across a reconnect. One answer instead: a fold is seeded with the
+   *  very objects `byKey` serves, whichever frame put them there.
    *
    *  Costs N pairs on a path that is already O(N) in the frame it just applied, and
    *  only when a fold is registered at all. */
@@ -594,35 +594,6 @@ export function useCollectionDeltas<Name extends string, K, T>(
     });
   }
 
-  /** Run `notify` inside a DRAFT WINDOW on the dictionary store — the frame
-   *  loop's seam for handing consumer code the frame it just applied.
-   *
-   *  A store serves a context-free reader the COMMITTED backing until the flush
-   *  ("it mutates at exactly one moment — the flush's commit",
-   *  `@solidjs/signals` 2.0.4 `dist/dev.js` :3744), which is why a fold `step`
-   *  reading `byKey` straight after {@link applyDelta} would see the previous
-   *  frame. Inside a setter the same read is served the STAGING instead
-   *  (`readSource` :5001: `inDraft` ⇒ the pending backing; `inDraft` :4938 is
-   *  per store FAMILY, so the public proxy answers from the staging exactly as
-   *  the draft does, and hands back the very proxy it serves afterwards).
-   *
-   *  The window WRITES nothing: opening it is its whole job. `held`, `heldOrder`
-   *  and `size` are already this frame's by the time it opens, so every way a
-   *  fold can ask — the frame argument, `byKey`, `keys()`,
-   *  {@link syntheticSnapshot} — answers with the same frame. A frame with no
-   *  registered fold opens no window: the setter call is the cost, and there is
-   *  nothing to tell.
-   *
-   *  It is a `setDict` call, so it carries that call's owned-scope refusal; the
-   *  frame loop runs on the subscription's fiber, never in an owned scope (which
-   *  is why registration-time seeding — in the CALLER's scope — opens no window
-   *  and needs none: nothing is staged there). */
-  function inFrameDraft(notify: () => void): void {
-    setDict(() => {
-      notify();
-    });
-  }
-
   // The fiber, the three signals and the teardown path are the shared seam; the ONE
   // thing this hook contributes is what a frame DOES. Its error is collection-wide
   // and TERMINAL (retry-fence exhaustion, or a declared failure) — the store and
@@ -631,16 +602,14 @@ export function useCollectionDeltas<Name extends string, K, T>(
   const state = createStreamLifecycle<CollectionDeltasMsg<K, T>>(
     options.source,
     {
-      // Assert keys → apply to the store → notify the folds, the last of them
-      // inside the frame's own store transaction. No reader ever observes a
-      // half-applied frame: the write is ONE staged transaction that lands
-      // whole on the flush, and `pending` clears after it.
+      // Assert keys → apply to the store → notify the folds. No reader ever
+      // observes a half-applied frame: the store and key-list writes are staged
+      // and land whole on the flush, and `pending` clears after it.
       //
-      // The folds are notified through {@link inFrameDraft}, so a `step` that
-      // reads `byKey` sees the frame it is applying rather than the one before
-      // it — the same frame `keys()` answers with and the same one a SEEDED
-      // fold is handed through {@link syntheticSnapshot}. One frame, one
-      // answer, whichever way a fold asks for it.
+      // What a fold is told about the frame comes from the plain authorities,
+      // never from the store: `step` is handed the frame, `init` the entries
+      // {@link syntheticSnapshot} rebuilds from `held`, and `keys()` answers from
+      // `heldOrder` — all three already this frame's before the flush.
       onFrame: (msg) => {
         if (msg.kind === "snapshot") {
           applySnapshot(msg.entries);
@@ -658,18 +627,11 @@ export function useCollectionDeltas<Name extends string, K, T>(
           const registered = [...folds];
           if (registered.length > 0) {
             const entries = syntheticSnapshot();
-            inFrameDraft(() => {
-              for (const slot of registered) slot.seed(entries);
-            });
+            for (const slot of registered) slot.seed(entries);
           }
         } else {
           applyDelta(msg);
-          const registered = [...folds];
-          if (registered.length > 0) {
-            inFrameDraft(() => {
-              for (const slot of registered) slot.step(msg);
-            });
-          }
+          for (const slot of [...folds]) slot.step(msg);
         }
       },
       onComplete: options.onComplete,
@@ -762,10 +724,10 @@ export function useCollectionDeltas<Name extends string, K, T>(
     const sk = String(key);
     if (!(sk in dict)) return undefined;
     // A per-key accessor over the shared store — reading `dict[sk]` in a tracking
-    // scope tracks only that leaf. Called from inside the frame's draft window
-    // ({@link inFrameDraft}, i.e. from a fold's `init`/`step`), the same read is
-    // served the frame being applied instead of the last flushed one, and the
-    // proxy it hands back is the one every other reader gets after the flush.
+    // scope tracks only that leaf. Like any store read it answers the last flushed
+    // frame: called from a fold's `init`/`step`, before the frame being applied
+    // has flushed, it reads the entry as it stood before that frame (and a key the
+    // frame added reads absent).
     // `error`/`pending`/`complete` are the single stream's, shared across keys.
     const read = (() => dict[sk]) as Subscription<T>;
     return Object.assign(read, state);
