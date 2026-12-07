@@ -122,6 +122,18 @@ Then(
 );
 
 Then(
+  "the program's tile border should say it needs you",
+  async function (this: KoluWorld) {
+    // The canvas tile's aura tier — painted from the same fold as the row.
+    await this.page
+      .locator(
+        `[data-terminal-id="${standInOf(this).id}"][data-aura="waiting-fresh"]`,
+      )
+      .waitFor({ state: "attached", timeout: POLL_TIMEOUT });
+  },
+);
+
+Then(
   "the program's dock row should not need you",
   async function (this: KoluWorld) {
     await this.page.waitForFunction(
@@ -174,33 +186,25 @@ Then(
 Then(
   "the repo header should count {int} needing you",
   async function (this: KoluWorld, expected: number) {
-    // The section header's needs-you capsule: the count beside the repo's
-    // name, read from the header that holds the name.
+    // The needs-you capsule on the header of the section that holds the
+    // program's row: 0 when the header shows none, `undefined` while the row
+    // is in no section yet.
     await pollFor({
       observe: () =>
-        this.page.evaluate(() =>
-          Array.from(
-            document.querySelectorAll('[data-testid="dock-section-name"]'),
-          ).map((name) => {
-            let header: Element | null = name.parentElement;
-            while (
-              header !== null &&
-              header.querySelector('[data-testid="attention-triplet"]') ===
-                null &&
-              header.parentElement !== null &&
-              !header.matches('[data-testid="dock-row"]')
-            )
-              header = header.parentElement;
-            const capsule = header?.querySelector(
-              '[data-testid="attention-asking"]',
-            );
-            return capsule ? Number(capsule.textContent?.trim()) : 0;
-          }),
-        ),
-      isDone: (counts) => counts.reduce((a, b) => a + b, 0) === expected,
-      onTimeout: (counts, ms) =>
+        this.page.evaluate((rowSel: string) => {
+          const section = document
+            .querySelector(rowSel)
+            ?.closest('[data-testid="dock-section"]');
+          if (!section) return undefined;
+          const capsule = section.querySelector(
+            '[data-testid="dock-section-header"] [data-testid="attention-asking"]',
+          );
+          return capsule ? Number(capsule.textContent?.trim()) : 0;
+        }, rowOf(this)),
+      isDone: (count) => count === expected,
+      onTimeout: (count, ms) =>
         new Error(
-          `after ${ms}ms the repo headers counted ${JSON.stringify(counts)} needing you, wanted ${expected}`,
+          `after ${ms}ms the program's repo header counted ${String(count)} needing you, wanted ${expected}`,
         ),
       timeoutMs: POLL_TIMEOUT,
     });

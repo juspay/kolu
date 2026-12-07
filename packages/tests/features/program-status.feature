@@ -17,6 +17,7 @@ Feature: Status from any program
   Scenario: A blocked program needs you, with its words cleaned and its progress
     When the program reports "blocked"
     Then the program's dock row should need you
+    And the program's tile border should say it needs you
     And the dock needs-you strip should show 1 entry
     And the repo header should count 1 needing you
     And the program's dock row should say "deploy · Blocked 60%, asks permission · Apply 3 to add?"
