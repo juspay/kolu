@@ -64,7 +64,6 @@ export {
 } from "./rowIdentity.ts";
 export { type DockRowFacts, dockRowFacts } from "./rowFacts.ts";
 export {
-  programStateLabels,
   programStateWords,
   type RowSubline,
   rowSubline,

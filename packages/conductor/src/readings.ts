@@ -28,7 +28,12 @@
  * decided against exists on no other arm of that type.
  */
 
-import { frameByClass, frameClassOf } from "@kolu/padi-client/attention";
+import {
+  frameByClass,
+  frameClassOf,
+  type ProgramState,
+  programStatesOf,
+} from "@kolu/padi-client/attention";
 import type { PadiTerminal, PadiUrgency } from "@kolu/padi-client/surface";
 // The one fold that says what an agent STATE means — the same vocabulary the
 // dock and every wait read, so the two presence readings below are padi's word
@@ -61,7 +66,7 @@ const isWakeProgramState = Schema.is(ConductorWakeProgramStateSchema);
  *  record that lags the lists gives none, and the wake then makes no claim
  *  about a name. */
 const wakeProgramOf = (
-  state: PadiUrgency["programs"][number]["state"] | undefined,
+  state: ProgramState | undefined,
   live: Extract<PadiTerminal, { state: "active" }> | undefined,
 ): ConductorWakeProgram | null =>
   state !== undefined && isWakeProgramState(state)
@@ -374,7 +379,7 @@ export const readingsOf = (view: HostView): ReadonlyArray<WatchObservation> => {
   // take and no level below asks about.
   const frame = { byClass: frameByClass(urgency), liveIds: [] };
   // Which listed terminals a PROGRAM put in the lists, in the same value.
-  const programStates = new Map(urgency.programs.map((p) => [p.id, p.state]));
+  const programStates = programStatesOf(urgency);
   const seen: Array<WatchObservation> = [];
   for (const id of view.watched) {
     const record = records.get(id);

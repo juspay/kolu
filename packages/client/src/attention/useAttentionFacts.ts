@@ -55,13 +55,14 @@ import { hostKeys, interpretClientError, padiMap } from "../wire";
 import {
   emptyByClass,
   type FrameClass,
+  type ProgramState,
+  programStatesOf,
   type TerminalAttention,
   urgencyListOf,
 } from "@kolu/padi-client/attention";
 import {
   dropHostLease,
   leaseHost,
-  type ProgramState,
   terminalAttention,
   terminalClass,
   setHostMarked,
@@ -167,7 +168,7 @@ export const useAttentionFacts = createSharedRoot(() => {
         ): ReadonlyMap<TerminalId, ProgramState> => {
           const value = urgency();
           if (value?.settled !== true) return previous;
-          return new Map(value.programs.map((p) => [p.id, p.state]));
+          return programStatesOf(value);
         },
         { name: "attentionFacts.programStates" },
       );

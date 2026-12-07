@@ -24,12 +24,10 @@ import {
   type HostAttentionFrame,
   hostActiveIds,
   frameClassOf,
+  type ProgramState,
   type TerminalAttention,
 } from "@kolu/padi-client/attention";
-import type {
-  PadiProgramNotification,
-  PadiUrgency,
-} from "@kolu/padi-client/surface";
+import type { PadiProgramNotification } from "@kolu/padi-client/surface";
 import type { AttentionClass, TerminalId } from "kolu-common/surface";
 import { createStore } from "solid-js";
 
@@ -128,9 +126,6 @@ interface HostLease {
    *  `useAttentionFacts`' per-host root. */
   programStates?: () => ReadonlyMap<TerminalId, ProgramState>;
 }
-
-/** A state a program reports (OSC 7501), as the urgency cell carries it. */
-export type ProgramState = PadiUrgency["programs"][number]["state"];
 
 const NO_PROGRAM_STATES: ReadonlyMap<TerminalId, ProgramState> = new Map();
 

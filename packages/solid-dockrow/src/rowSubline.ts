@@ -46,10 +46,11 @@ export const stateLabels: Record<AgentInfo["state"], string> = {
   prompted: "Working",
 };
 
-/** kolu's word for each state a PROGRAM reports — the one record, keyed by
- *  the protocol's states, that every surface naming a program's state reads.
- *  `error` is said as a person would: the program failed. */
-export const programStateLabels: Record<TerminalProgram["state"], string> = {
+/** kolu's word for each state a PROGRAM reports, keyed by the protocol's
+ *  states — read through {@link programStateWords}, the one wording every
+ *  surface naming a program's state uses. `error` is said as a person would:
+ *  the program failed. */
+const programStateLabels: Record<TerminalProgram["state"], string> = {
   idle: "Idle",
   working: "Working",
   done: "Done",
