@@ -65,6 +65,9 @@ const here = (state: string): FleetTerminalStanding => ({
   meta: {
     state: "active",
     agent: null,
+    // The daemon's contract now carries a reporting program on every record;
+    // none is reporting here.
+    program: null,
     foreground: { name: state },
     pr: { kind: "absent" },
   } as never,
@@ -76,6 +79,7 @@ const here = (state: string): FleetTerminalStanding => ({
 interface Row {
   readonly state: string;
   readonly agent: null;
+  readonly program: null;
   readonly foreground: { readonly name: string };
   readonly pr: { readonly kind: string };
 }
@@ -83,6 +87,7 @@ interface Row {
 const row = (state: string): Row => ({
   state: "active",
   agent: null,
+  program: null,
   foreground: { name: state },
   pr: { kind: "absent" },
 });

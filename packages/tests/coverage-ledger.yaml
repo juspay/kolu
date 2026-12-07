@@ -5825,3 +5825,16 @@ retirements:
       file: packages/tests/features/conductor-work.feature
       symbol: "Scenario: A work's terminals are icons on its card, and Look works from there"
       test: The same shut work and the same Look window, now opened by pressing the terminal's icon on the card.
+  - id: revise-85f8750649f9d5c1af36
+    revisionId: revision-85f8750649f9d5c1af36
+    action: revised
+    status: landed
+    promise: A work in review sits in the Review column, and the sidebar says so
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-7e5f3852aa5c5e28635e]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A work in review sits in the Review column, and the sidebar says so"
+      test: The same scenario, now starting the planner's agent so the line reads In review rather than Nobody working.
