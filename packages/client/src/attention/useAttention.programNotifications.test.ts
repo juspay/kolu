@@ -95,13 +95,14 @@ const bellAt = (at: number): PadiProgramNotification => ({
 });
 
 /** A host's urgency frame with nothing in it — the mirror's other cell. */
-const EMPTY_URGENCY = {
+const EMPTY_URGENCY: PadiUrgency = {
   awaitingIds: [],
   workingIds: [],
   lingerIds: [],
   finishedIds: [],
+  programs: [],
   settled: true,
-} as unknown as PadiUrgency;
+};
 
 let chimes: MockInstance;
 let dispose: (() => void) | undefined;

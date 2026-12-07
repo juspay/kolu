@@ -107,6 +107,7 @@ describe("finishQuiet + recomputeUrgency (EF2 sticky-per-episode)", () => {
       finishedIds: [],
       workingIds: [],
       lingerIds: [A],
+      programs: [],
       settled: true,
     });
 
@@ -116,6 +117,7 @@ describe("finishQuiet + recomputeUrgency (EF2 sticky-per-episode)", () => {
       finishedIds: [A],
       workingIds: [],
       lingerIds: [],
+      programs: [],
       settled: true,
     });
     expect(finish.stickySnapshot()).toEqual([A]);
@@ -159,6 +161,7 @@ describe("finishQuiet + recomputeUrgency (EF2 sticky-per-episode)", () => {
       finishedIds: [A],
       workingIds: [B],
       lingerIds: [],
+      programs: [],
       settled: true,
     });
     expect(finish.stickySnapshot()).toEqual([A]);
@@ -227,6 +230,7 @@ describe("finishQuiet + recomputeUrgency (EF2 sticky-per-episode)", () => {
       finishedIds: [],
       workingIds: [A],
       lingerIds: [],
+      programs: [],
       settled: true,
     });
     expect(finish.episodeSnapshot()).toEqual([]);
@@ -297,6 +301,7 @@ describe("finishQuiet + recomputeUrgency (EF2 sticky-per-episode)", () => {
       finishedIds: [],
       workingIds: [],
       lingerIds: [A],
+      programs: [],
       settled: true,
     });
     vi.advanceTimersByTime(QUIET);
@@ -318,6 +323,7 @@ describe("finishQuiet + recomputeUrgency (EF2 sticky-per-episode)", () => {
       finishedIds: [],
       workingIds: [],
       lingerIds: [],
+      programs: [],
       settled: true,
     });
 
@@ -326,6 +332,7 @@ describe("finishQuiet + recomputeUrgency (EF2 sticky-per-episode)", () => {
       finishedIds: [],
       workingIds: [],
       lingerIds: [A],
+      programs: [],
       settled: true,
     });
     vi.advanceTimersByTime(QUIET);
@@ -347,6 +354,7 @@ const QUIET_URGENCY = {
   finishedIds: [],
   workingIds: [],
   lingerIds: [],
+  programs: [],
   settled: true,
 };
 
