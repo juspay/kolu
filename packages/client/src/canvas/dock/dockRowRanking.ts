@@ -203,18 +203,23 @@ type ShellSubDockOrderBucket = Extract<
   SubDockOrderBucket,
   "idle" | "none" | "sleeping"
 >;
-type AgentSubDockOrderBucket = Exclude<SubDockOrderBucket, "none" | "sleeping">;
+type ReportingSubDockOrderBucket = Exclude<
+  SubDockOrderBucket,
+  "none" | "sleeping"
+>;
 
-/** Kind tags the order-bucket arm once while ranking. Paint/pip/unread ride the
- * shared fold on every surface — never re-gated by kind at the render site. */
+/** Kind tags the order-bucket arm once while ranking: a `shell` split is quiet
+ *  by construction, a `reporting` one has an agent, or a program reporting its
+ *  status, that can rank it awaiting or working. Paint/pip/unread ride the
+ *  shared fold on every surface — never re-gated by kind at the render site. */
 type SubDockRow =
   | (SubDockRowCore & {
       kind: "shell";
       bucket: ShellSubDockOrderBucket;
     })
   | (SubDockRowCore & {
-      kind: "agent";
-      bucket: AgentSubDockOrderBucket;
+      kind: "reporting";
+      bucket: ReportingSubDockOrderBucket;
     });
 
 export type RankedDockRow = DockRowCore & {
@@ -526,8 +531,9 @@ export function needsYouEntries(row: RankedDockRow): NeedsYouEntry[] {
 }
 
 /** One split's entry. A sub-entry shares its parent's activity window fate, so
- *  it is never independently parked. Agent urgency buckets the entry; an
- *  agentless split naturally falls into the quiet tail. */
+ *  it is never independently parked. Agent urgency — or, with no agent, the
+ *  reporting program's — buckets the entry; a split with neither naturally
+ *  falls into the quiet tail. */
 function rankSubRow(
   id: TerminalId,
   parentId: TerminalId,
@@ -551,8 +557,8 @@ function rankSubRow(
     pip: paintDockRow(meta, klass, false),
     asking: klass === "asking",
   };
-  const agent = activeArm(meta)?.agent;
-  if (!agent) {
+  const live = activeArm(meta);
+  if (!live?.agent && !live?.program) {
     return match(bucket)
       .with(P.union("idle", "none", "sleeping"), (shellBucket) => ({
         ...core,
@@ -561,20 +567,20 @@ function rankSubRow(
       }))
       .with(P.union("awaiting", "working"), (invalidBucket) => {
         throw new Error(
-          `rankDockRows: agentless split ${id} classified as ${invalidBucket}`,
+          `rankDockRows: quiet split ${id} classified as ${invalidBucket}`,
         );
       })
       .exhaustive();
   }
   return match(bucket)
-    .with(P.union("awaiting", "working", "idle"), (agentBucket) => ({
+    .with(P.union("awaiting", "working", "idle"), (reportingBucket) => ({
       ...core,
-      kind: "agent" as const,
-      bucket: agentBucket,
+      kind: "reporting" as const,
+      bucket: reportingBucket,
     }))
     .with(P.union("none", "sleeping"), (invalidBucket) => {
       throw new Error(
-        `rankDockRows: agent split ${id} classified as ${invalidBucket}`,
+        `rankDockRows: reporting split ${id} classified as ${invalidBucket}`,
       );
     })
     .exhaustive();

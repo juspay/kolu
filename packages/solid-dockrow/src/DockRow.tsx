@@ -317,16 +317,17 @@ export const DockRow: Component<DockRowProps> = (props) => {
           {(line) => (
             <span
               data-testid={
-                props.subline.fromAgent
+                props.subline.reported
                   ? props.testIds?.agentSubline
                   : props.testIds?.quietSubline
               }
               // The shared subline hook every row surface carries, so the
               // blocked-row colour rule is ONE selector instead of an
               // enumeration of test ids per surface — the same enumeration that
-              // silently left a row type out of the wash. Set only on the AGENT
-              // subline: a quiet foreground line does not speak needs-you.
-              data-dock-subline={props.subline.fromAgent ? "" : undefined}
+              // silently left a row type out of the wash. Set only on REPORTED
+              // words — an agent's or a program's line about itself: a quiet
+              // foreground line does not speak needs-you.
+              data-dock-subline={props.subline.reported ? "" : undefined}
               class={`font-mono ${s().textSubline} leading-snug text-fg-3 truncate min-w-0`}
               title={line()}
             >

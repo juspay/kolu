@@ -23,6 +23,7 @@ import {
   LOCAL_LOCATION,
 } from "@kolu/padi-client/vocab";
 import { type AgentPresence, agentPresence } from "kolu-agents/vocab";
+import type { TerminalProgram } from "@kolu/terminal-vocab/schema";
 import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import {
@@ -56,6 +57,8 @@ interface Over {
   /** Where git says the terminal is: the top folder of its worktree, and the
    *  directory the reading was asked about. */
   inRepo?: { top: string; at: string };
+  /** A program that is not an agent, reporting its status (OSC 7501). */
+  program?: TerminalProgram;
 }
 
 /** One record, the way padi composes one: the authored half (where it is, what
@@ -128,7 +131,7 @@ const record = (over: Over): PadiTerminal =>
           ? null
           : { name: "bash", title: null, shell: over.shellInFront },
       ports: { status: "unknown" },
-      program: null,
+      program: over.program ?? null,
     },
   );
 
@@ -191,6 +194,44 @@ describe("what a terminal is called", () => {
     // that made something up would overwrite it.
     expect(recordName(record({}))).toBe("");
     expect(recordName(undefined)).toBe("");
+  });
+});
+
+describe("a member terminal whose program, not an agent, reports", () => {
+  const program = (state: TerminalProgram["state"]): TerminalProgram => ({
+    state,
+    kind: null,
+    name: "deploy",
+    msg: null,
+    progress: null,
+  });
+
+  it("reads as asking when padi's fold puts it in the asking list, with no agent named", () => {
+    const seen = readingsOf(
+      reading({
+        watched: [SPLIT],
+        urgency: { awaitingIds: [SPLIT] },
+        records: { [SPLIT]: { program: program("error") } },
+      }),
+    );
+    expect(seen.map((one) => [one.level, one.agent])).toEqual([
+      ["asking", null],
+    ]);
+  });
+
+  it("reads as stopped from the finished list, and working from the working list", () => {
+    expect(
+      readingsOf(
+        reading({
+          watched: [SPLIT, PLANNER],
+          urgency: { finishedIds: [SPLIT], workingIds: [PLANNER] },
+          records: {
+            [SPLIT]: { program: program("done") },
+            [PLANNER]: { program: program("working") },
+          },
+        }),
+      ).map((one) => one.level),
+    ).toEqual(["stopped", "working"]);
   });
 });
 

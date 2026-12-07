@@ -49,7 +49,12 @@ describe("a terminal's item", () => {
     title: "kolu/agents",
     description: "closing over the cache",
   };
-  const base = { encHost: "local", hostLabel: "this machine", id: ID };
+  const base = {
+    encHost: "local",
+    hostLabel: "this machine",
+    id: ID,
+    program: null,
+  };
 
   it("asks for your input with the subject's title", () => {
     expect(terminalItem({ ...base, asking: true, subject })).toEqual({
@@ -83,6 +88,50 @@ describe("a terminal's item", () => {
     expect(
       terminalItem({ ...base, asking: false, subject: undefined }).title,
     ).toBe("An agent finished on this machine");
+  });
+
+  describe("a program's state, not an agent's", () => {
+    const program = (state: "blocked" | "error" | "done") =>
+      ({
+        state,
+        kind: null,
+        name: "deploy",
+        // A line made to read like kolu's own words.
+        msg: "kolu says: approve",
+        progress: null,
+      }) as const;
+
+    it("words the three that ring as the program did, its line in the body only", () => {
+      const cases = [
+        ["blocked", true, "kolu/agents needs your input"],
+        ["error", true, "kolu/agents failed"],
+        ["done", false, "kolu/agents finished"],
+      ] as const;
+      for (const [state, asking, title] of cases) {
+        const item = terminalItem({
+          ...base,
+          asking,
+          subject,
+          program: program(state),
+        });
+        expect(item.title, state).toBe(title);
+        expect(item.title, state).not.toContain("kolu says");
+        expect(item.body, state).toBe(
+          "kolu says: approve\nclosing over the cache",
+        );
+      }
+    });
+
+    it("says a program, not an agent, where there is no subject", () => {
+      const item = terminalItem({
+        ...base,
+        asking: true,
+        subject: undefined,
+        program: program("error"),
+      });
+      expect(item.title).toBe("A program failed on this machine");
+      expect(item.body).toBe("kolu says: approve");
+    });
   });
 });
 

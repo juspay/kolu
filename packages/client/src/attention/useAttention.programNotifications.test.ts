@@ -133,6 +133,7 @@ function mount(hosts: () => unknown[]): void {
       activeSubject: () => ({ title: "t", description: undefined }),
       terminalIds: () => [],
       activeAgentState: () => undefined,
+      activeProgram: () => null,
     });
     return disposeRoot;
   });

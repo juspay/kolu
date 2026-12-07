@@ -64,6 +64,7 @@ import {
   type TerminalId,
 } from "kolu-common/surface";
 import "kolu-common/test-hooks";
+import type { TerminalProgram } from "@kolu/terminal-vocab/schema";
 import { fleetTerminalRef, splitFleetTerminalRef } from "kolu-mcp/fleetRef";
 import { Effect, Semaphore } from "effect";
 import {
@@ -169,6 +170,9 @@ export interface AttentionDeps {
   terminalIds: () => TerminalId[];
   /** The active host's live agent state for a terminal (simulate asking-ness). */
   activeAgentState: (id: TerminalId) => AgentInfo["state"] | undefined;
+  /** The program reporting its status in an active-host terminal (no agent
+   *  there), or `null` — so its alert says what the PROGRAM did. */
+  activeProgram: (id: TerminalId) => TerminalProgram | null;
 }
 
 export function useAttention(deps: AttentionDeps): {
@@ -353,10 +357,12 @@ export function useAttention(deps: AttentionDeps): {
       // caller-supplied dep that reads that host's terminal store: its throw
       // costs one terminal its rich copy, never this host's whole feed.
       const subjects = new Map<TerminalId, TerminalSubject>();
+      const programs = new Map<TerminalId, TerminalProgram | null>();
       if (active)
         for (const id of ids) {
           try {
             subjects.set(id, deps.activeSubject(id));
+            programs.set(id, deps.activeProgram(id));
           } catch (err) {
             console.error("useAttention: reading a subject failed", err);
           }
@@ -389,6 +395,7 @@ export function useAttention(deps: AttentionDeps): {
                   id,
                   asking,
                   subject: subjects.get(id),
+                  program: programs.get(id) ?? null,
                 })
               : null,
             alertsEnabled: alerts,
