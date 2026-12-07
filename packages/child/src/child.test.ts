@@ -8,7 +8,6 @@
  * gone. Both are asserted here, against processes this host actually starts.
  */
 
-import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { expect, test, vi } from "vitest";
@@ -234,7 +233,7 @@ test("a process group ends when the process that started it is killed outright",
   // test holds the read end, so the pipe ends only once EVERY writer is gone:
   // the spawner, and the member it left behind.
   const childTs = new URL("./child.ts", import.meta.url).href;
-  const spawner = spawn(
+  const spawner = start(
     process.execPath,
     [
       "--input-type=module",
@@ -247,7 +246,6 @@ test("a process group ends when the process that started it is killed outright",
     ],
     { stdio: ["ignore", "pipe", "inherit"] },
   );
-  const ended = once(spawner.stdout!, "end");
   const [line] = (await once(
     createInterface({ input: spawner.stdout! }),
     "line",
@@ -257,18 +255,15 @@ test("a process group ends when the process that started it is killed outright",
 
   // SIGKILL: no handler, no `exit` listener, no clean-up of its own runs.
   spawner.kill("SIGKILL");
-  // The awaited signal is the pipe's end. The clock is only a hang detector,
-  // so a broken tie fails here — and ends the member it left — instead of
-  // timing the whole test out with a stray process behind it.
-  const verdict = await Promise.race([
-    ended.then(() => "member gone" as const),
-    new Promise<"member still running">((resolve) =>
-      setTimeout(() => resolve("member still running"), 10_000).unref(),
-    ),
-  ]);
-  // Still running means still alive, so its pid is still its own to end.
-  if (verdict === "member still running") process.kill(member, "SIGKILL");
-  expect(verdict).toBe("member gone");
+  // `closed` is the spawner gone AND its stdout drained — and that pipe ends
+  // only once the member is gone too. `wait`'s clock is only the hang detector:
+  // a broken tie throws here, after ending the member it left behind.
+  try {
+    await spawner.wait(10_000, "the spawner's group outlived it");
+  } catch (cause) {
+    process.kill(member, "SIGKILL");
+    throw cause;
+  }
 });
 
 test("process groups stop descendants that ignore SIGTERM", async () => {
