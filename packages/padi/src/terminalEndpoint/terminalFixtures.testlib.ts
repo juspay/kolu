@@ -74,6 +74,7 @@ function activeSnapshot(): TerminalSnapshot {
     agent: null,
     foreground: null,
     ports: { status: "unknown" },
+    program: null,
   };
 }
 

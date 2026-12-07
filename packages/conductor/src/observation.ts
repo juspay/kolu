@@ -14,7 +14,10 @@
  * (a timeline event).
  */
 
-import type { ConductorReadingLevel } from "kolu-common/conductor";
+import type {
+  ConductorReadingLevel,
+  ConductorWakeProgram,
+} from "kolu-common/conductor";
 import type { CheckHead, MergeState, WorkId } from "kolu-work";
 
 /** What a terminal is doing, as the watcher reads it off its host.
@@ -161,6 +164,12 @@ export interface WatchObservation {
   readonly hostName: string;
   readonly name: string;
   readonly agent: string | null;
+  /** The PROGRAM that is not an agent whose report filed this terminal under
+   *  asking or finished — its name and the state that put it there — or
+   *  `null`: an agent's terminal, a program that is working or idle, or no
+   *  report at all. A wake an `asking` or `stopped` reading rings carries it,
+   *  so the Conductor is told a program reported, not that an agent asked. */
+  readonly program: ConductorWakeProgram | null;
   readonly level: WatchLevel;
   /** Whether padi's foreground process IS the terminal's own shell — an idle
    *  prompt with nothing running in front of it. `null` when the reading has

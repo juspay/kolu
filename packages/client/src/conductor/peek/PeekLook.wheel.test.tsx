@@ -212,6 +212,7 @@ vi.mock("../../palette/fleetTerminals", () => ({
       themeName: "Tomorrow Night",
       foreground: null,
       agent: null,
+      program: null,
     },
   }),
 }));

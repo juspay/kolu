@@ -80,6 +80,7 @@ const QUIET: PadiUrgency = {
   workingIds: [],
   lingerIds: [],
   settled: true,
+  programs: [],
 };
 
 /** A value that can be read now and re-read on every change — padi's own
@@ -151,6 +152,7 @@ const record = (over: { parentId?: string; intent?: string }): PadiTerminal =>
       agent: null,
       foreground: null,
       ports: { status: "unknown" },
+      program: null,
     },
   );
 

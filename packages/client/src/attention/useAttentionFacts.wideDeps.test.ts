@@ -64,6 +64,7 @@ const urgencyOf = (over: {
     workingIds: over.working ?? [],
     lingerIds: over.linger ?? [],
     finishedIds: over.finished ?? [],
+    programs: [],
     settled: over.settled ?? true,
   }) as unknown as PadiUrgency;
 

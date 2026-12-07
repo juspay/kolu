@@ -1453,8 +1453,9 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
       },
     );
     // The terminal's Program Status records (OSC 7501), the whole set per
-    // frame. A SENSOR: only an adapter's pure `programStatus.apply` reads it,
-    // to change the state a tile shows. A detector whose adapter reads it says
+    // frame. A SENSOR: an adapter's pure `programStatus.apply` reads it, to
+    // change the state a tile shows, and the program sensor reads it for a
+    // program that is not an agent. A detector whose adapter reads it says
     // its first pass only once it holds the first frame, so a tap that fails is
     // said loudly here and the terminal is marked read, as the foreground
     // tap's failure does: never held unread for good.

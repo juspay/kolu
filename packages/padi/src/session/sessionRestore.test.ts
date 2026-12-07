@@ -629,6 +629,7 @@ describe("restoreSession — parked→active restore (the W1.R6 gate)", () => {
         agent: null,
         foreground: null,
         ports: { status: "unknown" },
+        program: null,
       },
       handle: {} as ActiveTerminalProcess["handle"],
     };
@@ -930,6 +931,7 @@ describe("settleRestoreRespawns — independent per-spawn settlement (F2 / F3 / 
       agent: null,
       foreground: null,
       ports: { status: "unknown" },
+      program: null,
     },
     handle: {} as ActiveTerminalProcess["handle"],
   });
@@ -1092,6 +1094,7 @@ describe("persistSettledRestoreSnapshot — post-settle persistence (F5)", () =>
       agent: null,
       foreground: null,
       ports: { status: "unknown" },
+      program: null,
     },
     handle: {} as ActiveTerminalProcess["handle"],
   });

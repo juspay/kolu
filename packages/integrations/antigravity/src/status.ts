@@ -26,7 +26,7 @@ import type { ProgramStatusRecord } from "@kolu/terminal-protocol/programStatus"
 import type { AntigravityInfo } from "./schemas.ts";
 
 /** The `app` value `agy` puts on its reports. */
-const ANTIGRAVITY_STATUS_APP = "antigravity";
+export const ANTIGRAVITY_STATUS_APP = "antigravity";
 
 /** The tile's state from the transcript's `info` and the terminal's records.
  *  Returns `info` itself when the records change nothing. */

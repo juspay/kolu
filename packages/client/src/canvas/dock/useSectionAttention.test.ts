@@ -28,7 +28,7 @@ const parent: RankedDockRow = {
     {
       id: agentId,
       parentId: shellId,
-      kind: "agent",
+      kind: "reporting",
       bucket: "working",
       pip: "working",
       asking: false,

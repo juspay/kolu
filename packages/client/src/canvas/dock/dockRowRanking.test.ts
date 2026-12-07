@@ -15,11 +15,13 @@ import { describe, expect, it } from "vitest";
 import { isStale } from "../../terminal/staleness";
 import type { PaneNode } from "../../terminal/terminalTree";
 import { paintBucket } from "../dockModel";
+import type { TerminalProgram } from "@kolu/terminal-vocab/schema";
 import {
   type DockRowBucket,
   rankDockRows,
   rowRecencyAt,
 } from "./dockRowRanking";
+import { buildDockTree } from "./dockTree";
 
 /** Which shared urgency class each of the dock's three AGENT-STATE buckets IS.
  *
@@ -66,6 +68,7 @@ function makeMeta(overrides: Partial<ActiveTerminal> = {}): ActiveTerminal {
     agent: null,
     foreground: null,
     ports: { status: "unknown" },
+    program: null,
     lastActivityAt: null,
     promptedAt: null,
     ...overrides,
@@ -106,7 +109,10 @@ function pip(meta: TerminalMetadata, stale: boolean): DockRowBucket {
 function classOfMeta(
   getMeta: (id: TerminalId) => TerminalMetadata | undefined,
 ): (id: TerminalId) => AttentionClass {
-  return (id) => attentionClass(activeArm(getMeta(id))?.agent, false);
+  return (id) => {
+    const live = activeArm(getMeta(id));
+    return attentionClass(live?.agent, false, live?.program);
+  };
 }
 
 function rankOne(meta: TerminalMetadata, stale: boolean) {
@@ -357,7 +363,7 @@ describe("dock ⇄ agentProjection urgency parity (the cross-consumer differenti
         `an agent state must not route to the dock's own tail — got "${emitted}"`,
       ).toBe(true);
       expect(BUCKET_URGENCY[emitted as keyof typeof BUCKET_URGENCY]).toBe(
-        agentUrgency(makeAgent(state)),
+        agentUrgency(makeAgent(state), null),
       );
     });
   }
@@ -479,7 +485,7 @@ describe("rankDockRows — split sub-entries", () => {
 
   it("classifies agent-bearing splits once for paint and attention consumers", () => {
     const sub = rank([AGENT_SPLIT])[0]?.subRows[0];
-    expect(sub?.kind).toBe("agent");
+    expect(sub?.kind).toBe("reporting");
     expect(sub).toMatchObject({ pip: "working" });
   });
 
@@ -554,5 +560,76 @@ describe("rankDockRows — split sub-entries", () => {
       ]);
       expect(rows[0]?.subRows).toEqual([]);
     });
+  });
+});
+
+describe("a program that is not an agent, on the dock", () => {
+  const program = (state: TerminalProgram["state"]): TerminalProgram => ({
+    state,
+    kind: null,
+    name: "deploy",
+    msg: null,
+    progress: null,
+  });
+  const STATES: readonly TerminalProgram["state"][] = [
+    "idle",
+    "working",
+    "done",
+    "blocked",
+    "error",
+  ];
+
+  it("buckets each program state where its attention class ranks", () => {
+    // The order bucket and the class read the same fold: a blocked or failed
+    // program is `awaiting`, a working one `working`, the rest `idle`.
+    const ORDER_OF_CLASS: Record<AttentionClass, DockRowBucket> = {
+      asking: "awaiting",
+      working: "working",
+      linger: "idle",
+      finished: "idle",
+      idle: "idle",
+    };
+    for (const state of STATES) {
+      const meta = makeMeta({ program: program(state) });
+      expect(bucket(meta, false), state).toBe(
+        ORDER_OF_CLASS[attentionClass(null, false, program(state))],
+      );
+      expect(BUCKET_URGENCY[bucket(meta, false) as "idle"], state).toBe(
+        agentUrgency(null, program(state)),
+      );
+    }
+  });
+
+  it("puts a blocked program and a failed program in the strip, each with its tile, and a blocked split's too", () => {
+    const BLOCKED = "prog-blocked" as TerminalId;
+    const FAILED = "prog-failed" as TerminalId;
+    const PARENT = "shell-parent" as TerminalId;
+    const SPLIT = "prog-split" as TerminalId;
+    const metas: Record<string, TerminalMetadata> = {
+      [BLOCKED]: makeMeta({ program: program("blocked") }),
+      [FAILED]: makeMeta({ program: program("error") }),
+      [PARENT]: makeMeta({ lastActivityAt: 5 }),
+      [SPLIT]: makeMeta({ program: program("blocked") }),
+    };
+    const getMeta = (id: TerminalId) => metas[id as string];
+    const ranked = rankDockRows(
+      [BLOCKED, FAILED, PARENT],
+      getMeta,
+      () => false,
+      classOfMeta(getMeta),
+      (id) => (id === PARENT ? [{ id: SPLIT, children: [] }] : []),
+    );
+    const tree = buildDockTree(
+      ranked,
+      () => ({ group: "repo", color: "#aaa", label: "main" }),
+      false,
+    );
+    expect(
+      tree.needsYou.map((e) => [e.tile.id, e.blocked.id] as const),
+    ).toEqual([
+      [BLOCKED, BLOCKED],
+      [FAILED, FAILED],
+      [PARENT, SPLIT],
+    ]);
   });
 });

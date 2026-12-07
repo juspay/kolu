@@ -158,6 +158,7 @@ const urgencyOf = (workingIds: readonly TerminalId[]): PadiUrgency =>
     workingIds: [...workingIds],
     lingerIds: [],
     finishedIds: [],
+    programs: [],
     settled: true,
   }) as unknown as PadiUrgency;
 

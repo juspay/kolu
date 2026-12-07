@@ -38,7 +38,7 @@ knows nothing about shell-environment preparation: callers hand it a ready
 | cwd            | OSC 7 `file://` reports         | `subscribeCwd` / `getCwd` |
 | title          | OSC 0/2 title changes           | `subscribeTitle` / `getTitle` |
 | command-run    | OSC 633 ; E ; `<cmd>` preexec — a SENSOR; never replayed | `subscribeCommandRun` (retained replay + live marks) |
-| program status | OSC 7501 reports ([Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status)), kept per terminal by `@kolu/terminal-protocol` `programStatus` — a report replaces its record, OSC 133 `A` drops `working`/`blocked`, RIS empties the set. A support check (`OSC 7501 ; ?`) is answered at once with fixed bytes, like XTVERSION. `msg`/`title` never leave the parser. | `subscribeProgramStatus` · `programStatus` stream (current set first, the whole set per change) |
+| program status | OSC 7501 reports ([Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status)), kept per terminal by `@kolu/terminal-protocol` `programStatus` — a report replaces its record, OSC 133 `A` drops `working`/`blocked`/`error`, RIS empties the set. A support check (`OSC 7501 ; ?`) is answered at once with fixed bytes, like XTVERSION. A record carries the program's `msg` only as the parser cleaned and cut it, and its `progress`; `title` never leaves the parser, and nothing is written back. | `subscribeProgramStatus` · `programStatus` stream (current set first, the whole set per change; a reader that lags gets the newest set, never an overflow) |
 | exit           | child exit code                 | `exit` (fails `PtyNotFound`) |
 | foreground pid | `tcgetpgrp(3)` at the tty       | `getForegroundPid`        |
 | foreground process | node-pty `argv[0]` basename; a dynamic-loader `argv[0]` (`ld-linux…` / `ld-musl-…` / `ld.so`) is resolved to the program it loads, read from `/proc/<fgpid>/cmdline` | `getProcess` · `foreground` stream |
@@ -271,6 +271,10 @@ lacks, so it reports the lower minor and is recycled before anything subscribes.
 **9.2** (minor) added the host-global `programNotification` stream (a program's
 bell or OSC 9 / 99 / 777 message, cleaned and capped per PTY, live only), by the
 same rule: a 9.1 survivor is recycled before anything subscribes to it.
+**9.3** (minor) gave each `programStatus` record two required fields, `msg` and
+`progress`. A 9.2 consumer decodes the new frames and ignores the keys; a 9.2
+survivor's frames would fail a 9.3 consumer's decode, so it reports the lower
+minor and is recycled. The contract corpus drives both directions.
 
 `terminal.getScreenCells` is the one place a reader might expect kaval to have
 grown a feature it deliberately did not. It returns the screen as **attributed

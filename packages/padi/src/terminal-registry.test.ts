@@ -46,6 +46,7 @@ const snapshot = (): TerminalSnapshot => ({
   agent: null,
   foreground: null,
   ports: { status: "unknown" },
+  program: null,
 });
 
 function seedActive(): void {

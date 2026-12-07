@@ -178,7 +178,7 @@ export const AttentionTriplet: Component<{
           count={props.asking}
           class={`${NEEDS_YOU_PILL_CLASS} shrink-0 ${props.sizeClass}`}
           title={`${props.asking} awaiting your input${scope()}${props.onAsking ? " — click to jump" : ""}`}
-          ariaLabel={`${props.asking} agents awaiting your input${scope()}`}
+          ariaLabel={`${props.asking} terminals awaiting your input${scope()}`}
           testid="attention-asking"
           onJump={props.onAsking}
         />

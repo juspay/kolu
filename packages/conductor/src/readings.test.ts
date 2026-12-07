@@ -23,6 +23,7 @@ import {
   LOCAL_LOCATION,
 } from "@kolu/padi-client/vocab";
 import { type AgentPresence, agentPresence } from "kolu-agents/vocab";
+import type { TerminalProgram } from "@kolu/terminal-vocab/schema";
 import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import {
@@ -32,6 +33,8 @@ import {
   readingsOf,
   recordName,
 } from "./readings.ts";
+import { wakeEventOf } from "./wakes.ts";
+import { wakeText } from "./wakeText.ts";
 
 const HOST = "local";
 const PLANNER = "11111111-1111-4111-8111-111111111111";
@@ -56,6 +59,8 @@ interface Over {
   /** Where git says the terminal is: the top folder of its worktree, and the
    *  directory the reading was asked about. */
   inRepo?: { top: string; at: string };
+  /** A program that is not an agent, reporting its status (OSC 7501). */
+  program?: TerminalProgram;
 }
 
 /** One record, the way padi composes one: the authored half (where it is, what
@@ -128,6 +133,7 @@ const record = (over: Over): PadiTerminal =>
           ? null
           : { name: "bash", title: null, shell: over.shellInFront },
       ports: { status: "unknown" },
+      program: over.program ?? null,
     },
   );
 
@@ -156,6 +162,7 @@ const QUIET: PadiUrgency = {
   workingIds: [],
   lingerIds: [],
   settled: true,
+  programs: [],
 };
 
 /** One READY host's last word, as a leg accumulates it: the watched ids, padi's
@@ -190,6 +197,119 @@ describe("what a terminal is called", () => {
     // that made something up would overwrite it.
     expect(recordName(record({}))).toBe("");
     expect(recordName(undefined)).toBe("");
+  });
+});
+
+describe("a member terminal whose program, not an agent, reports", () => {
+  const program = (state: TerminalProgram["state"]): TerminalProgram => ({
+    state,
+    kind: null,
+    name: "deploy",
+    msg: null,
+    progress: null,
+  });
+
+  /** What the Conductor is told about one reading, at its own level. */
+  const told = (
+    seen: ReturnType<typeof readingsOf>[number],
+    agent: string | null,
+  ): string => {
+    if (seen.level !== "asking" && seen.level !== "stopped")
+      throw new Error(`no wake at ${seen.level}`);
+    return wakeText(
+      [wakeEventOf({ name: "ship it", agent }, seen, seen.level, "at")],
+      () => null,
+    );
+  };
+
+  it("reads as asking when padi's lists say a program put it there, with no agent named", () => {
+    const seen = readingsOf(
+      reading({
+        watched: [SPLIT],
+        urgency: {
+          awaitingIds: [SPLIT],
+          programs: [{ id: SPLIT, state: "error" }],
+        },
+        records: { [SPLIT]: { program: program("error") } },
+      }),
+    );
+    expect(seen.map((one) => [one.level, one.agent, one.program])).toEqual([
+      ["asking", null, { name: "deploy", state: "error" }],
+    ]);
+  });
+
+  it("reads as stopped from the finished list, and working from the working list — naming only the program that rings", () => {
+    expect(
+      readingsOf(
+        reading({
+          watched: [SPLIT, PLANNER],
+          urgency: {
+            finishedIds: [SPLIT],
+            workingIds: [PLANNER],
+            programs: [
+              { id: SPLIT, state: "done" },
+              { id: PLANNER, state: "working" },
+            ],
+          },
+          records: {
+            [SPLIT]: { program: program("done") },
+            [PLANNER]: { program: program("working") },
+          },
+        }),
+      ).map((one) => [one.level, one.program]),
+    ).toEqual([
+      ["stopped", { name: "deploy", state: "done" }],
+      ["working", null],
+    ]);
+  });
+
+  it("takes the program's state from the lists when the record has not caught up, and says a program reported", () => {
+    // The server merges the lists and the records as separate streams: here
+    // the lists already say a program is blocked, and the record carries no
+    // program yet. An agent ran in this terminal earlier, so the member
+    // still remembers one — and the wake must not fall back to it.
+    const [seen] = readingsOf(
+      reading({
+        watched: [SPLIT],
+        urgency: {
+          awaitingIds: [SPLIT],
+          programs: [{ id: SPLIT, state: "blocked" }],
+        },
+        records: { [SPLIT]: {} },
+      }),
+    );
+    expect([seen?.level, seen?.program]).toEqual([
+      "asking",
+      { name: null, state: "blocked" },
+    ]);
+    if (seen === undefined) throw new Error("no reading");
+    const text = told(seen, "claude-code");
+    expect(text).toContain(
+      "no agent in it, a program reporting its status: the program reports it is BLOCKED",
+    );
+    expect(text).not.toContain("running claude-code");
+    expect(text).not.toContain("ASKING someone");
+  });
+
+  it("names no program on an agent's reading — the lists name no program for it — and its wake reads exactly as before", () => {
+    // An agent's terminal in the asking list, with no `programs` entry,
+    // whatever record sits beside it.
+    const [seen] = readingsOf(
+      reading({
+        watched: [SPLIT],
+        urgency: { awaitingIds: [SPLIT] },
+        records: { [SPLIT]: { agent: true, program: program("blocked") } },
+      }),
+    );
+    expect([seen?.level, seen?.agent, seen?.program]).toEqual([
+      "asking",
+      "claude-code",
+      null,
+    ]);
+    if (seen === undefined) throw new Error("no reading");
+    expect(told(seen, "claude-code")).toContain(
+      `- ${seen.ref} — no longer a member of any work in progress, “ship it” on this machine, running claude-code: its agent is ASKING someone — it is waiting on an answer (seen at).`,
+    );
   });
 });
 
@@ -391,6 +511,7 @@ describe("what a host's frames say about each watched terminal", () => {
         hostName: "this machine",
         name: "write the migration",
         agent: "claude-code",
+        program: null,
         // No git fact on this record: it is said as `null` rather than
         // invented, so the timeline records nothing about where it works. The
         // PULL REQUEST is not on a reading at all — it belongs to the work's

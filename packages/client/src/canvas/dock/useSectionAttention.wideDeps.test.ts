@@ -116,6 +116,7 @@ const urgencyOf = (over: Partial<Record<string, TerminalId[]>>): PadiUrgency =>
     workingIds: over.workingIds ?? [],
     lingerIds: over.lingerIds ?? [],
     finishedIds: over.finishedIds ?? [],
+    programs: [],
     settled: true,
   }) as unknown as PadiUrgency;
 

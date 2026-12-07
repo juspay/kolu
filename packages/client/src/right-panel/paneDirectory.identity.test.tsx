@@ -67,6 +67,7 @@ it("an unrelated metadata tick does not republish the pane header", () => {
     agent: null,
     foreground: { name: title(), title: null, shell: false },
     ports: { status: "unknown" },
+    program: null,
     lastActivityAt: null,
     promptedAt: null,
   });

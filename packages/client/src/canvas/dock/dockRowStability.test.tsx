@@ -26,6 +26,7 @@ const META: ActiveTerminal = {
   agent: null,
   foreground: null,
   ports: { status: "unknown" },
+  program: null,
   lastActivityAt: null,
   promptedAt: null,
 };
