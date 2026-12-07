@@ -1,7 +1,10 @@
 /**
  * One STALLED stream consumer must hold up its own stream — never the link.
- * The hazard and the workaround are argued once, in `./deliveryLanes.ts`; this
- * file measures them.
+ * Effect RPC's client guarantees that itself at the pinned version, on a
+ * protocol with acks: it delivers each stream chunk off the socket reader, and
+ * `openWireLink` (`./wire.ts`) refuses a protocol without acks, where it would
+ * not. The `BETA-ASSUMPTION` marker at that refusal states what kolu relies on;
+ * this file measures it.
  *
  * Measured here against the real loopback-wired stdio link:
  *
@@ -9,11 +12,11 @@
  *     `RPC_PING_FATAL_SILENCE_MS` — so a reader parked on its queue would have
  *     let the pinger kill the link — and then RESUMES with every frame, in
  *     order: the stall cost nothing but its own stream's progress, which is
- *     backpressure surviving the decoupling;
+ *     backpressure surviving delivery off the reader;
  *  B. a consumer that takes one frame, stalls briefly, and is INTERRUPTED;
  *  C. a chunk the client cannot decode fails ITS stream and nothing else;
- *  D. a protocol without acks is refused when the link is built, because the
- *     per-request lane is only bounded by the ack.
+ *  D. a protocol without acks is refused when the link is built, because
+ *     without acks Effect delivers each chunk on the reader.
  *
  * A and B run their stall on a VIRTUAL clock, for the reason
  * `stdioPingStall.test.ts` gives: only `setTimeout` and `Date` are faked, so
@@ -164,8 +167,8 @@ describe.concurrent("wire link — a stalled stream consumer", () => {
   it("C: a chunk the client cannot decode fails its own stream and leaves the link answering", async () => {
     // The CLIENT is built from a surface whose counter frames are strings, so
     // every frame the real server sends fails to decode. Effect writes that
-    // failure as the request's exit before re-raising it; the lane must hand it
-    // to the consumer and let go, not wedge or take the link with it.
+    // failure as the request's exit; it must reach this stream's consumer, not
+    // wedge the reader or take the link with it.
     const skewed = defineSurface({
       procedures: {
         math: {
@@ -202,7 +205,7 @@ describe.concurrent("wire link — a stalled stream consumer", () => {
         ).pipe(Effect.timeout(ANSWER_WITHIN_MS)),
       );
       // The decode failure is a defect on THIS stream — not the timeout a
-      // wedged lane would produce, and not a transport death.
+      // wedged reader would produce, and not a transport death.
       expect(Exit.isFailure(exit) && Cause.hasDies(exit.cause)).toBe(true);
       expect(await answers(link, 1, 2)).toBe(3);
     } finally {

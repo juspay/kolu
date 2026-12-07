@@ -1612,10 +1612,10 @@ Every wire link (`websocketLink`, `stdioLink`, `socketDuplexLink`,
   resumes where it left off with nothing dropped.
 - A subscription that ends (completes, fails, or is interrupted) releases its
   buffer.
-- Delivery is bounded only by the `Ack`, so a client protocol without acks is
-  refused when the link is built.
-- Why Effect RPC needs this, and when it can go:
-  `packages/surface/src/links/deliveryLanes.ts`.
+- A client protocol without acks is refused when the link is built: without
+  acks, Effect RPC delivers each chunk on the socket reader.
+- What kolu relies on Effect RPC for here is stated at that refusal, in
+  `openWireLink` (`packages/surface/src/links/wire.ts`).
 
 ### The keep-alive numbers — `@kolu/surface/keepAlive`
 

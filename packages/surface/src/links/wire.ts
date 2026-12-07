@@ -47,7 +47,6 @@ import { Socket } from "effect/socket";
 import { SurfaceStdioTransportClosed } from "../errors";
 import { RPC_PING_INTERVAL_MS, RPC_PING_TIMEOUT_MS } from "../keepAlive";
 import { brandHalfOpenDispatch, type SurfaceDispatch } from "../link";
-import { decoupleDelivery } from "./deliveryLanes";
 import { undecodableAware } from "./undecodableFrames";
 
 /** The retry schedule for a link bound to one stream pair: halt on the first
@@ -140,16 +139,26 @@ export async function openWireLink(opts: {
   const typedClient = await Effect.runPromise(
     Effect.gen(function* () {
       const context = yield* Layer.build(opts.protocol);
-      // Every leg's protocol is wrapped HERE, at the one seam they all cross,
-      // so no leg can be built with a reader a consumer can block
-      // (`./deliveryLanes.ts`).
-      const decoupled = decoupleDelivery(
-        Context.get(context, RpcClient.Protocol),
-        scope,
-      );
+      // BETA-ASSUMPTION(4.1.5): Effect RPC's client delivers a stream Chunk off the socket reader only on a protocol with acks.
+      // In effect@4.1.5 `RpcClient.make`'s `run` handler forks each decoded
+      // `Chunk`'s delivery (`Effect.forkIn(deliver, scope, { startImmediately:
+      // true })`) when the protocol supports acks, and delivers it INLINE on the
+      // reader when it does not. Inline, a consumer that stops pulling fills its
+      // bounded queue, the offer parks the reader, and every other stream and
+      // call on the link waits on that one consumer until the keep-alive ends
+      // the link. So a protocol without acks is refused here, at the one seam
+      // every leg crosses, before the client is built.
+      // `streamConsumerStall.test.ts` measures both halves: a stalled or
+      // interrupted consumer holds up only its own stream (A, B, C), and this
+      // refusal (D).
+      if (Context.get(context, RpcClient.Protocol).supportsAck !== true) {
+        throw new Error(
+          "openWireLink: the client protocol does not support acks — without them Effect RPC delivers each stream chunk on the socket reader, so one stalled consumer would block every other stream and call on the link",
+        );
+      }
       return yield* Effect.provideContext(
         RpcClient.make(opts.group, { flatten: true }),
-        Context.add(context, RpcClient.Protocol, decoupled),
+        context,
       );
     }).pipe(
       Scope.provide(scope),
