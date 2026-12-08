@@ -1,34 +1,42 @@
-/** ONE PIECE OF WORK — a card or a row on the board, or the picked work.
+/** ONE PIECE OF WORK — a card on the board, a needs-you card, a line of the
+ *  Finished list, or the picked work.
  *
- *  ON THE BOARD it is a few lines and answers the only question a person has
- *  while something is running: what is this, who is it waiting on, and for
- *  how long. A work that needs you, and a finished one, is a CARD; every
- *  other work in progress is a ROW of its group's table. The stage map is
- *  where the work has been, which loops it has gone round and how often,
- *  and which stage it is in now. A question waiting on you is on the face,
- *  as the SAME form as in the chat (answering either settles the one
- *  question), so a work that needs you is answered without picking it. It
- *  is drawn once, on the face.
+ *  ON THE BOARD a card is a few lines and answers the only question a person
+ *  has while something is running: what is this, where is it in the stage
+ *  board, what is happening in it, who is on it, and for how long. Its top
+ *  line names the repository and the machine; its title wraps whole; its
+ *  status line says what is happening in plain words (`Building · 7/12`,
+ *  `In review · round 3`, `Nobody working · in Build`); its foot holds one
+ *  icon per terminal, the pull request as a link, and a bar for its checks.
+ *  A card nobody is working on has a dashed edge and a quieter title.
+ *  Pressing it picks the work.
+ *
+ *  A WORK THAT NEEDS YOU is a full-width card above the board, with its
+ *  question on it (the SAME form as the chat, so answering either settles the
+ *  one question), or — for a green PR handed over — one line and the way to
+ *  the PR. Its head names its stage in a chip and how long it has waited.
+ *
+ *  A FINISHED WORK is a LINE of the Finished list: title, repository, how it
+ *  ended, how long it ran and when.
  *
  *  PICKED, it is the work the screen is about, with a switch between three
  *  views. **Terminals** is a live pane per terminal (`WorkLive.tsx`), in
  *  front while one is up. **Code** is the Code view of the work's worktree
  *  (`WorkCode.tsx`), in front only when a person chose it. **Details** is
- *  the record behind the face, short
- *  however long the work runs: one row per terminal; the files; the pull
- *  request; the setup as one line and the latest three decisions; and the
- *  timeline of ONE stage — the map is its index: pressing a stage shows
- *  that stage's events — with the TRAIL of every visit above it, whose
- *  segments index it by visit; "whole timeline" unfolds all of it in place.
- *  Then **Stop**, one of the two ways a piece of work is ended on purpose.
+ *  the record behind the face, short however long the work runs: one row per
+ *  terminal; the files; the pull request; the setup as one line and the
+ *  latest three decisions; and the timeline of ONE stage — the map is its
+ *  index: pressing a stage shows that stage's events — with the TRAIL of
+ *  every visit above it, whose segments index it by visit; "whole timeline"
+ *  unfolds all of it in place. Then **Stop**, one of the two ways a piece of
+ *  work is ended on purpose. The picked work keeps the stage map, the
+ *  subtitle and the terminals' table; the board card does not.
  *
- *  A CARD IS DRAWN FROM THE STATE SUM, and the two faces are built from
- *  different values ({@link CardFace}). An ENDED work says how it ended, what
- *  was kept and where the time went, and offers **Reopen** — and it has no
- *  terminals, no lock and no open question anywhere on it, because the ended
- *  half of the sum has nowhere to put them and this component has nothing to
- *  read them from. That is the whole of the rule: it is not enforced here, it
- *  is unspellable.
+ *  A CARD IS DRAWN FROM THE STATE SUM, and the faces are built from different
+ *  values. An ENDED work says how it ended, what was kept and where the time
+ *  went, and offers **Reopen** — and it has no terminals, no lock and no open
+ *  question anywhere on it, because the ended half of the sum has nowhere to
+ *  put them and this component has nothing to read them from.
  *
  *  NOTHING HERE IS STORED TWICE. The card reads `kolu-work`'s folds over the
  *  record (`standing`, `stages`, `took`) and the three live facts a browser
@@ -39,7 +47,11 @@
  *  `showWork`): it is picked, and once it is on screen it scrolls itself into
  *  view and flashes once. */
 
+import { PrPip } from "@kolu/solid-dockrow";
+import { identityColor, recencyText } from "@kolu/solid-dockrow/rowValues";
+import { NeedsYouCapsule } from "@kolu/solid-statepip";
 import { dualPhrase } from "@kolu/terminal-vocab/duration";
+import { Option } from "effect";
 import { DASH } from "kolu-common/surface";
 import {
   type Doubt,
@@ -63,7 +75,9 @@ import {
   untrack,
 } from "solid-js";
 import { createEdgeState } from "../createEdgeState";
+import { sameFields } from "../sameItems";
 import { elapsedSince } from "../time/duration";
+import RepoMonogram from "../ui/RepoMonogram";
 import WorkSubtitle from "./WorkSubtitle";
 import { useShown, useShownClock } from "../ui/shown";
 import Tip from "../ui/Tip";
@@ -72,6 +86,9 @@ import WorkQuestion from "./WorkQuestion";
 import StageMap from "./StageMap";
 import WorkDetails from "./WorkDetails";
 import WorkLive from "./WorkLive";
+import ChecksBar from "./ChecksBar";
+import PrText from "./PrText";
+import WorkMemberIcons from "./WorkMemberIcons";
 import { PICKED_VIEWS, type PickedView, pickedView } from "./livePanes";
 import { workFileSource } from "./workFile";
 import {
@@ -87,14 +104,23 @@ import {
 } from "./workListing";
 import { createWorkFacts } from "./workFacts";
 import { type TimelinePick, timelineShown } from "./timelineView";
-import WorkStanding from "./WorkStanding";
+import WorkStanding, { standingClock } from "./WorkStanding";
 import {
+  cardPrWords,
+  type ColumnKey,
+  columnOf,
+  latestNote,
   outcomeWords,
   repoName,
   sameStages,
+  STAGE_INK,
+  STAGE_LABEL,
   stagesOf,
   timeSpentOnYou,
+  WORK_DOT,
+  workHost,
   worktreeKeptLine,
+  workWhere,
 } from "./workReadings";
 import WorkTerminals from "./WorkTerminals";
 import WorkHeld from "./WorkHeld";
@@ -140,28 +166,23 @@ const AskSlot: Component<{
   );
 };
 
-/** THE TWO FACES, each built from the arm of the state sum it belongs to —
- *  {@link live} for a work in progress (its members, its open questions) and
- *  {@link ended} for one that is over (how, when, what was kept).
- *
- *  A value a face must not show is simply not in the other arm: an ended
- *  work's face has no members and no asks, so the terminals section, the lock
- *  and the question cannot be reached from it at all. */
-
 const WorkCard: Component<{
   /** The id the work is filed under — its key, canonical. The record carries
    *  no id of its own, so every act about this work (answering it, stopping
    *  it, opening a file of it) names this. */
   id: WorkId;
   work: Work;
-  /** HOW IT IS DRAWN. A `card` is a block of its own — a work that needs
-   *  you, with its question. A `row` is one line of a group's table, for
-   *  every other work in progress: title, stage line, terminals and age side
-   *  by side. A `line` is a finished work in the Finished list: title,
-   *  repository, how it ended, how long it ran and when. `picked` is the
-   *  work the screen is about, with its Terminals and Details. A press on a
-   *  card, a row or a line picks it; a press on the picked one unpicks it. */
-  shape: "card" | "row" | "line" | "picked";
+  /** HOW IT IS DRAWN. `card` is a card on the board: the work in progress,
+   *  in its stage's column. `needs` is the full-width card above the board
+   *  for a work waiting on you, with its question. `line` is a finished work
+   *  in the Finished list. `picked` is the work the screen is about, with its
+   *  Terminals and Details. A press on any of them picks it; a press on the
+   *  picked one unpicks it. */
+  shape: "needs" | "card" | "line" | "picked";
+  /** THE COLUMN THE BOARD ALREADY PUT IT IN. The board folds every work's
+   *  stages once to place it; handing that in means a card in a column does
+   *  not walk its timeline a second time just to name its stage. */
+  column?: ColumnKey;
 }> = (props) => {
   // The column's clock, stopped while nobody is looking at the pane: every
   // duration on this card ticks from it, and a hidden pane ticks for nobody.
@@ -171,7 +192,7 @@ const WorkCard: Component<{
    *  chip read too. Every fold below reads `record()`: a fold is a total
    *  function of the record, and reading the store leaf by leaf subscribes
    *  one node per leaf where this subscribes one per record. */
-  const { record, members, pr, checks, at } = createWorkFacts(
+  const { record, members, pr, checks, at, stages } = createWorkFacts(
     () => props.id,
     () => props.work,
   );
@@ -220,8 +241,7 @@ const WorkCard: Component<{
       });
     },
     // An effect takes no name from the compiler, and its findings are
-    // reported at its OWNER's JSX site (`WorkColumn.tsx:150`), so this one
-    // says which effect it is itself.
+    // reported at its OWNER's JSX site, so this one says which effect it is.
     { name: "wantedCard" },
   );
 
@@ -312,14 +332,45 @@ const WorkCard: Component<{
     return shown.kind === "visit" ? shown.visit : undefined;
   };
 
-  const row = () => props.shape === "row";
-  /** A row or a line: one line of its group's list, which draws the edges. */
-  const flat = () => props.shape === "row" || props.shape === "line";
+  /** A line is one line of the Finished list, which draws the edges. */
+  const flat = () => props.shape === "line";
   /** The repository a branch work is in; a watch has none. */
   const repo = (): string | undefined =>
     props.work.key.kind === "branch"
       ? repoName(props.work.key.repo)
       : undefined;
+  /** The machine, as a person says it. */
+  const hostName = (): string | undefined =>
+    Option.getOrUndefined(workHost(props.work));
+  /** WHERE THE WORK RUNS, in the card's top line: its repository (when it
+   *  has one) and its machine. */
+  const whereTop = (): string =>
+    [repo(), hostName()]
+      .filter((one): one is string => one !== undefined)
+      .join(" · ");
+  /** THE COLUMN the board has this work in — the stage it is in, as the
+   *  board's own reading says, so a test reads where a work is without the
+   *  map. Read off the facts' ONE stage memo, and only by a face that is not
+   *  handed its column: a card in a column does not fold the work again. */
+  const column = createMemo(() => columnOf(stages()));
+  /** NOBODY IS WORKING ON IT — the standing the card draws apart. */
+  const quiet = () => at().quiet;
+  /** THE STAGE a needs-you card names in its chip: the exact place it stands
+   *  in (`Approve`, `Merge`), not the board's wider column. */
+  const chip = createMemo(
+    () => {
+      const now = stages();
+      if (now.kind === "staged") {
+        const place = now.where.place;
+        return { name: STAGE_LABEL[place], ink: STAGE_INK[place] };
+      }
+      return {
+        name: now.kind === "none" ? "Watching" : "Setup",
+        ink: STAGE_INK.setup,
+      };
+    },
+    { equals: sameFields },
+  );
   /** How a finished work ended; nothing for one still in progress. */
   const endedHow = (): string | undefined =>
     props.work.state.kind === "ended"
@@ -330,16 +381,42 @@ const WorkCard: Component<{
     const elapsed = elapsedSince(at().since, now());
     return elapsed === DASH ? "just now" : `${elapsed} ago`;
   };
+  /** The pull request's number, as a card's foot words it (`#77 draft`). */
+  const prWords = createMemo(() =>
+    Option.getOrUndefined(cardPrWords(record())),
+  );
 
-  /** A terminal of the work is up: there is a screen to watch. The flag is
-   *  the member line's own ({@link MemberLine.up}, folded a row at a time):
-   *  asking each standing's record here instead put that record's leaves on
-   *  this scope for every member of the work. */
+  /** A terminal of the work is up: there is a screen to watch. */
   const anyUp = () => members().some((one) => one.up);
   /** THE PICKED WORK'S VIEW IN FRONT. A work that is over has no terminals,
    *  so its details are all it has. */
   const shownView = (): PickedView =>
     live() === undefined ? "details" : pickedView(chosenView(), anyUp());
+
+  /** THE CONDUCTOR'S LATEST NOTE, found on the record alone: its text is the
+   *  one thing here that changes with the timeline, and the clock under it
+   *  changes every second — searching for it on each tick would be work for
+   *  nothing. */
+  const note = createMemo(() => Option.getOrUndefined(latestNote(record())), {
+    equals: sameFields,
+  });
+  /** WHAT THE CARD'S TOOLTIP SAYS, when the card has no room for it: the
+   *  branch it is on, what the agent at work says it is doing, and the
+   *  Conductor's latest note with its age. */
+  const tip = createMemo(() => {
+    const where = workWhere(record());
+    const doing = members().find((one) => one.live.doing !== null)?.live.doing;
+    const latest = note();
+    return [
+      where.kind === "branch" ? where.branch : "watching",
+      doing,
+      latest === undefined
+        ? undefined
+        : `${latest.text} · ${elapsedSince(latest.at, now())} ago`,
+    ]
+      .filter((one): one is string => one !== undefined)
+      .join("\n");
+  });
 
   /** THE SWITCH between the picked work's three views, in its head. */
   const views = () => (
@@ -369,7 +446,7 @@ const WorkCard: Component<{
     </div>
   );
 
-  /** The parts both shapes draw, each in one place per shape. */
+  /** The parts the picked work draws, each in one place. */
   const age = () => (
     <Tip
       class="pointer-events-auto shrink-0"
@@ -404,10 +481,7 @@ const WorkCard: Component<{
   const title = () => (
     <span
       data-testid="work-card-title"
-      class={[
-        "min-w-0 flex-1 truncate font-semibold text-fg",
-        props.shape === "picked" ? "text-base" : "text-[0.78rem]",
-      ]}
+      class="min-w-0 flex-1 truncate text-base font-semibold text-fg"
     >
       {props.work.title}
     </span>
@@ -416,7 +490,7 @@ const WorkCard: Component<{
     <WorkStanding
       work={record()}
       line={at()}
-      now={now()}
+      clock={standingClock(at(), now())}
       testId="work-standing"
     />
   );
@@ -438,14 +512,6 @@ const WorkCard: Component<{
       }}
     />
   );
-  /** ITS TERMINALS, ON THE FACE — every work in progress lists them without
-   *  being opened. An ended work has none (`live` is the open arm of the
-   *  state sum). */
-  const terminals = () => (
-    <Show when={live() !== undefined}>
-      <WorkTerminals work={record()} members={members()} now={now()} />
-    </Show>
-  );
   /** The face's press: a button laid UNDER the text rather than wrapped
    *  round it, so the PR number the text names can be a link of its own and
    *  the map's stages and the terminals' controls buttons of their own —
@@ -460,178 +526,260 @@ const WorkCard: Component<{
       onClick={() => togglePick(props.id)}
     />
   );
-
-  return (
-    <article
-      ref={card}
-      data-testid="work-card"
-      data-shape={props.shape}
-      data-work={props.id}
-      data-who={at().who}
-      data-open={isOpen() ? "" : undefined}
-      data-view={isOpen() ? shownView() : undefined}
-      data-state={props.work.state.kind}
-      data-outcome={
-        props.work.state.kind === "ended"
-          ? props.work.state.outcome.kind
-          : undefined
-      }
-      // A card has its own border, and its needs-you edge is the one piece of
-      // colour a card on the board carries: a column of works must say which one is
-      // on you without being read. A row is one line of its group's table,
-      // and its group draws the edges. A work a chip asked for flashes once
-      // (`index.css`, `.work-card`).
-      class={[
-        "work-card min-w-0 scroll-m-3 overflow-hidden bg-surface-0",
-        { "rounded-xl border": !flat() },
-        { "border-alert/55": !flat() && at().who === "you" },
-        { "border-edge": !flat() && at().who !== "you" },
-      ]}
-    >
-      <Show
-        when={props.shape === "line"}
-        fallback={
-          <Show
-            when={row()}
-            fallback={
-              <>
-                {/* THE CARD: head, then the map and the card's ways on — the
-                chat about it, its link, and its PR while that waits on you. */}
-                <div class="relative px-2.5 py-2">
-                  {head()}
-                  <div class="pointer-events-none relative">
-                    <div class="flex min-w-0 items-baseline gap-2">
-                      {title()}
-                      {age()}
-                    </div>
-                    {subtitle()}
-                    {standing()}
-                  </div>
-                </div>
-                <div class="px-2.5 pb-2">
-                  {map()}
-                  <WorkCardActions id={props.id} work={record()} />
-                  <Show when={isOpen() && live() !== undefined}>{views()}</Show>
-                </div>
-              </>
-            }
-          >
-            {/* THE ROW: what it is and where; the stage map and where it
-            stands; its terminals; its age — side by side on a wide row, the
-            terminals dropping under the title on a narrow one. The row's
-            OWN width decides (a container query), not the window's: the
-            works share the window with the chat and the sidebar, and the
-            sidebar's width is the person's. Its press reaches every part
-            but the controls inside it. */}
-            <div class="@container/row relative px-3 py-2.5">
-              {head()}
-              <div class="pointer-events-none relative grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-start gap-x-5 gap-y-2 @min-[52rem]/row:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)_minmax(0,1.7fr)_auto] [&_a]:pointer-events-auto [&_button]:pointer-events-auto">
-                <div class="col-start-1 row-start-1 min-w-0">
-                  <div class="flex min-w-0">{title()}</div>
-                  {subtitle()}
-                </div>
-                <div class="col-start-2 row-start-1 min-w-0">
-                  {map()}
-                  {standing()}
-                </div>
-                <div class="col-span-full row-start-2 min-w-0 @min-[52rem]/row:col-span-1 @min-[52rem]/row:col-start-3 @min-[52rem]/row:row-start-1">
-                  {terminals()}
-                </div>
-                <div class="col-start-3 row-start-1 @min-[52rem]/row:col-start-4">
-                  {age()}
-                </div>
-              </div>
-            </div>
-          </Show>
-        }
-      >
-        {/* THE LINE: a finished work in its group's list — what it was and
-            where, how it ended, how long it ran, and when it ended, on one
-            line. Pressing it picks it, and its details offer Reopen. */}
-        <div class="relative px-3 py-1.5">
-          {head()}
-          <div class="pointer-events-none relative flex min-w-0 items-baseline gap-4 text-[0.74rem]">
-            <span class="min-w-0 flex-1 truncate">
-              <span class="text-fg">{props.work.title}</span>
-              <Show when={repo()}>
-                {(name) => (
-                  <span class="font-mono text-[0.62rem] text-fg-3">
-                    {" · "}
-                    {name()}
-                  </span>
-                )}
-              </Show>
-            </span>
-            <Show when={endedHow()}>
-              {(how) => (
-                <span
-                  data-testid="work-line-outcome"
-                  class={[
-                    "w-32 shrink-0 truncate font-mono text-[0.64rem] max-sm:w-24",
-                    props.work.state.kind === "ended" &&
-                    props.work.state.outcome.kind === "merged"
-                      ? "text-accent"
-                      : "text-fg-2",
-                  ]}
-                >
-                  {how()}
-                </span>
-              )}
-            </Show>
-            <span class="w-14 shrink-0 text-end font-mono text-[0.62rem] tabular-nums text-fg-3 max-sm:hidden">
-              {dualPhrase(lifetime(record(), new Date(now()).toISOString()))}
-            </span>
-            <span class="w-14 shrink-0 text-end font-mono text-[0.62rem] tabular-nums text-fg-3">
-              {endedAgo()}
-            </span>
-          </div>
-          {/* ONE LINE WHEN THE FOLDER WAS KEPT AND WHY — the question a
-              finished work's row cannot answer otherwise: "why is it still
-              there". A removal says nothing here; Details says it. */}
-          <Show when={worktreeKeptLine(props.work)}>
-            {(said) => (
-              <p
-                data-testid="work-line-worktree"
-                class="pointer-events-none m-0 mt-0.5 truncate font-mono text-[0.6rem] text-fg-3"
-              >
-                {said()}
-              </p>
-            )}
-          </Show>
-        </div>
+  /** THE FOOT of a card: one icon per terminal (a press opens that
+   *  terminal's Look), then the pull request as a link and its checks bar. A
+   *  needs-you card adds how long the work has run, which its head has no room
+   *  for. */
+  const foot = (runtime?: JSX.Element, showPr = true) => (
+    <div class="mt-1.5 flex min-w-0 items-center gap-1.5">
+      <WorkMemberIcons members={members()} />
+      <span class="grow" />
+      <Show when={showPr && Option.getOrUndefined(pr())}>
+        {(one) => <PrPip pr={one()} />}
       </Show>
-
-      {/* THE QUESTIONS, ON THE FACE — a work that needs you is answered
-          where it stands, without opening it. EVERY open ask, not the
-          oldest: a Conductor that asks about a failing check while a plan
-          approval is still open has put two things to the human, and a face
-          that draws one of them makes the second answerable nowhere. Drawn
-          here once, so the picked work does not carry a second copy. */}
-      <Show when={live()}>
-        {(asking) => (
-          <Show when={asking().asks.length > 0}>
-            <div data-testid="work-asks" class="px-2.5 pb-2">
-              <For each={asking().asks}>
-                {(ask) => (
-                  <AskSlot ask={ask} boxes={askBoxes}>
-                    <WorkQuestion
-                      work={record()}
-                      id={props.id}
-                      ask={ask}
-                      from="card"
-                    />
-                  </AskSlot>
-                )}
-              </For>
-            </div>
-          </Show>
+      <Show when={showPr ? prWords() : undefined}>
+        {(words) => (
+          <span class="shrink-0 font-mono text-[0.6rem] text-fg-3">
+            <PrText work={record()} text={words()} />
+          </span>
         )}
       </Show>
-
-      <Show when={props.shape === "card" && live() !== undefined}>
-        <div class="px-2.5 pb-2">{terminals()}</div>
+      <Show when={Option.getOrUndefined(checks())}>
+        {(tally) => <ChecksBar tally={tally()} />}
       </Show>
+      {runtime}
+    </div>
+  );
+  /** THE QUESTIONS, ON THE FACE — a work that needs you is answered where it
+   *  stands, without opening it. EVERY open ask, not the oldest. Drawn once
+   *  per face, so the picked work does not carry a second copy. */
+  const asks = () => (
+    <Show when={live()}>
+      {(asking) => (
+        <Show when={asking().asks.length > 0}>
+          <div data-testid="work-asks" class="px-2.5 pb-2">
+            <For each={asking().asks}>
+              {(ask) => (
+                <AskSlot ask={ask} boxes={askBoxes}>
+                  <WorkQuestion
+                    work={record()}
+                    id={props.id}
+                    ask={ask}
+                    from="card"
+                  />
+                </AskSlot>
+              )}
+            </For>
+          </div>
+        </Show>
+      )}
+    </Show>
+  );
 
+  /** A LINE OF THE FINISHED LIST — what it was and where, how it ended, how
+   *  long it ran, and when it ended, on one line. Its details offer Reopen. */
+  const lineFace = () => (
+    <div class="relative px-3 py-1.5">
+      {head()}
+      <div class="pointer-events-none relative flex min-w-0 items-baseline gap-4 text-[0.74rem]">
+        <span class="min-w-0 flex-1 truncate">
+          <span class="text-fg">{props.work.title}</span>
+          <Show when={repo()}>
+            {(name) => (
+              <span class="font-mono text-[0.62rem] text-fg-3">
+                {" · "}
+                {name()}
+              </span>
+            )}
+          </Show>
+        </span>
+        <Show when={endedHow()}>
+          {(how) => (
+            <span
+              data-testid="work-line-outcome"
+              class={[
+                "w-32 shrink-0 truncate font-mono text-[0.64rem] max-sm:w-24",
+                props.work.state.kind === "ended" &&
+                props.work.state.outcome.kind === "merged"
+                  ? "text-accent"
+                  : "text-fg-2",
+              ]}
+            >
+              {how()}
+            </span>
+          )}
+        </Show>
+        <span class="w-14 shrink-0 text-end font-mono text-[0.62rem] tabular-nums text-fg-3 max-sm:hidden">
+          {dualPhrase(lifetime(record(), new Date(now()).toISOString()))}
+        </span>
+        <span class="w-14 shrink-0 text-end font-mono text-[0.62rem] tabular-nums text-fg-3">
+          {endedAgo()}
+        </span>
+      </div>
+      {/* ONE LINE WHEN THE FOLDER WAS KEPT AND WHY — the question a
+          finished work's row cannot answer otherwise: "why is it still
+          there". A removal says nothing here; Details says it. */}
+      <Show when={worktreeKeptLine(props.work)}>
+        {(said) => (
+          <p
+            data-testid="work-line-worktree"
+            class="pointer-events-none m-0 mt-0.5 truncate font-mono text-[0.6rem] text-fg-3"
+          >
+            {said()}
+          </p>
+        )}
+      </Show>
+    </div>
+  );
+
+  /** THE WORK'S MARK at the start of a head: its repository's monogram, or
+   *  the dot of whoever it waits on for a work with no repository. */
+  const glyph = () => (
+    <Show
+      when={repo()}
+      fallback={
+        <span
+          aria-hidden="true"
+          class={`mx-0.5 h-2 w-2 shrink-0 rounded-full ${WORK_DOT[at().who]}`}
+        />
+      }
+    >
+      {(name) => (
+        <RepoMonogram group={name()} color={identityColor(name())} size="xs" />
+      )}
+    </Show>
+  );
+
+  /** A CARD IN ITS STAGE'S COLUMN — a few lines: what it is, what is
+   *  happening in it, who is on it, and for how long. */
+  const boardFace = () => (
+    <div class="relative px-2.5 py-2">
+      {head()}
+      <div class="pointer-events-none relative [&_a]:pointer-events-auto [&_button]:pointer-events-auto">
+        <div class="flex min-w-0 items-center gap-1.5 text-[0.6rem] text-fg-3">
+          {glyph()}
+          {/* THE PLACE IN ORDINARY WORDS, the clock in the figures' own. */}
+          <span class="min-w-0 flex-1 truncate">{whereTop()}</span>
+          <span
+            data-testid="work-card-since"
+            title={
+              quiet() ? "Since the last agent stopped" : "In this state for"
+            }
+            class="shrink-0 font-mono tabular-nums"
+          >
+            {standingClock(at(), now())}
+          </span>
+        </div>
+        <div
+          data-testid="work-card-title"
+          class={[
+            "mt-1.5 text-[0.78rem] font-semibold leading-snug",
+            quiet() ? "text-fg-2" : "text-fg",
+          ]}
+        >
+          {props.work.title}
+        </div>
+        <div class="mt-1.5 flex min-w-0 items-center">
+          <WorkStanding
+            work={record()}
+            line={at()}
+            testId="work-card-standing"
+          />
+        </div>
+        {foot()}
+      </div>
+    </div>
+  );
+
+  /** THE FULL-WIDTH CARD ABOVE THE BOARD: its head names the stage and how
+   *  long it has waited; its question, or a merge's one line, is answered
+   *  where it stands. Under the "Needs you" heading, so the line does not
+   *  say it again, and the PR is named once — in the line and on its button —
+   *  never a third time in the foot. */
+  const needsFace = () => (
+    <>
+      <div class="relative px-2.5 py-2">
+        {head()}
+        <div class="pointer-events-none relative [&_a]:pointer-events-auto [&_button]:pointer-events-auto">
+          <div class="flex min-w-0 items-center gap-2">
+            {glyph()}
+            {/* THE TITLE WRAPS WHOLE. On a phone the machine under it is the
+                first thing to go, not the work's name. */}
+            <span
+              data-testid="work-card-title"
+              class="min-w-0 flex-1 break-words text-[0.8rem] font-semibold text-fg"
+            >
+              {props.work.title}
+            </span>
+            <span class="hidden min-w-0 max-w-[40%] truncate text-[0.68rem] text-fg-3 sm:inline">
+              {whereTop()}
+            </span>
+            <span
+              data-testid="work-stage-chip"
+              class="inline-flex shrink-0 items-center gap-1 rounded-full border border-edge px-1.5 text-[0.6rem] text-fg-2"
+            >
+              <i
+                aria-hidden="true"
+                class={`inline-block h-1.5 w-1.5 rounded-full ${chip().ink.fill}`}
+              />
+              {chip().name}
+            </span>
+            <NeedsYouCapsule
+              testid="work-card-wait"
+              title="How long this work has waited on you"
+            >
+              {recencyText("wait-chip", Date.parse(at().since), now())}
+            </NeedsYouCapsule>
+          </div>
+          {/* THE ONE WAIT WITH A LINE: a merge handed over. Read off the
+              REASON it waits, not off how its clock is worded. */}
+          <Show when={at().reason === "merge"}>
+            <div class="mt-1.5 flex min-w-0 items-center">
+              <WorkStanding
+                work={record()}
+                line={at()}
+                testId="work-standing"
+                underNeedsYou
+              />
+            </div>
+          </Show>
+          <WorkCardActions id={props.id} work={record()} />
+        </div>
+      </div>
+      {asks()}
+      <div class="px-2.5 pb-2">
+        {foot(
+          <span class="ms-auto shrink-0 font-mono text-[0.6rem] tabular-nums text-fg-3">
+            running{" "}
+            {dualPhrase(lifetime(record(), new Date(now()).toISOString()))}
+          </span>,
+          false,
+        )}
+      </div>
+    </>
+  );
+
+  /** THE PICKED WORK: head, map, and the ways on — its three views, then its
+   *  questions and its body. */
+  const pickedFace = () => (
+    <>
+      <div class="relative px-2.5 py-2">
+        {head()}
+        <div class="pointer-events-none relative">
+          <div class="flex min-w-0 items-baseline gap-2">
+            {title()}
+            {age()}
+          </div>
+          {subtitle()}
+          <div class="pointer-events-auto">{standing()}</div>
+        </div>
+      </div>
+      <div class="px-2.5 pb-2">
+        {map()}
+        <WorkCardActions id={props.id} work={record()} />
+        <Show when={live() !== undefined}>{views()}</Show>
+      </div>
+      {asks()}
       {/* THE PICKED WORK'S BODY: one view mounted at a time, each for its own
           view only — so with Code or Details in front no live pane is
           mounted, none holds a screen open, and no terminal counts as in
@@ -649,9 +797,9 @@ const WorkCard: Component<{
             </div>
           </Match>
           <Match when={shownView() === "details"}>
-            {/* THE DETAILS: its terminals, one row each — each unfolding into
-                what is about that terminal — then what is about its worktree,
-                once, then the record behind the face. */}
+            {/* THE DETAILS: its terminals, one row each — each unfolding
+              into what is about that terminal — then what is about its
+              worktree, once, then the record behind the face. */}
             <div class="border-t border-edge px-2.5 py-2">
               <Show when={live() !== undefined}>
                 <div class="mb-2">
@@ -685,6 +833,59 @@ const WorkCard: Component<{
           </Match>
         </Switch>
       </Show>
+    </>
+  );
+
+  return (
+    <article
+      ref={card}
+      data-testid="work-card"
+      data-shape={props.shape}
+      data-work={props.id}
+      data-who={at().who}
+      data-stage={
+        props.shape === "line" ? undefined : (props.column ?? column())
+      }
+      data-quiet={quiet() ? "" : undefined}
+      data-open={isOpen() ? "" : undefined}
+      data-view={isOpen() ? shownView() : undefined}
+      data-state={props.work.state.kind}
+      data-outcome={
+        props.work.state.kind === "ended"
+          ? props.work.state.outcome.kind
+          : undefined
+      }
+      title={props.shape === "card" ? tip() : undefined}
+      // A card has its own border, and its needs-you edge is the one piece of
+      // colour a card on the board carries: a column of works must say which
+      // one is on you without being read. A card nobody is working on has a
+      // dashed one. A work a chip asked for flashes once (`index.css`,
+      // `.work-card`).
+      class={[
+        "work-card min-w-0 scroll-m-3 overflow-hidden bg-surface-0",
+        { "rounded-xl border": !flat() },
+        { "border-alert/55": props.shape === "needs" },
+        {
+          "border-edge":
+            (props.shape === "picked" || props.shape === "card") && !quiet(),
+        },
+        {
+          "border-dashed border-edge bg-surface-1":
+            props.shape === "card" && quiet(),
+        },
+      ]}
+    >
+      {/* ONE PLACE CHOOSES THE FACE — the shape, and nothing else. The
+          wrapper is the face's own box, so a picture of it ends where its
+          content does. */}
+      <div data-testid="work-card-content">
+        <Switch>
+          <Match when={props.shape === "line"}>{lineFace()}</Match>
+          <Match when={props.shape === "card"}>{boardFace()}</Match>
+          <Match when={props.shape === "needs"}>{needsFace()}</Match>
+          <Match when={props.shape === "picked"}>{pickedFace()}</Match>
+        </Switch>
+      </div>
     </article>
   );
 };

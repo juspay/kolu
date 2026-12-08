@@ -42,12 +42,15 @@ vi.mock("../palette/fleetTerminals", () => ({
 vi.mock("./useWorks", () => ({
   useWorkMembers: () => members,
   useWorkPrs: () => prs,
+  // No terminal of this work has a reading of its own here: the standing
+  // line's live half is empty.
+  useSeen: () => () => new Map(),
 }));
 
 import { checksTally, prSection } from "./prReadings";
 import { createWorkFacts, type WorkFacts } from "./workFacts";
 import { workPrOf } from "./workPr";
-import { standingLine, workSubtitle } from "./workReadings";
+import { standingFace, workSubtitle } from "./workReadings";
 
 const AT = "2026-11-24T19:00:00.000Z";
 const KEY = {
@@ -232,8 +235,8 @@ describe("a card whose planner stands on another branch", () => {
   });
 
   it("counts the work's own PR's checks on the standing line", () => {
-    const line = factsOf((facts) => standingLine(WORK, facts.checks()));
-    expect(line.what).toEqual(Option.some("9 of 9 checks"));
+    const line = factsOf((facts) => standingFace(WORK, facts.checks()));
+    expect(line.what).toEqual(Option.some("9/9"));
   });
 
   it("names the work's own PR in the Pull request section", () => {

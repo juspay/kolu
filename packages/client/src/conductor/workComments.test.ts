@@ -45,6 +45,9 @@ const memberIn = (host: string, id: string, repoRoot: string): MemberLine => ({
     joinedAt: "2026-01-01T00:00:00Z",
   } as never,
   split: { host, id },
+  // Nothing this fixture asks the status line: the member is standing in its
+  // worktree, with no words of its own.
+  live: { level: "shell", doing: null, tasks: null },
   standing: {
     kind: "here",
     meta: {

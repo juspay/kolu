@@ -32,7 +32,7 @@ import { aboutWork } from "./chatScope";
 import { showWork } from "./workListing";
 import { createWorkFacts, type MemberLine, memberRuns } from "./workFacts";
 import { ROLE_WORD, stagesOf, workHost, workSubtitle } from "./workReadings";
-import WorkStanding from "./WorkStanding";
+import WorkStanding, { standingClock } from "./WorkStanding";
 
 /** ONE TERMINAL OF THE WORK, in the hover card: the Dock's mark, its role,
  *  its state and for how long, and what it runs — the readings its row on
@@ -111,7 +111,7 @@ export const WorkChipCard: Component<{ id: WorkId; work: Work }> = (props) => {
       <WorkStanding
         work={record()}
         line={line()}
-        now={now()}
+        clock={standingClock(line(), now())}
         testId="work-chip-standing"
       />
       {/* ITS TERMINALS, one line each — keyed by the terminal, since the

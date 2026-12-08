@@ -21,7 +21,8 @@ import { After, Given, Then, When } from "@cucumber/cucumber";
 import type { Locator } from "playwright";
 import {
   ompMockPayload,
-  ompTranscriptPath,
+  mintOmpTranscriptPath,
+  appendOmpTodoList,
   stageOmpPrompt,
   updateOmpFixture,
 } from "../support/agent-mock-omp.ts";
@@ -2252,7 +2253,7 @@ When(
     // The directory is the work's repository too: the harness makes it one,
     // and the fixture conductor opens what it is given.
     run("git", ["init", "-q", "-b", "main"], conductorAgentCwd);
-    const fixture = ompTranscriptPath({ ompDir, cwd: conductorAgentCwd });
+    const fixture = mintOmpTranscriptPath({ ompDir, cwd: conductorAgentCwd });
     const stagePath = path.join(conductorAgentCwd, "omp-session-pending.jsonl");
     // What its FIRST prompt writes: a session already thinking, which is what
     // a real omp's first prompt leaves on disk — so `agent_say`'s "did it
@@ -2553,7 +2554,10 @@ Then("the work column should show the work", async function (this: KoluWorld) {
 Then(
   "the work column should list the terminal as a member",
   async function (this: KoluWorld) {
-    // The terminals' rows are on the face, or in the details once picked.
+    // THE ROWS ARE THE OPENED WORK'S: the card's face names one icon per
+    // terminal, and the table with roles and names is in the details. A
+    // read-only step picks the work, looks, and puts the screen back.
+    const putBack = await pickToRead(this);
     await showWorkCard(this);
     await showDetails(this);
     const id = watchedId(this);
@@ -2586,11 +2590,12 @@ Then(
         ),
     });
     await memberRow(this).waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    await putBack();
   },
 );
 
 When("I look at the member terminal", async function (this: KoluWorld) {
-  await showDetails(this);
+  await openWorkDetails(this);
   await memberRow(this).locator('[data-testid="work-member-look"]').click();
 });
 
@@ -3719,7 +3724,7 @@ When(
     const ompDir = process.env.KOLU_OMP_DIR;
     if (!ompDir) throw new Error("KOLU_OMP_DIR must be set");
     const repo = workRepo(this);
-    const fixture = ompTranscriptPath({ ompDir, cwd: repo });
+    const fixture = mintOmpTranscriptPath({ ompDir, cwd: repo });
     agentSessions.set("implementor", fixture);
     // The program only has to be somewhere the repo is not, so the worktree
     // stays the work's own files: beside the relay, in the fixture's own
@@ -3752,11 +3757,13 @@ async function runPlannerIn(world: KoluWorld, repo: string): Promise<void> {
   if (!bin) throw new Error("KOLU_FAKE_OMP_BIN must be set");
   const ompDir = process.env.KOLU_OMP_DIR;
   if (!ompDir) throw new Error("KOLU_OMP_DIR must be set");
-  const beside = ompTranscriptPath({ ompDir, cwd: repo });
+  const beside = mintOmpTranscriptPath({ ompDir, cwd: repo });
+  // ITS OWN SESSION FILE, and its own id in the name: a worktree can hold a
+  // planner and an implementor, and one scenario several of each.
   const fixture = {
     transcriptPath: path.join(
       path.dirname(beside.transcriptPath),
-      "2026-09-14T17-07-13-000Z_planner.jsonl",
+      `2026-09-14T17-07-13-000Z_${beside.sessionId}.jsonl`,
     ),
     sessionId: beside.sessionId,
   };
@@ -3911,6 +3918,14 @@ When("the implementor's agent starts working", startsWorking("implementor"));
 When("the implementor's agent stops", stops("implementor"));
 When("the planner's agent starts working", startsWorking("planner"));
 When("the planner's agent stops", stops("planner"));
+/** THE AGENT'S OWN TASK LIST, appended to the live transcript the agent
+ *  materialized — the count the card draws (`Building · 7/12`). */
+When(
+  "the implementor's agent reports {int} tasks with {int} done",
+  (total: number, done: number) => {
+    appendOmpTodoList(sessionOf("implementor"), total, done);
+  },
+);
 
 /** THE CONDUCTOR HANDS THE WORK TO A MEMBER, by speaking to it — the
  *  fixture's `tell the <role> <words>`, a real `agent_say` that kolu records
@@ -4439,7 +4454,9 @@ Then(
 Then(
   "the work's stage map should be at {string}",
   async function (this: KoluWorld, stage: string) {
-    await showWorkColumn(this);
+    // THE MAP IS THE PICKED WORK'S: the board card says its column, and the
+    // map lives on the work that is opened.
+    const putBack = await pickToRead(this);
     const map = workCard(this).locator('[data-testid="stage-map"]');
     await pollFor({
       observe: () =>
@@ -4454,6 +4471,7 @@ Then(
           `the map was at ${JSON.stringify(last)} after ${ms}ms, not ${JSON.stringify(stage)}`,
         ),
     });
+    await putBack();
   },
 );
 
@@ -4462,7 +4480,7 @@ Then(
 Then(
   "the work's stage map should name every stage and emphasise {string}",
   async function (this: KoluWorld, label: string) {
-    await showWorkColumn(this);
+    const putBack = await pickToRead(this);
     const map = workCard(this).locator('[data-testid="stage-map"]');
     const LABELS = ["Plan", "Approve", "Build", "Review", "Checks", "Merge"];
     await pollFor({
@@ -4485,6 +4503,7 @@ Then(
           `after ${ms}ms the stage map reads ${JSON.stringify(seen)}, not every stage named with only ${JSON.stringify(label)} emphasised`,
         ),
     });
+    await putBack();
   },
 );
 
@@ -4496,7 +4515,7 @@ Then(
 Then(
   "every stage label and time should be whole",
   async function (this: KoluWorld) {
-    await showWorkColumn(this);
+    const putBack = await pickToRead(this);
     const map = workCard(this).locator('[data-testid="stage-map"]');
     await pollFor({
       observe: () =>
@@ -4524,6 +4543,7 @@ Then(
             .join(" / ")}`,
         ),
     });
+    await putBack();
   },
 );
 
@@ -4571,7 +4591,7 @@ Then(
 When(
   "I press the {string} stage on the work's map",
   async function (this: KoluWorld, stage: string) {
-    await showWorkColumn(this);
+    await openWorkCard(this);
     await workCard(this)
       .locator(
         `[data-testid="stage-map"] [data-testid="stage"][data-stage="${stage}"] [data-testid="stage-cell"]`,
@@ -4617,7 +4637,7 @@ Then(
 Then(
   "the work's stage map should count {int} review rounds",
   async function (this: KoluWorld, rounds: number) {
-    await showWorkColumn(this);
+    const putBack = await pickToRead(this);
     const loop = workCard(this).locator(
       '[data-testid="stage-map"] [data-testid="stage-arrow-build-review"]',
     );
@@ -4631,6 +4651,7 @@ Then(
           `after ${ms}ms the map counts ${JSON.stringify(last)} review rounds, not ${rounds}`,
         ),
     });
+    await putBack();
   },
 );
 
@@ -4730,19 +4751,124 @@ Then(
 
 /** WHICH GROUP A WORK SITS IN — `waiting`, `in-progress`, `watching` or
  *  `finished` — read off the board, or, while a work is picked, off the
- *  rail, which is grouped as the board is. `none` when it is in neither. */
+ *  rail, which is grouped as the board is. A work in progress is in one of
+ *  the board's four columns, so any column's group counts as `in-progress`.
+ *  `none` when it is in neither. */
 async function groupOf(world: KoluWorld, id: string): Promise<string> {
   for (const key of ["waiting", "in-progress", "watching", "finished"]) {
     const onBoard = world.page.locator(
       `${WORK_COLUMN} [data-testid="work-${key}"] ${WORK_CARD}[data-work="${id}"]`,
     );
-    const onRail = world.page.locator(
-      `${WORK_COLUMN} [data-testid="works-rail-group"][data-group="${key}"] [data-rail-work="${id}"]`,
-    );
-    if ((await onBoard.count()) > 0 || (await onRail.count()) > 0) return key;
+    if ((await onBoard.count()) > 0) return key;
   }
-  return "none";
+  const onRail = await world.page
+    .locator(`${WORK_COLUMN} [data-testid="works-rail-group"]`)
+    .evaluateAll(
+      (groups, want) =>
+        groups
+          .filter(
+            (group) =>
+              group.querySelector(`[data-rail-work="${want}"]`) !== null,
+          )
+          .map((group) => group.getAttribute("data-group") ?? "")
+          .filter((group) => group !== "")
+          .map((group) =>
+            ["plan", "build", "review", "checks"].includes(group)
+              ? "in-progress"
+              : group,
+          ),
+      id,
+    );
+  return onRail[0] ?? "none";
 }
+
+/** WHICH COLUMN OF THE BOARD A WORK IS IN, by its key: the card's own
+ *  `data-stage` on the board, or the rail's group while a work is picked —
+ *  one reading, whichever face is on screen. */
+async function columnOf(world: KoluWorld, id: string): Promise<string> {
+  const onBoard = await world.page
+    .locator(`${WORK_COLUMN} ${WORK_CARD}[data-work="${id}"]`)
+    .getAttribute("data-stage", { timeout: 500 })
+    .catch(() => null);
+  if (onBoard !== null) return onBoard;
+  const onRail = await world.page
+    .locator(`${WORK_COLUMN} [data-testid="works-rail-group"]`)
+    .evaluateAll(
+      (groups, want) =>
+        groups
+          .filter(
+            (group) =>
+              group.querySelector(`[data-rail-work="${want}"]`) !== null,
+          )
+          .map((group) => group.getAttribute("data-group") ?? "")
+          .filter((group) => group !== ""),
+      id,
+    );
+  return onRail[0] ?? "none";
+}
+
+/** WHERE A WORK IS ON THE BOARD, BY ITS COLUMN — `plan`, `build`, `review`
+ *  or `checks`, the last of which the board names "Checks & merge". */
+Then(
+  "the work should be in the {string} column",
+  async function (this: KoluWorld, column: string) {
+    const id = this.workId;
+    assert.ok(id, "this scenario never opened a work");
+    await showWorkColumn(this);
+    const want = column.toLowerCase().replace(/\s*&\s*merge$/, "");
+    await pollFor({
+      observe: () => columnOf(this, id),
+      isDone: (seen) => seen === want,
+      timeoutMs: POLL_TIMEOUT,
+      onTimeout: (seen, ms) =>
+        new Error(
+          `after ${ms}ms the work is in ${JSON.stringify(seen)}, not ${JSON.stringify(want)}`,
+        ),
+    });
+  },
+);
+
+/** THE WORK'S STATUS LINE, on whichever face is on screen — its card's or
+ *  its sidebar entry's — says these words. */
+Then(
+  "the work's status line should say {string}",
+  async function (this: KoluWorld, words: string) {
+    const id = this.workId;
+    assert.ok(id, "this scenario never opened a work");
+    await showWorkColumn(this);
+    const card = workCard(this);
+    await pollFor({
+      observe: async () =>
+        (await card
+          .locator(
+            '[data-testid="work-card-standing"], [data-testid="work-standing"]',
+          )
+          .first()
+          .textContent({ timeout: 1_000 })
+          .catch(() => null)) ??
+        (await this.page
+          .locator(
+            `${WORK_COLUMN} [data-testid="works-rail-group"] [data-rail-work="${id}"] [data-testid="works-rail-standing"]`,
+          )
+          .first()
+          .textContent({ timeout: 1_000 })
+          .catch(() => null)) ??
+        "(no status line)",
+      // THE FACE'S OWN SPACING is a flex gap, which is no character in the
+      // text: read the words, not the DOM's whitespace.
+      isDone: (seen) =>
+        (seen ?? "")
+          .replace(/\s*·\s*/g, " · ")
+          .replace(/\s+/g, " ")
+          .includes(words),
+      timeoutMs: POLL_TIMEOUT,
+      onTimeout: (seen, ms) =>
+        new Error(
+          `after ${ms}ms the work's status line says ${JSON.stringify(seen)}, not words holding ${JSON.stringify(words)}`,
+        ),
+    });
+  },
+);
 
 /** WHO THE WORK WAITS ON, as the card says it — its edge and its group —
  *  read off this scenario's card alone, never the column-wide count. */
@@ -5149,8 +5275,8 @@ Then(
 Then(
   "the work's terminal rows should keep every part inside the card",
   async function (this: KoluWorld) {
-    await showWorkColumn(this);
-    await showDetails(this);
+    // The rows are the OPENED work's table, so this step opens the work.
+    await openWorkDetails(this);
     const card = workCard(this);
     await card
       .locator(WORK_MEMBER)
@@ -5227,29 +5353,179 @@ Then(
   },
 );
 
-/** THE SIDEBAR LISTS THE WORK: its entry's title is drawn on one line. */
+/** EVERY PART OF A BOARD CARD STAYS INSIDE IT: the card does not overflow,
+ *  and each named part — its title, its status line, its time, each
+ *  terminal's icon, the pull request and its checks bar — lies within the
+ *  card's box. The browser's boxes decide it, not a class name, so the same
+ *  claim holds at every width the card is drawn at. */
 Then(
-  "the works rail should list {string} in one line",
+  "the work card's parts should keep inside it",
+  async function (this: KoluWorld) {
+    const id = this.workId;
+    assert.ok(id, "this scenario never opened a work");
+    await showWorkColumn(this);
+    const card = workCard(this);
+    await card.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    let problems: string[] = [];
+    await pollFor({
+      observe: async () => {
+        // No named function inside the page callback: the harness's
+        // transform names them with a helper the page does not have.
+        problems = await card.evaluate((el) => {
+          const found: string[] = [];
+          const box = el.getBoundingClientRect();
+          if (el.scrollWidth > el.clientWidth + 1)
+            found.push(
+              `the card's content is ${el.scrollWidth}px in a ${el.clientWidth}px box`,
+            );
+          const parts = el.querySelectorAll<HTMLElement>(
+            '[data-testid="work-card-title"], [data-testid="work-card-standing"], [data-testid="work-card-since"], [data-testid="work-member-icon"], [data-testid="work-checks-bar"]',
+          );
+          for (const part of parts) {
+            const at = part.getBoundingClientRect();
+            if (at.width === 0 || at.height === 0) continue;
+            if (
+              at.left < box.left - 1 ||
+              at.right > box.right + 1 ||
+              at.top < box.top - 1 ||
+              at.bottom > box.bottom + 1
+            )
+              found.push(
+                `${
+                  part.getAttribute("data-testid") ??
+                  (part.textContent ?? "").trim().slice(0, 30)
+                } reaches outside the card`,
+              );
+          }
+          return found;
+        });
+        return problems;
+      },
+      isDone: (seen) => seen.length === 0,
+      timeoutMs: POLL_TIMEOUT,
+      onTimeout: (_last, ms) =>
+        new Error(
+          `after ${ms}ms the card's parts do not keep inside it: ${JSON.stringify(problems)}`,
+        ),
+    });
+  },
+);
+
+/** THE BOARD IS ONE LIST when the works' own width is too narrow for four
+ *  columns.
+ *
+ *  IT MEASURES THE COLUMNS THAT ARE DRAWN, not every column element: an empty
+ *  column is deliberately not drawn when the board is stacked, and a
+ *  `display: none` box measures at 0, which is what made the old left-edge
+ *  test read "0, 16, 0, 0". And it checks a fact only a stacked board has:
+ *  the grid has ONE track and each drawn column fills it. Four columns side
+ *  by side have four tracks and columns a quarter as wide, so one drawn
+ *  column cannot pass this by default. */
+Then("the board should stack into one list", async function (this: KoluWorld) {
+  await showWorkColumn(this);
+  // The board itself is visible; an empty column is not, so wait for the
+  // region and pick the drawn column inside it.
+  const region = this.page.locator(
+    `${WORK_COLUMN} [data-testid="work-in-progress"]`,
+  );
+  await region.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+  const board = await region.evaluate((el) => {
+    const drawnOne = Array.from(
+      el.querySelectorAll<HTMLElement>('[data-testid="board-column"]'),
+    ).find((one) => one.getBoundingClientRect().width > 0);
+    if (drawnOne === undefined)
+      throw new Error("the board drew no column to measure");
+    const grid = drawnOne.parentElement;
+    if (grid === null) throw new Error("a board column has no grid around it");
+    const box = grid.getBoundingClientRect();
+    const columns = Array.from(
+      grid.querySelectorAll<HTMLElement>('[data-testid="board-column"]'),
+    )
+      .map((column) => {
+        const rect = column.getBoundingClientRect();
+        return { width: Math.round(rect.width), left: Math.round(rect.left) };
+      })
+      // A column the board did not draw has no box at all.
+      .filter((column) => column.width > 0);
+    return {
+      width: Math.round(box.width),
+      tracks: getComputedStyle(grid)
+        .gridTemplateColumns.split(/\s+/)
+        .filter((track) => track !== "").length,
+      columns,
+    };
+  });
+  assert.ok(
+    board.columns.length > 0,
+    "the board drew no columns, and the works have nowhere to stand",
+  );
+  assert.equal(
+    board.tracks,
+    1,
+    `the board's grid has ${board.tracks} column tracks, so it is not stacked`,
+  );
+  const spread = board.columns
+    .filter((column) => Math.abs(column.width - board.width) > 2)
+    .map((column) => `${column.width}px`);
+  assert.equal(
+    spread.length,
+    0,
+    `drawn columns do not fill the stacked board (${board.width}px): ${spread.join(", ")}`,
+  );
+});
+
+/** THE SIDEBAR SHOWS THE WORK'S TITLE UNCLIPPED. The entry gives a title two
+ *  lines and clamps what does not fit; this reads the clamp itself — the
+ *  content it hid — not a line count that is true of a title cut after one. */
+Then(
+  "the works rail should show {string} unclipped",
   async function (this: KoluWorld, title: string) {
     const line = this.page
       .locator(`${WORK_COLUMN} [data-testid="works-rail-title"]`)
       .filter({ hasText: title })
       .first();
     await line.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
-    const lines = await line.evaluate((el) => {
-      const style = getComputedStyle(el);
-      const height =
-        Number.parseFloat(style.lineHeight) ||
-        Number.parseFloat(style.fontSize) * 1.5;
-      const box = el.getBoundingClientRect();
-      const padding =
-        Number.parseFloat(style.paddingTop) +
-        Number.parseFloat(style.paddingBottom);
-      return (box.height - padding) / height;
+    const clipped = await line.evaluate((el) => {
+      const room = el.getBoundingClientRect();
+      return {
+        tall: el.scrollHeight > Math.ceil(room.height) + 1,
+        wide: el.scrollWidth > Math.ceil(room.width) + 1,
+        scrollHeight: el.scrollHeight,
+        scrollWidth: el.scrollWidth,
+        height: room.height,
+        width: room.width,
+      };
     });
     assert.ok(
-      lines < 1.5,
-      `the sidebar's title for ${JSON.stringify(title)} is ${lines.toFixed(1)} lines tall`,
+      !clipped.tall && !clipped.wide,
+      `the sidebar clips the title for ${JSON.stringify(title)}: content ${clipped.scrollWidth}x${clipped.scrollHeight} in ${clipped.width}x${clipped.height}`,
+    );
+  },
+);
+
+/** THE CARD'S CLOCK COUNTS FROM THE LAST AGENT'S STOP, not from whenever the
+ *  card happened to be read (a restart or a sleep would move that). The stop
+ *  just made leaves a live duration in seconds, and the face says which
+ *  moment it counts from. */
+Then(
+  "the work's clock should count from the last agent's stop",
+  async function (this: KoluWorld) {
+    const id = this.workId;
+    assert.ok(id, "this scenario never opened a work");
+    await showWorkColumn(this);
+    const clock = workCard(this)
+      .locator('[data-testid="work-card-since"]')
+      .first();
+    await clock.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    assert.equal(
+      await clock.getAttribute("title"),
+      "Since the last agent stopped",
+    );
+    const text = (await clock.textContent())?.trim() ?? "";
+    assert.match(
+      text,
+      /^(now|\d+s( \d+s)?|\d+m \d+s)$/,
+      `the work's clock reads ${JSON.stringify(text)}, not a count from the stop just made`,
     );
   },
 );
@@ -5346,8 +5622,8 @@ When("I shut the work card", async function (this: KoluWorld) {
   );
 });
 
-/** THE TERMINAL IS LISTED ON THE SHUT CARD — its row is on the face, read
- *  without opening anything. */
+/** THE TERMINAL IS ON THE SHUT CARD as its icon, read without opening
+ *  anything. */
 Then(
   "the shut work card should list the terminal",
   async function (this: KoluWorld) {
@@ -5359,8 +5635,24 @@ Then(
       "the work's card is open, so this is not the shut card",
     );
     await card
-      .locator(`${WORK_MEMBER}[data-ref$="/${watchedId(this)}"]`)
+      .locator(
+        `[data-testid="work-member-icon"][data-ref$="/${watchedId(this)}"]`,
+      )
       .waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+  },
+);
+
+/** LOOK FROM THE SHUT CARD: a terminal's icon is a press that opens its live
+ *  window, the same window its row's Look opens in the picked work. */
+When(
+  "I look at the terminal from the work's card",
+  async function (this: KoluWorld) {
+    await showWorkCard(this);
+    await workCard(this)
+      .locator(
+        `[data-testid="work-member-icon"][data-ref$="/${watchedId(this)}"]`,
+      )
+      .click();
   },
 );
 

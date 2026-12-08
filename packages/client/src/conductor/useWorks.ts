@@ -633,11 +633,10 @@ export const useWorkMentions = createSharedRoot<
   return createMemo(ordered, { name: "workMentions", equals: sameMembers });
 });
 
-/** THE BOARD'S TWO HALVES — what is running and what has finished, and the
- *  open works that are only WATCHES. Whether a work is still open, when it
- *  ended and what kind of key it has are that work's own reading off its
- *  SNAPSHOT, so a timeline tick moves no list and no leaf of a record is
- *  read on a scope as wide as the collection.
+/** THE BOARD'S TWO HALVES — what is running and what has finished. Whether
+ *  a work is still open, when it ended and what kind of key it has are that
+ *  work's own reading off its SNAPSHOT, so a timeline tick moves no list and
+ *  no leaf of a record is read on a scope as wide as the collection.
  *
  *  THE ORDER LIVES HERE: the rows arrive in the membership order (oldest
  *  start first), the running half keeps it, and the finished half is sorted
@@ -646,10 +645,6 @@ export const useWorkMentions = createSharedRoot<
 export const useWorkSplit = createSharedRoot<{
   readonly live: Accessor<ReadonlyArray<WorkRow>>;
   readonly done: Accessor<ReadonlyArray<WorkRow>>;
-  /** The open works that are watches — the column's third group, carried
-   *  here because the kind of a work's key is a leaf of its record and a
-   *  column reading it per row would be as wide as the board. */
-  readonly watching: Accessor<ReadonlySet<WorkId>>;
 }>(() => {
   const rows = perWork(
     "workOpenByWork",
@@ -663,13 +658,11 @@ export const useWorkSplit = createSharedRoot<{
         : {
             row: [id, held] as WorkRow,
             open: record.state.kind === "open",
-            watch: record.key.kind === "watch",
             ended: Option.getOrElse(endedAt(record), () => record.startedAt),
           };
     },
     (a, b) =>
       a.open === b.open &&
-      a.watch === b.watch &&
       a.ended === b.ended &&
       a.row[0] === b.row[0] &&
       a.row[1] === b.row[1],
@@ -687,15 +680,5 @@ export const useWorkSplit = createSharedRoot<{
         .map((one) => one.row),
     { name: "finishedWorks", equals: sameWorkRows },
   );
-  const watching = createMemo(
-    () =>
-      new Set(
-        joined().flatMap((one) => (one.open && one.watch ? [one.row[0]] : [])),
-      ),
-    {
-      name: "watchingWorks",
-      equals: (a, b) => a.size === b.size && [...a].every((id) => b.has(id)),
-    },
-  );
-  return { live, done, watching };
+  return { live, done };
 });
