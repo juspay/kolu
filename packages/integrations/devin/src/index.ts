@@ -22,6 +22,11 @@ export {
   readMainChain,
 } from "./core.ts";
 export { type DevinInfo, DevinInfoSchema, devinVocab } from "./schemas.ts";
+export { createDevinWatcher, type DevinWatcher } from "./session-watcher.ts";
+export {
+  dedupeChainMessages,
+  loadDevinTranscript,
+  normalizeDevinToolInput,
 } from "./transcript.ts";
 
 import type { AgentPlugin } from "anyagent";
@@ -29,10 +34,12 @@ import type { Fetcher } from "kolu-transcript-core";
 import { devinAdapter } from "./agent-adapter.ts";
 import { DEVIN_ENV_KEYS } from "./config.ts";
 import type { DevinSession } from "./core.ts";
+import { type DevinInfo, devinVocab } from "./schemas.ts";
 import { loadDevinTranscript } from "./transcript.ts";
 
 export const devinPlugin: AgentPlugin<DevinSession, DevinInfo, Fetcher> = {
   vocab: devinVocab,
+  adapter: devinAdapter,
   fetcher: loadDevinTranscript,
   envKeys: DEVIN_ENV_KEYS,
 };
