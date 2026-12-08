@@ -1,7 +1,7 @@
 /**
- * The workaround for a second Effect RPC client hazard. It lives in its own
- * module, apart from the wire links' vocabulary, for the same reason as
- * `./deliveryLanes.ts`: it changes when Effect changes, not when kolu does.
+ * The workaround for an Effect RPC client hazard. It lives in its own module,
+ * apart from the wire links' vocabulary, because it changes when Effect
+ * changes, not when kolu does.
  * This header is the canonical account; everything else that mentions the
  * hazard points here.
  *
