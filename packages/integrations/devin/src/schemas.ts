@@ -51,4 +51,10 @@ export const devinVocab: AgentVocab<DevinInfo> = {
     ref: (info) => info.sessionId,
   },
   infoSchema: DevinInfoSchema,
+  say: {
+    idle: ["Enter"],
+    working: { keys: ["Enter"], delivery: "steer", sight: "unmeasured" },
+    verified:
+      "ran devin 3000.16.16 in a detached tmux terminal on 2026-12-07: Enter submitted idle and steered while working",
+  },
 };
