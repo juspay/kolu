@@ -25,7 +25,11 @@ import { workspaceSearchText } from "../canvas/dockModel";
 import { hostLabel } from "../host/hostChipTone";
 import { joinRows } from "@kolu/surface/solid";
 import { assignColors } from "../terminal/terminalDisplay";
-import { useVisitRecency, visitedAtOf } from "../terminal/visitRecency";
+import {
+  type VisitEntry,
+  useVisitRecency,
+  visitedAtOf,
+} from "../terminal/visitRecency";
 import { padiMap } from "../wire";
 import { type FleetTerminalRow, orderHostsActiveFirst } from "./fleetTerminals";
 
@@ -91,13 +95,12 @@ const factOf = (row: FleetTerminalRow): FleetPaletteFact => {
   };
 };
 
-/** A HOST'S ROWS AND THEIR COLLISION TABLE, together: one bucket per machine,
- *  in first-seen order, each carrying its own terminal keys. */
+/** A HOST'S FINISHED ROWS, one bucket per machine in first-seen order. The
+ *  actions are built ONCE here: the root list flattens them, and a host
+ *  group's children are the same objects. */
 interface FleetPaletteBucket {
-  readonly host: HostKey;
   readonly hostKey: string;
-  readonly facts: FleetPaletteFact[];
-  readonly keys: Map<TerminalId, TerminalKey>;
+  readonly actions: PaletteAction[];
 }
 
 /** THE SWITCHER'S ROWS AND HOST GROUPS.
@@ -143,54 +146,11 @@ export function terminalPalette(
     ),
   );
 
-  /** THE CROSS-TERMINAL PASS, over plain facts only: the hue map (bare
-   *  group/label, suffixes do not affect colour), the per-host collision
-   *  keys and the host grouping in fleet order. The visit trail is read ONCE
-   *  here; a switch then re-runs this plan and none of the row computations. */
-  const plan = createMemo(
-    () => {
-      const all = facts();
-      const visits = trail.visits();
-      const colors = assignColors(all.flatMap((f) => [f.group, f.label]));
-      const order: FleetPaletteBucket[] = [];
-      const byHost = new Map<string, FleetPaletteBucket>();
-      for (const fact of all) {
-        let bucket = byHost.get(fact.hostKey);
-        if (bucket === undefined) {
-          bucket = {
-            host: fact.host,
-            hostKey: fact.hostKey,
-            facts: [],
-            keys: new Map(),
-          };
-          byHost.set(fact.hostKey, bucket);
-          order.push(bucket);
-        }
-        bucket.facts.push(fact);
-      }
-      // Collision suffixes are per host: the host chip separates cross-host
-      // same-name rows, so only one host's terminals can clash.
-      const buckets = order.map((bucket): FleetPaletteBucket => {
-        const keys = terminalKeysOf(
-          bucket.facts.map((f) => ({
-            id: f.id,
-            group: f.group,
-            label: f.label,
-          })),
-        );
-        return { ...bucket, keys };
-      });
-      const byKey = new Map(buckets.map((b) => [b.hostKey, b] as const));
-      return { order: buckets, byKey, colors, visits };
-    },
-    { name: "terminalPalettePlan" },
-  );
-
   const actionOf = (
     fact: FleetPaletteFact,
     colors: Map<string, string>,
     keys: Map<TerminalId, TerminalKey>,
-    visits: ReturnType<ReturnType<typeof useVisitRecency>["visits"]>,
+    visits: readonly VisitEntry[],
   ): PaletteAction => {
     const k = keys.get(fact.id);
     if (k === undefined) {
@@ -238,15 +198,49 @@ export function terminalPalette(
     };
   };
 
-  const rows = createMemo(
-    (): PaletteAction[] => {
-      const p = plan();
-      const out: PaletteAction[] = [];
-      for (const bucket of p.order)
-        for (const fact of bucket.facts)
-          out.push(actionOf(fact, p.colors, bucket.keys, p.visits));
-      return out;
+  /** THE CROSS-TERMINAL PASS, over plain facts only: the hue map (bare
+   *  group/label, suffixes do not affect colour), the per-host collision
+   *  keys, the host grouping in fleet order, and the finished actions. The
+   *  visit trail is read ONCE here; a switch then re-runs this plan and none
+   *  of the row computations. */
+  const plan = createMemo(
+    () => {
+      const all = facts();
+      const visits = trail.visits();
+      const colors = assignColors(all.flatMap((f) => [f.group, f.label]));
+      const byHost = new Map<
+        string,
+        { hostKey: string; facts: FleetPaletteFact[] }
+      >();
+      for (const fact of all) {
+        let bucket = byHost.get(fact.hostKey);
+        if (bucket === undefined) {
+          bucket = { hostKey: fact.hostKey, facts: [] };
+          byHost.set(fact.hostKey, bucket);
+        }
+        bucket.facts.push(fact);
+      }
+      const buckets = [...byHost.values()].map(
+        ({ hostKey, facts: rows }): FleetPaletteBucket => {
+          // Collision suffixes are per host: the host chip separates
+          // cross-host same-name rows, so only one host's terminals clash.
+          const keys = terminalKeysOf(
+            rows.map((f) => ({ id: f.id, group: f.group, label: f.label })),
+          );
+          return {
+            hostKey,
+            actions: rows.map((fact) => actionOf(fact, colors, keys, visits)),
+          };
+        },
+      );
+      const byKey = new Map(buckets.map((b) => [b.hostKey, b] as const));
+      return { buckets, byKey };
     },
+    { name: "terminalPalettePlan" },
+  );
+
+  const rows = createMemo(
+    (): PaletteAction[] => plan().buckets.flatMap((b) => b.actions),
     { name: "terminalPaletteRows" },
   );
 
@@ -258,8 +252,8 @@ export function terminalPalette(
       );
       return orderHostsActiveFirst(connected, active()).map((host) => {
         const bucket = p.byKey.get(encodeHostKey(host));
-        const facts = bucket?.facts ?? [];
-        const n = facts.length;
+        const actions = bucket?.actions ?? [];
+        const n = actions.length;
         const countLabel = n === 1 ? "1 terminal" : `${n} terminals`;
         const label = hostLabel(host);
         return {
@@ -273,12 +267,7 @@ export function terminalPalette(
             context: countLabel,
             searchText: `${label} ${countLabel}`,
           },
-          children: (): PaletteItem[] =>
-            bucket === undefined
-              ? []
-              : facts.map((fact) =>
-                  actionOf(fact, p.colors, bucket.keys, p.visits),
-                ),
+          children: (): PaletteItem[] => actions,
         };
       });
     },
