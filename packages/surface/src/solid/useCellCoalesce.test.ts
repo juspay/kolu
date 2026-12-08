@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { createRoot } from "solid-js";
+import { createRoot, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import type { StreamingProcedure } from "../client";
 import type { Cell } from "../index";
@@ -58,13 +58,16 @@ describe("useCell local authority — coalesceMs", () => {
   it("coalesces a burst of distinct patches into one trailing mutate with merged keys", async () => {
     const mutate = vi.fn(() => Effect.void);
     const [cell, dispose] = mountCell(mutate, 30);
-    // Fire without awaiting — local apply is synchronous; the server flush
+    // Fire without awaiting — the local write is made at once; the server flush
     // is what we're testing is deferred. `{ coalesce: true }` opts each write
     // into the debounce.
     Effect.runSync(cell.patch({ size: 0.3 }, { coalesce: true }));
     Effect.runSync(cell.patch({ size: 0.4 }, { coalesce: true }));
     Effect.runSync(cell.patch({ collapsed: true }, { coalesce: true }));
-    // Local apply is synchronous — a mid-drag reader sees every step.
+    // The local write is made at once and readers see it at Solid's next
+    // flush — no server round-trip in between, and every patch composes on
+    // the one before it.
+    flush();
     expect(cell.value()).toEqual({ size: 0.4, collapsed: true });
     // The server round-trip is deferred, not fired per patch.
     expect(mutate).not.toHaveBeenCalled();

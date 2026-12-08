@@ -9,8 +9,9 @@
  *
  *   - `"local"`: the client store is canonical after init. The first
  *     server yield seeds the local store; subsequent server pushes are
- *     ignored. `set` / `patch` apply locally synchronously (instant UI
- *     response), then send to the server. The server's echo is intentionally
+ *     ignored. `set` / `patch` write the local store at once (instant UI
+ *     response; readers see it at Solid's next flush), then send to the
+ *     server. The server's echo is intentionally
  *     ignored to avoid stomping a just-made client write whose RPC hasn't
  *     round-tripped yet.
  *
@@ -86,8 +87,9 @@ export interface UseCellLocalOptions<T extends object, P = T> {
    *  differs from `T` (otherwise `set` semantics suffice). */
   applyPatch?: (current: T, patch: P) => T;
   /** Trailing-debounce window (ms) for writes that opt in via
-   *  `patch(p, { coalesce: true })`. Such a write applies to the local store
-   *  synchronously (the instant-UI guarantee local authority exists for) but
+   *  `patch(p, { coalesce: true })`. Such a write is made to the local store at
+   *  once, and readers see it at Solid's next flush (the instant-UI guarantee
+   *  local authority exists for), but
    *  defers the server `mutate` — opted-in writes within `coalesceMs` of each
    *  other collapse into one server round-trip. The motivating case is a resize
    *  splitter whose `onSizesChange` fires dozens of times/sec during a drag: the
@@ -286,13 +288,25 @@ function useCellLocal<Name extends string, T extends object, P>(
   );
 
   function applyLocal(p: P): void {
-    if (options.applyPatch) {
-      // A SNAPSHOT, not the proxy: `applyPatch` builds the next whole value,
-      // usually by spreading what it is given, and spreading the proxy would put
-      // this very store's child proxies inside the frame about to be merged back
-      // into it. The patch is a pure function of plain data in and plain data out.
-      const next = options.applyPatch(snapshot(store) as T, p);
-      setStore(reconcileFrame(next, cellDescriptor.arrayKey));
+    const applyPatch = options.applyPatch;
+    if (applyPatch) {
+      // FROM THE DRAFT, inside the setter: a plain read of the store (even
+      // `snapshot(store)`) returns the value as of the last flush, so two
+      // patches in one turn would both be computed from the value before the
+      // burst and the last would win. The draft is the writer's own channel —
+      // it already carries this turn's earlier writes — so every patch composes
+      // on the one before it.
+      // A SNAPSHOT of it, not the draft itself: `applyPatch` builds the next
+      // whole value, usually by spreading what it is given, and spreading the
+      // draft would put this very store's child proxies inside the frame about
+      // to be merged back into it. The patch is a pure function of plain data
+      // in and plain data out.
+      setStore((draft) =>
+        reconcileFrame(
+          applyPatch(snapshot(draft) as T, p),
+          cellDescriptor.arrayKey,
+        )(draft),
+      );
       return;
     }
     // No patch helpers — treat P as T (full replacement).
