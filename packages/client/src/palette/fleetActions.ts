@@ -50,9 +50,11 @@ export function selectFleetTerminal(
 }
 
 /** WHAT ONE TERMINAL CONTRIBUTES to the switcher, read where that terminal
- *  is: its projected key, its search corpus, its visit, and where it lives.
- *  Every value is PLAIN. The cross-terminal pass below reads only these, so it
- *  subscribes to one row per terminal instead of one field of every terminal. */
+ *  is: its projected key, its search corpus, and where it lives. Every value
+ *  is PLAIN. The cross-terminal pass below reads only these, so it subscribes
+ *  to one row per terminal instead of one field of every terminal. The visit
+ *  is NOT read here: the trail moves whenever you switch terminal, and reading
+ *  it per row would re-run every row on each switch. */
 export interface FleetPaletteFact {
   readonly host: HostKey;
   readonly id: TerminalId;
@@ -60,26 +62,20 @@ export interface FleetPaletteFact {
   readonly meta: TerminalMetadata;
   /** The ENCODED key, for lookups; the row carries the decoded `host`. */
   readonly hostKey: string;
-  readonly hostName: string;
   readonly recencyAt: number | null;
   readonly group: string;
   readonly label: string;
   readonly searchText: string;
-  readonly visitedAt: number;
 }
 
-const factOf = (
-  row: FleetTerminalRow,
-  visits: Parameters<typeof visitedAtOf>[0],
-): FleetPaletteFact => {
+const factOf = (row: FleetTerminalRow): FleetPaletteFact => {
   const key = terminalKey({ git: row.meta.git, cwd: row.meta.cwd });
-  const hostKey = encodeHostKey(row.host);
+  const hostName = hostLabel(row.host);
   return {
     host: row.host,
     id: row.id,
     meta: row.meta,
-    hostKey,
-    hostName: hostLabel(row.host),
+    hostKey: encodeHostKey(row.host),
     recencyAt: row.recencyAt,
     group: key.group,
     label: key.label,
@@ -90,22 +86,35 @@ const factOf = (
         label: key.label,
         meta: row.meta,
       }),
-      hostLabel(row.host),
+      hostName,
     ].join(" "),
-    visitedAt: visitedAtOf(visits, hostKey, row.id),
   };
 };
+
+/** A HOST'S ROWS AND THEIR COLLISION TABLE, together: one bucket per machine,
+ *  in first-seen order, each carrying its own terminal keys. */
+interface FleetPaletteBucket {
+  readonly host: HostKey;
+  readonly hostKey: string;
+  readonly facts: FleetPaletteFact[];
+  readonly keys: Map<TerminalId, TerminalKey>;
+}
 
 /** THE SWITCHER'S ROWS AND HOST GROUPS.
  *
  *  ONE COMPUTATION PER TERMINAL, the shape the works section already has: a
- *  row memo reads that terminal's own keys, search fields and visit; the rows
- *  are joined in chunks (`joinRows`); and the cross-terminal work — collision
- *  suffixes, the shared hue map, grouping by host — runs on those plain facts.
- *  Reading the fleet in ONE scope instead makes that scope subscribe to a
- *  field per terminal, so a few hundred terminals cross the development
- *  build's wide-scope judgement (this section is built whether or not the
- *  palette is open). */
+ *  row memo reads that terminal's own keys and search fields; the rows are
+ *  joined in chunks (`joinRows`); and everything cross-terminal — the visit
+ *  trail, collision suffixes, the shared hue map, grouping by host — is read
+ *  once in the plan over the plain facts. Reading the fleet in ONE scope
+ *  instead makes that scope subscribe to a field per terminal, so a few
+ *  hundred terminals cross the development build's wide-scope judgement (this
+ *  section is built whether or not the palette is open).
+ *
+ *  THE ROWS ARE KEYED BY MACHINE AND TERMINAL ID, not by position. The fleet
+ *  is ranked by latest activity, so a terminal that becomes the most recent
+ *  moves to the top; keyed mapping keeps every other row's computation where
+ *  it was instead of re-running every place between. */
 export interface TerminalPalette {
   readonly rows: Accessor<readonly PaletteAction[]>;
   readonly groups: Accessor<readonly PaletteGroup[]>;
@@ -124,30 +133,36 @@ export function terminalPalette(
     mapArray(
       fleet,
       (row) =>
-        createMemo(() => factOf(row(), trail.visits()), {
+        createMemo(() => factOf(row()), {
           name: "terminalPaletteRow",
         }),
-      { keyed: false, name: "terminalPaletteByRow" },
+      {
+        keyed: (row) => `${encodeHostKey(row.host)}\0${row.id}`,
+        name: "terminalPaletteByTerminal",
+      },
     ),
   );
 
   /** THE CROSS-TERMINAL PASS, over plain facts only: the hue map (bare
    *  group/label, suffixes do not affect colour), the per-host collision
-   *  keys, and the host grouping in fleet order. */
+   *  keys and the host grouping in fleet order. The visit trail is read ONCE
+   *  here; a switch then re-runs this plan and none of the row computations. */
   const plan = createMemo(
     () => {
       const all = facts();
+      const visits = trail.visits();
       const colors = assignColors(all.flatMap((f) => [f.group, f.label]));
-      const order: {
-        host: HostKey;
-        hostKey: string;
-        facts: FleetPaletteFact[];
-      }[] = [];
-      const byHost = new Map<string, (typeof order)[number]>();
+      const order: FleetPaletteBucket[] = [];
+      const byHost = new Map<string, FleetPaletteBucket>();
       for (const fact of all) {
         let bucket = byHost.get(fact.hostKey);
         if (bucket === undefined) {
-          bucket = { host: fact.host, hostKey: fact.hostKey, facts: [] };
+          bucket = {
+            host: fact.host,
+            hostKey: fact.hostKey,
+            facts: [],
+            keys: new Map(),
+          };
           byHost.set(fact.hostKey, bucket);
           order.push(bucket);
         }
@@ -155,19 +170,18 @@ export function terminalPalette(
       }
       // Collision suffixes are per host: the host chip separates cross-host
       // same-name rows, so only one host's terminals can clash.
-      const keys = new Map<string, Map<TerminalId, TerminalKey>>();
-      for (const bucket of order)
-        keys.set(
-          bucket.hostKey,
-          terminalKeysOf(
-            bucket.facts.map((f) => ({
-              id: f.id,
-              group: f.group,
-              label: f.label,
-            })),
-          ),
+      const buckets = order.map((bucket): FleetPaletteBucket => {
+        const keys = terminalKeysOf(
+          bucket.facts.map((f) => ({
+            id: f.id,
+            group: f.group,
+            label: f.label,
+          })),
         );
-      return { order, colors, keys };
+        return { ...bucket, keys };
+      });
+      const byKey = new Map(buckets.map((b) => [b.hostKey, b] as const));
+      return { order: buckets, byKey, colors, visits };
     },
     { name: "terminalPalettePlan" },
   );
@@ -176,6 +190,7 @@ export function terminalPalette(
     fact: FleetPaletteFact,
     colors: Map<string, string>,
     keys: Map<TerminalId, TerminalKey>,
+    visits: ReturnType<ReturnType<typeof useVisitRecency>["visits"]>,
   ): PaletteAction => {
     const k = keys.get(fact.id);
     if (k === undefined) {
@@ -213,7 +228,7 @@ export function terminalPalette(
         branchLabel,
         annotationColor,
         recencyAt: fact.recencyAt,
-        visitedAt: fact.visitedAt,
+        visitedAt: visitedAtOf(visits, fact.hostKey, fact.id),
         // The suffix is its own search token; the corpus was built without it.
         searchText:
           k.suffix === undefined
@@ -227,11 +242,9 @@ export function terminalPalette(
     (): PaletteAction[] => {
       const p = plan();
       const out: PaletteAction[] = [];
-      for (const bucket of p.order) {
-        const keys = p.keys.get(bucket.hostKey) as Map<TerminalId, TerminalKey>;
+      for (const bucket of p.order)
         for (const fact of bucket.facts)
-          out.push(actionOf(fact, p.colors, keys));
-      }
+          out.push(actionOf(fact, p.colors, bucket.keys, p.visits));
       return out;
     },
     { name: "terminalPaletteRows" },
@@ -244,20 +257,14 @@ export function terminalPalette(
         (h) => padiMap.entry(h).state().kind === "connected",
       );
       return orderHostsActiveFirst(connected, active()).map((host) => {
-        const hostKey = encodeHostKey(host);
-        const bucket = p.order.find((one) => one.hostKey === hostKey);
+        const bucket = p.byKey.get(encodeHostKey(host));
         const facts = bucket?.facts ?? [];
-        const colors = p.colors;
-        const keys =
-          bucket === undefined
-            ? new Map<TerminalId, TerminalKey>()
-            : (p.keys.get(hostKey) as Map<TerminalId, TerminalKey>);
         const n = facts.length;
         const countLabel = n === 1 ? "1 terminal" : `${n} terminals`;
         const label = hostLabel(host);
         return {
           kind: "group" as const,
-          id: hostKey,
+          id: encodeHostKey(host),
           name: label,
           description: countLabel,
           row: {
@@ -267,7 +274,11 @@ export function terminalPalette(
             searchText: `${label} ${countLabel}`,
           },
           children: (): PaletteItem[] =>
-            facts.map((fact) => actionOf(fact, colors, keys)),
+            bucket === undefined
+              ? []
+              : facts.map((fact) =>
+                  actionOf(fact, p.colors, bucket.keys, p.visits),
+                ),
         };
       });
     },
