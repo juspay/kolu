@@ -236,24 +236,14 @@ export const useAttentionFacts = createSharedRoot(() => {
       });
       // Publish membership, independent of the live facts above. A store write
       // cannot happen in this mapper's own computation, so it lands in the
-      // settled (imperative) phase of this host's owner — and its undo is the
-      // cleanup that callback returns. The removal cannot sit in `onCleanup`
-      // below: a write from there is refused in a development build
-      // (`REACTIVE_WRITE_IN_OWNED_SCOPE`), and a store has no `ownedWrite`
-      // to declare. A returned cleanup may write, and it is bound to the very
-      // settle that marked the host, so a host disposed before it settled was
-      // never marked and has nothing to unmark. It runs as this owner's child
-      // is disposed, just before the `onCleanup` below; nothing reads the
-      // store between the two, since a read re-runs only on a later flush.
+      // settled (imperative) phase of this host's owner.
       onSettled(() => {
         setHostMarked(encHost, true);
-        return () => setHostMarked(encHost, false);
       });
 
       // Host left the pool — drop its whole record, the index whose memos
       // are disposed with this owner, and what this browser saved about its
-      // attention (a page reload does not run this). With the unmark above,
-      // the ONE deleter.
+      // attention (a page reload does not run this). The ONE deleter.
       onCleanup(() => {
         dropHostLease(
           encHost,
@@ -262,6 +252,7 @@ export const useAttentionFacts = createSharedRoot(() => {
           "programNotifications",
           "programStates",
         );
+        setHostMarked(encHost, false);
         forgetAttentionRecord(encHost);
       });
       return null;

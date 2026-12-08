@@ -76,10 +76,10 @@ importers:
         version: link:../utils
       '@solidjs/web':
         specifier: ^2.0.0
-        version: 2.0.5(solid-js@2.0.5)
+        version: 2.0.4(solid-js@2.0.4)
       solid-js:
         specifier: ^2.0.0
-        version: 2.0.5
+        version: 2.0.4
 
   corvu-next/dismissible:
     dependencies:
@@ -88,7 +88,7 @@ importers:
         version: link:../utils
       solid-js:
         specifier: ^2.0.0
-        version: 2.0.5
+        version: 2.0.4
 
   corvu-next/drawer:
     dependencies:
@@ -103,10 +103,10 @@ importers:
         version: link:../utils
       '@solidjs/web':
         specifier: ^2.0.0
-        version: 2.0.5(solid-js@2.0.5)
+        version: 2.0.4(solid-js@2.0.4)
       solid-js:
         specifier: ^2.0.0
-        version: 2.0.5
+        version: 2.0.4
 
   corvu-next/focus-trap:
     dependencies:
@@ -115,7 +115,7 @@ importers:
         version: link:../utils
       solid-js:
         specifier: ^2.0.0
-        version: 2.0.5
+        version: 2.0.4
 
   corvu-next/presence:
     dependencies:
@@ -124,7 +124,7 @@ importers:
         version: link:../utils
       solid-js:
         specifier: ^2.0.0
-        version: 2.0.5
+        version: 2.0.4
 
   corvu-next/prevent-scroll:
     dependencies:
@@ -133,7 +133,7 @@ importers:
         version: link:../utils
       solid-js:
         specifier: ^2.0.0
-        version: 2.0.5
+        version: 2.0.4
 
   corvu-next/resizable:
     dependencies:
@@ -142,10 +142,10 @@ importers:
         version: link:../utils
       '@solidjs/web':
         specifier: ^2.0.0
-        version: 2.0.5(solid-js@2.0.5)
+        version: 2.0.4(solid-js@2.0.4)
       solid-js:
         specifier: ^2.0.0
-        version: 2.0.5
+        version: 2.0.4
 
   corvu-next/tooltip:
     dependencies:
@@ -163,10 +163,10 @@ importers:
         version: 1.7.6
       '@solidjs/web':
         specifier: ^2.0.0
-        version: 2.0.5(solid-js@2.0.5)
+        version: 2.0.4(solid-js@2.0.4)
       solid-js:
         specifier: ^2.0.0
-        version: 2.0.5
+        version: 2.0.4
 
   corvu-next/transition-size:
     dependencies:
@@ -175,7 +175,7 @@ importers:
         version: link:../utils
       solid-js:
         specifier: ^2.0.0
-        version: 2.0.5
+        version: 2.0.4
 
   corvu-next/utils:
     dependencies:
@@ -184,10 +184,10 @@ importers:
         version: 1.7.6
       '@solidjs/web':
         specifier: ^2.0.0
-        version: 2.0.5(solid-js@2.0.5)
+        version: 2.0.4(solid-js@2.0.4)
       solid-js:
         specifier: ^2.0.0
-        version: 2.0.5
+        version: 2.0.4
 
   juspay/agent-distro: {}
 
@@ -340,14 +340,14 @@ importers:
         specifier: workspace:*
         version: link:../../juspay/agent-distro
       '@solidjs/web':
-        specifier: ^2.0.5
-        version: 2.0.5(solid-js@2.0.5)
+        specifier: ^2.0.4
+        version: 2.0.4(solid-js@2.0.4)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
@@ -523,22 +523,22 @@ importers:
         version: 1.0.0(@pierre/theme@2.0.0)(@shikijs/themes@4.2.0)(react@19.2.8)(shiki@4.2.0)
       '@solid-primitives/event-listener':
         specifier: ^3.0.0
-        version: 3.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
+        version: 3.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
       '@solid-primitives/media':
         specifier: ^4.0.0
-        version: 4.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
+        version: 4.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
       '@solid-primitives/resize-observer':
         specifier: ^4.0.0
-        version: 4.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
+        version: 4.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
       '@solid-primitives/storage':
         specifier: ^5.0.1
-        version: 5.0.1(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
+        version: 5.0.1(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
       '@solidjs/meta':
         specifier: ^2.0.0
-        version: 2.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
+        version: 2.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
       '@solidjs/web':
-        specifier: ^2.0.5
-        version: 2.0.5(solid-js@2.0.5)
+        specifier: ^2.0.4
+        version: 2.0.4(solid-js@2.0.4)
       '@xterm/addon-clipboard':
         specifier: ^0.2.0
         version: 0.2.0
@@ -570,11 +570,11 @@ importers:
         specifier: workspace:*
         version: link:../nonempty
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
       solid-sonner:
         specifier: ^1.0.0
-        version: 1.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
+        version: 1.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
       terminal-snapshot:
         specifier: workspace:*
         version: link:../terminal-snapshot
@@ -593,7 +593,7 @@ importers:
         version: link:../surface-daemon-supervisor
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
       '@tailwindcss/vite':
         specifier: ^4.1.0
         version: 4.3.5(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
@@ -1332,7 +1332,7 @@ importers:
         version: link:../solid-test-setup
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -1343,8 +1343,8 @@ importers:
         specifier: workspace:*
         version: link:../integrations/pty
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
       tsx:
         specifier: ^4.19.0
         version: 4.23.15
@@ -2034,15 +2034,15 @@ importers:
         specifier: workspace:*
         version: link:../url-shape
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
     devDependencies:
       '@kolu/solid-test-setup':
         specifier: workspace:*
         version: link:../solid-test-setup
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
       happy-dom:
         specifier: ^21.0.4
         version: 21.0.4
@@ -2059,18 +2059,18 @@ importers:
         specifier: workspace:*
         version: link:../..
       '@solidjs/web':
-        specifier: ^2.0.5
-        version: 2.0.5(solid-js@2.0.5)
+        specifier: ^2.0.4
+        version: 2.0.4(solid-js@2.0.4)
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
     devDependencies:
       '@kolu/solid-test-setup':
         specifier: workspace:*
         version: link:../../../solid-test-setup
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
       happy-dom:
         specifier: ^21.0.4
         version: 21.0.4
@@ -2102,14 +2102,14 @@ importers:
         specifier: workspace:*
         version: link:../theme
       '@solidjs/web':
-        specifier: ^2.0.5
-        version: 2.0.5(solid-js@2.0.5)
+        specifier: ^2.0.4
+        version: 2.0.4(solid-js@2.0.4)
       anyforge:
         specifier: workspace:*
         version: link:../integrations/anyforge
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
     devDependencies:
       '@kolu/daemon-test-gate':
         specifier: workspace:*
@@ -2119,7 +2119,7 @@ importers:
         version: link:../solid-test-setup
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -2142,11 +2142,11 @@ importers:
         specifier: workspace:*
         version: link:../theme
       '@solidjs/web':
-        specifier: ^2.0.5
-        version: 2.0.5(solid-js@2.0.5)
+        specifier: ^2.0.4
+        version: 2.0.4(solid-js@2.0.4)
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
     devDependencies:
       typescript:
         specifier: ^7.0.2
@@ -2158,21 +2158,21 @@ importers:
         specifier: workspace:*
         version: link:../theme
       '@solidjs/web':
-        specifier: ^2.0.5
-        version: 2.0.5(solid-js@2.0.5)
+        specifier: ^2.0.4
+        version: 2.0.4(solid-js@2.0.4)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
     devDependencies:
       '@kolu/solid-test-setup':
         specifier: workspace:*
         version: link:../solid-test-setup
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -2195,8 +2195,8 @@ importers:
         specifier: workspace:*
         version: link:../url-shape
       '@solidjs/web':
-        specifier: ^2.0.5
-        version: 2.0.5(solid-js@2.0.5)
+        specifier: ^2.0.4
+        version: 2.0.4(solid-js@2.0.4)
       dompurify:
         specifier: ^3.5.0
         version: 3.5.0
@@ -2219,8 +2219,8 @@ importers:
         specifier: ^4.2.0
         version: 4.2.0
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
       yaml:
         specifier: ^2.8.3
         version: 2.8.3
@@ -2245,20 +2245,20 @@ importers:
         version: 1.0.0(@pierre/theme@2.0.0)(@shikijs/themes@4.2.0)(react@19.2.8)(shiki@4.2.0)
       '@solid-primitives/event-listener':
         specifier: ^3.0.0
-        version: 3.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
+        version: 3.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
       '@solidjs/web':
-        specifier: ^2.0.5
-        version: 2.0.5(solid-js@2.0.5)
+        specifier: ^2.0.4
+        version: 2.0.4(solid-js@2.0.4)
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
     devDependencies:
       '@kolu/solid-test-setup':
         specifier: workspace:*
         version: link:../solid-test-setup
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -2278,11 +2278,11 @@ importers:
   packages/solid-pwa-install:
     dependencies:
       '@solidjs/web':
-        specifier: ^2.0.5
-        version: 2.0.5(solid-js@2.0.5)
+        specifier: ^2.0.4
+        version: 2.0.4(solid-js@2.0.4)
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
@@ -2303,14 +2303,14 @@ importers:
         specifier: workspace:*
         version: link:../theme
       '@solidjs/web':
-        specifier: ^2.0.5
-        version: 2.0.5(solid-js@2.0.5)
+        specifier: ^2.0.4
+        version: 2.0.4(solid-js@2.0.4)
       kolu-agents:
         specifier: workspace:*
         version: link:../integrations/agents
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
@@ -2328,8 +2328,8 @@ importers:
         specifier: workspace:*
         version: link:../common
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
@@ -2350,19 +2350,19 @@ importers:
         version: link:../log
       '@solid-primitives/rootless':
         specifier: ^2.0.0
-        version: 2.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
+        version: 2.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
       '@solid-primitives/scheduled':
         specifier: ^2.0.0
-        version: 2.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
+        version: 2.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
       '@solidjs/web':
-        specifier: ^2.0.5
-        version: 2.0.5(solid-js@2.0.5)
+        specifier: ^2.0.4
+        version: 2.0.4(solid-js@2.0.4)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
     devDependencies:
       '@kolu/daemon-test-gate':
         specifier: workspace:*
@@ -2372,7 +2372,7 @@ importers:
         version: link:../solid-test-setup
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -2401,14 +2401,14 @@ importers:
         specifier: workspace:*
         version: link:../url-shape
       '@solidjs/web':
-        specifier: ^2.0.5
-        version: 2.0.5(solid-js@2.0.5)
+        specifier: ^2.0.4
+        version: 2.0.4(solid-js@2.0.4)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
     devDependencies:
       '@effect/platform-node':
         specifier: 4.1.5
@@ -2418,7 +2418,7 @@ importers:
         version: link:../solid-test-setup
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -2450,21 +2450,21 @@ importers:
         specifier: workspace:*
         version: link:..
       '@solidjs/web':
-        specifier: ^2.0.5
-        version: 2.0.5(solid-js@2.0.5)
+        specifier: ^2.0.4
+        version: 2.0.4(solid-js@2.0.4)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
       ws:
         specifier: ^8.23.0
         version: 8.23.0
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -2601,8 +2601,8 @@ importers:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
       ts-pattern:
         specifier: ^5.9.0
         version: 5.9.2
@@ -2612,7 +2612,7 @@ importers:
         version: link:../solid-test-setup
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -2718,21 +2718,21 @@ importers:
         specifier: workspace:*
         version: link:../../surface-app
       '@solidjs/web':
-        specifier: ^2.0.5
-        version: 2.0.5(solid-js@2.0.5)
+        specifier: ^2.0.4
+        version: 2.0.4(solid-js@2.0.4)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
       ws:
         specifier: ^8.23.0
         version: 8.23.0
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
       '@tailwindcss/vite':
         specifier: ^4.1.0
         version: 4.3.5(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
@@ -2770,21 +2770,21 @@ importers:
         specifier: workspace:*
         version: link:../../../../surface-app
       '@solidjs/web':
-        specifier: ^2.0.5
-        version: 2.0.5(solid-js@2.0.5)
+        specifier: ^2.0.4
+        version: 2.0.4(solid-js@2.0.4)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
       ws:
         specifier: ^8.23.0
         version: 8.23.0
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -2850,14 +2850,14 @@ importers:
         specifier: workspace:*
         version: link:../../../../surface-remote
       '@solidjs/web':
-        specifier: ^2.0.5
-        version: 2.0.5(solid-js@2.0.5)
+        specifier: ^2.0.4
+        version: 2.0.4(solid-js@2.0.4)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
       ts-pattern:
         specifier: ^5.9.0
         version: 5.9.2
@@ -2867,7 +2867,7 @@ importers:
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -2927,21 +2927,21 @@ importers:
         specifier: workspace:*
         version: link:../../../surface-remote
       '@solidjs/web':
-        specifier: ^2.0.5
-        version: 2.0.5(solid-js@2.0.5)
+        specifier: ^2.0.4
+        version: 2.0.4(solid-js@2.0.4)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
       ws:
         specifier: ^8.23.0
         version: 8.23.0
     devDependencies:
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
       '@tailwindcss/vite':
         specifier: ^4.1.0
         version: 4.3.5(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
@@ -3000,8 +3000,8 @@ importers:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
       ts-pattern:
         specifier: ^5.9.0
         version: 5.9.2
@@ -3244,13 +3244,13 @@ importers:
         version: link:../url-shape
       '@solid-primitives/event-listener':
         specifier: ^3.0.0
-        version: 3.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
+        version: 3.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
       '@solid-primitives/media':
         specifier: ^4.0.0
-        version: 4.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
+        version: 4.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
       '@solid-primitives/resize-observer':
         specifier: ^4.0.0
-        version: 4.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
+        version: 4.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
       '@xterm/addon-image':
         specifier: ^0.9.0
         version: 0.9.0
@@ -3284,10 +3284,10 @@ importers:
         version: link:../solid-test-setup
       '@solidjs/vite-plugin':
         specifier: ^3.0.1
-        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
       '@solidjs/web':
-        specifier: ^2.0.5
-        version: 2.0.5(solid-js@2.0.5)
+        specifier: ^2.0.4
+        version: 2.0.4(solid-js@2.0.4)
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
@@ -3298,8 +3298,8 @@ importers:
         specifier: ^21.0.4
         version: 21.0.4
       solid-js:
-        specifier: ^2.0.5
-        version: 2.0.5
+        specifier: ^2.0.4
+        version: 2.0.4
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
@@ -4458,8 +4458,8 @@ packages:
       '@solidjs/web': ^2.0.0
       solid-js: ^2.0.0
 
-  '@solidjs/signals@2.0.5':
-    resolution: {integrity: sha512-oiqlo1pQYs6YjXqmdHv7Iw8K8LPUeez0JHrLCViZg7JfPGyF+0yTjPLoI9tsW6GIla6dPwFuVX+1ChSWpuGugQ==}
+  '@solidjs/signals@2.0.4':
+    resolution: {integrity: sha512-U/Z0DOsoJO18Wsw/5piSrJhtj85nMOOD/ldn8ZP+CCA5RVcu4GDheNTOECOZwxCS+l7BVIzIakToJC91Q6lMXQ==}
     engines: {node: '>=22.12.0'}
 
   '@solidjs/vite-plugin@3.0.1':
@@ -4483,11 +4483,11 @@ packages:
       '@testing-library/jest-dom':
         optional: true
 
-  '@solidjs/web@2.0.5':
-    resolution: {integrity: sha512-Ko6SGud0TeytNFpho1jw4O86cUjZkSUdOqY8OR150LSzqTu8e5CsA1fWZdcSwrH9hmqM3Ky9wRr/E+yG+LiDrg==}
+  '@solidjs/web@2.0.4':
+    resolution: {integrity: sha512-E7bEnI/+z5Lj8fthibMbud8zXbdn5fc0/QJpC4kruxmVIwj/FyrkgiMVqfBmILjaYtKXD3QNEZCKyTV3agbH5A==}
     engines: {node: '>=22.12.0'}
     peerDependencies:
-      solid-js: ^2.0.5
+      solid-js: ^2.0.4
 
   '@tailwindcss/node@4.3.5':
     resolution: {integrity: sha512-yT53FzV4ke0cr/BguDxhWMpm5MJu1O2muzk+tKw6lKHjODAsYArBbWwFbJiaksfzFv1tpkO9QHGzmfs1hJT66g==}
@@ -6340,8 +6340,8 @@ packages:
   simple-git@4.0.2:
     resolution: {integrity: sha512-l0sIsv9VrPwovKELFDBOj/lhmIcbMvxBk2B+hRhsMM4/VL3gKtuZvYnBNixVo+N/0HnqQx2cBdLvxnAbygHpqA==}
 
-  solid-js@2.0.5:
-    resolution: {integrity: sha512-NCckQA6aM+SJQqRJr8Cnb6l7xqKrwW1srq6Ebz09LH7cOFlj8lUxY9UmrnMjjzlPW2Ylq+hyyp+0f2hHyfN8lA==}
+  solid-js@2.0.4:
+    resolution: {integrity: sha512-RaBVDtzYGgQEAcMa9QgyT8UdzOayFgXJ1w1/f8vz7aoeF5tQDZwrHLfM1PDTIuprb8RdMWFGZwwyKCXtXEUX0w==}
     engines: {node: '>=22.12.0'}
 
   solid-sonner@1.0.0:
@@ -7858,57 +7858,57 @@ snapshots:
     dependencies:
       '@simple-git/args-pathspec': 1.0.4
 
-  '@solid-primitives/event-listener@3.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)':
+  '@solid-primitives/event-listener@3.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)':
     dependencies:
-      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
-      '@solidjs/web': 2.0.5(solid-js@2.0.5)
-      solid-js: 2.0.5
+      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+      '@solidjs/web': 2.0.4(solid-js@2.0.4)
+      solid-js: 2.0.4
 
-  '@solid-primitives/media@4.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)':
+  '@solid-primitives/media@4.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)':
     dependencies:
-      '@solid-primitives/event-listener': 3.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
-      '@solid-primitives/rootless': 2.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
-      '@solid-primitives/static-store': 1.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
-      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
-      '@solidjs/web': 2.0.5(solid-js@2.0.5)
-      solid-js: 2.0.5
+      '@solid-primitives/event-listener': 3.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+      '@solid-primitives/rootless': 2.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+      '@solid-primitives/static-store': 1.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+      '@solidjs/web': 2.0.4(solid-js@2.0.4)
+      solid-js: 2.0.4
 
-  '@solid-primitives/resize-observer@4.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)':
+  '@solid-primitives/resize-observer@4.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)':
     dependencies:
-      '@solid-primitives/event-listener': 3.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
-      '@solid-primitives/rootless': 2.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
-      '@solid-primitives/static-store': 1.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
-      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
-      '@solidjs/web': 2.0.5(solid-js@2.0.5)
-      solid-js: 2.0.5
+      '@solid-primitives/event-listener': 3.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+      '@solid-primitives/rootless': 2.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+      '@solid-primitives/static-store': 1.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+      '@solidjs/web': 2.0.4(solid-js@2.0.4)
+      solid-js: 2.0.4
 
-  '@solid-primitives/rootless@2.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)':
+  '@solid-primitives/rootless@2.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)':
     dependencies:
-      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
-      '@solidjs/web': 2.0.5(solid-js@2.0.5)
-      solid-js: 2.0.5
+      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+      '@solidjs/web': 2.0.4(solid-js@2.0.4)
+      solid-js: 2.0.4
 
-  '@solid-primitives/scheduled@2.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)':
+  '@solid-primitives/scheduled@2.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)':
     dependencies:
-      '@solidjs/web': 2.0.5(solid-js@2.0.5)
-      solid-js: 2.0.5
+      '@solidjs/web': 2.0.4(solid-js@2.0.4)
+      solid-js: 2.0.4
 
-  '@solid-primitives/static-store@1.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)':
+  '@solid-primitives/static-store@1.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)':
     dependencies:
-      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
-      '@solidjs/web': 2.0.5(solid-js@2.0.5)
-      solid-js: 2.0.5
+      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+      '@solidjs/web': 2.0.4(solid-js@2.0.4)
+      solid-js: 2.0.4
 
-  '@solid-primitives/storage@5.0.1(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)':
+  '@solid-primitives/storage@5.0.1(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)':
     dependencies:
-      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)
-      '@solidjs/web': 2.0.5(solid-js@2.0.5)
-      solid-js: 2.0.5
+      '@solid-primitives/utils': 7.0.1(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)
+      '@solidjs/web': 2.0.4(solid-js@2.0.4)
+      solid-js: 2.0.4
 
-  '@solid-primitives/utils@7.0.1(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)':
+  '@solid-primitives/utils@7.0.1(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)':
     dependencies:
-      '@solidjs/web': 2.0.5(solid-js@2.0.5)
-      solid-js: 2.0.5
+      '@solidjs/web': 2.0.4(solid-js@2.0.4)
+      solid-js: 2.0.4
 
   '@solidjs/compiler-darwin-arm64@2.0.3':
     optional: true
@@ -7941,32 +7941,32 @@ snapshots:
       '@solidjs/compiler-wasm32-wasi': 2.0.3
       '@solidjs/compiler-win32-x64-msvc': 2.0.3
 
-  '@solidjs/meta@2.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)':
+  '@solidjs/meta@2.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)':
     dependencies:
-      '@solidjs/web': 2.0.5(solid-js@2.0.5)
-      solid-js: 2.0.5
+      '@solidjs/web': 2.0.4(solid-js@2.0.4)
+      solid-js: 2.0.4
 
-  '@solidjs/signals@2.0.5': {}
+  '@solidjs/signals@2.0.4': {}
 
-  '@solidjs/vite-plugin@3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))':
+  '@solidjs/vite-plugin@3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))':
     dependencies:
       '@ampproject/remapping': 2.3.0
       '@solidjs/compiler': 2.0.3
-      '@solidjs/web': 2.0.5(solid-js@2.0.5)
+      '@solidjs/web': 2.0.4(solid-js@2.0.4)
       magic-string: 0.30.21
       merge-anything: 5.1.7
-      solid-js: 2.0.5
+      solid-js: 2.0.4
       vite: 8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3)
       vitefu: 1.1.2(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
     optionalDependencies:
       '@babel/core': 7.29.7
 
-  '@solidjs/web@2.0.5(solid-js@2.0.5)':
+  '@solidjs/web@2.0.4(solid-js@2.0.4)':
     dependencies:
       csstype: 3.2.3
       seroval: 1.8.2
       seroval-plugins: 1.8.0(seroval@1.8.2)
-      solid-js: 2.0.5
+      solid-js: 2.0.4
 
   '@tailwindcss/node@4.3.5':
     dependencies:
@@ -9817,16 +9817,16 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  solid-js@2.0.5:
+  solid-js@2.0.4:
     dependencies:
-      '@solidjs/signals': 2.0.5
+      '@solidjs/signals': 2.0.4
       seroval: 1.8.2
       seroval-plugins: 1.8.0(seroval@1.8.2)
 
-  solid-sonner@1.0.0(@solidjs/web@2.0.5(solid-js@2.0.5))(solid-js@2.0.5):
+  solid-sonner@1.0.0(@solidjs/web@2.0.4(solid-js@2.0.4))(solid-js@2.0.4):
     dependencies:
-      '@solidjs/web': 2.0.5(solid-js@2.0.5)
-      solid-js: 2.0.5
+      '@solidjs/web': 2.0.4(solid-js@2.0.4)
+      solid-js: 2.0.4
 
   sonic-boom@4.2.1:
     dependencies:

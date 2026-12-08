@@ -62,18 +62,7 @@ const SearchBar: Component<{
   // below, so a closed bar has no input at all — a plain binding would keep
   // the detached one and hand it to the focus effect and to the Enter key's
   // `activeElement` test for as long as the bar is mounted.
-  //
-  // `ownedWrite`: the clear below runs in the `<Show>` scope's `onCleanup`,
-  // an owned scope, and a signal written there must declare it — without it
-  // a development build throws `REACTIVE_WRITE_IN_OWNED_SCOPE` the moment the
-  // bar closes or unmounts. The clear cannot move to a cleanup returned from
-  // `onSettled`: that cleanup exists only once the settle has run, so an input
-  // whose scope ended first (the bar opened and closed in one flush) would
-  // leave the detached element behind.
-  const [inputEl, setInputEl] = createSignal<HTMLInputElement | undefined>(
-    undefined,
-    { ownedWrite: true },
-  );
+  const [inputEl, setInputEl] = createSignal<HTMLInputElement>();
   /** The input's ref, AND its clear: a ref callback may not register its own
    *  cleanup (`CLEANUP_IN_FORBIDDEN_SCOPE` — "register it in the factory that
    *  returns the ref"), so the factory is called where the element is built,

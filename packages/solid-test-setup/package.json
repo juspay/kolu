@@ -18,12 +18,12 @@
   },
   "devDependencies": {
     "kolu-common": "workspace:*",
-    "solid-js": "^2.0.5",
+    "solid-js": "^2.0.4",
     "typescript": "^7.0.2",
     "vitest": "^5.1.1"
   },
   "peerDependencies": {
-    "solid-js": "^2.0.5",
+    "solid-js": "^2.0.4",
     "vitest": "*"
   }
 }
