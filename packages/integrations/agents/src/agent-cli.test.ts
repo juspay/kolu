@@ -24,6 +24,7 @@ const GROK_ID = "0192f3a1-4c5b-7d8e-9f03-23456789abcd";
 const XYNE_ID = "0192f3a1-4c5b-7d8e-9f04-23456789abcd";
 const ANTIGRAVITY_ID = "0192f3a1-4c5b-7d8e-9f05-23456789abcd";
 const OPENCODE_ID = "ses_118316090ffewMmbj6bsfKwj4R";
+const DEVIN_ID = "sudden-walnut";
 const PI_PATH = "/home/u/.pi/sessions/a.jsonl";
 const OMP_PATH = "/home/u/.omp/sessions/a.jsonl";
 
@@ -101,6 +102,28 @@ describe("stableFlagTokens — the live process's argv, filtered by the allowlis
         "sonnet",
       ],
       ["--model", "sonnet"],
+    ],
+    [
+      "devin",
+      [
+        "/home/u/.local/bin/devin",
+        "--resume",
+        DEVIN_ID,
+        "--model",
+        "swe-2-1-low",
+        "--permission-mode",
+        "bypass",
+        "--process-model",
+        "in-process",
+      ],
+      [
+        "--model",
+        "swe-2-1-low",
+        "--permission-mode",
+        "bypass",
+        "--process-model",
+        "in-process",
+      ],
     ],
     [
       "codex",
@@ -187,6 +210,11 @@ describe("resumeFormFor — a shell line rendered from structured facts", () => 
       `opencode --session ${OPENCODE_ID} --model sonnet`,
     ],
     [
+      "devin",
+      target("devin", DEVIN_ID, ["--model", "swe-2-1-low"]),
+      `devin --resume ${DEVIN_ID} --model swe-2-1-low`,
+    ],
+    [
       "grok",
       target("grok", GROK_ID, ["-m", "grok-4.5"]),
       `grok --resume ${GROK_ID} -m grok-4.5`,
@@ -227,6 +255,7 @@ describe("resumeFormFor — a shell line rendered from structured facts", () => 
   it("refuses a same-agent ref that fails its shape gate — a bare shell, never a bad token", () => {
     expect(resumeFormFor(target("claude-code", "not-a-uuid"))).toBeNull();
     expect(resumeFormFor(target("opencode", "../../etc/passwd"))).toBeNull();
+    expect(resumeFormFor(target("devin", "not hyphenated"))).toBeNull();
   });
 
   it("refuses a kind this build no longer knows", () => {

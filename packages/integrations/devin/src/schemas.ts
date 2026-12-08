@@ -17,6 +17,10 @@ export type DevinInfo = typeof DevinInfoSchema.Type;
 export type { TaskProgress } from "anyagent";
 export { TaskProgressSchema };
 
+/** Devin's hyphenated word session ids (`gusty-secure`). Digits are admitted
+ *  only as word characters inside the hyphenated shape; shell-active syntax is
+ *  impossible either way. */
+export const DEVIN_SESSION_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)+$/;
 
 export const devinVocab: AgentVocab<DevinInfo> = {
   kind: "devin",
@@ -33,6 +37,18 @@ export const devinVocab: AgentVocab<DevinInfo> = {
   cli: {
     basename: "devin",
     shims: new Set(),
+    stableFlags: new Map<string, FlagArity>([
+      ["--model", "value"],
+      ["--permission-mode", "value"],
+      ["--sandbox", "boolean"],
+      ["--config", "value"],
+      ["--process-model", "value"],
+    ]),
+  },
+  resume: {
+    byId: (ref) => `--resume ${ref}`,
+    idPattern: DEVIN_SESSION_ID_RE,
+    ref: (info) => info.sessionId,
   },
   infoSchema: DevinInfoSchema,
 };
