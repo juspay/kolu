@@ -5651,7 +5651,7 @@ retirements:
     defectSurface: [conductor, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-38a24b961c3ae1a11c4f]
+    survivorRevisionIds: [revision-c7668b2349decf388cec]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-away.feature
       symbol: "Scenario: What the Conductor decided is listed for you to read back, and the mark stays"
@@ -5664,7 +5664,7 @@ retirements:
     defectSurface: [conductor, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-38a24b961c3ae1a11c4f]
+    survivorRevisionIds: [revision-c7668b2349decf388cec]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-away.feature
       symbol: "Scenario: What the Conductor decided is listed for you to read back, and the mark stays"
@@ -5981,3 +5981,16 @@ retirements:
       file: packages/tests/features/conductor-work.feature
       symbol: "Scenario: The board shows the works in every stage beside the agents at work"
       test: "The same board, assertions and stills. The phone still is taken of the works themselves (the board's own box), above the Work and Chat tabs, on a taller phone so the whole list fits."
+  - id: revise-38a24b961c3ae1a11c4f
+    revisionId: revision-38a24b961c3ae1a11c4f
+    action: revised
+    status: landed
+    promise: What the Conductor decided while you were away is listed for you to read back
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-c7668b2349decf388cec]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-away.feature
+      symbol: "Scenario: What the Conductor decided is listed for you to read back, and the mark stays"
+      test: "The same read-back journey with a stricter empty state: once the last decision is read, the works board's Decided-for-you section is gone instead of saying Nothing to read over a fold of read rows, and a new decision brings the section back with only the unread row in it. The still taken after the mark is of the board, since the section it used to show no longer exists; the still after the second decision keeps the section as it now stands."
