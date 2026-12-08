@@ -51,10 +51,7 @@ import {
 import { memorySheet, useMemoryNeed } from "./conductor/memory/useMemory";
 import { useNeedsYou, useWorks } from "./conductor/useWorks";
 import { showWork } from "./conductor/workListing";
-import {
-  terminalHostGroups,
-  terminalSwitchActions,
-} from "./palette/fleetActions";
+import { terminalPalette } from "./palette/fleetActions";
 import { useFleetTerminalIndex } from "./palette/fleetTerminals";
 import { hostRootActions } from "./palette/hostActions";
 import { HOSTS_GROUP_NAME } from "./palette/hostsGroup";
@@ -213,21 +210,18 @@ export function createCommands(deps: CommandDeps): Accessor<PaletteCommand[]> {
   // recency. Active-host-only dock order is not enough for multi-host jump.
   // Split children are excluded at the source (same rule as Dock terminalIds).
   const fleet = useFleetTerminalIndex();
-  const terminalRows = () =>
-    terminalSwitchActions(
-      fleet(),
-      deps.activeHost(),
-      deps.switchHost,
-      deps.activate,
-    );
-  const hostScopedTerminalGroups = () =>
-    terminalHostGroups(
-      fleet(),
-      deps.hostKeys(),
-      deps.activeHost(),
-      deps.switchHost,
-      deps.activate,
-    );
+  // ONE COMPUTATION PER TERMINAL (see `fleetActions.ts`): the rows and the
+  // host groups are accessors over that fold, not projections of the whole
+  // fleet read here.
+  const paletteTerminals = terminalPalette(
+    fleet,
+    deps.hostKeys,
+    deps.activeHost,
+    deps.switchHost,
+    deps.activate,
+  );
+  const terminalRows = paletteTerminals.rows;
+  const hostScopedTerminalGroups = paletteTerminals.groups;
   /** Terminals scope is available once any pool host is connected (even if
    *  the fleet index is still empty — headers paint with 0 counts). */
   const terminalsScopeOpen = () =>
@@ -251,9 +245,6 @@ export function createCommands(deps: CommandDeps): Accessor<PaletteCommand[]> {
   // and the list re-runs on any terminal's change. A section memo keeps those
   // reads where they belong — a fleet change re-runs the fleet section, then
   // the list once.
-  const fleetSection = createMemo(() => terminalRows(), {
-    name: "commands.fleet",
-  });
   const hostSection = createMemo(
     () =>
       deps.hostKeys().length > 1
@@ -309,7 +300,7 @@ export function createCommands(deps: CommandDeps): Accessor<PaletteCommand[]> {
     // flat across hosts (host chip on each row). ⌘⇧K opens Terminals as a
     // flat multi-host list under host headers; dock search deep-links
     // Terminals › $activeHost.
-    ...fleetSection(),
+    ...terminalRows(),
     ...hostSection(),
 
     // --- What needs you, then every work — while there are any. A row is
@@ -330,7 +321,7 @@ export function createCommands(deps: CommandDeps): Accessor<PaletteCommand[]> {
             section: "terminals" as const,
             keybind: ACTIONS.openWorkspaceSwitcher.keybind,
             row: { kind: "command" as const },
-            children: (): PaletteItem[] => hostScopedTerminalGroups(),
+            children: (): PaletteItem[] => [...hostScopedTerminalGroups()],
           },
         ]
       : []),
