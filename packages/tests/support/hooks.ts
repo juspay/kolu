@@ -166,6 +166,8 @@ export const stateHomeDir = mkSubDir("state-home");
  *  `process.env`, whose real value the recording path still needs. */
 const RECORDING = !!process.env.KOLU_X11CAP;
 
+const devinCliDir = RECORDING ? undefined : mkSubDir("devin-cli");
+
 /** e2e's throwaway $HOME must NOT sit under any `/tmp` path. A new PTY opens in
  *  `$HOME`, so a home under `/tmp` makes every default-cwd terminal report a cwd
  *  containing the substring `/tmp` — which pollutes the workspace-switcher's cwd
@@ -227,6 +229,7 @@ const serverModeEnv: Record<
       KOLU_CLAUDE_SESSIONS_DIR: undefined,
       KOLU_CLAUDE_PROJECTS_DIR: undefined,
       KOLU_CODEX_DIR: undefined,
+      KOLU_DEVIN_CLI_DIR: undefined,
       KOLU_GROK_DIR: undefined,
       KOLU_PI_DIR: undefined,
       KOLU_OMP_DIR: undefined,
@@ -237,6 +240,7 @@ const serverModeEnv: Record<
       KOLU_CLAUDE_SESSIONS_DIR: claudeSessionsDir,
       KOLU_CLAUDE_PROJECTS_DIR: claudeProjectsDir,
       KOLU_CODEX_DIR: codexDir,
+      KOLU_DEVIN_CLI_DIR: devinCliDir,
       KOLU_GROK_DIR: grokDir,
       KOLU_PI_DIR: piDir,
       KOLU_OMP_DIR: ompDir,
@@ -278,6 +282,7 @@ const fakeBinDir = mkSubDir("bin");
 const fakeBins = stageRenamedBash(fakeBinDir, FAKE_BIN_NAMES);
 process.env.KOLU_FAKE_CODEX_BIN = fakeBins.codex;
 process.env.KOLU_FAKE_OPENCODE_BIN = fakeBins.opencode;
+process.env.KOLU_FAKE_DEVIN_BIN = fakeBins.devin;
 process.env.KOLU_FAKE_GROK_BIN = fakeBins.grok;
 process.env.KOLU_FAKE_PI_BIN = fakeBins.pi;
 process.env.KOLU_FAKE_OMP_BIN = fakeBins.omp;

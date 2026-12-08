@@ -168,6 +168,7 @@ describe("program status — each agent's own report reaches its tile", () => {
   const REPORTS: readonly [AgentKind, string][] = [
     ["claude-code", "state=blocked:app=claude-code:kind=question"],
     ["codex", "state=blocked:app=codex:kind=permission"],
+    ["devin", "state=blocked:app=devin:kind=permission"],
     ["opencode", "state=blocked:kind=permission:app=opencode"],
     ["pi", "state=blocked:app=pi:kind=permission:msg=QWxsb3cgYmFzaD8="],
     [

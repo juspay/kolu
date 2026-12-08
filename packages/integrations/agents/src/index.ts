@@ -11,6 +11,7 @@ import type { Fetcher } from "kolu-transcript-core";
 import { antigravityPlugin } from "kolu-antigravity";
 import { claudeCodePlugin } from "kolu-claude-code";
 import { codexPlugin } from "kolu-codex";
+import { devinPlugin } from "kolu-devin";
 import { grokPlugin } from "kolu-grok";
 import { ompPlugin } from "kolu-omp";
 import { opencodePlugin } from "kolu-opencode";
@@ -28,6 +29,7 @@ export const AGENT_PLUGINS: {
 } = {
   "claude-code": claudeCodePlugin,
   codex: codexPlugin,
+  devin: devinPlugin,
   opencode: opencodePlugin,
   grok: grokPlugin,
   pi: piPlugin,

@@ -24,6 +24,7 @@
     "kolu-antigravity": "workspace:*",
     "kolu-claude-code": "workspace:*",
     "kolu-codex": "workspace:*",
+    "kolu-devin": "workspace:*",
     "kolu-grok": "workspace:*",
     "kolu-omp": "workspace:*",
     "kolu-opencode": "workspace:*",

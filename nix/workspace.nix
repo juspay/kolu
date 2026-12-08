@@ -184,6 +184,7 @@ let
     "kolu-antigravity" = ../packages/integrations/antigravity;
     "kolu-claude-code" = ../packages/integrations/claude-code;
     "kolu-codex" = ../packages/integrations/codex;
+    "kolu-devin" = ../packages/integrations/devin;
     "kolu-git" = ../packages/integrations/git;
     "kolu-github" = ../packages/integrations/github;
     "kolu-grok" = ../packages/integrations/grok;

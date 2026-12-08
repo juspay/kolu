@@ -1,6 +1,6 @@
 ---
 title: Agent Detection
-description: "How kolu recognizes Claude Code, Codex, Grok, OpenCode, Pi, Xyne, Oh My Pi and Antigravity CLI, and reads each one's state from disk and from its own reports."
+description: "How kolu recognizes Claude Code, Codex, Grok, OpenCode, Pi, Xyne, Oh My Pi, Antigravity CLI and Devin, and reads each one's state from disk and from its own reports."
 order: 80
 section: Agents
 koluHero:
@@ -27,6 +27,7 @@ tile, dock row and minimap light up, whether the agent came from
 | [Codex](https://github.com/openai/codex) | `codex` |
 | [Grok Build](https://x.ai/news/grok-build-cli) | `grok` |
 | [OpenCode](https://github.com/anomalyco/opencode) | `opencode` |
+| [Devin](https://docs.devin.ai/cli) | `devin` |
 | [Pi](https://github.com/earendil-works/pi-mono) | `pi` |
 | [Xyne](https://github.com/xynehq/xyne-cli) | `xyne` |
 | [Oh My Pi](https://github.com/can1357/oh-my-pi) | `omp` |
@@ -142,14 +143,16 @@ first argument, so kolu recognizes the program the loader loads, which is how
 
 ### When several agents share a directory
 
-Claude Code, Grok, Oh My Pi and Antigravity CLI tie a conversation to one
-terminal. Claude Code and Grok record its process id, Oh My Pi writes a
-breadcrumb naming the terminal, and Antigravity CLI keeps a lock file open.
-Codex, OpenCode and Pi record no process id. The only thing on disk linking their
-conversations to a terminal is the working directory, which two agents in one
-repository share.
+Claude Code, Grok, Oh My Pi, Antigravity CLI and Devin tie a conversation
+to one terminal. Claude Code and Grok record its process id, Oh My Pi writes a
+breadcrumb naming the terminal, Antigravity CLI keeps a lock file open, and
+Devin writes a session lock naming its live agent-server process. When Devin's
+daemon process model makes that process unrelated to the terminal, or when
+Codex, OpenCode or Pi record no process id at all, the only thing on disk
+linking conversations to a terminal is the working directory, which two agents
+in one repository share.
 
-For those three, kolu treats "most recently updated here" as a shortlist, and
+For those directory-keyed cases, kolu treats "most recently updated here" as a shortlist, and
 hands each terminal a conversation no other terminal holds. A terminal keeps it,
 so a second Codex in the same repository cannot take the rows around it. A
 conversation started inside a running agent (its `/new`) looks like someone
@@ -233,6 +236,34 @@ Resume uses `grok --resume <uuid>`. The flags `--model` and `-m`,
 TUI instead of the alternate screen) are kept on the **Recent agents** list and
 on resume. Context tokens come from `signals.json` (`contextTokensUsed`), and
 task progress stays empty. Transcript export reads `chat_history.jsonl`.
+
+## Devin
+
+Devin's local interactive CLI is supported. kolu reads `sessions.db` under
+`~/.local/share/devin/cli` (or the `cli/` child of the data root `DEVIN_SESSIONS_DIR` names),
+walking the session's current `main_chain_id` branch rather than treating the
+whole message forest as linear history. Live updates come from the database's
+write-ahead log. Devin lockfiles in `session_locks/` name the live process that
+owns a session and are used before directory matching; an unreadable or
+incompatible database fails detection loudly rather than looking like an empty
+store.
+
+| State | Read from |
+| --- | --- |
+| Thinking | newest main-chain input is yours, or a tool result is waiting for the model |
+| Tool use | an assistant tool call on the current chain has no result yet |
+| Awaiting input | the unanswered tool is `ask_user_question`, or Devin's [status report](/program-status) says it is blocked |
+| Waiting | newest assistant message finished with `finish_reason: "stop"` |
+
+Resume uses `devin --resume <session-id>`. The flags `--model`,
+`--permission-mode`, `--sandbox`, `--config` and `--process-model` are kept on
+the **Recent agents** list and on resume. The tile's context count is Devin's
+`context_input_tokens` metric; task progress stays empty. Transcript export
+reads the same current chain and pairs tool calls with their results.
+
+Cloud sessions (`devin --cloud`), `devin acp`, the background daemon, print
+mode, and Devin's experimental file session store are not terminal-local
+sessions and are not claimed by this integration.
 
 ## OpenCode
 
