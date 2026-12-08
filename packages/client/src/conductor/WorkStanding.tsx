@@ -1,9 +1,18 @@
-/** WHERE A WORK STANDS, in one line — who it waits on, why, and for how long.
+/** WHERE A WORK STANDS, in one line — the word that differs (`Building ·
+ *  7/12`, `In review · round 2`, `Checks running · 14/23`), the detail after
+ *  it, and how long it has stood there.
  *
- *  A work's face and a work chip's hover card draw this one line, so
- *  the two say the same thing in the same words: the lead in the waiter's
- *  colour, the detail after it (a PR it names is a link), and how long the
- *  wait has run (or, once the work is over, how long ago it ended). */
+ *  ONE LINE, DRAWN THE SAME WAY on the card, in the sidebar, on the hover card
+ *  and on the picked work: the word in its ink (a stage's own hue while the
+ *  agents have it, violet when it is yours, amber while checks run, red when
+ *  they fail, muted when nobody is working), the detail after it muted, and
+ *  the task bar beside the fraction it names. A face under a heading that
+ *  already says "Needs you" (the sidebar's pinned group, the board) says the
+ *  word alone; every other face leads with "Needs you" first.
+ *
+ *  The clock is the face's own placement: the picked work and the hover card
+ *  draw it after the line, and the card and the sidebar put the time in their
+ *  own corner and leave it out here. */
 
 import { DASH } from "kolu-common/surface";
 import { Option } from "effect";
@@ -11,14 +20,13 @@ import type { Work } from "kolu-work";
 import { type Component, Show } from "solid-js";
 import { elapsedSince } from "../time/duration";
 import PrText from "./PrText";
-import { type StandingLine, WAITER_INK } from "./workReadings";
+import { NEEDS_YOU, type StandingLine } from "./workReadings";
 
 /** HOW LONG A WORK HAS STOOD WHERE IT IS, in its standing line's own words:
  *  `asked 37m ago` for a question, `green for 12m` for a merge, `… ago` once
  *  the work has ended ("just now" inside the first second, where the elapsed
  *  readout has no figure to give), and the plain duration otherwise. The one
- *  reading of it: the card's line, the chip's hover card and the sidebar all
- *  say it this way. */
+ *  reading of it: the line itself and the sidebar both say it this way. */
 export function standingClock(line: StandingLine, now: number): string {
   const elapsed = elapsedSince(line.since, now);
   switch (line.clock) {
@@ -35,51 +43,86 @@ export function standingClock(line: StandingLine, now: number): string {
   }
 }
 
+/** THE TASK BAR beside the fraction a line names (`7/12`): the agent's own
+ *  count, as a bar, so progress through a long build is read at a glance. */
+const TaskBar: Component<{
+  done: number;
+  total: number;
+}> = (props) => (
+  <span
+    data-testid="work-task-bar"
+    title={`${props.done} of ${props.total} tasks done`}
+    class="inline-flex h-1 w-10 shrink-0 overflow-hidden rounded-full bg-edge-bright align-middle"
+  >
+    <span
+      class="h-full bg-busy"
+      style={{
+        width: `${props.total === 0 ? 0 : (100 * props.done) / props.total}%`,
+      }}
+    />
+  </span>
+);
+
 const WorkStanding: Component<{
   work: Work;
   line: StandingLine;
-  /** The clock the wait is measured to. */
-  now: number;
-  /** The face it is drawn on — the card's own line, or the copy in a chip's
-   *  hover card — so the two are never one test id on one screen. */
-  testId: "work-standing" | "work-chip-standing";
-}> = (props) => {
-  const clock = () => standingClock(props.line, props.now);
-  /** The lead's ink: the waiter's own colour, and the quiet one for a work
-   *  that is over — "done" is not a waiter, so it has no colour there. */
-  const ink = (): string => {
-    const who = props.line.who;
-    return who === "done" ? "text-fg-2" : WAITER_INK[who].text;
-  };
-  return (
-    <span
-      data-testid={props.testId}
-      data-who={props.line.who}
-      class="mt-1 flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-[0.7rem]"
-    >
-      <b class={ink()}>{props.line.lead}</b>
-      <Show when={Option.getOrUndefined(props.line.what)}>
-        {(what) => (
-          // WHAT IS WANTED, in the waiter's ink when it is you: the one thing
-          // on a needs-you card a person has to read.
-          <span
-            data-testid="work-standing-what"
-            class={[
-              "min-w-0 truncate",
-              props.line.who === "you"
-                ? ["font-semibold", WAITER_INK.you.text]
-                : "text-fg-2",
-            ]}
-          >
-            · <PrText work={props.work} text={what()} />
-          </span>
-        )}
-      </Show>
-      <span class="font-mono text-[0.62rem] tabular-nums text-fg-3">
-        · {clock()}
+  /** The face it is drawn on — the card's own line, the copy in a chip's hover
+   *  card, the sidebar's entry — so two faces are never one test id on one
+   *  screen. */
+  testId:
+    | "work-standing"
+    | "work-chip-standing"
+    | "works-rail-standing"
+    | "work-card-standing";
+  /** The line's clock, when the face draws it here (the picked work and the
+   *  hover card). A card or a sidebar entry that puts the time in its own
+   *  corner leaves it out. */
+  clock?: string;
+  /** A heading over the line already says "Needs you" (the sidebar's pinned
+   *  group): the word stands alone. */
+  underNeedsYou?: boolean;
+}> = (props) => (
+  <span
+    data-testid={props.testId}
+    data-who={props.line.who}
+    class="inline-flex min-w-0 max-w-full flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-[0.7rem]"
+  >
+    <Show when={props.line.who === "you" && props.underNeedsYou !== true}>
+      <b class={["shrink-0", props.line.ink]}>{NEEDS_YOU}</b>
+      <span aria-hidden="true" class="text-fg-3">
+        ·
       </span>
-    </span>
-  );
-};
+    </Show>
+    <b
+      data-testid="work-standing-lead"
+      class={["min-w-0 truncate", props.line.ink]}
+    >
+      <PrText work={props.work} text={props.line.lead} />
+    </b>
+    <Show when={Option.getOrUndefined(props.line.what)}>
+      {(what) => (
+        <span
+          data-testid="work-standing-what"
+          class="min-w-0 truncate text-fg-3"
+        >
+          · <PrText work={props.work} text={what()} />
+        </span>
+      )}
+    </Show>
+    <Show when={Option.getOrUndefined(props.line.tasks)}>
+      {(tasks) => <TaskBar done={tasks().done} total={tasks().total} />}
+    </Show>
+    <Show when={props.clock}>
+      {(one) => (
+        <span
+          data-testid="work-standing-clock"
+          class="shrink-0 font-mono text-[0.62rem] tabular-nums text-fg-3"
+        >
+          · {one()}
+        </span>
+      )}
+    </Show>
+  </span>
+);
 
 export default WorkStanding;

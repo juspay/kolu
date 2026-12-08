@@ -79,6 +79,13 @@ export const CONTEXTUAL_TIPS = {
     text: "An agent the Conductor started gets a status line in the chat — press Look on it to watch its screen live in a window over the chat, and take it over from there",
     doc: "conductor",
   },
+  /** The first time a work's card shows a terminal's icon — the moment to say
+   *  the icon is a press, and opens the terminal live. */
+  workLook: {
+    id: "work-look",
+    text: "Press a terminal's icon on a work's card to look at that terminal live, without opening the work",
+    doc: "work-card",
+  },
   /** The first time a conversation OFFERS steering — the only moment the
    *  chord is true, and the moment a person is about to type into a turn that
    *  is already running. */

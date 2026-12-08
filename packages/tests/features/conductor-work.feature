@@ -508,6 +508,47 @@ Feature: A piece of work is a stored thing
     And the work's stage map should name every stage and emphasise "Build"
     And there should be no page errors
 
+  Scenario: A work in review sits in the Review column, and the sidebar says so
+    # THE BOARD IS THE STAGE. A work handed back to the planner is in Review,
+    # and the card's own column says so without a map being read.
+    Given a repo for the work
+    When I ask the conductor to open the work "review on the card"
+    And I answer the work's question with "hand-over" in the chat
+    And I ask the conductor to run the planner in the work's repo
+    And I ask the conductor to run the implementor in the work's repo
+    Then the work's timeline should show 2 "ready" events
+    When I ask the conductor to tell the planner "review it"
+    And the planner's agent starts working
+    Then the work's stage map should be at "review"
+    And the work should be in the "review" column
+    And the work's status line should say "In review · round 1"
+
+  Scenario: A work whose agents have all stopped says Nobody working
+    # NO TIMER, NO THRESHOLD: the moment the last agent stops, the card says
+    # so — and its clock counts from that stop.
+    Given a repo for the work
+    When I ask the conductor to open the work "quiet on the card"
+    And I answer the work's question with "hand-over" in the chat
+    And I ask the conductor to run the implementor in the work's repo
+    And the implementor's agent starts working
+    And the implementor's agent stops
+    Then the work's status line should say "Nobody working"
+    And the work's status line should say "in Build"
+    And the work's clock should count from the last agent's stop
+    And the work should be in the "build" column
+
+  @mobile
+  Scenario: On a phone the board stacks into one list
+    # ONE WORK, so one drawn column: the step must prove the board's shape,
+    # not that a single column shares its own edge.
+    Given a repo for the work
+    When I ask the conductor to open the work "stack the board"
+    And I answer the work's question with "hand-over" in the chat
+    And I ask the conductor to run the implementor in the work's repo
+    And I open the work column
+    Then the work column should show the work
+    And the board should stack into one list
+
   Scenario: A work that needs you is answered on its card without opening it
     Given a repo for the work
     When I ask the conductor to open the work "answer it shut"
@@ -518,7 +559,7 @@ Feature: A piece of work is a stored thing
     And the work's decisions should include "merge" answered from the card
     And there should be no page errors
 
-  Scenario: A work lists its terminals without being opened, and Look works from there
+  Scenario: A work's terminals are icons on its card, and Look works from there
     Given a repo for the work
     When I ask the conductor to open the work "listed while shut"
     And I answer the work's question with "hand-over" in the chat
@@ -526,11 +567,11 @@ Feature: A piece of work is a stored thing
     Then the work column should list the terminal as a member
     When I shut the work card
     Then the shut work card should list the terminal
-    When I look at the member terminal
+    When I look at the terminal from the work's card
     Then the peek should be open
     And there should be no page errors
 
-  Scenario: A work's row keeps every part inside it at four widths
+  Scenario: A work's card keeps every part inside it at four widths
     Given a repo for the work
     When I ask the conductor to open the work "fit every width"
     And I answer the work's question with "hand-over" in the chat
@@ -541,13 +582,23 @@ Feature: A piece of work is a stored thing
     Then the work column should list the terminal as a member
     And the work's terminal rows should keep every part inside the card
     And every stage label and time should be whole
+    When I go back to all work
+    Then the work card's parts should keep inside it
     When I resize the viewport to 2000x1100
+    Then the work card's parts should keep inside it
+    When I open the work card
     Then the work's terminal rows should keep every part inside the card
     And every stage label and time should be whole
+    When I go back to all work
     When I resize the viewport to 1024x768
+    Then the work card's parts should keep inside it
+    When I open the work card
     Then the work's terminal rows should keep every part inside the card
     And every stage label and time should be whole
+    When I go back to all work
     When I resize the viewport to 900x768
+    Then the work card's parts should keep inside it
+    When I open the work card
     Then the work's terminal rows should keep every part inside the card
     And every stage label and time should be whole
     And nothing on screen should reach past the window's right edge
@@ -615,4 +666,92 @@ Feature: A piece of work is a stored thing
     Then the work should be finished as "merged"
     And the work card should say its worktree is "Worktree kept · 1 changed file"
     And the work's worktree folder should still be there
+    And there should be no page errors
+
+  Scenario: The board shows the works in every stage beside the agents at work
+    # FOUR WORKS AT ONCE, one in each state the board draws: Building with the
+    # agent's own task count, In review, Fixing review after a review, and
+    # Nobody working once its agent has stopped. The assertions are the
+    # scenario's point; the captures are the PR's evidence.
+    Given a repo for the work
+    When I ask the conductor to open the work "Ship the ledger"
+    And I answer the work's question with "hand-over" in the chat
+    And I ask the conductor to run the implementor in the work's repo
+    And the implementor's agent starts working
+    And the implementor's agent reports 12 tasks with 7 done
+    Then the work's status line should say "Building · 7/12"
+    And the work should be in the "build" column
+    When I ask the conductor to open the work "Audit the sign-in flow"
+    And I answer the work's question with "hand-over" in the chat
+    And I ask the conductor to run the planner in the work's repo
+    And I ask the conductor to run the implementor in the work's repo
+    And I ask the conductor to tell the planner "review it"
+    And the planner's agent starts working
+    Then the work's status line should say "In review · round 1"
+    And the work should be in the "review" column
+    When I ask the conductor to open the work "Replace the cache layer"
+    And I answer the work's question with "hand-over" in the chat
+    And I ask the conductor to run the planner in the work's repo
+    And I ask the conductor to run the implementor in the work's repo
+    And I ask the conductor to tell the planner "review it"
+    # A HAND-BACK WAITS FOR THE HOLDER TO STOP, as a real Conductor's does:
+    # the planner gives the work back once its turn is over, and only then is
+    # the implementor told to answer.
+    And the planner's agent starts working
+    Then the work's stage map should be at "review"
+    When the planner's agent stops
+    And I ask the conductor to tell the implementor "answer the review"
+    And the implementor's agent starts working
+    Then the work's trail should read "plan, build, review, build"
+    And the work's status line should say "Fixing review · round 1"
+    And the work should be in the "build" column
+    When I ask the conductor to open the work "Index the archive"
+    And I answer the work's question with "hand-over" in the chat
+    And I ask the conductor to run the implementor in the work's repo
+    And the implementor's agent starts working
+    And the implementor's agent stops
+    Then the work's status line should say "Nobody working"
+    And the work should be in the "build" column
+    # A WORK THAT NEEDS YOU, above the board: its setup question is still
+    # open, so the card waits for you with its form.
+    When I ask the conductor to open the work "Answer my setup questions"
+    Then the work should be waiting on you
+    # FIXING CHECKS, with its own pull request number.
+    When I ask the conductor to open the work "Tighten the parser"
+    And I answer the work's question with "hand-over" in the chat
+    And I ask the conductor to run the implementor in the work's repo
+    And the work's pull request opens as #12 "Tighten the parser"
+    And the work's pull request fails its checks
+    And the implementor's agent starts working
+    Then the work's status line should say "Fixing checks · 1 failing"
+    And the work should be in the "build" column
+    When I open the work column
+    # A DESK THAT FITS FOUR COLUMNS: at the evidence run's dense 1280 the
+    # works' own width stacks them, and the picture must show the board.
+    And I resize the viewport to 1600x1000
+    And I click the settings button
+    Then the settings popover should be visible
+    When I click the "light" color scheme button
+    And I click the settings button
+    Then I capture the conductor's "work column" as "board-running-light"
+    When I click the settings button
+    And I click the "dark" color scheme button
+    And I click the settings button
+    Then I capture the conductor's "work column" as "board-running-dark"
+    # A TALL PHONE, so the works fit above the tabs; the picture is of the
+    # works themselves, cropped at the Work and Chat tabs.
+    When I resize the viewport to 390x1200
+    # A PHONE OPENS ON A TAB, so the works are asked for again.
+    And I open the work column
+    Then I capture the conductor's "work board" as "board-phone"
+    # THE OPENED WORK, cropped to the card itself: the shot starts at the
+    # card's own top edge, so no label from the pane around it is in frame.
+    # TALL ENOUGH FOR THE WHOLE CARD: the picked pane scrolls, and a still of
+    # a card taller than its pane carries a blank band under the content.
+    When I resize the viewport to 1280x1100
+    And I open the work card
+    # DETAILS IN FRONT: a live terminal would show the shell it was started
+    # from, and no picture of a real machine leaves this repository.
+    And I show the work's details
+    Then I capture the conductor's "work card content" as "picked-failing"
     And there should be no page errors
