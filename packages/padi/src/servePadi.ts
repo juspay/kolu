@@ -73,6 +73,7 @@ import { createEdgeMemory } from "./attention/edgeMemory.ts";
 import {
   agentDistroSettingStore,
   onAgentDistroReport,
+  onAgentDistroSettingPush,
   onAgentDistroSettingWrite,
 } from "./agentDistro/agentDistro.ts";
 import { agentModelLaunch } from "./agentDistro/models.ts";
@@ -579,9 +580,13 @@ export function buildPadiSurfaceDeps(deps: {
       // The Agents setting the binding kolu-server pushes. The SAME module store
       // the spawn path resolves against (`newTerminalLayer`); `onWrite`
       // publishes the host status for it. Only for a CHANGED value — the spec's
-      // `equals` drops a reconnect's identical re-push.
+      // `equals` drops a reconnect's identical re-push. `onMutate` hears EVERY
+      // push, that one included: the fact that the binder has told this
+      // process the setting at all, which a restore kolu starts by itself waits
+      // for.
       agentDistro: {
         store: agentDistroSettingStore,
+        onMutate: onAgentDistroSettingPush,
         onWrite: onAgentDistroSettingWrite,
       },
       // Read-only: written only by the agent-distro module. `off` until the

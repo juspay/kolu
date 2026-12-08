@@ -21,7 +21,9 @@
  *   - **reattach** — RESTORE the captured session, as the person would have by
  *     pressing Restore. A B3.2 restart kills the daemon, so *nothing survives*,
  *     and kolu is why every program ended: `restoreAfterOwnRestart` parks the
- *     saved actives and restores them in the same tick, each terminal under its
+ *     saved actives and restores them — in the same tick when this host knows
+ *     what a new terminal gets (the Agents setting pushed, its set landed),
+ *     else the moment it does — each terminal under its
  *     own id (a parked entry flips to active in place), every resumable agent
  *     resuming and sleepers coming back dormant. A spawn that fails stays
  *     parked for the browser's Restore. The Restart kaval button and the
@@ -136,8 +138,8 @@ export function restartLocalDaemon(): Effect.Effect<void, unknown> {
           }
         }),
       // B3.2: nothing survives a daemon kill, and kolu killed it — restore the
-      // captured session by itself (park + restore in one tick). (B3.3 adopts
-      // survivors here.)
+      // captured session by itself (park, then restore once this host knows
+      // what a new terminal gets). (B3.3 adopts survivors here.)
       reattach: () =>
         Effect.sync(() => {
           log.info({}, "session-trace restart: reattach (restore)");
