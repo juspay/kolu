@@ -24,6 +24,10 @@ export {
 export { type DevinInfo, DevinInfoSchema, devinVocab } from "./schemas.ts";
 export { createDevinWatcher, type DevinWatcher } from "./session-watcher.ts";
 export {
+  recalledDevinSessionStore,
+  rememberDevinSessionStore,
+} from "./store-map.ts";
+export {
   dedupeChainMessages,
   loadDevinTranscript,
   normalizeDevinToolInput,

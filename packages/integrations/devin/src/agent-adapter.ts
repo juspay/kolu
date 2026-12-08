@@ -17,6 +17,7 @@ import {
   readDevinLocks,
 } from "./core.ts";
 import { type DevinInfo, devinVocab } from "./schemas.ts";
+import { rememberDevinSessionStore } from "./store-map.ts";
 import { createDevinWatcher } from "./session-watcher.ts";
 
 /** Is this argv an interactive LOCAL Devin TUI rather than one of the many
@@ -161,13 +162,25 @@ function candidateSessions(
       byId.set(session.id, session);
     }
   }
-  if (byId.size > 0) return [...byId.values()];
+  if (byId.size > 0) {
+    const sessions = [...byId.values()];
+    for (const session of sessions) {
+      rememberDevinSessionStore(state.cwd, session.id, storeDir);
+    }
+    return sessions;
+  }
   if (locks.length > 0) return failed ? null : [];
 
   // Older Devin versions and unusual process layouts may not leave a usable
   // lock. Then Devin is directory-keyed like OpenCode and the ownership arbiter
   // distributes same-directory candidates across terminals.
-  return findSessionsByDirectory(storeDir, state.cwd, log);
+  const sessions = findSessionsByDirectory(storeDir, state.cwd, log);
+  if (sessions) {
+    for (const session of sessions) {
+      rememberDevinSessionStore(state.cwd, session.id, storeDir);
+    }
+  }
+  return sessions;
 }
 
 export const devinAdapter: AgentAdapter<DevinSession, DevinInfo> = {

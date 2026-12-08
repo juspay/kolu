@@ -9,6 +9,7 @@ import {
   normalizeDevinToolInput,
 } from "./transcript.ts";
 import type { DevinMessage } from "./core.ts";
+import { rememberDevinSessionStore } from "./store-map.ts";
 
 let dir: string;
 let db: DatabaseSync;
@@ -149,6 +150,37 @@ describe("loadDevinTranscript", () => {
       output: "done",
       isError: false,
     });
+  });
+
+  it("uses the store remembered at live resolution when the fixture override is absent", () => {
+    db.prepare(
+      "UPDATE sessions SET main_chain_id = 2 WHERE id = 'sudden-walnut'",
+    ).run();
+    insertNode(1, null, {
+      role: "user",
+      content: "redirected",
+      metadata: { is_user_input: true },
+    });
+    insertNode(2, 1, {
+      role: "assistant",
+      content: "found",
+      metadata: { finish_reason: "stop" },
+    });
+    delete process.env.KOLU_DEVIN_CLI_DIR;
+    rememberDevinSessionStore("/repo", "sudden-walnut", dir);
+    const transcript = loadDevinTranscript({
+      sessionId: "sudden-walnut",
+      title: null,
+      repoName: null,
+      cwd: "/repo",
+      model: null,
+      contextTokens: null,
+      pr: null,
+    });
+    expect(transcript?.events.map((event) => event.kind)).toEqual([
+      "user",
+      "assistant",
+    ]);
   });
 });
 

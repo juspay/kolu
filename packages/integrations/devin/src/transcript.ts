@@ -12,6 +12,7 @@ import type {
 import { devinDbPath, devinStoreDir } from "./config.ts";
 import { type DevinMessage, openDb, readMainChain } from "./core.ts";
 import { devinVocab } from "./schemas.ts";
+import { recalledDevinSessionStore } from "./store-map.ts";
 
 function obj(raw: unknown): Record<string, unknown> {
   return typeof raw === "object" && raw !== null
@@ -207,9 +208,10 @@ function withDb<T>(
 }
 
 export const loadDevinTranscript: Fetcher = (input, log) => {
-  const storeDir = devinStoreDir(
-    process.env as Record<string, string | undefined>,
-  );
+  const storeDir =
+    process.env.KOLU_DEVIN_CLI_DIR ??
+    recalledDevinSessionStore(input.cwd, input.sessionId) ??
+    devinStoreDir(process.env as Record<string, string | undefined>);
   const dbPath = devinDbPath(storeDir);
   return withDb(
     dbPath,
