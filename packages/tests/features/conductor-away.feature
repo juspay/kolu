@@ -80,9 +80,10 @@ Feature: Away — the Conductor decides what it can while you are gone
 
   Scenario: What the Conductor decided is listed for you to read back, and the mark stays
     # THE OTHER HALF OF THE SUMMARY: every decision the Conductor made in your
-    # place is a row on the works board, unread until you say so. The mark is
+    # place is a row on the works board while it is unread, and once the last
+    # one is read the group goes rather than standing there empty. The mark is
     # kept with the work's own record, so a reload reads the same answer — and
-    # only you set it.
+    # only you set it. Read decisions stay on the work's own card.
     Given a repo for the work
     When I ask the conductor to open the work "a sleepy refactor"
     And I answer the work's question with "hand-over" in the chat
@@ -100,17 +101,16 @@ Feature: Away — the Conductor decides what it can while you are gone
     And I capture the conductor's "work card" as "pr2470-card-decided"
     When I go back to all work
     And I mark "Retry strategy" read
-    Then the Decided-for-you list should have nothing to read
+    Then the Decided-for-you section should be gone
     And the conductor tab should show no to-read mark
-    And I capture the conductor's "decided for you" as "pr2470-decided-read"
+    And I capture the conductor's "work column" as "pr2470-board-nothing-to-read"
     When I reload the page and wait for ready
     And I enter conductor mode
     And I open the work column
-    Then the Decided-for-you list should have nothing to read
+    Then the Decided-for-you section should be gone
     When I send the conductor the prompt "ask what it can decide"
-    And I open the read decisions
     Then the Decided-for-you list should show "Retry strategy" to read
-    And I capture the conductor's "decided for you" as "pr2470-decided-two-rows"
+    And I capture the conductor's "decided for you" as "pr2470-decided-only-unread"
     And there should be no page errors
 
   Scenario: A decision made while away hands the pull request over, and the card says kolu set it

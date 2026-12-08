@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 /**
  * “DECIDED FOR YOU” ON THE WORKS BOARD — the unread ones under a count, the
- * read ones under a shut fold, the human's mark moved through the one verb
- * that writes it, and the three actions each doing what the button says.
+ * record beside the index, the human's mark moved through the one verb that
+ * writes it, and the three actions each doing what the button says. With
+ * nothing unread the group is not drawn at all.
  */
 
 import { Option } from "effect";
@@ -13,6 +14,7 @@ import {
   askWhileAway,
   endWork,
   madeForYouOf,
+  type MadeForYou,
   markOwnDecisions,
   openWork,
   type OwnDecisionsMarked,
@@ -28,7 +30,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import DecidedForYou from "./DecidedForYou";
 import { composerDraftRequest } from "./drafts";
 
-const reading = vi.hoisted(() => ({ items: [] as readonly unknown[] }));
+const reading = vi.hoisted(() => ({
+  items: [] as ReadonlyArray<MadeForYou>,
+}));
 const verbs = vi.hoisted(() => ({ markDecisions: vi.fn() }));
 const scope = vi.hoisted(() => ({
   aboutWork: vi.fn(),
@@ -36,7 +40,12 @@ const scope = vi.hoisted(() => ({
 }));
 const NOW = Date.UTC(2026, 10, 20, 23, 0, 0);
 const request = vi.hoisted(() => ({ bump: (_: number) => {} }));
-vi.mock("./useWorks", () => ({ useMadeForYou: () => () => reading.items }));
+vi.mock("./useWorks", () => ({
+  // THE ONE READING THE GROUP TAKES: what has not been read. The group draws
+  // that list only while it has something in it.
+  useUnreadDecisions: () => () =>
+    reading.items.filter((one) => one.read.kind === "unread"),
+}));
 vi.mock("./useConductor", () => ({ useConductor: () => verbs }));
 vi.mock("./chatScope", () => scope);
 vi.mock("./workListing", async () => {
@@ -171,7 +180,7 @@ const drained = (): string[] =>
   );
 
 describe("Decided for you", () => {
-  it("draws an unread row under the count and a read one under the shut fold", () => {
+  it("draws only the unread row, and the record is the one it says", () => {
     const work = away(setUp("rename-the-badge", "hand-over"), [
       question("a", decide("Approve", "It covers the request.")),
       question("b", decide("Change it", "Too broad.")),
@@ -191,17 +200,10 @@ describe("Decided for you", () => {
     const rows = board.querySelectorAll('[data-testid="decided-row"]');
     expect(rows).toHaveLength(1);
     expect(rows[0]?.getAttribute("data-unread")).toBe("true");
+    // THE READ ONE HAS NO PLACE HERE: its record is not what the desk shows.
     expect(
-      board.querySelector('[data-testid="decided-read-fold"]')?.textContent,
-    ).toContain("Read · 1");
-    // Shut by default: the read row is not drawn until the fold is pressed.
-    expect(board.querySelectorAll('[data-testid="decided-row"]')).toHaveLength(
-      1,
-    );
-    click(board.querySelector('[data-testid="decided-read-fold"]'));
-    expect(board.querySelectorAll('[data-testid="decided-row"]')).toHaveLength(
-      2,
-    );
+      board.querySelector('[data-testid="decided-pane"]')?.textContent,
+    ).not.toContain("Question b?");
     expect(drained()).toEqual([]);
   });
 
@@ -269,19 +271,16 @@ describe("Decided for you", () => {
     expect(verbs.markDecisions).toHaveBeenCalledWith(id, ["a"], "read");
   });
 
-  it("marks a read row unread", () => {
+  it("draws nothing once every decision has been read", () => {
     const work = away(setUp("rename-the-badge", "hand-over"), [
       question("a", decide("Approve", "It covers the request.")),
     ]);
-    const id = workIdOf(key("rename-the-badge"));
     const read = markedWork(
       markOwnDecisions(work, { decisions: ["a"], to: "read", at: at(20) }),
     );
-    reading.items = madeForYouOf(id, read);
+    reading.items = madeForYouOf(workIdOf(key("rename-the-badge")), read);
     const board = mount();
-    click(board.querySelector('[data-testid="decided-read-fold"]'));
-    click(board.querySelector('[data-testid="decided-unread"]'));
-    expect(verbs.markDecisions).toHaveBeenCalledWith(id, ["a"], "unread");
+    expect(board.querySelector('[data-testid="decided-for-you"]')).toBeNull();
   });
 
   it("marks every unread row, one call per work", () => {

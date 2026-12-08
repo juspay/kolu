@@ -434,9 +434,9 @@ const WorkColumn: Component = () => {
                   when={live().length > 0}
                   fallback={
                     <>
-                      {/* FINISHED WORKS' DECISIONS STILL SHOW with nothing in
-                          flight: a person coming back to an empty board must
-                          see what was decided for them before the welcome. */}
+                      {/* A DECISION STILL TO READ KEEPS ITS PLACE HERE, above
+                          the welcome; with none unread the group draws
+                          nothing, so the welcome sits where it always has. */}
                       <DecidedForYou />
                       <Welcome />
                     </>

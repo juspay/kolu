@@ -14608,6 +14608,18 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "dd7e858103435c9a2218a76606066b5bdb089463"
+    },
+    {
+      "revisionId": "revision-c7668b2349decf388cec",
+      "scenarioKey": "scenario-dd165d2998cdab2d94f8",
+      "feature": "features/conductor-away.feature",
+      "scenario": "What the Conductor decided is listed for you to read back, and the mark stays",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "c2475881a21715d083bfc9d16c050931e9866d0089859fdaac9c468f36b4b26e",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "b2217c9869839334254c07491e95df56623102b6"
     }
   ]
 }

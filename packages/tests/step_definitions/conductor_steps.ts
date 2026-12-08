@@ -6208,18 +6208,18 @@ Then(
   },
 );
 
+/** NOTHING UNREAD, NOTHING DRAWN: the board's group is not on the page at
+ *  all — neither an empty list, nor a fold of the decisions already read. A
+ *  read decision is still on its work's own card. */
 Then(
-  "the Decided-for-you list should have nothing to read",
+  "the Decided-for-you section should be gone",
   async function (this: KoluWorld) {
-    await waitForAtLeastOne(
-      this,
-      `${WORK_COLUMN} [data-testid="decided-nothing-to-read"]`,
-    );
     await waitForCount(
       this,
-      `${WORK_COLUMN} [data-testid="decided-row"][data-unread="true"]`,
+      `${WORK_COLUMN} [data-testid="decided-for-you"]`,
       0,
     );
+    await waitForCount(this, `${WORK_COLUMN} [data-testid="decided-row"]`, 0);
   },
 );
 
@@ -6263,13 +6263,6 @@ When(
     else await row.click();
   },
 );
-
-When("I open the read decisions", async function (this: KoluWorld) {
-  const fold = this.page.locator(
-    `${WORK_COLUMN} [data-testid="decided-read-fold"][aria-expanded="false"]`,
-  );
-  if ((await fold.count()) > 0) await fold.click();
-});
 
 /** BACK TO THE BOARD — the works column's own way back while a work is
  *  picked. */
