@@ -1128,10 +1128,12 @@ export function buildSurfaceClient<const S extends SurfaceSpec>(
   // The per-client subscription DEDUP cache. Every static-input `.use()` below routes
   // its construction through this, so N views of one `(proc, static-input)` share ONE
   // upstream subscription — ref-counted, torn down when the last consumer leaves. The
-  // shared slots are owned by THIS client's owner (`getOwner()` here), NEVER by
-  // whichever consumer subscribed first (a first-consumer owner is the leak class the
-  // cache exists to kill). This replaces the module-const `createSharedRoot` "sharing
-  // by convention" idiom — every consumer inherits sharing from the base client.
+  // shared slots are owned by THIS client — by an owner the cache makes once, as a
+  // child of this client's owner (`getOwner()` here), so the slots die with the
+  // client — NEVER by whichever consumer subscribed first (a first-consumer owner is
+  // the leak class the cache exists to kill). This replaces the module-const
+  // `createSharedRoot` "sharing by convention" idiom — every consumer inherits
+  // sharing from the base client.
   const clientOwner = getOwner();
   const subs = createKeyedSubscriptionCache(clientOwner);
 

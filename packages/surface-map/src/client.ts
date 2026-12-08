@@ -837,14 +837,23 @@ export function connectSurfaceMap<
   // join over the chunks. What comes out is a PLAIN array, so every question
   // above it costs ONE source and keeps its own answer.
   //
-  // LAZY, and the `.use()` is taken once INSIDE the client's own root: the
+  // LAZY, and the `.use()` is taken once INSIDE a root of the client's own: the
   // first membership question opens the membership subscription (as the prune
   // effect below already did at client build), no question opens a second one
   // or re-registers a view on a re-fold, and `dispose()` ends both the fold
-  // and the view it opened by ending that root.
+  // and the view it opened by ending the client's root.
+  //
+  // ITS OWN HOME, made up front under the client's root, not `build`: the
+  // prune effect below runs under the client's root and asks first, and a
+  // build placed on the client's root from inside it would create a node on an
+  // ancestor of the running code, which Solid refuses
+  // (`RUN_WITH_ANCESTOR_OWNER`: "make the owner up front … and create lazily
+  // under it"). This home is a child of that root, so it still ends with it,
+  // and no asker's ancestor.
+  const membersHome = build(() => createRoot(() => getOwner()));
   let memberKeysFold: Accessor<readonly string[]> | undefined;
   const memberKeys = (): readonly string[] => {
-    memberKeysFold ??= build(() => {
+    memberKeysFold ??= runWithOwner(membersHome, () => {
       const view = rawEntries.use();
       return joinChunks<string>(
         "surfaceMap.members",

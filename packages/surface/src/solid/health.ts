@@ -287,14 +287,21 @@ export function createSurfaceHealthRegistry(
   let folded: Accessor<SurfaceHealth> | undefined;
   let dropFold: (() => void) | undefined;
 
-  // THE FOLD'S HOME OWNER, TAKEN AT CONSTRUCTION — this registry's client, or,
-  // when the client was built outside any owner (the usual case:
-  // `buildSurfaceClient` runs at module scope), a root opened HERE, where
-  // there is no owner to inherit from and so nothing to detach from. The fold
-  // itself is still built on the FIRST READ, inside its own root under this
-  // one, so a client nobody asks about health allocates no computation — only
-  // this empty owner — and the fold never belongs to whichever indicator
-  // happened to read first.
+  // THE FOLD'S HOME OWNER, MADE AT CONSTRUCTION — a root of its own under this
+  // registry's client, or, when the client was built outside any owner (the
+  // usual case: `buildSurfaceClient` runs at module scope), a root opened
+  // HERE, where there is no owner to inherit from and so nothing to detach
+  // from. The fold itself is still built on the FIRST READ, inside its own
+  // root under this one, so a client nobody asks about health allocates no
+  // computation — only this empty owner — and the fold never belongs to
+  // whichever indicator happened to read first.
+  //
+  // A HOME, not the client's owner itself: an indicator that reads `health()`
+  // is a computation UNDER the client's owner, and a build placed on that
+  // owner from inside it would create a node on an ancestor of the running
+  // code, which Solid refuses (`RUN_WITH_ANCESTOR_OWNER`: "make the owner up
+  // front … and create lazily under it"). A child root of the client's owner
+  // still dies with the client, and is no reader's ancestor.
   //
   // Opening it HERE, eagerly, is what makes the lazy build legal: `createRoot`
   // with no owner is REFUSED inside an effect's callback
@@ -323,7 +330,12 @@ export function createSurfaceHealthRegistry(
         return owner;
       }),
     ) as Owner;
-  let foldHome: Owner = creatingOwner ?? openFoldHome();
+  let foldHome: Owner =
+    creatingOwner === null
+      ? openFoldHome()
+      : (runWithOwner(creatingOwner, () =>
+          createRoot(() => getOwner()),
+        ) as Owner);
 
   const buildFold = (): Accessor<SurfaceHealth> =>
     runWithOwner(foldHome, () =>
