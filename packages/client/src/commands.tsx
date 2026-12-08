@@ -244,35 +244,42 @@ export function createCommands(deps: CommandDeps): Accessor<PaletteCommand[]> {
    *  tracks N rows rather than every leaf of every work. */
   const workRows = workPaletteRows(useWorks());
 
-  const commands = createMemo((): PaletteCommand[] => [
-    // --- Root index: terminals (all hosts) + hosts ---
-    // Empty root caps terminals to Recent (~3); a query surfaces all matches
-    // flat across hosts (host chip on each row). ⌘⇧K opens Terminals as a
-    // flat multi-host list under host headers; dock search deep-links
-    // Terminals › $activeHost.
-    ...terminalRows(),
-    ...(deps.hostKeys().length > 1
-      ? hostRootActions(deps.hostKeys(), deps.activeHost(), deps.switchHost)
-      : []),
-
-    // --- What needs you, then every work — while there are any. A row is
-    // what is wanted, then the work's title; a work row is its title and
-    // where it is. Both land on the card through the one route to a work.
-    ...needs().map(
-      (item): PaletteAction => ({
-        kind: "action",
-        name: item.wanted,
-        description: item.title,
-        section: "needs-you",
-        onSelect: () =>
-          showWork(
-            item.work,
-            item.why.why === "question" ? item.why.ask : null,
-          ),
-      }),
-    ),
-    // Memory: ONE row however many proposals wait, onto the Memory sheet.
-    ...((): PaletteAction[] => {
+  // THE LIST IS BUILT FROM SECTIONS, each its own memo. The palette's list is
+  // long, and a section that reads the fleet or the works directly would make
+  // the ONE list memo subscribe to every row's fields: a session with a few
+  // works and agents crosses the reactivity diagnostics' wide-scope threshold
+  // and the list re-runs on any terminal's change. A section memo keeps those
+  // reads where they belong — a fleet change re-runs the fleet section, then
+  // the list once.
+  const fleetSection = createMemo(() => terminalRows(), {
+    name: "commands.fleet",
+  });
+  const hostSection = createMemo(
+    () =>
+      deps.hostKeys().length > 1
+        ? hostRootActions(deps.hostKeys(), deps.activeHost(), deps.switchHost)
+        : [],
+    { name: "commands.hosts" },
+  );
+  const needsSection = createMemo(
+    () =>
+      needs().map(
+        (item): PaletteAction => ({
+          kind: "action",
+          name: item.wanted,
+          description: item.title,
+          section: "needs-you",
+          onSelect: () =>
+            showWork(
+              item.work,
+              item.why.why === "question" ? item.why.ask : null,
+            ),
+        }),
+      ),
+    { name: "commands.needs" },
+  );
+  const memorySection = createMemo(
+    (): PaletteAction[] => {
       const need = memory();
       if (need === null || need === undefined) return [];
       return [
@@ -289,8 +296,29 @@ export function createCommands(deps: CommandDeps): Accessor<PaletteCommand[]> {
           },
         },
       ];
-    })(),
-    ...workRows(),
+    },
+    { name: "commands.memory" },
+  );
+  const worksSection = createMemo(() => workRows(), {
+    name: "commands.works",
+  });
+
+  const commands = createMemo((): PaletteCommand[] => [
+    // --- Root index: terminals (all hosts) + hosts ---
+    // Empty root caps terminals to Recent (~3); a query surfaces all matches
+    // flat across hosts (host chip on each row). ⌘⇧K opens Terminals as a
+    // flat multi-host list under host headers; dock search deep-links
+    // Terminals › $activeHost.
+    ...fleetSection(),
+    ...hostSection(),
+
+    // --- What needs you, then every work — while there are any. A row is
+    // what is wanted, then the work's title; a work row is its title and
+    // where it is. Both land on the card through the one route to a work.
+    ...needsSection(),
+    // Memory: ONE row however many proposals wait, onto the Memory sheet.
+    ...memorySection(),
+    ...worksSection(),
 
     // --- Terminals section: fleet list + new terminal ---
     ...(terminalsScopeOpen()

@@ -5040,7 +5040,7 @@ retirements:
     defectSurface: [conductor]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-b999a65e55b882b432f2]
+    survivorRevisionIds: [revision-08772805b0b6ac7ce325]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-work.feature
       symbol: "Scenario: A work's row keeps every part inside it at four widths"
@@ -5773,6 +5773,84 @@ retirements:
       file: packages/tests/features/conductor-work.feature
       symbol: "Scenario: A kaval restart keeps the work's terminal a member"
       test: Same steps and assertions. It now leaves the conductor for the host tab before opening the kaval rail dialog, whose host chip is not on screen while the conductor pane is open.
+  - id: revise-b999a65e55b882b432f2
+    revisionId: revision-b999a65e55b882b432f2
+    action: revised
+    status: landed
+    promise: A work's row keeps every part inside it at four widths
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-08772805b0b6ac7ce325]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A work's card keeps every part inside it at four widths"
+      test: The same four widths, now reading the board card's parts on the face and the opened work's terminal rows and stage map.
+  - id: revise-17a28d45fd711f055a14
+    revisionId: revision-17a28d45fd711f055a14
+    action: renamed
+    status: landed
+    promise: A work's row keeps its title readable beside the sidebar, at its default and at its widest
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-29a388545bcf7905a86a]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-layout.feature
+      symbol: "Scenario: A work's card keeps its title readable beside the sidebar, at its default and at its widest"
+      test: The same two sidebar widths, now measuring the board card that replaced the row.
+  - id: revise-5d0e27caf1056866ff3a
+    revisionId: revision-5d0e27caf1056866ff3a
+    action: revised
+    status: landed
+    promise: Picking a work shows it alone, with the others in a rail and the chat about it
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-a28821f059045679ca0b]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-needs-you.feature
+      symbol: "Scenario: Picking a work shows it alone, with the others in a rail and the chat about it"
+      test: The same pick, now asserting the rail's entry shows its title unclipped rather than counting lines.
+  - id: rename-6f7298f5445e97e92da4
+    revisionId: revision-6f7298f5445e97e92da4
+    action: renamed
+    status: landed
+    promise: A work lists its terminals without being opened, and Look works from there
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-e8a78ec0f1b6d29458af]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A work's terminals are icons on its card, and Look works from there"
+      test: The same shut work and the same Look window, now opened by pressing the terminal's icon on the card.
+  - id: revise-85f8750649f9d5c1af36
+    revisionId: revision-85f8750649f9d5c1af36
+    action: revised
+    status: landed
+    promise: A work in review sits in the Review column, and the sidebar says so
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-7e5f3852aa5c5e28635e]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A work in review sits in the Review column, and the sidebar says so"
+      test: The same scenario, now starting the planner's agent so the line reads In review rather than Nobody working.
+  - id: revise-5120deb6521e999521dc
+    revisionId: revision-5120deb6521e999521dc
+    action: revised
+    status: landed
+    promise: A work's card keeps its title readable beside the sidebar, at its default and at its widest
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-29a388545bcf7905a86a]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-layout.feature
+      symbol: "Scenario: A work's card keeps its title readable beside the sidebar, at its default and at its widest"
+      test: The same scenario, now also measuring the card at the sidebar's narrowest width.
   - id: revise-776e41ddf93a537ab693
     revisionId: revision-776e41ddf93a537ab693
     action: revised
@@ -5851,3 +5929,55 @@ retirements:
       file: packages/tests/features/agents.feature
       symbol: "Scenario: Once chosen, the first-run step never shows again and Settings shows the choice"
       test: Same finish-the-step, watch for it, reload and Settings steps. Only the step's name moved from switching the agents on to finishing the first-run step, whose button now records the choice while the agents are already on.
+  - id: revise-a12fab70ccde6062be95
+    revisionId: revision-a12fab70ccde6062be95
+    action: revised
+    status: landed
+    promise: Picking a work shows it alone, with the others in a rail and the chat about it
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-a28821f059045679ca0b]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-needs-you.feature
+      symbol: "Scenario: Picking a work shows it alone, with the others in a rail and the chat about it"
+      test: The same pick. Its rail step now asks for the title unclipped — the content against the box the entry gives it — instead of counting at most two lines, which a title cut after one line also passed.
+  - id: revise-de600643d5af9ec55a33
+    revisionId: revision-de600643d5af9ec55a33
+    action: revised
+    status: landed
+    promise: A work whose agents have all stopped says Nobody working
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-83d2bce4e76eef8c7909]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A work whose agents have all stopped says Nobody working"
+      test: "The same stop and the same words. The scenario now also reads the card's clock: it says it counts from the last stop and shows a duration in seconds, not a stale reading."
+  - id: revise-4e76738889209dfa9729
+    revisionId: revision-4e76738889209dfa9729
+    action: revised
+    status: landed
+    promise: The board shows the works in every stage beside the agents at work
+    defectSurface: [conductor]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-15fe162f2d3479ec908d]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: The board shows the works in every stage beside the agents at work"
+      test: "The same board and the same assertions. The scenario adds one work waiting on you above it and takes its stills at a desk wide enough for the four columns, then opens the failing work on a viewport tall enough for its whole card."
+  - id: revise-f0a4a3df0a2531fa4f54
+    revisionId: revision-f0a4a3df0a2531fa4f54
+    action: revised
+    status: landed
+    replacements: []
+    promise: The board shows the works in every stage beside the agents at work
+    defectSurface: [conductor]
+    destinationLayer: L5
+    survivorRevisionIds: [revision-15fe162f2d3479ec908d]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: The board shows the works in every stage beside the agents at work"
+      test: "The same board, assertions and stills. The phone still is taken of the works themselves (the board's own box), above the Work and Chat tabs, on a taller phone so the whole list fits."

@@ -268,7 +268,6 @@ const judgeEveryReading = (): void => {
   );
   expect(split.live().map(([id]) => id)).toEqual(published());
   expect(split.done()).toEqual([]);
-  expect(split.watching().size).toBe(0);
   expect(
     paletteRows().map((one) => [one.name, one.description] as const),
   ).toEqual(

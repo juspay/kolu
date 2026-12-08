@@ -185,8 +185,9 @@ describe("workMentionCandidates", () => {
       name: "page-chats-open-in-a-pane",
       title: "Page chats open in a pane",
     });
-    // The card's own lead, not a second vocabulary for the same fact.
-    expect(first?.standing).toBe("Agents at work");
+    // The card's own lead, not a second vocabulary for the same fact: this
+    // work's mode has no answer yet, so it is still being set up.
+    expect(first?.standing).toBe("Setting up");
   });
 
   it("drops a wait whose work the mirror no longer lists", () => {

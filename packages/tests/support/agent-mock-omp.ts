@@ -29,6 +29,23 @@ import type { AgentLifecycleState } from "./agent-lifecycle.ts";
 import { statusReports } from "./programStatus.ts";
 
 const SESSION_ID = "01a0a0e3-1843-701b-bfde-c9c816e3e92f";
+
+/** A SESSION ID OF ITS OWN FOR EACH FIXTURE. One scenario can hold several
+ *  omp sessions at once — two roles in one worktree, and a work per column —
+ *  and kolu binds a session to one terminal. A constant id made every later
+ *  fixture look like the first one's session, so only the first terminal was
+ *  ever read as an agent. The last group is a counter, so ids are unique
+ *  within a process and the same from one run to the next. */
+let sessionNumber = 0;
+function nextSessionId(): string {
+  sessionNumber += 1;
+  const groups = SESSION_ID.split("-");
+  groups[groups.length - 1] = sessionNumber
+    .toString(16)
+    .padStart(12, "0")
+    .slice(-12);
+  return groups.join("-");
+}
 const TITLE_SLOT_BYTES = 256;
 
 export interface OmpFixture {
@@ -80,19 +97,22 @@ export function ompSessionDirName(cwd: string): string {
   return `--${canonicalCwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
 }
 
-/** The transcript path a real `omp` launched in `cwd` would write, plus the
- *  session id its filename carries. Nothing is created. */
-export function ompTranscriptPath(opts: {
+/** MINT A SESSION a real `omp` launched in `cwd` would write: a fresh id and
+ *  transcript path on each call (a scenario can hold several sessions at
+ *  once), plus the session id the filename carries. Nothing is created —
+ *  the fake process writes the file when it is prompted. */
+export function mintOmpTranscriptPath(opts: {
   ompDir: string;
   cwd: string;
 }): OmpFixture {
   const dir = path.join(opts.ompDir, "sessions", ompSessionDirName(opts.cwd));
+  const sessionId = nextSessionId();
   return {
     transcriptPath: path.join(
       dir,
-      `2026-09-14T17-07-12-579Z_${SESSION_ID}.jsonl`,
+      `2026-09-14T17-07-12-579Z_${sessionId}.jsonl`,
     ),
-    sessionId: SESSION_ID,
+    sessionId,
   };
 }
 

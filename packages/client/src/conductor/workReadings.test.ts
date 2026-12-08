@@ -29,6 +29,9 @@ import {
   type Said,
   type Settled,
   SETUP_KEYS,
+  type Stages,
+  type Filed,
+  type Visit,
   takeOver,
   WORK_MODES,
   type Work,
@@ -45,6 +48,13 @@ import { timelineShown } from "./timelineView";
 import {
   answerSource,
   answerWords,
+  columnOf,
+  BOARD_COLUMNS,
+  type MemberLive,
+  restingStages,
+  standingFace,
+  standingLine,
+  type WorkLive,
   decisionLabel,
   decisionRows,
   eventReader,
@@ -64,7 +74,6 @@ import {
   setupLine,
   sameStages,
   stagesOf,
-  standingLine,
   timeSpentOnYou,
   waitingCount,
   workHost,
@@ -757,11 +766,72 @@ describe("which events an open card shows", () => {
   });
 });
 
+/** A STAGE READING, hand-built for a status case: the reading uses where the
+ *  work is (`where`) and the visits it made (`trail`), and nothing else. */
+const staged = (place: Filed, trail: ReadonlyArray<Visit> = []): Stages => ({
+  kind: "staged",
+  stages: [],
+  events: [],
+  where: { kind: "in", place },
+  trail,
+});
+
+/** One visit to a place — the trail's shape, for counting rounds. */
+const visit = (stage: Filed): Visit => ({
+  stage,
+  from: AT,
+  until: Option.none(),
+  time: { agent: 0, you: 0, ci: 0 },
+  events: { from: 0, until: 0 },
+});
+
+/** What a browser reads of one member terminal. */
+const member = (over: Partial<MemberLive> = {}): MemberLive => ({
+  level: "working",
+  doing: null,
+  tasks: null,
+  ...over,
+});
+
+const live = (
+  stages: Stages,
+  members: ReadonlyArray<MemberLive> = [member()],
+): WorkLive => ({ stages: () => stages, members });
+
+/** A full waterfall that has not gone anywhere yet: its agents have it, in
+ *  Plan. */
+const planning = (events: ReadonlyArray<WorkEvent> = []): Work =>
+  work({ decisions: [mode("full")], events });
+
 describe("where it stands", () => {
-  it("leads with the waiter, and puts the live check tally after CI", () => {
-    // A check is about a PR the timeline opened: the one PR rule reads no
-    // check of a PR it never saw open.
+  it("says what is wanted, in violet, while a question waits on you", () => {
+    const asking = work({
+      decisions: [asked()],
+      events: [event({ kind: "question", by: "agent", ask: "ask-1" })],
+    });
+    const line = standingLine(asking, Option.none(), live(staged("plan")));
+    expect(line.who).toBe("you");
+    // WHAT IS WANTED, not "Needs you": the heading says that where there is
+    // one, and a face without one names it (`leadUnderHeading`).
+    expect(line.lead).toBe("Approve the plan?");
+    expect(line.what).toEqual(Option.none());
+    expect(line.ink).toBe("text-alert");
+    expect(line.clock).toBe("asked");
+  });
+
+  it("says Merge PR #n, green, for a green PR handed over", () => {
+    const merging = handingOver([opened, passed, mergeSays({ kind: "can" })]);
+    const line = standingLine(merging, Option.none(), live(staged("merge")));
+    expect(line.who).toBe("you");
+    expect(line.lead).toBe("Merge PR #9");
+    expect(line.what).toEqual(Option.some("green"));
+    expect(line.ink).toBe("text-alert");
+    expect(line.clock).toBe("green");
+  });
+
+  it("says Checks running, with the live tally, in amber", () => {
     const ci = work({
+      decisions: [mode("full")],
       events: [
         opened,
         event({
@@ -776,24 +846,305 @@ describe("where it stands", () => {
     const line = standingLine(
       ci,
       Option.some({ pass: 14, pending: 9, fail: 0, total: 23 }),
+      live(staged("checks")),
     );
     expect(line.who).toBe("ci");
-    expect(line.lead).toBe("CI running");
+    expect(line.lead).toBe("Checks running");
     // 14 landed of 23 — the one number the record cannot hold, because it is
     // only true for the instant it was read.
-    expect(line.what).toEqual(Option.some("14 of 23 checks"));
+    expect(line.what).toEqual(Option.some("14/23"));
+    expect(line.ink).toBe("text-attention");
   });
 
-  it("says the question itself while it waits on you", () => {
-    const asking = work({
-      decisions: [asked()],
-      events: [event({ kind: "question", by: "agent", ask: "ask-1" })],
+  it("says Watching, with what the watched terminal says it is doing", () => {
+    const watching = work({
+      key: { kind: "watch", host: "local", id: "a" },
     });
-    const line = standingLine(asking, Option.none());
-    expect(line.who).toBe("you");
-    expect(line.lead).toBe("Needs you");
-    expect(line.what).toEqual(Option.some("Approve the plan?"));
-    expect(line.clock).toBe("asked");
+    const line = standingLine(
+      watching,
+      Option.none(),
+      live(staged("plan"), [member({ level: "shell", doing: "at the shell" })]),
+    );
+    expect(line.who).toBe("agent");
+    expect(line.lead).toBe("Watching");
+    expect(line.what).toEqual(Option.some("at the shell"));
+    expect(line.ink).toBe("text-fg-2");
+  });
+
+  it("says Nobody working the moment no member is at work, and counts from the last stop in the work's own history", () => {
+    const lastStop = "2026-01-01T09:50:00.000Z";
+    // A stop on the work's timeline, then a later event: the standing's own
+    // clock is the later event, so only the history can give the stop.
+    const idle = planning([
+      event({
+        kind: "stopped",
+        by: "agent",
+        about: aboutMember("local/a"),
+        why: { kind: "none" },
+        at: lastStop,
+      }),
+      event({ kind: "requested", by: "you", at: "2026-01-01T10:00:00.000Z" }),
+    ]);
+    const line = standingLine(
+      idle,
+      Option.none(),
+      live(staged("build"), [
+        member({ level: "asking" }),
+        member({ level: "stopped" }),
+      ]),
+    );
+    expect(line.lead).toBe("Nobody working");
+    expect(line.what).toEqual(Option.some("in Build"));
+    expect(line.ink).toBe("text-fg-3");
+    expect(line.quiet).toBe(true);
+    // The clock is the stop, not the moment the standing began and not a
+    // clock a browser keeps: a restart or a terminal going to sleep cannot
+    // move it.
+    expect(line.since).toBe(lastStop);
+    expect(line.since).not.toBe(idle.startedAt);
+    // It clears the moment a member works again.
+    const back = standingLine(
+      planning(),
+      Option.none(),
+      live(staged("build"), [
+        member({ level: "stopped" }),
+        member({ level: "working" }),
+      ]),
+    );
+    expect(back.lead).toBe("Building");
+    expect(back.quiet).toBe(false);
+  });
+
+  it("keeps the stage's words while a terminal's state is unknown", () => {
+    // A terminal still being found, or on a machine not connected: kolu does
+    // not know nobody is working, so it does not say so.
+    const line = standingLine(
+      planning(),
+      Option.none(),
+      live(staged("build"), [
+        member({ level: "stopped" }),
+        member({ level: null }),
+      ]),
+    );
+    expect(line.lead).toBe("Building");
+    expect(line.quiet).toBe(false);
+  });
+
+  describe("the clock's last working-to-not-working move", () => {
+    const at = (minute: number): string =>
+      new Date(
+        Date.parse("2026-01-01T09:00:00.000Z") + minute * 60_000,
+      ).toISOString();
+    const on = (
+      kind: "stopped" | "asking" | "asleep" | "exited" | "cut-off" | "left",
+      terminal: string,
+      minute: number,
+    ): WorkEvent =>
+      event({
+        kind,
+        about: aboutMember(terminal),
+        at: at(minute),
+        why: { kind: "none" },
+      } as never) as WorkEvent;
+    const back = (
+      kind: "ready" | "resumed" | "told" | "joined",
+      terminal: string,
+      minute: number,
+    ): WorkEvent =>
+      event({
+        kind,
+        about: aboutMember(terminal),
+        at: at(minute),
+      } as never) as WorkEvent;
+    const idle = (events: ReadonlyArray<WorkEvent>): string => {
+      const line = standingLine(
+        planning(events),
+        Option.none(),
+        live(staged("build"), [member({ level: "stopped" })]),
+      );
+      expect(line.lead).toBe("Nobody working");
+      return line.since;
+    };
+
+    it("counts a stop, and a sleep after it does not move the clock", () => {
+      expect(
+        idle([on("stopped", "local/a", 10), on("asleep", "local/a", 50)]),
+      ).toBe(at(10));
+    });
+
+    it("counts a stop, and a cut-off after it does not move the clock", () => {
+      expect(
+        idle([
+          on("stopped", "local/a", 10),
+          on("cut-off", "local/a", 50),
+          back("ready", "local/a", 60),
+        ]),
+      ).toBe(at(10));
+    });
+
+    it("counts a cut-off that lands while the terminal is working", () => {
+      expect(
+        idle([back("ready", "local/a", 5), on("cut-off", "local/a", 50)]),
+      ).toBe(at(50));
+      // ... and a return in the middle of that turn clears it, so the next
+      // loss is its own moment.
+      expect(
+        idle([
+          back("ready", "local/a", 5),
+          on("cut-off", "local/a", 20),
+          back("resumed", "local/a", 30),
+          on("asleep", "local/a", 50),
+        ]),
+      ).toBe(at(50));
+    });
+
+    it("keeps the stop when a stopped terminal is cut off, comes back idle and sleeps", () => {
+      expect(
+        idle([
+          on("stopped", "local/a", 10),
+          on("cut-off", "local/a", 20),
+          back("resumed", "local/a", 30),
+          on("asleep", "local/a", 50),
+        ]),
+      ).toBe(at(10));
+    });
+
+    it("counts an agent that stops to ask", () => {
+      expect(
+        idle([back("ready", "local/a", 5), on("asking", "local/a", 50)]),
+      ).toBe(at(50));
+    });
+  });
+
+  it("says Nobody working for a work with no members at all", () => {
+    const line = standingLine(
+      planning(),
+      Option.none(),
+      live(staged("plan"), []),
+    );
+    expect(line.lead).toBe("Nobody working");
+    expect(line.since).toBe(planning().startedAt);
+  });
+
+  it("says Fixing checks, with how many failed, in red", () => {
+    const red = handingOver([opened, failed]);
+    const tally = Option.some({ pass: 3, pending: 0, fail: 2, total: 5 });
+    const line = standingLine(red, tally, live(staged("build")));
+    expect(line.lead).toBe("Fixing checks");
+    expect(line.what).toEqual(Option.some("2 failing"));
+    expect(line.ink).toBe("text-danger");
+    // With no live tally it is the record's last check that counts them.
+    const recorded = standingLine(red, Option.none(), live(staged("build")));
+    expect(recorded.what).toEqual(Option.some("2 failing"));
+  });
+
+  it("says Resolving conflicts, in the stage's colour", () => {
+    const conflicted = handingOver([
+      opened,
+      passed,
+      mergeSays({ kind: "cannot", why: "conflicts" }),
+    ]);
+    const line = standingLine(conflicted, Option.none(), live(staged("build")));
+    expect(line.lead).toBe("Resolving conflicts");
+    expect(line.what).toEqual(Option.none());
+    expect(line.ink).toBe("text-stage-build");
+  });
+
+  it("says Planning, in Plan's colour", () => {
+    const line = standingLine(planning(), Option.none(), live(staged("plan")));
+    expect(line.lead).toBe("Planning");
+    expect(line.ink).toBe("text-stage-plan");
+  });
+
+  it("says Starting the build in Approve", () => {
+    const line = standingLine(
+      planning(),
+      Option.none(),
+      live(staged("approve")),
+    );
+    expect(line.lead).toBe("Starting the build");
+    expect(line.ink).toBe("text-stage-approve");
+  });
+
+  it("says Building with the working agent's task progress, in Build's colour", () => {
+    const line = standingLine(
+      planning(),
+      Option.none(),
+      live(staged("build"), [
+        member({ level: "working", tasks: { done: 7, total: 12 } }),
+      ]),
+    );
+    expect(line.lead).toBe("Building");
+    expect(line.what).toEqual(Option.some("7/12"));
+    expect(Option.getOrNull(line.tasks)).toEqual({ done: 7, total: 12 });
+    expect(line.ink).toBe("text-stage-build");
+  });
+
+  it("says Fixing review with the round after a review, and counts a doubt from below", () => {
+    const twice = standingLine(
+      planning(),
+      Option.none(),
+      live(
+        staged("build", [
+          visit("review"),
+          visit("build"),
+          visit("review"),
+          visit("build"),
+        ]),
+      ),
+    );
+    expect(twice.lead).toBe("Fixing review");
+    expect(twice.what).toEqual(Option.some("round 2"));
+    const doubted = standingLine(
+      planning(),
+      Option.none(),
+      live(
+        staged("build", [
+          visit("review"),
+          visit("build"),
+          visit("build-or-review"),
+        ]),
+      ),
+    );
+    expect(doubted.what).toEqual(Option.some("round 1+"));
+  });
+
+  it("says In review with the round, in Review's colour", () => {
+    const line = standingLine(
+      planning(),
+      Option.none(),
+      live(staged("review", [visit("review")])),
+    );
+    expect(line.lead).toBe("In review");
+    expect(line.what).toEqual(Option.some("round 1"));
+    expect(line.ink).toBe("text-stage-review");
+  });
+
+  it("says Setting up before a mode is answered, and in the setup's place", () => {
+    const unset = work();
+    expect(
+      standingLine(unset, Option.none(), live({ kind: "unset" })).lead,
+    ).toBe("Setting up");
+    const line = standingLine(planning(), Option.none(), live(staged("setup")));
+    expect(line.lead).toBe("Setting up");
+    expect(line.ink).toBe("text-fg-2");
+  });
+
+  it("names each doubt in words, in the text ink", () => {
+    const planOrApprove = standingLine(
+      planning(),
+      Option.none(),
+      live(staged("plan-or-approve")),
+    );
+    expect(planOrApprove.lead).toBe("Planning or starting the build");
+    expect(planOrApprove.ink).toBe("text-fg-2");
+    const buildOrReview = standingLine(
+      planning(),
+      Option.none(),
+      live(staged("build-or-review")),
+    );
+    expect(buildOrReview.lead).toBe("Building or in review");
+    expect(buildOrReview.ink).toBe("text-fg-2");
   });
 
   it("names the outcome once it is over — and there is no 'abandoned'", () => {
@@ -803,10 +1154,13 @@ describe("where it stands", () => {
       events: [event({ kind: "ended", outcome })],
     });
     // Said once: "Merged #7", never "Merged · Merged #7".
-    expect(standingLine(over, Option.none())).toMatchObject({
+    expect(
+      standingLine(over, Option.none(), live(staged("merge"))),
+    ).toMatchObject({
       who: "done",
       lead: "Merged #7",
       what: Option.none(),
+      clock: "ended",
     });
   });
 
@@ -816,6 +1170,63 @@ describe("where it stands", () => {
       "Stopped by the Conductor",
     );
     expect(outcomeWords({ kind: "closed", pr: 12 })).toBe("Closed #12");
+  });
+
+  it("says the stage's words on a face that holds no members, never Nobody working", () => {
+    const line = standingFace(planning(), Option.none());
+    expect(line.lead).toBe("Planning");
+    expect(line.quiet).toBe(false);
+  });
+
+  it("reads the stages at rest: the last event, not the ticking clock", () => {
+    const moved = planning([
+      event({
+        kind: "pr-opened",
+        pr: 9,
+        title: "Slim it",
+        url: { kind: "unrecorded" },
+        draft: "ready",
+        by: "agent",
+      }),
+    ]);
+    const early = restingStages(moved);
+    const late = stagesOf(moved, "2026-06-01T00:00:00.000Z");
+    expect(early.kind).toBe("staged");
+    if (early.kind !== "staged" || late.kind !== "staged")
+      throw new Error("a full work has stages");
+    expect(early.where).toEqual(late.where);
+    expect(early.trail.map((one) => one.stage)).toEqual(
+      late.trail.map((one) => one.stage),
+    );
+  });
+});
+
+describe("which column a work is in", () => {
+  it("is a total function of where the work is", () => {
+    expect(columnOf({ kind: "unset" })).toBe("plan");
+    expect(columnOf({ kind: "none" })).toBeUndefined();
+    const cases: ReadonlyArray<readonly [Filed, string]> = [
+      ["plan", "plan"],
+      ["approve", "plan"],
+      ["plan-or-approve", "plan"],
+      ["build", "build"],
+      ["build-or-review", "build"],
+      ["setup", "build"],
+      ["review", "review"],
+      ["checks", "checks"],
+      ["merge", "checks"],
+    ];
+    for (const [place, column] of cases)
+      expect(columnOf(staged(place))).toBe(column);
+  });
+
+  it("names four columns, in the order a work meets them", () => {
+    expect(BOARD_COLUMNS.map((one) => one.name)).toEqual([
+      "Plan",
+      "Build",
+      "Review",
+      "Checks & merge",
+    ]);
   });
 });
 

@@ -88,11 +88,22 @@ When("the works sidebar is at its widest", async function (this: KoluWorld) {
   await this.waitForReady();
 });
 
-/** A WORK'S ROW FITS ITS COLUMN: nothing of the card runs past the works
- *  column's right edge, and its title has room to be read — at least the
- *  first dozen or so characters, or the whole of a shorter one. */
+/** THE SIDEBAR AT ITS NARROWEST — its stored width set to nothing, then the
+ *  page reloaded, so the page clamps it to the narrowest width it allows
+ *  beside the works (the same memory a drag of its edge writes). */
+When("the works sidebar is at its narrowest", async function (this: KoluWorld) {
+  await this.page.evaluate(() =>
+    localStorage.setItem("kolu-conductor-sidebar-width", "0"),
+  );
+  await this.page.reload();
+  await this.waitForReady();
+});
+
+/** A WORK'S CARD FITS ITS COLUMN: nothing of the card runs past the works
+ *  column's right edge, and its title has room to be read — it wraps whole,
+ *  so what it asks for is what it has. */
 Then(
-  "every work's row should fit its column, with room for its title",
+  "every work's card should fit its column, with room for its title",
   async function (this: KoluWorld) {
     const measure = () =>
       this.page.evaluate((column) => {
@@ -132,7 +143,7 @@ Then(
       isDone: (wrong) => wrong.length === 0,
       timeoutMs: POLL_TIMEOUT,
       onTimeout: (last) =>
-        new Error(`a work's row does not fit: ${(last ?? []).join("; ")}`),
+        new Error(`a work's card does not fit: ${(last ?? []).join("; ")}`),
     });
   },
 );

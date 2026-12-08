@@ -30,6 +30,8 @@ vi.mock("./useWorks", () => ({
   useWorkAt: () => undefined,
   useWorkMembers: () => () => new Map(),
   useWorkPrs: () => () => new Map(),
+  // No terminal of this work has a reading of its own here.
+  useSeen: () => () => new Map(),
 }));
 vi.mock("./WorkCode", () => ({ default: () => <div /> }));
 vi.mock("./WorkLive", () => ({ default: () => <div /> }));
@@ -86,7 +88,7 @@ it("marks the card in the frame it scrolls in, and writes nothing after it", () 
   dispose = render(
     () => (
       <Shown value={() => true}>
-        <WorkCard id={ID} work={work()} shape="card" />
+        <WorkCard id={ID} work={work()} shape="needs" />
       </Shown>
     ),
     root,
