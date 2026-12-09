@@ -20,7 +20,6 @@
  *  is unchanged from the hand-rolled sites, so values already in
  *  `localStorage` keep loading. */
 
-import type { NoFn } from "@kolu/surface/solid";
 import {
   makePersisted,
   type PersistenceSyncAPI,
@@ -30,6 +29,7 @@ import {
   type Accessor,
   createSignal,
   getOwner,
+  type NoFn,
   onCleanup,
   type Setter,
 } from "solid-js";
@@ -40,8 +40,8 @@ export interface PersistedPrefOptions<T> {
   /** Value used before anything is stored, and whenever the stored value
    *  fails `parse`. Never a FUNCTION: Solid 2 reads a function handed to
    *  `createSignal` as a derivation rather than a value, so a pref holding one
-   *  would silently become a derived signal. A pref is data. {@link NoFn} is
-   *  that constraint, defined once in `@kolu/surface/solid`. */
+   *  would silently become a derived signal. A pref is data. Solid's own
+   *  {@link NoFn} is that constraint. */
   fallback: NoFn<T>;
   /** Validate a raw stored string into `T`. **Throw** when the stored value
    *  is unexpected — {@link readWithFallback} catches, substitutes `fallback`,

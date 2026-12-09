@@ -426,7 +426,7 @@ let
     pnpm = pkgs.pnpm-build;
     # Platform-independent. `just ci::pnpm-hash-fresh` forces this fetcher to
     # re-execute so a changed lockfile cannot ride a stale binary-cache result.
-    hash = "sha256-0XfVvdYZc7JiyXbI0f9vvQiKVbGshP1/1POA0DdKTGM=";
+    hash = "sha256-MyzMjGzVFCeb8z+haymNdHIuMK38doVPuGGcKENEP/M=";
     fetcherVersion = 3;
   };
 in
