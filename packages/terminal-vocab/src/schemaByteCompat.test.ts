@@ -108,7 +108,7 @@ describe("TerminalSnapshot — the persisted + served producer emission", () => 
       encodeJson(TerminalSnapshotSchema)(seedSnapshot("/home/u/code")),
     ).toBe(
       '{"cwd":"/home/u/code","git":{"kind":"unresolved"},"pr":{"kind":"pending"},"agent":null,' +
-        '"foreground":null,"ports":{"status":"unknown"}}',
+        '"foreground":null,"ports":{"status":"unknown"},"program":null}',
     );
   });
 
@@ -168,6 +168,7 @@ describe("TerminalSnapshot — the persisted + served producer emission", () => 
           },
         ],
       },
+      program: null,
     } as const satisfies typeof TerminalSnapshotSchema.Type;
 
     expect(encodeJson(TerminalSnapshotSchema)(full)).toBe(
@@ -186,7 +187,8 @@ describe("TerminalSnapshot — the persisted + served producer emission", () => 
         '"summary":null,"taskProgress":null,"workflow":null,"contextTokens":47000,' +
         '"startedAt":1712345678901},' +
         '"foreground":{"name":"claude","title":"user@host: ~/code","shell":false},' +
-        '"ports":{"status":"known","list":[{"port":5173,"name":"node","command":"node vite","scope":"loopback","family":"v4"}]}}',
+        '"ports":{"status":"known","list":[{"port":5173,"name":"node","command":"node vite","scope":"loopback","family":"v4"}]},' +
+        '"program":null}',
     );
   });
 
@@ -243,13 +245,41 @@ describe("TerminalSnapshot — the persisted + served producer emission", () => 
     });
   });
 
+  it("carries a program whole, and reads a record without one as none", () => {
+    // A program's record, after `ports`: what a viewer's row and the
+    // partition read.
+    expect(
+      encodeJson(TerminalSnapshotSchema)({
+        ...seedSnapshot("/w"),
+        program: {
+          state: "blocked",
+          kind: "permission",
+          name: "deploy",
+          msg: "Apply 3 to add?",
+          progress: 40,
+        },
+      }),
+    ).toBe(
+      '{"cwd":"/w","git":{"kind":"unresolved"},"pr":{"kind":"pending"},"agent":null,' +
+        '"foreground":null,"ports":{"status":"unknown"},' +
+        '"program":{"state":"blocked","kind":"permission","name":"deploy","msg":"Apply 3 to add?","progress":40}}',
+    );
+    // Rolling deploy: a padi that predates the field omits the key, and its
+    // record reads as "no program" rather than failing the whole frame.
+    const { program: _, ...older } = seedSnapshot("/w");
+    expect(
+      Schema.decodeUnknownSync(TerminalSnapshotSchema)(older).program,
+    ).toBeNull();
+  });
+
   it("omits an ABSENT grid and appends a PRESENT one, key last", () => {
     // The record's grid is what a viewer that lost last-attach-wins observes to
     // learn it lost — so both spellings are load-bearing across a rolling
     // deploy. ABSENT is the older padi and the terminal nobody has resized yet;
     // it must stay off the bytes entirely (the seed fixture above pins that),
     // never a null a consumer would read as a fact. PRESENT appends after
-    // `ports`, so an older consumer's decode is unchanged.
+    // `program`, the last required key, so an older consumer's decode is
+    // unchanged.
     expect(
       encodeJson(TerminalSnapshotSchema)({
         ...seedSnapshot("/w"),
@@ -257,7 +287,7 @@ describe("TerminalSnapshot — the persisted + served producer emission", () => 
       }),
     ).toBe(
       '{"cwd":"/w","git":{"kind":"unresolved"},"pr":{"kind":"pending"},"agent":null,' +
-        '"foreground":null,"ports":{"status":"unknown"},' +
+        '"foreground":null,"ports":{"status":"unknown"},"program":null,' +
         '"grid":{"cols":120,"rows":40}}',
     );
   });
@@ -289,6 +319,7 @@ describe("TerminalSnapshot — the persisted + served producer emission", () => 
       "agent",
       "foreground",
       "ports",
+      "program",
     ]);
   });
 });

@@ -126,6 +126,7 @@ const running: FleetTerminalStanding = {
   meta: {
     state: "active",
     agent: null,
+    program: null,
     foreground: {
       name: "restic",
       title: "restic backup ~/data --verbose",
@@ -153,6 +154,7 @@ const line = (
     split: { host, id: id as TerminalId },
     standing,
     up: standing !== undefined && liveArm(standing) !== undefined,
+    live: { level: null, doing: null, tasks: null },
   };
 };
 
@@ -228,6 +230,7 @@ describe("a work's terminal row", () => {
       meta: {
         state: "active",
         agent: null,
+        program: null,
         foreground: null,
         git: {
           kind: "repo",

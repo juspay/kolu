@@ -20,6 +20,7 @@ import {
 import type {
   AgentInfo,
   TerminalId,
+  TerminalProgram,
   TerminalSnapshot,
 } from "@kolu/terminal-vocab/schema";
 import { describe, expect, it } from "vitest";
@@ -50,6 +51,7 @@ function activeTerminal(agent: AgentInfo | null): PadiTerminal {
     agent,
     foreground: null,
     ports: { status: "unknown" },
+    program: null,
   };
   return composeTerminalMetadata(
     {
@@ -83,6 +85,7 @@ function sleepingTerminal(agent: AgentInfo | null): PadiTerminal {
     agent,
     foreground: null,
     ports: { status: "unknown" },
+    program: null,
   };
   return composeTerminalMetadata(
     {
@@ -120,12 +123,14 @@ describe("recomputeUrgency", () => {
       workingIds: [ID_B],
       lingerIds: [],
       settled: true,
+      programs: [],
     });
     // Each count is derived at the read site (`.length`), never carried on the value.
     expect(Object.keys(urgency).sort()).toEqual([
       "awaitingIds",
       "finishedIds",
       "lingerIds",
+      "programs",
       "settled",
       "workingIds",
     ]);
@@ -148,6 +153,7 @@ describe("recomputeUrgency", () => {
       workingIds: ["urg-c"],
       lingerIds: [],
       settled: true,
+      programs: [],
     });
   });
 
@@ -169,6 +175,7 @@ describe("recomputeUrgency", () => {
       workingIds: [],
       lingerIds: [ID_B],
       settled: true,
+      programs: [],
     });
   });
 
@@ -188,6 +195,7 @@ describe("recomputeUrgency", () => {
       // The un-finished twin partitions into linger, never into both lists.
       lingerIds: [ID_B],
       settled: true,
+      programs: [],
     });
   });
 
@@ -206,6 +214,7 @@ describe("recomputeUrgency", () => {
       workingIds: [],
       lingerIds: [],
       settled: true,
+      programs: [],
     });
   });
 
@@ -218,6 +227,7 @@ describe("recomputeUrgency", () => {
       workingIds: [],
       lingerIds: [],
       settled: true,
+      programs: [],
     });
   });
 
@@ -239,6 +249,7 @@ describe("recomputeUrgency", () => {
       workingIds: [],
       lingerIds: [],
       settled: true,
+      programs: [],
     });
   });
 });
@@ -253,6 +264,7 @@ describe("urgencyEqual", () => {
           workingIds: ["d"],
           lingerIds: ["e"],
           settled: true,
+          programs: [],
         },
         {
           awaitingIds: ["a", "b"],
@@ -260,6 +272,7 @@ describe("urgencyEqual", () => {
           workingIds: ["d"],
           lingerIds: ["e"],
           settled: true,
+          programs: [],
         },
       ),
     ).toBe(true);
@@ -274,6 +287,7 @@ describe("urgencyEqual", () => {
           workingIds: [],
           lingerIds: [],
           settled: true,
+          programs: [],
         },
         {
           awaitingIds: ["a", "b"],
@@ -281,6 +295,7 @@ describe("urgencyEqual", () => {
           workingIds: [],
           lingerIds: [],
           settled: true,
+          programs: [],
         },
       ),
     ).toBe(false);
@@ -295,6 +310,7 @@ describe("urgencyEqual", () => {
           workingIds: [],
           lingerIds: [],
           settled: true,
+          programs: [],
         },
         {
           awaitingIds: ["a"],
@@ -302,6 +318,7 @@ describe("urgencyEqual", () => {
           workingIds: [],
           lingerIds: [],
           settled: true,
+          programs: [],
         },
       ),
     ).toBe(false);
@@ -320,6 +337,7 @@ describe("urgencyEqual", () => {
           workingIds: ["a"],
           lingerIds: [],
           settled: true,
+          programs: [],
         },
         {
           awaitingIds: [],
@@ -327,8 +345,137 @@ describe("urgencyEqual", () => {
           workingIds: [],
           lingerIds: ["a"],
           settled: true,
+          programs: [],
         },
       ),
     ).toBe(false);
+  });
+});
+
+describe("a program that is not an agent", () => {
+  const program = (state: TerminalProgram["state"]): TerminalProgram => ({
+    state,
+    kind: state === "blocked" ? "question" : null,
+    name: "deploy",
+    msg: "Apply 3 to add?",
+    progress: null,
+  });
+  /** An active terminal carrying `agent` and `program` side by side — a
+   *  record padi never publishes (the fold takes the program out when an
+   *  agent is detected), built here to show the partition ignores it. */
+  const withProgram = (
+    agent: AgentInfo | null,
+    p: TerminalProgram | null,
+  ): PadiTerminal => {
+    const base = activeTerminal(agent);
+    return { ...base, program: p } as PadiTerminal;
+  };
+  const urgencyOf = (terminal: PadiTerminal) =>
+    recomputeUrgency(new Map([[ID_A as TerminalId, terminal]]), finished);
+  const lists = (terminal: PadiTerminal) => {
+    const u = urgencyOf(terminal);
+    return {
+      awaiting: u.awaitingIds,
+      working: u.workingIds,
+      finished: u.finishedIds,
+      linger: u.lingerIds,
+    };
+  };
+  const none = { awaiting: [], working: [], finished: [], linger: [] };
+
+  it("lands by its state: blocked and failed need you, working works, done is finished, idle nowhere", () => {
+    expect(lists(withProgram(null, program("blocked")))).toEqual({
+      ...none,
+      awaiting: [ID_A],
+    });
+    expect(lists(withProgram(null, program("error")))).toEqual({
+      ...none,
+      awaiting: [ID_A],
+    });
+    expect(lists(withProgram(null, program("working")))).toEqual({
+      ...none,
+      working: [ID_A],
+    });
+    expect(lists(withProgram(null, program("done")))).toEqual({
+      ...none,
+      finished: [ID_A],
+    });
+    expect(lists(withProgram(null, program("idle")))).toEqual(none);
+  });
+
+  it("beside an agent, lands where the agent alone does", () => {
+    for (const state of ["thinking", "waiting", "awaiting_user"] as const)
+      for (const p of ["blocked", "error"] as const)
+        expect(
+          urgencyOf(withProgram(makeAgent(state), program(p))),
+          `${state}/${p}`,
+        ).toEqual(urgencyOf(withProgram(makeAgent(state), null)));
+  });
+
+  it("in a sleeping terminal, lands nowhere", () => {
+    const asleep = {
+      ...sleepingTerminal(null),
+      program: program("blocked"),
+    } as PadiTerminal;
+    expect(lists(asleep)).toEqual(none);
+  });
+
+  it("keeps the lists disjoint across a fleet of programs and agents", () => {
+    const fleet = new Map<TerminalId, PadiTerminal>(
+      [
+        withProgram(null, program("blocked")),
+        withProgram(null, program("error")),
+        withProgram(null, program("working")),
+        withProgram(null, program("done")),
+        withProgram(null, program("idle")),
+        withProgram(makeAgent("awaiting_user"), program("done")),
+        withProgram(makeAgent("thinking"), program("blocked")),
+        withProgram(makeAgent("waiting"), null),
+      ].map((t, i) => [`p-${i}` as TerminalId, t]),
+    );
+    const u = recomputeUrgency(fleet, finished);
+    const all = [
+      ...u.awaitingIds,
+      ...u.workingIds,
+      ...u.finishedIds,
+      ...u.lingerIds,
+    ];
+    expect(new Set(all).size).toBe(all.length);
+    expect(u.awaitingIds).toEqual(["p-0", "p-1", "p-5"]);
+    expect(u.workingIds).toEqual(["p-2", "p-6"]);
+    expect(u.finishedIds).toEqual(["p-3", "p-7"]);
+  });
+
+  it("says which listed terminals are a program's, with exactly the state each reported — never an agent's, never a sleeping one", () => {
+    const fleet = new Map<TerminalId, PadiTerminal>([
+      ["p-blocked" as TerminalId, withProgram(null, program("blocked"))],
+      ["p-error" as TerminalId, withProgram(null, program("error"))],
+      ["p-working" as TerminalId, withProgram(null, program("working"))],
+      ["p-done" as TerminalId, withProgram(null, program("done"))],
+      // In no list, so in no program entry either.
+      ["p-idle" as TerminalId, withProgram(null, program("idle"))],
+      // An agent decides these, whatever the record carries beside it.
+      [
+        "a-asking" as TerminalId,
+        withProgram(makeAgent("awaiting_user"), program("error")),
+      ],
+      [
+        "a-working" as TerminalId,
+        withProgram(makeAgent("thinking"), program("blocked")),
+      ],
+      [
+        "asleep" as TerminalId,
+        {
+          ...sleepingTerminal(null),
+          program: program("blocked"),
+        } as PadiTerminal,
+      ],
+    ]);
+    expect(recomputeUrgency(fleet, finished).programs).toEqual([
+      { id: "p-blocked", state: "blocked" },
+      { id: "p-error", state: "error" },
+      { id: "p-working", state: "working" },
+      { id: "p-done", state: "done" },
+    ]);
   });
 });

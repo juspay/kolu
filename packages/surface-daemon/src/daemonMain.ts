@@ -32,10 +32,16 @@ import type { Logger } from "./logger.ts";
 import {
   claimPidGate,
   type GateAcquisition,
-  isHolderLive,
   type ProcessIdentity,
   type ReadProcessIdentity,
 } from "./pidGate.ts";
+import {
+  DAEMON_BIND_PID_ENV,
+  isSingleProcessPid,
+  runIsLive,
+  runTieFromEnv,
+  watchRun,
+} from "./runTie.ts";
 
 // The lifetime union, its serializable projection, and the fold between them
 // live in the LIFETIME LEAF (`daemonLifetime.ts`) — imported here and
@@ -73,62 +79,23 @@ export type DaemonExit =
   | { kind: "shutdown"; reason: DaemonShutdownReason }
   | { kind: "serve-failed"; detail: UnixSocketServeOutcome["kind"] };
 
-/** The env var that binds a spawned daemon to the RUN that spawned it: when set
- *  to a valid pid, {@link daemonLifetimeFromEnv} selects the `boundToPid` lifetime
- *  so the daemon dies with that pid; ABSENCE selects the caller's production
- *  `fallback` (there is deliberately no way to *weaken* a production daemon — only
- *  a test harness / smoke script opts a spawned daemon into dying with it). Threaded
- *  harness → server → padi → kaval exactly as `KOLU_KAVAL_SPAWN` flows. */
-export const DAEMON_BIND_PID_ENV = "KOLU_DAEMON_BIND_PID";
-
-/** The largest value `kill(2)` accepts as a *single-process* pid: POSIX `pid_t`
- *  is a signed 32-bit int, so a real pid never exceeds this. Above it Node throws
- *  `ERR_OUT_OF_RANGE`; a value `<= 0` selects a process GROUP, not one process
- *  (`kill(0,…)` = my group, `kill(-g,…)` = group g) — never an identity we can
- *  watch. */
-const MAX_PID = 2 ** 31 - 1;
-
-/** Does `pid` identify a single OS process we can liveness-probe — a positive
- *  integer within `pid_t` range? A fractional, non-positive, or out-of-range value
- *  is not a pid: probing it would throw or, worse, address a process GROUP, so we
- *  reject it up front rather than let it slip into `kill(pid, 0)`. */
-function isSingleProcessPid(pid: number): boolean {
-  return Number.isInteger(pid) && pid > 0 && pid <= MAX_PID;
-}
-
-/** Resolve the lifetime from {@link DAEMON_BIND_PID_ENV}: a valid pid value selects
- *  `boundToPid`; true ABSENCE (the var is UNSET, `raw === undefined`) selects the
- *  caller's production `fallback` (`forever` for kaval/padi). This is the ONE place
- *  the "absence = production" policy lives, so both daemon twins can't drift on it.
- *  Any PRESENT-but-invalid value crashes loudly (fail-fast) rather than silently
- *  degrading to the fallback — a set-but-garbage bind pid is a harness bug, not a
- *  reason to leak the daemon it meant to bind. That includes the empty string: in
- *  Node an unset var is `undefined`, but `""` is a value that is *present and
- *  invalid* (typically a broken harness/systemd expansion of `$SOMEPID`), and
- *  silently treating it as absence is exactly how the leak this daemon prevents
- *  would creep back. So only `raw === undefined` is absence; `""` throws with every
- *  other malformed spelling. "Malformed" is otherwise strict: a real pid stringifies
- *  to plain canonical decimal, so anything else (`1e3`, `0x10`, ` 10 `, `010`,
- *  `12.5`, or a value past {@link MAX_PID}) is a corrupted forward we throw on,
- *  never silently coerce via `Number()`. The forwarders (padiBinding / localDriver)
- *  match this: they forward every DEFINED value, so a broken empty expansion
- *  propagates the whole chain and crashes at the daemon rather than being dropped
- *  mid-hop and silently reverting to `forever`. */
+/** Resolve the lifetime from the run tie ({@link runTieFromEnv}): a tied
+ *  process is `boundToPid` on its run's identity — pid AND start instant, so a
+ *  reused pid reads as the run gone; true ABSENCE of {@link DAEMON_BIND_PID_ENV}
+ *  selects the caller's production `fallback` (`forever` for kaval/padi). This is
+ *  the ONE place the "absence = production" policy lives, so both daemon twins
+ *  can't drift on it, and there is deliberately no way to *weaken* a production
+ *  daemon — only a run opts what it starts into dying with it. Any PRESENT but
+ *  malformed value crashes loudly (see `runTie.ts`) rather than degrading to the
+ *  fallback. The forwarders (padiBinding / localDriver) forward every DEFINED
+ *  value, so a broken expansion propagates the whole chain and crashes at the
+ *  daemon rather than being dropped mid-hop and silently reverting to `forever`. */
 export function daemonLifetimeFromEnv(
   fallback: DaemonLifetime,
+  readProcessIdentity: ReadProcessIdentity,
 ): DaemonLifetime {
-  const raw = process.env[DAEMON_BIND_PID_ENV];
-  if (raw === undefined) return fallback;
-  const pid = Number(raw);
-  // Canonical decimal ONLY (`^[1-9][0-9]*$`), then a single-process pid in range:
-  // `Number()` alone would accept `1e3`/`0x10`/padded whitespace and coerce them to
-  // a pid the harness never meant, quietly binding to the wrong process.
-  if (!/^[1-9][0-9]*$/.test(raw) || !isSingleProcessPid(pid)) {
-    throw new Error(
-      `${DAEMON_BIND_PID_ENV} must be a canonical positive-integer pid within pid_t range; got ${JSON.stringify(raw)}`,
-    );
-  }
-  return { kind: "boundToPid", pid };
+  const run = runTieFromEnv(readProcessIdentity);
+  return run === undefined ? fallback : { kind: "boundToPid", run };
 }
 
 /** The process exit code for a `DaemonExit` — the success/failure classification
@@ -276,7 +243,8 @@ export interface DaemonSpec {
    */
   processIdentity: ProcessIdentity;
   /** Resolve a PID to its current start-qualified identity. Injected — never
-   *  defaulted. Always required (same uniformity as {@link processIdentity}). */
+   *  defaulted. Always required (same uniformity as {@link processIdentity}).
+   *  Read by the gate claim and, under `boundToPid`, by every run-liveness poll. */
   readProcessIdentity: ReadProcessIdentity;
 }
 
@@ -364,6 +332,7 @@ export async function daemonMain(spec: DaemonSpec): Promise<DaemonExit> {
       external: signal,
       fault: spec.faultSignal,
       log,
+      readProcessIdentity: spec.readProcessIdentity,
     });
 
     // The armed lifetime must never outlive this frame: `finish()` already
@@ -403,15 +372,10 @@ export async function daemonMain(spec: DaemonSpec): Promise<DaemonExit> {
   }
 }
 
-/** The default `boundToPid` liveness-poll interval — frequent enough that a
- *  daemon dies within ~a couple seconds of its run, lazy enough not to busy-poll.
- *  Fixed, not a knob (tests inject a small value via the `boundToPid` arm's `pollMs`). */
-export const PID_WATCH_POLL_MS = 2_000;
-
 /** Arm the daemon's shutdown triggers and resolve `shutdown` when it should
  *  stop: an OS signal (SIGTERM/SIGINT), the external abort, under
  *  `idleTimeout` `ms` of continuous idleness, or under `boundToPid` the
- *  moment the watched pid is gone. All handlers are removed before resolving,
+ *  moment the watched run is gone. All handlers are removed before resolving,
  *  so a returning daemon leaves no listeners behind (a test runs many daemons
  *  in one process). The triggers are installed SYNCHRONOUSLY at the call —
  *  that is the readiness ordering `daemonMain` load-bears on — and `disarm`
@@ -426,6 +390,8 @@ function waitForShutdown(opts: {
    *  abort mechanics as `external`, different reason, non-zero exit code. */
   fault?: AbortSignal;
   log: Logger;
+  /** Resolves the bound run's pid to its identity now ({@link DaemonSpec.readProcessIdentity}). */
+  readProcessIdentity: ReadProcessIdentity;
 }): {
   shutdown: Promise<DaemonShutdownReason>;
   disarm: () => void;
@@ -440,13 +406,13 @@ function waitForShutdown(opts: {
   // Fail fast at CONSUMPTION, not only at the env boundary: a direct caller can
   // construct `{ kind: "boundToPid", pid }` with any number, and an invalid pid
   // (0, negative, fractional, out of range) would be silently reclassified — a
-  // group selector or an `ERR_OUT_OF_RANGE` that `isHolderLive` swallows as `false`
+  // group selector or an `ERR_OUT_OF_RANGE` a liveness read swallows as "gone"
   // — into a clean "pid-gone" shutdown. Throw BEFORE the promise so no signal
   // listeners are registered on the crash path (a returning-then-rejecting daemon
   // would leak them across a test's many daemons).
-  if (lifetime.kind === "boundToPid" && !isSingleProcessPid(lifetime.pid)) {
+  if (lifetime.kind === "boundToPid" && !isSingleProcessPid(lifetime.run.pid)) {
     throw new Error(
-      `boundToPid.pid must be a positive integer within pid_t range; got ${lifetime.pid}`,
+      `boundToPid.run.pid must be a positive integer within pid_t range; got ${lifetime.run.pid}`,
     );
   }
   // `armed` gates BOTH enders: the first `finish` (resolve) or `disarm`
@@ -467,8 +433,9 @@ function waitForShutdown(opts: {
     };
     // The poll-timer scaffold, single-sourced: create the interval, unref it so it
     // never keeps the event loop alive on its own, and register a clearInterval
-    // cleanup. Every poll site (idleTimeout, boundToPid, the anchor trigger)
-    // supplies only its period + predicate; the register/unref/cleanup idiom
+    // cleanup. The idleTimeout and anchor triggers (the run watch is
+    // `runTie.ts`'s `watchRun`, shared with every other tied process)
+    // supply only their period + predicate; the register/unref/cleanup idiom
     // lives here once.
     const registerPoll = (period: number, tick: () => void): void => {
       const t = setInterval(tick, period);
@@ -568,22 +535,26 @@ function waitForShutdown(opts: {
         break;
       }
       case "boundToPid": {
-        // The daemon's reason to exist is the run at `pid`; watch it and shut down
-        // cleanly once it is gone. Registration on an ALREADY-dead pid exits
-        // immediately — the run this daemon would serve is already over, so there is
-        // nothing to serve (and no poll tick to wait for). The pid is already proven
-        // a single-process pid by the guard clause above.
-        const { pid } = lifetime;
-        // Reuse the package's canonical liveness probe (`isHolderLive`, pidGate.ts) —
-        // the same `kill(pid,0)` verdict the gate's stale-reap and the supervisor use,
-        // single-sourced so the two can't drift on the ESRCH-gone / EPERM-alive rule.
-        if (!isHolderLive(pid)) {
+        // The daemon's reason to exist is its run; watch it and shut down cleanly
+        // once it is gone. "Gone" is the identity, not the number (`runIsLive`):
+        // a pid the kernel has handed to another process or thread is a run that
+        // is over. Registration on an ALREADY-gone run exits immediately — the run
+        // this daemon would serve is already over, so there is nothing to serve
+        // (and no poll tick to wait for). The pid is already proven a
+        // single-process pid by the guard clause above.
+        const { run } = lifetime;
+        if (!runIsLive(run, opts.readProcessIdentity)) {
           finish("pid-gone");
           break;
         }
-        registerPoll(lifetime.pollMs ?? PID_WATCH_POLL_MS, () => {
-          if (!isHolderLive(pid)) finish("pid-gone");
-        });
+        cleanups.push(
+          watchRun(
+            run,
+            opts.readProcessIdentity,
+            () => finish("pid-gone"),
+            lifetime.pollMs,
+          ),
+        );
         break;
       }
       default:

@@ -1,12 +1,12 @@
-/** THE WORKS BOARD'S “DECIDED FOR YOU”, as a desk — a one-line index of every
- *  decision on the left, the selected decision in full on the right.
+/** THE WORKS BOARD'S “DECIDED FOR YOU”, as a desk — a one-line index of the
+ *  unread decisions on the left, the selected decision in full on the right.
  *
  *  The index is what a person scans: one line per decision, grouped by the
  *  work it was on, carrying the question's short label, what the Conductor
  *  picked and when. The record beside it holds the whole question, every
  *  option with the picked one marked, the reason, when it was read back, the
  *  hand-over line and the three actions. Nothing is cut and nothing is
- *  graded — the read ones sit under their fold as they always did.
+ *  graded; the decisions already read are not here at all.
  *
  *  The selection is the reader's: a press on a row, or the arrow keys over the
  *  index, moves which record stands beside it; `r` sets the human's mark on
@@ -40,9 +40,6 @@ const standingWords = (item: MadeForYou): string =>
  *  makes it the record beside it. */
 const DecidedIndexRow: Component<{
   readonly item: MadeForYou;
-  /** Drawn under the read fold, where the work it was on is no longer said by
-   *  a group above it. */
-  readonly inRead: boolean;
   readonly current: boolean;
   readonly onSelect: () => void;
   /** The desk's keys, held where the focus is: an arrow walks the index, and
@@ -55,7 +52,7 @@ const DecidedIndexRow: Component<{
       <button
         type="button"
         data-testid="decided-row"
-        data-unread={props.item.read.kind === "unread" ? "true" : "false"}
+        data-unread="true"
         data-key={props.item.key}
         aria-current={props.current ? "true" : undefined}
         tabindex={props.current ? 0 : -1}
@@ -68,12 +65,7 @@ const DecidedIndexRow: Component<{
       >
         <span
           aria-hidden="true"
-          class={[
-            "h-1.5 w-1.5 shrink-0 rounded-full",
-            props.item.read.kind === "unread"
-              ? "border border-attention bg-attention"
-              : "border border-edge",
-          ]}
+          class="h-1.5 w-1.5 shrink-0 rounded-full border border-attention bg-attention"
         />
         <span class="flex min-w-0 items-baseline gap-1.5">
           <span class="max-w-[45%] shrink-0 truncate text-[0.68rem] text-fg-3">
@@ -85,11 +77,6 @@ const DecidedIndexRow: Component<{
           <span class="min-w-0 flex-1 truncate text-[0.7rem] font-medium text-fg">
             {pickedWords(props.item)}
           </span>
-          <Show when={props.inRead}>
-            <span class="max-w-[8rem] shrink-0 truncate text-[0.58rem] text-fg-3">
-              on {props.item.title}
-            </span>
-          </Show>
         </span>
         <span class="font-mono text-[0.58rem] tabular-nums text-fg-3">
           {whenOf(props.item.at, new Date(now()))}
@@ -101,9 +88,6 @@ const DecidedIndexRow: Component<{
 
 const DecidedDesk: Component<{
   readonly unread: ReadonlyArray<MadeForYou>;
-  readonly read: ReadonlyArray<MadeForYou>;
-  readonly readOpen: boolean;
-  readonly onReadFold: () => void;
 }> = (props) => {
   const conductor = useConductor();
   const [selected, setSelected] = createSignal<string | null>(null);
@@ -137,28 +121,22 @@ const DecidedDesk: Component<{
     });
   });
 
-  /** THE RECORD THE DESK SHOWS. The selected one while it is still in the
-   *  list; otherwise the first unread, and on a board with nothing unread the
-   *  first read. Read marks move items between the two lists, never out of
-   *  the desk, so a decision that was just read keeps its record in front of
-   *  the person who read it. */
+  /** THE RECORD THE DESK SHOWS: the selected one while it is still in the
+   *  list, otherwise the first unread. Reading it moves it out of the list,
+   *  and the next unread takes its place. */
   const chosen = createMemo(() => {
     const key = selected();
     const picked =
-      key === null
-        ? undefined
-        : [...props.unread, ...props.read].find((one) => one.key === key);
-    return picked ?? props.unread[0] ?? props.read[0];
+      key === null ? undefined : props.unread.find((one) => one.key === key);
+    if (picked !== undefined) return picked;
+    // THE GROUP ABOVE THE DESK is drawn only while one of these exists, so
+    // an empty list here is a broken caller, never an empty state to draw.
+    const [one] = props.unread;
+    if (one === undefined) {
+      throw new Error("the decided desk was drawn with nothing unread");
+    }
+    return one;
   });
-  const current = (): string | undefined => chosen()?.key;
-
-  const toggleMark = (item: MadeForYou): void => {
-    conductor.markDecisions(
-      item.work,
-      [item.decision],
-      item.read.kind === "unread" ? "read" : "unread",
-    );
-  };
 
   const rows = (): ReadonlyArray<HTMLElement> => [
     ...(desk?.querySelectorAll<HTMLElement>('[data-testid="decided-row"]') ??
@@ -188,15 +166,9 @@ const DecidedDesk: Component<{
     if (!(target instanceof HTMLElement)) return;
     if (target.closest("input, textarea, select") !== null) return;
     if (event.key === "r" || event.key === "R") {
-      const item = chosen();
-      if (item === undefined) return;
       event.preventDefault();
-      toggleMark(item);
-      pane
-        ?.querySelector<HTMLElement>(
-          '[data-testid="decided-read"], [data-testid="decided-unread"]',
-        )
-        ?.focus();
+      const item = chosen();
+      conductor.markDecisions(item.work, [item.decision], "read");
       return;
     }
     const row = target.closest<HTMLElement>('[data-testid="decided-row"]');
@@ -225,162 +197,106 @@ const DecidedDesk: Component<{
     <div ref={desk} data-testid="decided-desk" class="@container/desk">
       <div class="grid grid-cols-[minmax(0,1fr)_19.5rem] overflow-hidden rounded-xl border border-edge @max-[46rem]/desk:grid-cols-1">
         <div class="min-w-0 self-start p-1">
-          <Show
-            when={groups().length > 0}
-            fallback={
-              <p
-                data-testid="decided-nothing-to-read"
-                class="m-0 px-1.5 py-1 text-[0.7rem] text-fg-3"
-              >
-                Nothing to read
-              </p>
-            }
-          >
-            <For each={groups()}>
-              {(group) => (
-                <section class="mb-0.5">
-                  {/* THE WORK'S NAME, AND ITS OWN WAY IN — the row the
-                      sidebar keeps for it, named the way every face names one. */}
-                  <button
-                    type="button"
-                    data-testid="decided-work"
-                    class="flex w-full min-w-0 cursor-pointer items-baseline gap-1.5 rounded-sm px-1.5 pb-0.5 pt-1.5 text-start hover:bg-surface-1"
-                    onClick={() => showWork(group.work)}
-                  >
-                    <span class="min-w-0 truncate text-[0.7rem] font-semibold text-fg">
-                      {group.title}
-                    </span>
-                    <span class="shrink-0 font-mono text-[0.58rem] text-fg-3">
-                      {group.standing}
-                    </span>
-                  </button>
-                  <ul class="m-0 flex list-none flex-col p-0">
-                    <For each={group.items}>
-                      {(item) => (
-                        <DecidedIndexRow
-                          item={item}
-                          inRead={false}
-                          current={current() === item.key}
-                          onSelect={() => select(item.key)}
-                          onKeyDown={onKeyDown}
-                        />
-                      )}
-                    </For>
-                  </ul>
-                </section>
-              )}
-            </For>
-          </Show>
-          <Show when={props.read.length > 0}>
-            <button
-              type="button"
-              data-testid="decided-read-fold"
-              aria-expanded={props.readOpen ? "true" : "false"}
-              class="mt-1 cursor-pointer font-mono text-[0.58rem] uppercase tracking-[0.12em] text-fg-3 hover:text-fg-2"
-              onClick={props.onReadFold}
-            >
-              {props.readOpen ? "▾" : "▸"} Read · {props.read.length}
-            </button>
-            <Show when={props.readOpen}>
-              <ul class="m-0 mt-1 flex list-none flex-col p-0">
-                <For each={props.read}>
-                  {(item) => (
-                    <DecidedIndexRow
-                      item={item}
-                      inRead={true}
-                      current={current() === item.key}
-                      onSelect={() => select(item.key)}
-                      onKeyDown={onKeyDown}
-                    />
-                  )}
-                </For>
-              </ul>
-            </Show>
-          </Show>
+          <For each={groups()}>
+            {(group) => (
+              <section class="mb-0.5">
+                {/* THE WORK'S NAME, AND ITS OWN WAY IN — the row the sidebar
+                    keeps for it, named the way every face names one. */}
+                <button
+                  type="button"
+                  data-testid="decided-work"
+                  class="flex w-full min-w-0 cursor-pointer items-baseline gap-1.5 rounded-sm px-1.5 pb-0.5 pt-1.5 text-start hover:bg-surface-1"
+                  onClick={() => showWork(group.work)}
+                >
+                  <span class="min-w-0 truncate text-[0.7rem] font-semibold text-fg">
+                    {group.title}
+                  </span>
+                  <span class="shrink-0 font-mono text-[0.58rem] text-fg-3">
+                    {group.standing}
+                  </span>
+                </button>
+                <ul class="m-0 flex list-none flex-col p-0">
+                  <For each={group.items}>
+                    {(item) => (
+                      <DecidedIndexRow
+                        item={item}
+                        current={chosen().key === item.key}
+                        onSelect={() => select(item.key)}
+                        onKeyDown={onKeyDown}
+                      />
+                    )}
+                  </For>
+                </ul>
+              </section>
+            )}
+          </For>
         </div>
         <aside
           ref={pane}
           data-testid="decided-pane"
           class="flex min-w-0 flex-col border-s border-edge bg-surface-1 p-3 @max-[46rem]/desk:border-s-0 @max-[46rem]/desk:border-t"
         >
-          <Show
-            when={chosen()}
-            fallback={
-              <p class="m-0 text-[0.7rem] text-fg-3">Nothing to read</p>
-            }
-          >
-            {(item) => (
-              <>
-                <div class="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-                  <span class="min-w-0 truncate text-[0.68rem] font-semibold text-fg-2">
-                    {item().title}
-                  </span>
-                  <span class="shrink-0 font-mono text-[0.58rem] text-fg-3">
-                    {standingWords(item())}
-                  </span>
-                </div>
-                <h4 class="m-0 mt-1.5 text-[0.8rem] font-semibold text-fg-2">
-                  {item().label}
-                </h4>
-                <p class="m-0 mt-0.5 text-[0.95rem] font-medium leading-tight text-fg">
-                  {pickedWords(item())}
-                </p>
-                <Show when={Option.getOrUndefined(item().because)}>
-                  {(because) => (
-                    <p class="m-0 mt-1.5 text-[0.72rem] text-fg-2">
-                      “{because()}”
-                    </p>
-                  )}
-                </Show>
-                <div class="mt-2 border-t border-edge pt-2">
-                  <DecidedDetail item={item()} />
-                </div>
-                <div class="mt-2 flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    data-testid={
-                      item().read.kind === "unread"
-                        ? "decided-read"
-                        : "decided-unread"
-                    }
-                    class={ACTION}
-                    onClick={() => toggleMark(item())}
-                  >
-                    {item().read.kind === "unread"
-                      ? "Mark read"
-                      : "Mark unread"}
-                  </button>
-                  <Show when={item().stands.kind === "open"}>
-                    <button
-                      type="button"
-                      data-testid="decided-reverse"
-                      title="Tell the Conductor you want something else. Nothing is sent until you press Send."
-                      class={ACTION}
-                      onClick={() => reverseDraft(item())}
-                    >
-                      Reverse…
-                    </button>
-                  </Show>
-                  <button
-                    type="button"
-                    data-testid="decided-follow-up"
-                    title="Draft a request for a new piece of work about this. Nothing is sent until you press Send."
-                    class={ACTION}
-                    onClick={() => followUpDraft(item())}
-                  >
-                    Follow up…
-                  </button>
-                </div>
-                <p class="m-0 mt-1.5 font-mono text-[0.56rem] text-fg-3">
-                  <kbd class="rounded border border-edge px-1 text-fg-2">↑</kbd>{" "}
-                  <kbd class="rounded border border-edge px-1 text-fg-2">↓</kbd>{" "}
-                  move ·{" "}
-                  <kbd class="rounded border border-edge px-1 text-fg-2">r</kbd>{" "}
-                  mark read
-                </p>
-              </>
+          <div class="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+            <span class="min-w-0 truncate text-[0.68rem] font-semibold text-fg-2">
+              {chosen().title}
+            </span>
+            <span class="shrink-0 font-mono text-[0.58rem] text-fg-3">
+              {standingWords(chosen())}
+            </span>
+          </div>
+          <h4 class="m-0 mt-1.5 text-[0.8rem] font-semibold text-fg-2">
+            {chosen().label}
+          </h4>
+          <p class="m-0 mt-0.5 text-[0.95rem] font-medium leading-tight text-fg">
+            {pickedWords(chosen())}
+          </p>
+          <Show when={Option.getOrUndefined(chosen().because)}>
+            {(because) => (
+              <p class="m-0 mt-1.5 text-[0.72rem] text-fg-2">“{because()}”</p>
             )}
           </Show>
+          <div class="mt-2 border-t border-edge pt-2">
+            <DecidedDetail item={chosen()} />
+          </div>
+          <div class="mt-2 flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              data-testid="decided-read"
+              class={ACTION}
+              onClick={() => {
+                const item = chosen();
+                conductor.markDecisions(item.work, [item.decision], "read");
+              }}
+            >
+              Mark read
+            </button>
+            <Show when={chosen().stands.kind === "open"}>
+              <button
+                type="button"
+                data-testid="decided-reverse"
+                title="Tell the Conductor you want something else. Nothing is sent until you press Send."
+                class={ACTION}
+                onClick={() => reverseDraft(chosen())}
+              >
+                Reverse…
+              </button>
+            </Show>
+            <button
+              type="button"
+              data-testid="decided-follow-up"
+              title="Draft a request for a new piece of work about this. Nothing is sent until you press Send."
+              class={ACTION}
+              onClick={() => followUpDraft(chosen())}
+            >
+              Follow up…
+            </button>
+          </div>
+          <p class="m-0 mt-1.5 font-mono text-[0.56rem] text-fg-3">
+            <kbd class="rounded border border-edge px-1 text-fg-2">↑</kbd>{" "}
+            <kbd class="rounded border border-edge px-1 text-fg-2">↓</kbd> move
+            · <kbd class="rounded border border-edge px-1 text-fg-2">r</kbd>{" "}
+            mark read
+          </p>
         </aside>
       </div>
     </div>

@@ -33,7 +33,7 @@ export {
 } from "./agent-cli.ts";
 export { classifyByAwaiting } from "./lifecycle.ts";
 export type { AgentPlugin } from "./plugin.ts";
-export { programStatusReading } from "./program-status.ts";
+export { programStatusApps, programStatusReading } from "./program-status.ts";
 export {
   AGENT_PRESENCE_STATES,
   type AgentPresenceState,

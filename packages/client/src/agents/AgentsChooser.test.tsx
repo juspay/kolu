@@ -7,9 +7,13 @@
  *    suggestions;
  *  - the welcome step's list starts EMPTY whatever is stored — Juspay is
  *    never there unless its one-click row is pressed — and is held, written
- *    only by "Turn on"
- *    (agents on with it). A preference write elsewhere never throws away the
- *    list being put together.
+ *    only by the step's button (agents on with it). A preference write
+ *    elsewhere never throws away the list being put together.
+ *
+ *  Never chosen (`null`) is the agents ON, so a fresh install shows the list in
+ *  Settings and the welcome step alike; only an explicit Off hides Settings'
+ *  list. The step's button reads "Done" while they are on and "Turn on" after
+ *  someone switched them off.
  *
  *  Settings offers Juspay as its field's first suggestion; the welcome step
  *  as a visible one-click row above its list.
@@ -55,7 +59,7 @@ vi.mock("../wire", async () => {
   };
 });
 
-const NEVER: AgentDistroSetting = { enabled: false, profiles: [] };
+const NEVER: AgentDistroSetting = { enabled: true, profiles: [] };
 
 // The live facts this row reads: the package, nothing resolved yet.
 vi.mock("./useAgentDistro", () => ({
@@ -166,6 +170,16 @@ describe("Settings' list", () => {
     expect(ui.input()).toBeUndefined();
   });
 
+  it("is there while nothing is chosen — the default is the agents on", () => {
+    writePrefs({ agentDistro: null });
+    const ui = mount(false);
+    expect(
+      document.querySelector("[data-testid=agents-profiles]"),
+    ).not.toBeNull();
+    expect(ui.input()).toBeDefined();
+    expect(ui.rows()).toEqual([]);
+  });
+
   it("offers Juspay as the field's first suggestion, not a one-click row", () => {
     writePrefs({ agentDistro: { enabled: true, profiles: [] } });
     const ui = mount(false);
@@ -246,7 +260,7 @@ describe("the welcome step's held list", () => {
     expect(ui.juspay()).toBeDefined();
   });
 
-  it("writes nothing until Turn on, then agents on with the list", () => {
+  it("writes nothing until its button, then agents on with the list", () => {
     writePrefs({ agentDistro: null });
     const ui = mount(true);
     // Juspay is the visible one-click row, not a suggestion in the field.
@@ -260,7 +274,7 @@ describe("the welcome step's held list", () => {
     expect(h.writes).toEqual([]);
     expect(h.prefs?.().agentDistro).toBeNull();
 
-    ui.parts().turnOn();
+    ui.parts().accept();
     flush();
     expect(h.prefs?.().agentDistro).toEqual({
       enabled: true,
@@ -268,11 +282,11 @@ describe("the welcome step's held list", () => {
     });
   });
 
-  it("Turn on with an empty list is the agents as they ship", () => {
+  it("Done with an empty list is the agents as they ship", () => {
     writePrefs({ agentDistro: null });
     const ui = mount(true);
-    expect(ui.parts().canTurnOn()).toBe(true);
-    ui.parts().turnOn();
+    expect(ui.parts().canAccept()).toBe(true);
+    ui.parts().accept();
     flush();
     expect(h.prefs?.().agentDistro).toEqual({ enabled: true, profiles: [] });
   });
@@ -292,7 +306,7 @@ describe("the mark on what the chooser says", () => {
   it("is agent-distro's, on every toast the switch raises", () => {
     writePrefs({ agentDistro: null });
     const ui = mount(true);
-    ui.parts().turnOn();
+    ui.parts().accept();
     flush();
     // The element the mark builder made — handed over as a NODE, which is
     // what sonner holds (Solid 2's `JSX.Element` is never a function).

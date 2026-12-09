@@ -83,14 +83,18 @@ const FleetRefs = Schema.Array(FleetTerminalRefSchema);
  *  which would read, on an agent's side, as a fleet where nobody is ever
  *  asking. padi's `settled` is the one non-list key and is not carried: it
  *  says whether ONE host has finished looking, and a host that has not
- *  contributes empty lists, exactly as before it adopted anything. */
+ *  contributes empty lists, exactly as before it adopted anything. Nor is
+ *  `programs`: it says which ids in the lists are a program's, so kolu's own
+ *  alerts can word them — an agent reading the fleet already has every such
+ *  terminal in the right list, and reads what a program reported off that
+ *  terminal's record, with its words, rather than off a second list. */
 export const FleetUrgencySchema = Schema.Struct({
   awaitingIds: FleetRefs,
   finishedIds: FleetRefs,
   workingIds: FleetRefs,
   lingerIds: FleetRefs,
 } satisfies Record<
-  Exclude<keyof typeof PadiUrgencySchema.fields, "settled">,
+  Exclude<keyof typeof PadiUrgencySchema.fields, "settled" | "programs">,
   typeof FleetRefs
 >);
 export type FleetUrgency = typeof FleetUrgencySchema.Type;

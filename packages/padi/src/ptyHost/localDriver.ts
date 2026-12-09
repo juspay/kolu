@@ -104,11 +104,13 @@ export function daemonEnv(): Record<string, string> {
   const env: Record<string, string> = composeSpawnEnv(process.env);
   const nodeOptions = scrubDaemonNodeOptions(process.env.NODE_OPTIONS);
   if (nodeOptions !== undefined) env.NODE_OPTIONS = nodeOptions;
-  // Forward the run-bind pid one hop further (server → padi → kaval): a harness/
-  // smoke-spawned kaval binds its lifetime to the run and dies with it. UNSET in
-  // production → kaval stays `forever`. Forward every DEFINED value (including an
-  // empty one from a broken expansion) so it propagates to kaval and crashes there
-  // via `daemonLifetimeFromEnv`'s fail-fast, never silently dropped back to `forever`.
+  // Forward the run tie one hop further (server → padi → kaval): a harness/
+  // smoke-spawned kaval binds its lifetime to the run and dies with it. By now
+  // padi's own boot has PINNED it (`<pid>:<startUnixUs>`), so kaval — spawned or
+  // respawned at any later moment — names the run exactly, never a bare pid the
+  // kernel may have reused. UNSET in production → kaval stays `forever`. Forward
+  // every DEFINED value (including an empty one from a broken expansion) so it
+  // propagates to kaval and crashes there, never silently dropped back to `forever`.
   if (process.env[DAEMON_BIND_PID_ENV] !== undefined)
     env[DAEMON_BIND_PID_ENV] = process.env[DAEMON_BIND_PID_ENV];
   // Forward the diagnostics base dir so the SPAWNED kaval — the actual heap-OOM

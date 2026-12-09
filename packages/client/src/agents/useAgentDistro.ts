@@ -90,7 +90,8 @@ export function agentDistroStored(): AgentDistroPrefs | null {
 }
 
 /** The Agents setting new terminals get — the stored value through the one fold
- *  (`agentDistroSettingOf`: never chosen is off). Every other reader uses this. */
+ *  (`agentDistroSettingOf`: never chosen is the agents on, as they ship).
+ *  Every other reader uses this. */
 export const agentDistroSetting = createRoot(() =>
   createMemo(() => agentDistroSettingOf(agentDistroStored()), {
     name: "agentDistroSetting",

@@ -32,6 +32,7 @@
  *    commandRun:<id>   ─►  agent-command tracker (sensor only: hint + re-sample)
  *    programStatus:<id> ─► agent detector, for an adapter that reads it
  *                          (shown = apply(latest watcher info, latest records))
+ *                      ─►  program sensor (not an agent's name; gated)  emit program
  *    ports:<id>        ─►  port sensor (dedup)                        emit ports
  *                          (fed host-wide by padi's port sampler, not by a pty tap)
  *
@@ -61,7 +62,7 @@ import type {
 import { agentNameHint, matchesAgent, stableFlagTokens } from "anyagent";
 import type { ForgeAdapter, PrResult } from "anyforge";
 import { parseRemoteHost, subscribePr } from "anyforge";
-import { AGENT_PLUGINS } from "kolu-agents";
+import { AGENT_PLUGINS, AGENT_STATUS_APPS } from "kolu-agents";
 import {
   type AgentKind,
   agentCliGrammar,
@@ -104,6 +105,7 @@ import { Schema } from "effect";
 import { agentIdentityChanged, sameArgv } from "./fold.ts";
 import { askerLabel } from "../diagnostics/askers.ts";
 import { claimSession, releaseTerminal } from "./sessionOwnership.ts";
+import { startProgramSensor } from "./programSensor.ts";
 
 /** The engine's transient agent working state — the last-emitted agent value (the
  *  mirror that replaces the old `record.meta.agent` read-back) and the recognized
@@ -222,7 +224,9 @@ export interface SensorSignals {
   /** This terminal's Program Status records (OSC 7501), the WHOLE set per
    *  event — the host replays the current set on subscribe. RAW PTY BYTES'
    *  conclusions: an adapter's `programStatus.apply` may change the state a
-   *  tile shows from them, and nothing else reads them. */
+   *  tile shows from them, and the program sensor publishes the main record
+   *  of a program that is not an agent. Nothing else reads them, and nothing
+   *  that executes. */
   programStatus: Channel<readonly ProgramStatusRecord[]>;
   /** Foreground samples (`{process, foregroundPid}`) from pty-host's
    *  foreground tap — the channel form of the old synchronous
@@ -1400,11 +1404,27 @@ export interface SensorInputs {
 export function startSensors(
   terminalId: TerminalId,
   inputs: SensorInputs,
-  emit: (o: TerminalEvent) => void,
+  emitEvent: (o: TerminalEvent) => void,
 ): () => void {
   const { pid, cwd, commandRooted, signals, log, onAgentsRead } = inputs;
   // Transient working state — re-seeded empty each start (a producer is memoryless).
   const agentState: AgentEngineState = freshAgentEngineState();
+  // A program that is not an agent (`./programSensor.ts`). It writes straight
+  // to the host; every other sensor writes through `emit`, which re-offers the
+  // program when an agent leaves — the fold took it out while the agent was
+  // there, and the records it was read from may still stand.
+  const program = startProgramSensor(
+    terminalId,
+    signals,
+    AGENT_STATUS_APPS,
+    emitEvent,
+    log,
+  );
+  const emit = (o: TerminalEvent): void => {
+    emitEvent(o);
+    if (o.kind === "agent" && o.agent !== "unknown" && o.agent.value === null)
+      program.reoffer();
+  };
 
   // `emit` is the host's contract and must be INFALLIBLE. The producer (and the
   // upstream git/pr/agent watchers) advance their own dedup baselines BEFORE calling
@@ -1503,6 +1523,7 @@ export function startSensors(
   );
   return () => {
     stopCwd();
+    program.stop();
     stopAgentCommand();
     stopGit();
     stopPr();

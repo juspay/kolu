@@ -76,6 +76,10 @@ export function statusReports<const R extends Record<string, string>>(
   verbs: string[];
   /** Type `report <name>` into the stand-in holding the foreground. */
   send(page: Page, name: keyof R & string): Promise<void>;
+  /** The line that asks for report `name` — for a stand-in that reads its
+   *  lines from somewhere other than the keyboard (a pipe the step writes),
+   *  so it can be told to report while another terminal has the focus. */
+  line(name: keyof R & string): string;
 } {
   return {
     verbs: Object.entries(reports).map(
@@ -85,5 +89,6 @@ export function statusReports<const R extends Record<string, string>>(
       await page.keyboard.type(reportLine(name));
       await page.keyboard.press("Enter");
     },
+    line: reportLine,
   };
 }

@@ -54,7 +54,9 @@ export type AgentDistroSetting = typeof AgentDistroSettingSchema.Type;
 
 /** What padi holds between its boot and the binder's first push: OFF. A
  *  terminal opened in that window gets no agents (and no chip), which is the
- *  honest reading of "nobody has told this daemon the user's choice yet". */
+ *  honest reading of "nobody has told this daemon the user's choice yet" —
+ *  and why the restore padi starts by itself waits for that push rather than
+ *  spawn under this value. */
 export const DEFAULT_AGENT_DISTRO_SETTING: AgentDistroSetting = {
   enabled: false,
   profiles: [],

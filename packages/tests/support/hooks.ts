@@ -56,6 +56,7 @@ import {
   RpcCallFailed,
   setRpcBaseUrl,
   surfaceCall,
+  surfaceFirstFrame,
 } from "./rpcWire.ts";
 import {
   retryPadiScenarioReset,
@@ -1030,16 +1031,15 @@ async function startServerChild(
           // run on a box with no systemd user session (where the production
           // `systemd-run --user` path would fail).
           KOLU_KAVAL_SPAWN: "detached",
-          // Bind every daemon this run spawns (padi, and the kaval padi spawns) to
-          // THIS cucumber worker's pid — the harness/run pid, NOT the server's. The
-          // server forwards it to padi, padi to kaval, so BOTH daemons die the moment
-          // this worker is gone (a signal-killed or crashed run whose After hooks
-          // never ran, and whose digest-scoped reapers can't reach a foreign-digest
-          // daemon). This binds padi + kaval only; the kolu-server is a child of the
-          // worker reaped by the harness itself, not via this mechanism. padi/kaval
-          // surviving the SERVER's death stays intact — the bind is to the worker,
-          // which outlives the server across kaval-restart/session-restore scenarios.
-          // Absence would leave the production `forever`.
+          // Tie the server AND every daemon it spawns (padi, and the kaval padi
+          // spawns) to THIS cucumber worker — the harness/run pid, NOT the
+          // server's. The server ends when this worker is gone and forwards the
+          // tie to padi, padi to kaval, so all three end with a signal-killed or
+          // crashed worker whose `AfterAll` and `exit` listener never ran (a cut
+          // run otherwise leaves its server listening for weeks). padi/kaval surviving the
+          // SERVER's death stays intact — the tie is to the worker, which outlives
+          // the server across kaval-restart/session-restore scenarios. Absence
+          // would leave the production `forever`.
           KOLU_DAEMON_BIND_PID: String(process.pid),
           // The everyday-e2e vs recording env divergence, decided once above:
           // mock agent dirs + a throwaway HOME normally; agent dirs absent and
@@ -1322,18 +1322,35 @@ async function waitForInheritPolicy(): Promise<void> {
   });
 }
 
-/** Block until padi's `agentDistro` cell reads OFF — what the suite's "never
- *  chosen" preference folds to, so a terminal a scenario opens never gets the
- *  fixture agents (or their `claude`, which would shadow the mock agent bins)
- *  unless the scenario turns them on itself. Same hop, same reason as the policy
- *  wait above. */
-async function waitForAgentsOff(): Promise<void> {
+/** Block until padi's `agentDistro` cell reads `enabled` — the suite's EXPLICIT
+ *  Off keeps the fixture agents (and their `claude`, which would shadow the
+ *  mock agent bins) off every scenario's PATH; `resetAgentsToNeverChosen` reads
+ *  it on. Same server→padi hop, and the same loud failure on a push that never
+ *  converges, as the policy wait above. */
+async function waitForAgentsSetting(
+  enabled: boolean,
+  what: string,
+): Promise<void> {
   await waitForPadiCell({
     memberVerb: "agentDistro/get",
-    accept: (s) => (s as AgentDistroSetting).enabled === false,
-    what: `the Agents setting off [worker:${workerId}]`,
+    accept: (s) => (s as AgentDistroSetting).enabled === enabled,
+    what: `${what} [worker:${workerId}]`,
     timeoutMs: POLICY_PUSH_TIMEOUT,
   });
+}
+
+/** Put the store back to NEVER CHOSEN (`null`, a fresh install), which folds to
+ *  the agents ON — the default `agents.feature` reads. A scenario that wants
+ *  the shipped default asks for it here, and blocks until padi holds it. */
+export async function resetAgentsToNeverChosen(): Promise<void> {
+  const preferences = (await surfaceFirstFrame(
+    "surface/kolu/preferences/get",
+  )) as Record<string, unknown>;
+  await surfaceCall("surface/kolu/preferences/test__set", {
+    ...preferences,
+    agentDistro: null,
+  });
+  await waitForAgentsSetting(true, "the Agents setting never chosen, on");
 }
 
 BeforeAll(async () => {
@@ -1491,11 +1508,12 @@ Before(
         size: 0.25,
         codeTabTreeSize: 0.35,
       },
-      // Agents NEVER CHOSEN for the suite, as a fresh install ships (`null`, which
-      // behaves as off): the fixture bake gives every terminal a `claude` that
-      // would shadow the mock agent bins the agent-detection scenarios run, and
-      // the welcome card asks first. `agents.feature` chooses them itself.
-      agentDistro: null,
+      // Agents explicitly OFF for the suite: the fixture bake gives every
+      // terminal a `claude` that would shadow the mock agent bins the
+      // agent-detection scenarios run. `agents.feature` turns them on itself,
+      // or asks for the shipped never-chosen default (on) with
+      // `resetAgentsToNeverChosen`.
+      agentDistro: { enabled: false, profiles: [] },
       agentProfilesRecent: [],
       tipBarCollapsed: false,
       // No host arrangement: the strip is in pool order, local pinned first —
@@ -1509,7 +1527,7 @@ Before(
     // padi to be live, which is what bounds the tight policy poll that follows.
     await resetPadiScenarioState(SCENARIO_PADI_LIVE_TIMEOUT);
     await waitForInheritPolicy();
-    await waitForAgentsOff();
+    await waitForAgentsSetting(false, "the Agents setting off");
 
     // @mobile tag → emulate a touch phone (flips `(pointer: coarse)` to true,
     // mounts the mobile drag handle). @compact → emulate a roomy touch device

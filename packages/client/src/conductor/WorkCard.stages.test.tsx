@@ -36,6 +36,8 @@ vi.mock("./useWorks", () => ({
   useWorkAt: () => undefined,
   useWorkMembers: () => () => new Map(),
   useWorkPrs: () => () => new Map(),
+  // No terminal of this work has a reading of its own here.
+  useSeen: () => () => new Map(),
 }));
 vi.mock("./WorkCode", () => ({ default: () => <div /> }));
 vi.mock("./WorkLive", () => ({ default: () => <div /> }));
@@ -136,7 +138,7 @@ describe("a card whose work is renamed", () => {
     dispose = render(
       () => (
         <Shown value={() => true}>
-          <WorkCard id={ID} work={work} shape="card" />
+          <WorkCard id={ID} work={work} shape="picked" />
         </Shown>
       ),
       root,

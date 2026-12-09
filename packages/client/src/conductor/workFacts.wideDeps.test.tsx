@@ -102,6 +102,8 @@ vi.mock("./useWorks", () => ({
   useWorkAt: () => undefined,
   useWorkMembers: () => held.members,
   useWorkPrs: () => () => new Map(),
+  // The members' watch readings are not what this file judges.
+  useSeen: () => () => new Map(),
 }));
 vi.mock("./WorkCode", () => ({ default: () => <div /> }));
 vi.mock("./WorkLive", () => ({ default: () => <div /> }));
@@ -152,6 +154,9 @@ const recordAt = (n: number, state = "active"): PadiTerminal =>
     cwd: `/w/p${n}`,
     git: { kind: "none" },
     agent: null,
+    // The daemon's contract now carries a reporting program on every record;
+    // none is reporting here.
+    program: null,
     foreground: null,
     parentId: null,
     ports: { status: "unknown" },

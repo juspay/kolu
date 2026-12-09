@@ -75,6 +75,7 @@ function splitMeta(agent: AgentInfo | null = null): TerminalMetadata {
     agent,
     foreground: null,
     ports: { status: "unknown" },
+    program: null,
     lastActivityAt: 1,
     promptedAt: null,
     parentId: PARENT,

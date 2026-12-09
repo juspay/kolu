@@ -60,16 +60,16 @@ function shellSubRow(
 /** Same agreeing-folds default as {@link row}, for a split. */
 function agentSubRow(
   id: string,
-  bucket: Extract<SubRow, { kind: "agent" }>["bucket"] = "idle",
+  bucket: Extract<SubRow, { kind: "reporting" }>["bucket"] = "idle",
   depth = 1,
-  pip: Extract<SubRow, { kind: "agent" }>["pip"] = bucket,
+  pip: Extract<SubRow, { kind: "reporting" }>["pip"] = bucket,
   asking: boolean = pip === "awaiting",
   ts = 1,
-): Extract<SubRow, { kind: "agent" }> {
+): Extract<SubRow, { kind: "reporting" }> {
   return {
     id: id as TerminalId,
     parentId: "parent" as TerminalId,
-    kind: "agent",
+    kind: "reporting",
     bucket,
     pip,
     asking,

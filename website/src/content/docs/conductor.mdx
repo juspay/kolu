@@ -89,8 +89,8 @@ The Conductor does not sit waiting, on a terminal or on you. It says what it has
 | Wake | What happened |
 | --- | --- |
 | `ready` | An agent has started and has not been prompted: the Conductor briefs it now. Also an idle agent the Conductor has never spoken to, such as a resumed session. [How kolu knows](/agent-detection#before-the-first-prompt). |
-| `stopped` | An agent the Conductor has spoken to finished its turn. |
-| `asking` | The agent stopped to ask a question. |
+| `stopped` | An agent the Conductor has spoken to finished its turn, or a [program](/program-status) in the terminal reported done. |
+| `asking` | The agent stopped to ask a question, or a program reported blocked or failed. |
 | `gone` | The terminal was really closed, or its host left. A host still starting up says nothing. |
 | `asleep` | The terminal was put to sleep. Sent once; it stays in the work. |
 | `cut-off` | kolu restarted the terminal daemon under the terminal, which ended its agent, and the terminal waits to be restored. It stays in the work; you restore it on that machine. |
@@ -129,7 +129,7 @@ While a work is open, each member terminal is read-only to you, bordered in the 
 
 ### Where the works are
 
-The works take the wide side of the Conductor, and the conversation is a panel on the right. On a phone they are two tabs, **Work** and **Chat**. [The work card](/work-card) says what each row and card shows.
+The works take the wide side of the Conductor, and the conversation is a panel on the right. On a phone they are two tabs, **Work** and **Chat**. [The work card](/work-card) says what a card shows and where the board puts it.
 
 ## Read the conversation
 

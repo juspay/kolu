@@ -21,6 +21,14 @@ pkgs.mkShell {
     # harnesses off it, so a pin bump that brings a new harness fails CI
     # rather than a tile.
     KOLU_AGENT_DISTRO_SRC = "${sources.agent-distro}";
+    # The pinned ACP adapter ALONE — no `claude`, and it refuses to start
+    # without one — for the one test that must choose the CLI itself to keep a
+    # real sign-in out of the suite:
+    # `packages/server/src/conductor/signedOutSpawn.test.ts` starts the packaged
+    # adapter with a recording stand-in as `CLAUDE_CODE_EXECUTABLE` and proves
+    # the login the adapter advertises reaches it. Nothing in production reads
+    # this: kolu-server spawns the pair, `KOLU_ACP_AGENT`.
+    KOLU_ACP_ADAPTER = "${pkgs.kolu-acp-adapter}/bin/claude-agent-acp";
   };
 
   shellHook = ''

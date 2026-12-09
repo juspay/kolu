@@ -22,7 +22,7 @@
 
 import { activeArm } from "@kolu/padi-client/surface";
 import { Option } from "effect";
-import type { Work, WorkId } from "kolu-work";
+import type { Stages, Work, WorkId } from "kolu-work";
 import { type Accessor, createMemo } from "solid-js";
 import { createSharedRoot } from "../createSharedRoot";
 import {
@@ -33,15 +33,19 @@ import { agentName } from "../ui/agentDisplay";
 import { foldEach, sameMembers } from "@kolu/surface/solid";
 import { type MemberRef, splitMemberRef } from "./memberRef";
 import { type ChecksTally, checksTally } from "./prReadings";
-import { hasLiveArm } from "./terminalStatus";
+import { liveArm, terminalStatus, watchLevelOf } from "./terminalStatus";
 import { useWorkMembers } from "./useWorks";
 import { useWorkPr, type WorkPr } from "./workPr";
 import {
   membersByWork,
+  type MemberLive,
+  restingStages,
+  sameStages,
   roleRuns,
   sameStandingLine,
   type StandingLine,
   standingLine,
+  type WorkLive,
   type WorkMemberRow,
 } from "./workReadings";
 import { createWorkRecord } from "./workRecord";
@@ -59,6 +63,10 @@ export interface MemberLine extends WorkMemberRow {
    *  scope, which for a card asking "is any terminal up?" is the whole
    *  membership on one scope. */
   readonly up: boolean;
+  /** WHAT ONLY A BROWSER CAN READ of this terminal — the watch's level, what
+   *  the agent says it is doing, its task list. ONE declaration, read once on
+   *  this member's own row; a face hands the same value on, never a copy. */
+  readonly live: MemberLive;
 }
 
 /** WHAT A MEMBER RUNS, as its row and the chip's hover card say it: the
@@ -93,6 +101,10 @@ export interface WorkFacts {
   readonly checks: Accessor<Option.Option<ChecksTally>>;
   /** Where the work stands, with the live checks folded in. */
   readonly at: Accessor<StandingLine>;
+  /** THE WORK'S STAGES at rest — folded to its last event, not the ticking
+   *  clock. ONE reading per face, shared by its column, its chip and its
+   *  status line, and redone only when the record moves. */
+  readonly stages: Accessor<Stages>;
 }
 
 const NONE: ReadonlyArray<WorkMemberRow> = [];
@@ -173,11 +185,27 @@ export function readWorkFacts(
         split === null
           ? undefined
           : fleetTerminalStanding(split.host, split.id);
+      // THE LIVE WORDS, read on THIS member's own row: what the agent says it
+      // is doing, its task list, and kolu's watch of the terminal. A card's
+      // status line then reads one plain value per member instead of the
+      // membership's store leaves on its own scope.
+      const words =
+        standing === undefined ? undefined : terminalStatus(standing);
+      const arm = standing === undefined ? undefined : liveArm(standing);
+      const tasks = arm?.agent?.taskProgress ?? null;
       return {
         ...row,
         split,
         standing,
-        up: standing !== undefined && hasLiveArm(standing),
+        up: arm !== undefined,
+        live: {
+          level: standing === undefined ? null : watchLevelOf(standing),
+          doing: words?.doing ?? null,
+          tasks:
+            tasks === null
+              ? null
+              : { done: tasks.completed, total: tasks.total },
+        },
       };
     },
     sameLine,
@@ -199,7 +227,15 @@ const sameLine = (a: MemberLine, b: MemberLine): boolean =>
   a.terminal === b.terminal &&
   a.member === b.member &&
   a.up === b.up &&
+  a.live.level === b.live.level &&
+  a.live.doing === b.live.doing &&
+  sameTasks(a.live.tasks, b.live.tasks) &&
   sameStanding(a.standing, b.standing);
+
+/** The same task fraction — a row mints it afresh on every run. */
+const sameTasks = (a: MemberLive["tasks"], b: MemberLive["tasks"]): boolean =>
+  a === b ||
+  (a !== null && b !== null && a.done === b.done && a.total === b.total);
 
 /** A face's reading of its work. Call from a component body: it lives as long
  *  as the face, and follows the face's id.
@@ -220,15 +256,29 @@ export function createWorkFacts(
   // every event.
   const pr = useWorkPr(id, record);
   const checks = createMemo(() => checksTally(pr()));
+  // ONE STAGE READING for the face: `restingStages` walks the timeline once,
+  // to the work's last event, and every face that must know the stage (the
+  // card's column, its chip, the status line) reads this memo.
+  const stages = createMemo(() => restingStages(record()), {
+    name: "workFacts.stages",
+    equals: sameStages,
+  });
+  // THE LIVE HALF the status line reads — each member's own reading, handed
+  // on as it was built on that member's row (`readWorkFacts`); nothing is
+  // copied here, so the line is one pure fold over plain values.
+  const live = (): WorkLive => ({
+    stages,
+    members: members().map((one) => one.live),
+  });
   // GATED: `standingLine` folds the snapshot again on every move of the
   // record and mints a fresh line — and a fresh `Option` inside it — for a
   // work standing exactly where it stood, so every face drawn from it (the
-  // rail's clock and its dot, the card's line, the chip's hover card) would
+  // rail's clock and its word, the card's line, the chip's hover card) would
   // re-run for nothing.
-  const at = createMemo(() => standingLine(record(), checks()), {
+  const at = createMemo(() => standingLine(record(), checks(), live()), {
     equals: sameStandingLine,
   });
-  return { record, members, pr, checks, at };
+  return { record, members, pr, checks, at, stages };
 }
 
 /** The same standing: the same answer, and for a terminal that is here — or

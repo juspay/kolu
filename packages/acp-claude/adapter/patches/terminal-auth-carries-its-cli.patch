@@ -1,0 +1,47 @@
+--- a/dist/acp-agent.js
++++ b/dist/acp-agent.js
+@@ -1291,6 +1291,20 @@
+             process.env.SSH_CLIENT ||
+             process.env.SSH_TTY ||
+             process.env.CLAUDE_CODE_REMOTE);
++        // kolu patch (terminal-auth-carries-its-cli): the command line a
++        // `terminal` method advertises is run by the CLIENT, as a child of its own
++        // process — not of this adapter — so `process.execPath` reaches a bare
++        // `node` that never saw the wrapper which started this process, and
++        // every variable that wrapper set is absent there. With a CLI outside
++        // the SDK's bundled optional deps (kolu's `driving`) the login then
++        // finds no native binary and dies telling a person to reinstall an npm
++        // package that is not how this adapter is delivered. So the one
++        // variable that names this adapter's CLI rides WITH the command line.
++        // Nothing set, nothing added: a bundled-CLI install keeps the `_meta`
++        // it had.
++        const cliEnv = process.env.CLAUDE_CODE_EXECUTABLE
++            ? { env: { CLAUDE_CODE_EXECUTABLE: process.env.CLAUDE_CODE_EXECUTABLE } }
++            : {};
+         const terminalAuthMethods = [];
+         if (isRemote) {
+             const remoteLoginMethod = {
+@@ -1306,6 +1320,7 @@
+                         command: process.execPath,
+                         args: [...process.argv.slice(1), "--cli"],
+                         label: "Claude Login",
++                        ...cliEnv,
+                     },
+                 };
+             }
+@@ -1335,6 +1350,7 @@
+                         command: process.execPath,
+                         args: [...baseArgs, "--cli", "auth", "login", "--claudeai"],
+                         label: "Claude Login",
++                        ...cliEnv,
+                     },
+                 };
+                 consoleLoginMethod._meta = {
+@@ -1342,6 +1358,7 @@
+                         command: process.execPath,
+                         args: [...baseArgs, "--cli", "auth", "login", "--console"],
+                         label: "Anthropic Console Login",
++                        ...cliEnv,
+                     },
+                 };
+             }

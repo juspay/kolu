@@ -45,7 +45,7 @@ export const CONTEXTUAL_TIPS = {
    *  setting that put the agents there lives. */
   agents: {
     id: "agents",
-    text: "Terminals can start with AI coding agents ready to use — choose them in Settings → Agents",
+    text: "New terminals start with AI coding agents ready to use — add a profile in Settings → Agents",
     doc: "agents",
   },
   themeFromPalette: {
@@ -78,6 +78,13 @@ export const CONTEXTUAL_TIPS = {
     id: "conductor-look",
     text: "An agent the Conductor started gets a status line in the chat — press Look on it to watch its screen live in a window over the chat, and take it over from there",
     doc: "conductor",
+  },
+  /** The first time a work's card shows a terminal's icon — the moment to say
+   *  the icon is a press, and opens the terminal live. */
+  workLook: {
+    id: "work-look",
+    text: "Press a terminal's icon on a work's card to look at that terminal live, without opening the work",
+    doc: "work-card",
   },
   /** The first time a conversation OFFERS steering — the only moment the
    *  chord is true, and the moment a person is about to type into a turn that
@@ -132,8 +139,13 @@ export const AMBIENT_TIPS: readonly Tip[] = [
   },
   {
     id: "amb-attention-jump",
-    text: "A violet count means agents are blocked on you — click it to jump straight to one, and again to walk the rest. Rust counts what is working; amber counts what finished while you were away",
+    text: "A violet count means terminals are blocked on you — click it to jump straight to one, and again to walk the rest. Rust counts what is working; amber counts what finished while you were away",
     doc: "notifications",
+  },
+  {
+    id: "amb-program-status",
+    text: "Any program can say how it is doing: a build or a deploy that sends a Program Status report (OSC 7501) gets its state, progress and own line on its dock row, and calls you when it is blocked, fails or finishes",
+    doc: "program-status",
   },
   {
     id: "amb-program-notifications",

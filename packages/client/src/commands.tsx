@@ -51,10 +51,7 @@ import {
 import { memorySheet, useMemoryNeed } from "./conductor/memory/useMemory";
 import { useNeedsYou, useWorks } from "./conductor/useWorks";
 import { showWork } from "./conductor/workListing";
-import {
-  terminalHostGroups,
-  terminalSwitchActions,
-} from "./palette/fleetActions";
+import { terminalPalette } from "./palette/fleetActions";
 import { useFleetTerminalIndex } from "./palette/fleetTerminals";
 import { hostRootActions } from "./palette/hostActions";
 import { HOSTS_GROUP_NAME } from "./palette/hostsGroup";
@@ -213,21 +210,18 @@ export function createCommands(deps: CommandDeps): Accessor<PaletteCommand[]> {
   // recency. Active-host-only dock order is not enough for multi-host jump.
   // Split children are excluded at the source (same rule as Dock terminalIds).
   const fleet = useFleetTerminalIndex();
-  const terminalRows = () =>
-    terminalSwitchActions(
-      fleet(),
-      deps.activeHost(),
-      deps.switchHost,
-      deps.activate,
-    );
-  const hostScopedTerminalGroups = () =>
-    terminalHostGroups(
-      fleet(),
-      deps.hostKeys(),
-      deps.activeHost(),
-      deps.switchHost,
-      deps.activate,
-    );
+  // ONE COMPUTATION PER TERMINAL (see `fleetActions.ts`): the rows and the
+  // host groups are accessors over that fold, not projections of the whole
+  // fleet read here.
+  const paletteTerminals = terminalPalette(
+    fleet,
+    deps.hostKeys,
+    deps.activeHost,
+    deps.switchHost,
+    deps.activate,
+  );
+  const terminalRows = paletteTerminals.rows;
+  const hostScopedTerminalGroups = paletteTerminals.groups;
   /** Terminals scope is available once any pool host is connected (even if
    *  the fleet index is still empty — headers paint with 0 counts). */
   const terminalsScopeOpen = () =>
@@ -244,35 +238,39 @@ export function createCommands(deps: CommandDeps): Accessor<PaletteCommand[]> {
    *  tracks N rows rather than every leaf of every work. */
   const workRows = workPaletteRows(useWorks());
 
-  const commands = createMemo((): PaletteCommand[] => [
-    // --- Root index: terminals (all hosts) + hosts ---
-    // Empty root caps terminals to Recent (~3); a query surfaces all matches
-    // flat across hosts (host chip on each row). ⌘⇧K opens Terminals as a
-    // flat multi-host list under host headers; dock search deep-links
-    // Terminals › $activeHost.
-    ...terminalRows(),
-    ...(deps.hostKeys().length > 1
-      ? hostRootActions(deps.hostKeys(), deps.activeHost(), deps.switchHost)
-      : []),
-
-    // --- What needs you, then every work — while there are any. A row is
-    // what is wanted, then the work's title; a work row is its title and
-    // where it is. Both land on the card through the one route to a work.
-    ...needs().map(
-      (item): PaletteAction => ({
-        kind: "action",
-        name: item.wanted,
-        description: item.title,
-        section: "needs-you",
-        onSelect: () =>
-          showWork(
-            item.work,
-            item.why.why === "question" ? item.why.ask : null,
-          ),
-      }),
-    ),
-    // Memory: ONE row however many proposals wait, onto the Memory sheet.
-    ...((): PaletteAction[] => {
+  // THE LIST IS BUILT FROM SECTIONS, each its own memo. The palette's list is
+  // long, and a section that reads the fleet or the works directly would make
+  // the ONE list memo subscribe to every row's fields: a session with a few
+  // works and agents crosses the reactivity diagnostics' wide-scope threshold
+  // and the list re-runs on any terminal's change. A section memo keeps those
+  // reads where they belong — a fleet change re-runs the fleet section, then
+  // the list once.
+  const hostSection = createMemo(
+    () =>
+      deps.hostKeys().length > 1
+        ? hostRootActions(deps.hostKeys(), deps.activeHost(), deps.switchHost)
+        : [],
+    { name: "commands.hosts" },
+  );
+  const needsSection = createMemo(
+    () =>
+      needs().map(
+        (item): PaletteAction => ({
+          kind: "action",
+          name: item.wanted,
+          description: item.title,
+          section: "needs-you",
+          onSelect: () =>
+            showWork(
+              item.work,
+              item.why.why === "question" ? item.why.ask : null,
+            ),
+        }),
+      ),
+    { name: "commands.needs" },
+  );
+  const memorySection = createMemo(
+    (): PaletteAction[] => {
       const need = memory();
       if (need === null || need === undefined) return [];
       return [
@@ -289,8 +287,29 @@ export function createCommands(deps: CommandDeps): Accessor<PaletteCommand[]> {
           },
         },
       ];
-    })(),
-    ...workRows(),
+    },
+    { name: "commands.memory" },
+  );
+  const worksSection = createMemo(() => workRows(), {
+    name: "commands.works",
+  });
+
+  const commands = createMemo((): PaletteCommand[] => [
+    // --- Root index: terminals (all hosts) + hosts ---
+    // Empty root caps terminals to Recent (~3); a query surfaces all matches
+    // flat across hosts (host chip on each row). ⌘⇧K opens Terminals as a
+    // flat multi-host list under host headers; dock search deep-links
+    // Terminals › $activeHost.
+    ...terminalRows(),
+    ...hostSection(),
+
+    // --- What needs you, then every work — while there are any. A row is
+    // what is wanted, then the work's title; a work row is its title and
+    // where it is. Both land on the card through the one route to a work.
+    ...needsSection(),
+    // Memory: ONE row however many proposals wait, onto the Memory sheet.
+    ...memorySection(),
+    ...worksSection(),
 
     // --- Terminals section: fleet list + new terminal ---
     ...(terminalsScopeOpen()
@@ -302,7 +321,7 @@ export function createCommands(deps: CommandDeps): Accessor<PaletteCommand[]> {
             section: "terminals" as const,
             keybind: ACTIONS.openWorkspaceSwitcher.keybind,
             row: { kind: "command" as const },
-            children: (): PaletteItem[] => hostScopedTerminalGroups(),
+            children: (): PaletteItem[] => [...hostScopedTerminalGroups()],
           },
         ]
       : []),

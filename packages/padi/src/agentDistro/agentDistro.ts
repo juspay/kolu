@@ -63,6 +63,71 @@ import { readReceipt } from "./receipt.ts";
 export const agentDistroSettingStore: CellStore<AgentDistroSetting> =
   inMemoryStore(DEFAULT_AGENT_DISTRO_SETTING);
 
+/** Whether the binder has pushed the Agents setting into THIS process. Until
+ *  it has, the store holds the default, which is no one's answer: a terminal
+ *  spawned then gets no agents whatever the user chose. Set by the cell's
+ *  `onMutate` ({@link onAgentDistroSettingPush}), which fires on every wire
+ *  `set` — a first push equal to the default (a user whose agents are off)
+ *  counts too, which `onWrite` would drop. */
+let settingPushed = false;
+
+/** The `agentDistro` cell's `onMutate`: the binder pushed the setting, changed
+ *  or not. Fires BEFORE the store write, so whatever it releases reads the
+ *  store a microtask later ({@link releaseIfSettled}). */
+export function onAgentDistroSettingPush(): void {
+  settingPushed = true;
+  releaseIfSettled();
+}
+
+/** WHETHER WHAT A NEW TERMINAL GETS HERE IS KNOWN. On a padi built without
+ *  the agent package it always is: a new terminal gets no agents whatever the
+ *  setting says, so there is no push to wait for. Otherwise the setting was
+ *  pushed and this host reads `off` or `ready` for it; `undelivered` and
+ *  `downloading` wait for the set to land, and `error` for a later delivery
+ *  that lands. */
+export function newTerminalLayerSettled(): boolean {
+  if (agentDistroBake() === null) return true;
+  if (!settingPushed) return false;
+  const { kind } = assessAgentDistro(agentDistroSettingStore.get());
+  return kind === "off" || kind === "ready";
+}
+
+/** Who waits for {@link newTerminalLayerSettled}. A Set, so one function
+ *  registered twice is one wait. */
+const settledWaiters = new Set<() => void>();
+
+/** Run `run` once, the moment {@link newTerminalLayerSettled} turns true —
+ *  never in this tick, even when it already is. Registering the same function
+ *  again while it waits adds nothing. */
+export function whenNewTerminalLayerSettles(run: () => void): void {
+  settledWaiters.add(run);
+  releaseIfSettled();
+}
+
+/** Stop `run` waiting for {@link newTerminalLayerSettled}, if it does. */
+export function stopWaitingForNewTerminalLayer(run: () => void): void {
+  settledWaiters.delete(run);
+}
+
+/** Run every waiter if things are settled — checked a microtask later, so a
+ *  push or a setting write (both announced BEFORE the store write) is read
+ *  back from the store once it has landed. */
+function releaseIfSettled(): void {
+  if (settledWaiters.size === 0) return;
+  queueMicrotask(() => {
+    if (settledWaiters.size === 0 || !newTerminalLayerSettled()) return;
+    const due = [...settledWaiters];
+    settledWaiters.clear();
+    for (const run of due) run();
+  });
+}
+
+/** A fresh process for the next test: nothing pushed, nobody waiting. */
+export function __resetAgentDistroPushForTest(): void {
+  settingPushed = false;
+  settledWaiters.clear();
+}
+
 /** Publish what this host keeps of its deliveries for `setting` — readable
  *  with agents off too. Nothing to say on an unbaked padi. */
 function publishReceipt(setting: AgentDistroSetting): void {
@@ -211,9 +276,13 @@ export function onAgentDistroReadiness(
   };
 }
 
+/** Tell every readiness watcher where `setting` stands, and release whoever
+ *  waits for the layer to settle — the one path every readiness change (a
+ *  setting write, a delivery report, the boot) announces through. */
 function announceReadiness(setting: AgentDistroSetting): void {
   const assessed = assessAgentDistro(setting);
   for (const one of readinessWatchers) one(assessed);
+  releaseIfSettled();
 }
 
 /** A test moved the bake under an open question; a real delivery announces

@@ -355,8 +355,8 @@ export const PreferencesSchema = Schema.Struct({
   rightPanel: RightPanelPrefsSchema,
   /** The Agents setting — see {@link AgentDistroPrefsSchema}. `null` until
    *  someone chooses: "never chosen" is the absence of a value, and it behaves
-   *  as off (`agentDistroSettingOf` in `@kolu/agent-distro/status` is the one
-   *  fold to the effective setting). */
+   *  as the agents on, as agent-distro ships them (`agentDistroSettingOf` in
+   *  `@kolu/agent-distro/status` is the one fold to the effective setting). */
   agentDistro: Schema.NullOr(AgentDistroPrefsSchema),
   /** The profile references the user added before, most recent first, at
    *  most eight (`rememberProfiles` in `@kolu/agent-distro/status`) — the add
@@ -504,8 +504,10 @@ export const DEFAULT_PREFERENCES: typeof PreferencesSchema.Type = {
     size: 0.25,
     codeTabTreeSize: 0.35,
   },
-  // Nobody has chosen yet: kolu adds nothing to a terminal's PATH, and the
-  // welcome card's first-run step asks (Settings → Agents is the same choice).
+  // Nobody has chosen yet, and the default is the agents themselves: kolu puts
+  // agent-distro's harnesses on a new terminal's PATH, with no profile over
+  // them, and the welcome card's first-run step offers one (Settings → Agents
+  // is the same choice).
   agentDistro: null,
   agentProfilesRecent: [],
   tipBarCollapsed: false,

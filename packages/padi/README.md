@@ -725,11 +725,22 @@ foreground and names a shim for the adapters.
 
 A program's **Program Status** report (OSC 7501) is PTY output too. kaval keeps
 each terminal's records and padi carries them on the `programStatus` sensor
-channel to the agent detectors; only an adapter's pure `programStatus.apply`
-reads them, and only to change the state a tile shows (the agent shown is
-`apply(latest watcher info, latest records)`, re-derived when either changes —
-no clock). Six agents declare `anyagent`'s shared `programStatusReading`;
-Antigravity keeps its own narrower rule.
+channel. Two readers, both pure and neither able to make kolu run anything:
+
+- the agent detectors — an adapter's `programStatus.apply` changes the state a
+  tile shows (the agent shown is `apply(latest watcher info, latest records)`,
+  re-derived when either changes — no clock). Six agents declare `anyagent`'s
+  shared `programStatusReading`; Antigravity keeps its own narrower rule;
+- the program sensor (`terminalWorkspace/programSensor.ts`) — the main record
+  of a program that is not an agent (its `app` is none of the names the agents
+  declare, `AGENT_STATUS_APPS`) becomes the record's `program`. The fold shows
+  it only while no agent is detected. Each entry into needs-you or finished
+  spends a token from the terminal's own bucket, on the notification limit's
+  rule (three back to back, one per ten seconds); over the limit the record
+  keeps the program as last admitted and the newest report goes through when
+  a token is earned. The
+  `recomputeUrgency` pass folds it into the lists and names those ids in the
+  urgency cell's `programs` (ids and states, never the words).
 
 What wake replays is the fold-derived **`restoreTarget`**, a structured value:
 
@@ -770,8 +781,19 @@ argv. Those flags were never observed here, and a flag list is enough to inject
 behaviour even through the allowlist.
 
 padi restores BY ITSELF when it replaced the kaval the terminals were in:
-`restoreAfterOwnRestart` parks the saved actives and restores them in the
-same tick, the restore a person would press on the card. Three paths run it —
+`restoreAfterOwnRestart` parks the saved actives and restores them, the
+restore a person would press on the card — in the same tick when what a new
+terminal gets here is already known (`newTerminalLayerSettled`: always on a
+padi built without the agent package, whose new terminals get no agents
+whatever the setting says; otherwise once kolu-server has pushed the Agents
+setting into this process and the host reads `off` or `ready` for it).
+Otherwise the restore is OWED and runs once, the moment that holds
+(`whenNewTerminalLayerSettles`): a boot runs before any push, and a terminal
+spawned then would get no agents while its agent's resume command is typed
+into it. A delivery that fails leaves the rows parked for the card, and so
+does a padi with the agent package that no kolu-server ever connects to: its
+terminals stay parked until someone restores them. A restore, import or
+forfeit drops the owed one. Three paths run it —
 every mid-session restart (`restartLocalDaemon`: the **Restart kaval** button
 and the supervision repair) and a boot whose converge replaced a running kaval
 (a skew it could not adopt, or the fail-closed recycle; `reconcileConverged`'s
@@ -1045,7 +1067,11 @@ is `src/agentDistro/`.
 - **The spawn layer** — at each spawn (fresh, wake or restart) padi asks the SAME
   question the status answers (`newTerminalLayer`, over `assessAgentDistro`):
   only a host reading `ready` gives a layer, so a host `downloading` or in
-  `error` spawns terminals with no agents. The ready set is the one kolu-server
+  `error` spawns terminals with no agents — and so does any host before
+  kolu-server's first push, since the setting starts OFF in each process. The
+  one spawn that waits instead is the restore padi starts by itself
+  (`restoreAfterOwnRestart`, above): on a padi with the agent package it holds
+  until the setting is pushed and the host reads `off` or `ready`. The ready set is the one kolu-server
   last landed here, else the FLOOR's package with no profile (local machine
   only). Its exact paths are stamped on the terminal record (its one `agents`
   struct — the tile pill): the package's `bin/` joins the terminal's toolchain

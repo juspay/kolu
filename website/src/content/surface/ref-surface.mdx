@@ -1308,7 +1308,7 @@ framework never sees inside the accumulator.
 | What `init` is handed | The client store's own values, in its arrival order: the same objects `byKey` reads |
 | `undefined` | Means exactly one thing: there is no valid accumulator |
 | Removes of unknown keys | Delivered verbatim, so `step` must be total over a remove of a key it never saw |
-| Ordering | Assert keys, apply to the store, notify the folds, clear `pending`, all in one tick — the folds inside the frame's own store transaction |
+| Ordering | Assert keys, apply to the store, notify the folds, clear `pending`, all in one tick; the store's readers see the frame on the flush after the folds run |
 | Aliasing | `step` receives the wire's decoded frame objects and `init` receives the store's held ones; a fold may retain either without cloning |
 | Errors | The batched stream's error is collection-wide and terminal; a throwing `init` / `step` is contained to its own fold |
 | Teardown | `fold()` must be called under a reactive owner; the registration is dropped by that owner's `onCleanup` |
@@ -1319,7 +1319,7 @@ framework never sees inside the accumulator.
 - `init` is never handed the wire's entries directly. The store's snapshot write is value-diffed, so an entry a reconnect re-serialized unchanged keeps the object already held and the fresh copy is dropped. Seeding from the wire would hand a fold objects the store refused, and make what `init` receives depend on when the fold registered.
 - `undefined` is the state before the first snapshot, and the state a throwing `init` / `step` returns the fold to until the next snapshot re-seeds it.
 - The server's tick coalescer resolves an upsert-then-remove within one producer tick to a bare remove. The framework does not filter such a remove out, since that would be swallowing part of the frame.
-- A `step` that reads `byKey` or `keys()` sees state consistent with the frame it holds. The folds are notified inside the frame's own store transaction. There a store read is served the frame being applied rather than the last flushed one, so the frame argument, the store and the key set all answer the same way. Every other reader sees that frame on the flush, as with any store write.
+- A `step` is handed the frame, and `keys()` read inside it already answers that frame. A `byKey` read inside `init` or `step` is an ordinary store read: it answers the last flushed frame, so a key the frame added reads absent there. Every reader sees the frame on the flush, as with any store write.
 
 #### What a fold may hold, and what fails it
 
@@ -1327,7 +1327,7 @@ framework never sees inside the accumulator.
 - On a collection-wide error, fold accessors keep their last value, frozen, exactly as `byKey` does, and the failure surfaces through the shared `error()` / `onError` / health enrolment.
 - A throwing `init` / `step` is reported loudly, never killing the stream, the store or another fold, and it invalidates that fold's accumulator. Later deltas have no valid base to land on, so the accessor returns to `undefined` rather than reading live while frozen forever.
 - Called ownerless, `fold()` throws rather than minting an accumulator nothing can drop.
-- A `step` must not create computations. It runs inside the frame's own store transaction, where a store read is served the frame being applied and does not subscribe, so a memo or effect built over `byKey` there would silently never track.
+- A `step` must not create computations. It runs on the subscription's own fiber, outside any owner, so a memo or effect built there would have nothing to dispose it.
 
 #### Frames are bounded
 
@@ -1612,10 +1612,10 @@ Every wire link (`websocketLink`, `stdioLink`, `socketDuplexLink`,
   resumes where it left off with nothing dropped.
 - A subscription that ends (completes, fails, or is interrupted) releases its
   buffer.
-- Delivery is bounded only by the `Ack`, so a client protocol without acks is
-  refused when the link is built.
-- Why Effect RPC needs this, and when it can go:
-  `packages/surface/src/links/deliveryLanes.ts`.
+- A client protocol without acks is refused when the link is built: without
+  acks, Effect RPC delivers each chunk on the socket reader.
+- What kolu relies on Effect RPC for here is stated at that refusal, in
+  `openWireLink` (`packages/surface/src/links/wire.ts`).
 
 ### The keep-alive numbers — `@kolu/surface/keepAlive`
 

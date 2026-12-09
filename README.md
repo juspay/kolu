@@ -61,7 +61,8 @@ Read the full [Philosophy](https://kolu.dev/philosophy).
   agents into every new terminal, kept up to date, with nothing to install: the
   welcome card asks until agents are on, and Settings → Agents sets it any time.
 - **[Agent attention](https://kolu.dev/agent-detection)** — see which agents are
-  working, finished, or waiting for you.
+  working, finished, or waiting for you; any program that
+  [reports its status](https://kolu.dev/program-status) shows the same way.
 - **[The Conductor](https://kolu.dev/conductor)** — one chat that drives
   every terminal on every host: it opens a **piece of work** kolu stores — a
   branch on a machine, with its

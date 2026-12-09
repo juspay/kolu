@@ -38,11 +38,6 @@ export function checksTally(
   });
 }
 
-/** `14 of 23 checks` — what the standing line says while CI runs. */
-export function checksProgress(tally: ChecksTally): string {
-  return `${tally.pass + tally.fail} of ${tally.total} checks`;
-}
-
 /** WHY GITHUB WILL NOT MERGE A PR, said plainly. */
 const BLOCK_WORDS: Record<MergeBlock, string> = {
   blocked: "the branch's rules still want something, such as a required check",
