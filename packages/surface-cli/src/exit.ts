@@ -9,10 +9,14 @@
  *
  *   0    the verb did what it was asked
  *   1    the verb's DECLARED error — its refusal, as JSON on stderr
- *   2    a usage error this face raised (an input that does not decode, an
- *        argument naming no member, a `--json` payload that is not JSON)
- *   3    nothing is serving the endpoint — the dial failed, or the transport
- *        died mid-call
+ *   2    a usage error, before anything is dialled: the request never left this
+ *        process. This face raises most of them (an input that does not decode,
+ *        an argument naming no member, an `--input` payload that is not JSON),
+ *        and a host's resolution raises one more by refusing the COMMAND itself
+ *        with `EndpointUsage` ("this verb changes something, and you named no
+ *        endpoint")
+ *   3    nothing is serving the endpoint — the dial failed, the transport died
+ *        mid-call, or the host's resolution found nothing to dial
  *   130  interrupted (Ctrl-C)
  *
  * `1` and `2` are the split that matters: a refusal is an ANSWER from the far
