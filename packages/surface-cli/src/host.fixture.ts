@@ -29,6 +29,7 @@ import {
   fixtureRootWithHelp,
   fixtureRootWithHungOpen,
   fixtureRootWithParentFlags,
+  fixtureRootWithReadOrWriteEndpoint,
   fixtureRootWithUnresolvableEndpoint,
 } from "./fixture.testlib";
 
@@ -40,6 +41,7 @@ import {
 //   parent-flags     declared once on the PARENT, read back in `resolve`
 //   resolve-fails    a resolution that refuses, as a typed failure
 //   resolve-throws   the same refusal as a bare throw out of the seam
+//   read-or-write    a resolution that refuses a WRITE and dials for a read
 //   one-shot         a transport that cannot push: no `watch`, no `--follow`
 //   helped           a host that wrote a help page, so the verbs are unlisted
 //   open-hangs       resolution answers, but `open` never completes (the
@@ -55,6 +57,7 @@ const root = ((mode) => {
     return fixtureRootWithUnresolvableEndpoint("fail");
   if (mode === "resolve-throws")
     return fixtureRootWithUnresolvableEndpoint("throw");
+  if (mode === "read-or-write") return fixtureRootWithReadOrWriteEndpoint();
   if (mode === "open-hangs") return fixtureRootWithHungOpen();
   if (mode === "bundle") return fixtureRootBundle();
   if (mode === "bundle-no-client") return fixtureRootBundleWithoutSibling();

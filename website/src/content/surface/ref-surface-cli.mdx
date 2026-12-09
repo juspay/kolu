@@ -25,6 +25,8 @@ Everything here is imported from the root `@kolu/surface-cli` subpath.
 | Export | Subpath | What it is |
 | --- | --- | --- |
 | [`surfaceCommands(opts)`](#surfacecommandsopts) | `.` | Projects a rooted bundle of surfaces as commands. |
+| [`EndpointRequest`](#endpointrequest) | `.` | What a host is told about the command before it picks where to dial. |
+| [`EndpointUsage`](#endpointusage) | `.` | A resolution that finds the command at fault: exit 2. |
 | [`surfaceHelp(opts)`](#surfacehelpopts) | `.` | The parent command's description, the help page a person reads. |
 | [`READER_NAMES`](#reader_names) | `.` | The four names this face mounts that are not verbs. |
 | [`SurfaceCliBuildError`](#surfaceclibuilderror) | `.` | A malformed projection, refused when the tree is built. |
@@ -121,10 +123,12 @@ when the dial fails, when there is no connection left to ask. A separate
 | Field | Meaning |
 | --- | --- |
 | `flags?` | the flags every generated command carries (`--socket`, `--url`, `--host`). Optional: omit it when your binary declares them on its own parent instead |
-| `resolve(values)` | → `Effect<{ where, open }>`. `values` is typed from `flags`, and answers `where` beside `open` |
+| `resolve(values, request)` | → `Effect<{ where, open }>`. `values` is typed from `flags`, and answers `where` beside `open`. `request` says what is about to run |
 
 - `values` being typed from `flags` makes renaming a flag a compile error here,
   rather than an `undefined` your app dials.
+- `request` says what is about to run, before anything is dialled. See
+  [`EndpointRequest`](#endpointrequest).
 - `where` names the endpoint in the app's own words.
 - `open()` dials it, returning `{ client, dispose }`. `open` rejecting is the
   honest answer for "nothing is serving there", and the rejection's own words
@@ -142,6 +146,8 @@ when the dial fails, when there is no connection left to ask. A separate
   `$APP_SOCKET`, no runtime dir, nothing to dial") fails it. That failure, or a
   throw out of it, is exit `3`: the same arm as a failed dial, rather than a
   defect exiting on the runtime's default.
+- Fail it with [`EndpointUsage`](#endpointusage) instead, and the resolution
+  refuses the command itself: exit `2`.
 - A host whose flags sit on its own parent reads them from the parent's context
   here.
 - Why: [A face offers only what it can do](/surface/reactive-honesty#a-face-offers-only-what-it-can-do).
@@ -159,6 +165,39 @@ That is your decision, and it must not be both at once.
   face then adds none and nothing collides.
 - Effect CLI refuses a parent/child flag of the same name outright
   (`DuplicateOption`).
+
+### `EndpointRequest`
+
+What a host is told about the command before it picks where to dial.
+
+```ts
+interface EndpointRequest {
+  readonly mutates: boolean;
+}
+```
+
+- It is `resolve`'s second parameter, handed over before `open` is called.
+- `mutates` is the command's own answer: `false` for `get`, `keys` and `watch`,
+  and the verb's own `mutates` otherwise. A procedure's comes from its expose
+  entry, and an entry that does not say `mutates: false` counts as mutating.
+- A host whose default address is safe for a read and not for a write uses it to
+  refuse a write that named no server, before anything is dialled.
+
+### `EndpointUsage`
+
+A resolution that finds the command at fault rather than finding nothing to
+dial.
+
+```ts
+new EndpointUsage({ why: "this command changes something; name a socket" })
+```
+
+- Fail `resolve` with it, and the command exits `2`: your `why` is written on
+  stderr after the binary's `name`, as every other usage error is.
+- `open` is not called, so nothing is dialled.
+- Every other failure of `resolve`, or a throw out of it, stays exit `3`
+  ("no endpoint to dial"), the same arm as a failed dial.
+- The class carries only `why`, because the binary's name is the projection's.
 
 ### `surfaceHelp(opts)`
 
@@ -183,6 +222,9 @@ A malformed projection, refused when the tree is built: a positional naming no
 field, a flag-name collision, a field that cannot be a flag.
 
 ## How a surface member becomes a command
+
+Every command in the table below takes `--json`, beside whatever else it takes
+(see [`JSON_FLAG`](#json_flag--input_flag)).
 
 | Surface member | argv |
 | --- | --- |
@@ -336,9 +378,13 @@ JSON.
 - `--input` is an alternative to the field flags, never a supplement. Passing
   both is a usage error naming them, rather than a silent precedence nobody can
   see.
-- `--json` on any command asks for its full JSON output instead of the summary a
-  renderer would print. One name cannot mean the input on the way in and the
-  output on the way out.
+- `--json` asks for the answer as JSON, and every command accepts it: a verb, a
+  reader (`get`, `keys`, `watch`) and `list`.
+- What it replaces is per command, and that command's own `--help` says which: a
+  renderer's one-line summary, the `list` table, or nothing at all. A verb with
+  no renderer, and every reader, print JSON either way; the flag is accepted
+  there so a script can pass it to any command.
+- One name cannot mean the input on the way in and the output on the way out.
 
 <Aside type="note" title="Input is validated locally, before the round trip">
   The assembled input is decoded against the verb's own schema in your process,
@@ -388,6 +434,10 @@ member opened and closed without its snapshot, and a bounded item read that ran
 out of time without ever finding out. It also covers your own `resolve`
 refusing, because "nothing to dial" is the same answer one step earlier.
 
+A `resolve` that refuses the COMMAND instead is exit `2`: fail it with
+[`EndpointUsage`](#endpointusage), and what has to change is the command line —
+the same words against another endpoint are still wrong.
+
 - `1` and `2` are the split that matters. A refusal is an answer from the far
   side and a usage error never reached it, so a loop that retries on `1` must
   not retry on `2`.
@@ -411,7 +461,7 @@ exports are for.
 | [`runEdge(error)`](#runedgeerror) | `.` | the decision underneath, for a host that owns its own catch |
 | [`isConsumerHangup(failure)`](#isconsumerhangupfailure) | `.` | did the consumer hang up, or did the write genuinely fail |
 | [`SurfaceCliFailure`](#surfaceclifailure) | `.` | the failure class carrying both the text and the code |
-| `SurfaceCliOptions` · `SurfaceCliCore` · `SurfaceCliSibling` · `EndpointSeam` · `ResolvedEndpoint` · `SurfaceCliConnection` · `VerbAnnotation` · `InputProjection` · `Assembled` · `ProjectedCommand` · `RunEdgeReport` | `.` | types |
+| `SurfaceCliOptions` · `SurfaceCliCore` · `SurfaceCliSibling` · `EndpointSeam` · `EndpointRequest` · `ResolvedEndpoint` · `SurfaceCliConnection` · `VerbAnnotation` · `InputProjection` · `Assembled` · `ProjectedCommand` · `RunEdgeReport` | `.` | types |
 
 ### `reportingRunEdge`
 

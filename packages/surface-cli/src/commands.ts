@@ -58,9 +58,12 @@
  *
  * ## What is projected
  *
+ * Every command in the table below takes `--json` ({@link JSON_FLAG}) beside
+ * whatever else it takes. It is said once, here, rather than on every row.
+ *
  * | spec member | argv |
  * | --- | --- |
- * | procedure `ns.verb` exposed `"tool"` | `<toolName(ns,verb)> [--field …] [--input '{…}' \| -] [--json]` |
+ * | procedure `ns.verb` exposed `"tool"` | `<toolName(ns,verb)> [--field …] [--input '{…}' \| -]` |
  * | a bespoke `SurfaceVerb` | `<name> …`, by the same rule over its `input` |
  * | cell exposed `"resource"` | `get <member> [--follow]` |
  * | stream / event exposed `"resource"` | `get <member> [input] [--follow]` |
@@ -97,11 +100,11 @@
  * A host whose transport cannot push declares `endpoint.streaming: false`, and
  * then neither exists at all — see {@link EndpointSeam.streaming}.
  *
- * ## Two flags, two directions, one name each
+ * ## Two flags for two directions
  *
  * `--input` carries the whole INPUT as JSON where the field flags would
- * (`./flags.ts`); `--json` asks for the whole ANSWER as JSON where a renderer
- * would have summarised it ({@link JSON_FLAG}). The flag is the only thing that
+ * (`./flags.ts`), on a verb. `--json` asks for the ANSWER as JSON, on every
+ * command this face mounts ({@link JSON_FLAG}). The flag is the only thing that
  * decides the answer's shape — what stdout is attached to decides nothing.
  *
  * ## Two gates, as with MCP
@@ -157,6 +160,7 @@ import { Argument, Command, Flag } from "effect/cli";
 import { match, P } from "ts-pattern";
 import {
   classify,
+  isEndpointUsage,
   type SurfaceCliFailure,
   unreachable,
   unresolvable,
@@ -320,6 +324,13 @@ export interface SurfaceCliOptions<
 type FlagRecord = Command.Command.FlagConfig;
 type FlagValues<F extends FlagRecord> = Command.Command.Config.Infer<F>;
 
+/** What is about to run, as far as WHERE to dial may depend on it. */
+export interface EndpointRequest {
+  /** Does the command change anything on the far side? A reader never does;
+   *  a verb answers with its own `mutates`. */
+  readonly mutates: boolean;
+}
+
 /** Where to dial, and how — the one seam this adapter is blind behind.
  *
  *  ONE step, not two, and the shape is the point: `resolve` reads the flags once
@@ -347,7 +358,8 @@ export interface EndpointSeam<F extends FlagRecord = FlagRecord, R = never> {
    *  adds none, and nothing collides. Where the flags live is the host's
    *  decision about its own argv grammar, not this projection's. */
   readonly flags?: F;
-  /** Read the flags, decide WHERE, and hand back both halves of the answer.
+  /** Read the flags, decide WHERE — told what is about to run — and hand back
+   *  both halves of the answer.
    *
    *  An EFFECT, for two reasons that are the same reason: a host whose flags sit
    *  on the PARENT reads them out of the parent's context (`kolu-cli`'s
@@ -356,12 +368,20 @@ export interface EndpointSeam<F extends FlagRecord = FlagRecord, R = never> {
    *  needs somewhere to SAY so. A host with everything in `values` and nothing
    *  to refuse writes `Effect.succeed({ … })`.
    *
-   *  A failure — or a throw — is exit 3, the same arm as a failed dial: there is
-   *  no surface to reach. It is caught here rather than left as a defect on the
-   *  runtime's default, because a path out of the process that never reaches the
-   *  matrix is a matrix that is not true of the binary. */
+   *  `request` is what a host whose default endpoint is safe for a READ and not
+   *  for a WRITE needs. `request.mutates` is the command's own answer, read off
+   *  the expose map or the verb's `mutates`, and it is here before anything is
+   *  dialled — so a host can refuse a write that named no server by failing
+   *  with {@link EndpointUsage}, which reaches the user as exit 2, instead of
+   *  guessing a default address and changing something there.
+   *
+   *  Any other failure — or a throw — is exit 3, the same arm as a failed dial:
+   *  there is no surface to reach. It is caught here rather than left as a
+   *  defect on the runtime's default, because a path out of the process that
+   *  never reaches the matrix is a matrix that is not true of the binary. */
   readonly resolve: (
     values: FlagValues<F>,
+    request: EndpointRequest,
   ) => Effect.Effect<ResolvedEndpoint, unknown, R>;
   /** Can this transport carry a SUBSCRIPTION at all? Default `true`, which is
    *  every duplex link the framework ships (a socket, a websocket, a direct
@@ -429,32 +449,52 @@ export type ProjectedCommand<R = Stdio.Stdio> = Command.Command<
   R
 >;
 
-/** The name of the OUTPUT flag — "give me the whole JSON answer, not the
- *  summary".
+/** The name of the OUTPUT flag — "give me the answer as JSON".
  *
  *  It is `--json` because that is what a person reaches for, and it could only
  *  be `--json` once the whole-INPUT escape hatch stopped being (`./flags.ts`'s
  *  {@link INPUT_FLAG}, which carries the argument for the rename). One name, one
  *  meaning, across every command this face mounts.
  *
- *  IT IS THE ONLY THING THAT DECIDES, and that is the change it carries. A
- *  renderer used to apply on a terminal and not through a pipe — `present`
- *  asked `stdoutIsTerminal` — which made the output shape a fact about what the
- *  process happened to be attached to: `capture … | tee` and `capture …` printed
- *  different things, a script's output changed under `script(1)`, and there was
- *  no way to ask for either one on purpose. Now the flag decides and nothing
- *  else does (human, 2026-08-23). What stdout being a terminal still decides is
- *  INDENTATION and nothing more — how a JSON answer is spaced, never which
- *  answer it is. */
+ *  EVERY command accepts it — every verb, `list`, and the readers `get`, `keys`
+ *  and `watch` — so a script can pass it to whatever it drives without asking
+ *  what that command has to put aside. What it puts aside is per command, and
+ *  each command's own `--help` says which: a renderer's one-line summary
+ *  ({@link JSON_FOR_SUMMARY}), the `list` table ({@link JSON_FOR_TABLE}), or
+ *  nothing at all, because a reader and a render-less verb print JSON either way
+ *  ({@link JSON_ANYWAY}).
+ *
+ *  IT IS THE ONLY THING THAT DECIDES the answer's shape. A renderer used to
+ *  apply on a terminal and not through a pipe — `present` asked
+ *  `stdoutIsTerminal` — which made the output shape a fact about what the
+ *  process happened to be attached to: `capture … | tee` and `capture …`
+ *  printed different things, a script's output changed under `script(1)`, and
+ *  there was no way to ask for either one on purpose. Now the flag decides and
+ *  nothing else does (human, 2026-08-23). What stdout being a terminal still
+ *  decides is INDENTATION and nothing more — how a JSON answer is spaced, never
+ *  which answer it is. */
 export const JSON_FLAG = "json";
 
-/** `--json`, spelled once for every command that has a summary to replace. */
-const jsonFlag = Flag.Boolean(JSON_FLAG).pipe(
-  Flag.withDescription(
-    "print the full JSON answer instead of the one-line summary",
-  ),
-  Flag.withDefault(false),
-);
+/** What `--json` replaces on a verb whose host wrote a renderer. */
+const JSON_FOR_SUMMARY =
+  "print the full JSON answer instead of the one-line summary";
+
+/** What `--json` replaces on `list`, whose default answer is its aligned table. */
+const JSON_FOR_TABLE = "print the answer as JSON instead of the table";
+
+/** What `--json` means where the answer is JSON already — a verb with no
+ *  renderer, and every reader. Said on the flag's own line rather than left to
+ *  be worked out, because a flag whose `--help` looks identical on a command
+ *  where it does nothing is a flag that reads as a no-op. */
+const JSON_ANYWAY =
+  "print the answer as JSON, which this command does either way; accepted so a script can always pass it";
+
+/** `--json`, spelled once per command with the sentence that is true THERE. */
+const jsonFlag = (description: string) =>
+  Flag.Boolean(JSON_FLAG).pipe(
+    Flag.withDescription(description),
+    Flag.withDefault(false),
+  );
 
 /** ONE surface of the bundle, projected: which argv word it sits behind (none,
  *  for the core and the bundle-root verbs), what it can call, and what it can
@@ -712,12 +752,13 @@ export function surfaceHelp<
 const OWN_FLAGS: ReadonlyArray<HelpFlag> = [
   {
     spelling: `--${JSON_FLAG}`,
-    description: "print the full JSON answer instead of the one-line summary",
+    description:
+      "print the answer as JSON where a command would print a summary or a table; accepted by every command",
   },
   {
     spelling: `--${INPUT_FLAG} <json>`,
     description:
-      "the whole input as one JSON object (`-` reads it from stdin), instead of the field flags",
+      "on a verb: the whole input as one JSON object (`-` reads it from stdin), instead of the field flags",
   },
 ];
 
@@ -1005,7 +1046,14 @@ function verbCommand<F extends FlagRecord, R>(
 ): ProjectedCommand<Stdio.Stdio | R> {
   return Command.make(
     verb.name,
-    mergeConfig(opts, verb.name, verb.projection.config, true),
+    // A verb with a renderer has a summary to put aside; one without prints
+    // JSON whatever the flag says, and its help line says so.
+    mergeConfig(
+      opts,
+      verb.name,
+      verb.projection.config,
+      verb.annotation.render === undefined ? JSON_ANYWAY : JSON_FOR_SUMMARY,
+    ),
     (values: Record<string, unknown>) => runVerb(opts, verb, values),
   ).pipe(Command.withDescription(blurb(verb))) as ProjectedCommand<
     Stdio.Stdio | R
@@ -1063,11 +1111,13 @@ function blurb(verb: CallableVerb): string {
   return verb.mutates ? said : `${said} (read-only)`;
 }
 
-/** Merge the endpoint flags into a command's own config, refusing a collision.
+/** Merge the endpoint flags and `--json` into a command's own config, refusing
+ *  a collision.
  *
- *  A host that declares them on its own parent instead passes none, and this is
- *  the identity — the seam's whole point being that where they live is the
- *  host's call.
+ *  The host declares the endpoint flags, so a host whose flags sit on its own
+ *  parent passes none and gets only `--json` — where they live is its call.
+ *  `jsonFor` is the one thing each command still decides: what its own `--help`
+ *  can promise the flag does.
  *
  *  A bare spread would let one silently overwrite the other — the later key
  *  wins, and a field the user can see on the sibling MCP face simply stops
@@ -1078,17 +1128,26 @@ function mergeConfig<F extends FlagRecord, R>(
   opts: FaceContext<F, R>,
   name: string,
   own: Command.Command.Config,
-  /** Does this command have a SUMMARY that `--json` could replace? Verbs do
-   *  (a `render` annotation) and so does `list` (its aligned table); a reader
-   *  does not — it writes the data frame and nothing else — so it takes no
-   *  `--json`, rather than one whose help line would promise a switch between
-   *  two things it does not have. */
-  summarised = false,
+  /** What `--json` replaces on THIS command — one of the three sentences above.
+   *  Every command takes the flag, so this has no "no flag" arm: what differs is
+   *  only what the help line can honestly promise. */
+  jsonFor: string,
 ): Command.Command.Config {
   const endpoint = opts.endpoint.flags ?? {};
-  const added: Command.Command.Config = summarised
-    ? { ...endpoint, [JSON_FLAG]: jsonFlag }
-    : endpoint;
+  // The spread below puts this face's `--json` on the command, so a host flag of
+  // the same name could only be LOST to it — the later key wins, and `resolve`
+  // would be handed this boolean under the host's own spelling. That is the same
+  // silent overwrite the clash check below exists to prevent, so it is refused
+  // first, where the two records first meet.
+  if (Object.hasOwn(endpoint, JSON_FLAG)) {
+    throw new SurfaceCliBuildError(
+      `surface-cli: "${name}": the endpoint flags declare "${JSON_FLAG}", which this face puts on every command as --${JSON_FLAG}. Rename the endpoint flag.`,
+    );
+  }
+  const added: Command.Command.Config = {
+    ...endpoint,
+    [JSON_FLAG]: jsonFlag(jsonFor),
+  };
   const clash = Object.keys(added).filter((key) => Object.hasOwn(own, key));
   if (clash.length > 0) {
     throw new SurfaceCliBuildError(
@@ -1165,16 +1224,20 @@ function runVerb<F extends FlagRecord, R>(
     // BOTH arms read `verb.sibling`, which is the one holder of that fact:
     // `callableVerbs(sibling, …)` stamps it on every verb it mints, so the scope
     // this verb was built in carried nothing the verb does not.
-    const output = yield* withConnection(opts, values, (bundle, where) =>
-      verb.source === "bespoke"
-        ? Effect.flatMap(
-            declaredOn(opts, bundle, where, verb.sibling),
-            (client) => verb.call(client, decoded),
-          )
-        : Effect.flatMap(
-            surfaceOf(opts, bundle, where, verb.sibling),
-            (client) => verb.call(client, encoded),
-          ),
+    const output = yield* withConnection(
+      opts,
+      values,
+      { mutates: verb.mutates },
+      (bundle, where) =>
+        verb.source === "bespoke"
+          ? Effect.flatMap(
+              declaredOn(opts, bundle, where, verb.sibling),
+              (client) => verb.call(client, decoded),
+            )
+          : Effect.flatMap(
+              surfaceOf(opts, bundle, where, verb.sibling),
+              (client) => verb.call(client, encoded),
+            ),
     );
     // The author's renderer, unless `--json` asked for the answer whole —
     // `io.ts` owns that branch, and NOTHING here asks what stdout is attached
@@ -1345,17 +1408,22 @@ function readerCommands<F extends FlagRecord, R>(
   commands.push(
     Command.make(
       "get",
-      mergeConfig(opts, "get", {
-        member: memberArgument("member", [...table.keys()]),
-        arg: Argument.String("arg").pipe(
-          Argument.withDescription(
-            "a collection's key, or a stream's or event's input",
+      mergeConfig(
+        opts,
+        "get",
+        {
+          member: memberArgument("member", [...table.keys()]),
+          arg: Argument.String("arg").pipe(
+            Argument.withDescription(
+              "a collection's key, or a stream's or event's input",
+            ),
+            Argument.optional,
+            Argument.map(Option.getOrUndefined),
           ),
-          Argument.optional,
-          Argument.map(Option.getOrUndefined),
-        ),
-        ...(streams ? { follow: followFlag } : {}),
-      }),
+          ...(streams ? { follow: followFlag } : {}),
+        },
+        JSON_ANYWAY,
+      ),
       (values: Record<string, unknown>) => runGet(opts, scope, values),
     ).pipe(
       Command.withDescription(
@@ -1379,13 +1447,18 @@ function readerCommands<F extends FlagRecord, R>(
     commands.push(
       Command.make(
         reader.name,
-        mergeConfig(opts, reader.name, {
-          member: memberArgument(
-            "collection",
-            eligible.map((c) => c.name),
-          ),
-          ...(reader.always || !streams ? {} : { follow: followFlag }),
-        }),
+        mergeConfig(
+          opts,
+          reader.name,
+          {
+            member: memberArgument(
+              "collection",
+              eligible.map((c) => c.name),
+            ),
+            ...(reader.always || !streams ? {} : { follow: followFlag }),
+          },
+          JSON_ANYWAY,
+        ),
         (values: Record<string, unknown>) =>
           runCollectionRead(opts, scope, values, reader),
       ).pipe(
@@ -1448,26 +1521,36 @@ function runGet<F extends FlagRecord, R>(
     // opened like every other member.
     if (member.kind === "collection" && !follow) {
       const key = yield* collectionKey(opts, member, raw);
-      return yield* withConnection(opts, values, (bundle, where) =>
-        Effect.flatMap(
-          surfaceOf(opts, bundle, where, scope.sibling),
-          (client) =>
-            readCollectionItem(opts.info.name, where, client, member, key),
-        ),
+      return yield* withConnection(
+        opts,
+        values,
+        READER_REQUEST,
+        (bundle, where) =>
+          Effect.flatMap(
+            surfaceOf(opts, bundle, where, scope.sibling),
+            (client) =>
+              readCollectionItem(opts.info.name, where, client, member, key),
+          ),
       );
     }
 
     // Every other read is the same three lines with a different `get` argument,
     // so the arms decide only WHAT to call it with and the tail is shared.
     const input = yield* getArgument(opts, member, raw, follow);
-    return yield* withConnection(opts, values, (bundle, where) =>
-      Effect.flatMap(surfaceOf(opts, bundle, where, scope.sibling), (client) =>
-        readStream(
-          memberStream(client, member.name, "get", input),
-          follow,
-          member.name,
+    return yield* withConnection(
+      opts,
+      values,
+      READER_REQUEST,
+      (bundle, where) =>
+        Effect.flatMap(
+          surfaceOf(opts, bundle, where, scope.sibling),
+          (client) =>
+            readStream(
+              memberStream(client, member.name, "get", input),
+              follow,
+              member.name,
+            ),
         ),
-      ),
     );
   });
 }
@@ -1613,7 +1696,7 @@ function runCollectionRead<F extends FlagRecord, R>(
       (r) => r.kind === "collection" && reader.eligible(r),
       reader.wanted,
     );
-    yield* withConnection(opts, values, (bundle, where) =>
+    yield* withConnection(opts, values, READER_REQUEST, (bundle, where) =>
       Effect.flatMap(surfaceOf(opts, bundle, where, scope.sibling), (client) =>
         readStream(
           memberStream(client, member.name, reader.verb, undefined),
@@ -1914,13 +1997,9 @@ function listCommand<F extends FlagRecord, R>(
     // help line says so, so the flag is accepted rather than quietly promising
     // something it does not do.
     //
-    // And it takes `--json`, which it once had and lost. It lost it because the
-    // name meant the whole INPUT on every verb and an OUTPUT FORMAT here — two
-    // meanings across one mounted set, so the second was withdrawn rather than
-    // left to be guessed at. The input hatch is `--input` now (`./flags.ts`),
-    // which gives the name back to the answer: `--json` is one thing on `list`,
-    // on every verb with a renderer, and on any command this face grows.
-    mergeConfig(opts, "list", {}, true),
+    // `--json` asks for the data where its default answer is the table, so this
+    // is the one command whose flag replaces a layout rather than a summary.
+    mergeConfig(opts, "list", {}, JSON_FOR_TABLE),
     // A THUNK OVER THE PARSED VALUES, so the table is built by the one command
     // that writes it and the flag it was asked with reaches the same `present`
     // every verb goes through — the aligned table by default, the JSON when
@@ -1968,6 +2047,10 @@ function alignedTable(value: unknown): string {
 // argument, in near-identical prose and a different signature from the MCP
 // face's, until the concept moved to where the shape lives.
 
+/** What to tell a host about a READER: `get`, `keys` and `watch` cannot change
+ *  anything on the far side, so they say so once, here. */
+const READER_REQUEST: EndpointRequest = { mutates: false };
+
 /** Dial, run, release — in that order, whatever happens in the middle.
  *
  *  `acquireRelease` is what makes the release survive an INTERRUPTION: a Ctrl-C
@@ -1985,6 +2068,8 @@ function alignedTable(value: unknown): string {
 function withConnection<F extends FlagRecord, R, A>(
   opts: FaceContext<F, R>,
   values: Record<string, unknown>,
+  /** What the command does, for a host whose endpoint choice depends on it. */
+  request: EndpointRequest,
   /** Whatever the command does with the live client. Its failure travels to
    *  `classify` untouched — including one that is about the ENDPOINT rather than
    *  about the verb (a member that opened and closed with no snapshot frame),
@@ -2004,8 +2089,10 @@ function withConnection<F extends FlagRecord, R, A>(
   ) => Effect.Effect<A, unknown, Stdio.Stdio>,
 ): Effect.Effect<A, unknown, Stdio.Stdio | R> {
   const resolved = Effect.catchCause(
-    Effect.suspend(() => opts.endpoint.resolve(values as FlagValues<F>)),
-    (cause) =>
+    Effect.suspend(() =>
+      opts.endpoint.resolve(values as FlagValues<F>, request),
+    ),
+    (cause) => {
       // An INTERRUPT passes through untouched. `catchCause` catches failures,
       // defects AND interruptions, and `resolve` is an Effect precisely so a host
       // can do real work in it (stat a socket, read a runtime dir) — so a Ctrl-C
@@ -2013,11 +2100,20 @@ function withConnection<F extends FlagRecord, R, A>(
       // exit 3, instead of the 130 the matrix publishes. 130 is Effect's own
       // teardown reading an interrupts-only cause; the way to keep it is to hand
       // that cause straight back.
-      Cause.hasInterruptsOnly(cause)
-        ? Effect.failCause(cause)
-        : Effect.fail(
-            unresolvable(opts.info.name, messageOf(Cause.squash(cause))),
-          ),
+      if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause);
+      const failure = Cause.squash(cause);
+      // The command at fault, or nothing to dial — the host's OWN distinction,
+      // and the only two answers a resolution can give. `EndpointUsage` is the
+      // host saying the command line was wrong (a write that named no server),
+      // so it is exit 2 and the host's sentence goes out under the binary's
+      // name, like every other usage arm. Anything else — a typed failure, a
+      // bare throw — is exit 3: there is no surface to reach.
+      return Effect.fail(
+        isEndpointUsage(failure)
+          ? usage(opts.info.name, failure.why)
+          : unresolvable(opts.info.name, messageOf(failure)),
+      );
+    },
   );
   return Effect.flatMap(resolved, ({ where, open }) =>
     Effect.scoped(
