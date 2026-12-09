@@ -150,7 +150,7 @@ const line = (binary: string, message: string): string =>
   `${binary}: ${message}\n`;
 
 /** A usage error — the request never left this process (exit 2). The argument
- *  did not decode, the `--json` payload was not JSON, the member named nothing.
+ *  did not decode, the `--input` payload was not JSON, the member named nothing.
  *
  *  Its own code, distinct from a refusal's, because only one of the two means
  *  the far side answered. A loop that retries a refusal must not retry a typo. */

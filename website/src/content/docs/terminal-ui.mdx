@@ -158,9 +158,8 @@ Details worth knowing before you script it:
 
 `kolu surface <verb> …` spells the [same tool table `kolu mcp` serves a coding
 agent](/mcp) as command-line verbs, projected by
-[`@kolu/surface-cli`](/surface/expose-to-cli). `screen_text` is a verb,
-`lifecycle_create` is a verb, and `list` prints the whole verb table. `list`
-dials nothing, so a dead endpoint still lists.
+[`@kolu/surface-cli`](/surface/expose-to-cli). Every tool is a verb, and `list`
+prints the whole table. `list` dials nothing, so a dead endpoint still lists.
 
 ```sh
 kolu surface screen_text "$id" --tail 20
@@ -169,9 +168,10 @@ kolu surface lifecycle_create --input '{"placement":{"kind":"toplevel"},"run":"c
 
 - A verb's whole input can ride one flag: `--input '{…}'`, or `--input -` from
   stdin. `lifecycle_create` with its placement usually wants it.
-- `--json` is strictly an output answer here, on every verb including `list`.
+- `--json` is an output answer only, and every command takes it: a verb,
+  `list`, and the readers.
 - The member readers `get` and `keys` read the same live views (`terminals`,
-  `urgency`, …). Each has a `--follow` form that streams ndjson.
+  `urgency`, …); each has a `--follow` form streaming ndjson.
 - `kolu surface --help` groups the verbs by what a supervisor does with them.
 - The shared endpoint flags apply unchanged: `--socket`, `--state-root`,
   `--host`, on either side of the verb.

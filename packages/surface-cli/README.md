@@ -60,11 +60,12 @@ otherwise. Fail with `EndpointUsage` and the resolution refuses the COMMAND — 
 write that named no server — as a usage error, exit `2`. Any other failure is
 exit `3`, "no endpoint to dial".
 
-Two flags are this face's own, one per direction: `--input '{…}'` (or `--input -`)
-carries the whole input where the field flags would, and `--json` asks for the
-whole answer where a host's renderer would have summarised it. **The flag is the
-only thing that decides the answer's shape** — what stdout happens to be attached
-to decides nothing.
+Two flags: `--input '{…}'` (or `--input -`) carries a verb's whole input where
+the field flags would, and `--json` asks for the answer as JSON. Every command
+takes `--json` — a verb, `list`, and the readers — so a script can pass it to
+whatever it drives, and each command's own `--help` says what it replaces.
+**The flag is the only thing that decides the answer's shape** — what stdout
+happens to be attached to decides nothing.
 
 ## The help page
 

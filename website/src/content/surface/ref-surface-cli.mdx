@@ -127,8 +127,7 @@ when the dial fails, when there is no connection left to ask. A separate
 
 - `values` being typed from `flags` makes renaming a flag a compile error here,
   rather than an `undefined` your app dials.
-- `request.mutates` is the command's own answer, known before anything is
-  dialled: a reader is always false, a verb is its own `mutates`. See
+- `request` says what is about to run, before anything is dialled. See
   [`EndpointRequest`](#endpointrequest).
 - `where` names the endpoint in the app's own words.
 - `open()` dials it, returning `{ client, dispose }`. `open` rejecting is the
@@ -147,9 +146,8 @@ when the dial fails, when there is no connection left to ask. A separate
   `$APP_SOCKET`, no runtime dir, nothing to dial") fails it. That failure, or a
   throw out of it, is exit `3`: the same arm as a failed dial, rather than a
   defect exiting on the runtime's default.
-- Fail it with an [`EndpointUsage`](#endpointusage) instead, and the resolution
-  refuses the COMMAND: your `why` goes out under the binary's name and the code
-  is `2`, because no endpoint would have made that command line right.
+- Fail it with [`EndpointUsage`](#endpointusage) instead, and the resolution
+  refuses the command itself: exit `2`.
 - A host whose flags sit on its own parent reads them from the parent's context
   here.
 - Why: [A face offers only what it can do](/surface/reactive-honesty#a-face-offers-only-what-it-can-do).
@@ -377,9 +375,13 @@ JSON.
 - `--input` is an alternative to the field flags, never a supplement. Passing
   both is a usage error naming them, rather than a silent precedence nobody can
   see.
-- `--json` on any command asks for its full JSON output instead of the summary a
-  renderer would print. One name cannot mean the input on the way in and the
-  output on the way out.
+- `--json` asks for the answer as JSON, and every command accepts it: a verb, a
+  reader (`get`, `keys`, `watch`) and `list`.
+- What it replaces is per command, and that command's own `--help` says which: a
+  renderer's one-line summary, the `list` table, or nothing at all. A verb with
+  no renderer, and every reader, print JSON either way; the flag is accepted
+  there so a script can pass it to any command.
+- One name cannot mean the input on the way in and the output on the way out.
 
 <Aside type="note" title="Input is validated locally, before the round trip">
   The assembled input is decoded against the verb's own schema in your process,

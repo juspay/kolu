@@ -67,6 +67,9 @@
  * | collection exposed `"resource"` | `get <member> <key> [--follow]` · `keys <member> [--follow]` · `watch <member>` |
  * | always | `list` — this face's `tools/list`, answered from the projection rather than from a server |
  *
+ * Every command in that table also takes `--json` ({@link JSON_FLAG}); where the
+ * answer is JSON anyway the flag changes nothing, and its `--help` line says so.
+ *
  * ## A ROOTED BUNDLE, with the sibling key as the first argv word
  *
  * This face takes the same rooted bundle the MCP face does — a bare `core` beside
@@ -97,11 +100,13 @@
  * A host whose transport cannot push declares `endpoint.streaming: false`, and
  * then neither exists at all — see {@link EndpointSeam.streaming}.
  *
- * ## Two flags, two directions, one name each
+ * ## Two flags for two directions
  *
  * `--input` carries the whole INPUT as JSON where the field flags would
- * (`./flags.ts`); `--json` asks for the whole ANSWER as JSON where a renderer
- * would have summarised it ({@link JSON_FLAG}). The flag is the only thing that
+ * (`./flags.ts`), on a verb. `--json` asks for the ANSWER as JSON, on every
+ * command this face mounts: on a verb whose host wrote a renderer it replaces
+ * that one-line summary, on `list` its table, and where the answer is JSON
+ * anyway it changes nothing ({@link JSON_FLAG}). The flag is the only thing that
  * decides the answer's shape — what stdout is attached to decides nothing.
  *
  * ## Two gates, as with MCP
@@ -446,32 +451,52 @@ export type ProjectedCommand<R = Stdio.Stdio> = Command.Command<
   R
 >;
 
-/** The name of the OUTPUT flag — "give me the whole JSON answer, not the
- *  summary".
+/** The name of the OUTPUT flag — "give me the answer as JSON".
  *
  *  It is `--json` because that is what a person reaches for, and it could only
  *  be `--json` once the whole-INPUT escape hatch stopped being (`./flags.ts`'s
  *  {@link INPUT_FLAG}, which carries the argument for the rename). One name, one
  *  meaning, across every command this face mounts.
  *
- *  IT IS THE ONLY THING THAT DECIDES, and that is the change it carries. A
- *  renderer used to apply on a terminal and not through a pipe — `present`
- *  asked `stdoutIsTerminal` — which made the output shape a fact about what the
- *  process happened to be attached to: `capture … | tee` and `capture …` printed
- *  different things, a script's output changed under `script(1)`, and there was
- *  no way to ask for either one on purpose. Now the flag decides and nothing
- *  else does (human, 2026-08-23). What stdout being a terminal still decides is
- *  INDENTATION and nothing more — how a JSON answer is spaced, never which
- *  answer it is. */
+ *  EVERY command accepts it — every verb, `list`, and the readers `get`, `keys`
+ *  and `watch` — so a script can pass it to whatever it drives without asking
+ *  what that command has to put aside. What it puts aside is per command, and
+ *  each command's own `--help` says which: a renderer's one-line summary
+ *  ({@link JSON_FOR_SUMMARY}), the `list` table ({@link JSON_FOR_TABLE}), or
+ *  nothing at all, because a reader and a render-less verb print JSON either way
+ *  ({@link JSON_ANYWAY}).
+ *
+ *  IT IS THE ONLY THING THAT DECIDES the answer's shape. A renderer used to
+ *  apply on a terminal and not through a pipe — `present` asked
+ *  `stdoutIsTerminal` — which made the output shape a fact about what the
+ *  process happened to be attached to: `capture … | tee` and `capture …`
+ *  printed different things, a script's output changed under `script(1)`, and
+ *  there was no way to ask for either one on purpose. Now the flag decides and
+ *  nothing else does (human, 2026-08-23). What stdout being a terminal still
+ *  decides is INDENTATION and nothing more — how a JSON answer is spaced, never
+ *  which answer it is. */
 export const JSON_FLAG = "json";
 
-/** `--json`, spelled once for every command that has a summary to replace. */
-const jsonFlag = Flag.Boolean(JSON_FLAG).pipe(
-  Flag.withDescription(
-    "print the full JSON answer instead of the one-line summary",
-  ),
-  Flag.withDefault(false),
-);
+/** What `--json` replaces on a verb whose host wrote a renderer. */
+const JSON_FOR_SUMMARY =
+  "print the full JSON answer instead of the one-line summary";
+
+/** What `--json` replaces on `list`, whose default answer is its aligned table. */
+const JSON_FOR_TABLE = "print the answer as JSON instead of the table";
+
+/** What `--json` means where the answer is JSON already — a verb with no
+ *  renderer, and every reader. Said on the flag's own line rather than left to
+ *  be worked out, because a flag whose `--help` looks identical on a command
+ *  where it does nothing is a flag that reads as a no-op. */
+const JSON_ANYWAY =
+  "print the answer as JSON, which this command does either way; accepted so a script can always pass it";
+
+/** `--json`, spelled once per command with the sentence that is true THERE. */
+const jsonFlag = (description: string) =>
+  Flag.Boolean(JSON_FLAG).pipe(
+    Flag.withDescription(description),
+    Flag.withDefault(false),
+  );
 
 /** ONE surface of the bundle, projected: which argv word it sits behind (none,
  *  for the core and the bundle-root verbs), what it can call, and what it can
@@ -729,12 +754,13 @@ export function surfaceHelp<
 const OWN_FLAGS: ReadonlyArray<HelpFlag> = [
   {
     spelling: `--${JSON_FLAG}`,
-    description: "print the full JSON answer instead of the one-line summary",
+    description:
+      "print the answer as JSON where a command would print a summary or a table; accepted by every command",
   },
   {
     spelling: `--${INPUT_FLAG} <json>`,
     description:
-      "the whole input as one JSON object (`-` reads it from stdin), instead of the field flags",
+      "on a verb: the whole input as one JSON object (`-` reads it from stdin), instead of the field flags",
   },
 ];
 
@@ -1022,7 +1048,14 @@ function verbCommand<F extends FlagRecord, R>(
 ): ProjectedCommand<Stdio.Stdio | R> {
   return Command.make(
     verb.name,
-    mergeConfig(opts, verb.name, verb.projection.config, true),
+    // A verb with a renderer has a summary to put aside; one without prints
+    // JSON whatever the flag says, and its help line says so.
+    mergeConfig(
+      opts,
+      verb.name,
+      verb.projection.config,
+      verb.annotation.render === undefined ? JSON_ANYWAY : JSON_FOR_SUMMARY,
+    ),
     (values: Record<string, unknown>) => runVerb(opts, verb, values),
   ).pipe(Command.withDescription(blurb(verb))) as ProjectedCommand<
     Stdio.Stdio | R
@@ -1095,17 +1128,16 @@ function mergeConfig<F extends FlagRecord, R>(
   opts: FaceContext<F, R>,
   name: string,
   own: Command.Command.Config,
-  /** Does this command have a SUMMARY that `--json` could replace? Verbs do
-   *  (a `render` annotation) and so does `list` (its aligned table); a reader
-   *  does not — it writes the data frame and nothing else — so it takes no
-   *  `--json`, rather than one whose help line would promise a switch between
-   *  two things it does not have. */
-  summarised = false,
+  /** What `--json` replaces on THIS command — one of the three sentences above.
+   *  Every command takes the flag, so this has no "no flag" arm: what differs is
+   *  only what the help line can honestly promise. */
+  jsonFor: string,
 ): Command.Command.Config {
   const endpoint = opts.endpoint.flags ?? {};
-  const added: Command.Command.Config = summarised
-    ? { ...endpoint, [JSON_FLAG]: jsonFlag }
-    : endpoint;
+  const added: Command.Command.Config = {
+    ...endpoint,
+    [JSON_FLAG]: jsonFlag(jsonFor),
+  };
   const clash = Object.keys(added).filter((key) => Object.hasOwn(own, key));
   if (clash.length > 0) {
     throw new SurfaceCliBuildError(
@@ -1366,17 +1398,22 @@ function readerCommands<F extends FlagRecord, R>(
   commands.push(
     Command.make(
       "get",
-      mergeConfig(opts, "get", {
-        member: memberArgument("member", [...table.keys()]),
-        arg: Argument.String("arg").pipe(
-          Argument.withDescription(
-            "a collection's key, or a stream's or event's input",
+      mergeConfig(
+        opts,
+        "get",
+        {
+          member: memberArgument("member", [...table.keys()]),
+          arg: Argument.String("arg").pipe(
+            Argument.withDescription(
+              "a collection's key, or a stream's or event's input",
+            ),
+            Argument.optional,
+            Argument.map(Option.getOrUndefined),
           ),
-          Argument.optional,
-          Argument.map(Option.getOrUndefined),
-        ),
-        ...(streams ? { follow: followFlag } : {}),
-      }),
+          ...(streams ? { follow: followFlag } : {}),
+        },
+        JSON_ANYWAY,
+      ),
       (values: Record<string, unknown>) => runGet(opts, scope, values),
     ).pipe(
       Command.withDescription(
@@ -1400,13 +1437,18 @@ function readerCommands<F extends FlagRecord, R>(
     commands.push(
       Command.make(
         reader.name,
-        mergeConfig(opts, reader.name, {
-          member: memberArgument(
-            "collection",
-            eligible.map((c) => c.name),
-          ),
-          ...(reader.always || !streams ? {} : { follow: followFlag }),
-        }),
+        mergeConfig(
+          opts,
+          reader.name,
+          {
+            member: memberArgument(
+              "collection",
+              eligible.map((c) => c.name),
+            ),
+            ...(reader.always || !streams ? {} : { follow: followFlag }),
+          },
+          JSON_ANYWAY,
+        ),
         (values: Record<string, unknown>) =>
           runCollectionRead(opts, scope, values, reader),
       ).pipe(
@@ -1945,13 +1987,9 @@ function listCommand<F extends FlagRecord, R>(
     // help line says so, so the flag is accepted rather than quietly promising
     // something it does not do.
     //
-    // And it takes `--json`, which it once had and lost. It lost it because the
-    // name meant the whole INPUT on every verb and an OUTPUT FORMAT here — two
-    // meanings across one mounted set, so the second was withdrawn rather than
-    // left to be guessed at. The input hatch is `--input` now (`./flags.ts`),
-    // which gives the name back to the answer: `--json` is one thing on `list`,
-    // on every verb with a renderer, and on any command this face grows.
-    mergeConfig(opts, "list", {}, true),
+    // `--json` asks for the data where its default answer is the table, so this
+    // is the one command whose flag replaces a layout rather than a summary.
+    mergeConfig(opts, "list", {}, JSON_FOR_TABLE),
     // A THUNK OVER THE PARSED VALUES, so the table is built by the one command
     // that writes it and the flag it was asked with reaches the same `present`
     // every verb goes through — the aligned table by default, the JSON when
