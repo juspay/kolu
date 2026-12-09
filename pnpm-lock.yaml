@@ -848,6 +848,9 @@ importers:
         specifier: workspace:*
         version: link:../xyne
     devDependencies:
+      '@kolu/child':
+        specifier: workspace:*
+        version: link:../../child
       '@kolu/terminal-protocol':
         specifier: workspace:*
         version: link:../../terminal-protocol

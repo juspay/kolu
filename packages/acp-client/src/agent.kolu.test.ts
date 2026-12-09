@@ -221,6 +221,27 @@ test("a cancel that lost the race to a login that landed answers `signed-in`", a
   );
 });
 
+test("the environment a `_meta` corner carries reaches the sign-in child", async () => {
+  // A `terminal` method's command line is run by THIS process, not by the
+  // agent, so anything the command needs in its environment has to ride with
+  // the corner that wrote it. The pinned Claude adapter's logins are exactly
+  // that shape: `process.execPath` is bare node, and a client that dropped the
+  // corner's environment ran the login without the `claude` that adapter
+  // drives (juspay/kolu#2475).
+  await withAgent("signed-out-open-agent.ts", async (agent, events) => {
+    await run(agent.boot);
+    const signing = run(agent.signIn("console-login"));
+    await events.first(
+      (event) =>
+        event._tag === "signIn" &&
+        event.signIn?.kind === "terminal" &&
+        event.signIn.output.includes("the corner's own environment"),
+    );
+    await run(agent.signInInput("a code"));
+    expect(await signing).toBe("signed-in");
+  });
+});
+
 test("a sign-in of a kind nobody here can run is not offered", async () => {
   // A credential box (`env_var`) and a kind no version has defined, beside
   // the one this client can run: only the last is a button that does

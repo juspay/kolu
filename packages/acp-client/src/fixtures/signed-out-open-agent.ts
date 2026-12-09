@@ -77,6 +77,12 @@ const METHODS = [
     _meta: {
       "terminal-auth": {
         command: process.execPath,
+        // THE ENVIRONMENT THE CORNER CARRIES, which the client must hand the
+        // child it spawns: a command line that needs a variable to run is one
+        // the spawn has to be given, and the adapter that wrote the line is
+        // the only end that knows which (juspay/kolu#2475). Printed below, so
+        // a test can see that it arrived.
+        env: { OLAI_TEST_SIGN_IN_MARK: "the corner's own environment" },
         args: [
           "-e",
           // The SIGTERM handler is armed BEFORE the URL goes out: a pipe write
@@ -88,6 +94,7 @@ const METHODS = [
             ? "process.on('SIGTERM', () => { process.stdout.write('\\nsigned in\\n'); process.exit(0); });"
             : "") +
             "process.stdout.write('visit https://example.invalid/oauth\\nPaste code here if prompted > ');" +
+            "process.stdout.write('[' + (process.env.OLAI_TEST_SIGN_IN_MARK ?? '') + ']\\n');" +
             "process.stdin.setEncoding('utf8');" +
             "process.stdin.once('data', () => { process.stdout.write('\\nsigned in\\n'); process.exit(0); });",
         ],
