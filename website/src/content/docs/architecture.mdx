@@ -509,12 +509,12 @@ out. The map:
 | `port-forward` | Hides ssh forward lifetime and local binding: one dedicated ssh connection per forward, so a forward dies with the process that opened it. | nothing in kolu |
 | `xterm-kit` | Hides xterm.js's hazards (pinned internals, scrollback surgery, write buffering, mirror anchoring, box-to-grid sizing) behind a runtime-neutral core and a `/solid` adapter. | `url-shape` |
 | `terminal-snapshot` | Turns a screen plus a theme into backend-free drawing instructions, so the browser's copy-screenshot and `kolu screenshot` draw the same picture. | `html-escape` |
-| `acp` | The [Agent Client Protocol](https://agentclientprotocol.com) vocabulary, and the pure projections over its payloads. | `effect`, the SDK |
+| `acp` | The [Agent Client Protocol](https://agentclientprotocol.com) vocabulary and pure projections over its payloads. | `effect`, the SDK |
 | `child` | A subprocess as one socket: spawn, drained pipes, a kill with a grace period. | nothing |
 | `acp-client` | One agent process speaking that protocol: handshake, sessions, turns, sign-in, typed events out. | `acp`, `child` |
-| `acp-harness` | One conversation on that client: turns, the rows you read, the state a panel draws. | `acp`, `acp-client` |
+| `acp-harness` | One conversation on that client: turns, rows you read, state a panel draws. | `acp`, `acp-client` |
 | `acp-claude` | The Claude Code leg, its model table, and the pinned adapter. | `acp` |
-| agent and forge leaves | One package per agent (`claude-code`, `codex`, `grok`, `opencode`, `pi`, `xyne`, `omp`, `antigravity`), each with its vocabulary and detection adapter. `github` sits behind `anyforge`; `git` covers git. | `anyagent`, the agent-agnostic kernel; `kolu-agents` lists them |
+| agent and forge leaves | One package per agent (`claude-code`, `codex`, `grok`, `opencode`, `devin`, `pi`, `xyne`, `omp`, `antigravity`), each with vocabulary and detection adapter. `github` sits behind `anyforge`; `git` covers git. | `anyagent`, the agent-agnostic kernel; `kolu-agents` lists them |
 | `agent-distro` | kolu's contract with [agent-distro](https://github.com/juspay/agent-distro): the Nix half builds each host's agent floor, the TypeScript half reads the bakes, receipts and manifests. | nothing in kolu |
 | shared UI leaves | `theme`, `solid-statepip`, `solid-dockrow` (the whole Dock row), `solid-logtail`, `solid-pierre`, `solid-markdown`, `solid-fileview`, `solid-browser`, `serve-dir`, `artifact-sdk`. | `padi-client`, `theme`; several are shared with drishti and olai |
 | contracts and utilities | `common`, `terminal-vocab`, `terminal-protocol`, `transcript-core`, `transcript-html`, and the zero-dependency leaves `log`, `nonempty`, `shell-quote`, `html-escape`, `byte-units`. | nothing |

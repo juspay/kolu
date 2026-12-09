@@ -14620,6 +14620,42 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "b2217c9869839334254c07491e95df56623102b6"
+    },
+    {
+      "revisionId": "revision-c385898fb61421c70b2e",
+      "scenarioKey": "scenario-32867124309c3cdefa68",
+      "feature": "features/devin.feature",
+      "scenario": "Devin asking a question shows it is awaiting the user",
+      "kind": "scenario",
+      "tags": ["@devin-mock"],
+      "bodyHash": "7badf6af480a810a4cf6e53bbba36d55ffa3656c678188cd06d1578abe84ca3d",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "7007b56e3322df37e5a8908fa245d3ae7ee2f674"
+    },
+    {
+      "revisionId": "revision-8bebdd5d8ea0399ea583",
+      "scenarioKey": "scenario-3aacbc65a2e0c9d7ca66",
+      "feature": "features/devin.feature",
+      "scenario": "Devin running a tool shows tool use",
+      "kind": "scenario",
+      "tags": ["@devin-mock"],
+      "bodyHash": "e61ff0605fa30cf62994212236e053f6ef794b33e68faa3baf66a1f8eb8c2916",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "7007b56e3322df37e5a8908fa245d3ae7ee2f674"
+    },
+    {
+      "revisionId": "revision-5da3589acc6fd62a0b69",
+      "scenarioKey": "scenario-82cc49301f424d1dd106",
+      "feature": "features/devin.feature",
+      "scenario": "Devin state updates from thinking to waiting",
+      "kind": "scenario",
+      "tags": ["@devin-mock"],
+      "bodyHash": "8370f4f815fd4f6b4c042b1a9bd8c8587ed2dbb6e45e982a77950323010303b3",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "7007b56e3322df37e5a8908fa245d3ae7ee2f674"
     }
   ]
 }

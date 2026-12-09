@@ -1,6 +1,6 @@
 ---
 title: Agent Detection
-description: "How kolu recognizes Claude Code, Codex, Grok, OpenCode, Pi, Xyne, Oh My Pi and Antigravity CLI, and reads each one's state from disk and from its own reports."
+description: "How kolu recognizes Claude Code, Codex, Grok, OpenCode, Pi, Xyne, Oh My Pi, Antigravity CLI and Devin, and reads each one's state."
 order: 80
 section: Agents
 koluHero:
@@ -27,6 +27,7 @@ tile, dock row and minimap light up, whether the agent came from
 | [Codex](https://github.com/openai/codex) | `codex` |
 | [Grok Build](https://x.ai/news/grok-build-cli) | `grok` |
 | [OpenCode](https://github.com/anomalyco/opencode) | `opencode` |
+| [Devin](https://docs.devin.ai/cli) | `devin` |
 | [Pi](https://github.com/earendil-works/pi-mono) | `pi` |
 | [Xyne](https://github.com/xynehq/xyne-cli) | `xyne` |
 | [Oh My Pi](https://github.com/can1357/oh-my-pi) | `omp` |
@@ -64,9 +65,9 @@ shows up, is on [notifications](/notifications).
   </svg>
 </figure>
 
-Some states cannot come from the session file. A question or a permission gate
-is often not written to disk while it is pending, so most agents say it
-themselves in a [status report](/program-status), which kolu reads on the host.
+Some states cannot come from the session file: a question or permission gate
+is often unwritten while pending, so most agents say it in a
+[status report](/program-status), which kolu reads on the host.
 
 ### Before the first prompt
 
@@ -76,17 +77,16 @@ finished. Between those moments the terminal shows one of three states:
 
 | State | Indicator | Meaning |
 | --- | --- | --- |
-| Starting | the agent's mark, no glow | the program is up and its screen is still being drawn |
-| Ready | the agent's mark, no glow | its screen has settled and nothing has been submitted to it |
-| Working | the agent's mark, working glow | you submitted a prompt and the agent has written nothing yet |
+| Starting | the agent's mark, no glow | the program is up, its screen still drawing |
+| Ready | the agent's mark, no glow | screen settled, nothing submitted yet |
+| Working | the agent's mark, working glow | prompt submitted, nothing written yet |
 
 An agent is ready once it has printed nothing for about five seconds. Starting
-and Ready ask nothing of you, so neither raises a badge, a count or a needs-you
-entry anywhere.
+and Ready raise no badge, count or needs-you entry.
 
-Working starts from the Enter you press. A submit is a typed Enter: a
-newline inside a paste, or <kbd>Alt</kbd> + <kbd>Enter</kbd>, is a line of your input. If the screen
-settles again with nothing written, the agent is Ready once more. The session,
+Working starts from a typed Enter; a
+newline inside a paste, or <kbd>Alt</kbd> + <kbd>Enter</kbd>, is a line of input, not a submit. If the screen
+settles again unwritten, the agent is ready once more. The session,
 once written, replaces all three with the agent's real state.
 
 ## How detection works
@@ -133,24 +133,22 @@ tailed; a SQLite database is queried, with a watch on its write-ahead log for
 live updates. In a shell terminal the shell prints a marker naming each command
 as it runs, part of kolu's [shell integration](/shell-integration).
 
-Two cases need more than that marker. When an agent is the terminal's root
-process, with no shell around it (`kaval-tui create -- codex`), kolu uses the
-command the terminal was spawned with. A nixpkgs-wrapped binary runs as a
-dynamic loader (`ld-linux…`, `ld-musl…`, `ld.so`) with the real program as its
-first argument, so kolu recognizes the program the loader loads, which is how
-`opencode` is found.
+Two cases need more than the marker. An agent that is the terminal's root process, with no
+shell around it (`kaval-tui create -- codex`), is recognized by the command the
+terminal was spawned with. A nixpkgs-wrapped binary runs as a dynamic loader
+(`ld-linux…`, `ld.so`) with the real program as its first argument, so kolu
+recognizes what the loader loads — how `opencode` is found.
 
 ### When several agents share a directory
 
-Claude Code, Grok, Oh My Pi and Antigravity CLI tie a conversation to one
-terminal. Claude Code and Grok record its process id, Oh My Pi writes a
-breadcrumb naming the terminal, and Antigravity CLI keeps a lock file open.
-Codex, OpenCode and Pi record no process id. The only thing on disk linking their
-conversations to a terminal is the working directory, which two agents in one
-repository share.
+Claude Code, Grok, Oh My Pi, Antigravity CLI and Devin tie a conversation to
+one terminal — by process id, breadcrumb, lock file, or a session lock naming
+the agent-server process. Under Devin's daemon process model that process can
+be unrelated to the terminal, and Codex, OpenCode and Pi record no process id
+at all. Then the only on-disk link is the working directory, shared by any two
+agents in one repository.
 
-For those three, kolu treats "most recently updated here" as a shortlist, and
-hands each terminal a conversation no other terminal holds. A terminal keeps it,
+For those cases, kolu treats "most recently updated here" as a shortlist and hands each terminal a conversation no other terminal holds. A terminal keeps it,
 so a second Codex in the same repository cannot take the rows around it. A
 conversation started inside a running agent (its `/new`) looks like someone
 else's, so the tile stays on the previous one until you exit the agent.
@@ -166,8 +164,8 @@ lists what comes back.
 
 kolu finds a Claude session by checking whether
 `~/.claude/sessions/<foreground-pid>.json` exists, then tails its JSONL
-transcript. The tile shows the session's title, model and token count, read from
-the newest assistant message. Claude writes its transcript only with the first
+transcript. The tile shows title, model and token count from the newest
+assistant message. Claude writes its transcript only with the first
 exchange, so an unprompted Claude reads
 [starting, then ready](#before-the-first-prompt).
 
@@ -209,8 +207,8 @@ sessions are detected; `codex exec` runs and sub-agents are not.
 | Awaiting input | Codex's [status report](/program-status) says it is blocked, or every open call is `request_user_input`, `request_permissions` or `request_plugin_install` |
 | Waiting | latest lifecycle event is `task_complete` or `turn_aborted`, even with a tool call still open |
 
-The context count is Codex's own `last_token_usage.input_tokens`, the number its
-`/status` command shows. Codex has no todo list, so a Codex tile shows no task
+The context count is Codex's own `last_token_usage.input_tokens`, what `/status`
+shows. Codex has no todo list, so a Codex tile shows no task
 progress. If an upstream release renames a column detection depends on, no
 thread matches; set `KOLU_CODEX_DB` to pin a known-good database.
 
@@ -229,10 +227,34 @@ thinking, tool use and awaiting you, `turn_ended` for waiting. An open
 blocked, reads as awaiting you even mid-tool.
 
 Resume uses `grok --resume <uuid>`. The flags `--model` and `-m`,
-`--always-approve`, `--no-plan`, `--no-subagents` and `--no-alt-screen` (inline
-TUI instead of the alternate screen) are kept on the **Recent agents** list and
+`--always-approve`, `--no-plan`, `--no-subagents` and `--no-alt-screen` are kept on the **Recent agents** list and
 on resume. Context tokens come from `signals.json` (`contextTokensUsed`), and
 task progress stays empty. Transcript export reads `chat_history.jsonl`.
+
+## Devin
+
+Devin's local interactive CLI is supported. kolu reads `sessions.db` under
+`~/.local/share/devin/cli` (or `DEVIN_SESSIONS_DIR`'s `cli/` child), walking
+the current `main_chain_id` branch of the message forest. Live updates come
+from the write-ahead log. Lockfiles in `session_locks/` name the session's
+live process and win over directory matching; an unreadable or incompatible
+database fails detection loudly.
+
+| State | Read from |
+| --- | --- |
+| Thinking | newest main-chain input is yours, or a tool result is waiting for the model |
+| Tool use | an assistant tool call on the current chain has no result yet |
+| Awaiting input | the unanswered tool is `ask_user_question`, or Devin's [status report](/program-status) says it is blocked |
+| Waiting | newest assistant message finished with `finish_reason: "stop"` |
+
+Resume uses `devin --resume <session-id>`. The flags `--model`,
+`--permission-mode`, `--sandbox`, `--config` and `--process-model` are kept on
+the **Recent agents** list and on resume. The context count is Devin's
+`context_input_tokens`; task progress stays empty. Transcript export reads the
+same chain, pairing tool calls with results.
+
+Cloud sessions, `devin acp`, the daemon, print mode and the experimental
+file session store are not terminal-local and are not claimed.
 
 ## OpenCode
 
@@ -278,9 +300,8 @@ and on resume. Context tokens are the newest assistant message's `input`,
 `cacheRead` and `cacheWrite` added up. The title is the session's `/name`.
 Transcript export reads the same JSONL.
 
-Pi has no todo primitive, so there is no task progress. A `pi --no-session` run
-writes nothing to disk, so there is nothing to bind to, and it never reaches
-**Recent agents**.
+Pi has no todo primitive, so no task progress. A `pi --no-session` run writes
+nothing to bind to and never reaches **Recent agents**.
 
 ### Pi's session-store locations
 
@@ -303,15 +324,15 @@ A process's environment cannot be read on a host that hides it (`/proc` mounted
 `hidepid`), or on macOS, where `ps` redacts even same-user environments. A
 `PI_CODING_AGENT_SESSION_DIR` redirect is then unrecoverable and only the
 default tree is scanned; `--session-dir` flags still resolve. Set
-`KOLU_PI_DIR=<dir>` to force kolu's scan root, whose `sessions` tree is scanned.
+`KOLU_PI_DIR=<dir>` to force kolu's scan root.
 
 ## Oh My Pi
 
 Oh My Pi (`omp`) is a fork of pi with its own storage and a per-terminal
-breadcrumb recording which session file that terminal is using. To find it, kolu
-reads the `omp` process's terminal (`/proc/<pid>/fd/0` on Linux, `ps` on macOS)
-and follows the matching breadcrumb. Two `omp` terminals in one repository each
-show their own conversation.
+breadcrumb recording its session file. kolu reads the `omp` process's terminal
+(`/proc/<pid>/fd/0` on Linux, `ps` on macOS) and follows the matching
+breadcrumb, so two `omp` terminals in one repository each show their own
+conversation.
 
 State comes from tailing that session's JSONL transcript, as with pi. A new
 session's breadcrumb is written before its JSONL exists, because omp writes that
@@ -330,12 +351,11 @@ only when the first reply is done, so until then the terminal reads
 Resume uses `omp --resume` with the transcript's absolute path, which survives a
 moved store. The flags `--model`, `--smol`, `--slow`, `--plan`, `--thinking`,
 `--approval-mode` and `--profile` are kept on the **Recent agents** list and on
-resume. Context tokens are the newest assistant message's `input`, `cacheRead`
-and `cacheWrite` added up. The title is the name you set, or omp's own.
+resume. Context tokens add up as with pi. The title is the name you set, or omp's own.
 
 Task progress is omp's `todo` list, read from the newest `todo` result on the
-conversation's live branch. It is counted the way omp's own `Overall: N/M done`
-line counts it, with a dropped task counted done and a blocked one still open. A
+conversation's live branch. Counted the way omp's own `Overall: N/M done` line
+counts it, with a dropped task counted done and a blocked one still open. A
 resumed or compacted session keeps its list. Transcript export renders the live
 branch.
 
@@ -366,14 +386,13 @@ itself would refuse. Set `KOLU_OMP_DIR=<dir>` to force kolu's own default.
 kolu matches the terminal against the newest transcript under
 `~/.xyne/agent/sessions/<encoded-cwd>/`. Xyne writes one
 `<timestamp>_<uuid>.jsonl` transcript per session, plus a `<name>_summary.json`
-sidecar holding the display title, in a directory named after the transcript's
-working directory with every non-alphanumeric character folded to `-`. That
+title sidecar, in a directory named for the working directory with
+non-alphanumerics folded to `-`. That
 newest transcript is the session `xyne --continue` reopens.
 
 A Xyne terminal always reads waiting, because the transcript carries no live
-phase signal. That does not mean it is your turn. The dock row and the agent
-inspector still show the session title from the sidecar and the last-used model
-from the transcript's newest `model_change` entry. Task progress and context
+phase signal. That does not mean it is your turn. The dock row and inspector
+still show the sidecar's title and the newest `model_change` entry's model. Task progress and context
 tokens stay empty.
 
 Resume uses `xyne --session <uuid>`, including for a terminal restored after a
@@ -385,8 +404,7 @@ freshest assistant row.
 A running `agy` holds its conversation's lock file,
 `~/.gemini/antigravity-cli/presence/<id>.lock`, open. kolu reads which files
 the process holds, so the tile follows that conversation, also after `/clear`.
-A conversation opened by resume or `/resume` shows within about a second, at
-your next prompt at the latest. State comes from the transcript's last line:
+A resumed conversation shows within about a second, at your next prompt at the latest. State comes from the transcript's last line:
 
 | State | Last line |
 | --- | --- |

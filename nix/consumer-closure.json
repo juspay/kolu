@@ -894,6 +894,7 @@
         "kolu-antigravity",
         "kolu-claude-code",
         "kolu-codex",
+        "kolu-devin",
         "kolu-grok",
         "kolu-omp",
         "kolu-opencode",
@@ -1078,6 +1079,19 @@
       "external": {
         "effect": "catalog:",
         "pino": "^10.3.1"
+      }
+    },
+    "kolu-devin": {
+      "dir": "packages/integrations/devin",
+      "vendored": true,
+      "workspace": [
+        "anyagent",
+        "kolu-io",
+        "kolu-shared",
+        "kolu-transcript-core"
+      ],
+      "external": {
+        "effect": "4.1.5"
       }
     },
     "kolu-git": {

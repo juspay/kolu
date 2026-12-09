@@ -55,6 +55,7 @@ was run in a plain terminal.
 | claude-code | `Enter` | `Enter` | **queue** — the running turn finishes first, then the message starts a new one | ran `claude` 2.1.322 |
 | codex | `Enter` | `Enter` | **steer** — the words join the turn that is running | ran `codex-cli` 0.167.1 |
 | opencode | `Enter` | `Enter` | **queue** — the generation completes, then it answers the message | ran `opencode` 2.2.7 |
+| devin | `Enter` | `Enter` | **steer** — the words join the turn that is running; landing sight unmeasured | ran `devin` 3000.16.16, 2026-12-07 |
 | grok | `Enter` | `Enter` | **queue** — "the turn picks up the prompt at its next tool or model step" (its send-now chord CANCELS the turn, so it is deliberately not the recipe) | [docs.x.ai/build/keyboard-shortcuts](https://docs.x.ai/build/keyboard-shortcuts) |
 | pi | `Enter` | `Enter` | **steer** — the line enters pi's "Steering:" pane and is held until the running step (any tool) ENDS, then handed over on its own; a second Enter does nothing | ran `pi` 1.5.2 on a stand-in model, 2026-11-15 |
 | omp | `Enter` | `Enter` | **steer** — "Steering · 1"; taken at once during `bash` (omp backgrounds it), held until an eval cell ends otherwise; a second Enter interrupts the running tool | ran `omp` 18.20.2, 2026-11-15 |
