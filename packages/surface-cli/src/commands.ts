@@ -162,7 +162,7 @@ import { Argument, Command, Flag } from "effect/cli";
 import { match, P } from "ts-pattern";
 import {
   classify,
-  type EndpointUsage,
+  isEndpointUsage,
   type SurfaceCliFailure,
   unreachable,
   unresolvable,
@@ -2040,18 +2040,6 @@ function alignedTable(value: unknown): string {
 /** What to tell a host about a READER: `get`, `keys` and `watch` cannot change
  *  anything on the far side, so they say so once, here. */
 const READER_REQUEST: EndpointRequest = { mutates: false };
-
-/** Did the host refuse the COMMAND, rather than fail to find anything to dial?
- *
- *  Matched on the tag rather than by `instanceof`, the rule this package already
- *  applies to its own failures: a host running its own copy of
- *  `@kolu/surface-cli` mints its `EndpointUsage` from ITS copy of the class, and
- *  an `instanceof` here would call that refusal "no endpoint to dial". */
-const isEndpointUsage = (value: unknown): value is EndpointUsage =>
-  typeof value === "object" &&
-  value !== null &&
-  "_tag" in value &&
-  value._tag === "EndpointUsage";
 
 /** Dial, run, release — in that order, whatever happens in the middle.
  *

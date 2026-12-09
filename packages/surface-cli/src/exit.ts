@@ -193,11 +193,10 @@ export const unresolvable = (
 /** A resolution that finds the COMMAND at fault rather than finding nothing to
  *  dial: "this verb changes something, and you named no endpoint".
  *
- *  Exit 2, not 3: the request never left this process, and no other endpoint
- *  would have made it right — which is the arm a host with a default address
- *  that is safe for a read and not for a write needs. A host raises it from
- *  `resolve`, where it has just been told what the command does
- *  (`EndpointRequest.mutates`).
+ *  Exit 2, not 3: the command line is what has to change — naming the endpoint a
+ *  write must name — and retrying the same words against another endpoint is not
+ *  the answer. That is the arm a host whose default address is safe for a read
+ *  and not for a write needs.
  *
  *  A VALUE carrying only `why`: the face words the line, as it does for every
  *  other usage arm, because only the projection knows the binary's name. Any
@@ -205,6 +204,28 @@ export const unresolvable = (
 export class EndpointUsage extends Data.TaggedError("EndpointUsage")<{
   readonly why: string;
 }> {}
+
+/** Is this a resolution's refusal of the COMMAND — and not some other value that
+ *  happens to share the tag?
+ *
+ *  Matched on the tag rather than by `instanceof`, the rule this module already
+ *  states for {@link isSurfaceCliFailure}: a host running its own copy of
+ *  `@kolu/surface-cli` mints its `EndpointUsage` from ITS copy of the class, and
+ *  an `instanceof` at the consumer would call that refusal "no endpoint to
+ *  dial".
+ *
+ *  `why` must be a string as well, because it is the sentence the face prints: a
+ *  value carrying the tag and nothing else would be written as
+ *  `<binary>: undefined`, so it falls through to the exit-3 arm like any other
+ *  failure instead of becoming a usage error with no reason.
+ *
+ *  Exported for the consumer that has to make this call — `commands.ts`'s
+ *  `withConnection` — and not for the package barrel: a host has no use for it. */
+export function isEndpointUsage(value: unknown): value is EndpointUsage {
+  if (typeof value !== "object" || value === null) return false;
+  if (!("_tag" in value) || value._tag !== "EndpointUsage") return false;
+  return "why" in value && typeof value.why === "string";
+}
 
 /** The verb's DECLARED error (exit 1) — its refusal, as JSON on stderr.
  *

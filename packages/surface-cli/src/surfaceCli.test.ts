@@ -25,7 +25,7 @@ import { Effect, FileSystem, Layer, Path, Sink, Stdio, Terminal } from "effect";
 import { Command } from "effect/cli";
 import { ChildProcessSpawner } from "effect/process";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { EXIT } from "./exit";
+import { EXIT, isEndpointUsage } from "./exit";
 import { fixtureRoot, serveFixture } from "./fixture.testlib";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -658,6 +658,22 @@ describe("a host is told whether the command changes anything before it picks wh
     expect(refused.stderr).toBe(
       "demo: this command changes something; name a socket\n",
     );
+  });
+});
+
+describe("a host's refusal of the command is read by its tag", () => {
+  it("takes a plain object carrying the tag and a `why`, from any copy of the class", () => {
+    // A host mints `EndpointUsage` from ITS copy of this package, so the
+    // consumer cannot ask `instanceof`; it reads the tag. What it will NOT take
+    // is a value carrying the tag and no sentence — that would be printed as
+    // `demo: undefined`, so it falls through to the exit-3 arm like any other
+    // failure.
+    expect(
+      isEndpointUsage({ _tag: "EndpointUsage", why: "name a socket" }),
+    ).toBe(true);
+    expect(isEndpointUsage({ _tag: "EndpointUsage" })).toBe(false);
+    expect(isEndpointUsage({ why: "name a socket" })).toBe(false);
+    expect(isEndpointUsage(new Error("name a socket"))).toBe(false);
   });
 });
 
