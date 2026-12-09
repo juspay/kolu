@@ -50,8 +50,9 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { COMPACTION_OVERRIDES, REMOTE_SIGNALS } from "@kolu/acp-claude";
 import { type Child, childEnvOf, start } from "@kolu/child";
 
-/** The packaged adapter `driving` wraps. */
-const ADAPTER = process.env["KOLU_ACP_ADAPTER"];
+/** The packaged adapter `driving` wraps, or empty where the nix env is not
+ *  there (a bare `vitest`). */
+const ADAPTER = process.env["KOLU_ACP_ADAPTER"] ?? "";
 
 /** What the seat strips from the adapter on every host: the five variables it
  *  reads as "this person is somewhere else", and the four that would override
@@ -72,7 +73,9 @@ const LOGINS: ReadonlyArray<readonly [string, string]> = [
 interface Corner {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
-  readonly env: Readonly<Record<string, string>>;
+  /** Absent on an adapter that advertises a command line and no environment,
+   *  which is the shape this pin shipped before the patch. */
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 /** The first message the child writes that `holds` accepts. No timer: the
@@ -97,7 +100,7 @@ const heard = (
   return promise;
 };
 
-describe.skipIf(ADAPTER === undefined)(
+describe.skipIf(ADAPTER === "")(
   "the login the packaged adapter advertises",
   () => {
     let home = "";
@@ -143,7 +146,7 @@ describe.skipIf(ADAPTER === undefined)(
     };
 
     test("carries the CLI that runs it, and runs it", async () => {
-      const adapter = start(ADAPTER ?? "", [], {
+      const adapter = start(ADAPTER, [], {
         cwd: home,
         // WHAT `driving` SETS, with a `claude` that signs nobody in.
         env: childEnvOf(
@@ -153,7 +156,6 @@ describe.skipIf(ADAPTER === undefined)(
         ),
         stdio: ["pipe", "pipe", "pipe"],
         processGroup: true,
-        drain: { stdout: false, stderr: false },
       });
       try {
         // THE HANDSHAKE, asking for exactly the two things a panel asks for:
@@ -192,35 +194,34 @@ describe.skipIf(ADAPTER === undefined)(
 
         for (const [method, reaches] of LOGINS) {
           const corner = offered.get(method);
+          if (corner === undefined)
+            throw new Error(`the adapter advertised no \`${method}\``);
           // THE FIX'S OWN CLAIM: the corner names the CLI this adapter drives,
           // so the child that runs it does not have to have been started by
           // the same wrapper.
-          expect(corner?.env?.["CLAUDE_CODE_EXECUTABLE"]).toBe(fake);
+          expect(corner.env?.["CLAUDE_CODE_EXECUTABLE"]).toBe(fake);
 
           // THE RUN, with the environment a client builds for it: this
           // process's own, `BROWSER=true` over it (there is no browser on a
           // server), the corner's own last, and the seat's names stripped.
-          const login = start(
-            corner?.command ?? "",
-            [...(corner?.args ?? [])],
-            {
-              cwd: home,
-              env: childEnvOf(
-                process.env,
-                { BROWSER: "true", ...corner?.env },
-                UNSET,
-              ),
-              stdio: ["pipe", "pipe", "pipe"],
-              processGroup: true,
-              drain: { stdout: false, stderr: false },
-            },
-          );
+          const login = start(corner.command, corner.args, {
+            cwd: home,
+            env: childEnvOf(
+              process.env,
+              { BROWSER: "true", ...corner.env },
+              UNSET,
+            ),
+            stdio: ["pipe", "pipe", "pipe"],
+            processGroup: true,
+          });
           // THE CLOSE THE PROCESS MADE ON ITS OWN. The stand-in exits at
           // once, so exit 0 is the login having run to the end — the same
           // "it worked" a panel reads, and the thing a lost
           // `CLAUDE_CODE_EXECUTABLE` cannot do.
           expect((await login.closed).code).toBe(0);
-          expect(asked()).toContain(reaches);
+          expect(asked(), `\`${method}\` never reached the CLI`).toContain(
+            reaches,
+          );
         }
       } finally {
         await adapter.stop();
