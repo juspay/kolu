@@ -33,10 +33,12 @@ products cannot disagree about which adapter is pinned or what its wire means.
   imports by name is recorded in `src/sharedVocabulary.json` and held by
   `src/sharedVocabulary.test.ts`; the leg's own members are recorded where
   `Leg` is declared, in `@kolu/acp`.
-- **The adapter build must keep failing loudly.** Both patches are applied at
+- **The adapter build must keep failing loudly.** Its patches are applied at
   `patch -p1 -F0` over a COMPILED bundle: a pin bump that moves the context has
   to break the build rather than fuzz a hunk into the wrong place. A `patches`
   directory with no `.patch` in it fails the eval, not silently builds green.
+  What each patch is, and the defect it answers, is
+  [`adapter/patches/README.md`](adapter/patches/README.md).
 - **The shim is kolu's own lockfile.** Its `name` and `overrides` (zod's 4.6.7
   over the adapter's 4.6.5 pin) are part of the npm cache key, which is why
   `npmDepsHash` is kolu's value and not olai's, for the same pinned adapter.

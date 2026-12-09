@@ -1,6 +1,6 @@
 # The patches this adapter carries
 
-Three patches apply to the pinned `@agentclientprotocol/claude-agent-acp`
+Four patches apply to the pinned `@agentclientprotocol/claude-agent-acp`
 0.81.2 — to its **compiled** `dist/acp-agent.js`, because npm is the only
 channel the adapter ships through (`../shim/` is the npm shim,
 `../default.nix` the facts kolu's `nix/packages/acp-adapter.nix` builds the
@@ -23,10 +23,11 @@ does one forced line — kolu's shim carries zod's 4.6.7 over the adapter's own
 `npmDepsHash` is kolu's own value for a dependency set that is no longer
 olai's. The added lines still say `olai patch (…)` in their comments:
 that is whose patch it is, and rewriting the attribution would make the two
-copies diverge for nothing. The third, `turn-settles-on-its-folded-prompt`,
-is kolu's own: it was written here, against a defect measured here, and its
-comment says `kolu patch (…)`. olai pins the same adapter, so it very likely
-has the same defect; offering the patch to olai and upstream is a separate
+copies diverge for nothing. The other two,
+`turn-settles-on-its-folded-prompt` and `terminal-auth-carries-its-cli`, are
+kolu's own: they were written here, against defects measured here, and their
+comments say `kolu patch (…)`. olai pins the same adapter, so it very likely
+has the first of them; offering the patches to olai and upstream is a separate
 decision, not made in this directory.
 
 **The first two travel together, and the second one is olai's reader's.** The rule
@@ -101,6 +102,33 @@ with the hunks computed by `diff -u` against the pristine npm extract — one
 generation of hand-numbered hunks failed at `-F0` on the pristine corpus and
 taught where the arithmetic belongs). The reader of both stamps is
 `@kolu/acp-claude`'s `listedIn`, and the panel that draws them is olai's.
+
+## `terminal-auth-carries-its-cli.patch` — the sign-in the adapter advertises can run where it lands
+
+`initialize` offers its two paste-a-code logins as `_meta["terminal-auth"]` =
+`{ command: process.execPath, args, label }` — bare `node`, and no `env`. A
+client runs that command as a child of **its own** process, not of the adapter,
+so the wrapper that started the adapter never runs for the sign-in and every
+variable it set is missing. kolu's `driving` pairs this adapter with a `claude`
+outside the SDK's bundled optional deps, so `--cli` found no native binary and
+the conductor's signed-out panel died on both buttons with "Reinstall
+@anthropic-ai/claude-agent-sdk ... or set CLAUDE_CODE_EXECUTABLE" ([#2475](https://github.com/juspay/kolu/issues/2475)).
+Ordinary chat was fine: the adapter *process* has the variable, the child does
+not.
+
+The patch spreads `env: { CLAUDE_CODE_EXECUTABLE }` into each `terminal-auth`
+corner when — and only when — the adapter process has one. The reader already
+exists: `@kolu/acp-client`'s `terminalAuthIn` merges `_meta["terminal-auth"].env`
+over the method's own `env`, and `childEnvOf` puts the result over the spawn's
+environment, so the fix needed no client change and reaches any ACP client that
+runs the corner rather than only kolu.
+
+Measured by `packages/server/src/conductor/signedOutSpawn.test.ts`: the packaged
+adapter, started with a recording stand-in as `CLAUDE_CODE_EXECUTABLE`, offers
+both methods and each press reaches the stand-in as `auth login --claudeai` /
+`auth login --console`. No fixture can see this class of defect — a fixture
+writes the command line it advertises, so it writes an environment that works
+for itself.
 
 ## Steering, and the hang this pin still has
 
