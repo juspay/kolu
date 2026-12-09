@@ -59,9 +59,7 @@
  * ## What is projected
  *
  * Every command in the table below takes `--json` ({@link JSON_FLAG}) beside
- * whatever else it takes; where the answer is JSON anyway the flag changes
- * nothing, and its `--help` line says so. It is said once, here, rather than on
- * every row.
+ * whatever else it takes. It is said once, here, rather than on every row.
  *
  * | spec member | argv |
  * | --- | --- |
@@ -106,9 +104,7 @@
  *
  * `--input` carries the whole INPUT as JSON where the field flags would
  * (`./flags.ts`), on a verb. `--json` asks for the ANSWER as JSON, on every
- * command this face mounts: on a verb whose host wrote a renderer it replaces
- * that one-line summary, on `list` its table, and where the answer is JSON
- * anyway it changes nothing ({@link JSON_FLAG}). The flag is the only thing that
+ * command this face mounts ({@link JSON_FLAG}). The flag is the only thing that
  * decides the answer's shape — what stdout is attached to decides nothing.
  *
  * ## Two gates, as with MCP
@@ -1115,11 +1111,13 @@ function blurb(verb: CallableVerb): string {
   return verb.mutates ? said : `${said} (read-only)`;
 }
 
-/** Merge the endpoint flags into a command's own config, refusing a collision.
+/** Merge the endpoint flags and `--json` into a command's own config, refusing
+ *  a collision.
  *
- *  A host that declares them on its own parent instead passes none, and this is
- *  the identity — the seam's whole point being that where they live is the
- *  host's call.
+ *  The host declares the endpoint flags, so a host whose flags sit on its own
+ *  parent passes none and gets only `--json` — where they live is its call.
+ *  `jsonFor` is the one thing each command still decides: what its own `--help`
+ *  can promise the flag does.
  *
  *  A bare spread would let one silently overwrite the other — the later key
  *  wins, and a field the user can see on the sibling MCP face simply stops
