@@ -432,8 +432,8 @@ out of time without ever finding out. It also covers your own `resolve`
 refusing, because "nothing to dial" is the same answer one step earlier.
 
 A `resolve` that refuses the COMMAND instead is exit `2`: fail it with
-[`EndpointUsage`](#endpointusage) and no endpoint would have made that command
-line right.
+[`EndpointUsage`](#endpointusage), and what has to change is the command line —
+the same words against another endpoint are still wrong.
 
 - `1` and `2` are the split that matters. A refusal is an answer from the far
   side and a usage error never reached it, so a loop that retries on `1` must
