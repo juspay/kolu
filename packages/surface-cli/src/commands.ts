@@ -1134,6 +1134,16 @@ function mergeConfig<F extends FlagRecord, R>(
   jsonFor: string,
 ): Command.Command.Config {
   const endpoint = opts.endpoint.flags ?? {};
+  // The spread below puts this face's `--json` on the command, so a host flag of
+  // the same name could only be LOST to it — the later key wins, and `resolve`
+  // would be handed this boolean under the host's own spelling. That is the same
+  // silent overwrite the clash check below exists to prevent, so it is refused
+  // first, where the two records first meet.
+  if (Object.hasOwn(endpoint, JSON_FLAG)) {
+    throw new SurfaceCliBuildError(
+      `surface-cli: "${name}": the endpoint flags declare "${JSON_FLAG}", which this face puts on every command as --${JSON_FLAG}. Rename the endpoint flag.`,
+    );
+  }
   const added: Command.Command.Config = {
     ...endpoint,
     [JSON_FLAG]: jsonFlag(jsonFor),

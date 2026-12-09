@@ -223,6 +223,7 @@ function buildTree(override: string): Promise<Run> {
   const script = `
     import { surfaceCommands } from "./src/commands.ts";
     import { EXPOSE, endpointFlags, resolveFixture, surface, VERBS } from "./src/fixture.testlib.ts";
+    import { Flag } from "effect/cli";
     surfaceCommands({
       core: { surface, expose: EXPOSE },
       verbs: VERBS,
@@ -1000,6 +1001,21 @@ describe("the projection refuses a malformed command tree at BUILD time", () => 
     `);
     expect(built.code).not.toBe(0);
     expect(built.stderr).toContain('"get"');
+  });
+
+  it("refuses a host endpoint flag named like this face's `--json`", async () => {
+    // `--json` goes on every command, so the spread in `mergeConfig` could only
+    // lose a host flag of the same name: the face's boolean would land under the
+    // host's spelling and `resolve` would be handed it. Refused, at build.
+    const built = await buildTree(`
+      endpoint: {
+        flags: { json: Flag.Boolean("json") },
+        resolve: () => resolveFixture({ socket: "/tmp/nowhere.sock" }),
+      },
+    `);
+    expect(built.code).not.toBe(0);
+    expect(built.stderr).toContain('"json"');
+    expect(built.stderr).toContain("Rename the endpoint flag");
   });
 
   it("refuses a bespoke verb that would shadow a reader command", async () => {
