@@ -157,6 +157,7 @@ import { Argument, Command, Flag } from "effect/cli";
 import { match, P } from "ts-pattern";
 import {
   classify,
+  type EndpointUsage,
   type SurfaceCliFailure,
   unreachable,
   unresolvable,
@@ -320,6 +321,13 @@ export interface SurfaceCliOptions<
 type FlagRecord = Command.Command.FlagConfig;
 type FlagValues<F extends FlagRecord> = Command.Command.Config.Infer<F>;
 
+/** What is about to run, as far as WHERE to dial may depend on it. */
+export interface EndpointRequest {
+  /** Does the command change anything on the far side? A reader never does;
+   *  a verb answers with its own `mutates`. */
+  readonly mutates: boolean;
+}
+
 /** Where to dial, and how — the one seam this adapter is blind behind.
  *
  *  ONE step, not two, and the shape is the point: `resolve` reads the flags once
@@ -347,7 +355,8 @@ export interface EndpointSeam<F extends FlagRecord = FlagRecord, R = never> {
    *  adds none, and nothing collides. Where the flags live is the host's
    *  decision about its own argv grammar, not this projection's. */
   readonly flags?: F;
-  /** Read the flags, decide WHERE, and hand back both halves of the answer.
+  /** Read the flags, decide WHERE — told what is about to run — and hand back
+   *  both halves of the answer.
    *
    *  An EFFECT, for two reasons that are the same reason: a host whose flags sit
    *  on the PARENT reads them out of the parent's context (`kolu-cli`'s
@@ -356,12 +365,20 @@ export interface EndpointSeam<F extends FlagRecord = FlagRecord, R = never> {
    *  needs somewhere to SAY so. A host with everything in `values` and nothing
    *  to refuse writes `Effect.succeed({ … })`.
    *
-   *  A failure — or a throw — is exit 3, the same arm as a failed dial: there is
-   *  no surface to reach. It is caught here rather than left as a defect on the
-   *  runtime's default, because a path out of the process that never reaches the
-   *  matrix is a matrix that is not true of the binary. */
+   *  `request` is what a host whose default endpoint is safe for a READ and not
+   *  for a WRITE needs. `request.mutates` is the command's own answer, read off
+   *  the expose map or the verb's `mutates`, and it is here before anything is
+   *  dialled — so a host can refuse a write that named no server by failing
+   *  with {@link EndpointUsage}, which reaches the user as exit 2, instead of
+   *  guessing a default address and changing something there.
+   *
+   *  Any other failure — or a throw — is exit 3, the same arm as a failed dial:
+   *  there is no surface to reach. It is caught here rather than left as a
+   *  defect on the runtime's default, because a path out of the process that
+   *  never reaches the matrix is a matrix that is not true of the binary. */
   readonly resolve: (
     values: FlagValues<F>,
+    request: EndpointRequest,
   ) => Effect.Effect<ResolvedEndpoint, unknown, R>;
   /** Can this transport carry a SUBSCRIPTION at all? Default `true`, which is
    *  every duplex link the framework ships (a socket, a websocket, a direct
@@ -1165,16 +1182,20 @@ function runVerb<F extends FlagRecord, R>(
     // BOTH arms read `verb.sibling`, which is the one holder of that fact:
     // `callableVerbs(sibling, …)` stamps it on every verb it mints, so the scope
     // this verb was built in carried nothing the verb does not.
-    const output = yield* withConnection(opts, values, (bundle, where) =>
-      verb.source === "bespoke"
-        ? Effect.flatMap(
-            declaredOn(opts, bundle, where, verb.sibling),
-            (client) => verb.call(client, decoded),
-          )
-        : Effect.flatMap(
-            surfaceOf(opts, bundle, where, verb.sibling),
-            (client) => verb.call(client, encoded),
-          ),
+    const output = yield* withConnection(
+      opts,
+      values,
+      { mutates: verb.mutates },
+      (bundle, where) =>
+        verb.source === "bespoke"
+          ? Effect.flatMap(
+              declaredOn(opts, bundle, where, verb.sibling),
+              (client) => verb.call(client, decoded),
+            )
+          : Effect.flatMap(
+              surfaceOf(opts, bundle, where, verb.sibling),
+              (client) => verb.call(client, encoded),
+            ),
     );
     // The author's renderer, unless `--json` asked for the answer whole —
     // `io.ts` owns that branch, and NOTHING here asks what stdout is attached
@@ -1448,26 +1469,36 @@ function runGet<F extends FlagRecord, R>(
     // opened like every other member.
     if (member.kind === "collection" && !follow) {
       const key = yield* collectionKey(opts, member, raw);
-      return yield* withConnection(opts, values, (bundle, where) =>
-        Effect.flatMap(
-          surfaceOf(opts, bundle, where, scope.sibling),
-          (client) =>
-            readCollectionItem(opts.info.name, where, client, member, key),
-        ),
+      return yield* withConnection(
+        opts,
+        values,
+        READER_REQUEST,
+        (bundle, where) =>
+          Effect.flatMap(
+            surfaceOf(opts, bundle, where, scope.sibling),
+            (client) =>
+              readCollectionItem(opts.info.name, where, client, member, key),
+          ),
       );
     }
 
     // Every other read is the same three lines with a different `get` argument,
     // so the arms decide only WHAT to call it with and the tail is shared.
     const input = yield* getArgument(opts, member, raw, follow);
-    return yield* withConnection(opts, values, (bundle, where) =>
-      Effect.flatMap(surfaceOf(opts, bundle, where, scope.sibling), (client) =>
-        readStream(
-          memberStream(client, member.name, "get", input),
-          follow,
-          member.name,
+    return yield* withConnection(
+      opts,
+      values,
+      READER_REQUEST,
+      (bundle, where) =>
+        Effect.flatMap(
+          surfaceOf(opts, bundle, where, scope.sibling),
+          (client) =>
+            readStream(
+              memberStream(client, member.name, "get", input),
+              follow,
+              member.name,
+            ),
         ),
-      ),
     );
   });
 }
@@ -1613,7 +1644,7 @@ function runCollectionRead<F extends FlagRecord, R>(
       (r) => r.kind === "collection" && reader.eligible(r),
       reader.wanted,
     );
-    yield* withConnection(opts, values, (bundle, where) =>
+    yield* withConnection(opts, values, READER_REQUEST, (bundle, where) =>
       Effect.flatMap(surfaceOf(opts, bundle, where, scope.sibling), (client) =>
         readStream(
           memberStream(client, member.name, reader.verb, undefined),
@@ -1968,6 +1999,22 @@ function alignedTable(value: unknown): string {
 // argument, in near-identical prose and a different signature from the MCP
 // face's, until the concept moved to where the shape lives.
 
+/** What to tell a host about a READER: `get`, `keys` and `watch` cannot change
+ *  anything on the far side, so they say so once, here. */
+const READER_REQUEST: EndpointRequest = { mutates: false };
+
+/** Did the host refuse the COMMAND, rather than fail to find anything to dial?
+ *
+ *  Matched on the tag rather than by `instanceof`, the rule this package already
+ *  applies to its own failures: a host running its own copy of
+ *  `@kolu/surface-cli` mints its `EndpointUsage` from ITS copy of the class, and
+ *  an `instanceof` here would call that refusal "no endpoint to dial". */
+const isEndpointUsage = (value: unknown): value is EndpointUsage =>
+  typeof value === "object" &&
+  value !== null &&
+  "_tag" in value &&
+  value._tag === "EndpointUsage";
+
 /** Dial, run, release — in that order, whatever happens in the middle.
  *
  *  `acquireRelease` is what makes the release survive an INTERRUPTION: a Ctrl-C
@@ -1985,6 +2032,8 @@ function alignedTable(value: unknown): string {
 function withConnection<F extends FlagRecord, R, A>(
   opts: FaceContext<F, R>,
   values: Record<string, unknown>,
+  /** What the command does, for a host whose endpoint choice depends on it. */
+  request: EndpointRequest,
   /** Whatever the command does with the live client. Its failure travels to
    *  `classify` untouched — including one that is about the ENDPOINT rather than
    *  about the verb (a member that opened and closed with no snapshot frame),
@@ -2004,8 +2053,10 @@ function withConnection<F extends FlagRecord, R, A>(
   ) => Effect.Effect<A, unknown, Stdio.Stdio>,
 ): Effect.Effect<A, unknown, Stdio.Stdio | R> {
   const resolved = Effect.catchCause(
-    Effect.suspend(() => opts.endpoint.resolve(values as FlagValues<F>)),
-    (cause) =>
+    Effect.suspend(() =>
+      opts.endpoint.resolve(values as FlagValues<F>, request),
+    ),
+    (cause) => {
       // An INTERRUPT passes through untouched. `catchCause` catches failures,
       // defects AND interruptions, and `resolve` is an Effect precisely so a host
       // can do real work in it (stat a socket, read a runtime dir) — so a Ctrl-C
@@ -2013,11 +2064,20 @@ function withConnection<F extends FlagRecord, R, A>(
       // exit 3, instead of the 130 the matrix publishes. 130 is Effect's own
       // teardown reading an interrupts-only cause; the way to keep it is to hand
       // that cause straight back.
-      Cause.hasInterruptsOnly(cause)
-        ? Effect.failCause(cause)
-        : Effect.fail(
-            unresolvable(opts.info.name, messageOf(Cause.squash(cause))),
-          ),
+      if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause);
+      const failure = Cause.squash(cause);
+      // The command at fault, or nothing to dial — the host's OWN distinction,
+      // and the only two answers a resolution can give. `EndpointUsage` is the
+      // host saying the command line was wrong (a write that named no server),
+      // so it is exit 2 and the host's sentence goes out under the binary's
+      // name, like every other usage arm. Anything else — a typed failure, a
+      // bare throw — is exit 3: there is no surface to reach.
+      return Effect.fail(
+        isEndpointUsage(failure)
+          ? usage(opts.info.name, failure.why)
+          : unresolvable(opts.info.name, messageOf(failure)),
+      );
+    },
   );
   return Effect.flatMap(resolved, ({ where, open }) =>
     Effect.scoped(

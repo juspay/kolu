@@ -46,6 +46,11 @@ with the endpoint's name beside the thunk that opens it:
 - `resolve` returns an `Effect`, so an order that comes up empty has somewhere
   to say so. Fail it and the user gets exit `3` ("no endpoint to dial"), the
   same arm as a failed dial, instead of a crash.
+- `resolve` is told what is about to run. `request.mutates` is false for a read
+  and the verb's own `mutates` otherwise, so a default address that is safe for
+  a read and not for a write can refuse a write that named none: fail with
+  `EndpointUsage` and the user gets exit `2` with your sentence, before anything
+  is dialled.
 - `values` is typed from your own flag record, so renaming a flag is a compile
   error rather than an `undefined` your app dials.
 

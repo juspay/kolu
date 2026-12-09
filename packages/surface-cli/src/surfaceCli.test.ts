@@ -615,6 +615,52 @@ describe("a resolution that refuses reaches the exit matrix", () => {
   }
 });
 
+describe("a host is told whether the command changes anything before it picks where to dial", () => {
+  /** The fixture whose `resolve` refuses a write and dials for a read. */
+  const host = (args: readonly string[], socket: string): Promise<Run> =>
+    run(args, { fixture: "read-or-write", socket });
+
+  it("refuses a MUTATING verb as a usage error, before anything is dialled", async () => {
+    // The dead socket IS the assertion that nothing was dialled: a dial would
+    // have answered exit 3, so only a refusal that never left the process can
+    // come back as exit 2 here.
+    const refused = await host(["proc_kill", "7"], deadSocket);
+    expect(refused.code).toBe(EXIT.usage);
+    expect(refused.stdout).toBe("");
+    // The host's own sentence, under the binary's name — the face words the
+    // line, as it does for every other usage arm.
+    expect(refused.stderr).toBe(
+      "demo: this command changes something; name a socket\n",
+    );
+  });
+
+  it("dials for a verb that declares it changes nothing", async () => {
+    const counted = await host(["proc_count", "--json"], socketPath);
+    expect(counted.code).toBe(EXIT.ok);
+    expect(JSON.parse(counted.stdout)).toMatchObject({ n: expect.any(Number) });
+  });
+
+  it("dials for a reader — a cell, and a collection's keys", async () => {
+    const load = await host(["get", "load"], socketPath);
+    expect(load.code).toBe(EXIT.ok);
+    expect(JSON.parse(load.stdout)).toEqual({ one: 0, five: 0, fifteen: 0 });
+
+    const keys = await host(["keys", "processes"], socketPath);
+    expect(keys.code).toBe(EXIT.ok);
+    expect(JSON.parse(keys.stdout)).toEqual(expect.arrayContaining([42]));
+  });
+
+  it("counts a bespoke verb that says nothing about mutating as mutating", async () => {
+    // The conservative default the whole stack shares: absent is not "read
+    // only", so a host's write guard fires on it.
+    const refused = await host(["poke", "x"], deadSocket);
+    expect(refused.code).toBe(EXIT.usage);
+    expect(refused.stderr).toBe(
+      "demo: this command changes something; name a socket\n",
+    );
+  });
+});
+
 describe("the exit matrix", () => {
   it("0 — the verb did what it was asked", async () => {
     expect((await run(["proc_count"])).code).toBe(EXIT.ok);

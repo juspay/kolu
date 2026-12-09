@@ -190,6 +190,22 @@ export const unresolvable = (
     code: EXIT.unreachable,
   });
 
+/** A resolution that finds the COMMAND at fault rather than finding nothing to
+ *  dial: "this verb changes something, and you named no endpoint".
+ *
+ *  Exit 2, not 3: the request never left this process, and no other endpoint
+ *  would have made it right — which is the arm a host with a default address
+ *  that is safe for a read and not for a write needs. A host raises it from
+ *  `resolve`, where it has just been told what the command does
+ *  (`EndpointRequest.mutates`).
+ *
+ *  A VALUE carrying only `why`: the face words the line, as it does for every
+ *  other usage arm, because only the projection knows the binary's name. Any
+ *  other failure of `resolve`, or a throw, stays {@link unresolvable}'s exit 3. */
+export class EndpointUsage extends Data.TaggedError("EndpointUsage")<{
+  readonly why: string;
+}> {}
+
 /** The verb's DECLARED error (exit 1) — its refusal, as JSON on stderr.
  *
  *  JSON and not prose, and on stderr and not stdout: a refusal is machine-
