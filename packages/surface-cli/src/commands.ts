@@ -58,17 +58,19 @@
  *
  * ## What is projected
  *
+ * Every command in the table below takes `--json` ({@link JSON_FLAG}) beside
+ * whatever else it takes; where the answer is JSON anyway the flag changes
+ * nothing, and its `--help` line says so. It is said once, here, rather than on
+ * every row.
+ *
  * | spec member | argv |
  * | --- | --- |
- * | procedure `ns.verb` exposed `"tool"` | `<toolName(ns,verb)> [--field …] [--input '{…}' \| -] [--json]` |
+ * | procedure `ns.verb` exposed `"tool"` | `<toolName(ns,verb)> [--field …] [--input '{…}' \| -]` |
  * | a bespoke `SurfaceVerb` | `<name> …`, by the same rule over its `input` |
  * | cell exposed `"resource"` | `get <member> [--follow]` |
  * | stream / event exposed `"resource"` | `get <member> [input] [--follow]` |
  * | collection exposed `"resource"` | `get <member> <key> [--follow]` · `keys <member> [--follow]` · `watch <member>` |
  * | always | `list` — this face's `tools/list`, answered from the projection rather than from a server |
- *
- * Every command in that table also takes `--json` ({@link JSON_FLAG}); where the
- * answer is JSON anyway the flag changes nothing, and its `--help` line says so.
  *
  * ## A ROOTED BUNDLE, with the sibling key as the first argv word
  *

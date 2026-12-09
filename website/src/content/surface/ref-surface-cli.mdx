@@ -223,6 +223,9 @@ field, a flag-name collision, a field that cannot be a flag.
 
 ## How a surface member becomes a command
 
+Every command in the table below takes `--json`, beside whatever else it takes.
+What the flag replaces is per command, and its own `--help` says which.
+
 | Surface member | argv |
 | --- | --- |
 | procedure `"<ns>.<verb>"` exposed as a tool | `<ns>_<verb> [--field …]`, the same flat name the MCP face uses, from the same `toolName` |
