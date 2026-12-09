@@ -640,10 +640,17 @@ describe("a host is told whether the command changes anything before it picks wh
     expect(JSON.parse(counted.stdout)).toMatchObject({ n: expect.any(Number) });
   });
 
-  it("dials for a reader — a cell, and a collection's keys", async () => {
+  it("dials for a reader — a cell, a collection item, and a collection's keys", async () => {
     const load = await host(["get", "load"], socketPath);
     expect(load.code).toBe(EXIT.ok);
     expect(JSON.parse(load.stdout)).toEqual({ one: 0, five: 0, fifteen: 0 });
+
+    // The bounded read of ONE item is its own `withConnection` call, so a cell
+    // and a key set cannot see it: this is the case that would catch it being
+    // handed `{ mutates: true }`.
+    const item = await host(["get", "processes", "42"], socketPath);
+    expect(item.code).toBe(EXIT.ok);
+    expect(JSON.parse(item.stdout)).toMatchObject({ command: "node" });
 
     const keys = await host(["keys", "processes"], socketPath);
     expect(keys.code).toBe(EXIT.ok);
