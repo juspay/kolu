@@ -65,7 +65,7 @@ export interface WorkRig {
   readonly errors: Array<unknown>;
 }
 
-export function workRig(): WorkRig {
+export function workRig(fileOverrides: Partial<WorkFiles> = {}): WorkRig {
   const errors: Array<unknown> = [];
   const log = {
     warn: () => {},
@@ -93,6 +93,7 @@ export function workRig(): WorkRig {
       if (files.failMoves) throw new Error(`could not rename ${from}`);
       files.ops.push({ kind: "move", from, to });
     },
+    ...fileOverrides,
   };
   const views = workCodeViewStore({
     records: records<"workCodeViews">(),
