@@ -17,11 +17,15 @@ import { workRig } from "./workRig.testlib.ts";
 /** When every fixture was opened — the clock the tests start at. */
 const started = "2026-11-24T18:00:00.000Z";
 
-/** MOVE THE CLOCK, in seconds from {@link started}: every ending is stamped
- *  with a time this file chose, so "the oldest finished work" is a fact
- *  rather than whichever millisecond the machine happened to run in. */
+/** AN INSTANT THIS FILE CHOSE, seconds after {@link started}. */
+const instant = (seconds: number): string =>
+  new Date(Date.parse(started) + seconds * 1_000).toISOString();
+
+/** MOVE THE CLOCK to one of them: every ending is stamped with a time this
+ *  file chose, so "the oldest finished work" is a fact rather than whichever
+ *  millisecond the machine happened to run in. */
 const clock = (seconds: number): void => {
-  vi.setSystemTime(new Date(Date.parse(started) + seconds * 1_000));
+  vi.setSystemTime(instant(seconds));
 };
 
 const open = (branch: string): Work => {
@@ -43,12 +47,42 @@ const history = (count: number): ReadonlyArray<Work> =>
   Array.from({ length: count }, (_, index) =>
     endWork(open(`done-${index}`), {
       outcome: { kind: "stopped", by: "you" },
-      at: new Date(Date.parse(started) + index * 1_000).toISOString(),
+      at: instant(index),
     }),
   );
 
 const entries = (works: ReadonlyArray<Work>) =>
   Object.fromEntries(works.map((work) => [workIdOf(work.key), work]));
+
+/** THE ARRANGEMENT BOTH LATE-COPY TESTS NEED: a work whose copy is still in
+ *  flight when twenty newer endings push it off the cap — and that copy. */
+const droppedWithItsCopyPending = async () => {
+  const old = open("first");
+  const oldId = workIdOf(old.key);
+  const newer = Array.from({ length: 20 }, (_, index) => open(`next-${index}`));
+  const pending = Promise.withResolvers<WorkFilesKept>();
+  const r = workRig({
+    list: async ({ worktree }) => ({
+      paths: worktree.endsWith("/first") ? [".waterfall/report.md"] : [],
+      more: false,
+    }),
+    keep: () => pending.promise,
+  });
+
+  r.works.load(entries([old, ...newer]), {}, {});
+  clock(1);
+  r.works.stop(oldId, "you");
+  await settle();
+
+  newer.forEach((work, index) => {
+    clock(2 + index);
+    r.works.stop(workIdOf(work.key), "you");
+  });
+  await settle();
+  // THE CAP GOT THERE FIRST, which is the premise both tests act on.
+  expect(r.works.all().some(([id]) => id === oldId)).toBe(false);
+  return { r, oldId, pending };
+};
 
 beforeEach(() => {
   // ONLY `Date` IS FAKED: the store's file operations are drained with real
@@ -99,31 +133,7 @@ describe("finished work retention", () => {
   // work fell off has nowhere to be written. It is also what the fixed clock
   // is for — the twenty-one endings need an order this test chose.
   it("does not resurrect an evicted work if its file copy completes late", async () => {
-    const old = open("first");
-    const oldId = workIdOf(old.key);
-    const newer = Array.from({ length: 20 }, (_, index) =>
-      open(`next-${index}`),
-    );
-    const pending = Promise.withResolvers<WorkFilesKept>();
-    const r = workRig({
-      list: async ({ worktree }) => ({
-        paths: worktree.endsWith("/first") ? [".waterfall/report.md"] : [],
-        more: false,
-      }),
-      keep: () => pending.promise,
-    });
-
-    r.works.load(entries([old, ...newer]), {}, {});
-    clock(1);
-    r.works.stop(oldId, "you");
-    await settle();
-
-    newer.forEach((work, index) => {
-      clock(2 + index);
-      r.works.stop(workIdOf(work.key), "you");
-    });
-    await settle();
-    expect(r.works.all().some(([id]) => id === oldId)).toBe(false);
+    const { r, oldId, pending } = await droppedWithItsCopyPending();
 
     const operationsBeforeCopy = r.files.ops.length;
     const publishedBeforeCopy = r.publishedWorks.length;
@@ -148,31 +158,7 @@ describe("finished work retention", () => {
   });
 
   it("sweeps a dropped work's files when its delayed copy fails", async () => {
-    const old = open("first");
-    const oldId = workIdOf(old.key);
-    const newer = Array.from({ length: 20 }, (_, index) =>
-      open(`next-${index}`),
-    );
-    const pending = Promise.withResolvers<WorkFilesKept>();
-    const r = workRig({
-      list: async ({ worktree }) => ({
-        paths: worktree.endsWith("/first") ? [".waterfall/report.md"] : [],
-        more: false,
-      }),
-      keep: () => pending.promise,
-    });
-
-    r.works.load(entries([old, ...newer]), {}, {});
-    clock(1);
-    r.works.stop(oldId, "you");
-    await settle();
-
-    newer.forEach((work, index) => {
-      clock(2 + index);
-      r.works.stop(workIdOf(work.key), "you");
-    });
-    await settle();
-    expect(r.works.all().some(([id]) => id === oldId)).toBe(false);
+    const { r, oldId, pending } = await droppedWithItsCopyPending();
 
     const operationsBeforeCopy = r.files.ops.length;
     pending.reject(new Error("the folder could not be read"));
@@ -252,7 +238,7 @@ describe("finished work retention", () => {
         draft: "unrecorded",
       }),
       { kind: "merged", head: { kind: "unreported" } },
-      new Date(Date.parse(started) + 2_000).toISOString(),
+      instant(2),
     );
     r.works.save(id, merged);
     await settle();

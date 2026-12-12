@@ -620,43 +620,36 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
       // ending's is left to save, and no directory was made by a copy that
       // never started.
       if (sameEnding() === undefined) return { kind: "moved-on" };
-      if (paths.size > 0) {
-        const result = await deps.workFiles
-          .keep({ ...at, work: workDirOf(id), paths: [...paths] })
-          .then(
-            (done) => ({ kind: "copied", done }) as const,
-            (err: unknown) => ({ kind: "failed", err }) as const,
-          );
-        const current = sameEnding();
-        if (current !== undefined) {
-          if (result.kind === "failed") {
-            setWork(id, keepFailed(current, sentenceOf(result.err), nowIso()));
-          } else {
-            const { done } = result;
-            const copied = keepFiles(current, {
-              files: done.kept,
-              at: nowIso(),
-            });
-            const kept = Option.match(
-              notKeptWhy({ tooBig: done.tooBig, more }),
-              {
-                onNone: () => copied,
-                onSome: (why) => keepFailed(copied, why, nowIso()),
-              },
-            );
-            setWork(id, kept);
-          }
-        } else {
-          // THE WORK MOVED ON WHILE THE COPY RAN — a reopen, a restore, or a
-          // newer ending. Its answer is not this ending's to write, and the
-          // folder it was saved from is not this call's to retire.
-          if (!value.works.has(id)) {
-            // A copy that started before eviction can still create a
-            // directory.
-            forgetGone();
-          }
-          return { kind: "moved-on" };
+      // NOTHING TO COPY: the folder holds no files kolu saw, so there is no
+      // copy to make and the listing's words stand on their own.
+      if (paths.size === 0) return { kind: "ran", unreachable };
+      const result = await deps.workFiles
+        .keep({ ...at, work: workDirOf(id), paths: [...paths] })
+        .then(
+          (done) => ({ kind: "copied", done }) as const,
+          (err: unknown) => ({ kind: "failed", err }) as const,
+        );
+      const current = sameEnding();
+      if (current === undefined) {
+        // THE WORK MOVED ON WHILE THE COPY RAN — a reopen, a restore, or a
+        // newer ending. Its answer is not this ending's to write, and the
+        // folder it was saved from is not this call's to retire.
+        if (!value.works.has(id)) {
+          // A copy that started before eviction can still create a directory.
+          forgetGone();
         }
+        return { kind: "moved-on" };
+      }
+      if (result.kind === "failed") {
+        setWork(id, keepFailed(current, sentenceOf(result.err), nowIso()));
+      } else {
+        const { done } = result;
+        const copied = keepFiles(current, { files: done.kept, at: nowIso() });
+        const kept = Option.match(notKeptWhy({ tooBig: done.tooBig, more }), {
+          onNone: () => copied,
+          onSome: (why) => keepFailed(copied, why, nowIso()),
+        });
+        setWork(id, kept);
       }
     } finally {
       closing.delete(id);
