@@ -5579,6 +5579,55 @@ describe("a work that has ended", () => {
     expect(Object.keys(r.works.value())).not.toContain(oldest);
   });
 
+  it("caps the remembered history before publishing it at startup", async () => {
+    // Fifty-one finished works and one in progress, as the last kolu-server
+    // left them on disk.
+    const done = Array.from({ length: 51 }, (_, index) =>
+      storedWork({
+        key: workKey(`work-${index}`),
+        title: `work ${index}`,
+        state: {
+          kind: "ended",
+          at: `2026-01-02T00:${String(index).padStart(2, "0")}:00.000Z`,
+          outcome: { kind: "stopped", by: "you" },
+          kept: [],
+        },
+      }),
+    );
+    const active = storedWork({ key: workKey("work-51"), title: "work 51" });
+    const r = rig({ works: storedWorks(...done, active) });
+    const keptFinished = done.slice(-20);
+    // THE FILE AND THE WIRE keep the order the file had: the twenty kept,
+    // then the work in progress.
+    const stored = [...keptFinished, active].map((one) => workIdOf(one.key));
+    // THE READER is given the works in progress first, then the finished ones
+    // newest first.
+    const read = [
+      workIdOf(active.key),
+      ...[...keptFinished].reverse().map((one) => workIdOf(one.key)),
+    ];
+
+    // THE CAP RUNS BEFORE ANYTHING IS PUBLISHED, and the smaller record is
+    // written once.
+    expect(r.host.works().map(([id]) => id)).toEqual(read);
+    expect(r.worksPublished().map(({ id }) => id)).toEqual(stored);
+    expect(Object.keys(r.works.value())).toEqual(stored);
+    expect(r.works.writes()).toBe(1);
+    await vi.waitFor(() => {
+      expect(r.files.swept()).toHaveLength(1);
+    });
+    expect(r.files.swept()[0]).toEqual(stored.map(workDirOf));
+
+    // A SECOND START READS ONLY WHAT THE FIRST WROTE: there is nothing to
+    // trim, so there is nothing to write and nothing to sweep.
+    const second = rig({ works: r.works.value() });
+    expect(second.host.works().map(([id]) => id)).toEqual(read);
+    expect(second.worksPublished().map(({ id }) => id)).toEqual(stored);
+    await drained();
+    expect(second.works.writes()).toBe(0);
+    expect(second.files.swept()).toEqual([]);
+  });
+
   it("SAYS SO when the copy could not be made", async () => {
     const r = rig();
     r.files.holds([".waterfall/plan.md"]);
