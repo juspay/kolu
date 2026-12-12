@@ -47,7 +47,7 @@ thing that does it.
 | module | what moves it |
 | --- | --- |
 | `conductor.ts` | the CONVERSATION — the ACP child, the transcript, the restart fence, `publishState`, and the facade that returns `ConductorHost` |
-| `workStore.ts` | the works and their members as ONE value, assigned only through `kolu-work`'s `parseStore`, KEYED BY `WorkId`: idempotent `openFor` (an ended work reopens; an open work kept under its old key answers its branch), join/leave/save, `stop`/`reopen` (refused while another work runs the branch), `rekey` (`kolu-work`'s `rekeyed`, with the Code view, live PR and kept files carried along — never a removal), ending (drop the members and the open questions in the same write → keep files → cap at `FINISHED_KEPT` → sweep), the driver lock, restore, and publish-what-moved (one helper, an equivalence per collection) |
+| `workStore.ts` | the works and their members as ONE value, assigned only through `kolu-work`'s `parseStore`, KEYED BY `WorkId`: idempotent `openFor` (an ended work reopens; an open work kept under its old key answers its branch), join/leave/save, `stop`/`reopen` (refused while another work runs the branch), `rekey` (`kolu-work`'s `rekeyed`, with the Code view, live PR and kept files carried along — never a removal, so the one finished work its own ending can leave over the cap goes at the next ending, start or restore), ordinary ending (drop members and open questions, cap at `FINISHED_KEPT` — sweeping the kept files and forgetting the Code views of what falls off — then keep files without delaying the cap), load and restore (cap before anything is published, and sweep kept files), the driver lock, and publish-what-moved (one helper, an equivalence per collection) |
 | `memberStore.ts` | what kolu knows about each member terminal, by fleet ref — ONE location; the watch's six fields are listed at the write (`members.ts`'s `saved`), because the row carries the model's half too |
 | `members.ts` | pure: what a reading MEANS for a member (`MemberWatchSchema`, `observed`, `spokenTo`) |
 | `observation.ts` | the observation vocabulary alone (`WatchObservation`, `WatchGit`, `WatchPr` with its `WatchPrState` and `WatchEnded`, `BranchWatch` with its `WatchedPr`) — a leaf both rule modules read |
@@ -295,10 +295,13 @@ appending what it observes.
   the one statement of that scope), so **Reopen** on the card — or `work_open`
   on the same key — is the way back.
 - **The end** — the work's open questions are recorded as dropped and its
-  members removed in the same write as the ending; then its files are listed
-  and copied into kolu (`WorkFiles`, implemented by kolu-server), so the plan
-  outlives the worktree, and the history is capped at the twenty most recently
-  finished; what falls off has its kept files deleted.
+  members removed in the same write as the ending, and the history is capped
+  at the twenty most recently finished: a count over the records, so it runs
+  whatever the host does, and what falls off has its kept files deleted and
+  its Code view forgotten. Then its files are listed and copied into kolu
+  (`WorkFiles`, implemented by kolu-server), so the plan outlives the
+  worktree. The same cap runs at startup and on a restore, before anything is
+  published and with the smaller record written once.
 - **The worktree, after a merge** — a work that ended MERGED is tidied once
   its files are safe. The attempt's precondition is `kolu-work`'s
   `tidyMayRun`, and the rule for which CLOSES re-ask is `verdictWaiting`
