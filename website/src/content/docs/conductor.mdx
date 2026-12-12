@@ -65,9 +65,9 @@ The message box never locks. While a turn is running:
 - <kbd>Enter</kbd> queues your message: it waits last in the chat, marked _queued_, and runs when the turn ends. **Stop** cancels the turn; queued messages still run.
 - <kbd>Alt</kbd> + <kbd>Enter</kbd> steers: your words go into the running turn and the Conductor reads them now. The status line shows **↯ Alt+⏎ steers** when you can.
 
-A steer the agent cannot take is queued instead, as is a message with attachments and every message after a queued one.
+A message you queue while kolu's own wake is running is sent when that turn ends, not before: the agent never has your message and kolu's turn at once. A steer the agent cannot take is queued instead, as is a message with attachments and every message after a queued one.
 
-If the agent goes idle leaving a message unanswered for a minute, a line says so. Your next message releases yours; kolu cancels and resends its own wake once nothing else is in flight.
+If the agent goes idle leaving a message unanswered for a minute, a line says so. Your next message releases yours. kolu cancels an unanswered wake of its own, and a message of yours waiting behind it goes once that turn ends.
 
 ## The status line
 
@@ -103,7 +103,7 @@ The Conductor does not sit waiting, on a terminal or on you. It says what it has
 
 An answer of yours wakes it too. Nothing wakes it because time passed, and a terminal in no work never wakes it. So the Conductor can only speak to a member of a work in progress: kolu refuses anything it says to another terminal, and it adopts that terminal into a work first.
 
-A wake is a line starting with **kolu**. News during a turn is held, newest state per terminal, and arrives as one wake when the turn ends. Your own messages are never held.
+A wake is a line starting with **kolu**. News during a turn is held, newest state per terminal, and arrives as one wake when the turn ends. Your own messages are never folded into it: each is a turn of its own.
 
 What wakes cannot tell it:
 
