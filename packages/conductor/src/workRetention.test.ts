@@ -94,6 +94,10 @@ describe("finished work retention", () => {
     expect(r.files.ops.at(-1)).toMatchObject({ kind: "sweep" });
   });
 
+  // THIS GUARDS THE NEW ORDER OF STEPS, NOT A REGRESSION: the ending caps the
+  // history before it lists and copies, so an answer that arrives after its
+  // work fell off has nowhere to be written. It is also what the fixed clock
+  // is for — the twenty-one endings need an order this test chose.
   it("does not resurrect an evicted work if its file copy completes late", async () => {
     const old = open("first");
     const oldId = workIdOf(old.key);
