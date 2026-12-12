@@ -1,26 +1,45 @@
 /**
- * The turns in flight, IN THE ORDER THEY WENT OUT, and the questions anybody
- * asks about them.
+ * The turns in flight, IN THE ORDER THEY WENT OUT — which of them the agent
+ * has, which of them are still WAITING HERE, and the questions anybody asks
+ * about them.
  *
- * There is more than one whenever somebody types while the agent is working: the
- * words go out as a plain prompt, the agent holds them behind the turn it is
- * working on, and until it gets to them there are two turns this process owns
- * and neither has finished.
+ * There is more than one whenever somebody types while the agent is working:
+ * the words go out as a plain prompt, the agent holds them behind the turn it
+ * is working on, and until it gets to them there are two turns this process
+ * owns and neither has finished.
+ *
+ * AND TWO TURNS OF DIFFERENT OPENERS ARE NEVER AT THE AGENT TOGETHER. A turn
+ * this end started has an ending its caller has to act on (`onChange`'s turn
+ * arm), and a turn that goes on the wire the moment the agent is free starts
+ * before that caller has been told — so whatever the caller keeps about its own
+ * turn is stale for the first moments of the other one. A turn therefore WAITS
+ * HERE, unsent, in exactly two cases:
+ *
+ *   - something is already waiting — one at a time, so a queue keeps its order;
+ *   - the turns AT THE AGENT were opened by the OTHER side ({@link Opener}).
+ *
+ * Turns of the same opener go on the wire together, exactly as they always did,
+ * and a turn the agent started by itself is neither opener's and changes
+ * nothing here. A waiting turn goes when every turn ahead of it has ended and
+ * its ending has been reported — the caller asks ({@link Turns.next}) at that
+ * moment and is told ({@link Turns.went}).
  *
  * A SET rather than a slot, and each reader below is the same question asked of
  * it:
  *
  *   - **is the conversation busy** — the composer's `thinking`, and the guard
  *     that refuses to switch conversations out from under a running turn;
- *   - **which one is the agent ON** — the oldest, since prompts are taken in
- *     order. It is what an interruption is aimed at, and what tells a waiting
- *     row from one being worked on ({@link Turn.key});
+ *   - **which one is the agent ON** — the oldest ticket at the agent, since
+ *     prompts are taken in order. It is what an interruption is aimed at, what
+ *     a steer lands in, and what tells a waiting row from one being worked on
+ *     ({@link Turn.key});
+ *   - **which one goes next** — the oldest ticket, when it is waiting here;
  *   - **am I the last one out** — which is what decides whether a turn that
  *     ended may say where the conversation stands. A turn that ends while
  *     another is still going has nothing true left to say about it, and saying
  *     it anyway marks a thinking panel idle;
- *   - **stop all of them** — a person pressing cancel means the things they
- *     have in flight, not the newest of them;
+ *   - **stop all of them** — a person pressing cancel means the things the
+ *     agent has, not the newest of them, and not the ones that never went;
  *   - **take all of them** — a shutdown, which owns every fiber it started.
  *
  * A SLOT answered the first two by comparing identities and the last two by
@@ -38,6 +57,15 @@
  * so a cancel has something to interrupt), and what ending one costs is the
  * caller's too.
  */
+
+/**
+ * WHO OPENED a turn: the person in front of the chat, or the end that runs it —
+ * a Conductor's wake, a product's own reason ({@link Harness.hostTurn}).
+ *
+ * It is the whole of the ordering rule above: two turns are only ever at the
+ * agent together when they are the same one of these.
+ */
+export type Opener = "host" | "person";
 
 /**
  * One turn in flight, as a TICKET rather than as a handle.
@@ -64,6 +92,18 @@ export interface Turn<Payload = undefined> {
    * about this collection and nothing else.
    */
   readonly key: string;
+  /** {@link Opener} — read when this ticket was opened, and never again. */
+  readonly opener: Opener;
+  /**
+   * WAITING HERE: opened, said to the reader, and not yet on the wire.
+   *
+   * It is TRUE from the moment the ticket is opened until the caller sends it
+   * ({@link Turns.went}), and the ticket carries it because the two questions
+   * that are asked of a turn in flight are different ones for a waiting turn:
+   * the agent is not on it, a cancel is not about it, and the ending the caller
+   * owes it is the conversation's rather than a turn's.
+   */
+  waiting: boolean;
   /**
    * Somebody asked THIS turn to stop.
    *
@@ -80,38 +120,102 @@ export interface Turn<Payload = undefined> {
 export class Turns<Payload = undefined> {
   #live = new Set<Turn<Payload>>();
 
-  /** Whether anything is running. */
+  /** Whether anything is running — a turn at the agent, or one waiting here.
+   *  Both are work the conversation is in the middle of. */
   get busy(): boolean {
     return this.#live.size > 0;
   }
 
-  /** How many, for a caller that wants to say it. */
+  /** How many, for a caller that wants to say it. Every ticket, waiting or
+   *  not. */
   get size(): number {
     return this.#live.size;
   }
 
   /**
-   * The OLDEST turn still running, or `null` — the one the agent is working on
-   * now, with everything else behind it.
+   * The OLDEST turn AT THE AGENT, or `null` — the one it is working on now,
+   * with everything else behind it.
    *
    * A `Set` iterates in insertion order, and insertion order is the order these
-   * prompts went on the wire: an agent that holds a mid-turn prompt runs them in
-   * the order it received them, so the oldest ticket is the one being worked on.
+   * prompts were opened: an agent that holds a mid-turn prompt runs them in the
+   * order it received them, so the oldest ticket AT THE AGENT is the one being
+   * worked on. It is what an interruption is aimed at, what a cancel is about,
+   * and what tells a waiting row from one being worked on ({@link Turn.key}).
+   *
+   * A turn WAITING HERE is skipped: the agent has not been given it, so it is
+   * not the one anything may be interrupted in. {@link next} is that one.
    *
    * It is deliberately a read of the set rather than a flag on each ticket — a
-   * flag would be a second copy of the order, kept in step by whoever remembered
-   * to.
+   * flag would be a second copy of the order, kept in step by whoever
+   * remembered to.
    */
   get head(): Turn<Payload> | null {
-    return this.#live.values().next().value ?? null;
+    for (const ticket of this.#live) if (!ticket.waiting) return ticket;
+    return null;
   }
 
-  /** A turn is starting, for the message on `key`. The ticket is the caller's to
-   *  fill a payload into. */
-  open(key: string): Turn<Payload> {
-    const ticket: Turn<Payload> = { payload: null, key, stopped: false };
+  /** THE TURN TO HAND OVER: the OLDEST ticket, when it is waiting here — and
+   *  `null` when the agent already has it, or when there is nothing to send.
+   *
+   * It reads the set rather than {@link head}, because the order is the order
+   * these were opened: once every turn ahead of a waiting one has ended, the
+   * oldest ticket left is the one that goes. */
+  get next(): Turn<Payload> | null {
+    const oldest = this.#live.values().next().value ?? null;
+    return oldest?.waiting ? oldest : null;
+  }
+
+  /** Every ticket WAITING HERE, oldest first — what a conversation that has
+   *  ended owes a message that never went, and nothing else. */
+  waitingTurns(): ReadonlyArray<Turn<Payload>> {
+    return [...this.#live].filter((ticket) => ticket.waiting);
+  }
+
+  /** HOW MANY THE AGENT HAS — the count a question about "another turn in
+   *  flight" is really asking for, since a turn waiting here is not one the
+   *  agent can be in the middle of. */
+  get atAgent(): number {
+    let at = 0;
+    for (const ticket of this.#live) if (!ticket.waiting) at += 1;
+    return at;
+  }
+
+  /**
+   * WOULD A TURN THIS OPENER OPENS WAIT HERE? — asked before there is a ticket,
+   * by a caller deciding whether a gesture can still reach the agent at all.
+   *
+   * The rule, once, for {@link open} and for that caller: something is already
+   * waiting (so this one is behind it), or the turns at the agent were opened
+   * by the other side.
+   */
+  waits(opener: Opener): boolean {
+    for (const ticket of this.#live) {
+      if (ticket.waiting) return true;
+      if (ticket.opener !== opener) return true;
+    }
+    return false;
+  }
+
+  /** A turn is starting, for the message on `key`, opened by `opener`. The
+   *  ticket is the caller's to fill a payload into — and it says, in
+   *  {@link Turn.waiting}, whether this one is waiting here or going out now. */
+  open(key: string, opener: Opener): Turn<Payload> {
+    const ticket: Turn<Payload> = {
+      payload: null,
+      key,
+      opener,
+      waiting: this.waits(opener),
+      stopped: false,
+    };
     this.#live.add(ticket);
     return ticket;
+  }
+
+  /** ... AND IT IS ON THE WIRE: it waited here, and the turns ahead of it have
+   *  ended. Its row's `queued` mark and what the conversation counts as busy
+   *  are the caller's to decide at that moment; this is only the ticket. */
+  went(ticket: Turn<Payload>): void {
+    ticket.waiting = false;
   }
 
   /** ... and it has ended. Answers whether it was the LAST one — which is what
@@ -130,15 +234,21 @@ export class Turns<Payload = undefined> {
   }
 
   /**
-   * Every turn running, MARKED stopped — and answered, so a caller can ask
+   * Every turn AT THE AGENT, MARKED stopped — and answered, so a caller can ask
    * later what became of the ones it was about.
    *
-   * All of them rather than the newest: `session/cancel` is the conversation's
+   * ALL OF THEM rather than the newest: `session/cancel` is the conversation's
    * rather than one turn's, and what a person pressed is about everything they
    * have in flight.
+   *
+   * AND ONLY THE ONES AT THE AGENT, because a waiting turn is not one a cancel
+   * can reach: it never went, so there is nothing at the agent to end, and
+   * marking it stopped would be this end ending a message the person pressed a
+   * button about — it goes when the cancelled turns' endings have been
+   * reported.
    */
   stopping(): ReadonlyArray<Turn<Payload>> {
-    const asked = [...this.#live];
+    const asked = [...this.#live].filter((ticket) => !ticket.waiting);
     for (const ticket of asked) ticket.stopped = true;
     return asked;
   }

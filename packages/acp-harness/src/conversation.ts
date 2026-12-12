@@ -40,11 +40,15 @@
  * the agent said it can take, and the two sentences that refuse one that is
  * too big are decisions about a person's message and are made here.
  *
- * WHAT IS DELIBERATELY NOT HERE: a client-side prompt queue. Every send is a
- * plain prompt, busy or idle, and the agent holds a busy one behind the turn
- * it is working on — the queue is the AGENT'S and nothing is held on this
- * side. The row's own *queued* mark is this conversation's fact about itself
- * ({@link ./turns.ts}) and not a second queue.
+ * TWO QUEUES, AND ONLY ONE OF THEM IS OURS. A message sent while a turn of the
+ * SAME opener is running is a plain prompt, busy or idle, and the agent holds
+ * it behind the turn it is working on — that queue is the AGENT'S, and nothing
+ * is held on this side. A turn of the OTHER opener waits HERE instead,
+ * unsent, until every turn ahead of it has ended and that ending has been
+ * reported to the end that started it ({@link ./turns.ts}): an agent that takes
+ * it up the moment it is free is one working for that end before the end has
+ * heard anything. The row's own *queued* mark says either thing, because
+ * either is "next in line, and not being worked on yet".
  */
 
 import { readFile } from "node:fs/promises";
@@ -93,12 +97,20 @@ import {
   type TranscriptOptions,
   toolKey,
 } from "./transcript.ts";
-import { type Turn, Turns } from "./turns.ts";
+import { type Opener, type Turn, Turns } from "./turns.ts";
 
-/** This conversation keeps nothing in a turn's payload: its turns are `async`
- *  functions, and a cancel reaches them through the agent rather than through
- *  a handle here. */
-type NoPayload = undefined;
+/** WHAT A TURN PUTS ON THE WIRE: the body — the caller's words with whatever
+ *  this end composes above them — and the blocks.
+ *
+ *  It rides the TURN ({@link Turn.payload}), because a turn that waits here is
+ *  one the agent has not been given: its words have to wait somewhere, and the
+ *  ticket is the one thing that outlives the call that started it. A cancel
+ *  reaches a turn through the agent rather than through a handle here, so this
+ *  is the whole of what the payload holds. */
+interface Sending {
+  readonly body: string;
+  readonly blocks: ReadonlyArray<ContentBlock>;
+}
 
 // ── what a caller hands over, and what it gets back ────────────────────
 
@@ -678,17 +690,18 @@ export interface Harness<Row extends AnyRow> {
    * the product's list of rows does not — a message sent while a reply is
    * still being written is the newest row, and not the turn being run. It is
    * the turn the frames read so far say ({@link Transcript.answering}), or,
-   * before any frame of the running turn has been read, the oldest turn in
-   * flight.
+   * before any frame of the running turn has been read, the oldest turn AT THE
+   * AGENT — a message waiting here is not one being run.
    */
   readonly turn: () => string | null;
   prompt(
     said: PersonSaid<Row>,
     /** STEER rather than queue: put the words INTO the turn that is running.
-     *  Honoured only while a turn runs and `state.steers` holds; a steer the
-     *  agent did not take goes out as a plain prompt, so the words are never
-     *  lost — except when the turn it was aimed at was CANCELLED under it,
-     *  which is a refusal rather than a fresh turn nobody asked for. */
+     *  Honoured only while a turn is at the agent and `state.steers` holds; a
+     *  steer the agent did not take goes out as a plain prompt, so the words
+     *  are never lost — except when the turn it was aimed at was CANCELLED
+     *  under it, which is a refusal rather than a fresh turn nobody asked
+     *  for. */
     steer: boolean,
   ): Promise<{ rowId: string }>;
   /**
@@ -700,6 +713,12 @@ export interface Harness<Row extends AnyRow> {
    * a person's message does. What differs is whose words they are, which is
    * the row the caller hands over and nothing else here — and `text`, which is
    * what goes to the agent under them.
+   *
+   * AND WHOSE TURN IT IS decides whether it reaches the agent at once. While a
+   * turn a PERSON typed is at the agent, this one waits where it is, unsent,
+   * until that turn has ended and its ending has been reported — a turn of this
+   * end taken up the moment the agent is free is one worked on before the
+   * person was told how their own turn went.
    */
   hostTurn(row: RowContent<Row>, text: string): Promise<{ rowId: string }>;
   /**
@@ -850,6 +869,18 @@ const REAL_CLOCK: Clock = {
  *  their behalf. So the words stay on the row, theirs to send again. */
 const CANCELLED_UNDER_IT =
   "the turn these words were steered into was cancelled, so they were not sent";
+
+/** ... and what a message that WAITED HERE is told when the CONVERSATION is
+ *  over before it could go. The count of them completes the sentence
+ *  ({@link settleWaiting}). */
+const CONVERSATION_ENDED = "the conversation ended";
+
+/** ... and when the turn ahead of it came back with NOTHING. Not the
+ *  conversation, necessarily: a closed pipe arrives this way with the process
+ *  still up, and a turn nothing will ever end is the same refusal to the
+ *  message behind it — the same marks, the words kept, and a sentence that
+ *  says what actually happened. */
+const UNANSWERED_WAITING = "the turn ahead of it came back with nothing";
 
 /**
  * Spawn the agent, shake hands, and open the conversation — all of it, before
@@ -1104,7 +1135,21 @@ export const startHarness = async <Row extends AnyRow>(
     );
   };
 
-  const turns = new Turns<undefined>();
+  const turns = new Turns<Sending>();
+  /**
+   * A TICKET WITH ITS WORDS ON IT. {@link Turns} lets a caller fill a ticket's
+   * payload a moment after opening it (olai keeps its fiber there); this
+   * conversation fills it in the same breath, in {@link openTurn}, so every
+   * ticket it holds is one of these and the words are read without a check
+   * anywhere below. The cast is that invariant, written once.
+   */
+  type Loaded = Turn<Sending> & { readonly payload: Sending };
+
+  /** ... and the one cast that makes one: {@link openTurn} fills the payload in
+   *  the same breath it opens the ticket, so every ticket this conversation
+   *  holds past that is a {@link Loaded}. */
+  const withWords = (ticket: Turn<Sending>): Loaded => ticket as Loaded;
+
   /** The product's reading of each call still in this conversation, by call id
    *  — what {@link HarnessOptions.readCall} was last handed and last said.
    *  Cleared with the conversation, for the reason the client's own registry
@@ -1126,7 +1171,8 @@ export const startHarness = async <Row extends AnyRow>(
   let advertisedSteering = false;
   let queuesWhenBusy = false;
   /**
-   * Whether THIS CONVERSATION has ever held a message behind a running turn.
+   * Whether THIS CONVERSATION has ever held a message behind a running turn —
+   * a message sent while a turn was on the wire, which the AGENT then held.
    *
    * IT WITHDRAWS THE INTERRUPTION, and it is the one rule in this file that
    * works around somebody else's defect rather than stating a rule of its own.
@@ -1136,12 +1182,15 @@ export const startHarness = async <Row extends AnyRow>(
    * ends the turn. Measured on the wire by olai, which is where the latch and
    * its measurement come from (`packages/acp-claude/adapter/patches/README.md`).
    *
+   * A TURN THAT WAITED HERE IS NOT ONE OF THOSE. It never went to the agent
+   * while a turn was running, so the agent never held it, and the session is
+   * not the one the defect poisons — which is why waiting costs a person
+   * nothing of the gesture they still have.
+   *
    * WHAT IT COSTS is said out loud because it is not small: after one message
    * sent while a turn was running, this conversation offers no steer for the
    * rest of its life. It is the SESSION the adapter poisons, so a new one
-   * clears it ({@link leaving}) — and a turn kolu's own wake started is a turn
-   * like any other, which means a person typing behind one spends the latch
-   * exactly as they would behind anybody else's.
+   * clears it ({@link leaving}).
    */
   let queuedHere = false;
   /** When the turns in flight went from none to some — the instant every
@@ -1171,6 +1220,19 @@ export const startHarness = async <Row extends AnyRow>(
   /** Whether this conversation is at work: a turn of ours in flight, or one of
    *  the agent's own. ({@link turns}' own `busy` is only the first.) */
   const working = (): boolean => turns.busy || agentActivity === "running";
+  /**
+   * WHETHER SOMETHING IS AHEAD AT THE AGENT — a turn it is working on, or one
+   * it started by itself.
+   *
+   * Read BEFORE a message's own ticket joins the turns at the agent, which is
+   * the whole difference from {@link working}: a turn waiting here is work in
+   * progress and is not something the agent can be in the middle of. It is the
+   * one definition both places that put a turn on the wire ask ({@link send}
+   * and {@link handOver}), and it decides the row's mark both ways
+   * ({@link go}).
+   */
+  const aheadOf = (): boolean =>
+    turns.atAgent > 0 || agentActivity === "running";
   /** EITHER FACT MOVED: the clock every reader counts "working · 2m" from
    *  starts with the first of them and stops with the last — a message sent
    *  behind a running turn does not restart it — and both watches re-arm or
@@ -1818,6 +1880,76 @@ export const startHarness = async <Row extends AnyRow>(
 
   // ── bringing it up ───────────────────────────────────────────────────
 
+  /**
+   * THE MESSAGES THAT NEVER WENT, settled WHERE THEY ARE — as the conversation
+   * ends ({@link leaving}), or as an ending that came back with nothing leaves
+   * nothing ahead of them ({@link handOver}).
+   *
+   * A turn that waited here has no turn at the agent to have carried it, so
+   * there is nothing to ask what became of it: the ending it is owed is THIS
+   * end's. Its row stops saying it is waiting and takes the mark a refusal
+   * takes — a person's with the words kept for `sendAgain`, a turn this end
+   * started with none, since nobody typed it to send again — and ONE notice says
+   * how many there were.
+   *
+   * Answers the ENDINGS it owes, for its caller to say at the end of its own
+   * move: a caller acting on an ending acts on a transcript that has finished
+   * moving ({@link runTurn}'s rule), and the conversation ending has more
+   * moving to do after the rows are marked.
+   *
+   * `why` is the sentence this settling is done under: the conversation's own,
+   * or {@link UNANSWERED_WAITING}'s when a turn came back with nothing.
+   *
+   * BEFORE {@link hostRows} IS CLEARED, because which of these rows are this
+   * end's is the one thing about them only that set knows. And nothing is said
+   * after a STOP, for {@link report}'s reason: a shutdown owes a reader exactly
+   * one frame, and {@link stop} sends it by hand.
+   */
+  const settleWaiting = (
+    why: string = CONVERSATION_ENDED,
+  ): ReadonlyArray<TurnEnded> => {
+    if (stopped) return [];
+    const stranded = turns.waitingTurns();
+    if (stranded.length === 0) return [];
+    const said = `${why}, so ${stranded.length} message${
+      stranded.length === 1 ? " was" : "s were"
+    } not sent`;
+    for (const ticket of stranded) {
+      turns.leave(ticket);
+      const { body } = withWords(ticket).payload;
+      report(transcript.taken(ticket.key));
+      report(
+        hostRows.has(ticket.key)
+          ? transcript.refused(ticket.key)
+          : transcript.refused(ticket.key, {}, body),
+      );
+    }
+    notice(said);
+    // THE CLOCK STOPS with the last of them, as it does for a turn that ends:
+    // a conversation nobody is working in is not counting up from a wait.
+    atWork();
+    return stranded.map((ticket) => ({
+      kind: "turn",
+      row: ticket.key,
+      outcome: "refused" as const,
+      why: said,
+      silent: true,
+    }));
+  };
+
+  /**
+   * ... AND THEY ARE SAID — once each, and after every row this end moved for
+   * them is already out, so a caller acting on one acts on a transcript that
+   * has finished moving ({@link runTurn}'s rule).
+   *
+   * A name rather than the loop twice, because the RULE is the point: the two
+   * places that settle waiting turns differ in WHEN, and neither may say an
+   * ending before its rows.
+   */
+  const sayEndings = (ended: ReadonlyArray<TurnEnded>): void => {
+    for (const one of ended) options.onChange(one);
+  };
+
   /** The conversation is over — replaced, reloaded, or dead. Everything this
    *  half keeps about it goes; the client has already let go of its own. */
   const leaving = (): void => {
@@ -1831,6 +1963,7 @@ export const startHarness = async <Row extends AnyRow>(
     cancelledStuck.clear();
     ownTurnSaid = false;
     atWork();
+    const ended = settleWaiting();
     sessionId = null;
     // ... and the agent's name for it goes with it: a title standing over the
     // next conversation names a chat nobody is in.
@@ -1853,6 +1986,9 @@ export const startHarness = async <Row extends AnyRow>(
     queuedHere = false;
     usage = null;
     commands = [];
+    // SAID LAST: the conversation has finished moving, and the turns that never
+    // ran say so now.
+    sayEndings(ended);
   };
 
   /** The harness is in this conversation now. */
@@ -2117,11 +2253,11 @@ export const startHarness = async <Row extends AnyRow>(
     return words === "" ? body : `${words}\n\n${body}`;
   };
 
-  const runTurn = async (
-    ticket: Turn<NoPayload>,
-    body: string,
-    blocks: ReadonlyArray<ContentBlock>,
-  ): Promise<void> => {
+  const runTurn = async (ticket: Loaded): Promise<void> => {
+    // WHAT THIS TURN IS SENDING, off the ticket it was opened with: the words
+    // wait there for as long as the turn does, because a turn can wait here
+    // before anything reaches the wire.
+    const { body, blocks } = ticket.payload;
     // WHAT THE AGENT HAD SAID WHEN THIS TURN BEGAN. A turn that ends with the
     // number where it was is one the agent answered with nothing at all, which
     // is a thing a product may want to say out loud and cannot work out
@@ -2195,6 +2331,9 @@ export const startHarness = async <Row extends AnyRow>(
       // behind another that ends while a third still runs never becomes the
       // head, and would say it is waiting for ever.
       report(transcript.taken(ticket.key));
+      // ... and so does the row of whatever the agent has now, which is the
+      // turn this ending made room for — if it went on the wire ({@link go}
+      // decides both marks, so this is only the one already there).
       const head = turns.head;
       if (head !== null) report(transcript.taken(head.key));
       publish();
@@ -2210,15 +2349,110 @@ export const startHarness = async <Row extends AnyRow>(
           silent: heard === quietAt,
           ...(cancelledStuck.delete(ticket.key) ? { stuck: true } : {}),
         });
+        // ... AND THE TURN BEHIND IT GOES NOW, in this same tick: the ending
+        // above is the news the end that started this turn was waiting on, and
+        // the call has returned. Never after a stop, and never before.
+        handOver(outcome);
       }
     }
   };
 
-  /** A turn is STARTING. */
-  const openTurn = (key: string): Turn<NoPayload> => {
-    const ticket = turns.open(key);
+  /** A turn is OPENED with the words it will send, going out now or waiting
+   *  here for the turns ahead of it to end. Either is work in progress, so the
+   *  clock and the watches start on it. */
+  const openTurn = (key: string, sending: Sending): Loaded => {
+    const ticket = turns.open(key, openerOf(key));
+    // ... THE WORDS RIDE THE TICKET, from here on: {@link Loaded} is that
+    // assignment, made once, in the one place a ticket is minted.
+    ticket.payload = sending;
     atWork();
-    return ticket;
+    return withWords(ticket);
+  };
+
+  /** WHO OPENED A TURN: a row this end minted ({@link hostRows}) is a turn this
+   *  end started, and every other deliverable row is a person's, whichever verb
+   *  sent it. Read here rather than passed in, so that no verb can say it twice
+   *  or say it wrong — {@link sendAgain} sends rows both ends minted. */
+  const openerOf = (key: string): Opener =>
+    hostRows.has(key) ? "host" : "person";
+
+  /**
+   * THE NEXT TURN GOES — if one is waiting here, and the ending that made room
+   * for it has been reported.
+   *
+   * THIS IS THE RULE, IN ONE PLACE. A turn of the other opener is held back
+   * because the ending ahead of it has not reached the end that has to act on
+   * it, and the return of `onChange` above is that end acting on it. One at a
+   * time, in the order they were opened: the next waiting turn goes when THIS
+   * one has ended, which is the next call here.
+   *
+   * AN UNANSWERED ENDING IS THE ONE THAT DOES NOT HAND OVER. It is how a closed
+   * pipe arrives — before the conversation's own over — and a message sent into
+   * one is a message whose fate nobody can state: its row would take
+   * `unanswered`, which offers no retry, for words that certainly never reached
+   * anybody. So the waiting turns are settled HERE instead, as the conversation
+   * ending settles them, with a sentence of their own: nothing may be left
+   * waiting with no ending ahead of it to move it.
+   */
+  const handOver = (outcome: TurnEnded["outcome"]): void => {
+    // NOTHING TO HAND IT TO — a turn that came back with nothing, a pipe that
+    // has closed, a conversation that has ended — SETTLES WHAT IS WAITING
+    // rather than walking away from it, and says what became of it once its
+    // rows are out ({@link settleWaiting}'s own reason for answering them).
+    //
+    // AND ONLY THEN. `turns.next` being `null` is not the same fact: it is
+    // `null` whenever the OLDEST ticket is STILL AT THE AGENT — a turn of this
+    // end's waiting behind turns a person sent, whose second turn the agent is
+    // on — and that is the queue working, not the conversation ending. What
+    // waits there stays where it is, and goes on a later ending.
+    if (outcome === "unanswered" || !alive() || sessionId === null) {
+      sayEndings(
+        settleWaiting(
+          outcome === "unanswered" ? UNANSWERED_WAITING : undefined,
+        ),
+      );
+      return;
+    }
+    const next = turns.next;
+    if (next === null) return;
+    // WHAT IS AT THE AGENT NOW decides the row's mark and the latch, exactly
+    // as `send` decides them for a turn that never waited — and a turn of the
+    // agent's own still counts.
+    const ahead = aheadOf();
+    turns.went(next);
+    go(withWords(next), ahead);
+  };
+
+  /**
+   * ONE TURN ON THE WIRE: the row's mark, the paragraph, and the turn started.
+   *
+   * THE MARK IS DECIDED BOTH WAYS. With a turn ahead at the agent the row is
+   * `queued` — it is next in line there — and it is TAKEN off when nothing is
+   * ahead, which is what a turn that waited here needs: its row said `queued`
+   * while it waited, and the moment it goes there is nothing ahead of it any
+   * more. Leaving the mark for the agent's first frame would say a message is
+   * still waiting while the agent is working on it.
+   *
+   * `ahead` is computed by the CALLER, before this ticket joined the turns at
+   * the agent: what a message is waiting for is what was there ahead of it.
+   */
+  const go = (ticket: Loaded, ahead: boolean): void => {
+    // ... AND THE INTERRUPTION IS WITHDRAWN FROM THIS CONVERSATION from this
+    // moment on ({@link queuedHere}): the pinned adapter cannot settle a turn
+    // it steers once a session has queued, and a control that hangs the
+    // conversation is not one to draw.
+    if (ahead) queuedHere = true;
+    report(
+      ahead ? transcript.queued(ticket.key) : transcript.taken(ticket.key),
+    );
+    report(transcript.begins());
+    // THE WATCHES FOLLOW THE TURN THAT IS AT THE AGENT NOW: the one ahead has
+    // gone, so what this end must keep an eye on is a different ticket — a
+    // turn handed over here was never armed for, because the watch was
+    // disarmed when the agent had nothing.
+    atWork();
+    publish();
+    void runTurn(ticket);
   };
 
   /**
@@ -2231,19 +2465,24 @@ export const startHarness = async <Row extends AnyRow>(
    * prompt of ours is still unanswered {@link UNANSWERED_AFTER_MS} later, that
    * is said — once per prompt, in the log and as a line in the chat.
    *
-   * A TURN THIS END STARTED, when it is the ONLY turn in flight, is then ended
-   * by this end: `session/cancel`, once. The adapter answers it `cancelled`
-   * when its force-cancel grace runs out (measured: thirty seconds), and the
-   * ending carries {@link TurnEnded.stuck} so the product that started it can
-   * send its words again. Safe because the condition is `idle`: a turn the
-   * adapter holds open for a background subagent reads `running` for the
-   * whole hold (measured), so it never meets it. Only when it is the only
-   * one, because `session/cancel` ends EVERY turn in flight: a person's
-   * message behind it would end too, cancelled by nobody. A PERSON'S message
-   * is never cancelled for them — only said, since their next message
-   * releases it. A turn of ours with one behind it is said too, and stays
-   * WATCHED: saying it is not dealing with it, so once the turns behind it
-   * have ended and the agent still says idle, it is cancelled then.
+   * A TURN THIS END STARTED, when it is the ONLY turn AT THE AGENT, is then
+   * ended by this end: `session/cancel`, once. The adapter answers it
+   * `cancelled` when its force-cancel grace runs out (measured: thirty
+   * seconds), and the ending carries {@link TurnEnded.stuck} so the product
+   * that started it can send its words again. Safe because the condition is
+   * `idle`: a turn the adapter holds open for a background subagent reads
+   * `running` for the whole hold (measured), so it never meets it. Only when
+   * it is the only one AT THE AGENT, because `session/cancel` ends EVERY turn
+   * in flight — and a turn WAITING HERE is not one of those, so a person's
+   * message behind a turn this end started no longer keeps it from being
+   * cancelled. What it does then is go, which is where it was going to.
+   *
+   * A PERSON'S message is never cancelled for them — only said. What releases
+   * it is the line's to say: their next message, or — when a turn is waiting
+   * here behind it, and the next message would wait as well — Stop. A turn of
+   * ours with another TURN OF OURS behind it is said too, and stays WATCHED:
+   * saying it is not dealing with it, so once the turns behind it have ended
+   * and the agent still says idle, it is cancelled then.
    *
    * Re-armed on every move of either fact, and disarmed the moment they stop
    * holding: the agent going back to work, or the turn ending.
@@ -2270,13 +2509,21 @@ export const startHarness = async <Row extends AnyRow>(
       saidUnanswered.add(stuck.key);
       const waitedMs = clock.now() - since;
       const waited = Math.round(waitedMs / 1000);
-      if (!hostRows.has(stuck.key) || turns.size > 1) {
+      if (!hostRows.has(stuck.key) || turns.atAgent > 1) {
         log.warn(
           { row: stuck.key, waitedMs },
           "the agent says it is idle and has not answered this prompt",
         );
+        // WHAT RELEASES IT DEPENDS ON WHAT IS BEHIND IT. A message of a
+        // person's is released by their next one — unless a turn is waiting
+        // HERE behind it, where the next message would wait as well, and the
+        // press that does reach it is **Stop**.
+        const release =
+          turns.waitingTurns().length === 0
+            ? "sending another message releases it"
+            : "Stop releases it";
         notice(
-          `the agent says it is idle, and has not answered this message in ${waited}s — sending another message releases it`,
+          `the agent says it is idle, and has not answered this message in ${waited}s — ${release}`,
           stuck.key,
         );
         return;
@@ -2304,12 +2551,13 @@ export const startHarness = async <Row extends AnyRow>(
 
   /** WHETHER A STUCK PROMPT STILL OWES THE WATCH ANYTHING: a person's message
    *  until it has been said; a turn this end started until it has been
-   *  cancelled — and, once said, only when nothing else is in flight, since
-   *  that is the one thing that can change what is owed. */
+   *  cancelled — and, once said, only when the agent has nothing else of ours,
+   *  since that is the one thing that can change what is owed. A turn waiting
+   *  HERE is not at the agent, so it changes nothing about that. */
   const owedWatch = (key: string): boolean =>
     hostRows.has(key)
       ? !cancelledStuck.has(key) &&
-        (!saidUnanswered.has(key) || turns.size === 1)
+        (!saidUnanswered.has(key) || turns.atAgent === 1)
       : !saidUnanswered.has(key);
 
   /**
@@ -2341,33 +2589,40 @@ export const startHarness = async <Row extends AnyRow>(
   };
 
   /**
-   * Run one prompt as a turn, for a row that is already on screen.
+   * Run one prompt as a turn, for a row that is already on screen — THE ONE
+   * LANE, whoever's words they are and whichever verb sent them
+   * ({@link prompt}, {@link hostTurn}, {@link sendAgain}).
    *
-   * The ORDINARY LANE, whoever's words they are: a plain prompt, which starts
-   * a turn this file owns whether or not another is already running. What the
-   * agent does with a second one is the agent's own business — it holds it
-   * behind the first and runs it next, in order.
+   * TWO THINGS CAN HAPPEN TO IT. A turn of the SAME opener as the ones at the
+   * agent goes on the wire exactly as every turn always did, and what the agent
+   * does with a second one is the agent's own business — it holds it behind the
+   * first and runs it next. A turn of the OTHER opener WAITS HERE instead, and
+   * goes when the turns ahead of it have ended and their endings have been
+   * reported ({@link handOver}).
+   *
+   * ITS OPENER IS THE ROW'S, read here ({@link openerOf}) rather than passed by
+   * the verb: three verbs reach this lane, one of the three sends rows this end
+   * minted, and a rule that each has to remember is a rule with three places to
+   * get it wrong.
    */
   const send = (
     key: string,
     body: string,
     blocks: ReadonlyArray<ContentBlock>,
   ): void => {
-    // AT THE AGENT, NEXT IN LINE — this end sent a prompt while a turn was
-    // still in flight: one of its own, or one the agent started by itself. A
-    // fact about this conversation, not a queue: the message goes out now, on
-    // the wire, exactly as it would have.
-    const waiting = working();
-    // ... AND THE INTERRUPTION IS WITHDRAWN FROM THIS CONVERSATION from this
-    // moment on ({@link queuedHere}): the pinned adapter cannot settle a turn
-    // it steers once a session has queued, and a control that hangs the
-    // conversation is not one to draw.
-    if (waiting) queuedHere = true;
-    if (waiting) report(transcript.queued(key));
-    report(transcript.begins());
-    const ticket = openTurn(key);
-    publish();
-    void runTurn(ticket, body, blocks);
+    // READ BEFORE THE TICKET EXISTS, because what a message is waiting for is
+    // what was there AHEAD of it: a turn does not queue behind itself.
+    const ahead = aheadOf();
+    const ticket = openTurn(key, { body, blocks });
+    if (ticket.waiting) {
+      // NEXT, NOT YET GIVEN TO THE AGENT: the words wait on the ticket, the row
+      // takes the mark a message the agent holds takes, and the state says the
+      // conversation is at work. Nothing of it is on the wire.
+      report(transcript.queued(key));
+      publish();
+      return;
+    }
+    go(ticket, ahead);
   };
 
   /**
@@ -2387,7 +2642,7 @@ export const startHarness = async <Row extends AnyRow>(
   const steerInto = async (
     key: string,
     body: string,
-    aimed: Turn<NoPayload>,
+    aimed: Turn<Sending>,
   ): Promise<"handled" | "prompt"> => {
     // Belt to the brace of `state.steers`: an agent with no steering is never
     // asked, and a caller that got it wrong loses nothing at all.
@@ -2452,13 +2707,15 @@ export const startHarness = async <Row extends AnyRow>(
    * rows it minted this session; no picture rides this wire.
    *
    * STEERING IS THE ASKED-FOR EXCEPTION, and every condition on it is a
-   * condition on the ASK: somebody made the gesture, the agent advertised that
+   * condition on the ask: somebody made the gesture, the agent advertised that
    * it takes one, this conversation has not spent its latch, and there is a
-   * turn in flight to put the words in. Any of those missing and this is a
+   * turn at the agent to put the words in. Any of those missing and this is a
    * plain prompt. An agent that advertises steering but promises NO queue
    * takes a busy send through steering whether it was asked for or not — a
    * second ordinary prompt can overwrite such an agent's pending turn, leaving
-   * the first request unanswered forever (olai measured it on opencode).
+   * the first request unanswered forever (olai measured it on opencode) — and
+   * that one condition is on the words actually going: a message that waits
+   * here is not a busy send at all.
    *
    * AND A MESSAGE WITH FILES ON IT IS NEVER STEERED, whoever asked: the steer
    * carries one text block, so steering it would deliver the words and drop
@@ -2476,15 +2733,21 @@ export const startHarness = async <Row extends AnyRow>(
     report(change);
     // WHICH turn a steer is aimed at, read and KEPT: by the time it answers,
     // that turn may be over. The one the agent is working on, which is the
-    // oldest — the ones behind it have not started, and interrupting a turn
-    // that has not started is nothing at all.
+    // oldest turn AT THE AGENT — a turn waiting here has not been given to it,
+    // and interrupting a turn that has not started is nothing at all.
     const aimed = turns.head;
     const body = bodyOf(said.body);
     if (
-      (steer || !queuesWhenBusy) &&
       aimed !== null &&
       advertisedSteering &&
       !queuedHere &&
+      // THE STEER NOBODY ASKED FOR IS ONLY FOR WORDS THAT ARE GOING. It is
+      // there for the agent that promises no queue, whose pending turn a second
+      // ordinary prompt can overwrite — and a message that waits here is not
+      // being sent at all, so there is nothing to overwrite and nothing to
+      // steer into. One somebody ASKED for is aimed at the turn that is
+      // running, and the ask is the ask.
+      (steer || (!queuesWhenBusy && !turns.waits("person"))) &&
       // A MESSAGE WITH FILES IS NEVER STEERED. A steer carries ONE text block
       // and nothing else — that is the shape of the steering extension — so
       // steering a message with a picture on it would deliver the words and
@@ -2511,7 +2774,11 @@ export const startHarness = async <Row extends AnyRow>(
    *  conversation, it waits behind whatever is running, and its row takes
    *  every delivery mark a person's does. It is never steered: such words are
    *  ABOUT a world that has moved, and a turn that is still working will be
-   *  told when it ends. */
+   *  told when it ends.
+   *
+   * ... AND WHILE A PERSON'S TURN IS AT THE AGENT IT WAITS HERE, for the rule
+   * `send` keeps: the end that typed has to hear how its turn ended before this
+   * one is taken up. */
   const hostTurn = async (
     row: RowContent<Row>,
     text: string,
@@ -2564,8 +2831,10 @@ export const startHarness = async <Row extends AnyRow>(
     // keeps: a file that cannot travel refuses here, and the row stays exactly
     // as it was — still the person's, still offering the same gesture.
     const attached = await blocksOf(files, carries);
-    // THE PRESS IS ANSWERED AT ONCE: the row stops saying it was not sent
-    // the moment it goes again, rather than when the turn it starts ends.
+    // THE PRESS IS ANSWERED AT ONCE: the row stops saying it was not sent the
+    // moment it goes again, rather than when the turn it starts ends — and a
+    // message sent while a turn of THIS END's is at the agent waits HERE, so
+    // what the row says next is `queued`, exactly as a new message's would.
     report(transcript.sent(rowId));
     send(rowId, body, [{ type: "text", text: body }, ...attached]);
   };
@@ -2797,6 +3066,10 @@ export const startHarness = async <Row extends AnyRow>(
     await run(agent.stopWithReason(reason));
     leaving();
     identity = null;
+    // ... AND EVERY TICKET, INCLUDING THE ONES WAITING HERE: a message nobody
+    // is going to send is one nothing would ever report on. `leaving` said
+    // nothing about them, and neither does this — a shutdown owes a reader one
+    // frame, and the one below is it.
     turns.drain();
     busyAt = null;
     options.onChange({ kind: "state", state: state() });
