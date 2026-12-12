@@ -2759,6 +2759,90 @@ describe("turns of different openers", () => {
     expect(textOfKind(running, "agent")).toContain("hello back");
   });
 
+  test("a waiting turn behind a turn of ITS OWN opener is left alone when the one ahead ends", async () => {
+    // TWO MESSAGES OF A PERSON'S AT THE AGENT — the second queued there, same
+    // opener — AND A TURN OF THIS END'S WAITING BEHIND THEM. The first ending
+    // leaves the oldest ticket still at the agent, so there is nothing to hand
+    // over yet; the waiting turn is the queue working, not the conversation
+    // ending, and it must not be refused under a sentence about an ending that
+    // has not happened.
+    const watched = tracker();
+    const running = await open("agent.ts", {
+      log: watched.log,
+      onChange: watched.onChange,
+    });
+    const first = await running.harness.prompt(typed("ask", []), false);
+    const firstAsked = await theQuestion(running);
+    const second = await running.harness.prompt(typed("ask", []), false);
+    const waiter = await running.harness.hostTurn(rung("hello"), "hello");
+    expect(queuedOf(running, waiter.rowId)).toBe(true);
+
+    await running.harness.answer(firstAsked, ANSWER);
+    await until("the first question was answered", () =>
+      running.ended.some((one) => one.row === first.rowId),
+    );
+    // STILL WAITING, and nothing was refused: the second message is the one at
+    // the agent, and the host turn goes one ending later.
+    expect(queuedOf(running, waiter.rowId)).toBe(true);
+    expect(deliveryOf(running, waiter.rowId)).toBeUndefined();
+    expect(running.ended.filter((one) => one.outcome === "refused")).toEqual(
+      [],
+    );
+
+    const secondAsked = await theQuestion(running);
+    await running.harness.answer(secondAsked, ANSWER);
+    await until("the host turn was answered", () =>
+      running.ended.some((one) => one.row === waiter.rowId),
+    );
+    // ... AND THE ORDER SAYS IT WENT AFTER THE SECOND MESSAGE, not beside it.
+    expect(watched.seen).toEqual([
+      "sent",
+      "sent",
+      `ended ${first.rowId}`,
+      `ended ${second.rowId}`,
+      "sent",
+      `ended ${waiter.rowId}`,
+    ]);
+    expect(textOfKind(running, "agent")).toContain("hello back");
+  }, 20_000);
+
+  test("an ending that came back with NOTHING settles what waits behind it", async () => {
+    // THE WIRE ENDS WITH THE PROCESS STILL UP (a turn this end started closes
+    // its own output), so no conversation end follows and no `gone` is
+    // reported: the only thing that can move the message behind it is this
+    // ending. Left waiting, the row would say queued and the conversation
+    // would say working for good, and Stop could not reach it.
+    const running = await open("agent.ts");
+    const theirs = await running.harness.hostTurn(
+      rung("close its output"),
+      "close its output",
+    );
+    const behind = await running.harness.prompt(typed("hello", []), false);
+    expect(queuedOf(running, behind.rowId)).toBe(true);
+
+    await until("the waiting turn was settled", () =>
+      running.ended.some((one) => one.row === behind.rowId),
+    );
+    // THE ENDING WAS NO ANSWER, and the agent is still there: nothing else
+    // happened to settle it.
+    expect(running.ended.find((one) => one.row === theirs.rowId)?.outcome).toBe(
+      "unanswered",
+    );
+    expect(running.harness.alive()).toBe(true);
+    const said =
+      "the turn ahead of it came back with nothing, so 1 message was not sent";
+    expect(deliveryOf(running, behind.rowId)).toBe("refused");
+    expect(queuedOf(running, behind.rowId)).toBe(false);
+    expect(running.harness.state().busySince).toBe(null);
+    expect(textOfKind(running, "notice")).toContain(said);
+    expect(running.ended.find((one) => one.row === behind.rowId)).toMatchObject(
+      {
+        outcome: "refused",
+        why: said,
+      },
+    );
+  });
+
   test("two waiting turns go one at a time, in order — and a message sent after the first has gone waits behind the second", async () => {
     const watched = tracker();
     const running = await open("agent.ts", {
@@ -3300,11 +3384,13 @@ describe("a message waiting here when the conversation ends", () => {
     // NOT AT WORK ANY MORE, either: the row stopped saying queued with the last
     // turn of the conversation.
     expect(running.harness.state().busySince).toBe(null);
-    // ONE OF TWO SENTENCES, and both are true of this path: the prompt is
-    // rejected before the agent's exit is reported (measured on this client),
-    // so the ending that settles the message is the turn's own — unless the
-    // exit won the race, and then it is the conversation's. What is not
-    // negotiable is the count and the refusal.
+    // A REFUSAL, and ONE OF TWO SENTENCES — both true of this path: the prompt
+    // is rejected before the agent's exit is reported (measured on this
+    // client), so the ending that settles the message is the turn's own —
+    // unless the exit won the race, and then it is the conversation's.
+    expect(running.ended.find((one) => one.row === person.rowId)?.outcome).toBe(
+      "refused",
+    );
     expect(running.ended.find((one) => one.row === person.rowId)?.why).toMatch(
       /^the (conversation ended|turn ahead of it came back with nothing), so 1 message was not sent$/,
     );

@@ -2383,12 +2383,17 @@ export const startHarness = async <Row extends AnyRow>(
    * waiting with no ending ahead of it to move it.
    */
   const handOver = (outcome: TurnEnded["outcome"]): void => {
-    const next = outcome === "unanswered" ? null : turns.next;
-    // NOTHING TO HAND IT TO — a conversation that has ended, a pipe that has
-    // closed, an agent that answered nothing — SETTLES WHAT IS WAITING rather
-    // than walking away from it, and says what became of it once its rows are
-    // out ({@link settleWaiting}'s own reason for answering them).
-    if (next === null || !alive() || sessionId === null) {
+    // NOTHING TO HAND IT TO — a turn that came back with nothing, a pipe that
+    // has closed, a conversation that has ended — SETTLES WHAT IS WAITING
+    // rather than walking away from it, and says what became of it once its
+    // rows are out ({@link settleWaiting}'s own reason for answering them).
+    //
+    // AND ONLY THEN. `turns.next` being `null` is not the same fact: it is
+    // `null` whenever the OLDEST ticket is at the agent, which is a waiting
+    // turn queued behind a turn of its own opener — the queue working, not the
+    // conversation ending. Those stay where they are and go on the next
+    // ending.
+    if (outcome === "unanswered" || !alive() || sessionId === null) {
       for (const ended of settleWaiting(
         outcome === "unanswered" ? UNANSWERED_WAITING : undefined,
       )) {
@@ -2396,6 +2401,8 @@ export const startHarness = async <Row extends AnyRow>(
       }
       return;
     }
+    const next = turns.next;
+    if (next === null) return;
     // WHAT IS AT THE AGENT NOW decides the row's mark and the latch, exactly
     // as `send` decides them for a turn that never waited — and a turn of the
     // agent's own still counts.

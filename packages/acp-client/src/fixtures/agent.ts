@@ -384,8 +384,12 @@ function cancelWork(): void {
     respond(stuck.id, { stopReason: "cancelled" });
   }
   if (openTurn !== null) {
-    finish(openTurn, "cancelled");
+    // THE SLOT IS CLEARED BEFORE THE TURN IS FINISHED: `finish` runs the next
+    // prompt in the queue, and one of those may take the slot again — clearing
+    // afterwards would take the NEXT turn's question away from it.
+    const held = openTurn;
     openTurn = null;
+    finish(held, "cancelled");
     return;
   }
   if (slowTurn !== null) {
@@ -940,11 +944,14 @@ function handle(message: Message): void {
     }
 
     default:
-      // A response to a request WE made — the elicitation. Nothing to do: the
-      // turn it belongs to ends when the harness cancels or answers.
+      // A response to a request WE made — the elicitation, and the turn it
+      // belongs to ends here. THE SLOT IS CLEARED FIRST, for the reason the
+      // cancel gives: `finish` runs the next prompt in the queue, and one of
+      // those may take the slot again.
       if (message.method === undefined && openTurn !== null) {
-        finish(openTurn, "end_turn");
+        const answered = openTurn;
         openTurn = null;
+        finish(answered, "end_turn");
       }
       return;
   }
@@ -1436,6 +1443,19 @@ function turn(message: Message): void {
     // rather than through a reply.
     process.stderr.write("fixture-agent: gone\n");
     process.exit(1);
+  }
+  if (text === "close its output") {
+    // THE WIRE ENDS WITH THE PROCESS STILL UP: descriptor 1 is closed under it,
+    // so the parent's read end sees the stream end — which is how a client
+    // learns that nothing more will come back — and stdin is left out of the
+    // read loop, so the process stays alive with nothing more to say.
+    // `process.stdout.end()` is NOT this: in Node it flushes and leaves the
+    // descriptor open, and the parent never sees the end.
+    process.stdin.pause();
+    // THE DESCRIPTOR ITSELF, not `process.stdout.destroy()`: what the parent
+    // reads is the pipe, and closing 1 is what ends it.
+    process.getBuiltinModule("node:fs").closeSync(1);
+    return;
   }
   if (text === "fail") {
     process.stderr.write("fixture-agent: json-rpc boom\n");
