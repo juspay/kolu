@@ -56,3 +56,5 @@ rather than about a conversation — which is why they are here and not in
 ## Tests
 
 `test:daemon`, because the suite spawns real fixture agents and real terminal commands. `nix develop -c pnpm --filter @kolu/acp-client test:daemon`.
+
+A fixture is a process, and the one thing it must model as faithfully as the agent it copies is what a session's END does to its work: `agent.ts` holds nothing per session except its turns, and it answers `session/close` by ending those — ACP says a close must cancel anything ongoing in the session, as if `session/cancel` had been called. A session answered as closed with a turn still running is a prompt nothing will ever answer, which a client cannot tell from an agent that has hung.

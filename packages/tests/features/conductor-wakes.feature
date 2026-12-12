@@ -133,6 +133,38 @@ Feature: The Conductor never blocks
     And the conductor tab badge should be the needs-you one
     And there should be no page errors
 
+  Scenario: A message typed during a wake's turn waits for it, and the steer is not spent
+    # THE RULE FROM THE OUTSIDE. While kolu's own turn is running, a message of
+    # yours waits marked queued and runs when that turn ends — and because it
+    # never went mid-turn, the steer gesture is still on offer afterwards, which
+    # a message sent into a running turn used to spend for the rest of the
+    # conversation. The wake's turn is held by the fixture's own trigger and let
+    # go by the scenario's steer: no timer decides anything here.
+    When I enter conductor mode
+    And I send the conductor the prompt "hold the next wake"
+    Then the conductor transcript should show a row of kind "agent" saying "holding the next wake"
+    When I leave the conductor for the host tab
+    And I create a terminal
+    And a Claude Code session is mocked with state "thinking"
+    And I ask the conductor to watch the terminal
+    Then the conductor status should say 1 piece of work
+    When the Claude Code session state changes to "awaiting_user"
+    And the conductor transcript should show a wake about the watched terminal
+    When I send the conductor the prompt "hello"
+    Then the conductor transcript's last row should be my message "hello", marked "queued"
+    And the conductor should offer to steer
+    When I steer the conductor with "carry on"
+    Then the conductor transcript should show a row of kind "agent" saying "heard: carry on"
+    And the conductor transcript should show a row of kind "agent" saying "hello back"
+    And the conductor transcript should mark no user row "queued"
+    # ... AND A LATER TURN STILL TAKES A STEER: the words that waited here never
+    # went mid-turn, so the latch the pinned adapter poisons was never spent.
+    When I send the conductor the prompt "work until steered"
+    Then the conductor should offer to steer
+    When I steer the conductor with "still here"
+    Then the conductor transcript should show a row of kind "agent" saying "heard: still here"
+    And there should be no page errors
+
   Scenario: Alt+Enter steers a message into the turn that is running
     # Enter would queue it behind the turn; Alt+Enter puts it INTO the turn.
     # The fixture says what it heard mid-turn, and the row is never queued.
