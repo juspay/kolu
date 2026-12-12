@@ -174,11 +174,14 @@ describe("finished work retention", () => {
     await settle();
     expect(r.works.all().some(([id]) => id === oldId)).toBe(false);
 
+    const operationsBeforeCopy = r.files.ops.length;
     pending.reject(new Error("the folder could not be read"));
     await settle();
     // A COPY THAT FAILED after its work fell off took nothing with it, and
-    // the directory it may have left is swept all the same.
+    // the directory it may have left is swept all the same — one operation
+    // more than the cap's own sweep already queued when it dropped the work.
     expect(r.works.all().some(([id]) => id === oldId)).toBe(false);
+    expect(r.files.ops.length).toBe(operationsBeforeCopy + 1);
     expect(r.files.ops.at(-1)).toEqual({
       kind: "sweep",
       keep: r.works.all().map(([id]) => workDirOf(id)),

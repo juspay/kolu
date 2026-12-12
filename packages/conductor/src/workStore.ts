@@ -542,29 +542,33 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
       ? Option.some({ host: hostOf(work), worktree: work.worktree.path })
       : Option.none();
 
-  /** THE THREE WAYS THE COPY AT AN ENDING COMES OUT. The third one is its own
-   *  value because it is the one that must STOP a caller: a copy that copied
-   *  nothing has not made a merged work's folder safe to remove, and the
-   *  ending that owns the folder has its own close-out still to run. */
+  /** THE TWO WAYS THE COPY AT AN ENDING COMES OUT: it RAN — whatever came of
+   *  it is on the record, and whether that is enough to retire the folder is
+   *  the record's answer, read afterwards — or it never ran at all because the
+   *  work moved on. The second is its own value because it is the one that
+   *  must STOP a caller: a copy that copied nothing has settled nothing, and
+   *  the folder is not this call's to touch. */
   type KeepOutcome =
     | {
-        /** The listing was read, and everything there was to copy was
-         *  copied: the work's files are safe. `unreachable` is the host's
-         *  words when it could not be read at all — the keep then holds only
-         *  the files kolu saw appear. */
-        readonly kind: "kept";
+        /** THE COPY RAN, and its result is on the record: a success as the
+         *  kept files (or, when some were too big or the folder held more, as
+         *  `keep-failed` with the reason), and a failure as `keep-failed`.
+         *  `unreachable` is the host's words when its listing could not be
+         *  read at all — the keep then holds only the files kolu saw appear. */
+        readonly kind: "ran";
         readonly unreachable: string | null;
       }
     | {
         /** THE WORK MOVED ON while the listing was pending — a reopen, a
-         *  restore, or a newer ending — so nothing was copied and nothing
-         *  was written back. Its own close-out saves and tidies; this one
-         *  must not touch the folder. */
+         *  restore, or a newer ending — so nothing was copied and nothing was
+         *  written back. A newer ending has a close-out of its own that settles
+         *  the folder; a reopen or a restore starts none, and the folder stays
+         *  as it is. This call touches neither. */
         readonly kind: "moved-on";
       };
 
-  /** ... and a copy that came out `kept`, which is what a tidy takes. */
-  type Kept = Extract<KeepOutcome, { kind: "kept" }>;
+  /** ... and a copy that ran, which is what a tidy takes. */
+  type Ran = Extract<KeepOutcome, { kind: "ran" }>;
 
   /** THE COPY HALF OF AN ENDING — list `.waterfall/` in the work's folder and
    *  copy it into kolu, sharing one function between the ending and a tidy so
@@ -657,7 +661,7 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
     } finally {
       closing.delete(id);
     }
-    return { kind: "kept", unreachable };
+    return { kind: "ran", unreachable };
   };
 
   /** THE WORKS WHOSE FOLDER IS BEING RETIRED RIGHT NOW — one tidy per work at
@@ -681,7 +685,7 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
   /** RETIRE A MERGED WORK'S WORKTREE — the careful removal, in the one order
    *  that can lose nothing, and one at a time per work.
    *
-   *  `ending` is the outcome of the ending's own copy — {@link Kept}, never a
+   *  `ending` is the outcome of the ending's own copy — {@link Ran}, never a
    *  `moved-on` one (that close-out stops before it gets here): it FEEDS this
    *  attempt, so a merged ending lists and copies `.waterfall/` once, and only
    *  a later attempt copies again.
@@ -689,7 +693,7 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
    *  The work is re-read after every await: a reopen, a restore or another
    *  ending's write while this runs makes the tidy moot, and the check is
    *  {@link tidyMayRun} each time rather than a snapshot of it. */
-  const tidy = async (id: WorkId, ending?: Kept): Promise<void> => {
+  const tidy = async (id: WorkId, ending?: Ran): Promise<void> => {
     if (tidying.has(id)) {
       again.add(id);
       return;
@@ -708,8 +712,9 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
           host: hostOf(due),
           worktree: first.value.folder,
         }));
-      // A COPY THAT TOOK NOTHING because the work moved on has not made the
-      // folder safe: the ending that owns it saves it and asks again.
+      // A COPY THAT TOOK NOTHING because the work moved on has settled
+      // nothing: a newer ending's close-out saves the files and asks again,
+      // and a reopen or a restore leaves the folder alone.
       if (copied.kind === "moved-on") return;
       const unreachable = copied.unreachable;
       const kept = value.works.get(id);
@@ -772,11 +777,11 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
   /** Keep the ending's files before tidying a merged worktree. Retention has
    *  already been applied by the ending, independent of either file operation.
    *
-   *  A COPY THAT COPIED NOTHING STOPS HERE: the work moved on (a reopen and a
-   *  merge, a restore), so the newest ending has a close-out of its own that
-   *  will save the files and tidy. Tidying now with this ending's answer
-   *  would ask the machine to remove a folder whose files that close-out has
-   *  not copied yet. */
+   *  A COPY THAT COPIED NOTHING STOPS HERE: the work moved on. A newer ending
+   *  has a close-out of its own that settles the folder; a reopen or a restore
+   *  starts none, and the folder stays as it was. Either way, tidying now with
+   *  THIS ending's answer would ask the machine to remove a folder whose files
+   *  the newer record has never copied. */
   const closeOut = async (
     id: WorkId,
     at: Option.Option<{ host: string; worktree: string }>,
@@ -786,7 +791,7 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
 
     const copied: KeepOutcome = Option.isSome(at)
       ? await keepEnding(id, at.value)
-      : { kind: "kept", unreachable: null };
+      : { kind: "ran", unreachable: null };
     if (copied.kind === "moved-on") return;
     changed();
     deps.records.now("works");

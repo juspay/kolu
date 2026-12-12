@@ -43,7 +43,6 @@ import {
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setImmediate as flush } from "node:timers/promises";
 import { AGENT_ENV } from "@kolu/acp/engine";
 import type {
   Harness,
@@ -5624,7 +5623,7 @@ describe("a work that has ended", () => {
     const second = rig({ works: r.works.value() });
     expect(second.host.works().map(([id]) => id)).toEqual(read);
     expect(second.worksPublished().map(({ id }) => id)).toEqual(stored);
-    await flush();
+    await drained();
     expect(second.works.writes()).toBe(0);
     expect(second.files.swept()).toEqual([]);
   });
