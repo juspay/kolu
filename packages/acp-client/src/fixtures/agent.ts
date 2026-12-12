@@ -44,6 +44,9 @@
  *   die          — the process EXITS mid-turn, which is an adapter that
  *                  crashed: no answer, a closed pipe, and a client that has
  *                  to notice by itself
+ *   close its output — the OUTPUT GOES mid-turn with the process still up:
+ *                  descriptor 1 is closed, so the pipe ends and the client
+ *                  reads *nothing came back* with no exit to report
  *   roster       — one of the agent's own forwarded messages, naming the model
  *                  it is running and what it reached of the servers it was
  *                  handed
@@ -203,6 +206,12 @@ const storedSessions = process.argv.includes("--stored");
  *  bring-up in flight long enough to abandon it. */
 const slowHandshake = process.argv.includes("--slow-handshake");
 let handshakeHeld = false;
+
+/** Whether this process has CLOSED ITS OWN OUTPUT (`close its output`). What
+ *  arrives on stdin afterwards is DROPPED: there is nowhere to answer it, and
+ *  a write to a closed descriptor is a crash. Reading it is what keeps the
+ *  process up — a paused stdin is not a hold on anything. */
+let silent = false;
 
 /** The turn whose prompt is still unanswered, so a cancel can end it. */
 let openTurn: unknown = null;
@@ -410,6 +419,9 @@ process.stderr.write("fixture-agent: started\n");
 let pending = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk: string) => {
+  // NOTHING IS READ AFTER THE OUTPUT IS GONE: the handle is held open so the
+  // process stays up, and what it carries is dropped ({@link silent}).
+  if (silent) return;
   pending += chunk;
   const lines = pending.split("\n");
   pending = lines.pop() ?? "";
@@ -1447,11 +1459,12 @@ function turn(message: Message): void {
   if (text === "close its output") {
     // THE WIRE ENDS WITH THE PROCESS STILL UP: descriptor 1 is closed under it,
     // so the parent's read end sees the stream end — which is how a client
-    // learns that nothing more will come back — and stdin is left out of the
-    // read loop, so the process stays alive with nothing more to say.
-    // `process.stdout.end()` is NOT this: in Node it flushes and leaves the
-    // descriptor open, and the parent never sees the end.
-    process.stdin.pause();
+    // learns that nothing more will come back — while stdin is still being
+    // READ, which is the one open handle that keeps the process alive. What
+    // arrives on it is dropped ({@link silent}). `process.stdout.end()` is NOT
+    // this: in Node it flushes and leaves the descriptor open, and the parent
+    // never sees the end.
+    silent = true;
     // THE DESCRIPTOR ITSELF, not `process.stdout.destroy()`: what the parent
     // reads is the pipe, and closing 1 is what ends it.
     process.getBuiltinModule("node:fs").closeSync(1);

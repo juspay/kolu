@@ -1905,6 +1905,19 @@ export const startHarness = async <Row extends AnyRow>(
    * after a STOP, for {@link report}'s reason: a shutdown owes a reader exactly
    * one frame, and {@link stop} sends it by hand.
    */
+  /**
+   * ... AND THEY ARE SAID — once each, and after every row this end moved for
+   * them is already out, so a caller acting on one acts on a transcript that
+   * has finished moving ({@link runTurn}'s rule).
+   *
+   * A name rather than the loop twice, because the RULE is the point: the two
+   * places that settle waiting turns differ in WHEN, and neither may say an
+   * ending before its rows.
+   */
+  const sayEndings = (ended: ReadonlyArray<TurnEnded>): void => {
+    for (const one of ended) options.onChange(one);
+  };
+
   const settleWaiting = (
     why: string = CONVERSATION_ENDED,
   ): ReadonlyArray<TurnEnded> => {
@@ -1973,10 +1986,9 @@ export const startHarness = async <Row extends AnyRow>(
     queuedHere = false;
     usage = null;
     commands = [];
-    // SAID LAST, and once each: every row this end moved is already out, so a
-    // caller acting on these endings acts on a conversation that has finished
-    // moving — {@link runTurn}'s rule, for the turns that never ran.
-    for (const one of ended) options.onChange(one);
+    // SAID LAST: the conversation has finished moving, and the turns that never
+    // ran say so now.
+    sayEndings(ended);
   };
 
   /** The harness is in this conversation now. */
@@ -2389,16 +2401,16 @@ export const startHarness = async <Row extends AnyRow>(
     // rows are out ({@link settleWaiting}'s own reason for answering them).
     //
     // AND ONLY THEN. `turns.next` being `null` is not the same fact: it is
-    // `null` whenever the OLDEST ticket is at the agent, which is a waiting
-    // turn queued behind a turn of its own opener — the queue working, not the
-    // conversation ending. Those stay where they are and go on the next
-    // ending.
+    // `null` whenever the OLDEST ticket is STILL AT THE AGENT — a turn of this
+    // end's waiting behind turns a person sent, whose second turn the agent is
+    // on — and that is the queue working, not the conversation ending. What
+    // waits there stays where it is, and goes on a later ending.
     if (outcome === "unanswered" || !alive() || sessionId === null) {
-      for (const ended of settleWaiting(
-        outcome === "unanswered" ? UNANSWERED_WAITING : undefined,
-      )) {
-        options.onChange(ended);
-      }
+      sayEndings(
+        settleWaiting(
+          outcome === "unanswered" ? UNANSWERED_WAITING : undefined,
+        ),
+      );
       return;
     }
     const next = turns.next;
@@ -2506,10 +2518,12 @@ export const startHarness = async <Row extends AnyRow>(
         // person's is released by their next one — unless a turn is waiting
         // HERE behind it, where the next message would wait as well, and the
         // press that does reach it is **Stop**.
-        notice(
+        const release =
           turns.waitingTurns().length === 0
-            ? `the agent says it is idle, and has not answered this message in ${waited}s — sending another message releases it`
-            : `the agent says it is idle, and has not answered this message in ${waited}s — Stop releases it`,
+            ? "sending another message releases it"
+            : "Stop releases it";
+        notice(
+          `the agent says it is idle, and has not answered this message in ${waited}s — ${release}`,
           stuck.key,
         );
         return;

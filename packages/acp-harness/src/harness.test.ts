@@ -2759,13 +2759,13 @@ describe("turns of different openers", () => {
     expect(textOfKind(running, "agent")).toContain("hello back");
   });
 
-  test("a waiting turn behind a turn of ITS OWN opener is left alone when the one ahead ends", async () => {
+  test("a turn of this end's waiting behind a person's messages is left alone while the oldest is still at the agent", async () => {
     // TWO MESSAGES OF A PERSON'S AT THE AGENT — the second queued there, same
     // opener — AND A TURN OF THIS END'S WAITING BEHIND THEM. The first ending
-    // leaves the oldest ticket still at the agent, so there is nothing to hand
-    // over yet; the waiting turn is the queue working, not the conversation
-    // ending, and it must not be refused under a sentence about an ending that
-    // has not happened.
+    // leaves the OLDEST ticket still at the agent (the second message), so
+    // `turns.next` is `null` and there is nothing to hand over yet: the queue
+    // is working, the conversation has not ended, and the waiting turn must not
+    // be refused under a sentence about an ending that has not happened.
     const watched = tracker();
     const running = await open("agent.ts", {
       log: watched.log,
