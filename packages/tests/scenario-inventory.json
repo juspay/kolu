@@ -14620,6 +14620,18 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "b2217c9869839334254c07491e95df56623102b6"
+    },
+    {
+      "revisionId": "revision-d3f8a1c32b9fcc4c6f06",
+      "scenarioKey": "scenario-d1e654ffdd64ca71d616",
+      "feature": "features/conductor-wakes.feature",
+      "scenario": "A message typed during a wake's turn waits for it, and the steer is not spent",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "1307469f4bb4da8f4558ee10d51932b5966d1b28a75b9585deb99fe1f4365eaa",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "256f0d23ded36e6cbfd8fd8046f17abc785a38f0"
     }
   ]
 }
