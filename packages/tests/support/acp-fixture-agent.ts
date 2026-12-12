@@ -121,6 +121,10 @@
  *   a kolu wake      — any prompt kolu-server STARTED (it opens with
  *                      `[kolu] I am waking you`) is answered `woke: <refs>`,
  *                      naming the fleet refs the account carried
+ *   hold the next wake — makes the NEXT wake's turn stay open until a steer
+ *                      or a cancel arrives, which then answers it as
+ *                      `heard: <the steered words>`: a person can type into
+ *                      the conversation while kolu's own turn is running
  *   be <N> tokens long — reports a context of N tokens out of 1M, as the
  *                      pinned adapter's `usage_update` does after a turn
  *   compact          — a compaction at the start of the turn: the opening
@@ -458,6 +462,23 @@ const lastLine = (message: Incoming): string => {
   return (lines[lines.length - 1] ?? "").trim();
 };
 
+/** THE WAKE `hold the next wake` HELD, let go by the steer or the cancel that
+ *  arrives — answered with the words a steer carried, or with the fact that a
+ *  cancel was what ended it. Bounded, so a scenario whose move never came ends
+ *  its turn and fails on the missing line rather than wedging every later
+ *  prompt. */
+const heldWake = async (): Promise<string> => {
+  const steered = Promise.withResolvers<string>();
+  awaitingSteer = steered.resolve;
+  awaitingCancel = () => steered.resolve("(cancelled)");
+  const gaveUp = setTimeout(() => steered.resolve("(nothing)"), 30_000);
+  const heard = await steered.promise;
+  clearTimeout(gaveUp);
+  awaitingSteer = null;
+  awaitingCancel = null;
+  return heard;
+};
+
 /** One turn at a time, in arrival order. The agent is where a queue lives, so
  *  this is the fixture's half of the `queued` mark. */
 const queue: Array<() => Promise<void>> = [];
@@ -539,6 +560,10 @@ const say = (text: string): void => {
 
 /** The steer the `work until steered` turn is waiting for, while it waits. */
 let awaitingSteer: ((text: string) => void) | null = null;
+/** Whether the NEXT turn kolu starts of its own is held, until a steer or a
+ *  cancel arrives: set by `hold the next wake`, taken by the wake that finds
+ *  it ({@link heldWake}). */
+let holdNextWake = false;
 /** The `talk across turns` turn, waiting for the next prompt to ARRIVE —
  *  not to run: that prompt waits its turn behind this one. */
 let awaitingPrompt: (() => void) | null = null;
@@ -777,9 +802,16 @@ const turn = async (
     const answered = whole.includes("the human ANSWERED")
       ? (/·\s*[^\n:]+:\s*(.+)/.exec(whole)?.[1]?.trim() ?? "")
       : null;
+    // A WAKE HELD OPEN FOR A SCENARIO (`hold the next wake`): everything it has
+    // to say is said when the steer or the cancel arrives, so a person can type
+    // into the conversation while kolu's own turn is still the one running.
+    const held = holdNextWake;
+    holdNextWake = false;
+    const heard = held ? await heldWake() : null;
     if (answered !== null) say(`answered: ${answered}`);
     else if (whole.includes("the human DECLINED")) say("declined");
     say(`woke: ${[...new Set(refs)].join(", ")}`);
+    if (heard !== null) say(`heard: ${heard}`);
     endTurn(id);
     return;
   }
@@ -1245,6 +1277,16 @@ const turn = async (
       (one) => one[1],
     );
     say(`carried: ${blocks.length === 0 ? "nothing" : blocks.join(" · ")}`);
+    endTurn(id);
+    return;
+  }
+  if (text === "hold the next wake") {
+    // THE NEXT TURN KOLU STARTS OF ITS OWN is held open until a steer or a
+    // cancel arrives — a TRIGGER, not a timer: what ends it is the scenario's
+    // own next move. The wake's answer is said when it is let go, so a reader
+    // can tell the held turn from one that never ran.
+    holdNextWake = true;
+    say("holding the next wake");
     endTurn(id);
     return;
   }
