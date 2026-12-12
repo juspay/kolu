@@ -366,9 +366,41 @@ function refuseTurn(
     turn(next);
   }
 }
+
+/**
+ * END WHATEVER IS RUNNING — after `session/cancel`, and after a `session/close`
+ * too, because ACP says a close MUST cancel anything ongoing in the session as
+ * if a cancel had been asked for.
+ *
+ * `swallowed` first and on its own: it is a prompt the agent took INTO a turn of
+ * its own and never answered, so the turn it was part of is already over.
+ */
+function cancelWork(): void {
+  if (swallowed !== null) {
+    // ... and a CANCEL is the other way out of a swallowed prompt, as
+    // `cancelled` — and it does not stop there.
+    const stuck = swallowed;
+    swallowed = null;
+    respond(stuck.id, { stopReason: "cancelled" });
+  }
+  if (openTurn !== null) {
+    finish(openTurn, "cancelled");
+    openTurn = null;
+    return;
+  }
+  if (slowTurn !== null) {
+    const held = slowTurn;
+    slowTurn = null;
+    if (cancelEndsAll) {
+      const behind = waiting.splice(0, waiting.length);
+      for (const one of behind) respond(one.id, { stopReason: "cancelled" });
+    }
+    finish(held, "cancelled");
+  }
+}
+
 /** Outgoing requests of our own (the elicitation), by id. */
 let asked = 0;
-
 process.stderr.write("fixture-agent: started\n");
 
 let pending = "";
@@ -871,37 +903,22 @@ function handle(message: Message): void {
       // A CONVERSATION ENDED, which every agent that holds anything per
       // session has to be told — the pinned adapter holds a `claude` CLI, and
       // a client that opened a second conversation without this left the
-      // first one running for the life of the process. This fixture holds
-      // nothing, so answering is all there is to do; the subprocess that has
+      // first one running for the life of the process. The subprocess that has
       // to die is `subprocess-agent.ts`'s, where the count is the assertion.
+      //
+      // ... AND ITS WORK GOES WITH IT: ACP says a close MUST cancel anything
+      // ongoing in the session, as if `session/cancel` had been called. A
+      // session answered as closed with a turn still running is a prompt
+      // nothing will ever answer, which a client cannot tell from an agent
+      // that has hung.
+      cancelWork();
       respond(message.id, {});
       return;
     case "session/cancel":
       // A CANCEL ENDS WHATEVER IS RUNNING, which is what makes the steer's
       // hardest case reachable: a turn a person stopped answers a steer aimed
       // at it the same way a turn that merely finished does.
-      if (swallowed !== null) {
-        // ... and a CANCEL is the other way out of a swallowed prompt, as
-        // `cancelled` — and it does not stop there.
-        const stuck = swallowed;
-        swallowed = null;
-        respond(stuck.id, { stopReason: "cancelled" });
-      }
-      if (openTurn !== null) {
-        finish(openTurn, "cancelled");
-        openTurn = null;
-        return;
-      }
-      if (slowTurn !== null) {
-        const held = slowTurn;
-        slowTurn = null;
-        if (cancelEndsAll) {
-          const behind = waiting.splice(0, waiting.length);
-          for (const one of behind)
-            respond(one.id, { stopReason: "cancelled" });
-        }
-        finish(held, "cancelled");
-      }
+      cancelWork();
       return;
     case "session/prompt":
       enqueue(message);

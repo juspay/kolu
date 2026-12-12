@@ -170,6 +170,12 @@ export class Turns<Payload = undefined> {
     return oldest !== null && oldest.waiting ? oldest : null;
   }
 
+  /** Every ticket WAITING HERE, oldest first — what a conversation that has
+   *  ended owes a message that never went, and nothing else. */
+  waitingTurns(): ReadonlyArray<Turn<Payload>> {
+    return [...this.#live].filter((ticket) => ticket.waiting);
+  }
+
   /** HOW MANY THE AGENT HAS — the count a question about "another turn in
    *  flight" is really asking for, since a turn waiting here is not one the
    *  agent can be in the middle of. */
