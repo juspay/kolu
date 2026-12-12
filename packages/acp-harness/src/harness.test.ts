@@ -2314,19 +2314,45 @@ const deliveryOf = (running: Running, id: string): string | undefined => {
  *  The ordering rule is exactly this list. Nothing else can see it: the rows
  *  are a set of marks, and a turn's ending is published as a value a caller
  *  acts on — so whether the agent was handed a person's words before the end
- *  that started them was told about its own is a question about two events. */
+ *  that started them was told about its own is a question about two events.
+ *
+ *  AND WHAT THE ROWS SAID at each of those sends, because "marked `queued`" is
+ *  the same shape before and after the rule: a row that goes on the wire the
+ *  moment the agent is free is queued too. The mark must be GONE by the time
+ *  its own prompt leaves, or a reader is told a message is waiting while the
+ *  agent is working on it. */
 const tracker = (): {
   readonly seen: ReadonlyArray<string>;
+  /** The `queued` mark of every row, read at each `prompt sent`, in that
+   *  order — `marks[1]` is the second prompt's. */
+  readonly marks: ReadonlyArray<ReadonlyMap<string, boolean>>;
   readonly log: HarnessOptions<FixtureRow>["log"];
   readonly onChange: (change: HarnessChange<FixtureRow>) => void;
+  /** ... the rows to read, once the harness that publishes them exists. */
+  readonly reading: (rows: () => ReadonlyArray<FixtureRow>) => void;
 } => {
   const seen: Array<string> = [];
+  const marks: Array<ReadonlyMap<string, boolean>> = [];
+  let rows: () => ReadonlyArray<FixtureRow> = () => [];
   return {
     seen,
+    marks,
+    reading: (next) => {
+      rows = next;
+    },
     log: {
       ...silent,
       info: (_about: unknown, said?: string): void => {
-        if (said === "prompt sent") seen.push("sent");
+        if (said !== "prompt sent") return;
+        seen.push("sent");
+        marks.push(
+          new Map(
+            rows().map((row) => [
+              row.id,
+              "queued" in row && row.queued === true,
+            ]),
+          ),
+        );
       },
     },
     onChange: (change) => {
@@ -2625,6 +2651,7 @@ describe("turns of different openers", () => {
       log: watched.log,
       onChange: watched.onChange,
     });
+    watched.reading(running.rows);
     const host = await running.harness.hostTurn(rung("ask"), "ask");
     const askId = await theQuestion(running);
     const person = await running.harness.prompt(typed("hello", []), false);
@@ -2644,8 +2671,91 @@ describe("turns of different openers", () => {
       "sent",
       `ended ${person.rowId}`,
     ]);
+    // ... AND THE MARK IS GONE BY THE MOMENT ITS OWN PROMPT LEAVES: it waited
+    // here, and the moment the agent has it nothing is ahead of it any more.
+    expect(watched.marks[1]?.get(person.rowId)).toBe(false);
     // ... and the message was answered in a turn of its own, which is the same
     // conversation it would have had behind the agent's queue.
+    expect(textOfKind(running, "agent")).toContain("hello back");
+  });
+
+  test("a turn that is handed over is WATCHED: idle over it, it is cancelled and says so", async () => {
+    // THE WATCH MOVES WITH THE TURN AT THE AGENT. When the turn ahead ended,
+    // nothing was at the agent, so the watch was disarmed; the turn handed over
+    // in its place is the one this end must now watch, and nothing else would
+    // ever arm for it.
+    const moved = movableClock();
+    const warned: string[] = [];
+    const running = await open("agent.ts", {
+      clock: moved.clock,
+      log: { ...silent, warn: (_o, m) => warned.push(m ?? "") },
+    });
+    // AN AGENT THAT SAYS `idle` BECAUSE ITS OWN TURN ENDED — the one clock this
+    // fixture has, and the state the watch needs.
+    await running.harness.prompt(typed("ownTurnUnsaid", []), false);
+    await until("the agent's own turn ended", () =>
+      textOfKind(running, "agent").some((one) =>
+        one.includes("own-turn: done"),
+      ),
+    );
+    const theirs = await running.harness.prompt(typed("ask", []), false);
+    const askId = await theQuestion(running);
+    const waiter = await running.harness.hostTurn(rung("slow"), "slow");
+    expect(queuedOf(running, waiter.rowId)).toBe(true);
+
+    await running.harness.answer(askId, ANSWER);
+    await until("the person's turn ended", () =>
+      running.ended.some((one) => one.row === theirs.rowId),
+    );
+    // THE MARK CAME OFF WHEN IT WENT — nothing is ahead of it at the agent now.
+    expect(queuedOf(running, waiter.rowId)).toBe(false);
+
+    // ONE MINUTE FROM THE TURN THAT WENT, and not from the one before it: the
+    // check armed for the person's turn was for a turn that has ended.
+    moved.advance(60_000);
+    expect(warned).toEqual([
+      "the agent says it is idle and has not answered a turn this end started — cancelling it",
+    ]);
+    await settled(running, "the stuck host turn was never ended");
+    expect(running.ended.find((one) => one.row === waiter.rowId)).toMatchObject(
+      {
+        outcome: "cancelled",
+        stuck: true,
+      },
+    );
+  }, 20_000);
+
+  test("a host row SENT AGAIN waits like a turn this end started — the opener is the row's", async () => {
+    // A ROW THIS END MINTED KEEPS ITS WORDS FOR *SEND AGAIN* like a person's
+    // does, and the verb that sends it again is the person's. Whose turn it is
+    // is the row's, so it waits behind a person's turn rather than going beside
+    // it — which is the same defect one verb further out.
+    const watched = tracker();
+    const running = await open("agent.ts", {
+      log: watched.log,
+      onChange: watched.onChange,
+    });
+    const { rowId } = await running.harness.hostTurn(rung("locked"), "locked");
+    await until("the refused host turn ended", () =>
+      running.ended.some((one) => one.row === rowId),
+    );
+    expect(deliveryOf(running, rowId)).toBe("refused");
+
+    const theirs = await running.harness.prompt(typed("ask", []), false);
+    const askId = await theQuestion(running);
+    await running.harness.sendAgain(rowId, "hello", []);
+    expect(queuedOf(running, rowId)).toBe(true);
+
+    await running.harness.answer(askId, ANSWER);
+    await until("every turn ended", () => running.ended.length === 3);
+    expect(watched.seen).toEqual([
+      "sent",
+      `ended ${rowId}`,
+      "sent",
+      `ended ${theirs.rowId}`,
+      "sent",
+      `ended ${rowId}`,
+    ]);
     expect(textOfKind(running, "agent")).toContain("hello back");
   });
 
@@ -2779,14 +2889,18 @@ describe("turns of different openers", () => {
   });
 
   test("sendAgain of a refused message waits like a new one while a host turn runs", async () => {
-    const running = await open("agent.ts");
+    const watched = tracker();
+    const running = await open("agent.ts", {
+      log: watched.log,
+      onChange: watched.onChange,
+    });
     const refused = await running.harness.prompt(typed("fail", []), false);
     await until("the refused turn ended", () =>
       running.ended.some((one) => one.row === refused.rowId),
     );
     expect(deliveryOf(running, refused.rowId)).toBe("refused");
 
-    await running.harness.hostTurn(rung("ask"), "ask");
+    const host = await running.harness.hostTurn(rung("ask"), "ask");
     const askId = await theQuestion(running);
     await running.harness.sendAgain(refused.rowId, "hello", []);
     // THE ROW IS THE SAME ONE, and it is waiting here exactly as a new message
@@ -2802,6 +2916,18 @@ describe("turns of different openers", () => {
         .filter((one) => one.row === refused.rowId)
         .map((one) => one.outcome),
     ).toEqual(["refused", "ended"]);
+    // THE ORDER IS WHAT MAKES THIS ABOUT THE RULE: the marks alone are the same
+    // on both sides — the agent's queue would have marked it `queued` too — and
+    // what differs is that nothing of it went out until the host turn's ending
+    // had been reported.
+    expect(watched.seen).toEqual([
+      "sent",
+      `ended ${refused.rowId}`,
+      "sent",
+      `ended ${host.rowId}`,
+      "sent",
+      `ended ${refused.rowId}`,
+    ]);
     expect(textOfKind(running, "agent")).toContain("hello back");
   });
 });
@@ -2910,6 +3036,44 @@ describe("a turn the AGENT started — nobody prompted it", () => {
     expect(running.ended.find((one) => one.row === rowId)?.outcome).toBe(
       "ended",
     );
+  }, 20_000);
+
+  test("... and with a turn waiting here behind it, the line says what DOES release it", async () => {
+    // THE NEXT MESSAGE CANNOT RELEASE IT ANY MORE: a message sent while this
+    // one is at the agent waits here behind it, so the line must name the press
+    // that does reach it.
+    const moved = movableClock();
+    const warned: string[] = [];
+    const running = await open("agent.ts", {
+      args: ["--swallows"],
+      clock: moved.clock,
+      log: { ...silent, warn: (_o, m) => warned.push(m ?? "") },
+    });
+    await running.harness.prompt(typed("ownTurnUnsaid", []), false);
+    await settled(running, "the first turn never ended");
+    const { rowId } = await running.harness.prompt(
+      typed("are you there", []),
+      false,
+    );
+    await until("the watch arms", moved.armed);
+    const waiter = await running.harness.hostTurn(rung("hello"), "hello");
+    expect(queuedOf(running, waiter.rowId)).toBe(true);
+
+    moved.advance(60_000);
+    expect(warned).toEqual([
+      "the agent says it is idle and has not answered this prompt",
+    ]);
+    const said = running
+      .rows()
+      .filter((row) => row.kind === "notice" && row.turn === rowId)
+      .map((row) => ("text" in row ? row.text : ""));
+    expect(said).toEqual([
+      "the agent says it is idle, and has not answered this message in 60s — Stop releases it",
+    ]);
+    // ... and nothing was cancelled for the person, or for the turn behind it.
+    expect(running.ended.map((one) => one.row)).not.toContain(rowId);
+    expect(running.ended.map((one) => one.row)).not.toContain(waiter.rowId);
+    expect(queuedOf(running, waiter.rowId)).toBe(true);
   }, 20_000);
 
   test("a host turn it is idle over is cancelled by this end, once, and its ending says so", async () => {
@@ -3023,13 +3187,36 @@ describe("a turn the AGENT started — nobody prompted it", () => {
     moved.advance(120_000);
     expect(warned).toHaveLength(1);
     expect(running.ended.find((one) => one.row === rowId)).toBeUndefined();
-    // ... AND NEITHER TURN WAS CANCELLED: the first prompt's own turn ended
+    // ... AND NEITHER TURN WAS CANCELLED YET: the first prompt's own turn ended
     // (the fixture answered it), and nothing else did.
     expect(running.ended.map((one) => one.row)).not.toContain(also.rowId);
     expect(running.ended.filter((one) => one.outcome === "cancelled")).toEqual(
       [],
     );
-  }, 20_000);
+
+    // THE SECOND HALF: once the turn beside it has ended, the stuck one is the
+    // only turn AT THE AGENT, and the same minute then cancels it — the rule
+    // the test this replaced also held. A third prompt of kolu's own is what
+    // ends the held one, as the fixture's `slow` turn always ends.
+    const third = await running.harness.hostTurn(rung("hello"), "hello");
+    await until("the held turn ended", () =>
+      running.ended.some((one) => one.row === also.rowId),
+    );
+    await until("the third turn ended", () =>
+      running.ended.some((one) => one.row === third.rowId),
+    );
+    await until("the watch arms again", moved.armed);
+    moved.advance(60_000);
+    await settled(running, "the stuck host turn was never ended");
+    expect(running.ended.find((one) => one.row === rowId)).toMatchObject({
+      outcome: "cancelled",
+      stuck: true,
+    });
+    expect(warned).toEqual([
+      "the agent says it is idle and has not answered this prompt",
+      "the agent says it is idle and has not answered a turn this end started — cancelling it",
+    ]);
+  }, 30_000);
 
   test("a turn of the agent's own that lasts ten minutes is said in the log, once", async () => {
     const moved = movableClock();
@@ -3110,11 +3297,16 @@ describe("a message waiting here when the conversation ends", () => {
     );
     expect(deliveryOf(running, person.rowId)).toBe("refused");
     expect(queuedOf(running, person.rowId)).toBe(false);
-    expect(running.ended.find((one) => one.row === person.rowId)).toMatchObject(
-      {
-        outcome: "refused",
-        why: "the conversation ended, so 1 message was not sent",
-      },
+    // NOT AT WORK ANY MORE, either: the row stopped saying queued with the last
+    // turn of the conversation.
+    expect(running.harness.state().busySince).toBe(null);
+    // ONE OF TWO SENTENCES, and both are true of this path: the prompt is
+    // rejected before the agent's exit is reported (measured on this client),
+    // so the ending that settles the message is the turn's own — unless the
+    // exit won the race, and then it is the conversation's. What is not
+    // negotiable is the count and the refusal.
+    expect(running.ended.find((one) => one.row === person.rowId)?.why).toMatch(
+      /^the (conversation ended|turn ahead of it came back with nothing), so 1 message was not sent$/,
     );
   }, 20_000);
 

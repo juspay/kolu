@@ -133,40 +133,35 @@ export class Turns<Payload = undefined> {
   }
 
   /**
-   * The OLDEST turn still here, or `null` — waiting or at the agent alike.
-   *
-   * A `Set` iterates in insertion order, and insertion order is the order these
-   * prompts were opened: the agent runs them in the order it received them, and
-   * a turn that waits here goes before anything opened after it. So the oldest
-   * ticket is the one that goes next, whichever half it is in.
-   *
-   * It is deliberately a read of the set rather than a flag ordering the turns
-   * — a second copy of the order would be one whoever remembered to keep in
-   * step.
-   */
-  get head(): Turn<Payload> | null {
-    return this.#live.values().next().value ?? null;
-  }
-
-  /**
    * The OLDEST turn AT THE AGENT, or `null` — the one it is working on now,
    * with everything else behind it.
    *
-   * This is the turn an interruption is aimed at, the one a cancel is about,
-   * and the one whose row a reader marks as being worked on. {@link head} is
-   * the same ticket whenever anything is at the agent at all; it differs only
-   * in the moment between the last turn's ending and the next one's going,
-   * when every ticket left is waiting here.
+   * A `Set` iterates in insertion order, and insertion order is the order these
+   * prompts were opened: an agent that holds a mid-turn prompt runs them in the
+   * order it received them, so the oldest ticket AT THE AGENT is the one being
+   * worked on. It is what an interruption is aimed at, what a cancel is about,
+   * and what tells a waiting row from one being worked on ({@link Turn.key}).
+   *
+   * A turn WAITING HERE is skipped: the agent has not been given it, so it is
+   * not the one anything may be interrupted in. {@link next} is that one.
+   *
+   * It is deliberately a read of the set rather than a flag on each ticket — a
+   * flag would be a second copy of the order, kept in step by whoever
+   * remembered to.
    */
-  get top(): Turn<Payload> | null {
+  get head(): Turn<Payload> | null {
     for (const ticket of this.#live) if (!ticket.waiting) return ticket;
     return null;
   }
 
-  /** THE TURN TO HAND OVER: the oldest ticket, when it is waiting here — and
-   *  `null` when the agent already has it, or when there is nothing to send. */
+  /** THE TURN TO HAND OVER: the OLDEST ticket, when it is waiting here — and
+   *  `null` when the agent already has it, or when there is nothing to send.
+   *
+   * It reads the set rather than {@link head}, because the order is the order
+   * these were opened: once every turn ahead of a waiting one has ended, the
+   * oldest ticket left is the one that goes. */
   get next(): Turn<Payload> | null {
-    const oldest = this.head;
+    const oldest = this.#live.values().next().value ?? null;
     return oldest?.waiting ? oldest : null;
   }
 

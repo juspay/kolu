@@ -219,7 +219,7 @@ describe("which turns are at the agent, and which wait here", () => {
     expect(person.waiting).toBe(true);
     expect(anotherHost.waiting).toBe(true);
     expect(turns.atAgent).toBe(1);
-    expect(turns.top).toBe(host);
+    expect(turns.head).toBe(host);
   });
 
   test("... and a turn arriving with nothing at the agent waits for nothing", () => {
@@ -240,7 +240,7 @@ describe("which turns are at the agent, and which wait here", () => {
     expect(turns.waits("host")).toBe(true);
   });
 
-  test("busy, size and head keep counting every ticket, waiting or not", () => {
+  test("busy and size keep counting every ticket, waiting or not", () => {
     // The conversation is in the middle of a turn that has not gone yet: the
     // composer's `thinking`, the guard against swapping conversations out from
     // under a turn, and "working · 2m" all count it.
@@ -250,10 +250,11 @@ describe("which turns are at the agent, and which wait here", () => {
     turns.leave(host);
     expect(turns.busy).toBe(true);
     expect(turns.size).toBe(1);
-    expect(turns.head).toBe(person);
-    // ... and the agent has nothing, which is a different question.
-    expect(turns.top).toBeNull();
+    // ... AND THE AGENT HAS NOTHING, which is a different question: `head` is
+    // the turn it is ON, and it is on none of them. The one waiting is `next`.
+    expect(turns.head).toBeNull();
     expect(turns.atAgent).toBe(0);
+    expect(turns.next).toBe(person);
   });
 });
 
@@ -280,7 +281,7 @@ describe("what goes to the agent next", () => {
     // ... the next one waits for THIS one's ending, not for the agent to be
     // free of the wake.
     expect(turns.next).toBeNull();
-    expect(turns.top).toBe(first);
+    expect(turns.head).toBe(first);
     turns.leave(first);
     expect(turns.next).toBe(second);
   });
