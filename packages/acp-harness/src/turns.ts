@@ -167,7 +167,7 @@ export class Turns<Payload = undefined> {
    *  `null` when the agent already has it, or when there is nothing to send. */
   get next(): Turn<Payload> | null {
     const oldest = this.head;
-    return oldest !== null && oldest.waiting ? oldest : null;
+    return oldest?.waiting ? oldest : null;
   }
 
   /** Every ticket WAITING HERE, oldest first — what a conversation that has
