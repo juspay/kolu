@@ -1905,19 +1905,6 @@ export const startHarness = async <Row extends AnyRow>(
    * after a STOP, for {@link report}'s reason: a shutdown owes a reader exactly
    * one frame, and {@link stop} sends it by hand.
    */
-  /**
-   * ... AND THEY ARE SAID — once each, and after every row this end moved for
-   * them is already out, so a caller acting on one acts on a transcript that
-   * has finished moving ({@link runTurn}'s rule).
-   *
-   * A name rather than the loop twice, because the RULE is the point: the two
-   * places that settle waiting turns differ in WHEN, and neither may say an
-   * ending before its rows.
-   */
-  const sayEndings = (ended: ReadonlyArray<TurnEnded>): void => {
-    for (const one of ended) options.onChange(one);
-  };
-
   const settleWaiting = (
     why: string = CONVERSATION_ENDED,
   ): ReadonlyArray<TurnEnded> => {
@@ -1948,6 +1935,19 @@ export const startHarness = async <Row extends AnyRow>(
       why: said,
       silent: true,
     }));
+  };
+
+  /**
+   * ... AND THEY ARE SAID — once each, and after every row this end moved for
+   * them is already out, so a caller acting on one acts on a transcript that
+   * has finished moving ({@link runTurn}'s rule).
+   *
+   * A name rather than the loop twice, because the RULE is the point: the two
+   * places that settle waiting turns differ in WHEN, and neither may say an
+   * ending before its rows.
+   */
+  const sayEndings = (ended: ReadonlyArray<TurnEnded>): void => {
+    for (const one of ended) options.onChange(one);
   };
 
   /** The conversation is over — replaced, reloaded, or dead. Everything this
