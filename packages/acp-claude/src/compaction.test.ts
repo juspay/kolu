@@ -31,6 +31,7 @@ describe("a leg that compacts at a number of kolu's choosing", () => {
             autoCompactEnabled: true,
             autoCompactWindow: 233_000,
           },
+          settingsDelivery: "argv",
         },
       },
     });

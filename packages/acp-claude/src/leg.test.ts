@@ -327,10 +327,11 @@ describe("which agent made a call", () => {
 });
 
 describe("which call started an agent", () => {
-  /** The spawn's own frame, as the adapter builds one: the flag beside the tool
-   *  name (`claudeCodeMetaFromToolUse`), and the `Agent` tool's own arguments as
+  /** The spawn's own frame, as the adapter builds one for a client that is
+   *  not JetBrains' AIR (measured at 0.117.1): the tool name and nothing else
+   *  in the corner (`toolUseMeta`), and the `Agent` tool's own arguments as
    *  `rawInput`. */
-  const SPAWN = { claudeCode: { toolName: "Agent", subagent: true } };
+  const SPAWN = { claudeCode: { toolName: "Agent" } };
   const ASKED = {
     description: "explore the host",
     prompt: "read every terminal and report back",
@@ -345,14 +346,11 @@ describe("which call started an agent", () => {
       kind: "Explore",
       said: "explore the host",
     });
-    // ... and what says so is the FLAG rather than the tool name, which the
-    // adapter maps two of its own words onto.
-    expect(
-      spawnedIn({ claudeCode: { toolName: "Task", subagent: true } }, {}),
-    ).toEqual({});
+    // ... under either of the two words the adapter treats as a spawn.
+    expect(spawnedIn({ claudeCode: { toolName: "Task" } }, {})).toEqual({});
   });
 
-  test("a call nobody flagged is no spawn, whatever its ARGUMENTS are called", () => {
+  test("a call the adapter did not name a spawn is none, whatever its ARGUMENTS are called", () => {
     // The tools on a session are not a closed set: `subagent_type` is a name
     // the `Agent` tool gives one of ITS arguments, and an MCP server kolu never
     // handed this conversation is free to take one by the same name. A reader
@@ -360,6 +358,11 @@ describe("which call started an agent", () => {
     // on that server's call.
     expect(
       spawnedIn({ claudeCode: { toolName: "mcp__other__dispatch" } }, ASKED),
+    ).toBeNull();
+    // An MCP tool is always `mcp__<server>__<tool>` in the adapter's stamp, so
+    // a server's tool that calls itself `Agent` is still not the word.
+    expect(
+      spawnedIn({ claudeCode: { toolName: "mcp__other__Agent" } }, ASKED),
     ).toBeNull();
     expect(spawnedIn(undefined, ASKED)).toBeNull();
   });
@@ -394,10 +397,11 @@ describe("which call started an agent", () => {
   });
 
   test("a real beat is not a source either, and does not need to be", () => {
-    // The adapter's own `tool_progress` forwarding for an Agent call carries no
-    // flag, so it is answered `null` like anything else unflagged. Nothing is
-    // lost: the kind rode the flagged frames that announced and refined the
-    // spawn, and the transcript holds it from there.
+    // The adapter's own `tool_progress` forwarding for an Agent call carries
+    // the tool name, so it is a spawn's frame — one that says nothing new: the
+    // kind in its response is not read. Nothing is lost: the kind rode the
+    // frames that announced and refined the spawn, and the transcript holds it
+    // from there.
     expect(
       spawnedIn(
         {
@@ -408,7 +412,7 @@ describe("which call started an agent", () => {
         },
         undefined,
       ),
-    ).toBeNull();
+    ).toEqual({});
   });
 
   test("nothing else is a spawn", () => {
@@ -424,11 +428,12 @@ describe("which call started an agent", () => {
     expect(spawnedIn(null, null)).toBeNull();
     expect(spawnedIn({}, {})).toBeNull();
     expect(spawnedIn({ claudeCode: null }, null)).toBeNull();
-    expect(spawnedIn({ someOtherAgent: { subagent: true } }, {})).toBeNull();
-    // Truthy is not the word: an agent that answers something else here has
-    // not said this.
-    expect(spawnedIn({ claudeCode: { subagent: "yes" } }, {})).toBeNull();
-    expect(spawnedIn({ claudeCode: { subagent: 1 } }, {})).toBeNull();
+    expect(spawnedIn({ someOtherAgent: { toolName: "Agent" } }, {})).toBeNull();
+    // The flag the adapter used to stamp, and no longer does for this client,
+    // opens nothing on its own: the name is the word now.
+    expect(spawnedIn({ claudeCode: { subagent: true } }, {})).toBeNull();
+    // The exact word: a name that merely looks like it is a tool we do not know.
+    expect(spawnedIn({ claudeCode: { toolName: "agent" } }, {})).toBeNull();
   });
 
   test("a spawn that named no kind of agent says so, rather than guessing", () => {
@@ -453,7 +458,9 @@ describe("which call started an agent", () => {
     expect(spawnedIn(SPAWN, { description: "count the terminals" })).toEqual({
       said: "count the terminals",
     });
-    expect(spawnedIn({ claudeCode: { toolName: "Agent" } }, ASKED)).toBeNull();
+    expect(
+      spawnedIn({ claudeCode: { toolName: "mcp__other__dispatch" } }, ASKED),
+    ).toBeNull();
     // Absent rather than empty when nobody said, which is how every other field
     // here spells "unchanged" — the arguments arrive across frames, and a blank
     // taken as an answer would take the description back off a row that had it.
@@ -462,28 +469,15 @@ describe("which call started an agent", () => {
   });
 
   test("a spawn's own response cannot name the agent either", () => {
-    // The flag opens the door and the ARGUMENTS are what is read through it. A
-    // flagged frame carrying a `subagentType` and no `subagent_type` is a spawn
-    // whose kind nobody stated — not a spawn named by its response, which is
-    // the reading that let any tool's output through.
+    // The stamp opens the door and the ARGUMENTS are what is read through it.
+    // Where the response and the arguments disagree, what was asked for is
+    // what a person reading the row is owed — not a kind named by the
+    // response, which is the reading that let any tool's output through.
     expect(
       spawnedIn(
         {
           claudeCode: {
-            subagent: true,
-            toolResponse: { subagentType: "Explore" },
-          },
-        },
-        undefined,
-      ),
-    ).toEqual({});
-    // ... and where they disagree, what was asked for is what a person reading
-    // the row is owed.
-    expect(
-      spawnedIn(
-        {
-          claudeCode: {
-            subagent: true,
+            toolName: "Agent",
             toolResponse: { subagentType: "general-purpose" },
           },
         },
