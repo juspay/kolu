@@ -11,14 +11,17 @@
  *      half-openable wire (where a bare `() => true` throws).
  *   3. The watchdog it wires is REAL and MANDATORY — there is no `heartbeat:false`
  *      to mint a blind brand, and a probe TIMEOUT drives the full chain
- *      `onStale → status "reconnecting" → wire.forceReconnect()`, so `live()` flips
- *      false on a silently half-open wire WITHOUT any manual close. A `LiveSignal`
- *      existing is therefore PROOF a watchdog backs it, not a marker the guard trusts.
+ *      `onStale → status "reconnecting" → wire.trySecondConnection()`, so `live()`
+ *      flips false on a silently half-open wire WITHOUT any manual close. A
+ *      `LiveSignal` existing is therefore PROOF a watchdog backs it, not a marker
+ *      the guard trusts.
  *
  * Post-Effect-port shape: `createLiveSignal(transport, opts)` takes the ONE
  * `WireTransport` (`{ dispatch, wire }`) a wire link factory minted, probes the
  * reserved `surface/system/live` member as a UNARY call over that dispatch, and
- * recovers via `wire.forceReconnect()`. The old `retireOnStaleClose` /
+ * on a miss asks the wire to try a second connection
+ * (`wire.trySecondConnection()`) — it never drops the wire itself. The old
+ * `retireOnStaleClose` /
  * `restartCloseCode` options are gone: terminal-close classification now arrives
  * from the link as the `"retired"` `WireStatus`, pinned below.
  */
@@ -29,6 +32,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineSurface, SURFACE_TAG_PREFIX, surfaceTag } from "../define";
 import {
   brandHalfOpenDispatch,
+  type SecondConnectionVerdict,
   type SurfaceDispatch,
   type WatchableWire,
   type WireStatus,
@@ -59,12 +63,14 @@ const LIVE_TAG = surfaceTag(
 
 /** A reconnecting wire faked at exactly the seam `createLiveSignal` touches — the
  *  transport-neutral {@link WatchableWire}: the status it derives `live` from, the
- *  `onStatus` subscription it must detach on dispose, and the `forceReconnect()`
- *  that is the watchdog's recovery action (which, like a real link abandoning a
- *  half-open socket, drops the wire to `closed`). */
+ *  `onStatus` subscription it must detach on dispose, the `trySecondConnection()`
+ *  a missed probe asks for (its verdict handed back by the test, through
+ *  `verdict`), and `forceReconnect()`, which the watchdog must never call. */
 function fakeWire() {
   let status: WireStatus = "connecting";
   let forceReconnects = 0;
+  let secondConnections = 0;
+  let decide: ((verdict: SecondConnectionVerdict) => void) | undefined;
   const watchers = new Set<(s: WireStatus) => void>();
   const set = (next: WireStatus) => {
     if (next === status) return;
@@ -83,6 +89,12 @@ function fakeWire() {
       forceReconnects += 1;
       set("closed");
     },
+    trySecondConnection: () => {
+      secondConnections += 1;
+      return new Promise<SecondConnectionVerdict>((resolve) => {
+        decide = resolve;
+      });
+    },
   };
   return {
     wire,
@@ -92,6 +104,9 @@ function fakeWire() {
     /** How many `onStatus` subscriptions are still attached. */
     listenerCount: () => watchers.size,
     forceReconnects: () => forceReconnects,
+    secondConnections: () => secondConnections,
+    /** Settle the second-connection attempt in flight. */
+    verdict: (verdict: SecondConnectionVerdict) => decide?.(verdict),
   };
 }
 
@@ -144,6 +159,40 @@ describe("createLiveSignal — the unforgeable, watchdog-backed live signal", ()
     handle.dispose();
   });
 
+  it("a missed probe asks for a second connection and drops nothing; `spoke` brings `live` back and the watchdog probes again", async () => {
+    vi.useFakeTimers();
+    const f = silentTransport();
+    const handle = createLiveSignal(f.transport, {
+      intervalMs: 1000,
+      timeoutMs: 500,
+    });
+    f.open();
+    flush();
+    // One interval + one timeout: the probe goes unanswered.
+    await vi.advanceTimersByTimeAsync(1600);
+    flush();
+    expect(handle.status()).toBe("reconnecting");
+    expect(handle.live()).toBe(false);
+    expect(f.secondConnections()).toBe(1);
+    expect(f.forceReconnects()).toBe(0);
+    // While the attempt is out the tab is not being served, so it does not
+    // probe again.
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(f.probes).toEqual([LIVE_TAG]);
+
+    // The first connection spoke: it was slow, not dead. `live` comes back from
+    // the wire's own status, and the next interval probes again.
+    f.verdict("spoke");
+    await vi.advanceTimersByTimeAsync(0);
+    flush();
+    expect(handle.status()).toBe("live");
+    expect(handle.live()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(f.probes).toEqual([LIVE_TAG, LIVE_TAG]);
+    expect(f.forceReconnects()).toBe(0);
+    handle.dispose();
+  });
+
   it("a probe TIMEOUT over the OWNED dispatch drives the full half-open chain — the watchdog probes the transport it reconnects (no manual close)", async () => {
     vi.useFakeTimers();
     const f = silentTransport();
@@ -162,13 +211,14 @@ describe("createLiveSignal — the unforgeable, watchdog-backed live signal", ()
     expect(handle.status()).toBe("live");
     // Advance past one interval (the watchdog probes the owned dispatch) plus the
     // timeout (no answer → half-open → `status` forced `reconnecting` +
-    // `wire.forceReconnect()`). NOTHING is fired by hand. A brand whose probe ran
-    // off an in-memory literal could never flip here, because it never touches the
-    // transport.
+    // `wire.trySecondConnection()`). NOTHING is fired by hand. A brand whose probe
+    // ran off an in-memory literal could never flip here, because it never
+    // touches the transport.
     await vi.advanceTimersByTimeAsync(1600);
     flush();
     expect(f.probes).toEqual([LIVE_TAG]);
-    expect(f.forceReconnects()).toBe(1);
+    expect(f.secondConnections()).toBe(1);
+    expect(f.forceReconnects()).toBe(0);
     expect(handle.live()).toBe(false);
     expect(handle.status()).toBe("reconnecting");
     handle.dispose();

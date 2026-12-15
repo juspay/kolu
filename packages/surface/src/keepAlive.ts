@@ -28,7 +28,10 @@
  *
  *   - the browser's websocket has a watchdog (`createLiveSignal`, over
  *     `./heartbeat.ts`): suspension-aware, wake-aware and PROGRESS-aware (any
- *     inbound frame voids a timed-out probe, within a budget);
+ *     inbound frame voids a timed-out probe, within a budget). A missed probe
+ *     drops nothing by itself: it has the link try a second connection, and
+ *     the first is severed only when the second is answered while it stays
+ *     silent. If nothing answers, this backstop ends the socket;
  *   - a session leg (`@kolu/surface-remote`'s `makeSession`, over ssh stdio or
  *     a same-box unix socket) has NO watchdog: no unanswered question ends it.
  *     On an ssh arm, ssh's own dead-peer policy ends a transport whose host

@@ -44,11 +44,13 @@ function generation(
 ): WireGeneration & {
   set: (status: WireStatus) => void;
   reconnects: () => number;
+  secondConnections: () => number;
   disposals: () => number;
   watchers: () => number;
 } {
   let status = initial;
   let reconnects = 0;
+  let secondConnections = 0;
   let disposals = 0;
   const cbs = new Set<(s: WireStatus) => void>();
   const wire: WatchableWire = {
@@ -61,6 +63,10 @@ function generation(
     },
     forceReconnect: () => {
       reconnects += 1;
+    },
+    trySecondConnection: () => {
+      secondConnections += 1;
+      return Promise.resolve("spoke");
     },
   };
   const dispatch: SurfaceDispatch = brandHalfOpenDispatch({
@@ -84,6 +90,7 @@ function generation(
       for (const cb of [...cbs]) cb(next);
     },
     reconnects: () => reconnects,
+    secondConnections: () => secondConnections,
     disposals: () => disposals,
     watchers: () => cbs.size,
   };
@@ -113,6 +120,7 @@ function releasedLink(name: string, answers: "never" | "name") {
     status: () => "open",
     onStatus: () => () => {},
     forceReconnect: () => {},
+    trySecondConnection: () => Promise.resolve("spoke"),
   };
   const dispatch: SurfaceDispatch = brandHalfOpenDispatch({
     unary: () =>
@@ -331,6 +339,18 @@ describe("followingWire — one wire over a succession of links", () => {
     wire.wire.forceReconnect();
     expect(first.reconnects()).toBe(1);
     expect(second.reconnects()).toBe(1);
+  });
+
+  it("forwards trySecondConnection to the generation currently held, verdict and all", async () => {
+    const first = generation("first");
+    const wire = followingWire(first);
+    expect(await wire.wire.trySecondConnection()).toBe("spoke");
+    expect(first.secondConnections()).toBe(1);
+    const second = generation("second");
+    await wire.adopt(second);
+    await wire.wire.trySecondConnection();
+    expect(first.secondConnections()).toBe(1);
+    expect(second.secondConnections()).toBe(1);
   });
 
   it("LOGS a superseded generation's failed release rather than rejecting the adopt", async () => {

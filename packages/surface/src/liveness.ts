@@ -11,10 +11,10 @@
  * That per-app probe is exactly the wiring an app forgets: a half-open socket
  * (laptop sleep, Wi-Fi roam, a NAT/proxy evicting an idle connection) fires
  * neither `close` nor `error`, so without a probe the link sits `OPEN` forever
- * and every stream hangs. `@kolu/surface-app`'s `createHeartbeat` (browser leg)
- * and `@kolu/surface-remote`'s `makeSession` watchdog (ssh leg) both default
- * their probe to `probeSurfaceLive` below, so the watchdog is on by construction
- * and there is no probe for an app to leave unwired.
+ * and every stream hangs. The browser watchdogs (`createLiveSignal`,
+ * `@kolu/surface-app`'s `createHeartbeat`) probe it, and a tab's second
+ * connection (`websocketLink`'s `trySecondConnection`) asks it once, so there is
+ * no probe for an app to leave unwired.
  *
  * `system/live` is the framework twin of an app's own liveness verb (e.g.
  * kaval's `system.heartbeat`): they coexist in the `system` namespace because
@@ -26,13 +26,29 @@
 
 import type { Effect } from "effect";
 import { Schema } from "effect";
-import { Rpc } from "effect/rpc";
+import { Rpc, type RpcGroup } from "effect/rpc";
 
 /** The namespace + verb of the reserved liveness procedure, single-sourced so
  *  the tag minting (`defineSurface`), the server auto-answer
  *  (`implementSurface`), and the client probe never drift. */
 export const LIVENESS_NAMESPACE = "system";
 export const LIVENESS_VERB = "live";
+
+/** The tag of the first reserved liveness member a group carries —
+ *  `surface/system/live`, or a composed sibling's `surface/<key>/system/live`.
+ *  Every one is auto-answered, so the first will do. Throws when the group
+ *  carries none: a link built over such a group would have no question to ask
+ *  a second connection, and saying so where the link is built beats learning it
+ *  on the first missed probe. */
+export function reservedLivenessTag(group: RpcGroup.RpcGroup<Rpc.Any>): string {
+  const suffix = `/${LIVENESS_NAMESPACE}/${LIVENESS_VERB}`;
+  for (const tag of group.requests.keys()) {
+    if (tag.startsWith("surface/") && tag.endsWith(suffix)) return tag;
+  }
+  throw new Error(
+    `reservedLivenessTag: this group carries no reserved \`${LIVENESS_NAMESPACE}/${LIVENESS_VERB}\` member. Build it with \`defineSurface\`, which adds one to every surface.`,
+  );
+}
 
 /** The reserved procedure's payload / success schemas — empty in, empty out (the
  *  resolution itself is the liveness signal; the value is ignored, and even a

@@ -22,10 +22,12 @@
  *     depend on, the dependency arrow points the other way), and a link that
  *     guessed it would be guessing about when to stop retrying.
  *  3. **A {@link WatchableWire}** (review #4). `createLiveSignal`'s half-open
- *     watchdog needs open/close observability plus an imperative recovery
- *     action; a websocket can sit `open` at the OS level with no bytes flowing,
- *     which is why the dispatch is branded half-open at the seam and why the
- *     watchdog — not the socket — is the source of truth for liveness.
+ *     watchdog needs open/close observability, and on a missed probe a way to
+ *     tell a dead connection from a slow server: `trySecondConnection` (below)
+ *     tries another connection before the first is dropped. A websocket can sit
+ *     `open` at the OS level with no bytes flowing, which is why the dispatch is
+ *     branded half-open at the seam and why the watchdog — not the socket — is
+ *     what notices.
  *  4. **Dial history and open-edge count.** These diagnostics record failed
  *     attempts as well as successful reconnects. Effect broadcasts
  *     heartbeat failures itself, so dispatch needs no additional epoch fence.
@@ -34,16 +36,21 @@
  * schedule below.
  */
 
-import { Cause, Duration, Effect, Layer, Schedule } from "effect";
+import { Cause, Duration, Effect, Exit, Layer, Result, Schedule } from "effect";
 import type { Rpc, RpcGroup } from "effect/rpc";
 import { RpcClient } from "effect/rpc";
 import { Socket } from "effect/socket";
 import { SurfaceTransportRetired } from "../errors";
 import { RPC_PING_INTERVAL_MS, RPC_PING_TIMEOUT_MS } from "../keepAlive";
-import type { WireStatus, WireTransport } from "../link";
+import type {
+  SecondConnectionVerdict,
+  WireStatus,
+  WireTransport,
+} from "../link";
+import { reservedLivenessTag } from "../liveness";
 import { monotonicNow } from "../time";
 import { type UndecodableFrame, undecodableAware } from "./undecodableFrames";
-import { openWireLink, type WireLink } from "./wire";
+import { isRpcClientError, openWireLink, type WireLink } from "./wire";
 
 export {
   type FrameRead,
@@ -51,11 +58,15 @@ export {
   type UndecodableFrame,
 } from "./undecodableFrames";
 
-/** Close code the link itself uses when {@link WatchableWire.forceReconnect}
- *  severs a wedged-but-open socket. A NORMAL closure (1000) on purpose: the
- *  watchdog is recovering the link, so the classifier must see an ordinary
+/** Close code the link itself uses when it severs a socket —
+ *  {@link WatchableWire.forceReconnect}, a second connection that was answered
+ *  while this one stayed silent, its own judgment. A NORMAL closure (1000) on
+ *  purpose: the link is recovering, so the classifier must see an ordinary
  *  close and the schedule must re-dial. */
 const FORCE_RECONNECT_CLOSE_CODE = 1000;
+
+/** `WebSocket.OPEN`, spelled out because a test's socket has no statics. */
+const WS_OPEN = 1;
 
 /** Reconnect backoff, reproducing Effect's own socket default (exponential
  *  from 500ms, factor 1.5, capped at 5s) with ONE addition: the schedule HALTS
@@ -182,6 +193,10 @@ export interface WebsocketLink extends WireLink, WireTransport {
 export async function websocketLink(
   opts: WebsocketLinkOptions,
 ): Promise<WebsocketLink> {
+  // The one question a second connection is asked (`trySecondConnection`).
+  // Resolved here, so a group that carries no reserved liveness member is
+  // refused where the link is built rather than on the first missed probe.
+  const livenessTag = reservedLivenessTag(opts.group);
   const connect =
     opts.connect ??
     ((url: string) => {
@@ -548,9 +563,151 @@ export async function websocketLink(
       }),
   });
 
+  // ── The second connection ───────────────────────────────────────────────
+  // A tab cannot tell a dead connection from a slow server by waiting: both
+  // are silence. Another connection can. If it is ANSWERED while the first
+  // stays silent, the first is dead; if the first speaks first, it was slow.
+  //
+  // An OPEN second socket is not evidence. A server waking from a stall
+  // accepts the new connection in the same turn it answers the old one, so
+  // `open` and the first socket's backlog race. The answer to a question sent
+  // after `open` is a full round trip later, and the backlog has landed by
+  // then — which is why only the answer counts.
+  //
+  // No timer of ours: if the second never answers, the first socket's own
+  // keep-alive ends it, and that is `"ended"`.
+  let secondAttempt: Promise<SecondConnectionVerdict> | undefined;
+  /** Ends the attempt in flight as `"ended"` — the link's own `dispose`. */
+  let endSecondAttempt: (() => void) | undefined;
+
+  const runSecondConnection = (): Promise<SecondConnectionVerdict> => {
+    const first = dial;
+    const ws = first?.socket;
+    if (
+      first === undefined ||
+      ws === undefined ||
+      ws.readyState !== WS_OPEN ||
+      status !== "open"
+    ) {
+      // Nothing current to keep or drop: the first has already ended.
+      return Promise.resolve("ended");
+    }
+    const since = monotonicNow();
+    return new Promise<SecondConnectionVerdict>((resolve) => {
+      let settled = false;
+      let second: WebsocketLink | undefined;
+      const detach: (() => void)[] = [];
+      const settle = (verdict: SecondConnectionVerdict): void => {
+        if (settled) return;
+        settled = true;
+        endSecondAttempt = undefined;
+        for (const off of detach) off();
+        // Always let the second go — on every verdict. A second still being
+        // built is let go the moment it exists (below).
+        if (second !== undefined) void second.dispose();
+        resolve(verdict);
+      };
+      endSecondAttempt = () => settle("ended");
+
+      // The first ends some other way: its own close, its keep-alive, a
+      // caller's `forceReconnect`.
+      const onFirstClose = (): void => settle("ended");
+      ws.addEventListener("close", onFirstClose, { once: true });
+      detach.push(() => ws.removeEventListener("close", onFirstClose));
+      // The first speaks: it was slow, not dead.
+      const onFirstMessage = (): void => settle("spoke");
+      ws.addEventListener("message", onFirstMessage);
+      detach.push(() => ws.removeEventListener("message", onFirstMessage));
+
+      // The second was answered. Sever the first only if it is still the
+      // current dial and has received nothing since the attempt began.
+      const answered = (): void => {
+        if (settled) return;
+        if (dial !== first || ws.readyState > WS_OPEN) {
+          settle("ended");
+          return;
+        }
+        if (lastInbound > since) {
+          settle("spoke");
+          return;
+        }
+        // Settled BEFORE the sever: the sever fires the first's `close`, which
+        // would otherwise read as "ended some other way".
+        settle("replaced");
+        severCurrentSocket();
+      };
+
+      void websocketLink({
+        group: opts.group,
+        url: opts.url,
+        isTerminalClose: opts.isTerminalClose,
+        connect: opts.connect,
+      }).then(
+        (built) => {
+          second = built;
+          if (settled) {
+            void built.dispose();
+            return;
+          }
+          // One question per open. A transport failure is no answer: the
+          // second link redials by itself, and is asked again on its next open.
+          const ask = (): void => {
+            void Effect.runPromiseExit(
+              built.dispatch.unary(livenessTag, {}),
+            ).then((exit) => {
+              if (Exit.isFailure(exit)) {
+                const failure = Cause.findError(exit.cause);
+                if (
+                  Result.isSuccess(failure) &&
+                  isRpcClientError(failure.success)
+                ) {
+                  return;
+                }
+              }
+              answered();
+            });
+          };
+          // A second link the server RETIRES (the stale-tab close) has been
+          // answered too: the ordinary redial then meets the same close and
+          // retires this wire.
+          detach.push(
+            built.wire.onStatus((next) => {
+              if (next === "open") ask();
+              else if (next === "retired") answered();
+            }),
+          );
+          if (built.wire.status() === "open") ask();
+          else if (built.wire.status() === "retired") answered();
+        },
+        (error: unknown) => {
+          // Building a second link over the options this one was built from
+          // cannot fail short of a broken runtime. Say so; the first socket's
+          // own keep-alive still decides.
+          console.error(
+            "websocketLink: the second connection could not be built; the first is left to its own keep-alive",
+            error,
+          );
+        },
+      );
+    });
+  };
+
+  const trySecondConnection = (): Promise<SecondConnectionVerdict> => {
+    if (secondAttempt !== undefined) return secondAttempt;
+    const attempt = runSecondConnection();
+    secondAttempt = attempt;
+    void attempt.then(() => {
+      if (secondAttempt === attempt) secondAttempt = undefined;
+    });
+    return attempt;
+  };
+
   return {
     dispatch: link.dispatch,
-    dispose: link.dispose,
+    dispose: async () => {
+      endSecondAttempt?.();
+      await link.dispose();
+    },
     // "Liveness is PROGRESS": the watchdog voids a timed-out probe when a frame
     // has arrived since the probe launched (see `./link.ts` / `../heartbeat.ts`).
     lastInboundAt: () => lastInbound,
@@ -567,6 +724,7 @@ export async function websocketLink(
         };
       },
       forceReconnect: severCurrentSocket,
+      trySecondConnection,
     },
   };
 }

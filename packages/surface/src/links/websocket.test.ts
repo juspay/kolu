@@ -8,7 +8,7 @@
  *  2. an ordinary close re-dials, RE-EVALUATING the URL thunk (the pid echo:
  *     a reconnect that re-presents a stale pid is closed again immediately);
  *  3. the `WatchableWire` — status, subscription, and an imperative
- *     `forceReconnect` for the half-open watchdog.
+ *     `forceReconnect`, and `trySecondConnection` for the half-open watchdog.
  *
  * The socket is a fake `WebSocket`: these are properties of the DIAL, and a
  * real server would only add a second source of nondeterminism to a test about
@@ -17,6 +17,7 @@
  */
 
 import { Effect, Schema } from "effect";
+import { Rpc, RpcGroup } from "effect/rpc";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineSurface } from "../define";
 import { SurfaceTransportRetired } from "../errors";
@@ -297,6 +298,63 @@ describe("websocketLink — the WatchableWire (#4)", () => {
     const second = await nthSocket(h.dialled, 2);
     expect(second).not.toBe(first);
     await link.dispose();
+  });
+
+  it("trySecondConnection: a second call while one is out gets the SAME attempt, and one extra socket", async () => {
+    const h = harness();
+    const link = await h.link;
+    const first = await nthSocket(h.dialled, 1);
+    first.open();
+    await expect
+      .poll(() => link.wire.status(), { timeout: 3_000 })
+      .toBe("open");
+
+    const attempt = link.wire.trySecondConnection();
+    expect(link.wire.trySecondConnection()).toBe(attempt);
+    await nthSocket(h.dialled, 2);
+    // The second connection's dials are its own: the first link's record of
+    // its dialling is untouched.
+    expect(link.diagnostics.dialHistory()).toHaveLength(1);
+    expect(link.diagnostics.epoch()).toBe(1);
+
+    await link.dispose();
+    expect(await attempt).toBe("ended");
+    // One attempt, one extra socket — by the time it has ended, a second
+    // attempt would have dialled too.
+    expect(h.dialled).toHaveLength(2);
+  });
+
+  it("trySecondConnection: dispose while one is out ends it as `ended` and closes the second socket", async () => {
+    const h = harness();
+    const link = await h.link;
+    const first = await nthSocket(h.dialled, 1);
+    first.open();
+    await expect
+      .poll(() => link.wire.status(), { timeout: 3_000 })
+      .toBe("open");
+
+    const attempt = link.wire.trySecondConnection();
+    const second = await nthSocket(h.dialled, 2);
+    await link.dispose();
+    expect(await attempt).toBe("ended");
+    await expect.poll(() => second.readyState, { timeout: 3_000 }).toBe(3);
+  });
+
+  it("refuses to build over a group with no reserved liveness member — a second connection would have nothing to ask", async () => {
+    // A group that carries members but no reserved liveness one — what a
+    // hand-assembled group looks like. Widened to the erased group the link
+    // takes, which a concrete one-member group does not narrow to by itself.
+    const bare = RpcGroup.make(
+      Rpc.make("surface/math/double"),
+    ) as unknown as RpcGroup.RpcGroup<Rpc.Any>;
+    await expect(
+      websocketLink({
+        group: bare,
+        url: () => "ws://localhost/rpc",
+        isTerminalClose: () => false,
+        connect: (url) => new FakeWebSocket(url) as unknown as WebSocket,
+      }),
+    ).rejects.toThrow(/system\/live/);
   });
 
   it("an undecodable frame cycles the socket: the call it failed is retryable, and the next dial is fresh", async () => {

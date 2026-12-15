@@ -88,6 +88,7 @@ function fakeWire(): WatchableWire {
     status: () => "open",
     onStatus: () => () => {},
     forceReconnect: () => {},
+    trySecondConnection: () => Promise.resolve("spoke"),
   };
 }
 

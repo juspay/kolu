@@ -14,7 +14,8 @@
  * Its consumers are the BROWSER seams over a tab's websocket:
  * `@kolu/surface`'s `createLiveSignal` and `@kolu/surface-app/connect`'s
  * wire-shaped `createHeartbeat` wrapper. Both pass `isLive: () => wire.status()
- * === "open"` and an `onStale` that hands the verdict to the wire. A session
+ * === "open"` and an `onStale` that starts the wire's second-connection test
+ * (`trySecondConnection`): a missed probe drops nothing by itself. A session
  * leg (`@kolu/surface-remote`'s `makeSession`) has no watchdog: a connected
  * link there ends only when its `closed` resolves or a caller asks.
  *
@@ -191,11 +192,13 @@ function assertSaneMs(label: string, value: number, max: number): void {
 }
 
 /** Build the half-open-link watchdog. Each tick — only while `isLive()` — races
- *  `probe` against `timeoutMs`. A probe that doesn't answer in time normally means
- *  the link is half-open, so `onStale()` runs (abandon-and-recover). One miss
- *  forces the action (no multi-miss debounce that would only lengthen the freeze),
- *  and ticks never overlap: a tick is skipped while the previous probe is still
- *  outstanding.
+ *  `probe` against `timeoutMs`. A probe that doesn't answer in time may mean the
+ *  link is half-open, so `onStale()` runs. One miss runs it (no multi-miss
+ *  debounce that would only lengthen the freeze) — and the browser seams' action
+ *  drops nothing by itself: it starts the second-connection test
+ *  (`WatchableWire.trySecondConnection`), which severs the link only when another
+ *  connection is answered while this one stays silent. Ticks never overlap: a
+ *  tick is skipped while the previous probe is still outstanding.
  *
  *  A probe is only a FAIR test of the link if the runtime ran continuously for the
  *  whole `timeoutMs` window. A laptop sleep / tab freeze / app-switch occlusion
@@ -362,8 +365,8 @@ export function createHeartbeat(opts: HeartbeatOptions): {
       // LIVENESS IS PROGRESS, checked FIRST because it is verdict-free: a frame
       // arrived on this link during the probe's own window, so the link is
       // demonstrably ALIVE (slow, busy, mid-snapshot) — never half-open, whatever
-      // the probe's answer did. Void and re-probe rather than force a reconnect
-      // that would only restart the big frame. Read at the TIMEOUT and compared
+      // the probe's answer did. Void and re-probe rather than run `onStale` over
+      // a link that is plainly flowing. Read at the TIMEOUT and compared
       // against the launch's monotonic reading, so a frame that arrived before
       // the probe started does not count.
       //
