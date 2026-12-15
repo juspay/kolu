@@ -153,10 +153,11 @@
  * ITS SESSIONS ARE LAZY, the way the pinned adapter's are: `session/new`
  * answers a fresh id and writes NOTHING, and only the first prompt puts that
  * id in the store — so a `session/load` of an id nobody prompted is refused
- * with the adapter's own `-32002 Resource not found: <id>`, in this process or
- * the next. Measured against `claude-agent-acp` 0.81.2: an unprompted id has
- * no file under `~/.claude/projects/` and its load is refused in exactly those
- * words; a prompted one loads. The store is a directory, named as this
+ * with the adapter's own `-32002 Resource not found` (the id in
+ * `data.sessionId`), in this process or the next. Measured against
+ * `claude-agent-acp` 0.81.2: an unprompted id has no file under
+ * `~/.claude/projects/` and its load is refused; a prompted one loads. The
+ * refusal's words are 0.117.1's. The store is a directory, named as this
  * program's one argument, holding one empty file per prompted session — kept
  * on disk because a restart of kolu-server is a NEW process of this agent.
  */
@@ -1729,8 +1730,8 @@ process.stdin.on("data", (chunk: string) => {
             id: message.id,
             error: {
               code: -32002,
-              message: `Resource not found: ${asked}`,
-              data: { uri: asked },
+              message: "Resource not found",
+              data: { sessionId: asked },
             },
           });
           continue;

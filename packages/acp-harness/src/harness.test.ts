@@ -1319,9 +1319,7 @@ describe("a conversation the agent does not have", () => {
     expect(notices).toEqual([
       expect.stringContaining("could not be resumed") as unknown as string,
     ]);
-    expect(notices[0]).toContain(
-      "Resource not found: gone-ba0d0775-2692-4460-ad85-61bec0aeb318",
-    );
+    expect(notices[0]).toContain("`session/load` failed: Resource not found");
     // Nothing died: the "the agent exited" line is what a torn-down adapter
     // writes, and there is no torn-down adapter here.
     expect(notices.join("\n")).not.toContain("the agent exited");

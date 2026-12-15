@@ -1345,7 +1345,7 @@ describe("a session nobody spoke into, across a restart", () => {
     const after = onDisk();
     expect(says(after.rows, "divider")).toEqual(["new session"]);
     expect(says(after.rows, "notice")).toEqual([
-      `the previous conversation could not be resumed, so this is a new one: \`session/load\` failed: Resource not found: ${spoken}`,
+      "the previous conversation could not be resumed, so this is a new one: `session/load` failed: Resource not found",
     ]);
   }, 60_000);
 });

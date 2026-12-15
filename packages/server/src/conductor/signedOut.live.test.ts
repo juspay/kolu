@@ -17,7 +17,7 @@
  *
  * THE SECOND PROOF IS THE SAME KIND OF THING: how this pair answers a
  * `session/load` for a session id its CLI does not have. MEASURED here, rather
- * than assumed — `-32002 Resource not found: <id>` with the adapter still
+ * than assumed — `-32002 Resource not found` with the adapter still
  * running, which is a refusal ABOUT THE ID and not a request for a signature,
  * even with nobody signed in. kolu read the two alike, killed the adapter over
  * a stale string, and spawned another to ask the same dead id again.
@@ -153,19 +153,26 @@ describe.skipIf(!LIVE)(
       return { harness, configDir };
     };
 
-    test(
-      "offers a sign-in kolu can run, and runs it as far as the URL",
-      async () => {
-        const { harness, configDir } = await started(null);
+    /** A signed-out pair, opened, with its offer on screen. */
+    const offered = async () => {
+      const { harness, configDir } = await started(null);
+      // THE OFFER ARRIVES WITHOUT ANY REFUSAL OF THE OPEN: this pair opens the
+      // conversation for a signed-out CLI, and `session/new` succeeding is the
+      // measurement that made the old reading wrong.
+      await waitFor(
+        harness,
+        (one) => one.signIn !== null,
+        "the signed-out pair offered nothing",
+      );
+      return { harness, configDir };
+    };
 
-        // THE OFFER ARRIVES WITHOUT ANY REFUSAL OF THE OPEN: this pair opens
-        // the conversation for a signed-out CLI, and `session/new` succeeding
-        // is the measurement that made the old reading wrong.
-        await waitFor(
-          harness,
-          (one) => one.signIn !== null,
-          "the signed-out pair offered nothing",
-        );
+    test(
+      "offers a sign-in kolu can run, without refusing the open",
+      async () => {
+        // STARTS NOTHING: this case reads the offer and runs no method, so it
+        // reaches no sign-in service.
+        const { harness, configDir } = await offered();
         const state = harness.state();
         expect(state.identity?.kind).toBe("none");
         expect(state.sessionId).not.toBeNull();
@@ -179,11 +186,20 @@ describe.skipIf(!LIVE)(
         // ... and the sentence names the store it was judged against.
         expect(state.signIn?.cause).toMatchObject({ kind: "agent" });
         expect(JSON.stringify(state.signIn?.cause)).toContain(configDir);
+      },
+      DEADLINE,
+    );
 
+    test(
+      "runs the sign-in it offers as far as the URL",
+      async () => {
+        // REACHES THE REAL SIGN-IN SERVICE to mint a URL, and is cancelled
+        // there: a run of this case is the owner's to make, never a lane's.
+        const { harness } = await offered();
         // THE RUN. The method's own command line is spawned and its output is
         // the row: a sign-in that cannot show the URL is one that asks a
         // person to find it in a log.
-        const method = state.signIn?.methods[0]?.id ?? "";
+        const method = harness.state().signIn?.methods[0]?.id ?? "";
         const signing = harness.signIn(method);
         await waitFor(
           harness,
@@ -204,12 +220,13 @@ describe.skipIf(!LIVE)(
         // THE DEFECT THIS PAIR OWNS. kolu persists the agent's session id and
         // hands it back on the next boot; a CLI reading another store — a new
         // `CLAUDE_CONFIG_DIR`, a pruned history, a different machine — answers
-        // `-32002 Resource not found: <id>` and goes on running. MEASURED
-        // here, with `claude-agent-acp` 0.81.2 over agent-distro's `claude`:
+        // `-32002 Resource not found` and goes on running. MEASURED here,
+        // with `claude-agent-acp` 0.117.1 over agent-distro's `claude`
+        // 2.1.335:
         //
         //   → session/load {"sessionId":"ba0d0775-…"}
-        //   ← {"code":-32002,"message":"Resource not found: ba0d0775-…",
-        //      "data":{"uri":"ba0d0775-…"}}
+        //   ← {"code":-32002,"message":"Resource not found",
+        //      "data":{"sessionId":"ba0d0775-…"}}
         //
         // Read as a broken agent, that killed the adapter and the conductor
         // spawned another to ask the same dead id again. It is a fact about a

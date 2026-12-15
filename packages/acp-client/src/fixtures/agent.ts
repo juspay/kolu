@@ -799,14 +799,15 @@ function handle(message: Message): void {
       //
       // `gone-…` is the one the owner's host hit: a session id kolu wrote
       // down and this CLI knows nothing about, refused with the pinned
-      // adapter's own answer (`RequestError.resourceNotFound(sessionId)`,
-      // `-32002 Resource not found: <id>`). `locked-…` is the other refusal a
+      // adapter's own answer — measured at 0.117.1, `-32002 Resource not
+      // found` with the id in `data.sessionId` and not in the sentence.
+      // `locked-…` is the other refusal a
       // load can take — ACP's `-32000`, nobody is signed in — and the two must
       // not be read alike: one is a dead id, the other is a dead agent until
       // somebody signs in.
       const asked = message.params?.sessionId ?? "";
       if (asked.startsWith("gone-")) {
-        refuse(message.id, -32002, `Resource not found: ${asked}`);
+        refuse(message.id, -32002, "Resource not found", { sessionId: asked });
         return;
       }
       if (asked.startsWith("locked-")) {
