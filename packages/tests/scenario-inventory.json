@@ -14634,6 +14634,18 @@
       "firstSeenSha": "256f0d23ded36e6cbfd8fd8046f17abc785a38f0"
     },
     {
+      "revisionId": "revision-7b0499102022815503d5",
+      "scenarioKey": "scenario-85c491911954542145c9",
+      "feature": "features/conductor.feature",
+      "scenario": "A table in an answer renders as a table, even while it streams",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "d5d0ebdad25b4ffb9cd71998329a3a60a27da10b7cd98d17aaf93a706e9f32de",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "5b3a386c731a35d24149b9f1ea38af670d115da1"
+    },
+    {
       "revisionId": "revision-4c931bfa4d8bdaa01b6c",
       "scenarioKey": "scenario-68c8d60f2ce6539c547d",
       "feature": "features/printed-url.feature",
@@ -14643,7 +14655,7 @@
       "bodyHash": "094e3803e64700daf127afdbfed6fee1d4f9a3dcdbddc7d1b68e82148caace13",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "d6ec754a72e2cc2728513047d64048ffa32a7f4e"
+      "firstSeenSha": "e9801def991def0eddaa1d381b43a02de0b01cc3"
     },
     {
       "revisionId": "revision-de224e0e2cc37f3bbb86",
@@ -14655,7 +14667,7 @@
       "bodyHash": "94d467ca03deb564cfc29f314f1947e6cdff794a2a976da31dcbf33b29dd2ad6",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "d6ec754a72e2cc2728513047d64048ffa32a7f4e"
+      "firstSeenSha": "e9801def991def0eddaa1d381b43a02de0b01cc3"
     }
   ]
 }

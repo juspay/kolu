@@ -73,6 +73,8 @@ const ConductorProse: Component<{
   rowId: string;
   /** The agent's Markdown, as it stands this chunk. */
   text: string;
+  /** More of `text` is still arriving. */
+  streaming: boolean;
   /** THE WORKS THIS TURN IS ABOUT (`./turnWorks.ts`) — which work's file a
    *  path it names opens. */
   works: ReadonlyArray<WorkId>;
@@ -209,6 +211,7 @@ const ConductorProse: Component<{
       <Markdown
         markdown={props.text}
         variant="compact"
+        streaming={props.streaming}
         inlineCode={{ action, onPress: press }}
         onRendered={() => {
           // A rewrite replaces the link a menu was anchored to, so the menu
