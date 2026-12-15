@@ -52,8 +52,9 @@ different runtime by `?host=`.
 <Aside type="caution" title="A wire link needs a watchdog to reach surfaceClient">
   `surfaceClient` and `surfaceClients` throw if handed a bare `websocketLink`,
   `unixSocketLink`, or `stdioLink` dispatch, because a wire link can half-open
-  silently. Pass a watchdog-backed handle: `connectSurface` mints one for the
-  browser, `makeSession` for ssh. Only `directDispatch` may be passed bare.
+  silently. In the browser, pass the watchdog-backed handle `connectSurface`
+  mints. Hold a stdio or unix-socket link in a `makeSession` session instead.
+  Only `directDispatch` may be passed bare.
 </Aside>
 
 ## Swap a link without touching call sites

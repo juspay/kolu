@@ -447,10 +447,9 @@ kaval holds a resize's repaint back for a moment, then delivers it or drops the
 viewers onto the settled screen. Both drops arrive as an `overflow` frame.
 
 A connection's keep-alive ping ends a hop that has carried nothing for a full
-minute. Where a watchdog guards a hop it decides first: the browser's counts
-arriving data as progress, the one to a local padi checks that padi is still
-running, and a remote hop is probed over ssh. There is no watchdog between padi
-and kaval.
+minute. Only the browser's hop has a watchdog: when a check goes unanswered,
+the tab tries a second connection and drops the first only if the second
+answers while the first stays silent. A remote hop also ends when ssh gives up.
 
 ### Metadata
 

@@ -107,8 +107,8 @@ exactly what the readout must not do.
 
 `presentingDown` is the graced down state, the bit a full-screen overlay gates
 on. An app that reads the raw transport status flashes a full-screen alarm for
-every sub-second forced reconnect, such as a watchdog's half-open recovery or a
-Wi-Fi roam. An app that smooths that by hand re-derives the same number. The
+every sub-second reconnect, such as a dead connection replaced after a missed
+probe, or a Wi-Fi roam. An app that smooths that by hand re-derives the same number. The
 readout derives the graced bit once, over one baked window, and leaves `status`
 itself instantaneous. See [the readout](/surface/ref-surface#the-readout).
 

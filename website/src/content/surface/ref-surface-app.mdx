@@ -218,7 +218,7 @@ services: (connection) =>
 
 #### Closing and the heartbeat
 
-Refusing the heartbeat is not a cut: a refused probe counts as alive (`@kolu/surface/heartbeat`), so only an unanswered one trips the client's watchdog, after `interval + timeout` (25 s at the defaults).
+Refusing the heartbeat is not a cut: a refused probe counts as alive (`@kolu/surface/heartbeat`), so only an unanswered one trips the client's watchdog, after `interval + timeout` (25 s at the defaults). Even then the client drops the connection only once a second connection is answered while this one stays silent.
 
 A client with no watchdog (a stdio MCP bridge, a raw socket) never closes. A credential decision must not wait on a liveness heuristic.
 
@@ -781,12 +781,13 @@ It derives the connection lifecycle (`connecting → connected → disconnected 
 - Pass `() => probeSurfaceIdentity(client.rpc)` (`@kolu/surface/identity`), the framework-reserved round-trip every surface answers.
 - surface-app declares no identity member of its own. An `identity.info` beside `buildInfo` would be two per-process ids in one server, and a stale-tab gate that works only while a consumer keeps them in step.
 - It observes a `WatchableWire` (`link.wire`), not a socket object, so the same lifecycle rides any transport that can report status and force a re-dial.
-- Deriving a lifecycle cannot leave the wire un-watched. It owns a default-on half-open watchdog that probes on an interval and calls `wire.forceReconnect()` when a probe times out, catching a socket that is TCP-dead with no FIN or RST (laptop sleep, Wi-Fi roam, NAT idle-eviction).
+- Deriving a lifecycle cannot leave the wire un-watched. It owns a default-on half-open watchdog that probes on an interval and calls `wire.trySecondConnection()` when a probe times out. That catches a socket that is TCP-dead with no FIN or RST (laptop sleep, Wi-Fi roam, NAT idle-eviction).
+- The watchdog never calls `forceReconnect`. A missed probe alone drops nothing: the wire severs the socket only when a second connection is answered while it stays silent.
 
 | Option | Effect |
 | --- | --- |
 | `livenessProbe` | The watchdog's round-trip. Pass `() => probeSurfaceLive(client.rpc)` so it asks the one reserved question, not an app-nominated verb. `probe` answers which process; this answers whether it answers at all |
-| `heartbeat: false` | Opt out of the default-on watchdog, only when you wire your own `createHeartbeat`. An object tunes `intervalMs` and `timeoutMs` and `onStale`, and observes every definitive verdict with `onProbeSettled(ok, atMs)` |
+| `heartbeat: false` | Opt out of the default-on watchdog, only when you wire your own `createHeartbeat`, whose missed probe calls the same `trySecondConnection`. An object tunes `intervalMs`, `timeoutMs` and `onStale` (a reporter), and observes each verdict with `onProbeSettled(ok, atMs)` |
 | `onProbeError` | Surface a failed identity probe instead of silently holding the prior state |
 
 - There is no `onStaleRestart` and no `restartCloseCode`. The link owns the close-code classifier.

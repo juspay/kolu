@@ -105,7 +105,15 @@ Each host is a tab: local shows a Home icon and this machine's hostname, a remot
 | amber, "kaval down" | kolu reaches the host, but its terminal daemon is not serving. [padi restarts it for you](/padi#when-kaval-stops-answering); the tooltip carries the daemon's verdict |
 | red, label struck through | failed. Open diagnostics for the error, and retry |
 
-A host that answers kolu's watchdog in time keeps its connection however slow it is. One that is powered off or off the network is noticed in about 25 to 30 seconds, and kolu reconnects when it is back.
+A host keeps its connection however slow it is to answer. kolu lets go only when the connection is really gone:
+
+| What happened | Noticed in |
+| --- | --- |
+| The host rebooted, or kolu's daemon there exited | At once |
+| The host left the network | 30 to 40 seconds |
+| The host is up but sends nothing at all, not even a keep-alive reply | 60 to 65 seconds |
+
+kolu reconnects when the host is back.
 
 Click the pip for diagnostics: connection state, terminal and awaiting counts, that machine's agents, padi and kaval detail, and remove-with-confirm.
 
