@@ -288,10 +288,10 @@ let busy = false;
 const noQueue = process.argv.includes("--no-queue");
 /** A cancel that ends EVERY prompt the agent holds, each with `cancelled`,
  *  rather than only the one it is running — one press, several turns over.
- *  That is the pinned Claude adapter's behaviour from 0.117.0 (measured at
- *  0.117.1: a queued prompt is answered `cancelled` and never reaches the
- *  model). The default, where a queued prompt runs once the cancelled turn
- *  ends, is the older adapters' (measured at 0.81.2). */
+ *  That is the pinned Claude adapter's behaviour, from 0.86.0 (upstream
+ *  PR 1228; measured at 0.117.1: a queued prompt is answered `cancelled` and
+ *  no turn reads it). The default, where a queued prompt runs once the
+ *  cancelled turn ends, is the older adapters' (measured at 0.81.2). */
 const cancelEndsAll = process.argv.includes("--cancel-ends-all");
 /** `--quiet-load`: a load reports no usage, as the pinned adapter's does —
  *  nothing about how full the context is arrives until the first turn. */
@@ -437,7 +437,8 @@ process.stdin.on("data", (chunk: string) => {
 
 /**
  * THE SETTINGS THIS CONVERSATION REPORTS — four in the pinned Claude
- * adapter's own shape. The adapter sends five from 0.117.0, in another order;
+ * adapter's own shape. The adapter sends five (`ultracode` came in 0.97.0, the
+ * order model, effort, fast, ultracode, mode, agent in 0.109.0);
  * nothing kolu reads depends on the count or the order, and these four cover
  * every kind it draws.
  *

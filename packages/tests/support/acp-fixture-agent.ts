@@ -1774,8 +1774,8 @@ process.stdin.on("data", (chunk: string) => {
         awaitingCancel?.();
         drainSwallowed("cancelled");
         // ... and every prompt still WAITING its turn is answered `cancelled`
-        // and never runs, as the pinned adapter does from 0.117.0 (measured
-        // at 0.117.1: the queued prompt never reaches the model).
+        // and never runs, as the pinned adapter does from 0.86.0 (upstream PR
+        // 1228; measured at 0.117.1: no turn reads the queued prompt).
         for (const waiting of queue.splice(0)) {
           respond(waiting.id, { stopReason: "cancelled" });
         }
