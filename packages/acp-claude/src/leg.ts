@@ -758,12 +758,12 @@ export const replyIn = (
 
 // ── what the adapter says it can do, at the handshake ──────────────────
 //
-// VENDORED FROM OLAI (its `packages/plugins/claude/src/leg.ts`, same 0.81.2 pin),
-// which is where this extension was read, measured and argued — the same
-// provenance the patches beside this integration carry
-// (`../adapter/patches/README.md`). kolu steers the Conductor against the
-// adapter olai steers against, so a second reading of the same `_meta` would
-// be the same bet made twice and wrong in one place.
+// VENDORED FROM OLAI (its `packages/plugins/claude/src/leg.ts`, at the 0.81.2
+// pin), which is where this extension was first read, measured and argued.
+// The handshake it reads is unchanged at 0.117.1 (measured: `initialize` still
+// says `_meta.steering.supported` and `claudeCode.promptQueueing`). kolu steers
+// the Conductor against the adapter olai steers against, so a second reading
+// of the same `_meta` would be the same bet made twice and wrong in one place.
 
 /**
  * Whether this agent HOLDS a prompt sent while it is busy, out of what it
@@ -796,15 +796,19 @@ export const QUEUES_WHEN_BUSY = (initialized: unknown): boolean =>
  *
  * A `session/prompt` sent while a turn runs is not this, and it is the ORDINARY
  * path: the adapter enqueues it and the agent reaches it when the running turn
- * is over ({@link QUEUES_WHEN_BUSY}). This one is delivered at the SDK's `now`
- * priority — it pre-empts the current generation and lands between the turn's
- * own steps — so what a person typed reaches the model that is working.
+ * is over ({@link QUEUES_WHEN_BUSY}). This one is delivered at the SDK's `next`
+ * priority (claude-agent-acp 0.117.0): the turn takes the words in at its next
+ * tool boundary, or right after its current cycle when no tool call follows —
+ * so what a person typed reaches the model that is working, without cutting
+ * it off. Measured at 0.117.1: a steer sent while a four-second foreground
+ * command ran left the command to finish, and the request carrying its result
+ * carried the steered words too.
  *
- * PRE-EMPTING MEANS ABORTING, which is why it is a gesture somebody makes on
- * purpose rather than what a mid-turn send does: the interrupted cycle is torn
- * down, and a turn whose work cannot survive that loses it (olai's screenshot
- * is a `/compact` dying as *Request was aborted* under a message that only
- * meant to be next in line).
+ * It no longer pre-empts. Before 0.117.0 it was delivered at `now`, which
+ * tore the running cycle down (olai's screenshot is a `/compact` dying as
+ * *Request was aborted*; at 0.81.2 a running command was moved to the
+ * background to let the words in). It is still a gesture somebody makes on
+ * purpose: words taken into the running turn change what that turn does.
  *
  * An EXTENSION, hence the leading underscore, and named for the agreed ACP
  * steering wire protocol rather than for one adapter — but read here with

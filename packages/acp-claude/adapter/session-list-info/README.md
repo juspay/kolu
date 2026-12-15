@@ -26,21 +26,30 @@ The shape follows from the pin carrying the code in compiled form:
   the claimant arriving second, the undated opener, the unreadable
   transcript, the cache keys, the refusal announcers through `say`. It
   imports `facts.js` where it ships, so the proven file is the spliced file.
-- **`regenerate.sh`** rebuilds `../patches/session-list-info.patch` from
-  `../shim/package-lock.json` (this package's own shim, since the split),
-  splices `facts.js` (with `export` removed) ahead
-  of the class declaration, replaces the `listSessions` method with the one
-  authored per the note in the script, and then `diff -u` computes the
-  hunks — the patch committed is this script's print-out, because hunks
-  by hand are hunks numbered by hand; three rounds of malformed regen taught
-  where the arithmetic belongs (the diffing machinery that has to be right
-  everywhere anyway).
+- **`regenerate.sh`** rebuilds `../patches/session-list-info.patch` against
+  the pristine `dist/v1/acp-agent.js` of the version `../shim/package-lock.json`
+  pins (the v1 agent, which a protocol-v1 client such as kolu reaches). It
+  checks that each anchor occurs exactly once, splices `facts.js` (with
+  `export` removed) ahead of the class declaration, replaces the
+  `listSessions` method with the one authored in the script, and then
+  `diff -u` computes the hunks. The patch committed is this script's
+  print-out: hunks by hand are hunks numbered by hand.
+- **`packages/integrations/agents/src/adapterSessionList.test.ts`** runs the
+  packaged adapter over two hand-written transcripts, the second opening with
+  `/clear`, and reads both stamps off `session/list`. It is the proof of the
+  two things no hunk context holds: the SDK's `getSessionMessages` still
+  passes `timestamp` through, and `listSessions({ includeProgrammatic: false })`
+  still exists.
+
+The adapter lists sessions in pages of 1000 (an `offset:N` cursor), and the
+patch keeps that: it stamps the rows of the page it answers, and pairs a
+`/clear` only within that page. kolu's client follows no `nextCursor`.
 
 Run it when `facts.js` changes:
 
 ```console
 $ bash packages/acp-claude/adapter/session-list-info/regenerate.sh
-$ nix-build -A acp-adapter --no-out-link    # applies both patches at -F0 and builds the pin
+$ nix build -f default.nix acp-adapter --argstr commitHash "$(git rev-parse HEAD)" --no-link    # applies every patch at -F0
 ```
 
 and note that the template's `sessionListFactsCache` and the bundled handler

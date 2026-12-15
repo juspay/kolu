@@ -11,7 +11,7 @@ import { join } from "node:path";
 
 /**
  * THE VARIABLES THE ADAPTER READS AS "THIS PERSON IS SOMEWHERE ELSE", and must
- * not: `acp-agent.js` (0.81.2) computes `isRemote` as exactly
+ * not: `auth-methods.js` (read at 0.117.1) computes `isRemote` as exactly
  * `NO_BROWSER || SSH_CONNECTION || SSH_CLIENT || SSH_TTY || CLAUDE_CODE_REMOTE`,
  * and on a remote session it drops its paste-a-code login methods in favour of
  * a full-screen `claude /login`. kolu runs on the far side of a browser and a

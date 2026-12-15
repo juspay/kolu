@@ -2458,17 +2458,18 @@ export const startHarness = async <Row extends AnyRow>(
   /**
    * A PROMPT THE AGENT SAYS IT IS IDLE OVER, still unanswered.
    *
-   * The pinned Claude adapter carries a patch for the one way this was
-   * measured to happen (a prompt folded into a turn the agent started by
-   * itself, `@kolu/acp-claude`'s `adapter/patches/README.md`), and this is the
-   * guard for the next one: when the agent has said `idle` and the oldest
-   * prompt of ours is still unanswered {@link UNANSWERED_AFTER_MS} later, that
-   * is said — once per prompt, in the log and as a line in the chat.
+   * The one way this was measured to happen — a prompt folded into a turn the
+   * agent started by itself — is answered by the pinned Claude adapter itself
+   * since 0.87.0 (kolu carried it as a patch before; `@kolu/acp-claude`'s
+   * `adapter/patches/README.md`), and this is the guard for the next one: when
+   * the agent has said `idle` and the oldest prompt of ours is still unanswered
+   * {@link UNANSWERED_AFTER_MS} later, that is said — once per prompt, in the
+   * log and as a line in the chat.
    *
    * A TURN THIS END STARTED, when it is the ONLY turn AT THE AGENT, is then
    * ended by this end: `session/cancel`, once. The adapter answers it
-   * `cancelled` when its force-cancel grace runs out (measured: thirty
-   * seconds), and the ending carries {@link TurnEnded.stuck} so the product
+   * `cancelled` when its force-cancel grace runs out (measured at 0.81.2:
+   * thirty seconds), and the ending carries {@link TurnEnded.stuck} so the product
    * that started it can send its words again. Safe because the condition is
    * `idle`: a turn the adapter holds open for a background subagent reads
    * `running` for the whole hold (measured), so it never meets it. Only when
