@@ -165,7 +165,9 @@ Feature: The Conductor never blocks
 
   Scenario: A message queued behind your own turn leaves Alt+Enter steering
     # Enter queues a message behind the turn you sent, and the agent holds it.
-    # The steer stays on offer after that, and the steer is heard.
+    # The steer stays on offer after that. Sent while that message still
+    # waits, the steer goes with it, as the pinned adapter delivers it: the
+    # running turn ends, and the waiting message's turn hears the steer.
     When I enter conductor mode
     And I send the conductor the prompt "work until steered"
     Then the conductor should offer to steer

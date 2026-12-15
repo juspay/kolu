@@ -14656,6 +14656,18 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "8a06dfa7e71985a8256b3915b988f87cdc19bccb"
+    },
+    {
+      "revisionId": "revision-e68b7088668f6f28761e",
+      "scenarioKey": "scenario-44e32d3577e174c3202d",
+      "feature": "features/conductor-turns.feature",
+      "scenario": "A message sent mid-reply waits below the whole reply, and Stop ends it with the turn",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "33feac7ee56020cbe367c33037ece54617171733fd4e98a41baffa5270ba0f5b",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "a82a978312e8aa744a098c7c2abacc3874846d68"
     }
   ]
 }

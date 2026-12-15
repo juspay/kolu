@@ -109,6 +109,19 @@ Then(
 );
 
 Then(
+  "the conductor transcript should show exactly one row of kind {string} saying {string}",
+  async function (this: KoluWorld, kind: string, text: string) {
+    await untilDrawn(
+      this,
+      (rows) =>
+        rows.filter((row) => row.kind === kind && row.text.includes(text))
+          .length === 1,
+      `not exactly one ${kind} row saying ${JSON.stringify(text)}`,
+    );
+  },
+);
+
+Then(
   "the row after my message {string} should be the conductor saying {string}",
   async function (this: KoluWorld, text: string, reply: string) {
     await untilDrawn(
