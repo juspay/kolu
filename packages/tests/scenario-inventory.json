@@ -14632,6 +14632,18 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "256f0d23ded36e6cbfd8fd8046f17abc785a38f0"
+    },
+    {
+      "revisionId": "revision-7b0499102022815503d5",
+      "scenarioKey": "scenario-85c491911954542145c9",
+      "feature": "features/conductor.feature",
+      "scenario": "A table in an answer renders as a table, even while it streams",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "d5d0ebdad25b4ffb9cd71998329a3a60a27da10b7cd98d17aaf93a706e9f32de",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "5b3a386c731a35d24149b9f1ea38af670d115da1"
     }
   ]
 }
