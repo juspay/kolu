@@ -258,7 +258,9 @@ describe.skipIf(!LIVE)(
           .map((one) => ("text" in one ? one.text : ""));
         expect(notices.length).toBe(1);
         expect(notices[0]).toContain("could not be resumed");
-        expect(notices[0]).toContain(`Resource not found: ${gone}`);
+        expect(notices[0]).toContain(
+          "`session/load` failed: Resource not found",
+        );
         // Nothing was torn down, so nothing exited: that line is what a dead
         // adapter writes, and four of them is what this cost before.
         expect(notices[0]).not.toContain("the agent exited");
