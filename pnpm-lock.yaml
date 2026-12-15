@@ -1978,6 +1978,9 @@ importers:
       '@babel/parser':
         specifier: ^7.29.2
         version: 7.29.15
+      '@kolu/acp-client':
+        specifier: workspace:*
+        version: link:../acp-client
       '@kolu/byte-units':
         specifier: workspace:*
         version: link:../byte-units
