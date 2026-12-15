@@ -166,6 +166,88 @@ describe("stdio link over loopback", () => {
     await runtime.close();
   });
 
+  it("does not report a self-end for an end it did not judge: a read failure, or dispose()", async () => {
+    // The two ends the link does NOT own. A stream that ended (the peer exited)
+    // reaches the owner through the process or the socket; a dispose was the
+    // owner's own call. Reporting either as the link's judgment would hand the
+    // owner a cause that is not true.
+    const ends: SelfEnd[] = [];
+    const ended = await wiredLoopback({ onSelfEnd: (end) => ends.push(end) });
+    expect(
+      await Effect.runPromise(
+        ended.link.dispatch.unary("surface/math/add", { a: 1, b: 2 }),
+      ),
+    ).toBe(3);
+    const failure = Effect.runPromise(
+      Effect.flip(
+        Stream.runDrain(
+          ended.link.dispatch.stream("surface/counter/get", { to: 0 }),
+        ),
+      ),
+    );
+    ended.pair.client.read.destroy(new Error("read failure"));
+    expect(((await failure) as SurfaceStdioTransportClosed).death).toBe(
+      "streamEnded",
+    );
+    await ended.done();
+
+    const disposed = await wiredLoopback({
+      onSelfEnd: (end) => ends.push(end),
+    });
+    expect(
+      await Effect.runPromise(
+        disposed.link.dispatch.unary("surface/math/add", { a: 1, b: 2 }),
+      ),
+    ).toBe(3);
+    await disposed.done();
+
+    expect(ends).toEqual([]);
+  });
+
+  it("a self-ended socket link closes its socket — the end a same-box owner hears", async () => {
+    // A same-box daemon link (`socketDuplexLink`) has no child process: what
+    // its owner watches is the socket's own `close`. This pins that the link's
+    // end reaches it — the socket is destroyed, not left open beside a dead
+    // protocol — and that the owner is also told why.
+    const dir = await mkdtemp(join(tmpdir(), "surface-self-end-"));
+    const path = join(dir, "s.sock");
+    const accepted: Socket[] = [];
+    const server = createServer((peer) => {
+      accepted.push(peer);
+      // The first request is what starts the link's run; answer it with a
+      // line that is not a protocol frame.
+      peer.once("data", () => peer.write("not a protocol frame\n"));
+    });
+    server.listen(path);
+    await once(server, "listening");
+    const socket = netConnect(path);
+    await once(socket, "connect");
+    const closed = once(socket, "close");
+    const ends: SelfEnd[] = [];
+    const link = await socketDuplexLink({
+      group: loopbackSurface.group,
+      socket,
+      describe: "unix socket under test",
+      onSelfEnd: (end) => ends.push(end),
+    });
+    try {
+      const failure = await Effect.runPromise(
+        Effect.flip(link.dispatch.unary("surface/math/add", { a: 1, b: 1 })),
+      );
+      expect((failure as SurfaceStdioTransportClosed).death).toBe(
+        "undecodableFrame",
+      );
+      await closed;
+      expect(socket.destroyed).toBe(true);
+      expect(ends.map((end) => end.death)).toEqual(["undecodableFrame"]);
+    } finally {
+      await link.dispose();
+      for (const peer of accepted) peer.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("a corrupted answer ends the link: the call in flight and every later call fail as undecodableFrame", async () => {
     const runtime = buildLoopbackRuntime();
     const pair = createLoopbackPair();
