@@ -21,6 +21,7 @@ import type { Stream } from "effect";
 import {
   type Accessor,
   createMemo,
+  createRoot,
   createSignal,
   createStore,
   getOwner,
@@ -123,12 +124,20 @@ export function useCollection<Name extends string, K, T, I>(
   const owner = getOwner();
   if (!owner)
     throw noLifetimeRefusal({ name: "`.collections.X.use()` (useCollection)" });
+  // THE LOOKUPS' OWN HOME, made here, up front, as a child of the view's owner
+  // — so every lazy build below still dies with the view — and built under
+  // instead of `owner` itself. A row that looks a key up is a computation
+  // UNDER the view's owner, and a build placed on `owner` from inside it would
+  // create a node on an ancestor of the running code, which Solid refuses
+  // (`RUN_WITH_ANCESTOR_OWNER`: "make the owner up front … and create lazily
+  // under it"). The home is no reader's ancestor.
+  const home = createRoot(() => getOwner());
   const lookups = new Map<K, Accessor<Subscription<T> | undefined>>();
   let index: Accessor<Map<K, Subscription<T>>> | undefined;
   function byKey(key: K): Subscription<T> | undefined {
     let read = lookups.get(key);
     if (!read) {
-      read = runWithOwner(owner, () => {
+      read = runWithOwner(home, () => {
         if (!index) {
           // mapArray creates a reactive owner per key, and each per-key
           // subscription opens its fiber in THAT owner's effect phase. When a key

@@ -221,9 +221,9 @@
         "@juspay/agent-distro"
       ],
       "external": {
-        "@solidjs/web": "^2.0.4",
+        "@solidjs/web": "^2.0.5",
         "effect": "4.1.5",
-        "solid-js": "^2.0.4"
+        "solid-js": "^2.0.5"
       }
     },
     "@kolu/artifact-sdk": {
@@ -370,7 +370,7 @@
         "@kolu/url-shape"
       ],
       "external": {
-        "solid-js": "^2.0.4"
+        "solid-js": "^2.0.5"
       }
     },
     "@kolu/solid-browser-example-docsite": {
@@ -379,8 +379,8 @@
         "@kolu/solid-browser"
       ],
       "external": {
-        "@solidjs/web": "^2.0.4",
-        "solid-js": "^2.0.4"
+        "@solidjs/web": "^2.0.5",
+        "solid-js": "^2.0.5"
       }
     },
     "@kolu/solid-dockrow": {
@@ -395,8 +395,8 @@
         "anyforge"
       ],
       "external": {
-        "@solidjs/web": "^2.0.4",
-        "solid-js": "^2.0.4"
+        "@solidjs/web": "^2.0.5",
+        "solid-js": "^2.0.5"
       }
     },
     "@kolu/solid-fileview": {
@@ -406,8 +406,8 @@
         "@kolu/theme"
       ],
       "external": {
-        "@solidjs/web": "^2.0.4",
-        "solid-js": "^2.0.4"
+        "@solidjs/web": "^2.0.5",
+        "solid-js": "^2.0.5"
       }
     },
     "@kolu/solid-logtail": {
@@ -416,9 +416,9 @@
         "@kolu/theme"
       ],
       "external": {
-        "@solidjs/web": "^2.0.4",
+        "@solidjs/web": "^2.0.5",
         "effect": "catalog:",
-        "solid-js": "^2.0.4"
+        "solid-js": "^2.0.5"
       }
     },
     "@kolu/solid-markdown": {
@@ -428,7 +428,7 @@
         "@kolu/url-shape"
       ],
       "external": {
-        "@solidjs/web": "^2.0.4",
+        "@solidjs/web": "^2.0.5",
         "dompurify": "^3.5.0",
         "marked": "^18.0.2",
         "marked-alert": "^2.1.2",
@@ -436,7 +436,7 @@
         "marked-gfm-heading-id": "^4.1.1",
         "mermaid": "^12.3.0",
         "shiki": "^4.2.0",
-        "solid-js": "^2.0.4",
+        "solid-js": "^2.0.5",
         "yaml": "^2.8.3"
       }
     },
@@ -447,16 +447,16 @@
         "@pierre/diffs": "^1.6.4",
         "@pierre/trees": "^1.0.0",
         "@solid-primitives/event-listener": "^3.0.0",
-        "@solidjs/web": "^2.0.4",
-        "solid-js": "^2.0.4"
+        "@solidjs/web": "^2.0.5",
+        "solid-js": "^2.0.5"
       }
     },
     "@kolu/solid-pwa-install": {
       "dir": "packages/solid-pwa-install",
       "workspace": [],
       "external": {
-        "@solidjs/web": "^2.0.4",
-        "solid-js": "^2.0.4"
+        "@solidjs/web": "^2.0.5",
+        "solid-js": "^2.0.5"
       }
     },
     "@kolu/solid-statepip": {
@@ -468,15 +468,15 @@
         "kolu-agents"
       ],
       "external": {
-        "@solidjs/web": "^2.0.4",
-        "solid-js": "^2.0.4"
+        "@solidjs/web": "^2.0.5",
+        "solid-js": "^2.0.5"
       }
     },
     "@kolu/solid-test-setup": {
       "dir": "packages/solid-test-setup",
       "workspace": [],
       "external": {
-        "solid-js": "^2.0.4",
+        "solid-js": "^2.0.5",
         "vitest": "*"
       }
     },
@@ -491,9 +491,9 @@
         "@effect/platform-node": "4.1.5",
         "@solid-primitives/rootless": "^2.0.0",
         "@solid-primitives/scheduled": "^2.0.0",
-        "@solidjs/web": "^2.0.4",
+        "@solidjs/web": "^2.0.5",
         "effect": "4.1.5",
-        "solid-js": "^2.0.4"
+        "solid-js": "^2.0.5"
       }
     },
     "@kolu/surface-app": {
@@ -506,9 +506,9 @@
       "external": {
         "@effect/platform-browser": "4.1.5",
         "@effect/platform-node": "4.1.5",
-        "@solidjs/web": "^2.0.4",
+        "@solidjs/web": "^2.0.5",
         "effect": "4.1.5",
-        "solid-js": "^2.0.4",
+        "solid-js": "^2.0.5",
         "ws": "^8.23.0"
       }
     },
@@ -520,9 +520,9 @@
       ],
       "external": {
         "@effect/platform-node": "catalog:",
-        "@solidjs/web": "^2.0.4",
+        "@solidjs/web": "^2.0.5",
         "effect": "catalog:",
-        "solid-js": "^2.0.4",
+        "solid-js": "^2.0.5",
         "ws": "^8.23.0"
       }
     },
@@ -572,9 +572,9 @@
       ],
       "external": {
         "@effect/platform-node": "catalog:",
-        "@solidjs/web": "^2.0.4",
+        "@solidjs/web": "^2.0.5",
         "effect": "catalog:",
-        "solid-js": "^2.0.4",
+        "solid-js": "^2.0.5",
         "ws": "^8.23.0"
       }
     },
@@ -586,9 +586,9 @@
       ],
       "external": {
         "@effect/platform-node": "catalog:",
-        "@solidjs/web": "^2.0.4",
+        "@solidjs/web": "^2.0.5",
         "effect": "catalog:",
-        "solid-js": "^2.0.4",
+        "solid-js": "^2.0.5",
         "ws": "^8.23.0"
       }
     },
@@ -614,9 +614,9 @@
       ],
       "external": {
         "@effect/platform-node": "catalog:",
-        "@solidjs/web": "^2.0.4",
+        "@solidjs/web": "^2.0.5",
         "effect": "catalog:",
-        "solid-js": "^2.0.4",
+        "solid-js": "^2.0.5",
         "ts-pattern": "^5.9.0",
         "ws": "^8.23.0"
       }
@@ -640,9 +640,9 @@
       ],
       "external": {
         "@effect/platform-node": "catalog:",
-        "@solidjs/web": "^2.0.4",
+        "@solidjs/web": "^2.0.5",
         "effect": "catalog:",
-        "solid-js": "^2.0.4",
+        "solid-js": "^2.0.5",
         "ws": "^8.23.0"
       }
     },
@@ -661,7 +661,7 @@
       "external": {
         "@effect/platform-node": "catalog:",
         "effect": "catalog:",
-        "solid-js": "^2.0.4",
+        "solid-js": "^2.0.5",
         "ts-pattern": "^5.9.0"
       }
     },
@@ -674,7 +674,7 @@
       "external": {
         "dequal": "^2.0.3",
         "effect": "4.1.5",
-        "solid-js": "^2.0.4",
+        "solid-js": "^2.0.5",
         "ts-pattern": "^5.9.0"
       }
     },
@@ -752,7 +752,7 @@
         "@solid-primitives/event-listener": "^3.0.0",
         "@solid-primitives/media": "^4.0.0",
         "@solid-primitives/resize-observer": "^4.0.0",
-        "@solidjs/web": "^2.0.4",
+        "@solidjs/web": "^2.0.5",
         "@xterm/addon-image": "^0.9.0",
         "@xterm/addon-search": "^0.16.0",
         "@xterm/addon-serialize": "^0.14.0",
@@ -761,7 +761,7 @@
         "@xterm/addon-webgl": "^0.19.0",
         "@xterm/xterm": "^6.0.0",
         "effect": "catalog:",
-        "solid-js": "^2.0.4"
+        "solid-js": "^2.0.5"
       }
     },
     "@odu/run-client": {
@@ -1010,7 +1010,7 @@
         "@solid-primitives/resize-observer": "^4.0.0",
         "@solid-primitives/storage": "^5.0.1",
         "@solidjs/meta": "^2.0.0",
-        "@solidjs/web": "^2.0.4",
+        "@solidjs/web": "^2.0.5",
         "@xterm/addon-clipboard": "^0.2.0",
         "@xterm/addon-search": "^0.16.0",
         "@xterm/addon-serialize": "^0.14.0",
@@ -1018,7 +1018,7 @@
         "effect": "catalog:",
         "fix-webm-duration": "^1.0.6",
         "neverthrow": "^8.2.0",
-        "solid-js": "^2.0.4",
+        "solid-js": "^2.0.5",
         "solid-sonner": "^1.0.0",
         "ts-pattern": "^5.9.0",
         "yaml": "^2.8.3"

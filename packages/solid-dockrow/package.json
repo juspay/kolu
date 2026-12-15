@@ -34,8 +34,8 @@
     "@kolu/surface": "workspace:*",
     "@kolu/terminal-vocab": "workspace:*",
     "@kolu/theme": "workspace:*",
-    "@solidjs/web": "^2.0.4",
+    "@solidjs/web": "^2.0.5",
     "anyforge": "workspace:*",
-    "solid-js": "^2.0.4"
+    "solid-js": "^2.0.5"
   }
 }

@@ -29,9 +29,9 @@
     "@effect/platform-browser": "4.1.5",
     "@kolu/surface": "workspace:*",
     "@kolu/url-shape": "workspace:*",
-    "@solidjs/web": "^2.0.4",
+    "@solidjs/web": "^2.0.5",
     "effect": "4.1.5",
-    "solid-js": "^2.0.4"
+    "solid-js": "^2.0.5"
   },
   "peerDependencies": {
     "@effect/platform-node": "4.1.5",

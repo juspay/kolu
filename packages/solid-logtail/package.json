@@ -27,8 +27,8 @@
   },
   "dependencies": {
     "@kolu/theme": "workspace:*",
-    "@solidjs/web": "^2.0.4",
+    "@solidjs/web": "^2.0.5",
     "effect": "catalog:",
-    "solid-js": "^2.0.4"
+    "solid-js": "^2.0.5"
   }
 }

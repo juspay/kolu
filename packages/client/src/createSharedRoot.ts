@@ -6,9 +6,13 @@
  *  shortcut), `staleness.getNowTicker` (one 60-second clock signal
  *  for every stale-check consumer in the app).
  *
- *  This helper names the pattern. The factory runs once inside a
- *  {@link detachedRoot}, so the value belongs to the app rather than
- *  to whoever read it first.
+ *  This helper names the pattern. Each shared root makes its own home
+ *  owner the moment `createSharedRoot` is called — at module load, which
+ *  every caller is (see {@link moduleHome}) — and runs the factory under
+ *  it on the first read, so the value belongs to the page rather than to
+ *  whoever read it first, and a shared root first read from inside
+ *  another one's factory is built on its own home, never on an ancestor
+ *  of the code that asked.
  *
  *  APP-LIFETIME, by construction: the `createRoot` disposer is
  *  intentionally DISCARDED (there is no handle to it, on purpose), so
@@ -24,15 +28,16 @@
  *  for memo-style singletons, but the helper is shape-agnostic so
  *  signal+ticker bundles work too. */
 
-import { detachedRoot } from "./detachedRoot";
+import { moduleHome } from "./detachedRoot";
 
 export function createSharedRoot<T>(factory: () => T): () => T {
+  const build = moduleHome();
   // Box the result so the "not yet initialized" state is distinct from
   // any falsy value `T` might legally hold (null, 0, false, …).
   let box: { value: T } | undefined;
   return () => {
     if (!box) {
-      box = { value: detachedRoot(factory) };
+      box = { value: build(factory) };
     }
     return box.value;
   };
