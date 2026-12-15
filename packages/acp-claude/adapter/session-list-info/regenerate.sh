@@ -162,6 +162,50 @@ cat > "$work/listSessions.js" <<'BODY'
     }
 BODY
 
+# ── the method the new body REPLACES, as the pin ships it ──
+#
+# The new body above is upstream's method with kolu's rows added, so it carries
+# upstream's lines too. When upstream edits the method, a regenerate would
+# write a patch that quietly takes that edit back out. So the pin's method is
+# kept here as it was when the body was last fitted, and a pin whose method
+# differs stops the script: fit the body to the new method, then copy the new
+# method here.
+cat > "$work/fitted.js" <<'FITTED'
+    async listSessions(params) {
+        if (params.cwd != null && !path.isAbsolute(params.cwd)) {
+            throw RequestError.invalidParams({ cwd: params.cwd }, `\`cwd\` must be an absolute path, but received: ${params.cwd}`);
+        }
+        const indexed = this.sessionIndex.list(params);
+        if (indexed)
+            return indexed;
+        const offset = sessionListOffset(params.cursor);
+        // One more session than the page tells whether a next page exists.
+        // `includeWorktrees: false`: a `cwd` filter matches sessions of exactly
+        // that directory, not of the other git worktrees of its repository.
+        const sdkSessions = await listSessions({
+            dir: params.cwd ?? undefined,
+            includeWorktrees: false,
+            limit: SESSION_LIST_PAGE_SIZE + 1,
+            offset,
+        });
+        const page = this.sessionIndex.hideArchived(sdkSessions.slice(0, SESSION_LIST_PAGE_SIZE));
+        const visible = [];
+        for (const session of page) {
+            if (!session.cwd)
+                continue;
+            visible.push({
+                sessionId: session.sessionId,
+                cwd: session.cwd,
+                title: sanitizeTitle(session.summary),
+                updatedAt: new Date(session.lastModified).toISOString(),
+            });
+        }
+        return sdkSessions.length > SESSION_LIST_PAGE_SIZE
+            ? { sessions: visible, nextCursor: `offset:${offset + SESSION_LIST_PAGE_SIZE}` }
+            : { sessions: visible };
+    }
+FITTED
+
 # ── splice the two regions into a copy by ANCHOR, never by line number ──
 
 # EVERY ANCHOR OCCURS EXACTLY ONCE in the pristine agent, or the splice is not
@@ -178,6 +222,15 @@ for anchor in \
     exit 1
   fi
 done
+
+awk '/^    async listSessions\(params\) \{$/{p=1} p{print} p && /^    \}$/{exit}' \
+  "$work/original.js" > "$work/shipped.js"
+if ! cmp -s "$work/fitted.js" "$work/shipped.js"; then
+  echo "the pin's listSessions differs from the one the new body was fitted to — upstream edited the method:" >&2
+  diff -u --label fitted --label shipped "$work/fitted.js" "$work/shipped.js" >&2 || true
+  echo "fit the BODY heredoc to the shipped method, then replace the FITTED heredoc with it." >&2
+  exit 1
+fi
 
 awk -v helpers="$work/helpers.js" -v listbody="$work/listSessions.js" '
   BEGIN {
