@@ -566,9 +566,8 @@ describe("every half-openable WIRE link (websocket / stdio / unix-socket) demand
   // And it is refused for EVERY wire link, not just websocket: the half-open brand
   // is applied at `openWireLink` — the one chokepoint every wire link crosses — so a
   // bare `stdioLink` / `unixSocketLink` (a pipe that wedges or an ssh tunnel that
-  // partitions half-opens exactly like a websocket; `surface-remote`'s
-  // `hostSession.startLiveness` hand-wires a watchdog over stdio for that reason)
-  // is refused too, and a FUTURE wire link inherits the guard by construction.
+  // partitions half-opens exactly like a websocket) is refused too, and a FUTURE
+  // wire link inherits the guard by construction.
   //
   // The guard reads exactly ONE thing — `isHalfOpenDispatch(transport)` — so the
   // tests below drive it with a `brandHalfOpenDispatch`-branded dispatch, which is
@@ -623,8 +622,6 @@ describe("every half-openable WIRE link (websocket / stdio / unix-socket) demand
     // The class, not the websocket PoC: a stdio/ssh pipe wedges or partitions
     // with no FIN exactly as a websocket half-opens (`closed` never flips, the
     // stream hangs on the last frame, `health().live` would read true forever).
-    // `surface-remote` proves this is real by hand-wiring
-    // `hostSession.startLiveness` over its own stdioLink.
     //
     // One branded fake covers ALL of them, and that is not a shortcut — it is the
     // structure of the guard. `brandHalfOpenDispatch` is the SINGLE chokepoint

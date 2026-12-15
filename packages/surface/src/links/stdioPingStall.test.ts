@@ -6,7 +6,8 @@
  * 79ms after we had declared it dead. juspay/kolu#2101 had already burned an
  * incident on the same reading — a log line "indistinguishable from an
  * unreachable box". The link now owns its keep-alive and sets the pinger as a
- * BACKSTOP above the framework watchdog.
+ * BACKSTOP: nothing ends a stdio link sooner for silence alone, and when the
+ * backstop does end it, the link reports that end to its owner (`onSelfEnd`).
  *
  * Why the death can be read as the keep-alive at all, what sets its deadline,
  * and why the link cannot be retried through are argued ONCE, in
@@ -17,9 +18,9 @@
  *     throughout, and the server answers correctly the instant a stall lifts,
  *     including one longer than the old ping window AND the watchdog's verdict;
  *  2. an ordinary read failure is `streamEnded`, not the keep-alive;
- *  3. total silence past the backstop kills the link, irrecoverably, and the
+ *  3. total silence past the backstop kills the link, irrecoverably, the
  *     death lands where `RPC_PING_FATAL_SILENCE_MS` says — measured, not
- *     assumed;
+ *     assumed — and the owner is told once, no later than its callers;
  *  4. and the diagnosis it dies with names the keep-alive — as DATA, on
  *     `death`, set by `onPingTimeout` — rather than claiming the peer exited.
  *
@@ -145,8 +146,8 @@ describe("stdio link — the keep-alive is a backstop, not a verdict (virtual cl
     try {
       expect(await w.add(2, 3)).toBe(5);
       w.stall();
-      // Longer than Effect's old default death (5–10s) AND than the framework
-      // watchdog's verdict: a busy-but-running peer is now the watchdog's call.
+      // Longer than Effect's old default death (5–10s) AND than a default
+      // watchdog's verdict: a busy-but-running peer keeps its link.
       await vi.advanceTimersByTimeAsync(WATCHDOG_VERDICT_MS + 5_000);
       w.resume();
       expect(await w.add(20, 3)).toBe(23);

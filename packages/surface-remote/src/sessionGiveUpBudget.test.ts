@@ -97,7 +97,6 @@ function scriptedConnector(script: DialOutcome[]): {
     return {
       client: fakeClient(),
       closed,
-      isAlive: () => Promise.resolve(),
       teardown: () => resolveClosed({ kind: "exit", code: 0, signal: null }),
     };
   };
@@ -115,7 +114,6 @@ function buildSession(
     // `connected` with no user verb — that is what "converges hands-off" means.
     admit: () => Promise.resolve({ kind: "adopt" as const }),
     reconnectDelayMs: 1000,
-    liveness: false,
     label: "field",
     log: collectLogger(onLine),
   });

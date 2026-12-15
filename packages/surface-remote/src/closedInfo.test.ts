@@ -60,7 +60,6 @@ function drivableConnector(): {
       return Promise.resolve({
         client: {},
         closed,
-        isAlive: () => Promise.resolve(),
         teardown: () => {},
       });
     },

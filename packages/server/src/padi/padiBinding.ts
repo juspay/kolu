@@ -62,8 +62,6 @@ import {
 import {
   anchorGone,
   DAEMON_BIND_PID_ENV,
-  gatePid,
-  isHolderLive,
   readBakedIdentity,
 } from "@kolu/surface-daemon";
 import {
@@ -861,35 +859,6 @@ export function ensurePadiBindingWith(
         // host and dark on this one.
         dispatch: conn.client.dispatch,
         closed,
-        // The FROZEN control-core hello round-trip — the liveness probe the watchdog
-        // uses. `isAlive` is `@kolu/surface-remote`'s Promise-shaped plug (the session
-        // layer this campaign records as its residual), and the hello is an Effect, so
-        // the crossing rides the SAME sanctioned run edge as the connector itself —
-        // `runAtSessionPlug` below, not a second one.
-        isAlive: () =>
-          runAtSessionPlug(
-            Effect.asVoid(conn.client.control.surface.core.hello()),
-          ),
-        // The LOCAL arm's same-box life-oracle (#1776): read padi's OWN pid gate and
-        // consult the process table directly (`gatePid` + `isHolderLive` = `kill(pid,0)`,
-        // the canonical helpers). This is the superior authority a same-box arm has that
-        // the ssh arm cannot: when the `isAlive` hello goes SILENT under CPU load, the
-        // watchdog asks "is the padi process actually gone, or just slow?" — alive → don't
-        // force-cycle a merely-slow link (the wedge #1776 fixes); gone → force-cycle now.
-        // The ssh connector supplies no such oracle (its heartbeat stays its only signal).
-        //
-        // SYNC read on the serving loop is deliberate and safe here
-        // (`no-sync-blocking-on-the-serving-loop` carve-out): `gatePid` reads a bytes-long
-        // pid file on the local runtime tmpfs (`XDG_RUNTIME_DIR`) — a microsecond read — and
-        // this oracle fires ONLY from the watchdog's `onStale`, i.e. on a heartbeat TIMEOUT
-        // (a rare event: a healthy probe answers and `onStale` never runs; even a wedged
-        // link only re-fires it ~once per 25s cycle), never per request. It stays
-        // SYNCHRONOUS by design — the ruling's synchronous predicate — rather than promoting
-        // the whole oracle path to `Promise<boolean>` for a fast local tmpfs read.
-        processAlive: () => {
-          const pid = gatePid(home.gatePath);
-          return pid !== undefined && isHolderLive(pid);
-        },
         teardown: () => conn.dispose(),
       };
     });
@@ -904,8 +873,7 @@ export function ensurePadiBindingWith(
    * is Promise-shaped by public contract and is this campaign's recorded residual, so
    * the crossing cannot be composed away from this side: kolu-server's convergence is
    * Effect-native all the way down to `converge(ep)`, and this is where it meets a
-   * seam it does not own. The `isAlive` plug above rides the same function for the
-   * same reason, so the boundary stays ONE site rather than two.
+   * seam it does not own.
    */
   const runAtSessionPlug = <A>(
     program: Effect.Effect<A, unknown>,

@@ -8,7 +8,7 @@
  * plus the daemon-supervision spread. So the transport is mocked at the ssh seam —
  * `sshConnector` is replaced (via `vi.mock` of `@kolu/surface-remote`) with a fake
  * connector that hands the loop a fake PADI DAEMON client per (re)dial, exactly the way
- * `recheck.test.ts` / `liveness.test.ts` mock the child. Everything ELSE — the real
+ * `recheck.test.ts` / `connectedLinkEnd.test.ts` mock the child. Everything ELSE — the real
  * `makeSession` reconnect loop, the real `admit` hook, the real `decide()` table — runs
  * unmocked, and the tests drive it through the public {@link PadiSession} API:
  *   - `pin()` / `currentClient()` — a fresh spawn's scoped client, or a WITHHELD
@@ -257,7 +257,6 @@ function makeArm(deps: RemotePadiSessionDeps = {}): Arm {
         client: { surface: { control: { core: { hello: mute } } } },
         dispatch: directDispatch({ handlers: silentHandlers }),
         closed: silentClosed,
-        isAlive: mute,
         teardown: () => killSilent({ kind: "transport-failed" }),
       };
     }
@@ -361,8 +360,6 @@ function makeArm(deps: RemotePadiSessionDeps = {}): Arm {
       client: combined,
       dispatch: directDispatch({ handlers: fakeHandlers }),
       closed,
-      isAlive: () =>
-        combined.surface.control.core.hello().then(() => undefined),
       teardown: () => resolveClosed({ kind: "exit", code: null, signal: null }),
     };
   };

@@ -9,26 +9,22 @@
  * Wi-Fi roam, or a NAT/proxy evicting an idle connection — fires neither `close`
  * nor `error`, so without a watchdog the link sits "open" forever and every stream
  * hangs. This is the one algorithm that detects that and hands recovery back to
- * the transport, and it lives HERE once: both legs that need it consume it instead
- * of re-deriving it.
+ * the transport, and it lives HERE once.
  *
- *   - the BROWSER leg (`@kolu/surface-app/connect`'s wire-shaped `createHeartbeat`
- *     wrapper) passes `isLive: () => wire.status() === "open"` and
- *     `onStale: () => wire.forceReconnect()` — it severs the half-open socket and
- *     the LINK's own retry schedule dials fresh;
- *   - the SSH leg (`@kolu/surface-remote`'s `makeSession`) passes
- *     `isLive: () => state.phase === "connected"` (plus a live connection handle)
- *     and an `onStale` that force-cycles the link through `session.recheck()`.
+ * Its consumers are the BROWSER seams over a tab's websocket:
+ * `@kolu/surface`'s `createLiveSignal` and `@kolu/surface-app/connect`'s
+ * wire-shaped `createHeartbeat` wrapper. Both pass `isLive: () => wire.status()
+ * === "open"` and an `onStale` that hands the verdict to the wire. A session
+ * leg (`@kolu/surface-remote`'s `makeSession`) has no watchdog: a connected
+ * link there ends only when its `closed` resolves or a caller asks.
  *
- * The two variation points the legs differ on — the "is the link live enough to
- * probe?" GATE and the "the link is lying, recover it" ACTION — are the two
+ * The two variation points a consumer chooses — the "is the link live enough to
+ * probe?" GATE and the "the probe went unanswered" ACTION — are the two
  * injected callbacks (`isLive`, `onStale`); everything else (the race, the
  * single-settle, the skip-overlap, the late-fire-safe dispose, the
- * synchronous-throw branch) is shared.
+ * synchronous-throw branch) is here.
  *
- * Framework-free: timers only, no SolidJS, no socket library — so the ssh leg can
- * consume it without pulling in a browser transport. Lives in `@kolu/surface`
- * (which both legs already depend on) so the dependency arrow points OUT of both.
+ * Framework-free: timers only, no SolidJS, no socket library.
  */
 
 import { monotonicNow } from "./time";
@@ -36,9 +32,9 @@ import { monotonicNow } from "./time";
 /** How often the watchdog probes a live link, and how long it waits for an answer
  *  before declaring the link half-open. A healthy peer answers in milliseconds, so
  *  the 10s timeout is a confident dead-signal; the 15s interval keeps the keep-
- *  alive cheap. Worst-case auto-recovery after a link goes silently dead is one
- *  interval + one timeout (~25s). Single-sourced here so the browser leg and the
- *  ssh leg pin the SAME cadence by structure, not a convention comment. */
+ *  alive cheap. A link that goes silently dead is noticed within one interval +
+ *  one timeout (~25s). Single-sourced here so every browser seam pins the SAME
+ *  cadence by structure, not a convention comment. */
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000;
 export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 10_000;
 

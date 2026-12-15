@@ -322,12 +322,13 @@ export async function duplexWireLink(opts: {
   };
 
   /**
-   * THE KEEP-ALIVE. The numbers, the rule they encode (a backstop above the
-   * watchdog) and the Effect behaviour they rest on are argued once, in
-   * `../keepAlive.ts`; what the death means about the peer is the
-   * `keepAliveUnanswered` literal's own docstring in `../errors.ts`. This leg
-   * does one thing beyond passing the numbers: it NAMES the death through
-   * `onPingTimeout`, which Effect runs before it fails a single call. Matching
+   * THE KEEP-ALIVE. The numbers, the rule they encode (a backstop above ssh's
+   * dead-peer check and the browser heartbeat) and the Effect behaviour they
+   * rest on are argued once, in `../keepAlive.ts`; what the death means about
+   * the peer is the `keepAliveUnanswered` literal's own docstring in
+   * `../errors.ts`. This leg does one thing beyond passing the numbers: it
+   * NAMES the death through `onPingTimeout`, which Effect runs before it fails
+   * a single call, and reports it to the owner (`onSelfEnd`). Matching
    * the error the pinger raises would not work, because it is a
    * `SocketReadError` like any ordinary read failure.
    */

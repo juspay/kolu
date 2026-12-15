@@ -23,7 +23,6 @@ import {
   type Connection,
   type Connector,
   EndpointAbsentError,
-  surfaceLiveProbe,
 } from "./session";
 
 export interface UnixSocketConnectorOptions<Client> {
@@ -192,7 +191,6 @@ export function unixSocketConnector<Client>(
       client,
       dispatch: link.dispatch,
       closed,
-      isAlive: surfaceLiveProbe(client),
       teardown,
     };
   };
