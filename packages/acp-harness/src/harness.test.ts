@@ -2379,8 +2379,7 @@ describe("putting a message INTO the turn that is running", () => {
     expect(row.kind).toBe("user");
     expect(row.kind === "user" ? row.queued : "n/a").toBeUndefined();
     expect(row.kind === "user" ? row.delivery : "n/a").toBeUndefined();
-    // ... and the latch is unspent: a steer is not a message held behind a
-    // turn, which is the whole difference between the two lanes.
+    // ... and the steer stays on offer.
     expect(running.harness.state().steers).toBe(true);
 
     // THE PROCESS AT THE OTHER END is the only witness that it landed.
@@ -2479,33 +2478,29 @@ describe("putting a message INTO the turn that is running", () => {
     ).toEqual([]);
   });
 
-  test("one message sent while busy spends the steer for the rest of the session", async () => {
+  test("a message sent while busy leaves the steer on offer, and the next steer lands", async () => {
     const running = await open("agent.ts", { leg: steersLeg });
     await running.harness.prompt(typed("slow", []), false);
-    // The ordinary lane, behind a running turn — which is what poisons a
-    // steer into this session at the pinned adapter, so the gesture is
-    // withdrawn from this conversation from here on.
-    await running.harness.prompt(typed("hello", []), false);
-    expect(running.harness.state().steers).toBe(false);
+    // The ordinary lane, behind a running turn: the agent holds it.
+    const behind = await running.harness.prompt(typed("hello", []), false);
+    expect(queuedOf(running, behind.rowId)).toBe(true);
+    // STILL OFFERED. The adapter kolu pins answers a steer into a session that
+    // has held a queued prompt (measured, `@kolu/acp-claude`'s
+    // `adapter/patches/README.md`), so nothing withdraws the gesture.
+    expect(running.harness.state().steers).toBe(true);
     await settled(running, "the queued turn never ended");
-    expect(running.harness.state().steers).toBe(false);
+    expect(running.harness.state().steers).toBe(true);
 
-    // ... and ASKING for one anyway is an ordinary prompt rather than a
-    // request the agent is made to answer.
+    // ... and a steer after it goes INTO the running turn, not behind it.
     await running.harness.prompt(typed("slow", []), false);
-    const asking = await running.harness.prompt(
+    const steer = await running.harness.prompt(
       typed("and another thing", []),
       true,
     );
-    const queued = rowOf(running, asking.rowId);
-    expect(queued.kind === "user" ? queued.queued : "n/a").toBe(true);
-    await settled(running, "the second queued turn never ended");
-    expect(await steeredInto(running)).toEqual([]);
-
-    // A NEW SESSION CLEARS IT: the latch is about the conversation the adapter
-    // poisoned, and that one is over.
-    await running.harness.newSession();
-    expect(running.harness.state().steers).toBe(true);
+    expect(queuedOf(running, steer.rowId)).toBe(false);
+    await running.harness.cancel();
+    await settled(running, "the steered-into turn never ended");
+    expect(await steeredInto(running)).toEqual(["and another thing"]);
   });
 
   test("an agent that advertises nothing offers no steer at all", async () => {
@@ -2910,21 +2905,15 @@ describe("turns of different openers", () => {
     expect(textOfKind(running, "agent")).toContain("hello back");
   });
 
-  test("a message that waited here spends no steer — the latch is about what went out mid-turn", async () => {
+  test("a message that waited behind a host turn is marked queued, and answered once that turn ends", async () => {
     const running = await open("agent.ts", { leg: steersLeg });
-    expect(running.harness.state().steers).toBe(true);
     await running.harness.hostTurn(rung("ask"), "ask");
     const askId = await theQuestion(running);
     const person = await running.harness.prompt(typed("hello", []), false);
     expect(queuedOf(running, person.rowId)).toBe(true);
-    // NOTHING WAS SENT WHILE A TURN RAN, so the adapter's defect — a steer into
-    // a session that once held a queue leaves the turn unanswered for ever —
-    // was never reached.
-    expect(running.harness.state().steers).toBe(true);
 
     await running.harness.answer(askId, ANSWER);
     await settled(running, "the message behind the host turn never ended");
-    expect(running.harness.state().steers).toBe(true);
     expect(textOfKind(running, "agent")).toContain("hello back");
   });
 

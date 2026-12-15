@@ -7,16 +7,17 @@
  * of a session that has once held a QUEUED prompt leave that turn's
  * `session/prompt` unanswered for good
  * ([claude-agent-acp#1039](https://github.com/agentclientprotocol/claude-agent-acp/issues/1039))?
- * That defect is why `@kolu/acp-harness` carries the `queuedHere` latch, and
- * `../../../acp-claude/adapter/patches/README.md` asks for it to be
- * re-measured at every bump.
+ * It is the measurement that lets kolu offer the steer after a queued prompt
+ * with no guard: run its `all` set at every pin bump, and a hang means the
+ * bump does not ship without one. The record of every version measured is
+ * `../../../acp-claude/adapter/patches/README.md` ("Steering history
+ * measurements").
  *
- * ONE LAYER BELOW THE LATCH. The latch lives in `@kolu/acp-harness`'s
- * conversation, so this file drives `@kolu/acp-client`'s `make` directly with
- * the Conductor's own seat and leg — the steer is the client's `agent.steer`,
- * the leg's `_session/steering` with `idleBehavior: "promptRequired"`, which is
- * exactly what kolu sends when it does steer. Nothing in product code is
- * bypassed; the latch is simply not in the stack.
+ * ONE LAYER BELOW THE HARNESS. This file drives `@kolu/acp-client`'s `make`
+ * directly with the Conductor's own seat and leg — the steer is the client's
+ * `agent.steer`, the leg's `_session/steering` with
+ * `idleBehavior: "promptRequired"`, which is exactly what kolu sends — so the
+ * steer goes out after a queued history whatever the harness would offer.
  *
  * The cases, each in a fresh adapter process and a fresh scratch `$HOME`:
  *

@@ -111,10 +111,11 @@
  *                      `running` then `idle`), which is what kolu's Claude
  *                      leg reads. A message sent during it goes out on the
  *                      wire and is marked `queued` until this turn's result
- *                      answers it — kolu's third adapter patch, measured in
+ *                      answers it — the pinned adapter's rule since 0.87.0
+ *                      (kolu carried it as a patch before), measured in
  *                      `@kolu/acp-claude`'s `adapter/patches/README.md`
  *   work on your own and swallow it
- *                    — the same turn WITHOUT that patch: the message it takes
+ *                    — the same turn WITHOUT that rule: the message it takes
  *                      in is answered by NOBODY, so the agent says `idle`
  *                      over a prompt still in flight. The next message
  *                      releases it, as the real adapter's next echo does
