@@ -881,7 +881,7 @@
       "dir": "packages/acp-claude/adapter/shim",
       "workspace": [],
       "external": {
-        "@agentclientprotocol/claude-agent-acp": "0.81.2"
+        "@agentclientprotocol/claude-agent-acp": "0.117.1"
       }
     },
     "kolu-agents": {

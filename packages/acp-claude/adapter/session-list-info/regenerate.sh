@@ -39,9 +39,9 @@ trap 'rm -rf "$work"' EXIT
 
 # shellcheck source=../pristine-bundle.sh
 source "$here/../pristine-bundle.sh"
-bundle="$(pristine_bundle "$here/.." "$work")"
+dist="$(pristine_dist "$here/.." "$work")"
 
-cp "$bundle" "$work/original.js"
+cp "$dist/v1/acp-agent.js" "$work/original.js"
 
 # ── region 1: the helper block, before `export class ClaudeAcpAgent {` ──
 
