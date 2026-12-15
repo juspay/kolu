@@ -14,11 +14,12 @@
  * prints after it runs, pass or fail, because the measurement IS the timeline.
  *
  * Used by the live files that came with adapter 0.117.1
- * (`mcpServers.live.test.ts`, `background.live.test.ts`);
- * `ownTurn.live.test.ts` and `compaction.live.test.ts` keep their own fakes,
- * which hold replies in ways these cases do not need, and
- * `steerAfterQueue.live.test.ts` drives the client one layer below the
- * harness this rig opens.
+ * (`mcpServers.live.test.ts`, `background.live.test.ts`,
+ * `stopAndClear.live.test.ts`); `ownTurn.live.test.ts` and
+ * `compaction.live.test.ts` keep their own fakes, which hold replies in ways
+ * these cases do not need, and `steerAfterQueue.live.test.ts` drives the
+ * client one layer below the harness this rig opens, borrowing only
+ * {@link until}, {@link ELSEWHERE} and {@link textOf} from here.
  */
 
 import { mkdtemp, rm } from "node:fs/promises";
@@ -51,7 +52,7 @@ export const LIVE =
 const silent = { info: () => {}, warn: () => {}, error: () => {} };
 
 /** Anything that could send a request somewhere real. */
-const ELSEWHERE: ReadonlyArray<string> = [
+export const ELSEWHERE: ReadonlyArray<string> = [
   "AI_PROFILE",
   "AGENT_DISTRO_PLUGINS",
   "LITELLM_BASE_URL",
@@ -99,7 +100,7 @@ export class Timeline {
 
 /** The text of a message's content, with tool results marked so a script
  *  can tell a tool's answer from a person's words. */
-const textOf = (content: unknown): string =>
+export const textOf = (content: unknown): string =>
   typeof content === "string"
     ? content
     : Array.isArray(content)
@@ -123,14 +124,17 @@ export interface Asked {
   readonly tools: ReadonlyArray<string>;
 }
 
-/** What the fake answers: words, or one tool call. */
+/** One tool call the fake makes. */
+export interface Call {
+  readonly name: string;
+  readonly input: Record<string, unknown>;
+}
+
+/** What the fake answers: words, one tool call, or several in one reply. */
 export type Reply =
   | { readonly kind: "text"; readonly text: string }
-  | {
-      readonly kind: "tool";
-      readonly name: string;
-      readonly input: Record<string, unknown>;
-    };
+  | ({ readonly kind: "tool" } & Call)
+  | { readonly kind: "tools"; readonly calls: ReadonlyArray<Call> };
 
 /** A script's answer to one request: the reply, and a label for the log. */
 export interface Answer {
@@ -194,20 +198,26 @@ export const fakeMessagesApi = (
           cache_read_input_tokens: 0,
         },
       };
-      const stop = reply.kind === "tool" ? "tool_use" : "end_turn";
-      const block =
-        reply.kind === "tool"
-          ? {
-              type: "tool_use",
-              id: `toolu_${calls}`,
-              name: reply.name,
-              input: reply.input,
-            }
-          : { type: "text", text: reply.text };
+      const asked =
+        reply.kind === "tools"
+          ? reply.calls
+          : reply.kind === "tool"
+            ? [reply]
+            : [];
+      const stop = asked.length > 0 ? "tool_use" : "end_turn";
+      const blocks =
+        reply.kind === "text"
+          ? [{ type: "text" as const, text: reply.text }]
+          : asked.map((call, index) => ({
+              type: "tool_use" as const,
+              id: `toolu_${calls}_${index}`,
+              name: call.name,
+              input: call.input,
+            }));
       if (body.stream !== true) {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(
-          JSON.stringify({ ...message, content: [block], stop_reason: stop }),
+          JSON.stringify({ ...message, content: blocks, stop_reason: stop }),
         );
         return;
       }
@@ -218,24 +228,26 @@ export const fakeMessagesApi = (
         );
       };
       event("message_start", { message });
-      event("content_block_start", {
-        index: 0,
-        content_block:
-          reply.kind === "tool"
-            ? { ...block, input: {} }
-            : { type: "text", text: "" },
+      blocks.forEach((block, index) => {
+        event("content_block_start", {
+          index,
+          content_block:
+            block.type === "tool_use"
+              ? { ...block, input: {} }
+              : { type: "text", text: "" },
+        });
+        event("content_block_delta", {
+          index,
+          delta:
+            block.type === "tool_use"
+              ? {
+                  type: "input_json_delta",
+                  partial_json: JSON.stringify(block.input),
+                }
+              : { type: "text_delta", text: block.text },
+        });
+        event("content_block_stop", { index });
       });
-      event("content_block_delta", {
-        index: 0,
-        delta:
-          reply.kind === "tool"
-            ? {
-                type: "input_json_delta",
-                partial_json: JSON.stringify(reply.input),
-              }
-            : { type: "text_delta", text: reply.text },
-      });
-      event("content_block_stop", { index: 0 });
       event("message_delta", {
         delta: { stop_reason: stop, stop_sequence: null },
         usage: { output_tokens: 1 },
@@ -266,11 +278,27 @@ const describeRaw = (params: unknown): string => {
     ?.message;
   if (message === undefined) return "?";
   const origin = (message["origin"] as { kind?: string } | undefined)?.kind;
+  const patch = message["patch"] as { status?: unknown } | undefined;
+  const content = (message["message"] as { content?: unknown } | undefined)
+    ?.content;
+  const results = Array.isArray(content)
+    ? content.flatMap((block: { type?: string; tool_use_id?: string }) =>
+        block?.type === "tool_result" ? [block.tool_use_id] : [],
+      )
+    : [];
   return [
     message["type"],
     message["subtype"],
     message["state"],
     message["status"],
+    typeof patch?.status === "string" ? `patch=${patch.status}` : undefined,
+    typeof message["task_id"] === "string"
+      ? `task=${message["task_id"]}`
+      : undefined,
+    typeof message["tool_use_id"] === "string"
+      ? `call=${message["tool_use_id"]}`
+      : undefined,
+    results.length > 0 ? `results=[${results.join(",")}]` : undefined,
     origin === undefined ? undefined : `origin=${origin}`,
     message["type"] === "result" ? `stop=${message["stop_reason"]}` : undefined,
   ]
