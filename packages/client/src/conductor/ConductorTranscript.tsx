@@ -646,6 +646,7 @@ function TranscriptRow(props: {
                 <ConductorProse
                   rowId={row().id}
                   text={row().text}
+                  streaming={row().streaming === true}
                   works={works()}
                   holders={turns.holders()}
                   onRedrawn={props.onRedrawn}

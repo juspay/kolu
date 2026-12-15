@@ -15,7 +15,8 @@
  *    - "inline"   — inline-only parse, no block wrapper (annotation slots).
  *      A one-line parse cannot hold a code block, so it never draws diagrams.
  *    - "compact"  — block parse at chat/dock scale (kolu's intent body, the
- *      Conductor's messages). Draws finished ` ```mermaid ` blocks.
+ *      Conductor's messages). Draws GFM tables and finished ` ```mermaid `
+ *      blocks.
  *    - "document" — full-pane preview: GitHub-faithful soft breaks, Shiki code
  *      highlighting + copy buttons, read-only (presentational) task-list
  *      checkboxes, and finished ` ```mermaid ` blocks drawn as diagrams. The
@@ -289,6 +290,10 @@ export const Markdown: Component<{
    *  the container. Runs after the DOM is in place, in the same update,
    *  untracked. */
   onRendered?: () => void;
+  /** The text is still arriving (a chat answer mid-stream): a table whose
+   *  delimiter row is not complete is held back until it is, so it never
+   *  shows as raw pipes first. Block variants only. */
+  streaming?: boolean;
 }> = (props) => {
   const variant = (): MarkdownVariant => props.variant ?? "document";
   const isDocument = () => variant() === "document";
@@ -374,6 +379,7 @@ export const Markdown: Component<{
         // metadata table; the compact intent slot drops it (a chat row that
         // opens with `---` is not a document).
         frontMatter: isDocument(),
+        streaming: props.streaming,
       }),
       {
         links: links(),

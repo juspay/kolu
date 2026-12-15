@@ -26,7 +26,7 @@
  *  absent. */
 
 import { escapeHtml } from "@kolu/html-escape";
-import { Marked, type Tokens } from "marked";
+import { Marked, type Token, type Tokens, type TokensList } from "marked";
 import markedAlert from "marked-alert";
 import markedFootnote from "marked-footnote";
 import { gfmHeadingId } from "marked-gfm-heading-id";
@@ -57,6 +57,12 @@ export type RenderOptions = {
    *  tags live only in the document allowlist — same coupling as rawHtml.
    *  Defaults on. */
   frontMatter?: boolean;
+  /** The text is still arriving — a chat answer mid-stream. A table that has
+   *  begun but whose delimiter row is not complete is held back until it is
+   *  (`withholdUnfinishedTable`), so it appears as a table rather than
+   *  flashing through raw pipes or a heading first. Inert for the inline
+   *  parse. Defaults off. */
+  streaming?: boolean;
 };
 
 // The fixed GFM extension stack — constant across every instance. These are
@@ -381,6 +387,51 @@ function instance(breaks: boolean, rawHtml: boolean): Marked {
   return inst;
 }
 
+// A line that can only be a delimiter row still arriving: pipes, dashes,
+// colons and blanks, nothing else. The empty line just after a header row's
+// newline is one — its delimiter row has not begun.
+const DELIMITER_PREFIX_RE = /^ {0,3}[|:\- \t]*$/;
+// A row that opens with a pipe: how an agent writes a table's header.
+const PIPE_ROW_RE = /^ {0,3}\|/;
+
+/** The text to show of a document still arriving, holding back a table that
+ *  has begun but is not yet a table.
+ *
+ *  marked makes a table only once its header row and a complete delimiter row
+ *  (one `---` cell per header cell) are both in. Before that it reads the
+ *  lines as something else: `| Name | Size |` and the `| :-` under it as a
+ *  paragraph of raw pipes, and `Name | Size` over a lone `-` as a setext
+ *  heading. Streamed piece by piece, a table would flash through those before
+ *  it snapped into place. So when the document's last block is a paragraph or
+ *  heading that ends in such lines, they are withheld: the delimiter row in
+ *  progress (with the empty line it starts on), and the header row above it
+ *  when that opens with a pipe. A header with no outer pipes stays on show —
+ *  it is indistinguishable from prose that mentions a pipe, and withholding
+ *  it would stall that prose too.
+ *
+ *  Once the delimiter row completes the last block is a table, nothing is
+ *  withheld, and its rows grow in place. A finished document is never passed
+ *  here (`RenderOptions.streaming`), so nothing is withheld for good. */
+function withholdUnfinishedTable(markdown: string): string {
+  const lines = markdown.split("\n");
+  const last = lines[lines.length - 1] ?? "";
+  const above = lines[lines.length - 2];
+  const drop =
+    above?.includes("|") && DELIMITER_PREFIX_RE.test(last)
+      ? PIPE_ROW_RE.test(above)
+        ? 2
+        : 1
+      : PIPE_ROW_RE.test(last)
+        ? 1
+        : 0;
+  if (drop === 0) return markdown;
+  // Only lines marked has not already made a table — or put in a list, a
+  // quote, a code block — are a table still arriving.
+  const block = lexBlocks(markdown).findLast((token) => token.type !== "space");
+  if (block?.type !== "paragraph" && block?.type !== "heading") return markdown;
+  return lines.slice(0, -drop).join("\n");
+}
+
 /** Parse Markdown to raw (untrusted) HTML. Sanitize before inserting. */
 export function renderMarkdownToRawHtml(
   markdown: string,
@@ -400,7 +451,8 @@ export function renderMarkdownToRawHtml(
   const { yaml, body } = splitFrontMatter(markdown);
   const meta =
     (opts.frontMatter ?? true) && yaml !== null ? renderFrontMatter(yaml) : "";
-  return meta + rewriteFootnotes(rewriteAlerts(inst.parse(body) as string));
+  const shown = opts.streaming ? withholdUnfinishedTable(body) : body;
+  return meta + rewriteFootnotes(rewriteAlerts(inst.parse(shown) as string));
 }
 
 // A fence line: up to three spaces of indent, then a run of three or more
@@ -426,6 +478,27 @@ function isFinishedFence(token: Tokens.Code): boolean {
   );
 }
 
+/** The document's top-level block tokens, lexed with the package's own parser,
+ *  with `visit` called on every token, nested ones included. Block structure
+ *  does not depend on the `breaks` / `rawHtml` switches the instances differ
+ *  by, so one instance serves every variant. The extensions' own token walk
+ *  runs in the same pass, exactly as `parse` runs it: `marked-footnote` resets
+ *  its per-document state there, and a lex without that reset would break
+ *  footnotes in the next render on this instance. */
+function lexBlocks(
+  markdown: string,
+  visit?: (token: Token) => void,
+): TokensList {
+  const inst = instance(false, true);
+  const tokens = inst.lexer(markdown);
+  const extensionWalk = inst.defaults.walkTokens;
+  inst.walkTokens(tokens, (token) => {
+    extensionWalk?.call(inst, token);
+    visit?.(token);
+  });
+  return tokens;
+}
+
 /** The text of every FINISHED ` ```mermaid ` block in the document, in order —
  *  the ones the component asks to have drawn. A block whose closing fence has
  *  not arrived (a chat answer still streaming, an intent being typed, a file
@@ -435,19 +508,11 @@ function isFinishedFence(token: Tokens.Code): boolean {
  *  Each entry equals the `textContent` the sanitizer reads from that block's
  *  `<code>`, which is how a drawing finds its block.
  *
- *  Lexed with the package's own parser (front-matter split off, as the render
- *  does), walking into lists and quotes. Block structure does not depend on
- *  the `breaks` / `rawHtml` switches the instances differ by, so one instance
- *  serves every variant. */
+ *  Lexed with the package's own parser (`lexBlocks`, front-matter split off,
+ *  as the render does), walking into lists and quotes. */
 export function mermaidSources(markdown: string): string[] {
-  const inst = instance(false, true);
-  // The extensions' own token walk runs too, exactly as `parse` runs it:
-  // `marked-footnote` resets its per-document state there, and a lex without
-  // that reset would break footnotes in the next render on this instance.
-  const extensionWalk = inst.defaults.walkTokens;
   const sources: string[] = [];
-  inst.walkTokens(inst.lexer(splitFrontMatter(markdown).body), (token) => {
-    extensionWalk?.call(inst, token);
+  lexBlocks(splitFrontMatter(markdown).body, (token) => {
     if (
       token.type === "code" &&
       fenceLang(token as Tokens.Code) === DIAGRAM_LANG &&

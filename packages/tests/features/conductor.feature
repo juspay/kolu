@@ -580,3 +580,21 @@ Feature: The Conductor
     And the conductor agent row saying "after the diagram" should still fold its long list
     And the conductor transcript should be scrolled to the bottom
     And there should be no page errors
+
+  Scenario: A table in an answer renders as a table, even while it streams
+    # The fixture streams a table cut inside its header row, its delimiter row
+    # and a body row. Until the delimiter row is whole the lines are not yet a
+    # table, and they must not show as raw pipes meanwhile. Once in, the table
+    # keeps its column alignment and the formatting in its cells, and a column
+    # too wide for the chat scrolls the table sideways instead of widening the
+    # conversation.
+    When I create a terminal
+    And I enter conductor mode
+    And I watch the conductor's replies for a table shown as text
+    And I send the conductor the prompt "show a table"
+    Then the conductor transcript should show a row of kind "agent" saying "all green."
+    And the conductor agent row saying "after the table" should show a table aligned "left center right none"
+    And the conductor agent row saying "after the table" should keep the formatting in its table cells
+    And the conductor agent row saying "after the table" should scroll its table sideways inside the chat
+    And the conductor's replies should never have shown a table as text
+    And there should be no page errors

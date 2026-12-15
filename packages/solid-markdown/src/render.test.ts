@@ -480,3 +480,65 @@ describe("mermaidSources — only finished blocks are diagrams", () => {
     expect(before).toContain("Source.");
   });
 });
+
+describe("renderMarkdownToRawHtml — a table still arriving", () => {
+  /** The prose a chat shows while the text is still streaming in. */
+  const streamed = (markdown: string): HTMLElement => {
+    const root = document.createElement("div");
+    root.innerHTML = renderMarkdownToRawHtml(markdown, {
+      breaks: true,
+      rawHtml: false,
+      frontMatter: false,
+      streaming: true,
+    });
+    return root;
+  };
+  /** Every text a stream could have delivered, one character more each. */
+  const prefixes = (text: string): string[] =>
+    Array.from(text, (_, i) => text.slice(0, i + 1));
+  /** The text of every paragraph and heading, where a table's lines show
+   *  before they are one. */
+  const proseText = (root: HTMLElement): string =>
+    Array.from(
+      root.querySelectorAll("p, h1, h2, h3, h4, h5, h6"),
+      (el) => el.textContent,
+    ).join("\n");
+
+  it("never shows a table's pipes as text, and never takes back a row it showed", () => {
+    const reply =
+      "Here is what ran:\n\n| Check | Result |\n| :--- | ---: |\n| lint | pass |\n| test | pass |\n\nAll green.";
+    let rows = 0;
+    for (const text of prefixes(reply)) {
+      const root = streamed(text);
+      expect(proseText(root), JSON.stringify(text)).not.toContain("|");
+      const now = root.querySelectorAll("tr").length;
+      expect(now, JSON.stringify(text)).toBeGreaterThanOrEqual(rows);
+      rows = now;
+    }
+    expect(rows).toBe(3);
+  });
+
+  it("never shows a table without outer pipes as a heading on the way", () => {
+    const reply =
+      "Here is what ran:\n\nCheck | Result\n--- | ---\nlint | pass\n\nAll green.";
+    for (const text of prefixes(reply)) {
+      const root = streamed(text);
+      expect(
+        root.querySelector("h1, h2, h3, h4, h5, h6"),
+        JSON.stringify(text),
+      ).toBeNull();
+      expect(proseText(root), JSON.stringify(text)).not.toContain("-");
+    }
+  });
+
+  it("shows every line once the text has stopped arriving", () => {
+    const text = "Pipe it:\n\n| Check | Result |";
+    expect(proseText(streamed(text))).not.toContain("Check");
+    expect(html(text)).toContain("| Check | Result |");
+  });
+
+  it("leaves a pipe line inside a code block alone", () => {
+    const root = streamed("```\n| a | b |");
+    expect(root.querySelector("pre")?.textContent).toBe("| a | b |");
+  });
+});

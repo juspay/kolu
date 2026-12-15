@@ -601,6 +601,15 @@
   padding: 0.5em 0.65em;
   border-radius: 6px;
 }
+.kolu-md[data-md-variant="compact"] :is(th, td) {
+  padding: 0.25em 0.6em;
+}
+/* A header the delimiter row left unaligned starts its column, over its
+ * cells, rather than centring: in a chat-width table that scrolls, a centred
+ * header over a wide column sits out of view. */
+.kolu-md[data-md-variant="compact"] th:not([align]) {
+  text-align: start;
+}
 
 /* ── Inline variant (single-line annotation slots) ───────────── */
 .kolu-md[data-md-variant="inline"] {
