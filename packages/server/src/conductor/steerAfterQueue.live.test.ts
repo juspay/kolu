@@ -30,7 +30,15 @@
  *     and ends; the command finishes and the agent's own turn on its notice
  *     ends; then C is steered;
  *   - `background-task-still-armed` — A arms a sixty-second background shell
- *     command and ends; C is steered while it is still running.
+ *     command and ends; C is steered while it is still running;
+ *   - `after-queue/at-tool-boundary` and `fresh/at-tool-boundary` — C's first
+ *     reply is a FOREGROUND command that takes four seconds, and the steer is
+ *     sent while it runs, after a queued history and in a fresh session. From
+ *     adapter 0.117.0 a steer is taken in at the turn's next tool boundary
+ *     rather than by aborting the generation, so here the command must return
+ *     its own output and the request carrying its result must carry the
+ *     steered words too. On an adapter before 0.117.0 a steer aborts, and this
+ *     case measures something else there; it is in the `all` set only.
  *
  * A try SETTLES when C's `session/prompt` answers within ninety seconds of the
  * steer. One that does not is HUNG: the case sends `session/cancel`, records
@@ -121,7 +129,7 @@ const textOf = (content: unknown): string =>
 /** The marks the script's requests carry; the CLI adds context messages of
  *  its own around a prompt, so a request is read by the newest one. */
 const MARKS =
-  /FIRST-CANARY|QUEUED-CANARY|STEERED-CANARY|PINEAPPLE-CANARY|START-CANARY|\[tool_result|task-notification/;
+  /FIRST-CANARY|QUEUED-CANARY|STEERED-CANARY|BOUNDARY-CANARY|PINEAPPLE-CANARY|START-CANARY|\[tool_result|task-notification/;
 
 /** How the turn about to be steered is answered: streamed slowly from the
  *  start (the steer lands mid-generation), or held with no bytes at all (the
@@ -289,8 +297,17 @@ const fakeApi = (): Server => {
       if ((body.tools ?? []).length === 0) {
         label = "aside (no tools)";
       } else if (last.includes("PINEAPPLE-CANARY")) {
-        label = "the STEERED words";
+        // Taken in at a tool boundary, the steered words ride the request
+        // that carries the tool's result.
+        label = `the STEERED words${last.includes("[tool_result") ? ` WITH THE TOOL RESULT${last.includes("FG-DONE") ? " FG-DONE" : ""}` : ""}`;
         reply = { kind: "text", text: "PINEAPPLE" };
+      } else if (last.includes("BOUNDARY-CANARY")) {
+        label = "the turn to steer (foreground tool)";
+        reply = {
+          kind: "tool",
+          name: "Bash",
+          input: { command: "sleep 4; echo FG-DONE", description: "run it" },
+        };
       } else if (last.includes("STEERED-CANARY")) {
         label = `the turn to steer (${steeredMode})`;
         reply =
@@ -394,7 +411,9 @@ const until = async (
 type Variant =
   | "after-queue/mid-stream"
   | "after-queue/before-output"
+  | "after-queue/at-tool-boundary"
   | "fresh"
+  | "fresh/at-tool-boundary"
   | "after-background-task"
   | "background-task-still-armed";
 
@@ -415,6 +434,8 @@ const SETS: Readonly<
     ...times("fresh", 2),
     ...times("after-background-task", 3),
     ...times("background-task-still-armed", 3),
+    ...times("after-queue/at-tool-boundary", 3),
+    ...times("fresh/at-tool-boundary", 1),
   ],
   queued: QUEUED,
 };
@@ -592,13 +613,37 @@ describe.skipIf(!LIVE)(
             record("test", "background task armed (60s) and still running");
           }
 
-          void prompt("C", "STEERED-CANARY write about the sea floor");
+          const atToolBoundary = variant.endsWith("at-tool-boundary");
+          void prompt(
+            "C",
+            atToolBoundary
+              ? "BOUNDARY-CANARY run the command"
+              : "STEERED-CANARY write about the sea floor",
+          );
           await until(
             "C reaches the fake",
             () => frames.some((f) => f.what.includes("the turn to steer")),
             30_000,
           );
-          await sleep(steeredMode === "stream" ? 3_000 : 500);
+          if (atToolBoundary) {
+            // WHILE THE TOOL RUNS: its task has started, and it has four
+            // seconds left.
+            const reached = frames.findIndex((f) =>
+              f.what.includes("the turn to steer"),
+            );
+            await until(
+              "C's command is running",
+              () =>
+                frames
+                  .slice(reached)
+                  .some(
+                    (f) => f.kind === "raw" && f.what === "system task_started",
+                  ),
+              30_000,
+            );
+          } else {
+            await sleep(steeredMode === "stream" ? 3_000 : 500);
+          }
           record("test", "-> _session/steering");
           const went = await Effect.runPromise(
             agent.steer("PINEAPPLE-CANARY say PINEAPPLE and nothing else"),
@@ -633,6 +678,19 @@ describe.skipIf(!LIVE)(
           expect(went).toBe("taken");
           expect(steeredWordsSaid).toBe(true);
           expect(outcome.get("C")).toBe("end_turn");
+          if (atToolBoundary) {
+            // The command was neither aborted nor moved to the background: its
+            // own output came back, on the request that carried the steer.
+            expect(
+              frames.some(
+                (f) =>
+                  f.kind === "api" &&
+                  f.what.includes(
+                    "the STEERED words WITH THE TOOL RESULT FG-DONE",
+                  ),
+              ),
+            ).toBe(true);
+          }
         } finally {
           console.log(
             `\n── ${variant} #${n}\n${frames
