@@ -244,8 +244,13 @@ describe.skipIf(!LIVE)(
           description: "the command",
           ended: "completed",
         });
-        // Claude Code's sentence about the end.
-        expect(JSON.stringify(ended)).toContain("exit code 0");
+        // Claude Code's sentence about the end. It comes with the task's
+        // notice, which may follow the update that settled the call.
+        await until(
+          "Claude Code's sentence lands",
+          () => JSON.stringify(pair.tools.get(row.id)).includes("exit code 0"),
+          30_000,
+        );
       },
       DEADLINE,
     );
@@ -269,7 +274,13 @@ describe.skipIf(!LIVE)(
         ]);
         expect(ended?.armed?.ended).toBe("failed");
         // Claude Code's sentence about the end, which is where the code is.
-        expect(JSON.stringify(ended)).toContain("exit code 3");
+        // It comes with the task's notice, which may follow the update that
+        // settled the call.
+        await until(
+          "Claude Code's sentence lands",
+          () => JSON.stringify(pair.tools.get(row.id)).includes("exit code 3"),
+          30_000,
+        );
       },
       DEADLINE,
     );
