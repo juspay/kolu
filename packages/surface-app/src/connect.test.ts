@@ -26,22 +26,28 @@ import {
 } from "./connect";
 import { FakeWebSocket, fakeWire } from "./fakeSocket.testlib";
 import { FRAME_TOO_LARGE_CLOSE_CODE } from "@kolu/surface/frame-limit";
+import { RPC_PING_FATAL_SILENCE_MS } from "@kolu/surface/keepAlive";
 import { STALE_PROCESS_CLOSE_CODE } from "./index";
-import { DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS } from "./server";
+import {
+  DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS,
+  SERVER_TAB_SILENCE_LIMIT_MS,
+} from "./server";
 
-describe("heartbeat timing — client reconnect wins the race vs the server reaper", () => {
-  it("the server's reap window exceeds the client's worst-case recovery", () => {
-    // The client detects a half-open socket and reconnects within (one probe
-    // interval + one probe timeout); the server terminates a socket that misses
-    // ONE ping window. If the server window were <= the client's worst case, the
-    // reaper could terminate a socket the client is about to revive — a spurious
-    // double-recovery. The server window must comfortably exceed it. This pins
-    // the cross-file relationship between two constants in two modules so an edit
-    // to either can't silently break the race.
-    const clientWorstCase =
-      DEFAULT_HEARTBEAT_INTERVAL_MS + DEFAULT_HEARTBEAT_TIMEOUT_MS;
-    expect(DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS).toBeGreaterThan(
-      clientWorstCase,
+describe("heartbeat timing — the tab has its say before the server lets it go", () => {
+  it("the server's silence limit is not below the tab's own last resort, and a silent tab has been asked at least twice", () => {
+    // A tab can try a second connection and the server cannot, so the server's
+    // limit on total silence sits at or above the tab's link keep-alive (60–65s).
+    expect(SERVER_TAB_SILENCE_LIMIT_MS).toBeGreaterThanOrEqual(
+      RPC_PING_FATAL_SILENCE_MS,
+    );
+    // And above the tab's own watchdog verdict, so that test runs first.
+    expect(SERVER_TAB_SILENCE_LIMIT_MS).toBeGreaterThan(
+      DEFAULT_HEARTBEAT_INTERVAL_MS + DEFAULT_HEARTBEAT_TIMEOUT_MS,
+    );
+    // Twice the ping cadence fits inside the limit: a tab let go was pinged at
+    // least twice, so a hidden tab's browser had two chances to pong.
+    expect(2 * DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS).toBeLessThanOrEqual(
+      SERVER_TAB_SILENCE_LIMIT_MS,
     );
   });
 });

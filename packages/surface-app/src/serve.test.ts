@@ -13,6 +13,7 @@
  * live connections rather than hang on them.
  */
 
+import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { get as httpsGet } from "node:https";
 import { tmpdir } from "node:os";
@@ -61,7 +62,10 @@ import {
   type SurfaceAppConnection,
   type SurfaceAppEvent,
 } from "./serve";
-import { DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS } from "./server";
+import {
+  DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS,
+  SERVER_TAB_SILENCE_LIMIT_MS,
+} from "./server";
 
 /** A viewer fact only a per-connection `Layer` can supply — the seam kolu's
  *  `viewerAddress` rides. Declared here so the passthrough is proven, not
@@ -583,9 +587,12 @@ describe("serveSurfaceApp — the whole listener in one call", () => {
   });
 
   it("says when its liveness reaper ended a connection that a 1006 alone cannot tell from a network drop", async () => {
-    // Only the interval is virtual: the reaper's sweep is a 30s `setInterval`,
-    // and everything else (the bind, the upgrade, the close) runs for real.
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    // Only the interval and the monotonic clock are virtual: the reaper's sweep
+    // is a 30s `setInterval` that reads silence off `performance.now`, and
+    // everything else (the bind, the upgrade, the close) runs for real.
+    vi.useFakeTimers({
+      toFake: ["setInterval", "clearInterval", "performance"],
+    });
     try {
       const events: SurfaceAppEvent[] = [];
       const server = await boot({ onEvent: (event) => events.push(event) });
@@ -599,8 +606,14 @@ describe("serveSurfaceApp — the whole listener in one call", () => {
       });
       await vi.waitFor(() => expect(events).toHaveLength(1));
 
-      vi.advanceTimersByTime(DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS); // pinged
-      vi.advanceTimersByTime(DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS); // reaped
+      // Silent, but not yet past the limit: two sweeps, two pings, no reap.
+      vi.advanceTimersByTime(DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS);
+      vi.advanceTimersByTime(DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS);
+      expect(2 * DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS).toBeLessThanOrEqual(
+        SERVER_TAB_SILENCE_LIMIT_MS,
+      );
+      // The first sweep past the limit lets it go.
+      vi.advanceTimersByTime(DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS);
 
       await vi.waitFor(() => expect(events).toHaveLength(2));
       expect(events[1]).toMatchObject({
@@ -609,6 +622,43 @@ describe("serveSurfaceApp — the whole listener in one call", () => {
         code: 1006,
         reaped: true,
       });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not reap a connection that never answers a ping but keeps sending", async () => {
+    vi.useFakeTimers({
+      toFake: ["setInterval", "clearInterval", "performance"],
+    });
+    try {
+      const events: SurfaceAppEvent[] = [];
+      const server = await boot({ onEvent: (event) => events.push(event) });
+      // A tab whose pongs never arrive, but whose page runs: its link's own
+      // keep-alive ping goes out every few seconds.
+      const talker = new WsClient(server.wsUrl, { autoPong: false });
+      await new Promise<void>((resolve, reject) => {
+        talker.on("open", () => resolve());
+        talker.on("error", reject);
+      });
+      await vi.waitFor(() => expect(events).toHaveLength(1));
+
+      // One RPC keep-alive ping, and its pong back: proof the server has read
+      // the frame (and, after a sweep, that its verdict has already run).
+      const roundTrip = async (): Promise<void> => {
+        const answered = once(talker, "message");
+        talker.send('{"_tag":"Ping"}\n');
+        await answered;
+      };
+      // Five sweeps — well past the limit — with a frame between each.
+      for (let sweep = 0; sweep < 5; sweep += 1) {
+        await roundTrip();
+        vi.advanceTimersByTime(DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS);
+      }
+      await roundTrip();
+      expect(events).toHaveLength(1);
+      expect(talker.readyState).toBe(talker.OPEN);
+      talker.close();
     } finally {
       vi.useRealTimers();
     }

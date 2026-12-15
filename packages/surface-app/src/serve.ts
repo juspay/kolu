@@ -418,7 +418,8 @@ export type SurfaceAppEvent<H extends string = never> =
    *  `Buffer`) and is `""` when the peer sent none, which is the ordinary case.
    *
    *  `reaped` is `true` when this listener's liveness reaper terminated the
-   *  socket for answering no ping since the previous sweep. A reaped socket
+   *  socket for sending nothing at all — no pong, no message — for longer than
+   *  `SERVER_TAB_SILENCE_LIMIT_MS`. A reaped socket
    *  closes with the same `1006` as a network drop, so the code alone cannot
    *  tell the two apart; this can. */
   | {
@@ -747,10 +748,11 @@ export const serveSurfaceApp = <Svc = never, H extends string = never>(
     // The gate takes no id from here: it compares against this process's own
     // `surfaceProcessId()`, which is exactly what the reserved `system/identity`
     // member answers and so exactly what a reconnecting tab echoes back.
-    // No `intervalMs`: the sweep cadence is PAIRED with the client's watchdog
-    // (it must comfortably exceed `createHeartbeat`'s recovery so a reconnect
-    // wins the race), which makes it the same class of number as the frame cap —
-    // one a consumer who guesses turns into sockets reaped mid-revival, silently.
+    // No `intervalMs`: the sweep only asks; what lets a tab go is a silence
+    // limit derived from the tab's own last resort (`SERVER_TAB_SILENCE_LIMIT_MS`),
+    // and a tab is let go at the first sweep past it. A cadence a consumer
+    // guesses moves that moment for every tab, silently — the same class of
+    // number as the frame cap.
     const acceptor = acceptSurfaceSocket({
       server: sockets,
       onError: (error, url) => report({ _tag: "SocketError", error, url }),
