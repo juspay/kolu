@@ -999,7 +999,9 @@ export const CLAUDE: Leg = {
  * adapter 0.81.2 with claude-code 2.1.325 against a fake Messages API: a window
  * of 100k fired between 66k and 68k, 200k between 166k and 168k, 233k between
  * 198k and 201k. On a model whose own window is smaller than the one given,
- * that smaller window is the one it fires under.
+ * that smaller window is the one it fires under. On adapter 0.117.1 with
+ * claude-code 2.1.335, `compaction.live.test.ts` still holds it: a window of
+ * 233k does not compact at 190k and does at 205k.
  */
 const COMPACT_RESERVE = 33_000;
 
