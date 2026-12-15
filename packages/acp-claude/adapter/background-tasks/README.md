@@ -27,7 +27,7 @@ For a client that does not declare the AIR `asyncTasks` capability:
 
 - a `Monitor`, a `Bash` whose command runs in the background, and an asynchronous `Agent` call report `in_progress` at their launch, with `_meta.claudeCode.backgroundTask = { taskId, taskType, description }`;
 - the task's end settles the same call: `completed`, or `failed` with Claude Code's own word in `_meta.claudeCode.taskStatus`, and `backgroundTask = { taskId, status, summary }`;
-- an asynchronous agent's `<task-notification>` report is filed on the spawning call as `backgroundTask.report`;
+- an asynchronous agent's report is filed on the spawning call as `backgroundTask.report`. Claude Code 2.1.335 sends it as the `task_notification` summary, marked `summary_is_report`; the `<task-notification>` it gives the model never reaches the stream;
 - a subagent that Claude Code resumes reopens its spawning call.
 
 It builds on upstream's own bookkeeping: `liveBackgroundTasks`, the `task_*` and `background_tasks_changed` handlers, `backgroundBashTaskFromToolResult` and `resumableSubagents`. A client with `asyncTasks` gets upstream's behaviour unchanged.
