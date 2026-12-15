@@ -24,10 +24,12 @@ pkgs.mkShell {
     # The pinned ACP adapter ALONE — no `claude`, and it refuses to start
     # without one — for the one test that must choose the CLI itself to keep a
     # real sign-in out of the suite:
-    # `packages/server/src/conductor/signedOutSpawn.test.ts` starts the packaged
-    # adapter with a recording stand-in as `CLAUDE_CODE_EXECUTABLE` and proves
-    # the login the adapter advertises reaches it. Nothing in production reads
-    # this: kolu-server spawns the pair, `KOLU_ACP_AGENT`.
+    # `packages/integrations/agents/src/adapterSignIn.test.ts` starts the
+    # packaged adapter with a recording stand-in as `CLAUDE_CODE_EXECUTABLE` and
+    # proves the login the adapter advertises reaches it, and
+    # `adapterSessionList.test.ts` beside it reads the patched `session/list`.
+    # Nothing in production reads this: kolu-server spawns the pair,
+    # `KOLU_ACP_AGENT`.
     KOLU_ACP_ADAPTER = "${pkgs.kolu-acp-adapter}/bin/claude-agent-acp";
   };
 

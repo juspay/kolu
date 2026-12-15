@@ -14646,6 +14646,30 @@
       "firstSeenSha": "5b3a386c731a35d24149b9f1ea38af670d115da1"
     },
     {
+      "revisionId": "revision-67902346ef236d7741b6",
+      "scenarioKey": "scenario-ebe39e90b6d3311a1c8e",
+      "feature": "features/conductor-wakes.feature",
+      "scenario": "A message queued behind your own turn leaves Alt+Enter steering",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "f41881a104d1eb730b880ec3bcb2e6621748804cb51cc72cfcf69aed0d004377",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "8a06dfa7e71985a8256b3915b988f87cdc19bccb"
+    },
+    {
+      "revisionId": "revision-e68b7088668f6f28761e",
+      "scenarioKey": "scenario-44e32d3577e174c3202d",
+      "feature": "features/conductor-turns.feature",
+      "scenario": "A message sent mid-reply waits below the whole reply, and Stop ends it with the turn",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "33feac7ee56020cbe367c33037ece54617171733fd4e98a41baffa5270ba0f5b",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "a82a978312e8aa744a098c7c2abacc3874846d68"
+    },
+    {
       "revisionId": "revision-4c931bfa4d8bdaa01b6c",
       "scenarioKey": "scenario-68c8d60f2ce6539c547d",
       "feature": "features/printed-url.feature",
@@ -14655,7 +14679,7 @@
       "bodyHash": "094e3803e64700daf127afdbfed6fee1d4f9a3dcdbddc7d1b68e82148caace13",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "e9801def991def0eddaa1d381b43a02de0b01cc3"
+      "firstSeenSha": "0cb5b21247e8eb1d91cf2bc52c577736698249c2"
     },
     {
       "revisionId": "revision-de224e0e2cc37f3bbb86",
@@ -14667,7 +14691,7 @@
       "bodyHash": "94d467ca03deb564cfc29f314f1947e6cdff794a2a976da31dcbf33b29dd2ad6",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "e9801def991def0eddaa1d381b43a02de0b01cc3"
+      "firstSeenSha": "0cb5b21247e8eb1d91cf2bc52c577736698249c2"
     }
   ]
 }

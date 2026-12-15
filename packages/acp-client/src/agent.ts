@@ -647,7 +647,7 @@ export type SignedIn = "signed-in" | "failed" | "cancelled" | "attached";
 
 /**
  * ACP's `_meta` corner a `terminal` auth method carries the command it wants run
- * in — the pinned Claude Code adapter's own spelling (`acp-agent.js`: the
+ * in — the pinned Claude Code adapter's own spelling (`auth-methods.js`: the
  * method's `args` are the ADAPTER's argv, and this is the whole command line a
  * client is meant to run *instead of* its own).
  */
@@ -2486,7 +2486,7 @@ export const make = (options: Options): Effect.Effect<Agent, never, never> =>
               elicitation: { form: {}, url: {} },
               // A SIGN-IN WE CAN RUN. `auth.terminal` is the protocol's own
               // spelling and `_meta["terminal-auth"]` is the pinned Claude
-              // adapter's (`acp-agent.js`: it lists its paste-a-code methods
+              // adapter's (`auth-methods.js`: it lists its paste-a-code methods
               // only for a client that advertises one of these, and falls
               // back to a full-screen TUI login this panel cannot draw). Both
               // are declared because the two adapters read one each.

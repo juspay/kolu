@@ -302,22 +302,29 @@ function serverSrcTsFiles(): string[] {
     .filter((f) => f.endsWith(".ts"));
 }
 
+/** A test file, or a test's shared helper: the repo names those
+ *  `*.testlib.ts` (the live cases' rig, `conductor/livePair.testlib.ts`). */
+const isTestFile = (f: string): boolean =>
+  f.endsWith(".test.ts") ||
+  f.endsWith(".test-d.ts") ||
+  f.endsWith(".testlib.ts");
+
 function serverSrcModules(): string[] {
   // The non-test modules, as bare `sub/mod` keys — any nested module that isn't
   // in the flat WEB_SHELL_FILES set fails the allowlist.
   return serverSrcTsFiles()
-    .filter((f) => !f.endsWith(".test.ts") && !f.endsWith(".test-d.ts"))
+    .filter((f) => !isTestFile(f))
     .map((f) => f.replace(/\.ts$/, ""))
     .sort();
 }
 
-/** Every `.ts` test file under `packages/server/src` (recursive — the padi arm's
+/** Every `.ts` test file (and test helper) under `packages/server/src` (recursive — the padi arm's
  *  tests live in `padi/` now), as absolute paths. Arm (f) walks these so a TEST
  *  file's `@kolu/padi` imports are checked too, closing the flank the
  *  production-only forward walk (arm b) leaves open. */
 function serverTestFiles(): string[] {
   return serverSrcTsFiles()
-    .filter((f) => f.endsWith(".test.ts") || f.endsWith(".test-d.ts"))
+    .filter(isTestFile)
     .map((f) => resolve(SRC, f));
 }
 

@@ -8,11 +8,8 @@
  *  TWO RULES, both of which exist so a message is never lost:
  *
  *   - Steering is OFFERED only when the cell says so: `steers` is the agent's
- *     leg having advertised steering AND this conversation never having queued
- *     a message behind a running turn (olai's `queuedHere` latch, whose reason
- *     is a pinned adapter defect — a steer into a session that has ever queued
- *     never settles its turn). A turn must also actually be running: there is
- *     nothing to steer an idle agent into.
+ *     leg having advertised steering at the handshake. A turn must also
+ *     actually be running: there is nothing to steer an idle agent into.
  *   - Alt+Enter OFF the offer is a PLAIN SEND, never a dead key. A person who
  *     learned the chord must not discover that it silently does nothing on the
  *     conversation where steering is not on, and must certainly not lose the

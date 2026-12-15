@@ -6,7 +6,7 @@
  * the reading of every frame, and it says what the agent said through one
  * closed union of events. What is HERE is everything a conversation is made of
  * on top of that — which session is opened or resumed and what the transcript
- * does about it, the turns in flight, the steering latch, the rows a person
+ * does about it, the turns in flight, steering, the rows a person
  * reads, and the state a panel is a view of. A caller gets something it can
  * prompt, cancel, answer, sign in and stop, plus the rows and the state
  * through the one callback it gave at construction.
@@ -1170,29 +1170,6 @@ export const startHarness = async <Row extends AnyRow>(
    */
   let advertisedSteering = false;
   let queuesWhenBusy = false;
-  /**
-   * Whether THIS CONVERSATION has ever held a message behind a running turn —
-   * a message sent while a turn was on the wire, which the AGENT then held.
-   *
-   * IT WITHDRAWS THE INTERRUPTION, and it is the one rule in this file that
-   * works around somebody else's defect rather than stating a rule of its own.
-   * The pinned adapter leaves a turn's `session/prompt` unanswered forever if a
-   * `_session/steering` is injected into any turn of a session that has once
-   * held a queued one — the steered words run and stream, and only a cancel
-   * ends the turn. Measured on the wire by olai, which is where the latch and
-   * its measurement come from (`packages/acp-claude/adapter/patches/README.md`).
-   *
-   * A TURN THAT WAITED HERE IS NOT ONE OF THOSE. It never went to the agent
-   * while a turn was running, so the agent never held it, and the session is
-   * not the one the defect poisons — which is why waiting costs a person
-   * nothing of the gesture they still have.
-   *
-   * WHAT IT COSTS is said out loud because it is not small: after one message
-   * sent while a turn was running, this conversation offers no steer for the
-   * rest of its life. It is the SESSION the adapter poisons, so a new one
-   * clears it ({@link leaving}).
-   */
-  let queuedHere = false;
   /** When the turns in flight went from none to some — the instant every
    *  reader's "working · 2m" counts from, and `null` while nothing runs. Kept
    *  rather than derived because it is a CLOCK reading: the oldest ticket
@@ -1829,10 +1806,8 @@ export const startHarness = async <Row extends AnyRow>(
     identity,
     refusal,
     title,
-    // BOTH HALVES IN ONE BIT, so a composer derives nothing: the agent's leg
-    // advertised steering at the handshake, AND this conversation has never
-    // held a message behind a running turn ({@link queuedHere}).
-    steers: advertisedSteering && !queuedHere,
+    // WHAT THE AGENT'S LEG ADVERTISED at the handshake, read once.
+    steers: advertisedSteering,
     queues: queuesWhenBusy,
     busySince: busyAt === null ? null : new Date(busyAt).toISOString(),
     taught,
@@ -1980,10 +1955,6 @@ export const startHarness = async <Row extends AnyRow>(
     rearmedAfterFailure = false;
     taughtAt = null;
     compacting = null;
-    // ... AND THE INTERRUPTION COMES BACK. The latch is about a SESSION the
-    // adapter poisoned, not about the agent: a conversation that is over
-    // cannot be hung by a steer into it, and the next one starts clean.
-    queuedHere = false;
     usage = null;
     commands = [];
     // SAID LAST: the conversation has finished moving, and the turns that never
@@ -2415,9 +2386,9 @@ export const startHarness = async <Row extends AnyRow>(
     }
     const next = turns.next;
     if (next === null) return;
-    // WHAT IS AT THE AGENT NOW decides the row's mark and the latch, exactly
-    // as `send` decides them for a turn that never waited — and a turn of the
-    // agent's own still counts.
+    // WHAT IS AT THE AGENT NOW decides the row's mark, exactly as `send`
+    // decides it for a turn that never waited — and a turn of the agent's own
+    // still counts.
     const ahead = aheadOf();
     turns.went(next);
     go(withWords(next), ahead);
@@ -2437,11 +2408,6 @@ export const startHarness = async <Row extends AnyRow>(
    * the agent: what a message is waiting for is what was there ahead of it.
    */
   const go = (ticket: Loaded, ahead: boolean): void => {
-    // ... AND THE INTERRUPTION IS WITHDRAWN FROM THIS CONVERSATION from this
-    // moment on ({@link queuedHere}): the pinned adapter cannot settle a turn
-    // it steers once a session has queued, and a control that hangs the
-    // conversation is not one to draw.
-    if (ahead) queuedHere = true;
     report(
       ahead ? transcript.queued(ticket.key) : transcript.taken(ticket.key),
     );
@@ -2458,17 +2424,18 @@ export const startHarness = async <Row extends AnyRow>(
   /**
    * A PROMPT THE AGENT SAYS IT IS IDLE OVER, still unanswered.
    *
-   * The pinned Claude adapter carries a patch for the one way this was
-   * measured to happen (a prompt folded into a turn the agent started by
-   * itself, `@kolu/acp-claude`'s `adapter/patches/README.md`), and this is the
-   * guard for the next one: when the agent has said `idle` and the oldest
-   * prompt of ours is still unanswered {@link UNANSWERED_AFTER_MS} later, that
-   * is said — once per prompt, in the log and as a line in the chat.
+   * The one way this was measured to happen — a prompt folded into a turn the
+   * agent started by itself — is answered by the pinned Claude adapter itself
+   * since 0.87.0 (kolu carried it as a patch before; `@kolu/acp-claude`'s
+   * `adapter/patches/README.md`), and this is the guard for the next one: when
+   * the agent has said `idle` and the oldest prompt of ours is still unanswered
+   * {@link UNANSWERED_AFTER_MS} later, that is said — once per prompt, in the
+   * log and as a line in the chat.
    *
    * A TURN THIS END STARTED, when it is the ONLY turn AT THE AGENT, is then
    * ended by this end: `session/cancel`, once. The adapter answers it
-   * `cancelled` when its force-cancel grace runs out (measured: thirty
-   * seconds), and the ending carries {@link TurnEnded.stuck} so the product
+   * `cancelled` when its force-cancel grace runs out (measured at 0.81.2:
+   * thirty seconds), and the ending carries {@link TurnEnded.stuck} so the product
    * that started it can send its words again. Safe because the condition is
    * `idle`: a turn the adapter holds open for a background subagent reads
    * `running` for the whole hold (measured), so it never meets it. Only when
@@ -2708,8 +2675,7 @@ export const startHarness = async <Row extends AnyRow>(
    *
    * STEERING IS THE ASKED-FOR EXCEPTION, and every condition on it is a
    * condition on the ask: somebody made the gesture, the agent advertised that
-   * it takes one, this conversation has not spent its latch, and there is a
-   * turn at the agent to put the words in. Any of those missing and this is a
+   * it takes one, and there is a turn at the agent to put the words in. Any of those missing and this is a
    * plain prompt. An agent that advertises steering but promises NO queue
    * takes a busy send through steering whether it was asked for or not — a
    * second ordinary prompt can overwrite such an agent's pending turn, leaving
@@ -2740,7 +2706,6 @@ export const startHarness = async <Row extends AnyRow>(
     if (
       aimed !== null &&
       advertisedSteering &&
-      !queuedHere &&
       // THE STEER NOBODY ASKED FOR IS ONLY FOR WORDS THAT ARE GOING. It is
       // there for the agent that promises no queue, whose pending turn a second
       // ordinary prompt can overwrite — and a message that waits here is not

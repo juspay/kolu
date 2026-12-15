@@ -287,7 +287,11 @@ let busy = false;
  *  to draw differently. */
 const noQueue = process.argv.includes("--no-queue");
 /** A cancel that ends EVERY prompt the agent holds, each with `cancelled`,
- *  rather than only the one it is running — one press, several turns over. */
+ *  rather than only the one it is running — one press, several turns over.
+ *  That is the pinned Claude adapter's behaviour, from 0.86.0 (upstream
+ *  PR 1228; measured at 0.117.1: a queued prompt is answered `cancelled` and
+ *  no turn reads it). The default, where a queued prompt runs once the
+ *  cancelled turn ends, is the older adapters' (measured at 0.81.2). */
 const cancelEndsAll = process.argv.includes("--cancel-ends-all");
 /** `--quiet-load`: a load reports no usage, as the pinned adapter's does —
  *  nothing about how full the context is arrives until the first turn. */
@@ -432,8 +436,11 @@ process.stdin.on("data", (chunk: string) => {
 });
 
 /**
- * THE SETTINGS THIS CONVERSATION REPORTS — the four the pinned Claude adapter
- * 0.81.2 really sends, in its own shape.
+ * THE SETTINGS THIS CONVERSATION REPORTS — four in the pinned Claude
+ * adapter's own shape. The adapter sends five (`ultracode` came in 0.97.0, the
+ * order model, effort, fast, ultracode, mode, agent in 0.109.0);
+ * nothing kolu reads depends on the count or the order, and these four cover
+ * every kind it draws.
  *
  * A MODEL picker whose values are ALIASES (so the harness's own picker reading
  * is exercised), a MODE selector, which is the row a confirmed
@@ -799,14 +806,15 @@ function handle(message: Message): void {
       //
       // `gone-…` is the one the owner's host hit: a session id kolu wrote
       // down and this CLI knows nothing about, refused with the pinned
-      // adapter's own answer (`RequestError.resourceNotFound(sessionId)`,
-      // `-32002 Resource not found: <id>`). `locked-…` is the other refusal a
+      // adapter's own answer — measured at 0.117.1, `-32002 Resource not
+      // found` with the id in `data.sessionId` and not in the sentence.
+      // `locked-…` is the other refusal a
       // load can take — ACP's `-32000`, nobody is signed in — and the two must
       // not be read alike: one is a dead id, the other is a dead agent until
       // somebody signs in.
       const asked = message.params?.sessionId ?? "";
       if (asked.startsWith("gone-")) {
-        refuse(message.id, -32002, `Resource not found: ${asked}`);
+        refuse(message.id, -32002, "Resource not found", { sessionId: asked });
         return;
       }
       if (asked.startsWith("locked-")) {

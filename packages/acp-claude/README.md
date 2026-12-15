@@ -21,8 +21,8 @@ products cannot disagree about which adapter is pinned or what its wire means.
 | `adapter/default.nix` | the facts both products must agree about the pin: `shim`, `shimName`, `package`, `entry`, `bin`, `version`, `npmDepsHash`, `patches` |
 | `adapter/shim/` | the npm shim: `package.json` and the lockfile that pin the adapter |
 | `adapter/patches/` | the patches, applied to the compiled adapter at `-F0` in name order — read `./adapter/patches/README.md` before touching any |
-| `adapter/session-list-info/` | the generator and tests for the second patch — the pairing rules live in `facts.js`, and the patch is that script's print-out |
-| `adapter/turn-settles/` | the generator for the third patch: the pristine bundle with the first two applied, one anchored edit, and `diff -u` |
+| `adapter/session-list-info/` | the generator and tests for `session-list-info.patch` — the pairing rules live in `facts.js`, and the patch is that script's print-out |
+| `adapter/pristine-bundle.sh` | what every generator diffs against: the pin's pristine npm `dist/`, by the version the shim's lockfile names |
 
 ## What a maintainer must not break
 
@@ -39,9 +39,9 @@ products cannot disagree about which adapter is pinned or what its wire means.
   directory with no `.patch` in it fails the eval, not silently builds green.
   What each patch is, and the defect it answers, is
   [`adapter/patches/README.md`](adapter/patches/README.md).
-- **The shim is kolu's own lockfile.** Its `name` and `overrides` (zod's 4.6.7
-  over the adapter's 4.6.5 pin) are part of the npm cache key, which is why
-  `npmDepsHash` is kolu's value and not olai's, for the same pinned adapter.
+- **The shim is kolu's own lockfile.** Its `name` is part of the npm cache
+  key, so `npmDepsHash` moves with the shim, and olai builds this same shim
+  through `nix/packages/acp-adapter.nix` rather than a copy of its own.
 - **The adapter carries no Claude Code.** `nix/packages/acp-adapter.nix`
   installs the adapter and nothing to run it with: it drops the SDK's
   per-platform `claude` and refuses to start unless `CLAUDE_CODE_EXECUTABLE` is
