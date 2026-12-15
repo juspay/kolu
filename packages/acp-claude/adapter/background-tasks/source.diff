@@ -771,10 +771,10 @@ index 0000000..f77f0f8
 +});
 diff --git a/src/tool-calls/background-tool-calls.ts b/src/tool-calls/background-tool-calls.ts
 new file mode 100644
-index 0000000..a41e099
+index 0000000..682b733
 --- /dev/null
 +++ b/src/tool-calls/background-tool-calls.ts
-@@ -0,0 +1,364 @@
+@@ -0,0 +1,378 @@
 +/**
 + * kolu patch (background-tasks-visible): the tool call that started a
 + * background task lives as long as the task does, for a client that does not
@@ -817,7 +817,13 @@ index 0000000..a41e099
 + *  for a result that started no background task. */
 +type LaunchReading = (answer: Record<string, unknown>) => unknown;
 +
-+/** The tools whose task is an agent: the only tasks Claude Code runs again. */
++/** An asynchronous agent's launch: `{ status: "async_launched", agentId }`.
++ *  A synchronous one answers the ordinary way and launches nothing. */
++const asyncAgent: LaunchReading = (answer) =>
++  answer.status === "async_launched" ? answer.agentId : undefined;
++
++/** The tools whose task is an agent: the only tasks Claude Code runs again
++ *  (the agent rows of {@link BACKGROUND_LAUNCHES}). */
 +const AGENT_TOOLS: ReadonlySet<string> = new Set(["Agent", "Task"]);
 +
 +/** How many settled calls wait for their task's notice, and how many spawning
@@ -829,8 +835,7 @@ index 0000000..a41e099
 + * structured result names the task:
 + * - `Monitor` answers `{ taskId, timeoutMs, persistent }`;
 + * - an asynchronous `Agent` (or `Task`) answers
-+ *   `{ status: "async_launched", agentId }`. A synchronous one answers the
-+ *   ordinary way and launches nothing.
++ *   `{ status: "async_launched", agentId }`.
 + *
 + * A backgrounded `Bash` is not here: the adapter's own
 + * `backgroundBashTaskFromToolResult` finds it, a command moved to the
@@ -838,8 +843,8 @@ index 0000000..a41e099
 + */
 +export const BACKGROUND_LAUNCHES: Readonly<Record<string, LaunchReading>> = {
 +  Monitor: (answer) => answer.taskId,
-+  Agent: (answer) => (answer.status === "async_launched" ? answer.agentId : undefined),
-+  Task: (answer) => (answer.status === "async_launched" ? answer.agentId : undefined),
++  Agent: asyncAgent,
++  Task: asyncAgent,
 +};
 +
 +/** A tool call that launched the background task `taskId`. */
@@ -849,14 +854,27 @@ index 0000000..a41e099
 +}
 +
 +/**
-+ * The launch that the tool result in `content` acknowledges, or `undefined`.
++ * The launch that the tool result in `content` acknowledges, or `undefined`:
++ * a tool of {@link BACKGROUND_LAUNCHES}, or else `bash`, the backgrounded
++ * `Bash` that the adapter's own `backgroundBashTaskFromToolResult` found.
 + * `toolUseResult` is the structured result of the message, so it is read only
 + * for a message with exactly one tool result, and only when the result is not
-+ * an error and its tool is in {@link BACKGROUND_LAUNCHES}. Claude Code sends
-+ * each result of a reply of several tool calls as a message of its own
-+ * (measured on 2.1.335).
++ * an error. Claude Code sends each result of a reply of several tool calls as
++ * a message of its own (measured on 2.1.335).
 + */
 +export function backgroundLaunchIn(
++  content: unknown,
++  toolUseResult: unknown,
++  toolUses: Record<string, { name: string } | undefined>,
++  bash?: BackgroundLaunch,
++): BackgroundLaunch | undefined {
++  return (
++    tableLaunchIn(content, toolUseResult, toolUses) ??
++    (bash === undefined ? undefined : { toolCallId: bash.toolCallId, taskId: bash.taskId })
++  );
++}
++
++function tableLaunchIn(
 +  content: unknown,
 +  toolUseResult: unknown,
 +  toolUses: Record<string, { name: string } | undefined>,
@@ -984,7 +1002,7 @@ index 0000000..a41e099
 +      if (block?.type !== "tool_result" || block.tool_use_id === launch?.toolCallId) continue;
 +      for (const [taskId, call] of this.calls) {
 +        if (call.phase === "awaiting" && call.toolCallId === block.tool_use_id) {
-+          this.forget(taskId, { toolCallId: call.toolCallId, quiet: true });
++          this.retire(taskId, { toolCallId: call.toolCallId, quiet: true });
 +        }
 +      }
 +    }
@@ -996,17 +1014,13 @@ index 0000000..a41e099
 +   * output still on the card. Every other update passes unchanged.
 +   * `taskType` is the adapter's, for a task whose `task_started` named no call.
 +   */
-+  running(
++  launchUpdate(
 +    notification: AcpSessionNotification,
-+    launch: BackgroundLaunch | undefined,
++    launch: BackgroundLaunch,
 +    taskType: string | undefined,
 +  ): AcpSessionNotification {
 +    const update = notification.update;
-+    if (
-+      launch === undefined ||
-+      update.sessionUpdate !== "tool_call_update" ||
-+      update.toolCallId !== launch.toolCallId
-+    ) {
++    if (update.sessionUpdate !== "tool_call_update" || update.toolCallId !== launch.toolCallId) {
 +      return notification;
 +    }
 +    const call = this.calls.get(launch.taskId);
@@ -1062,7 +1076,7 @@ index 0000000..a41e099
 +    if (call.phase === "settled" && !ending.notice) return;
 +    await this.settle(taskId, call, ending, send);
 +    if (ending.notice) {
-+      this.forget(taskId, call);
++      this.retire(taskId, call);
 +    } else {
 +      this.calls.delete(taskId);
 +      this.calls.set(taskId, { phase: "settled", toolCallId: call.toolCallId, quiet: call.quiet });
@@ -1076,7 +1090,7 @@ index 0000000..a41e099
 +  turnEnded(): void {
 +    for (const [taskId, call] of [...this.calls]) {
 +      if (call.phase === "awaiting") {
-+        this.forget(taskId, { toolCallId: call.toolCallId, quiet: true });
++        this.retire(taskId, { toolCallId: call.toolCallId, quiet: true });
 +      }
 +    }
 +  }
@@ -1118,7 +1132,7 @@ index 0000000..a41e099
 +
 +  /** Nothing more is owed to the call of `taskId`; an agent's spawning call is
 +   *  kept, so a later run of the same agent reopens it. */
-+  private forget(taskId: string, spawner: Spawner): void {
++  private retire(taskId: string, spawner: Spawner): void {
 +    this.calls.delete(taskId);
 +    const toolName = this.toolNameOf(spawner.toolCallId);
 +    if (toolName === undefined || !AGENT_TOOLS.has(toolName)) return;
@@ -1135,12 +1149,12 @@ index 0000000..a41e099
 +  private bound(): void {
 +    const settled = [...this.calls].filter(([, call]) => call.phase === "settled");
 +    for (const [taskId, call] of settled.slice(0, Math.max(0, settled.length - MAX_KEPT))) {
-+      this.forget(taskId, call as Spawner);
++      this.retire(taskId, call as Spawner);
 +    }
 +  }
 +}
 diff --git a/src/v1/acp-agent.ts b/src/v1/acp-agent.ts
-index 7fcc645..1d7a99c 100644
+index 7fcc645..b0a615d 100644
 --- a/src/v1/acp-agent.ts
 +++ b/src/v1/acp-agent.ts
 @@ -387,6 +387,11 @@ import {
@@ -1183,22 +1197,7 @@ index 7fcc645..1d7a99c 100644
  
      const compaction = new ContextCompactionLifecycle((notification) => sendUpdate(notification), {
        sessionId: params.sessionId,
-@@ -4452,8 +4471,12 @@ export class ClaudeAcpAgent {
-      *  new `task_started`. The active turn is the one that resumed it, so it
-      *  holds until the subagent settles again, unless the client gets no
-      *  hold (see `endsTurnsWithLiveSubagents`). A repeated resume signal
--     *  finds the subagent live and changes nothing. */
--    const resumeLiveTask = (taskId: string) => {
-+     *  finds the subagent live and changes nothing.
-+     *
-+     *  kolu patch (background-tasks-visible): the call that spawned the
-+     *  subagent runs again, until the subagent settles again. */
-+    const resumeLiveTask = async (taskId: string) => {
-+      await backgroundCalls?.resumed(taskId, sendUpdate);
-       if (session.liveBackgroundTasks.has(taskId)) return;
-       const settled = session.resumableSubagents?.get(taskId);
-       // Claude Code always resumes a subagent in the background.
-@@ -5898,6 +5921,16 @@ export class ClaudeAcpAgent {
+@@ -5898,6 +5917,16 @@ export class ClaudeAcpAgent {
                    parentTaskId: message.parent_task_id,
                    taskType: message.task_type,
                  });
@@ -1215,7 +1214,7 @@ index 7fcc645..1d7a99c 100644
                  await subagents.taskStarted(
                    {
                      taskId: message.task_id,
-@@ -5968,6 +6001,21 @@ export class ClaudeAcpAgent {
+@@ -5968,6 +5997,21 @@ export class ClaudeAcpAgent {
                    droppedStreams.delete(message.tool_use_id);
                    serverToolCalls.forget(message.tool_use_id);
                  }
@@ -1237,7 +1236,7 @@ index 7fcc645..1d7a99c 100644
                  await endBackgroundTask(message.task_id);
                  if (message.status === "stopped") {
                    await closeStoppedSubagentToolCalls(message.tool_use_id);
-@@ -6017,6 +6065,17 @@ export class ClaudeAcpAgent {
+@@ -6017,6 +6061,17 @@ export class ClaudeAcpAgent {
                      droppedStreams.delete(parentToolUseId);
                      serverToolCalls.forget(parentToolUseId);
                    }
@@ -1255,16 +1254,17 @@ index 7fcc645..1d7a99c 100644
                    await endBackgroundTask(message.task_id);
                    if (message.patch.status === "killed") {
                      await closeStoppedSubagentToolCalls(parentToolUseId);
-@@ -6028,7 +6087,7 @@ export class ClaudeAcpAgent {
+@@ -6028,6 +6083,9 @@ export class ClaudeAcpAgent {
                  ) {
                    // The SDK can resume a finished subagent under the same
                    // agent id without a new task_started.
--                  resumeLiveTask(message.task_id);
-+                  await resumeLiveTask(message.task_id);
++                  // kolu patch (background-tasks-visible): its spawning call
++                  // runs again.
++                  await backgroundCalls?.resumed(message.task_id, sendUpdate);
+                   resumeLiveTask(message.task_id);
                    await subagents.taskResumed(
                      message.task_id,
-                     sendUpdate,
-@@ -6229,6 +6288,9 @@ export class ClaudeAcpAgent {
+@@ -6229,6 +6287,9 @@ export class ClaudeAcpAgent {
              // The result ends the model turn. A background task that still
              // waits for its tool call id gets its spawn now, without the id.
              await asyncTasks.releaseHeld();
@@ -1274,7 +1274,7 @@ index 7fcc645..1d7a99c 100644
              // A result from an autonomous cycle — a task-notification
              // followup, or a peer/coordinator/observer message the model
              // handled on its own (see AUTONOMOUS_RESULT_ORIGINS) — is not
-@@ -7477,6 +7539,9 @@ export class ClaudeAcpAgent {
+@@ -7477,6 +7538,9 @@ export class ClaudeAcpAgent {
              observeExitPlanToolResults(message, content, session);
              let backgroundedToolCalls: ReadonlySet<string> = new Set();
              let runningTerminal: string | undefined;
@@ -1284,33 +1284,32 @@ index 7fcc645..1d7a99c 100644
              let streamedTerminals: StreamedTerminals = new Map();
              if (message.type === "user") {
                rememberResolvedToolNames(session, content);
-@@ -7504,6 +7569,17 @@ export class ClaudeAcpAgent {
+@@ -7504,6 +7568,15 @@ export class ClaudeAcpAgent {
                  },
                );
                if (backgroundBashTask) await asyncTasks.taskBackgrounded(backgroundBashTask);
 +              if (backgroundCalls) {
-+                launch =
-+                  backgroundLaunchIn(content, toolUseResult, session.toolUseCache) ??
-+                  (backgroundBashTask
-+                    ? {
-+                        toolCallId: backgroundBashTask.toolCallId,
-+                        taskId: backgroundBashTask.taskId,
-+                      }
-+                    : undefined);
++                launch = backgroundLaunchIn(
++                  content,
++                  toolUseResult,
++                  session.toolUseCache,
++                  backgroundBashTask,
++                );
 +                backgroundCalls.answered(content, launch);
 +              }
                // The result's output replaces what a foreground command's
                // terminal showed as the command ran, or follows it.
                streamedTerminals = await session.background.finishForeground(content, {
-@@ -7549,7 +7625,7 @@ export class ClaudeAcpAgent {
+@@ -7549,6 +7622,9 @@ export class ClaudeAcpAgent {
                  // In the RFD form the result can arrive after the run it
                  // started ended, and then resumes nothing.
                  if (!subagents.isEndedDelegation(resumedAgentId, resume?.toolUseId)) {
--                  resumeLiveTask(resumedAgentId);
-+                  await resumeLiveTask(resumedAgentId);
++                  // kolu patch (background-tasks-visible): its spawning call
++                  // runs again.
++                  await backgroundCalls?.resumed(resumedAgentId, sendUpdate);
+                   resumeLiveTask(resumedAgentId);
                    await subagents.sendMessageResumed(
                      resumedAgentId,
-                     sendUpdate,
 @@ -7590,20 +7666,26 @@ export class ClaudeAcpAgent {
                // filtered out of `content` above; blocks that do pass through
                // (e.g. a subagent image) carry the stamped parentToolUseId
@@ -1335,7 +1334,7 @@ index 7fcc645..1d7a99c 100644
 +              );
 +              await sendUpdate(
 +                backgroundCalls && launch
-+                  ? backgroundCalls.running(
++                  ? backgroundCalls.launchUpdate(
 +                      sent,
 +                      launch,
 +                      session.liveBackgroundTasks.get(launch.taskId)?.taskType,

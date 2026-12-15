@@ -21,22 +21,7 @@
          const compaction = new ContextCompactionLifecycle((notification) => sendUpdate(notification), {
              sessionId: params.sessionId,
              airClient: this.toolCallCapabilities.air.client,
-@@ -2728,8 +2735,12 @@
-          *  new `task_started`. The active turn is the one that resumed it, so it
-          *  holds until the subagent settles again, unless the client gets no
-          *  hold (see `endsTurnsWithLiveSubagents`). A repeated resume signal
--         *  finds the subagent live and changes nothing. */
--        const resumeLiveTask = (taskId) => {
-+         *  finds the subagent live and changes nothing.
-+         *
-+         *  kolu patch (background-tasks-visible): the call that spawned the
-+         *  subagent runs again, until the subagent settles again. */
-+        const resumeLiveTask = async (taskId) => {
-+            await backgroundCalls?.resumed(taskId, sendUpdate);
-             if (session.liveBackgroundTasks.has(taskId))
-                 return;
-             const settled = session.resumableSubagents?.get(taskId);
-@@ -4041,6 +4052,10 @@
+@@ -4041,6 +4048,10 @@
                                      parentTaskId: message.parent_task_id,
                                      taskType: message.task_type,
                                  });
@@ -47,7 +32,7 @@
                                  await subagents.taskStarted({
                                      taskId: message.task_id,
                                      toolUseId: message.tool_use_id,
-@@ -4100,6 +4115,17 @@
+@@ -4100,6 +4111,17 @@
                                      droppedStreams.delete(message.tool_use_id);
                                      serverToolCalls.forget(message.tool_use_id);
                                  }
@@ -65,7 +50,7 @@
                                  await endBackgroundTask(message.task_id);
                                  if (message.status === "stopped") {
                                      await closeStoppedSubagentToolCalls(message.tool_use_id);
-@@ -4137,6 +4163,13 @@
+@@ -4137,6 +4159,13 @@
                                          droppedStreams.delete(parentToolUseId);
                                          serverToolCalls.forget(parentToolUseId);
                                      }
@@ -79,16 +64,17 @@
                                      await endBackgroundTask(message.task_id);
                                      if (message.patch.status === "killed") {
                                          await closeStoppedSubagentToolCalls(parentToolUseId);
-@@ -4147,7 +4180,7 @@
+@@ -4147,6 +4176,9 @@
                                      message.patch.status === "pending") {
                                      // The SDK can resume a finished subagent under the same
                                      // agent id without a new task_started.
--                                    resumeLiveTask(message.task_id);
-+                                    await resumeLiveTask(message.task_id);
++                                    // kolu patch (background-tasks-visible): its spawning call
++                                    // runs again.
++                                    await backgroundCalls?.resumed(message.task_id, sendUpdate);
+                                     resumeLiveTask(message.task_id);
                                      await subagents.taskResumed(message.task_id, sendUpdate, sendMessageResumePrompt(session.toolUseCache, message.task_id));
                                  }
-                                 break;
-@@ -4338,6 +4371,9 @@
+@@ -4338,6 +4370,9 @@
                          // The result ends the model turn. A background task that still
                          // waits for its tool call id gets its spawn now, without the id.
                          await asyncTasks.releaseHeld();
@@ -98,7 +84,7 @@
                          // A result from an autonomous cycle — a task-notification
                          // followup, or a peer/coordinator/observer message the model
                          // handled on its own (see AUTONOMOUS_RESULT_ORIGINS) — is not
-@@ -5407,6 +5443,9 @@
+@@ -5407,6 +5442,9 @@
                          observeExitPlanToolResults(message, content, session);
                          let backgroundedToolCalls = new Set();
                          let runningTerminal;
@@ -108,34 +94,28 @@
                          let streamedTerminals = new Map();
                          if (message.type === "user") {
                              rememberResolvedToolNames(session, content);
-@@ -5423,6 +5462,17 @@
+@@ -5423,6 +5461,10 @@
                              });
                              if (backgroundBashTask)
                                  await asyncTasks.taskBackgrounded(backgroundBashTask);
 +                            if (backgroundCalls) {
-+                                launch =
-+                                    backgroundLaunchIn(content, toolUseResult, session.toolUseCache) ??
-+                                        (backgroundBashTask
-+                                            ? {
-+                                                toolCallId: backgroundBashTask.toolCallId,
-+                                                taskId: backgroundBashTask.taskId,
-+                                            }
-+                                            : undefined);
++                                launch = backgroundLaunchIn(content, toolUseResult, session.toolUseCache, backgroundBashTask);
 +                                backgroundCalls.answered(content, launch);
 +                            }
                              // The result's output replaces what a foreground command's
                              // terminal showed as the command ran, or follows it.
                              streamedTerminals = await session.background.finishForeground(content, {
-@@ -5455,7 +5505,7 @@
+@@ -5455,6 +5497,9 @@
                                  // In the RFD form the result can arrive after the run it
                                  // started ended, and then resumes nothing.
                                  if (!subagents.isEndedDelegation(resumedAgentId, resume?.toolUseId)) {
--                                    resumeLiveTask(resumedAgentId);
-+                                    await resumeLiveTask(resumedAgentId);
++                                    // kolu patch (background-tasks-visible): its spawning call
++                                    // runs again.
++                                    await backgroundCalls?.resumed(resumedAgentId, sendUpdate);
+                                     resumeLiveTask(resumedAgentId);
                                      await subagents.sendMessageResumed(resumedAgentId, sendUpdate, resume?.text, resume?.toolUseId);
                                  }
-                             }
-@@ -5481,8 +5531,15 @@
+@@ -5481,8 +5526,15 @@
                              // filtered out of `content` above; blocks that do pass through
                              // (e.g. a subagent image) carry the stamped parentToolUseId
                              // meta and are excluded there.
@@ -143,7 +123,7 @@
 -                        }
 +                            const sent = withRunningTerminal(withStreamedTerminal(backgroundedBashToolCall(notification, backgroundedToolCalls, asyncTasks.enabled), streamedTerminals), runningTerminal);
 +                            await sendUpdate(backgroundCalls && launch
-+                                ? backgroundCalls.running(sent, launch, session.liveBackgroundTasks.get(launch.taskId)?.taskType)
++                                ? backgroundCalls.launchUpdate(sent, launch, session.liveBackgroundTasks.get(launch.taskId)?.taskType)
 +                                : sent);
 +                        }
 +                        // kolu patch (background-tasks-visible): the launched call runs
@@ -155,8 +135,12 @@
                      case "tool_progress": {
 --- /dev/null
 +++ b/dist/tool-calls/background-tool-calls.js
-@@ -0,0 +1,261 @@
-+/** The tools whose task is an agent: the only tasks Claude Code runs again. */
+@@ -0,0 +1,267 @@
++/** An asynchronous agent's launch: `{ status: "async_launched", agentId }`.
++ *  A synchronous one answers the ordinary way and launches nothing. */
++const asyncAgent = (answer) => answer.status === "async_launched" ? answer.agentId : undefined;
++/** The tools whose task is an agent: the only tasks Claude Code runs again
++ *  (the agent rows of {@link BACKGROUND_LAUNCHES}). */
 +const AGENT_TOOLS = new Set(["Agent", "Task"]);
 +/** How many settled calls wait for their task's notice, and how many spawning
 + *  calls of agents are kept for a later run; oldest first. */
@@ -166,8 +150,7 @@
 + * structured result names the task:
 + * - `Monitor` answers `{ taskId, timeoutMs, persistent }`;
 + * - an asynchronous `Agent` (or `Task`) answers
-+ *   `{ status: "async_launched", agentId }`. A synchronous one answers the
-+ *   ordinary way and launches nothing.
++ *   `{ status: "async_launched", agentId }`.
 + *
 + * A backgrounded `Bash` is not here: the adapter's own
 + * `backgroundBashTaskFromToolResult` finds it, a command moved to the
@@ -175,18 +158,23 @@
 + */
 +export const BACKGROUND_LAUNCHES = {
 +    Monitor: (answer) => answer.taskId,
-+    Agent: (answer) => (answer.status === "async_launched" ? answer.agentId : undefined),
-+    Task: (answer) => (answer.status === "async_launched" ? answer.agentId : undefined),
++    Agent: asyncAgent,
++    Task: asyncAgent,
 +};
 +/**
-+ * The launch that the tool result in `content` acknowledges, or `undefined`.
++ * The launch that the tool result in `content` acknowledges, or `undefined`:
++ * a tool of {@link BACKGROUND_LAUNCHES}, or else `bash`, the backgrounded
++ * `Bash` that the adapter's own `backgroundBashTaskFromToolResult` found.
 + * `toolUseResult` is the structured result of the message, so it is read only
 + * for a message with exactly one tool result, and only when the result is not
-+ * an error and its tool is in {@link BACKGROUND_LAUNCHES}. Claude Code sends
-+ * each result of a reply of several tool calls as a message of its own
-+ * (measured on 2.1.335).
++ * an error. Claude Code sends each result of a reply of several tool calls as
++ * a message of its own (measured on 2.1.335).
 + */
-+export function backgroundLaunchIn(content, toolUseResult, toolUses) {
++export function backgroundLaunchIn(content, toolUseResult, toolUses, bash) {
++    return (tableLaunchIn(content, toolUseResult, toolUses) ??
++        (bash === undefined ? undefined : { toolCallId: bash.toolCallId, taskId: bash.taskId }));
++}
++function tableLaunchIn(content, toolUseResult, toolUses) {
 +    if (!Array.isArray(content))
 +        return undefined;
 +    const results = content.filter((block) => block?.type === "tool_result" && typeof block.tool_use_id === "string");
@@ -274,7 +262,7 @@
 +                continue;
 +            for (const [taskId, call] of this.calls) {
 +                if (call.phase === "awaiting" && call.toolCallId === block.tool_use_id) {
-+                    this.forget(taskId, { toolCallId: call.toolCallId, quiet: true });
++                    this.retire(taskId, { toolCallId: call.toolCallId, quiet: true });
 +                }
 +            }
 +        }
@@ -285,11 +273,9 @@
 +     * output still on the card. Every other update passes unchanged.
 +     * `taskType` is the adapter's, for a task whose `task_started` named no call.
 +     */
-+    running(notification, launch, taskType) {
++    launchUpdate(notification, launch, taskType) {
 +        const update = notification.update;
-+        if (launch === undefined ||
-+            update.sessionUpdate !== "tool_call_update" ||
-+            update.toolCallId !== launch.toolCallId) {
++        if (update.sessionUpdate !== "tool_call_update" || update.toolCallId !== launch.toolCallId) {
 +            return notification;
 +        }
 +        const call = this.calls.get(launch.taskId);
@@ -346,7 +332,7 @@
 +            return;
 +        await this.settle(taskId, call, ending, send);
 +        if (ending.notice) {
-+            this.forget(taskId, call);
++            this.retire(taskId, call);
 +        }
 +        else {
 +            this.calls.delete(taskId);
@@ -360,7 +346,7 @@
 +    turnEnded() {
 +        for (const [taskId, call] of [...this.calls]) {
 +            if (call.phase === "awaiting") {
-+                this.forget(taskId, { toolCallId: call.toolCallId, quiet: true });
++                this.retire(taskId, { toolCallId: call.toolCallId, quiet: true });
 +            }
 +        }
 +    }
@@ -395,7 +381,7 @@
 +    }
 +    /** Nothing more is owed to the call of `taskId`; an agent's spawning call is
 +     *  kept, so a later run of the same agent reopens it. */
-+    forget(taskId, spawner) {
++    retire(taskId, spawner) {
 +        this.calls.delete(taskId);
 +        const toolName = this.toolNameOf(spawner.toolCallId);
 +        if (toolName === undefined || !AGENT_TOOLS.has(toolName))
@@ -413,7 +399,7 @@
 +    bound() {
 +        const settled = [...this.calls].filter(([, call]) => call.phase === "settled");
 +        for (const [taskId, call] of settled.slice(0, Math.max(0, settled.length - MAX_KEPT))) {
-+            this.forget(taskId, call);
++            this.retire(taskId, call);
 +        }
 +    }
 +}
