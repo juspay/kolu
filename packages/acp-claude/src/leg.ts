@@ -297,13 +297,16 @@ const betweenIn = (text: string, open: string, close: string): string => {
  * Whether this user-message text is a harness-injected task-notification, and
  * if so the spawning call it belongs to and the report it carries.
  *
- * TWO DOORS, and they are the adapter patch's two doors:
+ * TWO DOORS, for what the live wire no longer sends: Claude Code (2.1.335)
+ * puts no `<task-notification>` message on the stream, and the adapter skips
+ * the record when it replays a stored session. An agent's report arrives on
+ * the spawning call instead ({@link backgroundTaskIn}). What is left for this
+ * reader is an older store, or another adapter:
  *
  *   - **`origin.kind: "task-notification"`** — the discriminator the session
  *     JSONL already stamps. No ACP `user_message_chunk` carries it (the pin's
  *     `toAcpNotifications` stamps `messageId` / `parentToolUseId` and nothing
- *     else); a leftover chunk that has it was a fixture. A patched pin never
- *     forwards the chunk at all.
+ *     else); a leftover chunk that has it was a fixture.
  *   - **the `<task-notification>` wrapper**, only when origin is **missing**,
  *     and only when the trimmed payload starts and ends with the tags — a
  *     replay of an older store, or a leftover the adapter forwarded without
@@ -344,7 +347,8 @@ export const taskNotificationIn = (
  *
  * THE THIRD READING of that same `_meta` corner, and the one that is not in the
  * adapter as it ships: `_meta.claudeCode.backgroundTask` is written by the
- * patch kolu carries on its pin (`../../acp/patches/`). Without it the wire
+ * patch kolu carries on its pin (`../adapter/patches/background-tasks-visible.patch`,
+ * made from `../adapter/background-tasks/source.diff`). Without it the wire
  * says a `Monitor` COMPLETED at the instant it started — the acknowledgement
  * read as the result — so an armed watch and a finished one are the same row,
  * and the death that a person supervising off a monitor must not miss is on no

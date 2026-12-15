@@ -40,7 +40,7 @@ There is one Conductor, on the machine running kolu-server. While that machine i
 
 On a phone, the Conductor is the first entry in the pull-down chrome sheet.
 
-Leaving it does not close it: you come back to everything as you left it, including a half-typed message. To ask about one terminal, use its tile action **Ask the Conductor about this**.
+Leaving it does not close it: you come back to everything as you left it, half-typed message included. To ask about one terminal, use its tile action **Ask the Conductor about this**.
 
 ## Type a message
 
@@ -62,14 +62,14 @@ What you name reaches the Conductor above your words: a work by its title and id
 
 The message box never locks. While a turn is running:
 
-- <kbd>Enter</kbd> queues your message: it waits last in the chat, marked _queued_, and runs when the turn ends. **Stop** cancels the turn and the messages queued behind it.
-- <kbd>Alt</kbd> + <kbd>Enter</kbd> steers: your words go into the running turn, and the Conductor reads them at its next step. A long step makes them wait; **Stop** halts at once. The status line shows **↯ Alt+⏎ steers** when you can.
+- <kbd>Enter</kbd> queues your message: it waits last in the chat, marked _queued_, and runs when the turn ends. **Stop** cancels the turn and the messages queued behind it at the agent.
+- <kbd>Alt</kbd> + <kbd>Enter</kbd> steers: your words go into the running turn, and the Conductor reads them at its next step. A long step makes them wait; **Stop** halts at once. While a queued message still waits, the steer goes with it. The status line shows **↯ Alt+⏎ steers** when you can.
 
 A message you queue while kolu's own wake is running waits, marked _queued_, and is sent when that turn ends. A steer the agent cannot take is queued instead, as is a message with attachments and any message you send while one is already waiting.
 
-A typed `/clear` is refused; use **New session** instead.
+A typed `/clear` is refused; use **New session**.
 
-If the agent goes idle leaving a message unanswered for a minute, a line says so and names what releases it: your next message, or **Stop** when a turn is waiting behind it. kolu cancels an unanswered wake of its own, and a message of yours waiting behind it goes once that turn ends.
+If the agent goes idle leaving a message unanswered for a minute, a line says so and names what releases it: your next message, or **Stop**. kolu cancels an unanswered wake of its own. A message kolu holds is sent once the turn ends, even after **Stop**.
 
 ## The status line
 

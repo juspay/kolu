@@ -77,6 +77,7 @@ Open **Settings** (the gear in the top bar) and choose in the **Conductor compac
 - A new choice applies the next time kolu starts, to the same conversation. **New session** does not apply it.
 - A number below what the conversation already holds compacts it on your next message.
 - With a number, on a model with a 200k window, the conversation is compacted at about 167k at the latest.
+- With **Model limit**, the adapter may also compact a conversation of 200k tokens or more left idle for about an hour, before Claude Code's one-hour prompt cache runs out.
 
 With a number, kolu sets the point for the Conductor alone, whatever your own Claude Code settings say. The `claude` you run in your terminals is unchanged either way.
 

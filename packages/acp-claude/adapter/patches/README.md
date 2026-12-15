@@ -52,16 +52,22 @@ With it, for a client without the AIR `asyncTasks` capability:
   Code's own word (`failed`, `killed`, `stopped`) in
   `_meta.claudeCode.taskStatus`, and `backgroundTask = { taskId, status, summary }`
   (a background shell's *…failed with exit code 3* sentence is the summary);
+- the summary is the `task_notification`'s sentence, whichever of it and the
+  terminal `task_updated` comes first, and a settled call waits for it past
+  the next `background_tasks_changed`;
 - an async agent's report is filed on the spawning call as
   `backgroundTask.report`;
-- a subagent Claude Code resumes reopens its spawning call.
+- an agent run again reopens its spawning call, whether its second
+  `task_started` or the adapter's resume comes first.
 
-Which tools launch background work is a table (`BACKGROUND_LAUNCHES`); a tool
-it does not name keeps upstream's lifecycle. Only structured data arms a call.
+Which tools launch background work is a table (`BACKGROUND_LAUNCHES`, plus a
+backgrounded `Bash`, which upstream's own finder reads); a tool neither names
+keeps upstream's lifecycle. Only structured data arms a call.
 
 It is written in upstream's TypeScript, with upstream-style tests, on
 upstream's own bookkeeping (`liveBackgroundTasks`, the `task_*` handlers,
-`backgroundBashTaskFromToolResult`, `resumableSubagents`):
+`backgroundBashTaskFromToolResult`); which call spawned an agent, and whether a
+launch was announced, are the patch's own:
 [`../background-tasks/`](../background-tasks/README.md). Upstream has been
 asked and has not answered:
 [#1038](https://github.com/agentclientprotocol/claude-agent-acp/issues/1038).
@@ -86,10 +92,40 @@ Messages API). A background command that exits 3:
   1953ms raw   system task_notification failed    ← "…failed with exit code 3"
 ```
 
+One that exits 3 while its own turn still runs a foreground command: its end
+and its notice come together, mid-turn, and the sentence lands:
+
+```
+   860ms row   tool:toolu_10_0 in_progress        ← the background launch
+   871ms row   tool:toolu_11_0 pending            ← the foreground command
+  1856ms raw   system task_updated patch=failed task=bp89s728o
+  1857ms row   tool:toolu_10_0 failed
+  1857ms raw   system task_notification failed task=bp89s728o call=toolu_10_0
+  4894ms raw   user results=[toolu_11_0]          ← the foreground result, later
+```
+
 An async agent's report: Claude Code 2.1.335 does not put the
 `<task-notification>` it gives the model on the stream at all. The
 `task_notification` frame carries the agent's report as its `summary`, marked
 `summary_is_report: true`, and that is what the patch files as the report.
+
+An agent `SendMessage` wakes again: Claude Code sends a second `task_started`
+for the same task, naming the `SendMessage` call, before that call's result.
+The spawning call reopens there:
+
+```
+   930ms row   tool:toolu_28_0 in_progress        ← the agent's launch
+   970ms row   tool:toolu_28_0 completed          ← its first run ends
+  1031ms row   tool:toolu_32_0 pending            ← SendMessage
+  1046ms raw   system task_started task=ac3a8e7d427a00164 call=toolu_32_0
+  1047ms row   tool:toolu_28_0 in_progress        ← the spawning call reopens
+  1059ms raw   user results=[toolu_32_0]
+  1060ms row   tool:toolu_32_0 completed
+  1069ms row   tool:toolu_28_0 completed          ← the second run ends
+```
+
+A `Monitor` and a foreground command in one reply: each result comes in a
+message of its own, so the launch is read the same way.
 
 ## `session-list-info.patch` — what a stored conversation holds, and which one a `/clear` moved you to
 
@@ -180,7 +216,8 @@ the steered words ran and were answered, Claude Code said `idle`, and only a
 cancel released the turn, thirty seconds later. `@kolu/acp-harness` carried a
 latch (`queuedHere`) that withdrew the steer for the rest of a session once a
 message had been sent behind a running turn. **It was removed at 0.117.1**,
-because the measurement below is clean there and on every adapter from 0.77.0.
+because the measurement below is clean there and on every adapter from 0.77.0,
+a steer sent while a prompt is still queued included.
 
 ### The measurement
 
@@ -189,7 +226,8 @@ because the measurement below is clean there and on every adapter from 0.77.0.
 own seat and leg, so a steer goes out after a queued history whatever the
 harness offers. The real adapter and the real `claude`, a fake Messages API,
 a scratch home, no account. Each try is a fresh adapter process. A try is
-**hung** when C's `session/prompt` has no answer 90 s after the steer.
+**hung** when a prompt it steers past (C's, or A's and B's) has no answer 90 s
+after the steer.
 
 | case | what happens before the steer |
 |---|---|
@@ -199,6 +237,7 @@ a scratch home, no account. Each try is a fresh adapter process. A try is
 | `after-background-task` | A arms a 2 s background command; the agent's own turn on its notice ends; then C is steered |
 | `background-task-still-armed` | A arms a 60 s background command; C is steered while it runs |
 | `after-queue/at-tool-boundary`, `fresh/at-tool-boundary` | C runs a 4 s foreground command, steered while it runs: the command must return its own output, and the request carrying its result must carry the steered words |
+| `queued-now/mid-stream`, `queued-now/at-tool-boundary` | A streams (or runs its 4 s command); B is sent and queued; the steer is sent while B still waits. A and B must each be answered once, and the steered words must reach the model once |
 
 The two background-task cases are a reconstruction: the old note said a
 session whose turn armed a background task "hangs the same way", but no
@@ -206,15 +245,27 @@ sequence for it was ever recorded. The tool-boundary cases measure the path a
 steer takes from 0.117.0 (below); on an older adapter a steer aborts, so they
 mean something else there and are in the `all` set only.
 
+At 0.117.1 the tries ran on three builds: the one this pin ships (all three
+patches as they are now), the same with the first rewrite of the background
+patch, and before the background patch existed. The latch's removal stands on
+the shipped build's run and the two full runs of the first rewrite.
+
+| case at 0.117.1 | shipped | first background rewrite | no background patch |
+|---|---|---|---|
+| after-queue/mid-stream | **0 / 5** | 0 / 10 | 0 / 5 |
+| after-queue/before-output | **0 / 3** | 0 / 6 | 0 / 3 |
+| after-queue/at-tool-boundary | **0 / 3** | 0 / 6 | — |
+| queued-now/mid-stream | **0 / 6** | — | — |
+| queued-now/at-tool-boundary | **0 / 6** | — | — |
+| fresh (control) | 0 / 4 | 0 / 4 | 0 / 2 |
+| fresh/at-tool-boundary | 0 / 3 | 0 / 2 | — |
+| after-background-task (reconstruction) | 0 / 3 | 0 / 6 | 0 / 3 |
+| background-task-still-armed (reconstruction) | 0 / 3 | 0 / 6 | 0 / 3 |
+
+Older adapters:
+
 | adapter | case | hung / tries |
 |---|---|---|
-| **0.117.1 + kolu patches (pinned)** | after-queue/mid-stream | **0 / 15** |
-| **0.117.1 + kolu patches (pinned)** | after-queue/before-output | **0 / 9** |
-| **0.117.1 + kolu patches (pinned)** | after-queue/at-tool-boundary | **0 / 6** |
-| 0.117.1 + kolu patches | fresh (control) | 0 / 6 |
-| 0.117.1 + kolu patches | fresh/at-tool-boundary | 0 / 2 |
-| 0.117.1 + kolu patches | after-background-task (reconstruction) | 0 / 9 |
-| 0.117.1 + kolu patches | background-task-still-armed (reconstruction) | 0 / 9 |
 | 0.81.2 + kolu patches | after-queue/mid-stream | 0 / 13 |
 | 0.81.2 + kolu patches | after-queue/before-output | 0 / 8 |
 | 0.81.2 + kolu patches | fresh (control) | 0 / 5 |
@@ -234,8 +285,7 @@ mean something else there and are in the `all` set only.
 Every version ran with Claude Code 2.1.335. The fix arrived between 0.76.0 and
 0.77.0, the first release carrying upstream PR 1123 (an SDK that names every
 prompt a result answered); it was not bisected to a single commit.
-PR 1065 (0.72.0) was not enough on its own. The 0.117.1 rows add up three full
-runs, the first before the tool-boundary cases were added.
+PR 1065 (0.72.0) was not enough on its own.
 
 A hang, on 0.66.0 (from C on):
 
@@ -280,6 +330,23 @@ follows. So C answers 12–15 s after the steer in the streaming cases (its own
 boundary (the 4 s command finishes, and its result and the steered words go to
 the model in one request). That is a different timeline, not a hang.
 
+A steer sent while a prompt is still queued does not overtake it. Claude Code
+queues the steer behind the waiting prompt, and both reach the model in one
+request after the running turn is answered: at the end of its reply, or with
+its tool result at a tool boundary (the waiting prompt's answer then closes
+that turn). Each prompt is answered once:
+
+```
+  3940ms test  -> session/prompt B
+  3948ms raw   command_lifecycle queued cmd=41850b18          ← B waits
+  3991ms test  -> _session/steering (B still queued)
+  3993ms raw   command_lifecycle queued cmd=e716c3f1          ← so does the steer
+  4915ms turn  <- A stopReason=end_turn
+  4922ms api   #16 the STEERED words WITH THE TOOL RESULT FG-DONE · brings QUEUED-CANARY+PINEAPPLE-CANARY+FG-DONE
+  4930ms raw   result success origin=human stop=end_turn consumed=[5e982959,41850b18,e716c3f1]
+  4932ms turn  <- B stopReason=end_turn
+```
+
 ### Running it
 
 ```console
@@ -287,8 +354,10 @@ $ KOLU_ACP_LIVE=1 nix develop -c pnpm --filter kolu-server exec \
     vitest run src/conductor/steerAfterQueue.live.test.ts --silent=false
 ```
 
-`STEER_TRIES=all` (the default, 20 tries) or `queued` (6 tries: the two
-after-queue cases and the fresh control, for comparing adapters). The run ends
+`STEER_TRIES=all` (the default, 28 tries), `queued` (6 tries: the two
+after-queue cases and the fresh control, for comparing adapters) or
+`queued-now` (8 tries: the two queued-now cases and a fresh control of each
+shape). The run ends
 with a `══ VERDICTS` block, one line per try.
 
 Against another adapter version, install it pristine from npm into a scratch
@@ -338,7 +407,13 @@ Also found:
 - the settings list gains a boolean **ultracode**, `fast` moves to category
   `speed`, and **mode** comes last;
 - `task_started`'s description of a background shell is the `Bash` call's own
-  `description`, not its command.
+  `description`, not its command;
+- a `/clear` typed as the very first message is not refused: kolu sends its
+  standing prompt above the first message, so Claude Code reads the whole as
+  plain words, clears nothing, and the conversation stays the one kolu follows;
+- Claude Code blocks a long bare `sleep` as a foreground command (*Blocked:
+  sleep 60 followed by…*), so a live case that holds a turn runs something
+  else.
 
 ## Bumping the pin
 
@@ -349,23 +424,30 @@ Also found:
    (`nix build -f default.nix acp-adapter --argstr commitHash "$(git rev-parse HEAD)"`)
    and paste the hash. Re-check GHSA-6qxp-vccf-f47h: the lockfile must resolve
    `@modelcontextprotocol/sdk` to 1.31.0 or later.
-2. For each patch, ask whether it is still needed: upstream may have landed it.
-3. Regenerate each one that stays, never by hand and never with fuzz:
+2. Move the workspace's pnpm dependency hash with the changed `pnpm-lock.yaml`:
+   `nix build --rebuild .#pnpmDeps --no-link` (after one plain
+   `nix build .#pnpmDeps --no-link`, so the path exists) reports the hash it
+   got; put it in `nix/workspace.nix`'s `pnpmDeps`, then build the workspace
+   once (`nix build .#default --no-link`).
+3. For each patch, ask whether it is still needed: upstream may have landed it.
+4. Regenerate each one that stays, never by hand and never with fuzz:
    `nix develop -c bash packages/acp-claude/adapter/background-tasks/regenerate.sh`
    (it first checks the tag builds byte-identical to the npm bundle; when it
    does not, write the change against the pristine `dist/` instead, with an
    anchored script like `session-list-info`'s), then
    `bash packages/acp-claude/adapter/session-list-info/regenerate.sh`, and
    `diff -u` against `../pristine-bundle.sh`'s extract for
-   `terminal-auth-carries-its-cli`.
-4. Run, with `KOLU_ACP_LIVE=1`, every live file in
+   `terminal-auth-carries-its-cli`. The session-list script stops when the
+   pin's `listSessions` is not the one its body was fitted to.
+5. Run, with `KOLU_ACP_LIVE=1`, every live file in
    `packages/server/src/conductor/` that starts nothing outside the machine
-   (`ownTurn`, `compaction`, `background`, `mcpServers`, `steerAfterQueue`
-   with its `all` set, and `signedOut -t "without refusing the open|opens a fresh"`),
+   (`ownTurn`, `compaction`, `background`, `mcpServers`, `stopAndClear`,
+   `steerAfterQueue` with its `all` set, and
+   `signedOut -t "without refusing the open|opens a fresh"`),
    and `adapterSignIn.test.ts` and `adapterSessionList.test.ts` in
    `kolu-agents`. A hang in `steerAfterQueue` means the bump does not ship
    without a guard.
-5. Record what the move found here, and re-measure each `MEASURED` comment a
+6. Record what the move found here, and re-measure each `MEASURED` comment a
    live test covers.
 
 Two things about `session-list-info` are not hunk context, and both must
