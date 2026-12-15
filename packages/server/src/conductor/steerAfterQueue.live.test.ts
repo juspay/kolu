@@ -92,9 +92,8 @@ import {
   conductorConfigDir,
 } from "kolu-agents/acp";
 
-import { ELSEWHERE, textOf, until } from "./livePair.testlib.ts";
+import { ELSEWHERE, LIVE, textOf, until } from "./livePair.testlib.ts";
 
-const LIVE = process.env.KOLU_ACP_LIVE === "1" && process.env.KOLU_ACP_AGENT;
 /** How long C gets after the steer before the try is called hung. A turn
  *  against the fake ends in well under a second. */
 const SETTLE_WINDOW = 90_000;
