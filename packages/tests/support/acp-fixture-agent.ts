@@ -1604,6 +1604,38 @@ const turn = async (
     endTurn(id);
     return;
   }
+
+  if (text === "show a table") {
+    // A TABLE THAT ARRIVES IN PIECES, cut where a half-arrived table shows
+    // worst: inside the header row, inside the delimiter row, and inside a
+    // body row. One cell holds a digest with no place to break a line, so the
+    // table is wider than any chat column; the cells carry inline formatting,
+    // and the delimiter row sets left, centre, right and no alignment.
+    const digest = "0123456789abcdef".repeat(12);
+    const pieces = [
+      "Here is what ran:\n\n",
+      "| Check | Res",
+      "ult | Took | Digest |\n",
+      "| :--- | :-",
+      "--: | ---: | --- |\n",
+      `| \`lint\` | **pass** | 1.2s | \`${digest}\` |\n`,
+      "| test | _skip",
+      "ped_ | 0s | [the docs](https://example.com/) |\n",
+      "\nafter the table",
+      ", all green.",
+    ];
+    for (const piece of pieces) {
+      update({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: piece },
+      });
+      const tick = Promise.withResolvers<void>();
+      setTimeout(tick.resolve, 100);
+      await tick.promise;
+    }
+    endTurn(id);
+    return;
+  }
   update({
     sessionUpdate: "agent_message_chunk",
     content: { type: "text", text: "hello back" },

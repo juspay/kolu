@@ -128,8 +128,8 @@ const DOCUMENT_TAGS = [
   "section",
 ];
 
-// Intent slots: just the inline text marks markdown produces — no images, no
-// block HTML containers, no inputs.
+// Intent slots: the text marks and blocks markdown produces, GFM tables
+// included — no images, no raw-HTML containers, no inputs.
 const INTENT_TAGS = [
   "p",
   "br",
@@ -161,6 +161,12 @@ const INTENT_TAGS = [
   "h4",
   "h5",
   "h6",
+  "table",
+  "thead",
+  "tbody",
+  "tr",
+  "th",
+  "td",
 ];
 
 // Exactly the attributes the allowed tags need — `style`/`class`/`id` are
@@ -220,9 +226,10 @@ const DOCUMENT_ATTR = [
   "data-md-footnote-backref",
 ];
 // `data-lang` marks a fenced block's language, which is how a mermaid block is
-// recognised. Safe here: this scope escapes raw HTML at parse time, so only the
-// parser's own fence renderer can produce the attribute.
-const INTENT_ATTR = ["href", "title", "data-lang"];
+// recognised, and `align` a table column's alignment. Safe here: this scope
+// escapes raw HTML at parse time, so only the parser's own renderers — the
+// fence and the table cell — can produce either attribute.
+const INTENT_ATTR = ["href", "title", "data-lang", "align"];
 
 function configFor(opts: SanitizeOptions) {
   // An explicit `ALLOWED_TAGS`/`ALLOWED_ATTR` *array* replaces DOMPurify's

@@ -11,7 +11,10 @@ when you add or drop a feature.
 CommonMark + GFM: headings (with stable anchor ids + in-page `#` jumps),
 paragraphs, emphasis/strong, inline + fenced code, blockquotes (incl. nested),
 ordered/unordered/nested lists (real markers; `start` honoured), GFM tables
-(per-column alignment), task lists (rendered **read-only** — checkboxes show
+(per-column alignment; in every block variant, chat included, scrolling
+sideways when wider than the column; while text is still streaming, a table
+shows only once its delimiter row is complete), task lists (rendered
+**read-only** — checkboxes show
 their `[x]`/`[ ]` state but are presentational, like GitHub renders a README's
 task list; the preview never writes back to the file), strikethrough, autolinks, thematic
 breaks, hard/soft line breaks (the document preview folds a single newline to a

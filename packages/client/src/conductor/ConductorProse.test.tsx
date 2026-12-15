@@ -145,6 +145,7 @@ function mount(
           <ConductorProse
             rowId={rowId}
             text={text()}
+            streaming={false}
             works={turn}
             holders={fileHolders(works())}
             onRedrawn={onRedrawn}
