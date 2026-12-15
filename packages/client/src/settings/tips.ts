@@ -91,7 +91,7 @@ export const CONTEXTUAL_TIPS = {
    *  is already running. */
   conductorSteer: {
     id: "conductor-steer",
-    text: "While the Conductor is working, Alt+Enter (⌥⏎) puts your words INTO the running turn instead of queueing them behind it — it hears you now. Enter still queues, and Alt+Enter where steering is not offered simply sends, so a message is never lost",
+    text: "While the Conductor is working, Alt+Enter (⌥⏎) puts your words INTO the running turn instead of queueing them behind it — it reads them at its next step. Enter still queues, and Alt+Enter where steering is not offered simply sends, so a message is never lost",
     doc: "conductor",
   },
   /** The first time the Conductor proposes something to remember. */

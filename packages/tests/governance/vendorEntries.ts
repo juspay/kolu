@@ -57,7 +57,7 @@
  *     chat panel run agents on one copy. Its closure is `@kolu/acp` and
  *     `@kolu/child`, both already vendored.
  *   - `@kolu/acp-harness` — ONE CONVERSATION on top of that client: the turns,
- *     the rows a person reads, the steering latch, the state a panel is a view
+ *     the rows a person reads, steering, the state a panel is a view
  *     of. Both chat UIs hold one conversation each and had written it twice;
  *     this is the copy they share. It names no product — every fact either of
  *     them knows that the protocol does not arrives as an option or as the row

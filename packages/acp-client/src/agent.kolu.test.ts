@@ -546,7 +546,7 @@ test("a conversation this agent never advertised it keeps is still asked for", a
       gone: "refused",
       missing: true,
     });
-    expect(refused.why).toContain("Resource not found: ba0d-0775");
+    expect(refused.why).toContain("Resource not found");
   });
 });
 

@@ -1,18 +1,18 @@
---- a/dist/acp-agent.js
-+++ b/dist/acp-agent.js
+--- a/dist/v1/acp-agent.js
++++ b/dist/v1/acp-agent.js
 @@ -1,5 +1,5 @@
- import { agent as acpAgent, CreateElicitationResponse, methods, ndJsonStream, RequestError, } from "@agentclientprotocol/sdk";
--import { deleteSession, getSessionMessages, listSessions, query, } from "@anthropic-ai/claude-agent-sdk";
-+import { deleteSession, getSessionInfo, getSessionMessages, listSessions, query, } from "@anthropic-ai/claude-agent-sdk";
+ import { agent as acpAgent, methods, RequestError, } from "@agentclientprotocol/sdk/unstable";
+-import { getSessionMessages, listSessions, query, } from "@anthropic-ai/claude-agent-sdk";
++import { getSessionInfo, getSessionMessages, listSessions, query, } from "@anthropic-ai/claude-agent-sdk";
  import { GOAL_ACTIONS, GOAL_CONTROL_METHOD, GOAL_EXTENSION_VERSION, goalUpdateFromPrompt, parseGoalRequest, toGoalSnapshot, } from "./goal-extension.js";
- import { sanitizeTitle, SessionTitles } from "./session-titles.js";
- import { AIR_NATIVE_SUBAGENT_SESSIONS_CAPABILITY, asSdkSessionNotification, clientSupportsSubagents, } from "./acp-subagents.js";
-@@ -892,6 +892,275 @@
-     }
-     return false;
+ import { checklistPlanUpdate, resetPlanUpdates } from "../plans.js";
+ import { isQuotaExceeded, QuotaStatusReporter } from "../quota-status.js";
+@@ -358,6 +358,275 @@
+         closed: session.abortController.signal,
+     }, requestedServers);
  }
 +/**
-+ * olai patch (session-list-info) — GENERATED from adapter/session-list-info/facts.js
++ * kolu patch (session-list-info) — GENERATED from adapter/session-list-info/facts.js
 + * by `bash packages/acp-claude/adapter/session-list-info/regenerate.sh`. The pairing and the scanning
 + * rules are TESTED there; edit THAT file, run the script, and the bundle gets
 + * the answer the suite asserts. Editing the text below by hand is the drift
@@ -281,27 +281,36 @@
 +    return true
 +}
  export class ClaudeAcpAgent {
+     mcp;
      sessions;
-     client;
-@@ -1199,20 +1468,76 @@
-         return result;
-     }
-     async listSessions(params) {
--        const sdk_sessions = await listSessions({ dir: params.cwd ?? undefined });
--        const sessions = [];
+@@ -990,27 +1259,84 @@
+         if (indexed)
+             return indexed;
+         const offset = sessionListOffset(params.cursor);
 +        const dir = params.cwd ?? undefined;
-+        const sdk_sessions = await listSessions({ dir });
-+        // olai patch (session-list-info), second half — the protocol's own
+         // One more session than the page tells whether a next page exists.
+         // `includeWorktrees: false`: a `cwd` filter matches sessions of exactly
+         // that directory, not of the other git worktrees of its repository.
+         const sdkSessions = await listSessions({
+-            dir: params.cwd ?? undefined,
++            dir,
+             includeWorktrees: false,
+             limit: SESSION_LIST_PAGE_SIZE + 1,
+             offset,
+         });
+         const page = this.sessionIndex.hideArchived(sdkSessions.slice(0, SESSION_LIST_PAGE_SIZE));
+-        const visible = [];
++        // kolu patch (session-list-info), second half — the protocol's own
 +        // rows beside the two facts each transcript has ready, and the
-+        // supersession pairing over the listed set. The helper block above
-+        // the class is GENERATED from adapter/session-list-info/facts.js; run
-+        // `bash packages/acp-claude/adapter/session-list-info/regenerate.sh` after editing THAT — the
-+        // rulebook and its tests live in one place.
++        // supersession pairing over the page being answered. The helper block
++        // above the class is GENERATED from adapter/session-list-info/facts.js;
++        // run `bash packages/acp-claude/adapter/session-list-info/regenerate.sh`
++        // after editing THAT — the rulebook and its tests live in one place.
 +        const rows = [];
-         for (const session of sdk_sessions) {
+         for (const session of page) {
              if (!session.cwd)
                  continue;
--            sessions.push({
+-            visible.push({
 -                sessionId: session.sessionId,
 -                cwd: session.cwd,
 -                title: sanitizeTitle(session.summary),
@@ -336,7 +345,7 @@
 +        // for. NOTE: listSessions's own answer needs neither walk.
 +        let detectable = null;
 +        if (rows.some((row) => row.facts?.clearedAt !== undefined)) {
-+            detectable = new Set((await listSessions({ dir, includeProgrammatic: false })).map((info) => info.sessionId));
++            detectable = new Set((await listSessions({ dir, includeWorktrees: false, includeProgrammatic: false })).map((info) => info.sessionId));
 +        }
 +        const links = pairSupersessions(rows.map((row) => ({
 +            id: row.entry.sessionId,
@@ -352,19 +361,17 @@
 +        // signpost's scenario: facts carry the shape, the row list is right
 +        // here, the amortizing state next to the cache holds having said it.
 +        sayTimestampLossOnce(rows.map((row) => row.facts), timestampLossOnce, (line) => this.logger.error(line));
-         return {
--            sessions,
-+            sessions: rows.map(({ entry, facts }) => facts === undefined
-+                ? entry
-+                : {
-+                    ...entry,
-+                    _meta: {
-+                        claudeCode: {
-+                            messageCount: facts.messageCount,
-+                            ...(links.has(entry.sessionId) ? { supersededBy: links.get(entry.sessionId) } : {}),
-+                        },
++        const visible = rows.map(({ entry, facts }) => facts === undefined
++            ? entry
++            : {
++                ...entry,
++                _meta: {
++                    claudeCode: {
++                        messageCount: facts.messageCount,
++                        ...(links.has(entry.sessionId) ? { supersededBy: links.get(entry.sessionId) } : {}),
 +                    },
-+                }),
-         };
-     }
-     /**
++                },
++            });
+         return sdkSessions.length > SESSION_LIST_PAGE_SIZE
+             ? { sessions: visible, nextCursor: `offset:${offset + SESSION_LIST_PAGE_SIZE}` }
+             : { sessions: visible };

@@ -50,6 +50,7 @@ describe("the Conductor's engine", () => {
             autoCompactEnabled: true,
             autoCompactWindow: 233_000,
           },
+          settingsDelivery: "argv",
         },
       },
     });

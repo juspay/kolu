@@ -157,7 +157,8 @@ process.stdin.on("data", (chunk: string) => {
         id: message.id,
         error: {
           code: -32002,
-          message: `Resource not found: ${message.params?.sessionId ?? ""}`,
+          message: "Resource not found",
+          data: { sessionId: message.params?.sessionId ?? "" },
         },
       });
       continue;

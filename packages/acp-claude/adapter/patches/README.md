@@ -1,269 +1,457 @@
 # The patches this adapter carries
 
-Four patches apply to the pinned `@agentclientprotocol/claude-agent-acp`
-0.81.2 — to its **compiled** `dist/acp-agent.js`, because npm is the only
-channel the adapter ships through (`../shim/` is the npm shim,
-`../default.nix` the facts kolu's `nix/packages/acp-adapter.nix` builds the
-derivation from). They are applied with `patch -p1 -F0`, sorted by name, so
-every padi kolu builds or copies to a host runs the same agent.
+Three patches apply to the pinned `@agentclientprotocol/claude-agent-acp`
+0.117.1 — to its **compiled** `dist/`, because npm is the only channel the
+adapter ships through (`../shim/` is the npm shim, `../default.nix` the facts
+kolu's `nix/packages/acp-adapter.nix` builds the derivation from). They are
+applied with `patch -p1 -F0`, sorted by name, so every padi kolu builds or
+copies to a host runs the same agent.
+
+| patch | files | made by |
+|---|---|---|
+| `background-tasks-visible.patch` | `dist/v1/acp-agent.js`, new `dist/tool-calls/background-tool-calls.js` | [`../background-tasks/`](../background-tasks/README.md) |
+| `session-list-info.patch` | `dist/v1/acp-agent.js` | [`../session-list-info/`](../session-list-info/README.md) |
+| `terminal-auth-carries-its-cli.patch` | `dist/auth-methods.js` | by hand, one hunk, `diff -u` against the pristine file |
 
 `-F0` is the load-bearing part. What `patch` reads here is a BUNDLE, not the
 TypeScript it was built from, so a pin bump must **fail the build** rather than
 land a hunk two lines from where its context said it belongs and silently
 change what the behaviour means. A red build at the next bump is the point.
 
+The adapter serves two protocol versions. kolu speaks ACP v1 as a plain client
+(not JetBrains' AIR), so it only ever reaches `dist/v1/`; nothing here touches
+`dist/v2/`.
+
 ## Provenance
 
-The first two patches and the shim beside them are **vendored from
-[olai](https://github.com/juspay/olai)** (`packages/plugins/claude/acp/`) at
-this same 0.81.2 pin, where they were written, reviewed and measured against
-real adapter runs. The shim's package name differs (`kolu-acp-claude`), and so
-does one forced line — kolu's shim carries zod's 4.6.7 over the adapter's own
-4.6.5 pin (see the `//overrides` note in `../shim/package.json`) — which is why
-`npmDepsHash` is kolu's own value for a dependency set that is no longer
-olai's. The added lines still say `olai patch (…)` in their comments:
-that is whose patch it is, and rewriting the attribution would make the two
-copies diverge for nothing. The other two,
-`turn-settles-on-its-folded-prompt` and `terminal-auth-carries-its-cli`, are
-kolu's own: they were written here, against defects measured here, and their
-comments say `kolu patch (…)`. olai pins the same adapter, so it very likely
-has the first of them; offering the patches to olai and upstream is a separate
-decision, not made in this directory.
+The added lines say `kolu patch (<name>)`. Two of the patches began in
+[olai](https://github.com/juspay/olai) and moved here; olai now builds its
+adapter from kolu's `nix/packages/acp-adapter.nix` at its kolu pin and keeps no
+copy of the patches, so this file is the only record of each bump.
 
-**The first two travel together, and the second one is olai's reader's.** The rule
-this directory keeps is that a patch is a cost paid at every pin bump, so it
-must have a reader — and `session-list-info` does, though not in kolu: it is
-what `@kolu/acp-claude`'s `listedIn` reads, and olai's conversation picker is
-what draws it. The package is shared, the reader is another product's, and a
-patch whose reader lives one repository over still has to ship beside the leg
-that reads it. (kolu's own conductor never lists a stored conversation, so
-nothing in this repository draws those two stamps.)
+A patch is a cost paid at every pin bump, so each must have a reader.
+`session-list-info`'s reader is not in kolu: it is what `@kolu/acp-claude`'s
+`listedIn` reads, and olai's conversation picker draws it. The package is
+shared, so the patch ships beside the leg that reads it.
 
 ## `background-tasks-visible.patch` — a background task lives past its launch
 
 A background task the agent arms — a `Monitor`, a `Bash(run_in_background)`,
 an async `Agent` — reports its launch and then lives on. Unpatched, its tool
-call reaches **`completed` at launch**: the acknowledgement is read as the
-call's result. An armed watch is then indistinguishable from a finished one,
-nothing ticks, and its DEATH never appears on the wire at all
-([claude-agent-acp#865](https://github.com/agentclientprotocol/claude-agent-acp/issues/865)).
+call reaches **`completed` at launch**: an armed watch is indistinguishable
+from a finished one, and its end never reaches the wire. kolu's Conductor
+watches a host's terminals by arming `kolu watch` as a background task, so
+without this the row a person reads says "done" about a watch that is still
+running, or has died.
 
-**This is the patch kolu's conductor depends on most directly.** The
-conductor watches a host's terminals by arming `kolu watch` as a background
-task; without this, the call that armed the watch would settle the instant the
-watch started, and the row the user reads would say "done" about a watch that
-is still running — or has died, which is exactly the fact a supervisor must
-not miss.
+With it, for a client without the AIR `asyncTasks` capability:
 
-What it does, in the shape of upstream's closed
-[PR #941](https://github.com/agentclientprotocol/claude-agent-acp/pull/941):
-a launch acknowledgement no longer settles the call; the call stays
-`in_progress` until the harness reports a real terminal state, with the
-launch's own output still riding the card. `completed` → `completed`;
-`failed` / `killed` / `stopped` → ACP's `failed`, with the harness's own word
-kept in `_meta.claudeCode.taskStatus`. Beyond #941 it covers each
-background-launching tool through a TABLE (`BACKGROUND_LAUNCHES`) rather than a
-branch — a tool the table does not name keeps the lifecycle it always had and
-completes at launch, which is the unpatched behaviour and the safe direction to
-fail in — stamps `_meta.claudeCode.backgroundTask` (`{ taskId, taskType,
-description }` when armed, `{ status, summary }` when it settles, where a
-background shell's *…failed with exit code 3* sentence lives), files an async
-agent's injected report onto the spawning call instead of forwarding it as
-human speech, and reopens the spawning call when a subagent is sent more work
-and the harness starts the same task again.
+- the launch reports `in_progress`, with the launch's own output and
+  `_meta.claudeCode.backgroundTask = { taskId, taskType, description }`;
+- the task's end settles the same call: `completed`, or `failed` with Claude
+  Code's own word (`failed`, `killed`, `stopped`) in
+  `_meta.claudeCode.taskStatus`, and `backgroundTask = { taskId, status, summary }`
+  (a background shell's *…failed with exit code 3* sentence is the summary);
+- the summary is the `task_notification`'s sentence, whichever of it and the
+  terminal `task_updated` comes first, and a settled call waits for it past
+  the next `background_tasks_changed`;
+- an async agent's report is filed on the spawning call as
+  `backgroundTask.report`;
+- an agent run again reopens its spawning call, whether its second
+  `task_started` or the adapter's resume comes first.
 
-Upstream has been asked and has not answered:
-[#1038](https://github.com/agentclientprotocol/claude-agent-acp/issues/1038)
-describes the extension and links the patch. #1017's native async-task channel
-does not replace it — that lifecycle is published only to a client that
-advertises the AIR capability, which kolu's leg does not.
+Which tools launch background work is a table (`BACKGROUND_LAUNCHES`, plus a
+backgrounded `Bash`, which upstream's own finder reads); a tool neither names
+keeps upstream's lifecycle. Only structured data arms a call.
+
+It is written in upstream's TypeScript, with upstream-style tests, on
+upstream's own bookkeeping (`liveBackgroundTasks`, the `task_*` handlers,
+`backgroundBashTaskFromToolResult`); which call spawned an agent, and whether a
+launch was announced, are the patch's own:
+[`../background-tasks/`](../background-tasks/README.md). Upstream has been
+asked and has not answered:
+[#1038](https://github.com/agentclientprotocol/claude-agent-acp/issues/1038).
+Upstream's own async-task lifecycle does not replace it: it is published only
+to a client that declares the AIR `asyncTasks` capability, which changes how
+every tool call is reported, and a `Monitor` task is not one of its async tasks.
+
+### Measured
+
+At 0.117.1 over agent-distro's `claude` 2.1.335, by
+`packages/server/src/conductor/background.live.test.ts` (scratch home, fake
+Messages API). A background command that exits 3:
+
+```
+   907ms row   tool:toolu_6 pending
+   943ms raw   system task_started
+   958ms row   tool:toolu_6 in_progress          ← the launch, not its end
+   971ms api   #7 tool result · "Command running in background with ID: …"
+   984ms turn  user:1 ended                       ← the turn ends normally
+  1951ms raw   system task_updated
+  1952ms row   tool:toolu_6 failed                ← the command's end
+  1953ms raw   system task_notification failed    ← "…failed with exit code 3"
+```
+
+One that exits 3 while its own turn still runs a foreground command: its end
+and its notice come together, mid-turn, and the sentence lands:
+
+```
+   860ms row   tool:toolu_10_0 in_progress        ← the background launch
+   871ms row   tool:toolu_11_0 pending            ← the foreground command
+  1856ms raw   system task_updated patch=failed task=bp89s728o
+  1857ms row   tool:toolu_10_0 failed
+  1857ms raw   system task_notification failed task=bp89s728o call=toolu_10_0
+  4894ms raw   user results=[toolu_11_0]          ← the foreground result, later
+```
+
+An async agent's report: Claude Code 2.1.335 does not put the
+`<task-notification>` it gives the model on the stream at all. The
+`task_notification` frame carries the agent's report as its `summary`, marked
+`summary_is_report: true`, and that is what the patch files as the report.
+
+An agent `SendMessage` wakes again: Claude Code sends a second `task_started`
+for the same task, naming the `SendMessage` call, before that call's result.
+The spawning call reopens there:
+
+```
+   930ms row   tool:toolu_28_0 in_progress        ← the agent's launch
+   970ms row   tool:toolu_28_0 completed          ← its first run ends
+  1031ms row   tool:toolu_32_0 pending            ← SendMessage
+  1046ms raw   system task_started task=ac3a8e7d427a00164 call=toolu_32_0
+  1047ms row   tool:toolu_28_0 in_progress        ← the spawning call reopens
+  1059ms raw   user results=[toolu_32_0]
+  1060ms row   tool:toolu_32_0 completed
+  1069ms row   tool:toolu_28_0 completed          ← the second run ends
+```
+
+A `Monitor` and a foreground command in one reply: each result comes in a
+message of its own, so the launch is read the same way.
 
 ## `session-list-info.patch` — what a stored conversation holds, and which one a `/clear` moved you to
 
-Two questions about an agent's stored conversations that `session/list` cannot
-answer on its own: **how big is this conversation** (two sessions can share a
-title and an hour; three versus three hundred messages is usually what the
-person reading the picker means), and **which conversation did `/clear` move me
-into** (the CLI starts a fresh session for the same directory and leaves no
-pointer connecting the two, so a picker shows the pair as twins).
+Two questions `session/list` cannot answer on its own: **how big is this
+conversation**, and **which conversation did `/clear` move me into** (the CLI
+starts a fresh session and leaves no pointer between the two). The patch
+stamps each listed session's `_meta.claudeCode` with `messageCount`, and
+`supersededBy: <sessionId>` on the older of a `/clear` pair. Upstream has been
+asked: [#1052](https://github.com/agentclientprotocol/claude-agent-acp/issues/1052).
+Upstream's own session index carries neither fact and is AIR-only.
 
-The patch answers both by stamping each listed session's `_meta.claudeCode` as
-`session/list` replies: `messageCount`, read from the transcript, and
-`supersededBy: <sessionId>` on the OLDER of a `/clear` pair. The asking that
-follows is written up in
-[claude-agent-acp#1052](https://github.com/agentclientprotocol/claude-agent-acp/issues/1052),
-which also asks whether the CLI could make the link a fact rather than an
-inference.
+The adapter lists sessions in pages of 1000; the patch stamps the page it
+answers. The rules live in [`../session-list-info/`](../session-list-info/README.md)
+and the patch is that script's print-out.
+`packages/integrations/agents/src/adapterSessionList.test.ts` reads both stamps
+off the packaged adapter, which is the proof of the two things no hunk context
+holds (see "Bumping the pin").
 
-The pairing and scanning rules are vendored OUT of the patch and into
-[`../session-list-info/`](../session-list-info/README.md): the patch is
-GENERATED from that source (`bash packages/acp-claude/adapter/session-list-info/regenerate.sh`,
-with the hunks computed by `diff -u` against the pristine npm extract — one
-generation of hand-numbered hunks failed at `-F0` on the pristine corpus and
-taught where the arithmetic belongs). The reader of both stamps is
-`@kolu/acp-claude`'s `listedIn`, and the panel that draws them is olai's.
+0.117.1 refuses a typed `/clear` over ACP, so new `/clear` pairs come only from
+Claude Code's own terminal UI.
 
 ## `terminal-auth-carries-its-cli.patch` — the sign-in the adapter advertises can run where it lands
 
 `initialize` offers its two paste-a-code logins as `_meta["terminal-auth"]` =
 `{ command: process.execPath, args, label }` — bare `node`, and no `env`. A
-client runs that command as a child of **its own** process, not of the adapter,
-so the wrapper that started the adapter never runs for the sign-in and every
-variable it set is missing. kolu's `driving` pairs this adapter with a `claude`
-outside the SDK's bundled optional deps, so `--cli` found no native binary and
-the conductor's signed-out panel died on both buttons with "Reinstall
-@anthropic-ai/claude-agent-sdk ... or set CLAUDE_CODE_EXECUTABLE" ([#2475](https://github.com/juspay/kolu/issues/2475)).
-Ordinary chat was fine: the adapter *process* has the variable, the child does
-not.
+client runs that command as a child of **its own** process, so the wrapper that
+started the adapter never runs for the sign-in and every variable it set is
+missing. kolu pairs the adapter with a `claude` outside the SDK's bundled
+optional deps, so the login found no native binary and both buttons on the
+Conductor's signed-out panel died
+([#2475](https://github.com/juspay/kolu/issues/2475)).
 
-The patch spreads `env: { CLAUDE_CODE_EXECUTABLE }` into each `terminal-auth`
-corner when — and only when — the adapter process has one. The reader already
-exists: `@kolu/acp-client`'s `terminalAuthIn` merges `_meta["terminal-auth"].env`
-over the method's own `env`, and `childEnvOf` puts the result over the spawn's
-environment, so the fix needed no client change and reaches any ACP client that
-runs the corner rather than only kolu.
+The patch adds `env: { CLAUDE_CODE_EXECUTABLE }` to each `terminal-auth`
+corner when, and only when, the adapter process has it — one spread in
+`withMeta` (`dist/auth-methods.js`). `@kolu/acp-client`'s `terminalAuthIn`
+already reads that `env`. Measured by
+`packages/integrations/agents/src/adapterSignIn.test.ts`: the packaged adapter,
+started with a recording stand-in as `CLAUDE_CODE_EXECUTABLE`, offers both
+methods and each press reaches the stand-in as `auth login --claudeai` /
+`auth login --console`.
 
-Measured by `packages/server/src/conductor/signedOutSpawn.test.ts`: the packaged
-adapter, started with a recording stand-in as `CLAUDE_CODE_EXECUTABLE`, offers
-both methods and each press reaches the stand-in as `auth login --claudeai` /
-`auth login --console`. No fixture can see this class of defect — a fixture
-writes the command line it advertises, so it writes an environment that works
-for itself.
+## A prompt taken into the agent's own turn — upstream's rule now
 
-## Steering, and the hang this pin still has
-
-The leg's steering bits — `STEER_METHOD` (`_session/steering`),
-`STEER_WHEN_IDLE` (`_meta.steering.idleBehavior: "promptRequired"`),
-`STEER_TIMEOUT`, `steerTaken`, `STEERING_ADVERTISED` and `QUEUES_WHEN_BUSY` —
-are **vendored from olai** (whose `packages/plugins/claude/src/leg.ts` this
-file began as) at this same
-0.81.2 pin, where they were written and measured. They are not a patch: the
-adapter ships the extension, and what is vendored is the READING of it.
-
-**The known limit, and why kolu carries a latch for it.** olai measured, on the
-wire and with no client of its own in the loop, that this adapter leaves a
-turn's `session/prompt` unanswered **forever** once a `_session/steering` is
-injected into any turn of a session that has ever held a QUEUED prompt: the
-steered words run and stream, and only a cancel ends the turn. Fresh sessions
-steer cleanly, one sequential turn steers cleanly, two steer cleanly — one
-queued turn earlier in the session poisons every steer after it. (It is not the
-whole defect: a session whose turn armed a background task hangs the same way
-with nothing ever queued. olai left that one open and so does kolu, because
-widening the guard is a change to what the composer OFFERS rather than a fact
-about the adapter.)
-
-So `@kolu/acp-harness` carries olai's `queuedHere` latch: once this conversation
-has sent a message while a turn was running, `state.steers` is false for the
-rest of that session, and a new session gets it back. It costs a person their
-interruption after one message typed into a working turn, and that is the price
-of never offering a control that hangs the conversation. It goes when the
-adapter is fixed, which is not the same as when the pin moves — re-measure it
-at each bump and record the result here, as olai's copy does.
-
-## `turn-settles-on-its-folded-prompt.patch` — a prompt taken into the agent's own turn is answered
-
-When a background task the agent armed finishes, the CLI starts a turn of its
-own about it. Nobody prompted that turn. A prompt sent while it runs a tool is
-queued, and at the tool's result the CLI takes it INTO the running turn ("The
-user sent a new message while you were working") and echoes it, which makes it
-the adapter's active turn. That turn's `result` names the prompt in
-`user_message_uuids` — the SDK's own list of every send a turn consumed — but
-carries `origin: task-notification`, and the adapter files a result as
-autonomous by its origin alone. So the prompt's `session/prompt` was never
-answered: not when the turn ended, only at the next prompt's echo or when a
-cancel's force-cancel grace ran out.
-
-The patch adds one rule where the result is classified: a result that consumed
-a live turn's prompt answers that turn, whatever origin it carries. A cycle that
-consumed none of ours stays autonomous exactly as before. It is generated by
-[`../turn-settles/regenerate.sh`](../turn-settles/regenerate.sh) against the
-pristine bundle with the two patches above applied, which is the bundle it
-meets at build time (patches apply in name order).
-
-### Measured
-
-At this pin (adapter 0.81.2 over agent-distro's `claude` 2.1.325) by
-`packages/server/src/conductor/ownTurn.live.test.ts`: a scratch home, a fake
-Messages API on loopback that holds the reply to the agent's own turn, and
-every raw CLI message recorded with its time. `cmd=`, `uuid=` and `consumed=`
-are the first eight characters of a send's uuid.
-
-Without the patch — the prompt is taken in, the turn that consumed it ends,
-and nothing answers it until a cancel's grace runs out, thirty seconds later:
+kolu carried a fourth patch, `turn-settles-on-its-folded-prompt`, until the pin
+reached 0.117.1: a result that consumed a live turn's prompt answers that turn,
+whatever origin it carries. Upstream took the same rule in
+([PR 1233](https://github.com/agentclientprotocol/claude-agent-acp/pull/1233),
+0.87.0), so the patch and its generator are gone. The first case of
+`packages/server/src/conductor/ownTurn.live.test.ts` guards it; at 0.117.1:
 
 ```
-  3127ms raw   system session_state_changed running          ← the agent's own turn
-  3152ms test  sent WAKE-CANARY as user:4
-  3157ms raw   command_lifecycle queued cmd=763d685c
-  7169ms raw   user origin=human uuid=763d685c                ← taken into the turn
-  7169ms raw   command_lifecycle started cmd=763d685c
- 15224ms raw   command_lifecycle completed cmd=763d685c
- 15225ms raw   result success origin=task-notification stop=end_turn consumed=[763d685c]
- 15226ms raw   system session_state_changed idle               ← and never answered
- 23220ms test  sent session/cancel
- 53253ms turn  user:4 cancelled                                ← the grace, 30.04 s
+  2891ms raw   system session_state_changed running          ← the agent's own turn
+  2928ms test  sent WAKE-CANARY as user:3
+  2934ms raw   command_lifecycle queued cmd=9fb39fe4
+  6933ms raw   user origin=human uuid=9fb39fe4                ← taken into the turn
+ 14957ms raw   command_lifecycle completed cmd=9fb39fe4
+ 14958ms raw   result success origin=task-notification stop=end_turn consumed=[9fb39fe4]
+ 14958ms turn  user:3 ended                                   ← answered as the turn ends
+ 14959ms raw   system session_state_changed idle
 ```
 
-With it — the same result answers the prompt it consumed:
+The same file measures three facts `@kolu/acp-harness` rests on, all holding at
+0.117.1:
 
-```
-  3305ms raw   system session_state_changed running
-  3338ms test  sent WAKE-CANARY as user:4
-  3344ms raw   command_lifecycle queued cmd=5f264ce0
-  7346ms raw   user origin=human uuid=5f264ce0
- 15409ms raw   command_lifecycle completed cmd=5f264ce0
- 15410ms raw   result success origin=task-notification stop=end_turn consumed=[5f264ce0]
- 15411ms turn  user:4 ended
- 15412ms raw   system session_state_changed idle
-```
-
-Three more facts the same file measures, which `@kolu/acp-harness` rests on:
-
-1. **`session_state_changed` brackets every turn, the agent's own included.**
-   `running` when one starts, `idle` when nothing is left. A background task
-   that is only ARMED reads `idle`: between the turn that launched a
-   background shell command and the command's notice, the CLI said `idle` and
-   nothing else.
-2. **A cancel of the agent's own turn mid-run ends it, and `idle` follows.**
-   `7045ms sent session/cancel` → `7073ms result error_during_execution
-   origin=task-notification` → `7074ms session_state_changed idle`.
+1. **`session_state_changed` brackets every turn, the agent's own included**,
+   and a background task that is only armed reads `idle`.
+2. **A cancel of the agent's own turn mid-run ends it, and `idle` follows**
+   (`result error_during_execution origin=task-notification`, then `idle` 1 ms
+   later).
 3. **A turn the adapter holds open for a background subagent stays `running`
-   with no `idle`** for the whole hold, and a cancel ends it `cancelled`, with
-   `idle` 14 ms later.
+   with no `idle`**, and a cancel ends it `cancelled`, with `idle` 21 ms later.
 
-So `@kolu/acp-claude`'s leg asks for `session_state_changed` too
-(`OPEN_SESSION_META`), and `@kolu/acp-harness` counts `running` as a turn —
-its own or the agent's — for `phase` and `busySince`. Its guard for the next
-pin: a prompt the agent says it is `idle` over for a minute is said, and one
-kolu itself started is cancelled. (1) and (3) are what make that safe: the
-guard needs `idle`, and a held-open turn never reads it.
+The harness's unanswered-prompt guard needs `idle`, and a held-open turn never
+reads it, which is what makes the guard safe.
 
-To see the defect again, point `KOLU_ACP_UNPATCHED_AGENT` at an adapter built
-with only the first two patches; the live file's last case runs then.
+## Steering history measurements
+
+The leg's steering reading (`STEER_METHOD`, `STEER_WHEN_IDLE`, `STEER_TIMEOUT`,
+`steerTaken`, `STEERING_ADVERTISED`, `QUEUES_WHEN_BUSY`) is not a patch: the
+adapter ships the `_session/steering` extension, and the leg reads it.
+
+### The defect, and the latch kolu carried for it
+
+On older adapters a steer into a turn of a session that had once held a
+**queued** prompt left that turn's `session/prompt` unanswered for good
+([claude-agent-acp#1039](https://github.com/agentclientprotocol/claude-agent-acp/issues/1039)):
+the steered words ran and were answered, Claude Code said `idle`, and only a
+cancel released the turn, thirty seconds later. `@kolu/acp-harness` carried a
+latch (`queuedHere`) that withdrew the steer for the rest of a session once a
+message had been sent behind a running turn. **It was removed at 0.117.1**,
+because the measurement below is clean there and on every adapter from 0.77.0,
+a steer sent while a prompt is still queued included.
+
+### The measurement
+
+`packages/server/src/conductor/steerAfterQueue.live.test.ts` drives
+`@kolu/acp-client` directly, one layer below the harness, with the Conductor's
+own seat and leg, so a steer goes out after a queued history whatever the
+harness offers. The real adapter and the real `claude`, a fake Messages API,
+a scratch home, no account. Each try is a fresh adapter process. A try is
+**hung** when a prompt it steers past (C's, or A's and B's) has no answer 90 s
+after the steer.
+
+| case | what happens before the steer |
+|---|---|
+| `after-queue/mid-stream` | A streams; B is sent while A runs and is queued; both end; C streams and is steered 3 s in (#1039's sequence) |
+| `after-queue/before-output` | the same, but C's reply is held with no bytes and the steer lands 0.5 s in |
+| `fresh` | C steered in a session that never queued (the control) |
+| `after-background-task` | A arms a 2 s background command; the agent's own turn on its notice ends; then C is steered |
+| `background-task-still-armed` | A arms a 60 s background command; C is steered while it runs |
+| `after-queue/at-tool-boundary`, `fresh/at-tool-boundary` | C runs a 4 s foreground command, steered while it runs: the command must return its own output, and the request carrying its result must carry the steered words |
+| `queued-now/mid-stream`, `queued-now/at-tool-boundary` | A streams (or runs its 4 s command); B is sent and queued; the steer is sent while B still waits. A and B must each be answered once, and the steered words must reach the model once |
+
+The two background-task cases are a reconstruction: the old note said a
+session whose turn armed a background task "hangs the same way", but no
+sequence for it was ever recorded. The tool-boundary cases measure the path a
+steer takes from 0.117.0 (below); on an older adapter a steer aborts, so they
+mean something else there and are in the `all` set only.
+
+At 0.117.1 the tries ran on three builds: the one this pin ships (all three
+patches as they are now), the same with the first rewrite of the background
+patch, and before the background patch existed. The latch's removal stands on
+the shipped build's run and the two full runs of the first rewrite.
+
+| case at 0.117.1 | shipped | first background rewrite | no background patch |
+|---|---|---|---|
+| after-queue/mid-stream | **0 / 5** | 0 / 10 | 0 / 5 |
+| after-queue/before-output | **0 / 3** | 0 / 6 | 0 / 3 |
+| after-queue/at-tool-boundary | **0 / 3** | 0 / 6 | — |
+| queued-now/mid-stream | **0 / 6** | — | — |
+| queued-now/at-tool-boundary | **0 / 6** | — | — |
+| fresh (control) | 0 / 4 | 0 / 4 | 0 / 2 |
+| fresh/at-tool-boundary | 0 / 3 | 0 / 2 | — |
+| after-background-task (reconstruction) | 0 / 3 | 0 / 6 | 0 / 3 |
+| background-task-still-armed (reconstruction) | 0 / 3 | 0 / 6 | 0 / 3 |
+
+Older adapters:
+
+| adapter | case | hung / tries |
+|---|---|---|
+| 0.81.2 + kolu patches | after-queue/mid-stream | 0 / 13 |
+| 0.81.2 + kolu patches | after-queue/before-output | 0 / 8 |
+| 0.81.2 + kolu patches | fresh (control) | 0 / 5 |
+| 0.81.2 + kolu patches | after-background-task (reconstruction) | 0 / 6 |
+| 0.81.2 + kolu patches | background-task-still-armed (reconstruction) | 0 / 6 |
+| 0.81.0 pristine | after-queue/mid-stream | 0 / 3 |
+| 0.81.0 pristine | after-queue/before-output | 0 / 2 |
+| 0.81.0 pristine | fresh | 0 / 1 |
+| 0.77.0 pristine | after-queue/mid-stream | 0 / 2 |
+| 0.76.0 pristine | after-queue/mid-stream | **2 / 2** |
+| 0.72.0 pristine | after-queue/mid-stream | **2 / 2** |
+| 0.71.0 pristine | after-queue/mid-stream | **2 / 2** |
+| 0.66.0 pristine (#1039's version) | after-queue/mid-stream | **3 / 3** |
+| 0.66.0 pristine | after-queue/before-output | **2 / 2** |
+| 0.66.0 pristine | fresh (control) | 0 / 1 |
+
+Every version ran with Claude Code 2.1.335. The fix arrived between 0.76.0 and
+0.77.0, the first release carrying upstream PR 1123 (an SDK that names every
+prompt a result answered); it was not bisected to a single commit.
+PR 1065 (0.72.0) was not enough on its own.
+
+A hang, on 0.66.0 (from C on):
+
+```
+  4801ms test  -> session/prompt C
+  4820ms api   #3 the turn to steer (stream)
+  7852ms test  -> _session/steering
+  7854ms test  <- steer taken
+  7858ms raw   result success origin=human stop=null consumed=[70a01d52]
+  7859ms raw   command_lifecycle cancelled cmd=70a01d52       ← C's cycle cut off
+  7872ms api   #4 the STEERED words
+  7873ms event agent_message_chunk carrying PINEAPPLE
+  7876ms raw   result success origin=human stop=end_turn consumed=[4f834d25]
+  7877ms raw   system session_state_changed idle
+ 97904ms test  C still open 90s after the steer -> session/cancel
+127944ms turn  <- C stopReason=cancelled                     ← the 30 s grace
+```
+
+Settled, on 0.117.1 — the steer is taken in after C's own reply, not by
+cutting it off:
+
+```
+  5482ms test  -> session/prompt C
+  5508ms api   #5 the turn to steer (stream)
+  8534ms test  -> _session/steering
+  8536ms test  <- steer taken
+  8537ms raw   command_lifecycle queued cmd=ff02d29b
+ 20532ms raw   result success origin=human stop=end_turn consumed=[1cf83597]   ← C's reply ran to its end
+ 20534ms raw   command_lifecycle started cmd=ff02d29b
+ 20547ms api   #7 the STEERED words
+ 20549ms event agent_message_chunk carrying PINEAPPLE
+ 20554ms turn  <- C stopReason=end_turn
+ 20554ms raw   system session_state_changed idle
+```
+
+### What a steer does from 0.117.0
+
+A steer is delivered at the SDK's `next` priority: the turn takes the words in
+at its next tool boundary, or right after its current reply when no tool call
+follows. So C answers 12–15 s after the steer in the streaming cases (its own
+60-chunk reply runs to the end first) and about 1 s after it at a tool
+boundary (the 4 s command finishes, and its result and the steered words go to
+the model in one request). That is a different timeline, not a hang.
+
+A steer sent while a prompt is still queued does not overtake it. Claude Code
+queues the steer behind the waiting prompt, and both reach the model in one
+request after the running turn is answered: at the end of its reply, or with
+its tool result at a tool boundary (the waiting prompt's answer then closes
+that turn). Each prompt is answered once:
+
+```
+  3940ms test  -> session/prompt B
+  3948ms raw   command_lifecycle queued cmd=41850b18          ← B waits
+  3991ms test  -> _session/steering (B still queued)
+  3993ms raw   command_lifecycle queued cmd=e716c3f1          ← so does the steer
+  4915ms turn  <- A stopReason=end_turn
+  4922ms api   #16 the STEERED words WITH THE TOOL RESULT FG-DONE · brings QUEUED-CANARY+PINEAPPLE-CANARY+FG-DONE
+  4930ms raw   result success origin=human stop=end_turn consumed=[5e982959,41850b18,e716c3f1]
+  4932ms turn  <- B stopReason=end_turn
+```
+
+### Running it
+
+```console
+$ KOLU_ACP_LIVE=1 nix develop -c pnpm --filter kolu-server exec \
+    vitest run src/conductor/steerAfterQueue.live.test.ts --silent=false
+```
+
+`STEER_TRIES=all` (the default, 28 tries), `queued` (6 tries: the two
+after-queue cases and the fresh control, for comparing adapters) or
+`queued-now` (8 tries: the two queued-now cases and a fresh control of each
+shape). The run ends
+with a `══ VERDICTS` block, one line per try.
+
+Against another adapter version, install it pristine from npm into a scratch
+directory and point `KOLU_ACP_AGENT` at a wrapper that drives the same CLI:
+
+```sh
+V=0.76.0; D=$(mktemp -d)
+(cd "$D" && nix develop <kolu-checkout> -c npm install --no-audit --no-fund --ignore-scripts \
+   @agentclientprotocol/claude-agent-acp@$V)
+CLI=$(sed -n 's/^export CLAUDE_CODE_EXECUTABLE=.\(.*\).$/\1/p' \
+   "$(nix develop <kolu-checkout> -c printenv KOLU_ACP_AGENT)")
+printf '#!/usr/bin/env bash\nexport CLAUDE_CODE_EXECUTABLE=%s\nexec node %s/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js "$@"\n' \
+   "$CLI" "$D" > "$D/run.sh"; chmod +x "$D/run.sh"
+KOLU_ACP_LIVE=1 STEER_TRIES=queued KOLU_ACP_AGENT="$D/run.sh" nix develop -c \
+  pnpm --filter kolu-server exec vitest run src/conductor/steerAfterQueue.live.test.ts --silent=false
+```
+
+## What the move from 0.81.2 to 0.117.1 found
+
+Measured on the fake Messages API with a scratch home, against 0.81.2 (with
+kolu's four patches) and 0.117.1, over agent-distro's `claude` 2.1.335.
+
+| # | what changed | at 0.117.1 | kolu's side |
+|---|---|---|---|
+| 1 | `_meta.claudeCode.subagent` gone for non-AIR clients | confirmed | `spawnedIn` reads the adapter's `toolName` (`Agent`/`Task`) |
+| 2 | session settings go to Claude Code over stdin | confirmed: every session with settings failed to start ("--initialize-fields=settings cannot be used with --settings") | `compactingAt` asks for `settingsDelivery: "argv"` |
+| 3 | MCP servers go to Claude Code over stdin | confirmed working | `mcpServers.live.test.ts` |
+| 4 | a steer no longer interrupts | confirmed: a running command finishes, and its result carries the steered words | comments; the latch is removed (see "Steering history measurements") |
+| 5 | `session/cancel` drops a prompt queued at the agent | confirmed: at 0.81.2 the queued prompt still ran after the cancel; at 0.117.1 it is cancelled and never reaches the model | docs (Stop) |
+| 6 | default mode is `auto` | confirmed (`session/new` answers `auto`; kolu then asks for `bypassPermissions`) | none |
+| 7 | usage limits are `-32003` | not observable on the fake API; read: `data.errorKind: "rate_limit"` kept | `accountRefusalIn` reads `data`, not the code |
+| 8 | a typed `/clear` is refused `-32600` | confirmed; the row is refused with the adapter's sentence | docs |
+| 9 | `tool_call_update` omits unchanged fields | confirmed | none: the transcript reads an absent field as unchanged |
+| 10 | the CLI's stream is read after session setup | refuted on the wire: `system init` still arrives with the first prompt | none |
+| 11 | `session/list` is paged at 1000 | read | the patch stamps per page |
+| 12 | idle compaction | not observable (54 minutes) | left at upstream's default |
+| 13 | `incomplete_tool_call` | confirmed it does not fire on a call held `in_progress` | none |
+
+Also found:
+
+- a `session/load` of an unknown id is `-32002 Resource not found` with the id
+  in `data.sessionId`, no longer in the sentence (fixtures follow);
+- an MCP call's title is `server: tool`; kolu names a call from `toolName`;
+- `initialize` adds `auth/status_update` beside `_auth/status_update` (kolu
+  reads the second), drops `sessionCapabilities.subagents`, and adds
+  `systemPrompt`, `quota`, `status`, `title` and `options`;
+- the settings list gains a boolean **ultracode**, `fast` moves to category
+  `speed`, and **mode** comes last;
+- `task_started`'s description of a background shell is the `Bash` call's own
+  `description`, not its command;
+- a `/clear` typed as the very first message is not refused: kolu sends its
+  standing prompt above the first message, so Claude Code reads the whole as
+  plain words, clears nothing, and the conversation stays the one kolu follows;
+- Claude Code blocks a long bare `sleep` as a foreground command (*Blocked:
+  sleep 60 followed by…*), so a live case that holds a turn runs something
+  else.
 
 ## Bumping the pin
 
-Move the version in `../shim/package.json`, regenerate the lockfile
-(`npm install --package-lock-only --ignore-scripts`), set `npmDepsHash` to
-`lib.fakeHash` and build once to get the new one. Then the real work: the build
-will fail loudly if the hunk no longer applies, and the answer is never fuzz.
-Ask whether each patch is still NEEDED (upstream may have landed it), re-anchor
-it against the new `dist/` by `diff -u` against a pristine npm extract, and
-look at the layer no dist diff can see — the Claude Agent SDK moves with the
-adapter, and the vocabulary `background-tasks-visible` reads is the SDK's
-(`SDKTaskStarted/Updated/Notification`, `SDKBackgroundTasksChanged`), not the
-adapter's.
+1. Move the version in `../shim/package.json`, run
+   `npm install --package-lock-only --ignore-scripts` there and
+   `pnpm install --no-frozen-lockfile` at the root (the shim is a workspace
+   member), set `npmDepsHash` to `lib.fakeHash`, build
+   (`nix build -f default.nix acp-adapter --argstr commitHash "$(git rev-parse HEAD)"`)
+   and paste the hash. Re-check GHSA-6qxp-vccf-f47h: the lockfile must resolve
+   `@modelcontextprotocol/sdk` to 1.31.0 or later.
+2. Move the workspace's pnpm dependency hash with the changed `pnpm-lock.yaml`:
+   `nix build --rebuild .#pnpmDeps --no-link` (after one plain
+   `nix build .#pnpmDeps --no-link`, so the path exists) reports the hash it
+   got; put it in `nix/workspace.nix`'s `pnpmDeps`, then build the workspace
+   once (`nix build .#default --no-link`).
+3. For each patch, ask whether it is still needed: upstream may have landed it.
+4. Regenerate each one that stays, never by hand and never with fuzz:
+   `nix develop -c bash packages/acp-claude/adapter/background-tasks/regenerate.sh`
+   (it first checks the tag builds byte-identical to the npm bundle; when it
+   does not, write the change against the pristine `dist/` instead, with an
+   anchored script like `session-list-info`'s), then
+   `bash packages/acp-claude/adapter/session-list-info/regenerate.sh`, and
+   `diff -u` against `../pristine-bundle.sh`'s extract for
+   `terminal-auth-carries-its-cli`. The session-list script stops when the
+   pin's `listSessions` is not the one its body was fitted to.
+5. Run, with `KOLU_ACP_LIVE=1`, every live file in
+   `packages/server/src/conductor/` that starts nothing outside the machine
+   (`ownTurn`, `compaction`, `background`, `mcpServers`, `stopAndClear`,
+   `steerAfterQueue` with its `all` set, and
+   `signedOut -t "without refusing the open|opens a fresh"`),
+   and `adapterSignIn.test.ts` and `adapterSessionList.test.ts` in
+   `kolu-agents`. A hang in `steerAfterQueue` means the bump does not ship
+   without a guard.
+6. Record what the move found here, and re-measure each `MEASURED` comment a
+   live test covers.
 
-TWO things about `session-list-info` are NOT a hunk context, and both must
-survive a bump on their own:
-
-1. `message.timestamp` — an UNDOCUMENTED passthrough of the SDK's
-   `SessionMessage`. The day it stops arriving, `patch` still applies cleanly
-   and every supersession link simply disappears. `facts.js` guards it
-   (`timestampLoss`/`sayTimestampLossOnce`), which is why that guard stays.
-2. The pairing rules themselves: they live in `facts.js`, not in the diff, and
-   `regenerate.sh` re-derives the patch from them.
-
-olai's copy of this README keeps the bump-by-bump record of what each move
-found, at `packages/plugins/claude/acp/patches/README.md`; it is the place to
-read before doing the next one.
+Two things about `session-list-info` are not hunk context, and both must
+survive a bump on their own: the SDK's `getSessionMessages` must pass
+`message.timestamp` through (undocumented; `facts.js` guards its loss with
+`sayTimestampLossOnce`), and `listSessions({ includeProgrammatic: false })`
+must exist. `adapterSessionList.test.ts` proves both.

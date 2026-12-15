@@ -14644,6 +14644,30 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "5b3a386c731a35d24149b9f1ea38af670d115da1"
+    },
+    {
+      "revisionId": "revision-67902346ef236d7741b6",
+      "scenarioKey": "scenario-ebe39e90b6d3311a1c8e",
+      "feature": "features/conductor-wakes.feature",
+      "scenario": "A message queued behind your own turn leaves Alt+Enter steering",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "f41881a104d1eb730b880ec3bcb2e6621748804cb51cc72cfcf69aed0d004377",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "8a06dfa7e71985a8256b3915b988f87cdc19bccb"
+    },
+    {
+      "revisionId": "revision-e68b7088668f6f28761e",
+      "scenarioKey": "scenario-44e32d3577e174c3202d",
+      "feature": "features/conductor-turns.feature",
+      "scenario": "A message sent mid-reply waits below the whole reply, and Stop ends it with the turn",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "33feac7ee56020cbe367c33037ece54617171733fd4e98a41baffa5270ba0f5b",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "a82a978312e8aa744a098c7c2abacc3874846d68"
     }
   ]
 }
