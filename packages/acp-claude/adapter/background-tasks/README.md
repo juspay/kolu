@@ -27,10 +27,14 @@ For a client that does not declare the AIR `asyncTasks` capability:
 
 - a `Monitor`, a `Bash` whose command runs in the background, and an asynchronous `Agent` call report `in_progress` at their launch, with `_meta.claudeCode.backgroundTask = { taskId, taskType, description }`;
 - the task's end settles the same call: `completed`, or `failed` with Claude Code's own word in `_meta.claudeCode.taskStatus`, and `backgroundTask = { taskId, status, summary }`;
+- the summary is the sentence of the task's `task_notification` (where a shell's exit code is). It wins over the `task_updated` error whichever comes first, and a settled call waits for it past the next `background_tasks_changed`;
 - an asynchronous agent's report is filed on the spawning call as `backgroundTask.report`. Claude Code 2.1.335 sends it as the `task_notification` summary, marked `summary_is_report`; the `<task-notification>` it gives the model never reaches the stream;
-- a subagent that Claude Code resumes reopens its spawning call.
+- an agent run again reopens its spawning call, until it settles again. Claude Code 2.1.335 sends a second `task_started` that names the `SendMessage` call that woke it, before that call's result (measured); the adapter's own resume is the other way in, and either order reopens the spawning call;
+- a call still waiting for its launch when its turn's `result` comes is forgotten: a cancelled command or synchronous agent gets its result the interrupted way, which this does not see.
 
-It builds on upstream's own bookkeeping: `liveBackgroundTasks`, the `task_*` and `background_tasks_changed` handlers, `backgroundBashTaskFromToolResult` and `resumableSubagents`. A client with `asyncTasks` gets upstream's behaviour unchanged.
+Each call is in one of three phases: awaiting its launch, running, or settled and waiting for its notice. Settled calls and the spawning calls of agents are each kept to 256, oldest first.
+
+It builds on upstream's own bookkeeping: `liveBackgroundTasks`, the `task_*` handlers and `backgroundBashTaskFromToolResult`, which is the one reader of a backgrounded `Bash`. Whether a launch announced a task, and which call spawned an agent, are the patch's own. A client with `asyncTasks` gets upstream's behaviour unchanged.
 
 Upstream's tests for it are `src/tests/v1/background-tool-calls.test.ts` in the diff. The diff also records the change as an allowed difference in `src/tests/acp-scenarios/compare.ts`, and updates one test in `src/tests/v1/acp-agent.test.ts` that pinned the old `completed`.
 
