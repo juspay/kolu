@@ -39,11 +39,21 @@
  *     rather than by aborting the generation, so here the command must return
  *     its own output and the request carrying its result must carry the
  *     steered words too. On an adapter before 0.117.0 a steer aborts, and this
- *     case measures something else there; it is in the `all` set only.
+ *     case measures something else there; it is in the `all` set only;
+ *   - `queued-now/mid-stream` and `queued-now/at-tool-boundary` — the steer
+ *     is sent while a prompt is STILL QUEUED: A streams slowly (or runs its
+ *     foreground command), B is sent and the adapter queues it, and the steer
+ *     is sent before A ends. A and B must each be answered once, and the
+ *     steered words must reach the model once. Where they land, as measured at
+ *     0.117.1: Claude Code queues the steer behind B, and the two reach the
+ *     model in ONE request, after A is answered — at A's end for a turn
+ *     streaming text, or folded with A's tool result for a turn at a tool
+ *     step (B's prompt then answers that turn). The steer joins the queued
+ *     message; it does not overtake it.
  *
- * A try SETTLES when C's `session/prompt` answers within ninety seconds of the
- * steer. One that does not is HUNG: the case sends `session/cancel`, records
- * what C answers then, and fails. Every case prints its whole timeline — the
+ * A try SETTLES when every prompt it steers past answers within ninety
+ * seconds of the steer (C's, or A's and B's). One that does not is HUNG: the
+ * case sends `session/cancel`, records what each answers then, and fails. Every case prints its whole timeline — the
  * raw CLI messages (`emitRawSDKMessages: true`), the fake's requests, and the
  * turn endings — and the run ends with one verdict line per try.
  *
@@ -53,9 +63,11 @@
  *   KOLU_ACP_LIVE=1 nix develop -c pnpm --filter kolu-server exec \
  *     vitest run src/conductor/steerAfterQueue.live.test.ts --silent=false
  *
- * `STEER_TRIES` picks the set: `all` (the default — every case above, 16
+ * `STEER_TRIES` picks the set: `all` (the default — every case above, 28
  * tries), `queued` (the two after-queue cases and the fresh control, 6 tries,
- * for measuring another adapter: point `KOLU_ACP_AGENT` at it).
+ * for measuring another adapter: point `KOLU_ACP_AGENT` at it), `queued-now`
+ * (the two queued-now cases three times each, with one fresh control of each
+ * shape, 8 tries).
  */
 
 import { mkdtemp, rm } from "node:fs/promises";
@@ -80,6 +92,8 @@ import {
   conductorConfigDir,
 } from "kolu-agents/acp";
 
+import { ELSEWHERE, textOf, until } from "./livePair.testlib.ts";
+
 const LIVE = process.env.KOLU_ACP_LIVE === "1" && process.env.KOLU_ACP_AGENT;
 /** How long C gets after the steer before the try is called hung. A turn
  *  against the fake ends in well under a second. */
@@ -88,17 +102,6 @@ const SETTLE_WINDOW = 90_000;
  *  is thirty seconds. */
 const CANCEL_WINDOW = 45_000;
 const DEADLINE = 300_000;
-
-/** `compaction.live.test.ts`'s list, for its reason: anything that could
- *  send a request somewhere real. */
-const ELSEWHERE: ReadonlyArray<string> = [
-  "AI_PROFILE",
-  "AGENT_DISTRO_PLUGINS",
-  "LITELLM_BASE_URL",
-  "LITELLM_API_KEY",
-  "ANTHROPIC_AUTH_TOKEN",
-  "CLAUDE_CODE_OAUTH_TOKEN",
-];
 
 /** One thing that happened, and when, in ms since the case began. */
 interface Frame {
@@ -112,25 +115,20 @@ const record = (kind: Frame["kind"], what: string): void => {
   frames.push({ t: Date.now() - began, kind, what });
 };
 
-const textOf = (content: unknown): string =>
-  typeof content === "string"
-    ? content
-    : Array.isArray(content)
-      ? content
-          .map((block: { type?: string; text?: string; content?: unknown }) =>
-            typeof block?.text === "string"
-              ? block.text
-              : block?.type === "tool_result"
-                ? `[tool_result ${textOf(block.content)}]`
-                : `[${block?.type}]`,
-          )
-          .join("\n")
-      : "";
-
 /** The marks the script's requests carry; the CLI adds context messages of
  *  its own around a prompt, so a request is read by the newest one. */
 const MARKS =
   /FIRST-CANARY|QUEUED-CANARY|STEERED-CANARY|BOUNDARY-CANARY|PINEAPPLE-CANARY|START-CANARY|\[tool_result|task-notification/;
+
+/** The words a case follows into the model, by the request that brings them
+ *  (see `brings` on the fake's log lines). */
+const CARRIED = [
+  "STEERED-CANARY",
+  "BOUNDARY-CANARY",
+  "QUEUED-CANARY",
+  "PINEAPPLE-CANARY",
+  "FG-DONE",
+] as const;
 
 /** How the turn about to be steered is answered: streamed slowly from the
  *  start (the steer lands mid-generation), or held with no bytes at all (the
@@ -284,13 +282,27 @@ const fakeApi = (): Server => {
         return;
       }
       const body = (raw === "" ? {} : JSON.parse(raw)) as {
-        readonly messages?: ReadonlyArray<{ readonly content?: unknown }>;
+        readonly messages?: ReadonlyArray<{
+          readonly role?: string;
+          readonly content?: unknown;
+        }>;
         readonly tools?: ReadonlyArray<unknown>;
         readonly stream?: boolean;
         readonly model?: string;
       };
       const messages = (body.messages ?? []).map((one) => textOf(one.content));
       const last = messages.findLast((one) => MARKS.test(one)) ?? "";
+      // WHAT THIS REQUEST BRINGS THE MODEL: the user messages after its last
+      // assistant message, read for the words a case follows.
+      const all = body.messages ?? [];
+      const lastAssistant = all.findLastIndex(
+        (one) => one.role === "assistant",
+      );
+      const brought = all
+        .slice(lastAssistant + 1)
+        .map((one) => textOf(one.content))
+        .join("\n");
+      const carries = CARRIED.filter((mark) => brought.includes(mark));
       calls += 1;
       const id = calls;
       let label = "other";
@@ -340,7 +352,10 @@ const fakeApi = (): Server => {
         label = "own turn (task notice)";
         reply = { kind: "text", text: "noted the task." };
       }
-      record("api", `#${id} ${label}`);
+      record(
+        "api",
+        `#${id} ${label}${carries.length > 0 ? ` · brings ${carries.join("+")}` : ""}`,
+      );
       await answer(res, body, id, reply);
     });
   });
@@ -397,22 +412,12 @@ const recording = (leg: Leg): Leg => {
   };
 };
 
-const until = async (
-  what: string,
-  check: () => boolean,
-  ms: number,
-): Promise<void> => {
-  const deadline = Date.now() + ms;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`timed out: ${what}`);
-    await sleep(50);
-  }
-};
-
 type Variant =
   | "after-queue/mid-stream"
   | "after-queue/before-output"
   | "after-queue/at-tool-boundary"
+  | "queued-now/mid-stream"
+  | "queued-now/at-tool-boundary"
   | "fresh"
   | "fresh/at-tool-boundary"
   | "after-background-task"
@@ -437,8 +442,23 @@ const SETS: Readonly<
     ...times("background-task-still-armed", 3),
     ...times("after-queue/at-tool-boundary", 3),
     ...times("fresh/at-tool-boundary", 1),
-  ],
+    ...times("queued-now/mid-stream", 3),
+    ...times("queued-now/at-tool-boundary", 3),
+    ...times("fresh/at-tool-boundary", 1),
+    ...times("fresh", 1),
+  ].map((one, index, every) => ({
+    ...one,
+    n:
+      every.slice(0, index).filter((was) => was.variant === one.variant)
+        .length + 1,
+  })),
   queued: QUEUED,
+  "queued-now": [
+    ...times("queued-now/mid-stream", 3),
+    ...times("queued-now/at-tool-boundary", 3),
+    ...times("fresh", 1),
+    ...times("fresh/at-tool-boundary", 1),
+  ],
 };
 const chosen = process.env.STEER_TRIES ?? "all";
 const TRIES = SETS[chosen];
@@ -449,6 +469,125 @@ if (LIVE && TRIES === undefined) {
 }
 
 const verdicts: string[] = [];
+
+/** Whether the fake's log line `f` is a turn's request that brought `mark`
+ *  to the model (the CLI's asides, a title, are not turns). */
+const brings = (f: Frame, mark: string): boolean =>
+  f.kind === "api" &&
+  !f.what.includes("aside (no tools)") &&
+  (f.what.split(" · brings ")[1] ?? "").split("+").includes(mark);
+
+/** How often the requests to the fake brought `mark` to the model. */
+const brought = (mark: string): number =>
+  frames.filter((f) => brings(f, mark)).length;
+
+/** The index of the first frame that passes `check`. */
+const firstAt = (check: (f: Frame) => boolean): number =>
+  frames.findIndex(check);
+
+/**
+ * A steer while a prompt is STILL QUEUED: A runs (streaming, or at its
+ * foreground command), B is sent and the adapter queues it, the steer is sent
+ * before A ends. Answers the verdict line, after asserting that A and B are
+ * each answered once, that the steered words reached the model once, and where
+ * they landed: with B's words, in one request, after A's answer.
+ */
+const queuedNow = async (
+  atToolBoundary: boolean,
+  prompt: (name: string, text: string) => Promise<void>,
+  outcome: Map<string, string>,
+  agent: Agent,
+  steeredWordsSaid: () => boolean,
+): Promise<string> => {
+  void prompt(
+    "A",
+    atToolBoundary
+      ? "BOUNDARY-CANARY run the command"
+      : "STEERED-CANARY write about the sea floor",
+  );
+  await until(
+    "A reaches the fake",
+    () => frames.some((f) => f.what.includes("the turn to steer")),
+    30_000,
+  );
+  if (atToolBoundary) {
+    await until(
+      "A's command is running",
+      () =>
+        frames.some(
+          (f) => f.kind === "raw" && f.what === "system task_started",
+        ),
+      30_000,
+    );
+  }
+  void prompt("B", "QUEUED-CANARY say BANANA");
+  const sentB = firstAt((f) => f.what === "-> session/prompt B");
+  // THE QUEUE IS THE ADAPTER'S: B's lifecycle says `queued` while A runs.
+  await until(
+    "B is queued behind A",
+    () =>
+      frames
+        .slice(sentB)
+        .some(
+          (f) =>
+            f.kind === "raw" && f.what.startsWith("command_lifecycle queued"),
+        ),
+    30_000,
+  );
+  expect(outcome.has("A")).toBe(false);
+  record("test", "-> _session/steering (B still queued)");
+  const went = await Effect.runPromise(
+    agent.steer("PINEAPPLE-CANARY say PINEAPPLE and nothing else"),
+  );
+  record("test", `<- steer ${went}`);
+  const steerAt = Date.now();
+  while (
+    !(outcome.has("A") && outcome.has("B")) &&
+    Date.now() - steerAt < SETTLE_WINDOW
+  ) {
+    await sleep(100);
+  }
+  let verdict: string;
+  if (outcome.has("A") && outcome.has("B")) {
+    verdict = `SETTLED A=${outcome.get("A")} B=${outcome.get("B")} (steer=${went}, steered words answered=${steeredWordsSaid()}, steered words brought ${brought("PINEAPPLE-CANARY")}x, B's words brought ${brought("QUEUED-CANARY")}x)`;
+  } else {
+    record(
+      "test",
+      `A or B still open ${SETTLE_WINDOW / 1000}s after the steer -> session/cancel`,
+    );
+    await Effect.runPromise(agent.cancel);
+    const cancelAt = Date.now();
+    while (
+      !(outcome.has("A") && outcome.has("B")) &&
+      Date.now() - cancelAt < CANCEL_WINDOW
+    ) {
+      await sleep(100);
+    }
+    verdict = `HUNG: A=${outcome.get("A") ?? "open"} B=${outcome.get("B") ?? "open"} ${SETTLE_WINDOW / 1000}s after the steer (steer=${went})`;
+  }
+  record("test", `VERDICT ${verdict}`);
+  expect(went).toBe("taken");
+  expect(outcome.get("A")).toBe("end_turn");
+  expect(outcome.get("B")).toBe("end_turn");
+  // EACH ANSWERED ONCE, and each set of words brought to the model once.
+  expect(frames.filter((f) => f.what.startsWith("<- A ")).length).toBe(1);
+  expect(frames.filter((f) => f.what.startsWith("<- B ")).length).toBe(1);
+  expect(brought("PINEAPPLE-CANARY")).toBe(1);
+  expect(brought("QUEUED-CANARY")).toBe(1);
+  expect(steeredWordsSaid()).toBe(true);
+  // WHERE THEY LAND: with B's words, in one request, after A is answered and
+  // before B is.
+  const steered = firstAt((f) => brings(f, "PINEAPPLE-CANARY"));
+  expect(steered).toBeGreaterThan(-1);
+  expect(steered).toBe(firstAt((f) => brings(f, "QUEUED-CANARY")));
+  expect(firstAt((f) => f.what.startsWith("<- A "))).toBeLessThan(steered);
+  expect(firstAt((f) => f.what.startsWith("<- B "))).toBeGreaterThan(steered);
+  if (atToolBoundary) {
+    // The command ran to its own output, on the request that brought both.
+    expect(brings(frames[steered] as Frame, "FG-DONE")).toBe(true);
+  }
+  return verdict;
+};
 
 describe.skipIf(!LIVE)(
   "the pinned adapter, steered after a queued turn",
@@ -548,6 +687,18 @@ describe.skipIf(!LIVE)(
         try {
           await Effect.runPromise(agent.newSession);
           record("test", "session open");
+
+          if (variant.startsWith("queued-now")) {
+            const verdict = await queuedNow(
+              variant.endsWith("at-tool-boundary"),
+              prompt,
+              outcome,
+              agent,
+              () => steeredWordsSaid,
+            );
+            verdicts.push(`${variant} #${n}: ${verdict}`);
+            return;
+          }
 
           if (variant.startsWith("after-queue")) {
             const first = prompt("A", "FIRST-CANARY write about the tides");
