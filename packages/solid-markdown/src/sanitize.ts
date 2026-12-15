@@ -66,68 +66,6 @@ export type SanitizeOptions = {
   diagram?: (source: string) => Diagram | undefined;
 };
 
-// The README inline-HTML subset, plus the tags `marked` emits for GFM. No
-// `style`/`script`/`iframe`/`form`/`object`/`embed`/SVG/MathML, no media or
-// arbitrary interactive controls — only the disabled task-list checkbox.
-const DOCUMENT_TAGS = [
-  // Block structure marked emits.
-  "p",
-  "br",
-  "hr",
-  "blockquote",
-  "pre",
-  "div",
-  "span",
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "ul",
-  "ol",
-  "li",
-  "table",
-  "thead",
-  "tbody",
-  "tr",
-  "th",
-  "td",
-  // Inline text.
-  "a",
-  "img",
-  "code",
-  "em",
-  "strong",
-  "del",
-  "s",
-  "ins",
-  "mark",
-  "sub",
-  "sup",
-  "kbd",
-  "abbr",
-  "small",
-  "b",
-  "i",
-  "u",
-  // README-flavoured containers.
-  "details",
-  "summary",
-  "input",
-  // Definition lists, figures, table caption/colgroup (raw-HTML in READMEs),
-  // and the footnotes/alert containers the marked extensions emit.
-  "dl",
-  "dt",
-  "dd",
-  "figure",
-  "figcaption",
-  "caption",
-  "colgroup",
-  "col",
-  "section",
-];
-
 // Intent slots: the text marks and blocks markdown produces, GFM tables
 // included — no images, no raw-HTML containers, no inputs.
 const INTENT_TAGS = [
@@ -169,15 +107,47 @@ const INTENT_TAGS = [
   "td",
 ];
 
+// The document admits everything an intent slot does, plus the README
+// inline-HTML subset and the rest of what the marked extensions emit. No
+// `style`/`script`/`iframe`/`form`/`object`/`embed`/SVG/MathML, no media or
+// arbitrary interactive controls — only the disabled task-list checkbox.
+const DOCUMENT_TAGS = [
+  ...INTENT_TAGS,
+  "hr",
+  "div",
+  "img",
+  // README-flavoured containers.
+  "details",
+  "summary",
+  "input",
+  // Definition lists, figures, table caption/colgroup (raw-HTML in READMEs),
+  // and the footnotes/alert containers the marked extensions emit.
+  "dl",
+  "dt",
+  "dd",
+  "figure",
+  "figcaption",
+  "caption",
+  "colgroup",
+  "col",
+  "section",
+];
+
 // Exactly the attributes the allowed tags need — `style`/`class`/`id` are
 // deliberately *absent* so a previewed document can't restyle or anchor itself
 // into the app. `href` is re-validated below; `target`/`rel` are re-stamped.
+//
+// `data-lang` is the fence language the renderer stamps on `<code>` (`class`
+// is forbidden, so this carries it): how a mermaid block is recognised, and
+// what the document's code-block pass highlights by. `align` is a table
+// column's alignment. Safe in the intent scope: it escapes raw HTML at parse
+// time, so only the parser's own renderers — the fence and the table cell —
+// can produce either attribute there.
+const INTENT_ATTR = ["href", "title", "data-lang", "align"];
 const DOCUMENT_ATTR = [
-  "href",
-  "title",
+  ...INTENT_ATTR,
   "alt",
   "src",
-  "align",
   "type",
   "checked",
   // Inert structural/state attributes (no script surface): list numbering,
@@ -204,9 +174,6 @@ const DOCUMENT_ATTR = [
   // stylesheet can give it its own muted, borderless treatment (`class` is
   // forbidden, so this data attribute carries the hook).
   "data-md-frontmatter",
-  // The fence language the renderer stamps on `<code>` so the code-block pass
-  // can syntax-highlight it (`class` is forbidden, so this carries it).
-  "data-lang",
   // The wikilink marker the renderer stamps on a `[[Note]]` anchor. Unlike
   // `data-md-rel` (derived post-sanitize by the link policy below), this one
   // must come from the parser — only the parser can tell a `[[…]]` reference
@@ -225,11 +192,6 @@ const DOCUMENT_ATTR = [
   "data-md-footnote",
   "data-md-footnote-backref",
 ];
-// `data-lang` marks a fenced block's language, which is how a mermaid block is
-// recognised, and `align` a table column's alignment. Safe here: this scope
-// escapes raw HTML at parse time, so only the parser's own renderers — the
-// fence and the table cell — can produce either attribute.
-const INTENT_ATTR = ["href", "title", "data-lang", "align"];
 
 function configFor(opts: SanitizeOptions) {
   // An explicit `ALLOWED_TAGS`/`ALLOWED_ATTR` *array* replaces DOMPurify's
