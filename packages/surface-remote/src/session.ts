@@ -70,7 +70,9 @@ import {
   type ServedIdentity,
   type SurfaceIdentity,
 } from "@kolu/surface/identity";
+import { RPC_PING_TIMEOUT_MS } from "@kolu/surface/keepAlive";
 import type { SurfaceDispatch } from "@kolu/surface/link";
+import type { SelfEnd } from "@kolu/surface/links/wire";
 import { probeSurfaceLive } from "@kolu/surface/liveness";
 import type { SurfaceClientLike } from "@kolu/surface/project";
 import { inMemoryCell } from "@kolu/surface/server";
@@ -427,12 +429,19 @@ export interface Session<
  *                           so "endpoint down" is not the both-null `exit`
  *                           inhabitant (which described an exit that never happened).
  *   - `spawn-error`      — the transport couldn't even START (a local/config fault);
- *                           always terminal-ish `"remote"`. */
+ *                           always terminal-ish `"remote"`.
+ *   - `link-ended`       — the LINK ended itself (`onSelfEnd` from
+ *                           `@kolu/surface/links/stdio`): nothing was read for its
+ *                           keep-alive window, or the peer wrote a line that is not
+ *                           a frame. The process or socket under it may still be
+ *                           up, so the connector reports this and then tears its
+ *                           transport down. */
 export type ClosedInfo =
   | { kind: "exit"; code: number | null; signal: NodeJS.Signals | null }
   | { kind: "transport-failed" }
   | { kind: "endpoint-down" }
-  | { kind: "spawn-error"; message: string };
+  | { kind: "spawn-error"; message: string }
+  | { kind: "link-ended"; death: SelfEnd["death"] };
 
 /**
  * Classify a link death into the loop's `(reason, cause)` — the SINGLE authority
@@ -478,6 +487,18 @@ export function classifyClosed(
       // is the endpoint refusing to come up — bounded.
       return {
         reason: "endpoint link down (no process exit)",
+        cause: wasConnected ? "network" : "remote",
+      };
+    case "link-ended":
+      // The link ended itself. Same rule as `endpoint-down`: a live link that
+      // went silent or garbled is the wire — retry forever; one that never
+      // connected is the far end not coming up — bounded. The sentence is built
+      // here from `death`, so none crosses as data.
+      return {
+        reason:
+          info.death === "keepAliveUnanswered"
+            ? `link ended: nothing was read from the peer for over ${RPC_PING_TIMEOUT_MS / 1_000}s, not even a reply to the keep-alive ping`
+            : "link ended: the peer wrote a line that is not a protocol frame",
         cause: wasConnected ? "network" : "remote",
       };
     case "exit":

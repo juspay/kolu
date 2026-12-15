@@ -14,6 +14,11 @@
  * cannot drift about what the honest sequence is.
  */
 
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer, type Socket, connect as netConnect } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough, Transform } from "node:stream";
 import { Effect, Fiber, Stream } from "effect";
 import { describe, expect, it } from "vitest";
@@ -31,7 +36,8 @@ import {
   type StdioReadinessProof,
   writeStdioReadiness,
 } from "./readiness";
-import { stdioLink } from "./stdio";
+import { socketDuplexLink, stdioLink } from "./stdio";
+import type { SelfEnd } from "./wire";
 
 /** Greet a bare PassThrough with itself — the minimal honest gate for a test
  *  that never runs a server: the banner really is written and really is read,
@@ -120,11 +126,13 @@ describe("stdio link over loopback", () => {
     const readiness = await greetLoopback(pair);
     pair.server.write.write("«this looks like a pino log line»\n");
 
+    const ends: SelfEnd[] = [];
     const link = await stdioLink({
       group: loopbackSurface.group,
       read: pair.client.read,
       write: pair.client.write,
       readiness,
+      onSelfEnd: (end) => ends.push(end),
     });
     const add = (a: number) =>
       Effect.runPromise(
@@ -141,8 +149,17 @@ describe("stdio link over loopback", () => {
     expect((later as SurfaceStdioTransportClosed).death).toBe(
       "undecodableFrame",
     );
+    // The owner is told once, with what the parser refused — and the stream
+    // pair underneath is already gone, so the end is real, not a verdict.
+    expect(ends).toHaveLength(1);
+    expect(ends[0]?.death).toBe("undecodableFrame");
+    expect(ends[0]?.death === "undecodableFrame" && ends[0].frame.kind).toBe(
+      "invalidJson",
+    );
+    expect(pair.client.read.destroyed).toBe(true);
 
     await link.dispose();
+    expect(ends).toHaveLength(1);
     pair.client.write.end();
     pair.server.write.end();
     await serving;

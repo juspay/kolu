@@ -55,7 +55,7 @@ import type { Socket } from "node:net";
 import { Duplex, type Readable, type Writable } from "node:stream";
 import type { Rpc, RpcGroup } from "effect/rpc";
 import { isStdioReadinessProof, type StdioReadinessProof } from "./readiness";
-import { duplexWireLink, type WireLink } from "./wire";
+import { duplexWireLink, type SelfEnd, type WireLink } from "./wire";
 
 /** A `Readable`/`Writable` pair the link reads and writes. For a subprocess
  *  parent these are `child.stdout` / `child.stdin`; for a loopback test they are
@@ -75,6 +75,12 @@ export interface StdioLinkOptions {
    *  makes "attach an RPC client, and therefore a pinger, to a peer of unknown
    *  epoch" unrepresentable rather than merely discouraged. */
   readonly readiness: StdioReadinessProof;
+  /** Told once, when the link ends ON ITS OWN JUDGMENT — its keep-alive went
+   *  unanswered, or the peer wrote a line that is not a frame. Runs after the
+   *  link has ended. Not called when the stream ends or on `dispose`. A
+   *  child's pipe can stay open after the link is gone, so this is how an
+   *  owner holding that child learns the connection is over. */
+  readonly onSelfEnd?: (end: SelfEnd) => void;
 }
 
 /** Open a link over a child process's stdio pair. Async — the protocol layer
@@ -106,6 +112,7 @@ export function stdioLink(opts: StdioLinkOptions): Promise<WireLink> {
     group: opts.group,
     duplex: Duplex.from({ readable: opts.read, writable: opts.write }),
     describe: opts.readiness.describe,
+    onSelfEnd: opts.onSelfEnd,
   });
 }
 
@@ -144,10 +151,14 @@ export function socketDuplexLink(opts: {
   /** How the transport is named in `SurfaceStdioTransportClosed` — what an
    *  operator reads when the daemon vanishes (e.g. `unix socket /run/padi.sock`). */
   readonly describe: string;
+  /** As {@link StdioLinkOptions.onSelfEnd}. The socket is already destroyed
+   *  when it runs, so its own `close` follows. */
+  readonly onSelfEnd?: (end: SelfEnd) => void;
 }): Promise<WireLink> {
   return duplexWireLink({
     group: opts.group,
     duplex: opts.socket,
     describe: opts.describe,
+    onSelfEnd: opts.onSelfEnd,
   });
 }

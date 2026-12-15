@@ -590,7 +590,26 @@ export function sshConnector<S extends SurfaceSpec>(
       read: child.stdout,
       write: child.stdin,
       readiness,
+      // The link ended itself — its keep-alive went unanswered, or the peer
+      // wrote a line that is not a frame. The ssh child can outlive that (its
+      // pipe stays open over a peer that has stopped talking), so nothing else
+      // would ever settle `closed`. Say why first (first cause wins), then take
+      // the transport down so no ssh process is left behind the dead link.
+      onSelfEnd: ({ death }) => {
+        settle({ kind: "link-ended", death });
+        teardown();
+      },
     });
+    const teardown = (): void => {
+      // Release the link's scope FIRST (its protocol fibers, its response
+      // handlers), then kill the child. `dispose` is async and idempotent; a
+      // teardown fault must not replace the reason the caller is tearing down,
+      // so it is swallowed the same way the kill already is.
+      void link.dispose().catch(() => {
+        /* best-effort — a link already disposed is fine */
+      });
+      transport.terminate();
+    };
     const client = buildSurfaceFace(opts.surface, link.dispatch);
 
     return {
@@ -605,16 +624,7 @@ export function sshConnector<S extends SurfaceSpec>(
       // consumer probe is needed. A rejection still counts as alive (the round-trip
       // completed); only a true non-answer (the loop's watchdog timeout) cycles.
       isAlive: surfaceLiveProbe(client),
-      teardown: () => {
-        // Release the link's scope FIRST (its protocol fibers, its response
-        // handlers), then kill the child. `dispose` is async and idempotent; a
-        // teardown fault must not replace the reason the caller is tearing down,
-        // so it is swallowed the same way the kill already is.
-        void link.dispose().catch(() => {
-          /* best-effort — a link already disposed is fine */
-        });
-        transport.terminate();
-      },
+      teardown,
     };
   };
 }

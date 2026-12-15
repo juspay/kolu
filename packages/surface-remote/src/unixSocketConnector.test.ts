@@ -12,10 +12,16 @@ import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
+import { setTimeout as breathe } from "node:timers/promises";
 import { defineSurface } from "@kolu/surface/define";
-import { Schema } from "effect";
-import { afterEach, describe, expect, it } from "vitest";
 import {
+  RPC_PING_FATAL_SILENCE_MS,
+  RPC_PING_TIMEOUT_MS,
+} from "@kolu/surface/keepAlive";
+import { Effect, Schema } from "effect";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  type ClosedInfo,
   ConnectError,
   type ConnectContext,
   EndpointAbsentError,
@@ -141,5 +147,90 @@ describe("unixSocketConnector", () => {
     connection.teardown();
     connection.teardown();
     expect(accepted?.destroyed).toBe(true);
+  });
+
+  it("a daemon that accepts and then never writes is ended by the link's keep-alive: closed resolves link-ended in 60–65s and the socket is gone", async () => {
+    // A virtual clock for the pinger, real bytes for the socket. `setImmediate`
+    // and the socket's own events stay real; the steps below breathe so they
+    // run between ticks.
+    vi.useFakeTimers({
+      toFake: [
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        "Date",
+        "performance",
+      ],
+    });
+    const accepted: Socket[] = [];
+    try {
+      const socketPath = join(tempDir(), "mute.sock");
+      const server = createServer((sock) => {
+        accepted.push(sock);
+        // Read and dropped, never answered: draining is what lets the far
+        // end's EOF (and so this socket's `close`) be seen at all.
+        sock.resume();
+      });
+      servers.push(server);
+      server.listen(socketPath);
+      await once(server, "listening");
+
+      const connection = await connectorFor(socketPath)(fakeCtx());
+      let closedWith: ClosedInfo | undefined;
+      let closedAt: number | undefined;
+      void connection.closed.then((info) => {
+        closedWith = info;
+        closedAt = Date.now();
+      });
+      // One parked call starts the link's run, and with it the keep-alive.
+      let parkedSettled = false;
+      const parked = Effect.runPromise(
+        Effect.flip(
+          connection.dispatch?.unary("surface/system/live", {}) ??
+            Effect.die("no dispatch"),
+        ),
+      ).finally(() => {
+        parkedSettled = true;
+      });
+      await breathe(20);
+      expect(accepted).toHaveLength(1);
+      let peerClosed = false;
+      (accepted[0] as Socket).once("close", () => {
+        peerClosed = true;
+      });
+      const silentFrom = Date.now();
+
+      // Step until the connection has closed, the parked call has been failed
+      // and the far end has seen its socket go. Effect's own scheduling rides
+      // the faked timers, so the clock keeps moving while anything is pending.
+      for (
+        let walked = 0;
+        (closedWith === undefined || !parkedSettled || !peerClosed) &&
+        walked <= 2 * RPC_PING_FATAL_SILENCE_MS;
+        walked += 1_000
+      ) {
+        await vi.advanceTimersByTimeAsync(1_000);
+        await breathe(2);
+      }
+      expect(closedWith).toEqual({
+        kind: "link-ended",
+        death: "keepAliveUnanswered",
+      });
+      const silence = (closedAt ?? Number.NaN) - silentFrom;
+      expect(silence).toBeGreaterThan(RPC_PING_TIMEOUT_MS);
+      expect(silence).toBeLessThanOrEqual(RPC_PING_FATAL_SILENCE_MS + 1_000);
+      // The parked call is failed, not left hanging on a dead link…
+      expect(parkedSettled).toBe(true);
+      await parked;
+      // …and the far end sees the socket go: the connector did not leave it
+      // open beside a dead link.
+      expect(peerClosed).toBe(true);
+      connection.teardown();
+    } finally {
+      vi.useRealTimers();
+      // The server's `close` waits on every accepted socket.
+      for (const sock of accepted) sock.destroy();
+    }
   });
 });

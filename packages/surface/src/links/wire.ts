@@ -47,7 +47,7 @@ import { Socket } from "effect/socket";
 import { SurfaceStdioTransportClosed } from "../errors";
 import { RPC_PING_INTERVAL_MS, RPC_PING_TIMEOUT_MS } from "../keepAlive";
 import { brandHalfOpenDispatch, type SurfaceDispatch } from "../link";
-import { undecodableAware } from "./undecodableFrames";
+import { type UndecodableFrame, undecodableAware } from "./undecodableFrames";
 
 /** The retry schedule for a link bound to one stream pair: halt on the first
  *  failure. Not a policy knob — a re-dial would re-acquire the SAME dead fds,
@@ -81,6 +81,14 @@ export interface WireLink {
    *  and never parked on a dead protocol. */
   dispose(): Promise<void>;
 }
+
+/** Why a duplex link ended ON ITS OWN JUDGMENT — the duplex twin of
+ *  `websocketLink`'s `SelfSever`. Closed, and these two are all of it: a
+ *  stream that ended (`streamEnded`) was the peer or the pipe, and a
+ *  `dispose` was the owner's own call; neither is reported. */
+export type SelfEnd =
+  | { readonly death: "keepAliveUnanswered" }
+  | { readonly death: "undecodableFrame"; readonly frame: UndecodableFrame };
 
 /** True for the transport failure channel Effect RPC unions into EVERY call
  *  (socket open/close/read/write, protocol decode defects) — as opposed to a
@@ -265,6 +273,7 @@ export async function duplexWireLink(opts: {
   readonly group: RpcGroup.RpcGroup<Rpc.Any>;
   readonly duplex: Duplex;
   readonly describe: string;
+  readonly onSelfEnd?: (end: SelfEnd) => void;
 }): Promise<WireLink> {
   // A destroyed pipe emits 'error' on the stream, and an 'error' with no
   // listener is a hard process crash — not a rejection a consumer can catch.
@@ -291,7 +300,26 @@ export async function duplexWireLink(opts: {
    * never reconnects ({@link neverReconnect}), so there is exactly one
    * connection for the flag to describe. The FIRST death wins.
    */
-  let death: "keepAliveUnanswered" | "undecodableFrame" | undefined;
+  let death: SelfEnd["death"] | undefined;
+
+  /**
+   * The link ending ITSELF, told to its owner — the duplex twin of
+   * `websocketLink`'s `onSelfSever`. Act first, report second: each caller has
+   * recorded `death` (and ended the duplex) before it reports, so a reporter
+   * that throws cannot undo the end. Each caller reports only the death it set,
+   * and `death` is set once, so the owner hears at most one end.
+   */
+  const reportSelfEnd = (end: SelfEnd): void => {
+    if (opts.onSelfEnd === undefined) return;
+    try {
+      opts.onSelfEnd(Object.freeze(end));
+    } catch (error) {
+      console.error(
+        `duplexWireLink (${opts.describe}): onSelfEnd reporter threw; the link was still ended`,
+        error,
+      );
+    }
+  };
 
   /**
    * THE KEEP-ALIVE. The numbers, the rule they encode (a backstop above the
@@ -309,7 +337,9 @@ export async function duplexWireLink(opts: {
       pingInterval: RPC_PING_INTERVAL_MS,
       pingTimeout: RPC_PING_TIMEOUT_MS,
       onPingTimeout: Effect.sync(() => {
-        death ??= "keepAliveUnanswered";
+        if (death !== undefined) return;
+        death = "keepAliveUnanswered";
+        reportSelfEnd({ death });
       }),
     }),
   ).pipe(
@@ -318,9 +348,11 @@ export async function duplexWireLink(opts: {
       // An undecodable frame ENDS the link: named first, then the stream is
       // severed, so the in-flight calls Effect fails for the bad line and every
       // later call read the same death (`./undecodableFrames.ts`).
-      undecodableAware(() => {
+      undecodableAware((frame) => {
+        const first = death === undefined;
         death ??= "undecodableFrame";
         if (!opts.duplex.destroyed) opts.duplex.destroy();
+        if (first) reportSelfEnd({ death: "undecodableFrame", frame });
       }),
     ]),
   );

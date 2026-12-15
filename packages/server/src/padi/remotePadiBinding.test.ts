@@ -307,6 +307,8 @@ function makeArm(deps: RemotePadiSessionDeps = {}): Arm {
                     kind: "spawn-error",
                     message: "spawn failed",
                   });
+                } else if (kind === "link-ended") {
+                  resolveClosed({ kind, death: "keepAliveUnanswered" });
                 } else {
                   resolveClosed({ kind });
                 }

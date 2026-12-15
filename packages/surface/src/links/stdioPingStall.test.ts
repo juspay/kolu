@@ -40,14 +40,18 @@ import {
 } from "../keepAlive";
 import { stallLoopback } from "../loopback";
 import { wiredLoopback } from "./loopbackWired.testlib";
+import type { SelfEnd } from "./wire";
 
 /** The package's shared loopback harness, plus the two things only this file
  *  needs: `stall`/`resume` (cork BOTH directions — nothing is destroyed and no
  *  FIN is sent, so the only fact injected is "the peer said nothing"), and a
  *  raw `call` Effect, so a failure can be awaited and read TYPED rather than
  *  caught and structurally poked at. */
-async function wiredThroughStalls() {
-  const w = await wiredLoopback({ describe: "padi on a starved host" });
+async function wiredThroughStalls(onSelfEnd?: (end: SelfEnd) => void) {
+  const w = await wiredLoopback({
+    describe: "padi on a starved host",
+    onSelfEnd,
+  });
   const call = (a: number, b: number) =>
     w.link.dispatch.unary("surface/math/add", { a, b }) as Effect.Effect<
       number,
@@ -60,6 +64,7 @@ async function wiredThroughStalls() {
     failure: (a: number, b: number) =>
       Effect.runPromise(Effect.flip(call(a, b))),
     ...stallLoopback(w.pair),
+    pair: w.pair,
     done: w.done,
   };
 }
@@ -150,8 +155,14 @@ describe("stdio link — the keep-alive is a backstop, not a verdict (virtual cl
     }
   });
 
-  it("dies at the backstop — 60–65s after the last frame — as keepAliveUnanswered, named by onPingTimeout", async () => {
-    const w = await wiredThroughStalls();
+  it("dies at the backstop — 60–65s after the last frame — as keepAliveUnanswered, named by onPingTimeout and reported once to onSelfEnd", async () => {
+    // The owner's view of the end: what the link reported, and whether the
+    // parked call had already failed when it did.
+    const ends: Array<{ end: SelfEnd; callFailed: boolean }> = [];
+    let failedAt: number | undefined;
+    const w = await wiredThroughStalls((end) => {
+      ends.push({ end, callFailed: failedAt !== undefined });
+    });
     try {
       expect(await w.add(2, 3)).toBe(5);
 
@@ -161,7 +172,6 @@ describe("stdio link — the keep-alive is a backstop, not a verdict (virtual cl
       // the pinger's death will fail.
       w.stall();
       const silentFrom = Date.now();
-      let failedAt: number | undefined;
       const failure = w.failure(40, 2).finally(() => {
         failedAt = Date.now();
       });
@@ -198,11 +208,22 @@ describe("stdio link — the keep-alive is a backstop, not a verdict (virtual cl
         "padi on a starved host",
       );
 
+      // The link reported its own end exactly once, and no later than the
+      // parked call failed — an owner holding the link learns of the end when
+      // its callers do, not after.
+      expect(ends).toEqual([
+        { end: { death: "keepAliveUnanswered" }, callFailed: false },
+      ]);
+      // Ended, not merely judged: the stream pair underneath is destroyed, so
+      // nothing can be read from it again.
+      expect(w.pair.client.read.destroyed).toBe(true);
+
       // The stall lifts and every held byte flushes in order — and the link
       // stays dead anyway. That is `neverReconnect`: the corpse is not
       // resurrected by the peer coming back.
       w.resume();
       expect(await w.failure(1, 1)).toBeInstanceOf(SurfaceStdioTransportClosed);
+      expect(ends).toHaveLength(1);
     } finally {
       await w.done();
     }

@@ -136,8 +136,19 @@ export function unixSocketConnector<Client>(
       );
     }
 
+    // ONE `closed` per connection, first cause wins: the link's own end (which
+    // names why) or the socket's `close`. Subscribed BEFORE the connector
+    // returns, so a socket that dies between the link opening and the session
+    // awaiting `closed` is still observed. It RESOLVES (never rejects): a dead
+    // endpoint is a fact the loop acts on, not an exception it has to catch.
+    let settle!: (info: ClosedInfo) => void;
+    const closed = new Promise<ClosedInfo>((resolve) => {
+      settle = resolve;
+    });
+    socket.once("close", () => settle({ kind: "endpoint-down" }));
+
     // The socket is BOTH halves, which is what keeps its `close` event
-    // observable to `closed` below — the whole reason this is `socketDuplexLink`
+    // observable to `closed` above — the whole reason this is `socketDuplexLink`
     // over an owned socket rather than `unixSocketLink`, which dials its own
     // socket and gives no such signal.
     let link: WireLink;
@@ -146,6 +157,13 @@ export function unixSocketConnector<Client>(
         group: opts.group,
         socket,
         describe: `unix socket ${socketPath}`,
+        // The link ended itself. Its socket is already destroyed, so `close`
+        // follows — but it would say only "endpoint down". Name the cause
+        // first, then release the link's fibers.
+        onSelfEnd: ({ death }) => {
+          settle({ kind: "link-ended", death });
+          teardown();
+        },
       });
     } catch (err) {
       socket.destroy();
@@ -155,33 +173,27 @@ export function unixSocketConnector<Client>(
       );
     }
 
-    // Subscribed BEFORE the connector returns, so a socket that dies between the
-    // link opening and the session awaiting `closed` is still observed. It
-    // RESOLVES (never rejects): a dead endpoint is a fact the loop acts on, not
-    // an exception it has to catch.
-    const closed = new Promise<ClosedInfo>((resolve) => {
-      socket.once("close", () => resolve({ kind: "endpoint-down" }));
-    });
-
     const client = opts.client(link.dispatch);
     ctx.connecting();
 
     let torn = false;
+    // Idempotent, because the session force-tears down on paths that can
+    // overlap (recheck, destroy, connect timeout, the link's own end).
+    // `dispose()` is the ONLY thing that frees the link's dial/ping/response
+    // fibers — destroying the socket alone leaks one set per dial — and it
+    // destroys the socket itself, so the close event still arrives and `closed`
+    // still settles.
+    function teardown(): void {
+      if (torn) return;
+      torn = true;
+      void link.dispose();
+    }
     return {
       client,
       dispatch: link.dispatch,
       closed,
       isAlive: surfaceLiveProbe(client),
-      teardown: () => {
-        // Idempotent, because the session force-tears down on paths that can
-        // overlap (recheck, destroy, connect timeout). `dispose()` is the ONLY
-        // thing that frees the link's dial/ping/response fibers — destroying the
-        // socket alone leaks one set per dial — and it destroys the socket
-        // itself, so the close event still arrives and `closed` still settles.
-        if (torn) return;
-        torn = true;
-        void link.dispose();
-      },
+      teardown,
     };
   };
 }

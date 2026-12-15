@@ -31,7 +31,7 @@ import {
 import { serveOverStdio, type ServeOverStdioEnd } from "../peer-server";
 import { implementSurface } from "../server";
 import { stdioLink } from "./stdio";
-import type { WireLink } from "./wire";
+import type { SelfEnd, WireLink } from "./wire";
 
 /** The surface the stdio files exercise: a unary `math.add`, a unary
  *  `math.stall` that never answers (a call held IN FLIGHT), plus a stream whose
@@ -106,6 +106,7 @@ export interface LoopbackWired {
 export async function wiredLoopback(opts?: {
   readonly onFinalize?: () => void;
   readonly describe?: string;
+  readonly onSelfEnd?: (end: SelfEnd) => void;
 }): Promise<LoopbackWired> {
   const runtime = buildLoopbackRuntime(opts?.onFinalize);
   const pair = createLoopbackPair();
@@ -120,6 +121,7 @@ export async function wiredLoopback(opts?: {
     read: pair.client.read,
     write: pair.client.write,
     readiness,
+    onSelfEnd: opts?.onSelfEnd,
   });
   return {
     link,
