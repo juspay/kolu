@@ -6,9 +6,12 @@
  *
  *   1. **Stop** with a message queued behind the running turn cancels both:
  *      each is answered `cancelled`, and no turn of the model ever reads the
- *      queued message (the adapter before 0.117.0 started the queued prompt
- *      as soon as the cancel landed). Claude Code's title aside, sent when
- *      the message is queued, does read its words; that is not a turn;
+ *      queued message: a prompt sent after the cancel is answered, and a
+ *      queued prompt that ran would have been answered before it (measured
+ *      at 0.81.2, the queued prompt still ran after the cancel; at 0.117.1 it
+ *      does not — upstream PR 1228, in 0.86.0). Claude Code's title aside,
+ *      sent when the message is queued, does read its words; that is not a
+ *      turn;
  *   2. a typed `/clear` after a first turn is refused with the adapter's
  *      sentence, the session stays the same, and the next message is
  *      answered.
@@ -115,29 +118,19 @@ describe.skipIf(!LIVE)(
           30_000,
         );
         rig.timeline.record("test", "cancel");
-        const cancelAt = frames().length;
         await pair.harness.cancel();
         await until(
           "both turns end",
           () => pair.ended.has(held) && pair.ended.has(queued),
           60_000,
         );
-        // THE CLI IS IDLE AFTER THE CANCEL: whatever it was going to run, it
-        // has run by now.
-        await until(
-          "the CLI says idle after the cancel",
-          () =>
-            frames()
-              .slice(cancelAt)
-              .some(
-                (one) =>
-                  one.kind === "raw" &&
-                  one.what === "system session_state_changed idle",
-              ),
-          60_000,
-        );
         expect(pair.ended.get(held)?.outcome).toBe("cancelled");
         expect(pair.ended.get(queued)?.outcome).toBe("cancelled");
+        // ONE MORE PROMPT, answered: the agent answers in order, so a queued
+        // prompt that ran after the cancel would have been answered first.
+        const after = await pair.send("AFTER-CANARY are you there");
+        await until("the next turn ends", () => pair.ended.has(after), 60_000);
+        expect(pair.ended.get(after)?.outcome).toBe("ended");
         expect(queuedReachedATurn).toBe(false);
       },
       DEADLINE,

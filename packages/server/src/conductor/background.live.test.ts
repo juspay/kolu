@@ -454,6 +454,15 @@ describe.skipIf(!LIVE)(
           "completed",
         ]);
         expect(pair.tools.get(id)?.armed?.ended).toBe("completed");
+        // The call that woke it completes at its result, with nothing armed.
+        const woke = [...pair.tools.values()].filter((one) => one.id !== id);
+        expect(woke).toHaveLength(1);
+        const send = woke[0] as ToolRow;
+        expect(statusesOf(rig.timeline.frames, send.id)).toEqual([
+          "pending",
+          "completed",
+        ]);
+        expect(send.armed).toBeUndefined();
       },
       DEADLINE,
     );
