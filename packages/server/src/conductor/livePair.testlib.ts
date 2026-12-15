@@ -14,10 +14,11 @@
  * prints after it runs, pass or fail, because the measurement IS the timeline.
  *
  * Used by the live files that came with adapter 0.117.1
- * (`mcpServers.live.test.ts`, `background.live.test.ts`,
- * `steering.live.test.ts`); `ownTurn.live.test.ts` and
- * `compaction.live.test.ts` keep their own fakes, which hold replies in ways
- * these cases do not need.
+ * (`mcpServers.live.test.ts`, `background.live.test.ts`);
+ * `ownTurn.live.test.ts` and `compaction.live.test.ts` keep their own fakes,
+ * which hold replies in ways these cases do not need, and
+ * `steerAfterQueue.live.test.ts` drives the client one layer below the
+ * harness this rig opens.
  */
 
 import { mkdtemp, rm } from "node:fs/promises";
@@ -117,9 +118,9 @@ const textOf = (content: unknown): string =>
 export interface Asked {
   /** Every message's text, oldest first. */
   readonly messages: ReadonlyArray<string>;
-  /** How many tools the request offered: none is one of the CLI's own asides
-   *  (a title, a summary), never a turn. */
-  readonly tools: number;
+  /** The names of the tools the request offered: none is one of the CLI's
+   *  own asides (a title, a summary), never a turn. */
+  readonly tools: ReadonlyArray<string>;
 }
 
 /** What the fake answers: words, or one tool call. */
@@ -167,9 +168,11 @@ export const fakeMessagesApi = (
       };
       calls += 1;
       const messages = (body.messages ?? []).map((one) => textOf(one.content));
-      const tools = (body.tools ?? []).length;
+      const tools = (body.tools ?? []).map(
+        (one) => (one as { readonly name?: string }).name ?? "",
+      );
       const { label, reply } =
-        tools === 0
+        tools.length === 0
           ? { label: "aside", reply: { kind: "text", text: "noted" } as Reply }
           : script({ messages, tools });
       record(
