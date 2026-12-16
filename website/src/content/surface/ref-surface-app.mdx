@@ -537,7 +537,7 @@ The server-side liveness reaper, and its one sweep. The server judges a tab on w
 - An `OPEN` socket not heard from for longer than the limit is a suspect. It is judged after the reads already waiting have run, not in the timer's own turn.
 - A suspect is terminated only if it is still `OPEN` and still unheard then. A silent tab is let go at the first sweep past the limit: 65 to 95 s.
 - A socket that was never enrolled is terminated at the sweep, unpinged.
-- `heartbeatSweep(clients, lastHeard, { onReaped?, deps? })` takes the record as a `WeakMap` of monotonic times. `deps` (`{ mono, afterPendingReads }`) is the test seam.
+- `heartbeatSweep(clients, lastHeard, { onReaped?, deps? })` takes the record as a `WeakMap` of monotonic times. `deps` (`{ mono, afterPendingReads }`) is the test seam. `startWsHeartbeat(server, { onReaped?, deps? })` takes the same `deps` and stamps on its `mono`, so the record is written and read on one clock.
 - `onReaped` is told each socket the sweep terminated, after `terminate()`. A reporter that throws is logged with `console.error`, and the sweep goes on.
 - Both are generic in the socket type, so the socket `onReaped` hands back is typed as the caller's own.
 - The limit sits at the tab's own last resort because a tab can try a second connection and the server cannot.

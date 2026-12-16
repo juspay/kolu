@@ -819,19 +819,22 @@ export function heartbeatSweep<S extends HeartbeatableSocket>(
  * setting: the cadence decides when a silent tab is let go, and a tab must be
  * asked at least twice inside the limit. The interval is `unref`'d so the
  * heartbeat never keeps the process alive on its own. Returns `stop()` to clear
- * the interval. `onReaped` is {@link heartbeatSweep}'s, passed to every sweep.
+ * the interval. `onReaped` and `deps` are {@link heartbeatSweep}'s, passed to
+ * every sweep; `register` stamps on the same `deps.mono`, so the record's writer
+ * and its reader read one clock.
  */
 export function startWsHeartbeat<S extends HeartbeatableSocket>(
   server: { clients: Iterable<S> },
-  opts: { onReaped?: (ws: S) => void } = {},
+  opts: { onReaped?: (ws: S) => void; deps?: HeartbeatSweepDeps } = {},
 ): { register: (ws: S) => void; stop: () => void } {
+  const deps = opts.deps ?? defaultSweepDeps;
   const lastHeard = new WeakMap<HeartbeatableSocket, number>();
   /** Call exactly once per accepted socket — it attaches `pong` and `message`
    *  listeners with no removal path (they die with the socket); a second call
    *  would attach duplicates. */
   const register = (ws: S): void => {
     const heard = (): void => {
-      lastHeard.set(ws, monotonicNow());
+      lastHeard.set(ws, deps.mono());
     };
     heard();
     ws.on("pong", heard);
@@ -839,7 +842,10 @@ export function startWsHeartbeat<S extends HeartbeatableSocket>(
   };
   const handle = setInterval(
     () =>
-      heartbeatSweep(server.clients, lastHeard, { onReaped: opts.onReaped }),
+      heartbeatSweep(server.clients, lastHeard, {
+        onReaped: opts.onReaped,
+        deps,
+      }),
     SERVER_HEARTBEAT_INTERVAL_MS,
   );
   handle.unref?.();
