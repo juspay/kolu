@@ -448,8 +448,8 @@ viewers onto the settled screen. Both drops arrive as an `overflow` frame.
 
 A hop's keep-alive ping ends it after a silent minute. Only the browser's hop
 has a watchdog: on a missed check the tab tries a second connection, dropping
-the first only if the second answers first. The server lets a tab go after a
-silent minute. ssh also ends a remote hop it gives up on.
+the first only if the second answers first. The server lets a tab go after 65
+to 95 seconds of silence. ssh also ends a remote hop it gives up on.
 
 ### Metadata
 

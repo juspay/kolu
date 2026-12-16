@@ -268,6 +268,8 @@ The transport seam. A `Connector` dials once and returns a `Connection`, or reje
 
 - `classifyClosed(info, wasConnected)` is the one place a `ClosedInfo` becomes a `(reason, cause)` pair. A connector that must reach the same verdict before it has a `Connection` calls it too.
 - `sshConnector` and `unixSocketConnector` resolve `link-ended` from the link's `onSelfEnd` report, first cause wins, and then tear their transport down, so no ssh child is left behind.
+- A connector you write over `stdioLink` or `socketDuplexLink` has the same duty: pass `onSelfEnd`, resolve `closed` with `link-ended` from it, and tear down once `closed` says so. The report can arrive before the link's builder returns. Nothing else notices a link that ended while its process stayed up, so without it the session sits `connected` over a dead link.
+- A `link-ended` close comes first when the keep-alive ends a link. The `exit` that follows the teardown is dropped, so code waiting for `kind === "exit"` must also accept `link-ended`.
 - `ConnectError` takes a fourth, optional `anomaly: unknown` (default `null`). It is the app's own typed verdict for the failure, carried opaquely from the connector that classified it to the binder that renders it.
 - A binder therefore never parses `message` to tell "this daemon speaks a previous protocol epoch" from "this host is down".
 
