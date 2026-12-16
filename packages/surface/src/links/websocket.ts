@@ -49,6 +49,10 @@ import type {
 } from "../link";
 import { reservedLivenessTag } from "../define";
 import { monotonicNow } from "../time";
+import {
+  type SecondConnection,
+  trySecondConnectionWith,
+} from "./secondConnection";
 import { type UndecodableFrame, undecodableAware } from "./undecodableFrames";
 import { isRpcClientError, openWireLink, type WireLink } from "./wire";
 
@@ -564,23 +568,91 @@ export async function websocketLink(
   });
 
   // ── The second connection ───────────────────────────────────────────────
-  // A tab cannot tell a dead connection from a slow server by waiting: both
-  // are silence. Another connection can. If it is ANSWERED while the first
-  // stays silent, the first is dead; if the first speaks first, it was slow.
-  //
-  // An OPEN second socket is not evidence. A server waking from a stall
-  // accepts the new connection in the same turn it answers the old one, so
-  // `open` and the first socket's backlog race. The answer to a question sent
-  // after `open` is a full round trip later, and the backlog has landed by
-  // then — which is why only the answer counts.
-  //
-  // No timer of ours: if the second never answers, the first socket's own
-  // keep-alive ends it, and that is `"ended"`.
+  // The verdict lives in `./secondConnection.ts`. This link keeps the three
+  // abilities it is handed: the first socket and whether it is still current,
+  // the sever, and opening and asking a second link.
   let secondAttempt: Promise<SecondConnectionVerdict> | undefined;
   /** Ends the attempt in flight as `"ended"` — the link's own `dispose`. */
   let endSecondAttempt: (() => void) | undefined;
 
-  const runSecondConnection = (): Promise<SecondConnectionVerdict> => {
+  const letGo = (second: WebsocketLink): void => {
+    second.dispose().catch((error: unknown) => {
+      console.error(
+        "websocketLink: the second connection did not dispose cleanly",
+        error,
+      );
+    });
+  };
+
+  /** Open a second link over the options this one was built from, and ask it
+   *  the reserved liveness question once per open. */
+  const openAndAsk = (answered: () => void): SecondConnection => {
+    let released = false;
+    let built: WebsocketLink | undefined;
+    let offStatus: (() => void) | undefined;
+    void websocketLink({
+      group: opts.group,
+      url: opts.url,
+      isTerminalClose: opts.isTerminalClose,
+      connect: opts.connect,
+    }).then(
+      (second) => {
+        built = second;
+        if (released) {
+          letGo(second);
+          return;
+        }
+        // One question per open. A transport failure is no answer: the second
+        // link redials by itself, and is asked again on its next open.
+        const ask = (): void => {
+          void Effect.runPromiseExit(
+            second.dispatch.unary(livenessTag, {}),
+          ).then((exit) => {
+            if (Exit.isFailure(exit)) {
+              const failure = Cause.findError(exit.cause);
+              if (
+                Result.isSuccess(failure) &&
+                isRpcClientError(failure.success)
+              ) {
+                return;
+              }
+            }
+            answered();
+          });
+        };
+        // A second link the server RETIRES (the stale-tab close) has been
+        // answered too: the ordinary redial then meets the same close and
+        // retires this wire.
+        offStatus = second.wire.onStatus((next) => {
+          if (next === "open") ask();
+          else if (next === "retired") answered();
+        });
+        if (second.wire.status() === "open") ask();
+        else if (second.wire.status() === "retired") answered();
+      },
+      (error: unknown) => {
+        // Building a second link over the options this one was built from
+        // cannot fail short of a broken runtime. Say so; the first socket's
+        // own keep-alive still decides.
+        console.error(
+          "websocketLink: the second connection could not be built; the first is left to its own keep-alive",
+          error,
+        );
+      },
+    );
+    return {
+      release: () => {
+        if (released) return;
+        released = true;
+        offStatus?.();
+        // A second still being built is let go the moment it exists (above).
+        if (built !== undefined) letGo(built);
+      },
+    };
+  };
+
+  const trySecondConnection = (): Promise<SecondConnectionVerdict> => {
+    if (secondAttempt !== undefined) return secondAttempt;
     const first = dial;
     const ws = first?.socket;
     if (
@@ -592,118 +664,29 @@ export async function websocketLink(
       // Nothing current to keep or drop: the first has already ended.
       return Promise.resolve("ended");
     }
-    const letGo = (link: WebsocketLink): void => {
-      link.dispose().catch((error: unknown) => {
-        console.error(
-          "websocketLink: the second connection did not dispose cleanly",
-          error,
-        );
-      });
-    };
-    return new Promise<SecondConnectionVerdict>((resolve) => {
-      let settled = false;
-      let second: WebsocketLink | undefined;
-      const detach: (() => void)[] = [];
-      const settle = (verdict: SecondConnectionVerdict): void => {
-        if (settled) return;
-        settled = true;
-        endSecondAttempt = undefined;
-        for (const off of detach) off();
-        // Always let the second go — on every verdict. A second still being
-        // built is let go the moment it exists (below).
-        if (second !== undefined) letGo(second);
-        resolve(verdict);
-      };
-      endSecondAttempt = () => settle("ended");
-
-      // The first ends some other way: its own close, its keep-alive, a
-      // caller's `forceReconnect`.
-      const onFirstClose = (): void => settle("ended");
-      ws.addEventListener("close", onFirstClose, { once: true });
-      detach.push(() => ws.removeEventListener("close", onFirstClose));
-      // The first speaks: it was slow, not dead.
-      const onFirstMessage = (): void => settle("spoke");
-      ws.addEventListener("message", onFirstMessage);
-      detach.push(() => ws.removeEventListener("message", onFirstMessage));
-
-      // The second was answered. Sever the first only if it is still the
-      // current dial. Anything the first received since the attempt began has
-      // already settled it as "spoke" (its `message` listener above).
-      const answered = (): void => {
-        if (settled) return;
-        if (dial !== first || ws.readyState > WS_OPEN) {
-          settle("ended");
-          return;
-        }
-        // Settled BEFORE the sever: the sever fires the first's `close`, which
-        // would otherwise read as "ended some other way".
-        settle("replaced");
-        severCurrentSocket();
-      };
-
-      void websocketLink({
-        group: opts.group,
-        url: opts.url,
-        isTerminalClose: opts.isTerminalClose,
-        connect: opts.connect,
-      }).then(
-        (built) => {
-          second = built;
-          if (settled) {
-            letGo(built);
-            return;
-          }
-          // One question per open. A transport failure is no answer: the
-          // second link redials by itself, and is asked again on its next open.
-          const ask = (): void => {
-            void Effect.runPromiseExit(
-              built.dispatch.unary(livenessTag, {}),
-            ).then((exit) => {
-              if (Exit.isFailure(exit)) {
-                const failure = Cause.findError(exit.cause);
-                if (
-                  Result.isSuccess(failure) &&
-                  isRpcClientError(failure.success)
-                ) {
-                  return;
-                }
-              }
-              answered();
-            });
-          };
-          // A second link the server RETIRES (the stale-tab close) has been
-          // answered too: the ordinary redial then meets the same close and
-          // retires this wire.
-          detach.push(
-            built.wire.onStatus((next) => {
-              if (next === "open") ask();
-              else if (next === "retired") answered();
-            }),
-          );
-          if (built.wire.status() === "open") ask();
-          else if (built.wire.status() === "retired") answered();
+    const attempt = trySecondConnectionWith({
+      first: {
+        onClose: (fn) => {
+          ws.addEventListener("close", fn, { once: true });
+          return () => ws.removeEventListener("close", fn);
         },
-        (error: unknown) => {
-          // Building a second link over the options this one was built from
-          // cannot fail short of a broken runtime. Say so; the first socket's
-          // own keep-alive still decides.
-          console.error(
-            "websocketLink: the second connection could not be built; the first is left to its own keep-alive",
-            error,
-          );
+        onMessage: (fn) => {
+          ws.addEventListener("message", fn);
+          return () => ws.removeEventListener("message", fn);
         },
-      );
+        isCurrent: () => dial === first && ws.readyState <= WS_OPEN,
+      },
+      sever: severCurrentSocket,
+      openAndAsk,
     });
-  };
-
-  const trySecondConnection = (): Promise<SecondConnectionVerdict> => {
-    if (secondAttempt !== undefined) return secondAttempt;
-    const attempt = runSecondConnection();
-    secondAttempt = attempt;
-    void attempt.then(() => {
-      if (secondAttempt === attempt) secondAttempt = undefined;
+    secondAttempt = attempt.verdict;
+    endSecondAttempt = attempt.end;
+    void attempt.verdict.then(() => {
+      if (secondAttempt !== attempt.verdict) return;
+      secondAttempt = undefined;
+      endSecondAttempt = undefined;
     });
-    return attempt;
+    return attempt.verdict;
   };
 
   return {
