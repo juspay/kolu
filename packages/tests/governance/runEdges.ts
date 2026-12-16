@@ -386,9 +386,14 @@ export const RUN_EDGE_ALLOWLIST: readonly RunEdge[] = [
     why: "the zero-transport test dispatcher: a unary call to a Promise, a fork for a stream subscription, that fiber's interrupt-on-stop, and a first-frame read — the Effect plumbing every handler unit test would otherwise repeat, held once and NOT exported from the package",
   },
   {
+    path: "packages/surface/src/links/servedSocket.testlib.ts",
+    sites: 2,
+    why: "the served-socket harness: build each dialled socket's server-side `RpcServer` into its own `Scope`, and close those scopes at `dispose()` — every caller is a vitest `it` body, the harness's own Promise boundary. A `.testlib.ts` and not a `.test.ts` because two suites need it (`socketRedialLaws.test.ts` and the tab's second-connection tests in `solid/secondConnection.test.ts`); the alternative is the same harness copied into both, where this scan cannot see it",
+  },
+  {
     path: "packages/surface/src/links/websocket.ts",
-    sites: 1,
-    why: "constructing the browser leg's reconnecting WebSocket — the link factory is a Promise-returning constructor its non-Effect callers await",
+    sites: 2,
+    why: "constructing the browser leg's reconnecting WebSocket — the link factory is a Promise-returning constructor its non-Effect callers await — and asking a SECOND connection its one liveness question (`trySecondConnection`): the verdict is a Promise by the `WatchableWire` contract, whose watchdog callers are timer-shaped, so the answer is read at that edge",
   },
   {
     path: "packages/surface/src/links/wire.ts",

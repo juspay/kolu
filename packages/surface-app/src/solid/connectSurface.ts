@@ -112,7 +112,7 @@ export interface ConnectSurfaceOptions<S extends SurfaceSpec>
  *  still creates it (`createProcessIdEcho()`) and passes it IN. */
 export interface SurfaceConnection<S extends SurfaceSpec> {
   /** The wire this connection rides — `{ dispatch, wire, dispose }`. Read
-   *  `link.wire` for the status stream / `forceReconnect`; `link.dispatch` is the
+   *  `link.wire` for the status stream / `trySecondConnection` / `forceReconnect`; `link.dispatch` is the
    *  branded seam the client is built over. (Was `ws: PartySocket`.) */
   link: WebsocketLink;
   /** The reactive surface client. `.cells` / `.collections` / `.streams` are

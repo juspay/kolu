@@ -106,7 +106,6 @@ describe("#1908 — a permanently silent provision reaches `failed`, bounded", (
         localEnv: {},
       }),
       initialConnection: "probing",
-      liveness: false,
       log: silentLogger,
     });
 
@@ -136,7 +135,6 @@ describe("#1908 — a permanently silent provision reaches `failed`, bounded", (
     const session = makeSession({
       connectOnce,
       initialConnection: "probing",
-      liveness: false,
       reconnectDelayMs: 1,
       log: silentLogger,
     });
@@ -191,7 +189,6 @@ describe("#1908 — a permanently silent provision reaches `failed`, bounded", (
     const session = makeSession({
       connectOnce,
       initialConnection: "probing",
-      liveness: false,
       reconnectDelayMs: 1,
       log: silentLogger,
     });

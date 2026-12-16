@@ -36,7 +36,6 @@ describe("admit handshake watchdog (S9 parity)", () => {
       return Promise.resolve({
         client: {},
         closed: new Promise<never>(() => {}),
-        isAlive: () => Promise.resolve(),
         teardown,
       });
     };
@@ -78,7 +77,6 @@ describe("admit handshake watchdog (S9 parity)", () => {
       return Promise.resolve({
         client: {},
         closed: new Promise<never>(() => {}),
-        isAlive: () => Promise.resolve(),
         teardown,
       });
     };
@@ -123,7 +121,6 @@ describe("admit handshake watchdog (S9 parity)", () => {
       return Promise.resolve({
         client: {},
         closed,
-        isAlive: () => Promise.resolve(),
         teardown: () => resolveClosed({ kind: "endpoint-down" }),
       });
     };
@@ -184,7 +181,6 @@ describe("admit handshake watchdog (S9 parity)", () => {
       Promise.resolve({
         client: {},
         closed: new Promise<never>(() => {}),
-        isAlive: () => Promise.resolve(),
         teardown: vi.fn(),
       });
     const admit = () => Promise.resolve({ kind: "adopt" as const });

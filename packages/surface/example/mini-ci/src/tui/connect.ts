@@ -2,7 +2,7 @@
  * Connect the TUI to the runner via `makeSession` + `sshConnector`.
  * Surface Remote selects `mini-ci-runner` from the wrapper-baked source,
  * provisions and roots it on the target, and runs it over ssh stdio. The
- * session owns reconnect, watchdog, and connection state. The closure bundles the
+ * session owns reconnect, the connect watchdog, and connection state. The closure bundles the
  * workspace (`surfaceExampleBase`), so the runner's `pnpm --filter …` CI
  * tasks run against it on whatever host it lands on.
  *

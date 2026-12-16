@@ -9,13 +9,13 @@
  * was alive), and the liveness probe still answered — so the host showed
  * connected and served nothing until an operator removed and re-added it.
  *
- * Now the link ENDS on the bad line (`@kolu/surface`'s `links/undecodableFrames.ts`), so
- * the session's own liveness probe meets a dead transport, force-cycles the
- * child, and the re-serve folds the agent's CURRENT state from the fresh link.
- * Measured here end to end, with the real pieces: `makeSession` +
- * `sshConnector` (over a mocked `spawn`, as `liveness.test.ts` does), a real
- * stdio link to a real served surface, `reServeSurface`, and a downstream
- * face. Fake timers drive the session's watchdog; the link bytes are real.
+ * Now the link ENDS on the bad line (`@kolu/surface`'s `links/undecodableFrames.ts`)
+ * and says so; the connector resolves `closed` with that end (`link-ended`) and
+ * kills the child, and the re-serve folds the agent's CURRENT state from the
+ * fresh link. Measured here end to end, with the real pieces: `makeSession` +
+ * `sshConnector` (over a mocked `spawn`, as `connectedLinkEnd.test.ts` does), a
+ * real stdio link to a real served surface, `reServeSurface`, and a downstream
+ * face. Fake timers drive the session's backoff; the link bytes are real.
  */
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
@@ -187,7 +187,7 @@ describe("a malformed line mid-session (review: no half-alive host)", () => {
     expect(corruptNext).toBe(false);
     await write;
 
-    // Within one watchdog cycle the session meets the dead link, cycles the
+    // The connection closes on the link's own end, the session redials the
     // child, and the re-serve folds the agent's current value. No remove/add.
     await vi.advanceTimersByTimeAsync(30_000);
     expect(spawn).toHaveBeenCalledTimes(2);
