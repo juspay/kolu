@@ -59,7 +59,6 @@ function harness() {
       resolveDial?.({
         client: {},
         closed,
-        isAlive: () => Promise.resolve(),
         teardown: () => settleClosed?.({ kind: "exit", code: 0, signal: null }),
       });
     },
@@ -81,7 +80,6 @@ describe("ssh session phase sequence (probing)", () => {
     const session = makeSession<unknown, SshProv>({
       connectOnce: h.connectOnce,
       initialConnection: "probing",
-      liveness: false,
       log: silentLogger,
     });
     const phases: string[] = [];
@@ -111,7 +109,6 @@ describe("ssh session phase sequence (probing)", () => {
     const session = makeSession<unknown, SshProv>({
       connectOnce: h.connectOnce,
       initialConnection: "probing",
-      liveness: false,
       log: silentLogger,
     });
     const phases: string[] = [];
@@ -166,7 +163,6 @@ describe("episode clock spans the CAMPAIGN, not the dial (#1908 D3/R7)", () => {
     const session = makeSession<unknown, SshProv>({
       connectOnce: h.connectOnce,
       initialConnection: "probing",
-      liveness: false,
       log: silentLogger,
     });
     const latest = snapOf(session);
@@ -193,7 +189,6 @@ describe("episode clock spans the CAMPAIGN, not the dial (#1908 D3/R7)", () => {
     const session = makeSession<unknown, SshProv>({
       connectOnce: h.connectOnce,
       initialConnection: "probing",
-      liveness: false,
       reconnectDelayMs: 10,
       log: silentLogger,
     });
@@ -228,7 +223,6 @@ describe("episode clock spans the CAMPAIGN, not the dial (#1908 D3/R7)", () => {
     const session = makeSession<unknown, SshProv>({
       connectOnce: h.connectOnce,
       initialConnection: "probing",
-      liveness: false,
       reconnectDelayMs: 10,
       log: silentLogger,
     });

@@ -597,6 +597,10 @@ export function ensureRemotePadiBinding(
     const processExit = conn.closed.then((info) => {
       if (info.kind !== "exit") {
         // Keep the oracle unsettled so awaitExit only resolves on ceiling abort.
+        // That includes `link-ended`: the link ended itself (its keep-alive went
+        // unanswered, or a line was not a frame), which says nothing about
+        // whether the far process exited — and the `exit` the teardown causes
+        // next is dropped, because `closed` settles once.
         return new Promise<void>(() => {});
       }
     });

@@ -203,7 +203,7 @@ export function createServerLifecycle<
 >(opts: {
   /** The wire the lifecycle observes — `createSurfaceSocket(...).link.wire`. It
    *  reads the status stream (open/closed/retired) and, when it owns the
-   *  watchdog (below), calls `forceReconnect()` on a silently half-open wire. */
+   *  watchdog (below), calls `trySecondConnection()` on a missed probe. */
   wire: WatchableWire;
   /** The identity round-trip. An `Effect`, because a surface member call is one
    *  `probeSurfaceIdentity(client.rpc)` (`@kolu/surface/identity`) builds it and
@@ -220,8 +220,9 @@ export function createServerLifecycle<
    *  documented at the heartbeat site. */
   livenessProbe?: () => Effect.Effect<unknown, unknown>;
   /** Disable or tune the built-in liveness heartbeat (default ON). The watchdog
-   *  probes `livenessProbe` (the reserved `system.live`) on an interval and forces
-   *  `wire.forceReconnect()` on a silently half-open wire. Pass `false` only if you wire
+   *  probes `livenessProbe` (the reserved `system.live`) on an interval and, on a
+   *  missed probe, calls `wire.trySecondConnection()` — the wire tries another
+   *  connection before it drops this one. Pass `false` only if you wire
    *  your own `createHeartbeat`; pass an object to tune its `intervalMs` /
    *  `timeoutMs` / `onStale`. The same {@link HeartbeatConfig} knob `connectSurface`
    *  accepts (a `heartbeat.probe` override here wins over `livenessProbe`). */
@@ -325,14 +326,16 @@ export function createServerLifecycle<
   // hold an already-open wire.)
   if (opts.wire.status() === "open") onOpen();
   // The lifecycle OWNS this wire's observation, so it also owns its LIVENESS: a
-  // default-on heartbeat probes `livenessProbe` on an interval and forces
-  // `wire.forceReconnect()` on a SILENTLY half-open socket (laptop sleep / Wi-Fi
+  // default-on heartbeat probes `livenessProbe` on an interval and, on a missed
+  // probe, has the wire try a second connection (`wire.trySecondConnection()`),
+  // which severs a SILENTLY half-open socket (laptop sleep / Wi-Fi
   // roam / NAT idle-eviction — TCP dead with no FIN/RST, so no status change ever
   // fires and the lifecycle alone would never notice; every stream hangs). This
   // folds in the watchdog that used to be a SECOND hand-wired `createHeartbeat`
   // beside every `createServerLifecycle` call (kolu's `rpc.ts`, the provider's
   // turnkey branch) — so deriving a lifecycle can no longer leave the wire
-  // without one. A missed probe just warns and reconnects (a routine recovery).
+  // without one. A missed probe just warns and starts the second-connection
+  // test; a slow server keeps its connection.
   //
   // The watchdog's job (is the link answering AT ALL?) is independent of the
   // lifecycle's job (WHICH process is on the other end?), so it does NOT reuse the

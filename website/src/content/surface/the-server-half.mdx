@@ -103,7 +103,7 @@ agent respawns. The pump loops over those clients, and the session decides when
 there is a new one.
 
 The split is deliberate. The session is the transport-agnostic part: reconnect,
-backoff, give-up and the liveness watchdog. The pump is the surface-shaped part,
+backoff and give-up. The pump is the surface-shaped part,
 folding these frames into those stores. Swap ssh for a unix socket and the pump
 does not notice.
 
@@ -133,6 +133,10 @@ misleads you in a different way each time.
   verdict is read off the exit code. The shells word the message three different
   ways (bash, dash and fish), so matching the prose would only add ways to miss
   it.
+- A connected peer that is slow to answer is not a verdict at all. A host under
+  load can miss one question and serve the next, so the session asks none. The
+  link ends when a party that knows says so: the process exits, ssh gives up on
+  the host, or the link hears nothing for a minute.
 
 One bound is deliberately not yours to set. The backstop that cycles a campaign
 gone quiet has to stay above the connector's longest per-step budget, so the

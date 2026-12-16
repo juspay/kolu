@@ -30,7 +30,7 @@ describe("createServerLifecycle — default-on liveness heartbeat", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it("forces wire.forceReconnect() on a half-open wire — the watchdog is on by default", () => {
+  it("tries a second connection on a half-open wire — the watchdog is on by default", () => {
     const w = fakeWire("open"); // open, so the heartbeat tick probes
     createRoot((dispose) => {
       // A probe that never settles ⇒ the wire is silently half-open.
@@ -39,16 +39,17 @@ describe("createServerLifecycle — default-on liveness heartbeat", () => {
         probe: () => Effect.never as Effect.Effect<{ processId: string }>,
       });
       // One interval (default 15s) arms the probe; one timeout (default 10s)
-      // with no answer declares it half-open and forces a reconnect.
+      // with no answer starts the second-connection test; nothing is dropped.
       vi.advanceTimersByTime(15_000);
-      expect(w.reconnects()).toBe(0);
+      expect(w.secondConnections()).toBe(0);
       vi.advanceTimersByTime(10_000);
-      expect(w.reconnects()).toBe(1);
+      expect(w.secondConnections()).toBe(1);
+      expect(w.reconnects()).toBe(0);
       dispose();
     });
   });
 
-  it("`heartbeat: false` opts out — no watchdog, no reconnect", () => {
+  it("`heartbeat: false` opts out — no watchdog, no second connection", () => {
     const w = fakeWire("open");
     createRoot((dispose) => {
       createServerLifecycle({
@@ -57,12 +58,12 @@ describe("createServerLifecycle — default-on liveness heartbeat", () => {
         heartbeat: false,
       });
       vi.advanceTimersByTime(60_000);
-      expect(w.reconnects()).toBe(0);
+      expect(w.secondConnections()).toBe(0);
       dispose();
     });
   });
 
-  it("dispose() stops the heartbeat so a late probe can't reconnect", () => {
+  it("dispose() stops the heartbeat so a late probe can't try a second connection", () => {
     const w = fakeWire("open");
     createRoot((dispose) => {
       createServerLifecycle({
@@ -72,7 +73,7 @@ describe("createServerLifecycle — default-on liveness heartbeat", () => {
       vi.advanceTimersByTime(15_000); // arm a probe
       dispose(); // tears down the lifecycle AND its heartbeat
       vi.advanceTimersByTime(60_000);
-      expect(w.reconnects()).toBe(0);
+      expect(w.secondConnections()).toBe(0);
     });
   });
 });

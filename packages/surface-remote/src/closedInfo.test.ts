@@ -16,6 +16,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type ClosedInfo,
+  classifyClosed,
   type ConnectContext,
   type Connection,
   type DownSessionState,
@@ -59,7 +60,6 @@ function drivableConnector(): {
       return Promise.resolve({
         client: {},
         closed,
-        isAlive: () => Promise.resolve(),
         teardown: () => {},
       });
     },
@@ -115,6 +115,29 @@ describe("ClosedInfo non-exit transport deaths", () => {
     expect(d.error).toMatch(/ssh transport connection failed/i);
 
     session.destroy();
+  });
+});
+
+describe("link-ended — the link ended itself", () => {
+  it("is a network fault on a live link, and a remote one before the session connected", () => {
+    const ended: ClosedInfo = {
+      kind: "link-ended",
+      death: "keepAliveUnanswered",
+    };
+    expect(classifyClosed(ended, true).cause).toBe("network");
+    expect(classifyClosed(ended, false).cause).toBe("remote");
+    // The sentence names the keep-alive and its window, not a process exit.
+    expect(classifyClosed(ended, true).reason).toMatch(/60s/);
+    expect(classifyClosed(ended, true).reason).not.toMatch(/exit/);
+  });
+
+  it("an undecodable frame says so", () => {
+    const { reason, cause } = classifyClosed(
+      { kind: "link-ended", death: "undecodableFrame" },
+      true,
+    );
+    expect(cause).toBe("network");
+    expect(reason).toMatch(/not a protocol frame/);
   });
 });
 

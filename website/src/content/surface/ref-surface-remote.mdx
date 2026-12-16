@@ -23,7 +23,7 @@ A session is the reconnect appliance. `makeSession` is the transport-agnostic lo
 
 | Export | Subpath | What it is |
 | --- | --- | --- |
-| [`makeSession(opts)`](#makesessionopts) | `.` | The reconnect, backoff, give-up and watchdog loop. |
+| [`makeSession(opts)`](#makesessionopts) | `.` | The reconnect, backoff and give-up loop. |
 | [`sshConnector<S>(opts)`](#sshconnectorsopts) | `.` | The ssh `Connector`: provisions the agent on a host and dials it. |
 | [`SshKeepalive` / `sshKeepalive(intervalS, countMax)`](#sshkeepalive--sshkeepaliveintervals-countmax) | `.` | The ssh dead-peer policy for a dial. |
 | [`sshDialOpts(keepalive)`](#sshdialoptskeepalive) | `.` | The ssh options to use when you build your own ssh command. |
@@ -47,10 +47,10 @@ A session is the reconnect appliance. `makeSession` is the transport-agnostic lo
 
 ### `makeSession(opts)`
 
-The reconnect loop. It handles backoff, giving up and the liveness watchdog, and returns a `Session<AgentClient, Prov>`.
+The reconnect loop. It handles backoff and giving up, and returns a `Session<AgentClient, Prov>`.
 
 - It owns no transport. You supply `connectOnce`, usually a connector from this section.
-- Its watchdog and timers are described under [Lifecycle invariants](#lifecycle-invariants).
+- It asks a connected link no liveness question. What ends a connected link, and the session's timers, are described under [Lifecycle invariants](#lifecycle-invariants).
 
 ### `sshConnector<S>(opts)`
 
@@ -112,18 +112,18 @@ After the spawn, `sshConnector` awaits the agent's readiness banner (`awaitStdio
 
 - `sshKeepalive(intervalS, countMax)` is the only way to make one. An out-of-range policy throws at the call you wrote, and it is never clamped.
 - The policy reaches every ssh the dial spawns: the arch probe, the cache prefetch, the warm validity check, the GC-root pin, the closure ship, the `NIX_SSHOPTS` that the remote-store `nix build` forks its own ssh with, and the agent command.
-- `dialAgentOnce` takes the same option and forwards it. Its `liveness` option is forwarded to `MakeSessionOptions.liveness`. That is a separate passthrough, not the other half of `keepalive`.
+- `dialAgentOnce` takes the same option and forwards it.
 - The cost is symmetric: a dead host keeps a long-keepalive dial parked for the same window before the loop retries.
 
 #### What `keepalive` does not bound
 
-`keepalive` only answers how long ssh may get no answer before it declares the transport dead. It is not a survival budget for the work riding that ssh. It is one of four independent bounds on how long a link may be silent:
+`keepalive` only answers how long ssh may get no answer before it declares the transport dead. It is not a survival budget for the work riding that ssh. It is one of three independent bounds on how long a link may be silent:
 
-- On a `connected` link, the session's heartbeat decides first (about 25s at its defaults), then `keepalive` (30s by default).
-- The link's own keep-alive is a backstop above both. It ends a link that has received nothing for 60s, so 60–65s. A policy raised past it is inert on a connected link.
+- On a `connected` link, `keepalive` decides first (30s by default) when the host leaves the network.
+- The link's own keep-alive is a backstop above it. It ends a link that has received nothing for 60s, so 60–65s, and the connector closes the connection on that end. A policy raised past it is inert on a connected link.
 - During `provisioning`, a separate per-step child-lifetime budget bounds the tolerance you request. It is a 30s deadline for a quick probe, an escalating 120s→960s allowance for a required build, and a flat 600s for a speculative copy. ssh keepalives never reset it, since they are protocol traffic and produce no child stdout.
 
-The full breakdown of the four bounds is the `keepalive` option's doc comment on `SshConnectorOptions` (`packages/surface-remote/src/sshConnector.ts`). `packages/surface-remote/src/keepaliveOrdering.test.ts` pins its figures against arithmetic. The doc comment is authoritative: if this page and it disagree, it is the one to correct.
+The full breakdown of the three bounds is the `keepalive` option's doc comment on `SshConnectorOptions` (`packages/surface-remote/src/sshConnector.ts`). `packages/surface-remote/src/keepaliveOrdering.test.ts` pins its figures against arithmetic. The doc comment is authoritative: if this page and it disagree, it is the one to correct.
 
 ### `sshDialOpts(keepalive)`
 
@@ -253,7 +253,23 @@ Whether a Nix system tuple names macOS (`*-darwin`). `closureRoute` and closure 
 
 The transport seam. A `Connector` dials once and returns a `Connection`, or rejects with a classified `ConnectError`. Write your own for a non-ssh transport.
 
-- A `Connection` may carry an optional `processAlive` same-box life-oracle. A local or stdio arm supplies it, and ssh omits it. See the liveness watchdog under [Lifecycle invariants](#lifecycle-invariants).
+- A `Connection` is `{ client, dispatch?, closed, teardown }`. Its `closed` resolves once, with a `ClosedInfo`, when the attempt's link dies. It is the only way a connected link ends without a caller asking.
+- A caller that wants a round trip of its own asks `surfaceLiveProbe(conn.client)`. The session never asks one.
+
+`ClosedInfo` is a closed union over the ways a transport dies:
+
+| Arm | What happened | Cause |
+| --- | --- | --- |
+| `{ kind: "exit", code, signal }` | The child process exited, or was killed by a signal. | `network` if it was connected, else `remote`. |
+| `{ kind: "transport-failed" }` | ssh itself failed: its own exit 255, with its reason on stderr. | `network`. |
+| `{ kind: "endpoint-down" }` | An endpoint link died with no process behind it. | `network` if it was connected, else `remote`. |
+| `{ kind: "spawn-error", message }` | The transport could not start. | `remote`. |
+| `{ kind: "link-ended", death }` | The link ended itself: `keepAliveUnanswered` or `undecodableFrame`. | `network` if it was connected, else `remote`. |
+
+- `classifyClosed(info, wasConnected)` is the one place a `ClosedInfo` becomes a `(reason, cause)` pair. A connector that must reach the same verdict before it has a `Connection` calls it too.
+- `sshConnector` and `unixSocketConnector` resolve `link-ended` from the link's `onSelfEnd` report, first cause wins, and then tear their transport down, so no ssh child is left behind.
+- A connector you write over `stdioLink` or `socketDuplexLink` has the same duty: pass `onSelfEnd`, resolve `closed` with `link-ended` from it, and tear down once `closed` says so. The report can arrive before the link's builder returns. Nothing else notices a link that ended while its process stayed up, so without it the session sits `connected` over a dead link.
+- A `link-ended` close comes first when the keep-alive ends a link. The `exit` that follows the teardown is dropped, so code waiting for `kind === "exit"` must also accept `link-ended`.
 - `ConnectError` takes a fourth, optional `anomaly: unknown` (default `null`). It is the app's own typed verdict for the failure, carried opaquely from the connector that classified it to the binder that renders it.
 - A binder therefore never parses `message` to tell "this daemon speaks a previous protocol epoch" from "this host is down".
 
@@ -305,7 +321,7 @@ Two channels, with two levels. `log` is chatter (reconnects, link ends), so filt
 - That rejection reaches `reServeSurface`'s `done`, where the consumer's policy lives. kolu-server exits for the default host and retires a guest. The reconnect loop still owns the case it is for, a link that ended cleanly.
 - A mirror may also end while the link is still alive, when every subscription has settled and the far end closed its streams. No spawn is coming, so the wait for the next client would park forever serving nothing.
 - Each mirror end therefore races that wait against the framework-reserved `system/live` round-trip on the client that just ended. A far end that still answers ends the pump, and its `done` resolves.
-- A dead transport, or a probe that never answers, leaves the ordinary reconnect wait in charge. The session's own liveness watchdog owns the half-open case.
+- A dead transport, or a probe that never answers, leaves the ordinary reconnect wait in charge. A silent link reaches `closed` through its own end (`link-ended`), and the session redials.
 
 ### `SurfaceSink` / `makeSink`
 
@@ -565,7 +581,7 @@ What a session guarantees about its own state, its children and its retries, and
 | [`resolveHostNix(host, opts)` → `Promise<HostNix>`](#resolvehostnixhost-opts--promisehostnix) | `.` | The one-round-trip host probe every dial opens with. |
 | [`deliverClosure(opts)` → `Promise<DeliverClosureResult>`](#deliverclosureopts--promisedeliverclosureresult) | `.` | Get one exact store path into a host's store and root it. |
 | [`pullClosure(opts)` → `Promise<PullClosureResult>`](#pullclosureopts--promisepullclosureresult) | `.` | Have the host pull a published path straight from a cache. |
-| [The liveness watchdog](#the-liveness-watchdog) | `.` | What a silent connected link means, per arm. |
+| [What ends a connected link](#what-ends-a-connected-link) | `.` | The parties that end a connected link, per arm. |
 | [State progression](#state-progression) | `.` | The phase order, and the backoff on a drop. |
 | [A mirror never fabricates a value](#a-mirror-never-fabricates-a-value) | `.` | Why a mirrored cell serves nothing before its first fold. |
 
@@ -887,19 +903,18 @@ Every step runs at the target, over ssh for a remote host and directly for `loca
 | `{ ok: false; kind: "uncopied"; reason }` | The host's copy from the cache did not land: not in the cache, no egress, or silent past the copy bound. A miss, like every speculative copy. `reason` is Nix's words verbatim. |
 | `{ ok: false; kind: "failed" }` plus `ProvisionResult`'s failure shape | A dropped ssh (`cause: "network"`), an abort, or a failed root commit (`terminal` once its budget is spent). |
 
-### The liveness watchdog
+### What ends a connected link
 
-Default-on. While `connected`, the session probes the reserved `system.live` round-trip on an interval. A rejection still counts as alive, because the round-trip completed. Opt out with `liveness: false`.
+A connected link ends when, and only when, its connection's `closed` resolves, or a caller asks (`recheck`, `reconnect`, `renew`, `destroy`, release). The session asks the link no liveness question, so a peer that is alive but slow to answer keeps its link.
 
-What a timeout does depends on the arm's structure, through the optional `Connection.processAlive` same-box oracle:
-
-| Arm | On a timeout |
-| --- | --- |
-| Remote (ssh, no oracle) | Reads silence as death and force-cycles the child, because the network can die silently. |
-| Local (endpoint or stdio, with `processAlive`) | Consults the same-box process table. Process gone: force-cycle now. Process alive: the link is merely slow under load, so it keeps probing. |
-
-- Link teardown cannot restart that same-box process, so an arbitrary heartbeat-silence ceiling would neither distinguish load from deadlock nor heal a deadlocked daemon.
-- This is arm structure, not a knob.
+| Arm | What resolves `closed` | How soon |
+| --- | --- | --- |
+| ssh, the far process exits or the host reboots | The pipe closes and the ssh child exits (`exit`). | At once. |
+| ssh, the host leaves the network silently | ssh's own dead-peer check gives up (`transport-failed`). | 30–40s at `DEFAULT_SSH_KEEPALIVE`. |
+| ssh, the peer is up but sends nothing | The link's keep-alive ends the link, and the connector kills the child (`link-ended`). | 60–65s after the last frame. |
+| unix socket, the daemon exits | The socket closes (`endpoint-down`). | At once. |
+| unix socket, the daemon is up but sends nothing | The link's keep-alive ends the link and destroys the socket (`link-ended`). | 60–65s after the last frame. |
+| Any arm, a line that is not a frame | The link ends itself (`link-ended`, `undecodableFrame`). | At once. |
 
 ### State progression
 
