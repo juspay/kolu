@@ -17,8 +17,8 @@ import type { Rpc, RpcGroup } from "effect/rpc";
 import type { SurfaceDispatch } from "@kolu/surface/link";
 import { socketDuplexLink } from "@kolu/surface/links/stdio";
 import type { WireLink } from "@kolu/surface/links/wire";
+import { closedOnce } from "./closedOnce";
 import {
-  type ClosedInfo,
   ConnectError,
   type Connection,
   type Connector,
@@ -140,10 +140,7 @@ export function unixSocketConnector<Client>(
     // returns, so a socket that dies between the link opening and the session
     // awaiting `closed` is still observed. It RESOLVES (never rejects): a dead
     // endpoint is a fact the loop acts on, not an exception it has to catch.
-    let settle!: (info: ClosedInfo) => void;
-    const closed = new Promise<ClosedInfo>((resolve) => {
-      settle = resolve;
-    });
+    const { closed, settle } = closedOnce();
     socket.once("close", () => settle({ kind: "endpoint-down" }));
 
     // The socket is BOTH halves, which is what keeps its `close` event

@@ -32,6 +32,7 @@ import {
 } from "./host";
 import { DEFAULT_SSH_KEEPALIVE, type SshKeepalive } from "./keepalive";
 import { type ResolveSystemOptions, resolveHostNix } from "./arch";
+import { closedOnce } from "./closedOnce";
 import {
   type AgentResolutionContext,
   type ResolvedAgent,
@@ -442,18 +443,9 @@ export function sshConnector<S extends SurfaceSpec>(
 
     // One `closed` per connection: the child's `exit` (a link/agent death — the loop
     // classifies it by `wasConnected`/kind) or `error` (the transport couldn't even
-    // spawn — a local/config fault the loop reads as bounded `"remote"`). `settle`
-    // fires it at most once.
-    let onClosed!: (info: ClosedInfo) => void;
-    const closed = new Promise<ClosedInfo>((resolve) => {
-      onClosed = resolve;
-    });
-    let settled = false;
-    const settle = (info: ClosedInfo): void => {
-      if (settled) return;
-      settled = true;
-      onClosed(info);
-    };
+    // spawn — a local/config fault the loop reads as bounded `"remote"`) — or the
+    // link's own end. First cause wins.
+    const { closed, settle } = closedOnce();
     // A REMOTE dial went through ssh; localhost ran the binary directly (no ssh).
     // Classified here, at the CONNECTOR (see `sshClosedInfo`), rather than
     // leaking a magic `code === 255` into the transport-agnostic session loop.
