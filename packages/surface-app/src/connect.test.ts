@@ -29,7 +29,7 @@ import { FRAME_TOO_LARGE_CLOSE_CODE } from "@kolu/surface/frame-limit";
 import { RPC_PING_FATAL_SILENCE_MS } from "@kolu/surface/keepAlive";
 import { STALE_PROCESS_CLOSE_CODE } from "./index";
 import {
-  DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS,
+  SERVER_HEARTBEAT_INTERVAL_MS,
   SERVER_TAB_SILENCE_LIMIT_MS,
 } from "./server";
 
@@ -46,7 +46,7 @@ describe("heartbeat timing — the tab has its say before the server lets it go"
     );
     // Twice the ping cadence fits inside the limit: a tab let go was pinged at
     // least twice, so a hidden tab's browser had two chances to pong.
-    expect(2 * DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS).toBeLessThanOrEqual(
+    expect(2 * SERVER_HEARTBEAT_INTERVAL_MS).toBeLessThanOrEqual(
       SERVER_TAB_SILENCE_LIMIT_MS,
     );
   });

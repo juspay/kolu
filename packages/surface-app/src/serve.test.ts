@@ -63,7 +63,7 @@ import {
   type SurfaceAppEvent,
 } from "./serve";
 import {
-  DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS,
+  SERVER_HEARTBEAT_INTERVAL_MS,
   SERVER_TAB_SILENCE_LIMIT_MS,
 } from "./server";
 
@@ -607,13 +607,13 @@ describe("serveSurfaceApp — the whole listener in one call", () => {
       await vi.waitFor(() => expect(events).toHaveLength(1));
 
       // Silent, but not yet past the limit: two sweeps, two pings, no reap.
-      vi.advanceTimersByTime(DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS);
-      vi.advanceTimersByTime(DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS);
-      expect(2 * DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS).toBeLessThanOrEqual(
+      vi.advanceTimersByTime(SERVER_HEARTBEAT_INTERVAL_MS);
+      vi.advanceTimersByTime(SERVER_HEARTBEAT_INTERVAL_MS);
+      expect(2 * SERVER_HEARTBEAT_INTERVAL_MS).toBeLessThanOrEqual(
         SERVER_TAB_SILENCE_LIMIT_MS,
       );
       // The first sweep past the limit lets it go.
-      vi.advanceTimersByTime(DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS);
+      vi.advanceTimersByTime(SERVER_HEARTBEAT_INTERVAL_MS);
 
       await vi.waitFor(() => expect(events).toHaveLength(2));
       expect(events[1]).toMatchObject({
@@ -653,7 +653,7 @@ describe("serveSurfaceApp — the whole listener in one call", () => {
       // Five sweeps — well past the limit — with a frame between each.
       for (let sweep = 0; sweep < 5; sweep += 1) {
         await roundTrip();
-        vi.advanceTimersByTime(DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS);
+        vi.advanceTimersByTime(SERVER_HEARTBEAT_INTERVAL_MS);
       }
       await roundTrip();
       expect(events).toHaveLength(1);

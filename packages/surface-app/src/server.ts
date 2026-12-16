@@ -687,11 +687,13 @@ export function gateStaleSocket(
   return false;
 }
 
-/** Default server heartbeat sweep cadence. Every sweep pings every open socket:
- *  a hidden tab's own timers are throttled by its browser, and the pong — which
- *  the browser itself sends — is how a quiet tab proves itself. The cadence
- *  decides nothing by itself; {@link SERVER_TAB_SILENCE_LIMIT_MS} does. */
-export const DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS = 30_000;
+/** The server heartbeat sweep cadence. Every sweep pings every open socket: a
+ *  hidden tab's own timers are throttled by its browser, and the pong — which
+ *  the browser itself sends — is how a quiet tab proves itself.
+ *  {@link SERVER_TAB_SILENCE_LIMIT_MS} decides whether a tab is let go; this
+ *  cadence decides when (the first sweep past the limit), and keeps a silent tab
+ *  asked at least twice inside it. So it is fixed, not a setting. */
+export const SERVER_HEARTBEAT_INTERVAL_MS = 30_000;
 
 /** How long an open socket may go with NOTHING received from it — no pong, no
  *  message — before the sweep lets it go. The tab's own last resort (its link's
@@ -813,13 +815,15 @@ export function heartbeatSweep<S extends HeartbeatableSocket>(
  *
  * Pass the server's accepted-socket population as `{ clients }` (a `ws`
  * `WebSocketServer` IS one structurally) so surface-app keeps its no-`ws`-dependency
- * stance. The interval is `unref`'d so the heartbeat never keeps the process alive
- * on its own. Returns `stop()` to clear the interval. `onReaped` is
- * {@link heartbeatSweep}'s, passed to every sweep.
+ * stance. The sweep runs every {@link SERVER_HEARTBEAT_INTERVAL_MS}, not a
+ * setting: the cadence decides when a silent tab is let go, and a tab must be
+ * asked at least twice inside the limit. The interval is `unref`'d so the
+ * heartbeat never keeps the process alive on its own. Returns `stop()` to clear
+ * the interval. `onReaped` is {@link heartbeatSweep}'s, passed to every sweep.
  */
 export function startWsHeartbeat<S extends HeartbeatableSocket>(
   server: { clients: Iterable<S> },
-  opts: { intervalMs?: number; onReaped?: (ws: S) => void } = {},
+  opts: { onReaped?: (ws: S) => void } = {},
 ): { register: (ws: S) => void; stop: () => void } {
   const lastHeard = new WeakMap<HeartbeatableSocket, number>();
   /** Call exactly once per accepted socket — it attaches `pong` and `message`
@@ -836,7 +840,7 @@ export function startWsHeartbeat<S extends HeartbeatableSocket>(
   const handle = setInterval(
     () =>
       heartbeatSweep(server.clients, lastHeard, { onReaped: opts.onReaped }),
-    opts.intervalMs ?? DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS,
+    SERVER_HEARTBEAT_INTERVAL_MS,
   );
   handle.unref?.();
   return { register, stop: () => clearInterval(handle) };
@@ -888,8 +892,6 @@ export function acceptSurfaceSocket<S extends HeartbeatableSocket>(opts: {
    *  `WebSocketServer` IS this structurally). Its socket type is the one
    *  `accept` takes and `onReaped` hands back. */
   server: { clients: Iterable<S> };
-  /** Heartbeat sweep cadence (defaults to `startWsHeartbeat`'s 30s). */
-  intervalMs?: number;
   /** Standing transport-error handler installed on every accepted socket by the
    *  stale gate (defaults to a loud `console.error`, like `gateStaleSocket`). The
    *  socket's upgrade `requestUrl` is passed alongside the error so a multi-host
@@ -912,7 +914,6 @@ export function acceptSurfaceSocket<S extends HeartbeatableSocket>(opts: {
   // the same per-host context `onError` and `onReject` carry.
   const enrolledAt = new WeakMap<S, URL>();
   const heartbeat = startWsHeartbeat(opts.server, {
-    intervalMs: opts.intervalMs,
     onReaped:
       onReaped &&
       ((ws) => {

@@ -748,11 +748,9 @@ export const serveSurfaceApp = <Svc = never, H extends string = never>(
     // The gate takes no id from here: it compares against this process's own
     // `surfaceProcessId()`, which is exactly what the reserved `system/identity`
     // member answers and so exactly what a reconnecting tab echoes back.
-    // No `intervalMs`: the sweep only asks; what lets a tab go is a silence
-    // limit derived from the tab's own last resort (`SERVER_TAB_SILENCE_LIMIT_MS`),
-    // and a tab is let go at the first sweep past it. A cadence a consumer
-    // guesses moves that moment for every tab, silently — the same class of
-    // number as the frame cap.
+    // What lets a tab go is a silence limit derived from the tab's own last
+    // resort (`SERVER_TAB_SILENCE_LIMIT_MS`), at the first sweep past it; the
+    // sweep cadence is fixed in `startWsHeartbeat` for that reason.
     const acceptor = acceptSurfaceSocket({
       server: sockets,
       onError: (error, url) => report({ _tag: "SocketError", error, url }),

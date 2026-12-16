@@ -497,7 +497,6 @@ These are the pieces a hand-built listener assembles when `serveSurfaceApp` does
 | Option | Effect |
 | --- | --- |
 | `server` | The WS server whose `clients` the reaper sweeps. Its socket type is the one `accept` takes and `onReaped` hands back |
-| `intervalMs` | The sweep cadence. Defaults to 30 s |
 | `onError(err, requestUrl)` | A transport error on an accepted socket. Defaults to a loud `console.error` |
 | `onReject(claimedPid, requestUrl)` | A stale tab the gate closed |
 | `onReaped(ws, requestUrl)` | The reaper terminated this socket: nothing was received from it for longer than `SERVER_TAB_SILENCE_LIMIT_MS` |
@@ -530,7 +529,7 @@ The server-side liveness reaper, and its one sweep. The server judges a tab on w
 
 | Constant | Value | Meaning |
 | --- | --- | --- |
-| `DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS` | 30 s | How often the sweep runs and pings every open socket. |
+| `SERVER_HEARTBEAT_INTERVAL_MS` | 30 s | How often the sweep runs and pings every open socket. Fixed, not a setting: it decides when a silent tab is let go. |
 | `SERVER_TAB_SILENCE_LIMIT_MS` | 65 s | How long an open socket may send nothing before it is let go. It equals `RPC_PING_FATAL_SILENCE_MS`. No option changes it. |
 
 - `register(ws)` stamps a socket heard from at enrolment, and again on every `pong` and every `message`. `HeartbeatableSocket.on` takes both events.

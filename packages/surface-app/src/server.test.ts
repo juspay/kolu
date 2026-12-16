@@ -861,6 +861,26 @@ describe("startWsHeartbeat — the interval-driven sweep (pretend clock)", () =>
     stop();
   });
 
+  it("S4: read before judging, through the real seam — a pong that lands between the sweep and its verdict saves the tab", () => {
+    const ws = fakeServerSocket();
+    const onReaped = vi.fn();
+    const { register, stop } = startWsHeartbeat(fakeServer(ws), { onReaped });
+    register(ws);
+    // One timer at a time: the sweeps at 30 s and 60 s (inside the limit), then
+    // the one at 90 s, past it.
+    vi.advanceTimersToNextTimer();
+    vi.advanceTimersToNextTimer();
+    vi.advanceTimersToNextTimer();
+    expect(ws.ping).toHaveBeenCalledTimes(3);
+    // The pong that was waiting to be read is read now — after the sweep, before
+    // the verdict.
+    ws.pong();
+    vi.advanceTimersToNextTimer(); // the verdict, after the reads already waiting
+    expect(ws.terminate).not.toHaveBeenCalled();
+    expect(onReaped).not.toHaveBeenCalled();
+    stop();
+  });
+
   it("stop() halts the sweeps", () => {
     const ws = fakeServerSocket();
     const { register, stop } = startWsHeartbeat(fakeServer(ws));
@@ -924,7 +944,6 @@ describe("acceptSurfaceSocket — the gate→enrol→dispatch acceptance seam", 
     const t = fakeAcceptable();
     const acceptor = acceptSurfaceSocket({
       server: { clients: new Set([t.ws]) },
-      intervalMs: 1000,
     });
     const onAccepted = vi.fn();
     acceptor.accept(t.ws, upgradeUrl(surfaceProcessId()), onAccepted);
@@ -932,7 +951,8 @@ describe("acceptSurfaceSocket — the gate→enrol→dispatch acceptance seam", 
     expect(onAccepted).toHaveBeenCalledTimes(1);
     // ...AND the socket was enrolled: the first sweep PINGS it (it's alive)
     // rather than terminating it — proof the accept path can't skip `register`.
-    vi.advanceTimersByTime(1000);
+    vi.advanceTimersByTime(30_000);
+    vi.advanceTimersByTime(1); // the verdict, after the reads already waiting
     expect(t.ping).toHaveBeenCalledTimes(1);
     expect(t.terminate).not.toHaveBeenCalled();
     acceptor.stop();
@@ -960,7 +980,6 @@ describe("acceptSurfaceSocket — the gate→enrol→dispatch acceptance seam", 
     const t = fakeAcceptable();
     const acceptor = acceptSurfaceSocket({
       server: { clients: new Set([t.ws]) },
-      intervalMs: 1000,
     });
     const onAccepted = vi.fn();
     // pid `dead-0` ≠ live `live-1` ⇒ stale.
@@ -971,7 +990,7 @@ describe("acceptSurfaceSocket — the gate→enrol→dispatch acceptance seam", 
     ]);
     // Never enrolled, so the reaper terminates it on the first sweep (it's a
     // closing zombie, not a live client).
-    vi.advanceTimersByTime(1000);
+    vi.advanceTimersByTime(30_000);
     vi.advanceTimersByTime(1); // the verdict, after the reads already waiting
     expect(t.terminate).toHaveBeenCalledTimes(1);
     expect(t.ping).not.toHaveBeenCalled();
@@ -982,11 +1001,10 @@ describe("acceptSurfaceSocket — the gate→enrol→dispatch acceptance seam", 
     const t = fakeAcceptable();
     const acceptor = acceptSurfaceSocket({
       server: { clients: new Set([t.ws]) },
-      intervalMs: 1000,
     });
     acceptor.accept(t.ws, upgradeUrl(surfaceProcessId()), () => {});
     acceptor.stop();
-    vi.advanceTimersByTime(5000);
+    vi.advanceTimersByTime(120_000);
     expect(t.ping).not.toHaveBeenCalled();
     expect(t.terminate).not.toHaveBeenCalled();
   });
@@ -1165,7 +1183,6 @@ describe("serveSurfaceSocket — the RPC serving seam", () => {
     };
     const acceptor = acceptSurfaceSocket({
       server: { clients: new Set<HeartbeatableSocket>() },
-      intervalMs: 60_000,
     });
     let served = 0;
     acceptor.accept(
