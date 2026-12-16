@@ -158,11 +158,10 @@ export function unixSocketConnector<Client>(
         describe: `unix socket ${socketPath}`,
         // The link ended itself. Its socket is already destroyed, so `close`
         // follows — but it would say only "endpoint down". Name the cause
-        // first, then release the link's fibers.
-        onSelfEnd: ({ death }) => {
-          settle({ kind: "link-ended", death });
-          teardown();
-        },
+        // (first cause wins). The report can fire before this `await`
+        // returns, so it only settles; releasing the link's fibers hangs off
+        // `closed`, below.
+        onSelfEnd: ({ death }) => settle({ kind: "link-ended", death }),
       });
     } catch (err) {
       socket.destroy();
@@ -187,6 +186,12 @@ export function unixSocketConnector<Client>(
       torn = true;
       void link.dispose();
     }
+    // The session does not tear down a connection that closed by itself, so a
+    // link that ended itself is released here. A settle that came before this
+    // line is still delivered.
+    void closed.then((info) => {
+      if (info.kind === "link-ended") teardown();
+    });
     return {
       client,
       dispatch: link.dispatch,

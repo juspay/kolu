@@ -214,8 +214,7 @@ describe("stdio link over loopback", () => {
     const accepted: Socket[] = [];
     const server = createServer((peer) => {
       accepted.push(peer);
-      // The first request is what starts the link's run; answer it with a
-      // line that is not a protocol frame.
+      // Answer the first request with a line that is not a protocol frame.
       peer.once("data", () => peer.write("not a protocol frame\n"));
     });
     server.listen(path);

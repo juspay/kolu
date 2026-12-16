@@ -23,6 +23,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { setTimeout as breathe } from "node:timers/promises";
 import { defineSurface } from "@kolu/surface/define";
+import { SurfaceStdioTransportClosed } from "@kolu/surface/errors";
 import { writeStdioReadiness } from "@kolu/surface/links/readiness";
 import { createLoopbackPair, stallLoopback } from "@kolu/surface/loopback";
 import { serveOverStdio } from "@kolu/surface/peer-server";
@@ -77,13 +78,16 @@ function healthyChild() {
 /** A child whose pipe is UP (stdout open, never exits) but which never sends
  *  another byte after its greeting — a peer that is gone while its transport
  *  is not. `kill` emits the `exit` the reconnect loop waits on. */
-function wedgedChild() {
+function wedgedChild(opts?: { strayLineAfterBanner?: boolean }) {
   const child = new EventEmitter() as unknown as Record<string, unknown>;
   child.stdin = new PassThrough(); // requests buffer; nobody reads them
   const stdout = new PassThrough(); // open, but nothing is ever written back
   child.stdout = stdout;
   child.stderr = new PassThrough();
   writeStdioReadiness(stdout, { verdict: "ready" });
+  // A stray write to stdout straight after the banner: it is already waiting
+  // when the connector builds its link.
+  if (opts?.strayLineAfterBanner) stdout.write("a stray log line\n");
   const kill = vi.fn(() => {
     (child as unknown as EventEmitter).emit("exit", null, "SIGTERM");
     return true;
@@ -224,12 +228,19 @@ describe("a connected session link", () => {
     session.pin().catch(() => {});
     await pass(1_000);
     expect(session.currentState().phase).toBe("connecting");
-    // Marking connected is what sends the session's own first requests (its
-    // identity and clock polls), and the first request is what starts the
-    // link's run and so its keep-alive. The test sends none of its own.
     session.markConnected();
     expect(session.currentState().phase).toBe("connected");
     const seenBefore = phases.length;
+    // One call left waiting on the link: when the link ends itself it must be
+    // told why — not that its owner disposed the link.
+    const dispatch = session.currentDispatch?.();
+    if (!dispatch) throw new Error("no current dispatch");
+    let parkedFailure: unknown;
+    void Effect.runPromise(Effect.flip(dispatch.unary(LIVE_TAG, {}))).then(
+      (failure) => {
+        parkedFailure = failure;
+      },
+    );
 
     // Silence below the keep-alive's timeout is not an end.
     await pass(59_000);
@@ -246,6 +257,10 @@ describe("a connected session link", () => {
     ]);
     expect(kills[0]).toHaveBeenCalledTimes(1);
     expect(phases.slice(seenBefore)).toContain("disconnected");
+    expect(parkedFailure).toBeInstanceOf(SurfaceStdioTransportClosed);
+    expect((parkedFailure as SurfaceStdioTransportClosed).death).toBe(
+      "keepAliveUnanswered",
+    );
 
     // …and the session redials after its backoff.
     await pass(1_000);
@@ -253,6 +268,33 @@ describe("a connected session link", () => {
 
     unsub();
     session.destroy();
+  });
+
+  it("a stray line straight after the banner closes the connection as link-ended and kills the child, with nothing logged", async () => {
+    const kills: Array<ReturnType<typeof vi.fn>> = [];
+    vi.mocked(spawn).mockImplementation(() => {
+      const { child, kill } = wedgedChild({
+        strayLineAfterBanner: kills.length === 0,
+      });
+      kills.push(kill);
+      return child as never;
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const closes: ClosedInfo[] = [];
+      const session = buildSession(closes);
+      session.pin().catch(() => {});
+      await pass(2_000);
+      expect(closes[0]).toEqual({
+        kind: "link-ended",
+        death: "undecodableFrame",
+      });
+      expect(kills[0]).toHaveBeenCalledTimes(1);
+      expect(logged).not.toHaveBeenCalled();
+      session.destroy();
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it("markConnected is idempotent — a second call (a consumer that marks on the hello AND on the first folded frame) is a no-op", async () => {

@@ -1832,8 +1832,7 @@ export function makeSession<
     failures.success();
     setUp("connected");
     // Poll the server's identity off the fresh client — idempotent across later
-    // reconnects. These polls are also the link's first requests, which start its
-    // run and so its keep-alive: what ends a link whose peer has gone silent.
+    // reconnects.
     const p = clientPromise;
     if (p !== null) {
       // Clear a stale identity so a respawned server's fresh one lands (never a

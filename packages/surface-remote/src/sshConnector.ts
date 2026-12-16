@@ -591,12 +591,10 @@ export function sshConnector<S extends SurfaceSpec>(
       // The link ended itself — its keep-alive went unanswered, or the peer
       // wrote a line that is not a frame. The ssh child can outlive that (its
       // pipe stays open over a peer that has stopped talking), so nothing else
-      // would ever settle `closed`. Say why first (first cause wins), then take
-      // the transport down so no ssh process is left behind the dead link.
-      onSelfEnd: ({ death }) => {
-        settle({ kind: "link-ended", death });
-        teardown();
-      },
+      // would ever settle `closed`. The report only settles it (first cause
+      // wins): it can fire before this `await` returns, when nothing below
+      // exists yet. The teardown hangs off `closed`, below.
+      onSelfEnd: ({ death }) => settle({ kind: "link-ended", death }),
     });
     const teardown = (): void => {
       // Release the link's scope FIRST (its protocol fibers, its response
@@ -608,6 +606,13 @@ export function sshConnector<S extends SurfaceSpec>(
       });
       transport.terminate();
     };
+    // A link that ended itself leaves its ssh child running: take the
+    // transport down, so no ssh process is left behind the dead link. The
+    // session does not tear down a connection that closed by itself. A settle
+    // that came before this line is still delivered.
+    void closed.then((info) => {
+      if (info.kind === "link-ended") teardown();
+    });
     const client = buildSurfaceFace(opts.surface, link.dispatch);
 
     return {
