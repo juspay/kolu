@@ -26,29 +26,13 @@
 
 import type { Effect } from "effect";
 import { Schema } from "effect";
-import { Rpc, type RpcGroup } from "effect/rpc";
+import { Rpc } from "effect/rpc";
 
 /** The namespace + verb of the reserved liveness procedure, single-sourced so
  *  the tag minting (`defineSurface`), the server auto-answer
  *  (`implementSurface`), and the client probe never drift. */
 export const LIVENESS_NAMESPACE = "system";
 export const LIVENESS_VERB = "live";
-
-/** The tag of the first reserved liveness member a group carries —
- *  `surface/system/live`, or a composed sibling's `surface/<key>/system/live`.
- *  Every one is auto-answered, so the first will do. Throws when the group
- *  carries none: a link built over such a group would have no question to ask
- *  a second connection, and saying so where the link is built beats learning it
- *  on the first missed probe. */
-export function reservedLivenessTag(group: RpcGroup.RpcGroup<Rpc.Any>): string {
-  const suffix = `/${LIVENESS_NAMESPACE}/${LIVENESS_VERB}`;
-  for (const tag of group.requests.keys()) {
-    if (tag.startsWith("surface/") && tag.endsWith(suffix)) return tag;
-  }
-  throw new Error(
-    `reservedLivenessTag: this group carries no reserved \`${LIVENESS_NAMESPACE}/${LIVENESS_VERB}\` member. Build it with \`defineSurface\`, which adds one to every surface.`,
-  );
-}
 
 /** The reserved procedure's payload / success schemas — empty in, empty out (the
  *  resolution itself is the liveness signal; the value is ignored, and even a

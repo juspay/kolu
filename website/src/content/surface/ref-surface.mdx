@@ -2763,7 +2763,7 @@ Every surface answers a reserved liveness member, and a client watchdog calls it
 
 - It walks `.surface.system.live` structurally. No app nominates its own probe.
 - The browser seams default their watchdog to it.
-- `reservedLivenessTag(group)` returns the tag of the first reserved
+- `reservedLivenessTag(group)` (`@kolu/surface/define`) returns the tag of the first reserved
   `system/live` member a group carries, and throws when it carries none.
   `websocketLink` uses it for the second connection's question.
 - `probeSurfaceIdentity(client)` is the `system/identity` twin. It returns the `identified | anonymous` union that `implementSurface`'s `identity` option declares.

@@ -47,7 +47,7 @@ import type {
   WireStatus,
   WireTransport,
 } from "../link";
-import { reservedLivenessTag } from "../liveness";
+import { reservedLivenessTag } from "../define";
 import { monotonicNow } from "../time";
 import { type UndecodableFrame, undecodableAware } from "./undecodableFrames";
 import { isRpcClientError, openWireLink, type WireLink } from "./wire";
@@ -592,7 +592,14 @@ export async function websocketLink(
       // Nothing current to keep or drop: the first has already ended.
       return Promise.resolve("ended");
     }
-    const since = monotonicNow();
+    const letGo = (link: WebsocketLink): void => {
+      link.dispose().catch((error: unknown) => {
+        console.error(
+          "websocketLink: the second connection did not dispose cleanly",
+          error,
+        );
+      });
+    };
     return new Promise<SecondConnectionVerdict>((resolve) => {
       let settled = false;
       let second: WebsocketLink | undefined;
@@ -604,7 +611,7 @@ export async function websocketLink(
         for (const off of detach) off();
         // Always let the second go — on every verdict. A second still being
         // built is let go the moment it exists (below).
-        if (second !== undefined) void second.dispose();
+        if (second !== undefined) letGo(second);
         resolve(verdict);
       };
       endSecondAttempt = () => settle("ended");
@@ -620,15 +627,12 @@ export async function websocketLink(
       detach.push(() => ws.removeEventListener("message", onFirstMessage));
 
       // The second was answered. Sever the first only if it is still the
-      // current dial and has received nothing since the attempt began.
+      // current dial. Anything the first received since the attempt began has
+      // already settled it as "spoke" (its `message` listener above).
       const answered = (): void => {
         if (settled) return;
         if (dial !== first || ws.readyState > WS_OPEN) {
           settle("ended");
-          return;
-        }
-        if (lastInbound > since) {
-          settle("spoke");
           return;
         }
         // Settled BEFORE the sever: the sever fires the first's `close`, which
@@ -646,7 +650,7 @@ export async function websocketLink(
         (built) => {
           second = built;
           if (settled) {
-            void built.dispose();
+            letGo(built);
             return;
           }
           // One question per open. A transport failure is no answer: the
