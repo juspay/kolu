@@ -27,12 +27,21 @@ vi.mock("./useMobile", () => ({ isTouch: () => false }));
 vi.mock("./terminal/useTerminalCrud", () => ({
   useTerminalCrud: () => ({ exportSessionHtml: () => Promise.resolve() }),
 }));
+vi.mock("./conductor/memory/useMemory", () => ({
+  useMemory: () => ({
+    approve: () => Promise.resolve(null),
+    save: () => Promise.resolve(null),
+  }),
+}));
 // Loaded after the mocks are registered — a static import would hoist above
 // them and bind the real services. (The sibling `CommandPalette.modal.test`
 // chain does the same for the same reason.)
 const { default: CloseConfirm } = await import("./CloseConfirm");
 const { default: ExportSessionDialog, exportSessionDialog } = await import(
   "./ExportSessionDialog"
+);
+const { default: MemoryEditor, editMemory } = await import(
+  "./conductor/memory/MemoryEditor"
 );
 
 const ID = "33333333-3333-4333-8333-333333333333" as TerminalId;
@@ -73,8 +82,10 @@ afterEach(() => {
 
 /** Mount with the page's focus OUTSIDE the dialog (what every open starts
  *  from) and let Corvu's trap have its frames. Deliberately no early break on
- *  the expected element: the defect is a LATER focus, which a break hides. */
-async function settleFocus(mount: () => JSX.Element) {
+ *  the expected element: the defect is a LATER focus, which a break hides.
+ *  `before` runs after the open and before those frames: what a person (or a
+ *  test driver) does inside the dialog before its initial focus lands. */
+async function settleFocus(mount: () => JSX.Element, before = () => {}) {
   root = document.createElement("div");
   document.body.append(root);
   outside = document.createElement("button");
@@ -82,6 +93,7 @@ async function settleFocus(mount: () => JSX.Element) {
   outside.focus();
   dispose = render(mount, root);
   flush();
+  before();
   for (let frame = 0; frame < 8; frame++) {
     const { promise, resolve } = Promise.withResolvers<void>();
     setTimeout(resolve, 16);
@@ -123,4 +135,22 @@ it("puts the export dialog's focus on its Chat log button (fallback-equal)", asy
   const landed = await settleFocus(() => <ExportSessionDialog />);
   exportSessionDialog.close();
   expect(landed).toBe("<button> Chat logSmall file · You and AI messages");
+});
+
+/** THE MEMORY EDITOR'S CARET STAYS WHERE THE PERSON PUT IT. The editor opens
+ *  on its Title, two frames late; a person who is already in the text box by
+ *  then (a quick click, a busy machine) must keep typing there. Taken back to
+ *  the Title, the text lands in the title, the box is empty, and Save is
+ *  refused — the editor stays open. */
+it("keeps the memory editor's focus in the text box it was moved to before the opening focus", async () => {
+  editMemory({ kind: "add" });
+  const landed = await settleFocus(
+    () => <MemoryEditor />,
+    () => {
+      document
+        .querySelector<HTMLElement>('[data-testid="memory-editor-body"]')
+        ?.focus();
+    },
+  );
+  expect(landed).toBe("memory-editor-body");
 });
