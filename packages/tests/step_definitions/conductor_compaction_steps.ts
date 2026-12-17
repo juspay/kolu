@@ -125,7 +125,8 @@ Then(
   async function (this: KoluWorld, reading: string) {
     await until(
       "the conductor's context meter",
-      async () => (await this.page.locator(METER).textContent())?.trim() ?? null,
+      async () =>
+        (await this.page.locator(METER).textContent())?.trim() ?? null,
       (seen) => seen === reading,
     );
   },
