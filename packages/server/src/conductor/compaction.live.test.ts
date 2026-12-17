@@ -13,6 +13,8 @@
  *     the summary, so the rules that ride it survive;
  *   - a session made WITHOUT those settings and loaded by an adapter that
  *     has them compacts on its first message — the upgrade;
+ *   - on Model limit the CLI compacts 33k below the model's own window, past
+ *     where its own default would have;
  *   - a loaded session reports no usage until its first turn, which is why
  *     kolu sends the rules when it does not know the count;
  *   - Claude Code's own memory is OFF for the Conductor (kolu keeps its
@@ -395,6 +397,9 @@ describe.skipIf(!LIVE)(
           compaction: modeled,
         });
         await say("first", 1_000);
+        await say("near Claude Code's default", 380_000);
+        await say("still near Claude Code's default", 380_000);
+        expect(compactions).toEqual([]);
         const size = harness.state().usage?.size;
         if (size === undefined)
           throw new Error("the agent reported no context size");
@@ -404,6 +409,20 @@ describe.skipIf(!LIVE)(
         expect(compactions).toEqual([]);
         await say("past the point", point + 5_000);
         await say("one more message", point + 5_000);
+        expect(compactions.at(-1)).toMatchObject({ status: "completed" });
+      },
+      DEADLINE,
+    );
+
+    test(
+      "with no settings at all, compacts at Claude Code's own default — the control",
+      async () => {
+        const { compactions, say } = await started({
+          leg: withoutSettings(compacting.leg),
+        });
+        await say("first", 1_000);
+        await say("at the default", 380_000);
+        await say("still at the default", 380_000);
         expect(compactions.at(-1)).toMatchObject({ status: "completed" });
       },
       DEADLINE,

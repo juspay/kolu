@@ -371,7 +371,7 @@ describe("the context meter's line about compaction", () => {
     expect(at("conductor-usage")?.textContent).toBe("148k/200k");
   });
 
-  it("draws no meter before the agent has reported a usage", () => {
+  it("draws no meter without a compaction point, rather than falling back to the model's size", () => {
     const { at } = mount({
       usage: { used: 148_000, size: 1_000_000 },
       compactsAt: null,
