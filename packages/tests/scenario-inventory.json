@@ -14668,6 +14668,18 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "a82a978312e8aa744a098c7c2abacc3874846d68"
+    },
+    {
+      "revisionId": "revision-d2e559de75a87a59bb05",
+      "scenarioKey": "scenario-3ba66995f9d76e902030",
+      "feature": "features/conductor-compaction.feature",
+      "scenario": "The context meter's tip names where the conversation is compacted",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "26974951e6eac5f7554e7c2c812ab9759ec77c5a362e11d144ab163a61e16d3d",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "943eb5bd755bbd368ebb8e0eb0022eb1c3a37483"
     }
   ]
 }

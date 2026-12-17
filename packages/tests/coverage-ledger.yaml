@@ -4809,6 +4809,19 @@ retirements:
       file: packages/tests/features/conductor-compaction.feature
       symbol: "Scenario: The message sent past the limit carries the rules, and only that one"
       test: Every step of this revision is still asserted on the same journey. The survivor expects the carried blocks to name the memory block after the rules, and still expects the next message to carry nothing.
+  - id: revise-7bbf56ac16f991ee3801
+    revisionId: revision-7bbf56ac16f991ee3801
+    action: revised
+    status: landed
+    promise: The context meter's tip names where the conversation is compacted
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-d2e559de75a87a59bb05]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-compaction.feature
+      symbol: "Scenario: The context meter's tip names where the conversation is compacted"
+      test: Every step of this revision is still asserted on the same journey. The meter's own reading is asserted, and the tip also names the model's size.
 
   - id: revise-7f8803aff90bdc7d78df
     revisionId: revision-7f8803aff90bdc7d78df
