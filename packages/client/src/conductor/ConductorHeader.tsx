@@ -3,11 +3,11 @@
  *  else it can be asked. What it is DOING is not here; it is the status line
  *  above the composer.
  *
- *  The context meter draws a FRACTION — `148k/1M` — never a percentage. A
- *  window is not a constant (200k and 1M are both ordinary, and a session moves
- *  between them when the model does), so "80%" would read the same either way
- *  while meaning quite different amounts of work left. The denominator is the
- *  half you act on.
+ *  The context meter draws a FRACTION — `148k/200k` — never a percentage. The
+ *  denominator is the compaction point, which is not a constant (200k and 1M
+ *  are both ordinary, and it moves when the model does), so "80%" would read
+ *  the same either way while meaning quite different amounts of work left.
+ *  The denominator is the half you act on; the model's size is in the hover.
  *
  *  TWO POPOVERS, two triggers, two subjects: the model name opens the
  *  ADAPTER'S settings (every row there is an option the agent advertised),

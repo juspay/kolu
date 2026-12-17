@@ -225,15 +225,18 @@ export interface Registering {
   readonly compacts?: CompactionPoint;
 }
 
-/** {@link Registering.compacts}: where this engine compacts, as ONE function of the context window the agent
- *  reports for the running model. What a person is shown and what the harness acts on are both this
- *  function's answer, so they cannot disagree. */
+/** {@link Registering.compacts}: where this engine compacts, as one function of
+ *  the context window the agent reports for the running model. What a person
+ *  is shown and what the harness acts on are both this function's answer, so
+ *  they cannot disagree. */
 export interface CompactionPoint {
-  /** The token count at which a conversation is compacted on a model whose window holds `window` tokens. */
+  /** The token count at which a conversation is compacted on a model whose
+   *  window holds `window` tokens. */
   readonly at: (window: number) => number;
 }
 
-/** Whether the agent compacts before it reads the next message, given the usage it last reported. */
+/** Whether the agent compacts before it reads the next message, given the
+ *  usage it last reported. */
 export const compactionDue = (point: CompactionPoint, usage: Usage): boolean =>
   usage.used >= point.at(usage.size);
 

@@ -1,5 +1,5 @@
 /** The context meter's line about where the conversation is compacted — the
- *  choice the running agent was started with, said in the agent's own name. */
+ *  point in force and the model's size, said in the agent's own name. */
 
 import { tokens } from "./tokens";
 

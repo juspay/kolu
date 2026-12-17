@@ -187,7 +187,8 @@ export const modelNameIn = (
 };
 
 /** THIS ENGINE'S WHOLE READING, as the leg hands it over: the picker's id, and
- *  the arithmetic above. */
+ *  the arithmetic above. Claude Code reports the running model's window itself
+ *  on `usage_update`, so this leg declares no `windowIn`. */
 export const MODELS: ModelReading = {
   config: "model",
   nameIn: modelNameIn,

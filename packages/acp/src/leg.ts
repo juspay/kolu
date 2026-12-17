@@ -773,8 +773,6 @@ export interface ModelReading {
    * new REQUIRED member would break every leg that was written before it
    * existed. A reading that omits it is read exactly as one that answers
    * `null`, which is the same honest "nobody said" the body above argues for.
-   * Claude Code reports the running model's window itself on `usage_update`,
-   * so kolu's Claude leg declares no `windowIn`.
    */
   readonly windowIn?: (
     labels: ReadonlyMap<string, string>,
