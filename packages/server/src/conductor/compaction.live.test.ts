@@ -34,7 +34,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
 
-import type { Leg, NotHere } from "@kolu/acp/engine";
+import {
+  type CompactionPoint,
+  compactionDue,
+  type Leg,
+  type NotHere,
+} from "@kolu/acp/engine";
 import {
   type Compaction,
   type Harness,
@@ -244,6 +249,10 @@ describe.skipIf(!LIVE)(
     const started = async (
       over: {
         leg?: Leg;
+        compaction?: {
+          readonly leg: Leg;
+          readonly compacts: CompactionPoint;
+        };
         resume?: string | null;
         taught?: boolean;
         /** The control: the adapter WITHOUT the engine row's own
@@ -262,12 +271,13 @@ describe.skipIf(!LIVE)(
       if ("why" in seating) throw new Error(seating.why);
       const seated = seating as Exclude<typeof seating, NotHere>;
       const configDir = conductorConfigDir({}, home);
+      const compaction = over.compaction ?? compacting;
       const compactions: Compaction[] = [];
       const ended = new Map<string, TurnEnded>();
       const waiting = new Map<string, (turn: TurnEnded) => void>();
       const harness = await startHarness<ConductorRow>({
         agent: CONDUCTOR_SEAT.id,
-        leg: over.leg ?? compacting.leg,
+        leg: over.leg ?? compaction.leg,
         adapter: {
           ...seated,
           unset: [
@@ -291,7 +301,7 @@ describe.skipIf(!LIVE)(
         mcpServers: [],
         teaching: TEACHING,
         taught: over.taught ?? false,
-        compacts: compacting.compacts.due,
+        compacts: (usage) => compactionDue(compaction.compacts, usage),
         onCompaction: (one) => compactions.push(one),
         log: silent,
         opens:
@@ -373,6 +383,28 @@ describe.skipIf(!LIVE)(
         expect(next?.messages.join("\n")).toContain(SUMMARY_CANARY);
         expect(next?.messages.join("\n")).toContain("MESSAGE-CANARY");
         expect(next?.messages.join("\n")).toContain("RULES-CANARY");
+      },
+      DEADLINE,
+    );
+
+    test(
+      "on Model limit, compacts where it says and not before",
+      async () => {
+        const modeled = conductorCompactingAt("model-limit");
+        const { harness, compactions, say } = await started({
+          compaction: modeled,
+        });
+        await say("first", 1_000);
+        const size = harness.state().usage?.size;
+        if (size === undefined)
+          throw new Error("the agent reported no context size");
+        const point = modeled.compacts.at(size);
+        await say("before one", point - 10_000);
+        await say("before two", point - 10_000);
+        expect(compactions).toEqual([]);
+        await say("past the point", point + 5_000);
+        await say("one more message", point + 5_000);
+        expect(compactions.at(-1)).toMatchObject({ status: "completed" });
       },
       DEADLINE,
     );

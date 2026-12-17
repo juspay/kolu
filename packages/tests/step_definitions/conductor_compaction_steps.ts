@@ -120,6 +120,17 @@ Then(
 const METER = '[data-testid="conductor-usage"]';
 let nudge = 0;
 
+Then(
+  "the conductor's context meter should read {string}",
+  async function (this: KoluWorld, reading: string) {
+    await until(
+      "the conductor's context meter",
+      async () => (await this.page.locator(METER).textContent())?.trim() ?? null,
+      (seen) => seen === reading,
+    );
+  },
+);
+
 When("I hover the conductor's context meter", async function (this: KoluWorld) {
   await this.page.locator(METER).hover();
 });
