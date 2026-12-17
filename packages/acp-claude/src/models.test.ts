@@ -152,7 +152,6 @@ describe("what the agent calls the model it is running", () => {
   });
 });
 
-
 describe("the version an alias row stands for", () => {
   /** The picker the pinned adapter sends when it drives a signed-out CLI
    *  2.1.325, captured off the wire. Every family row is a bare alias, and the

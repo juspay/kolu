@@ -35,7 +35,7 @@ const COMPACTS_AT_HINT = {
     text: "Past this many tokens the older part of the Conductor's conversation is replaced with a summary. Applies the next time kolu starts.",
   },
   modelLimit: {
-    text: "kolu sends no compaction setting. Your own Claude Code settings decide when the Conductor's conversation is compacted, and whether it is at all. A long conversation is slower and costs more. Applies the next time kolu starts.",
+    text: "Claude Code compacts the Conductor's conversation only when the model's own window is nearly full. A long conversation is slower and costs more. Applies the next time kolu starts.",
     tone: "warn",
   },
   refused: {
