@@ -108,5 +108,29 @@ describe.skipIf(ADAPTER === "")(
         attachedTo: "question_0",
       });
     });
+
+    /** A mockup as the agent writes one: lines, leading spaces, columns. */
+    const MOCKUP = "┌─ Form ──────┐\n  name   [___]\n  email  [___]\n└─────────────┘";
+
+    test.each([false, true])(
+      "each option keeps the preview it was sent with, or has none (multi-select: %s)",
+      (multiSelect) => {
+        const form = formFor([
+          {
+            question: "Which layout?",
+            header: "Layout",
+            multiSelect,
+            options: [
+              { label: "Form", description: "A form", preview: MOCKUP },
+              { label: "Plain" },
+              { label: "Code", preview: "const x = 1;\n  // indented" },
+            ],
+          },
+        ]);
+        expect(
+          fieldOf(form, "question_0").choices.map((choice) => choice.preview),
+        ).toEqual([MOCKUP, null, "const x = 1;\n  // indented"]);
+      },
+    );
   },
 );

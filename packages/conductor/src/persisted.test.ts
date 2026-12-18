@@ -12,14 +12,17 @@
  * conversation said.
  */
 
+import { inMemoryStore } from "@kolu/surface/server";
 import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_CONDUCTOR_STATE } from "kolu-common/conductor";
 import {
   EMPTY_PERSISTED_CONDUCTOR,
+  type PersistedTranscript,
   PersistedConductorSchema,
   PersistedTranscriptSchema,
   persistedFrom,
+  readPersistedTranscript,
 } from "./persisted.ts";
 
 const decode = Schema.decodeUnknownResult(PersistedConductorSchema);
@@ -101,5 +104,57 @@ describe("a saved wake row, before and after a wake could name a program", () =>
     const [row] = readFile(written).rows;
     if (row?.kind !== "wake") throw new Error("expected a wake row");
     expect(row.events[0]?.program).toEqual({ name: "deploy", state: "error" });
+  });
+});
+
+describe("a saved ask row, before and after a choice could carry a preview", () => {
+  // `AskChoice` gained `preview` with a DECODING DEFAULT of `null`: a row
+  // saved before it has no such key and decodes unaided — no rung on the
+  // ladder, no version move. Read through the conductor's own reader.
+  const askRow = (choice: object) => ({
+    id: "a1",
+    seq: 1,
+    since: "2026-01-01T00:00:00.000Z",
+    kind: "ask",
+    text: "Which layout?",
+    ask: {
+      fields: [
+        {
+          key: "question_0",
+          label: null,
+          hint: null,
+          kind: "choice",
+          choices: [choice],
+          required: false,
+          attachedTo: null,
+        },
+      ],
+      link: null,
+      outcome: null,
+    },
+  });
+  const previewRead = (choice: object) => {
+    const [row] = readPersistedTranscript(
+      inMemoryStore({ rows: [askRow(choice)] } as unknown as PersistedTranscript),
+      "transcript.json",
+      "state",
+    ).rows;
+    if (row?.kind !== "ask") throw new Error("expected an ask row");
+    return row.ask.fields[0]?.choices[0]?.preview;
+  };
+
+  it("reads a choice saved before, which has no preview key, as none", () => {
+    expect(previewRead({ value: "oak", label: "oak", hint: null })).toBeNull();
+  });
+
+  it("keeps a preview a choice was saved with", () => {
+    expect(
+      previewRead({
+        value: "oak",
+        label: "oak",
+        hint: null,
+        preview: "  ┌──┐\n  │oak│\n  └──┘",
+      }),
+    ).toBe("  ┌──┐\n  │oak│\n  └──┘");
   });
 });

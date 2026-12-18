@@ -1544,7 +1544,7 @@ describe("questions", () => {
       label: null,
       hint: null,
       kind: "choice" as const,
-      choices: [{ value: "yes", label: "yes", hint: null }],
+      choices: [{ value: "yes", label: "yes", hint: null, preview: null }],
       required: false,
       attachedTo: null,
     },

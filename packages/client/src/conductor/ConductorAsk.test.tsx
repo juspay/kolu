@@ -51,7 +51,12 @@ const choice = (
   label,
   hint: null,
   kind: "choice",
-  choices: values.map((value) => ({ value, label: value, hint: null })),
+  choices: values.map((value) => ({
+    value,
+    label: value,
+    hint: null,
+    preview: null,
+  })),
   required: true,
   attachedTo: null,
 });

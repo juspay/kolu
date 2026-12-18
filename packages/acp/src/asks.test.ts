@@ -92,8 +92,13 @@ describe("a question, as a form", () => {
     expect(choice.kind).toBe("choice");
     expect(choice.label).toBe("Library");
     expect(choice.choices).toEqual([
-      { value: "date-fns", label: "date-fns", hint: "Tree-shakeable" },
-      { value: "Luxon", label: "Luxon", hint: null },
+      {
+        value: "date-fns",
+        label: "date-fns",
+        hint: "Tree-shakeable",
+        preview: null,
+      },
+      { value: "Luxon", label: "Luxon", hint: null, preview: null },
     ]);
   });
 
@@ -151,8 +156,8 @@ describe("a question, as a form", () => {
     });
     expect(field(form.fields, "question_0").label).toBeNull();
     expect(field(form.fields, "question_0").choices).toEqual([
-      { value: "yes", label: "yes", hint: null },
-      { value: "no", label: "no", hint: null },
+      { value: "yes", label: "yes", hint: null, preview: null },
+      { value: "no", label: "no", hint: null, preview: null },
     ]);
   });
 
@@ -230,6 +235,77 @@ describe("a question, as a form", () => {
   });
 });
 
+describe("an option's preview", () => {
+  /** A mockup as the agent writes one: several lines, leading spaces, columns
+   *  lined up by spaces — every byte of which is the point. */
+  const MOCKUP = "┌─ Settings ─────┐\n  name    [____]\n  email   [____]\n└────────────────┘";
+
+  /** The adapter's own spelling of an option that carries a preview. */
+  const withPreview = (label: string, preview: unknown) => ({
+    const: label,
+    title: label,
+    _meta: { "_claude/askUserQuestionOption": { preview } },
+  });
+
+  const previewsOf = (property: Record<string, unknown>) =>
+    field(
+      formIn({
+        ...oneQuestion,
+        requestedSchema: {
+          type: "object",
+          properties: { question_0: property },
+        },
+      } as CreateElicitationRequest).fields,
+      "question_0",
+    ).choices.map((choice) => choice.preview);
+
+  test("a titled option keeps its preview exactly as written; one without has none", () => {
+    expect(
+      previewsOf({
+        type: "string",
+        oneOf: [withPreview("Form", MOCKUP), { const: "None", title: "None" }],
+      }),
+    ).toEqual([MOCKUP, null]);
+  });
+
+  test("a multi-select's options keep theirs the same way", () => {
+    expect(
+      previewsOf({
+        type: "array",
+        items: {
+          anyOf: [
+            { const: "Plain", title: "Plain" },
+            withPreview("Form", MOCKUP),
+          ],
+        },
+      }),
+    ).toEqual([null, MOCKUP]);
+  });
+
+  test("an empty, non-text or absent preview is none, and nothing throws", () => {
+    expect(
+      previewsOf({
+        type: "string",
+        oneOf: [
+          withPreview("empty", ""),
+          withPreview("number", 42),
+          { const: "null meta", title: "null meta", _meta: null },
+          {
+            const: "not an object",
+            title: "not an object",
+            _meta: { "_claude/askUserQuestionOption": "text" },
+          },
+          {
+            const: "other key",
+            title: "other key",
+            _meta: { somebodyElse: { preview: "x" } },
+          },
+        ],
+      }),
+    ).toEqual([null, null, null, null, null]);
+  });
+});
+
 describe("a permission request, as the same form", () => {
   /**
    * The adapter's plan-mode exit, as it built it at that capture: four
@@ -279,14 +355,25 @@ describe("a permission request, as the same form", () => {
       kind: "choice",
     });
     expect(form.fields[0]?.choices).toEqual([
-      { value: "auto", label: 'Yes, and use "auto" mode', hint: null },
-      { value: "acceptEdits", label: "Yes, and auto-accept edits", hint: null },
+      {
+        value: "auto",
+        label: 'Yes, and use "auto" mode',
+        hint: null,
+        preview: null,
+      },
+      {
+        value: "acceptEdits",
+        label: "Yes, and auto-accept edits",
+        hint: null,
+        preview: null,
+      },
       {
         value: "default",
         label: "Yes, and manually approve edits",
         hint: null,
+        preview: null,
       },
-      { value: "plan", label: "No, keep planning", hint: null },
+      { value: "plan", label: "No, keep planning", hint: null, preview: null },
     ]);
   });
 
@@ -408,8 +495,8 @@ describe("the answers, going back", () => {
         hint: null,
         kind: "choices",
         choices: [
-          { value: "a", label: "a", hint: null },
-          { value: "b", label: "b", hint: null },
+          { value: "a", label: "a", hint: null, preview: null },
+          { value: "b", label: "b", hint: null, preview: null },
         ],
         required: false,
         attachedTo: null,
