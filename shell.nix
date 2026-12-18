@@ -22,8 +22,9 @@ pkgs.mkShell {
     # rather than a tile.
     KOLU_AGENT_DISTRO_SRC = "${sources.agent-distro}";
     # The pinned ACP adapter ALONE — no `claude`, and it refuses to start
-    # without one — for the one test that must choose the CLI itself to keep a
-    # real sign-in out of the suite:
+    # without one — for the tests that read the packaged adapter itself, and
+    # choose its CLI where they start it, to keep a real sign-in out of the
+    # suite:
     # `packages/integrations/agents/src/adapterSignIn.test.ts` starts the
     # packaged adapter with a recording stand-in as `CLAUDE_CODE_EXECUTABLE` and
     # proves the login the adapter advertises reaches it,
