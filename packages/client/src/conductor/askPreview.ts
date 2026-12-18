@@ -1,5 +1,4 @@
-/** WHICH OPTION'S PREVIEW A QUESTION SHOWS, as one pure rule — the same rule
- *  olai's chat draws by.
+/** WHICH OPTION'S PREVIEW A QUESTION SHOWS, as one pure rule.
  *
  *  An option may carry a preview: a mockup, a snippet, a comparison the agent
  *  wrote to show what picking it means (`AskChoice.preview`). A question shows
