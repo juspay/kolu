@@ -345,10 +345,10 @@ Feature: The Conductor
     And there should be no page errors
 
   Scenario: An option's preview is shown under the question, and its Other box is part of it
-    # The Claude adapter's own form: options that carry a preview (a mockup
-    # the agent wrote), and the question's "Other" box marked as its own. The
-    # preview is the focused option's, else the picked one's, else the first
-    # there is — drawn exactly as written, and gone for an option with none.
+    # The Claude adapter's own form fields: options that carry a preview (a
+    # mockup the agent wrote), and the question's "Other" box marked as its
+    # own. The steps walk which option's preview is shown, drawn exactly as
+    # written, and that an option with none shows none.
     When I create a terminal
     And I enter conductor mode
     And I send the conductor the prompt "ask me with previews"

@@ -27,11 +27,10 @@
  *  told the agent two things and made it ask again. A `choices` question is a
  *  list by definition and keeps both.
  *
- *  AN OPTION MAY CARRY A PREVIEW, and a question shows one under its options:
- *  the focused option's, else the picked one's, else the first there is
- *  ({@link askPreview}). Drawn as the agent wrote it — fixed-width, spacing
- *  kept, as text. Focus is this form's own UI state; a settled card is the
- *  record and shows none. */
+ *  AN OPTION MAY CARRY A PREVIEW, and a question shows one under its options,
+ *  the one {@link askPreview} picks. Drawn as the agent wrote it — fixed-width,
+ *  spacing kept, as text. Focus is this form's own UI state; a settled card is
+ *  the record and shows none. */
 
 import {
   type AskAnswer,
