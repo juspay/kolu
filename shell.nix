@@ -26,8 +26,10 @@ pkgs.mkShell {
     # real sign-in out of the suite:
     # `packages/integrations/agents/src/adapterSignIn.test.ts` starts the
     # packaged adapter with a recording stand-in as `CLAUDE_CODE_EXECUTABLE` and
-    # proves the login the adapter advertises reaches it, and
-    # `adapterSessionList.test.ts` beside it reads the patched `session/list`.
+    # proves the login the adapter advertises reaches it,
+    # `adapterSessionList.test.ts` beside it reads the patched `session/list`,
+    # and `adapterAskForm.test.ts` reads the packaged `AskUserQuestion` form
+    # (each "Other" box's question, each option's preview).
     # Nothing in production reads this: kolu-server spawns the pair,
     # `KOLU_ACP_AGENT`.
     KOLU_ACP_ADAPTER = "${pkgs.kolu-acp-adapter}/bin/claude-agent-acp";

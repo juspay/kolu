@@ -10,9 +10,12 @@
  *     properties. The Claude Code adapter renders its `AskUserQuestion` tool
  *     into one of these — a titled `oneOf` per single-select question, an array
  *     with a titled `anyOf` per multi-select, and beside each one a free-text
- *     "Other" box marked with a shared `_meta` key — and the answers go back as
- *     that tool's own `updatedInput`. MCP servers attached to the session reach
- *     the same method, with schemas of their own shape.
+ *     "Other" box marked with a `_meta` key naming its question — and the
+ *     answers go back as that tool's own `updatedInput`. Upstream sends that
+ *     marker to JetBrains' client only; kolu's adapter patch
+ *     (`custom-answer-says-its-question`) is what sends it to kolu. MCP servers
+ *     attached to the session reach the same method, with schemas of their own
+ *     shape.
  *   - **`elicitation/create`, URL mode.** No fields at all: a URL, a message,
  *     and a person who is expected to go and do something at the other end
  *     ({@link urlOf}). A device-code sign-in is one, and so is an MCP server's
@@ -135,10 +138,11 @@ export interface Form {
 /**
  * The `_meta` key an agent marks a per-question free-text box with.
  *
- * Deliberately un-namespaced in the adapter that emits it, so that clients can
- * recognise the same marker across the several agents bridging their own
- * "ask the user" tool onto ACP. Read here for one reason: a box that belongs to
- * the question above it is drawn INSIDE that question rather than as a seventh
+ * The root key JetBrains' released client reads: upstream's Claude adapter
+ * sends it to that client only, and kolu's adapter patch
+ * (`custom-answer-says-its-question`) is what sends it to every other client,
+ * kolu's included. Read here for one reason: a box that belongs to the
+ * question above it is drawn INSIDE that question rather than as a seventh
  * field nobody can tell apart from the six real ones.
  */
 const CUSTOM_ANSWER = "_askUserQuestionCustomAnswer";

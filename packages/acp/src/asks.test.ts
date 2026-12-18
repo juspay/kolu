@@ -2,10 +2,10 @@
  * The projection, over values.
  *
  * These are the payloads a real agent sends, written out by hand from the
- * adapter's own `dist/elicitation.js` (captured at 0.66.0) — a single-select
- * with an "Other" box, a multi-select, and the plan-mode permission request
- * whose first allow-flavoured option silently switched the session's permission
- * mode for as long as the panel answered these by machine.
+ * adapter's own `dist/elicitation.js` (0.117.1, as kolu's patched build sends
+ * it) — a single-select with an "Other" box, a multi-select, and the plan-mode
+ * permission request whose first allow-flavoured option silently switched the
+ * session's permission mode for as long as the panel answered these by machine.
  *
  * Nothing here needs a subprocess, which is the point of {@link ./asks.ts}
  * being pure: what a form LOOKS like for a question nobody has asked yet is a
@@ -57,7 +57,7 @@ const oneQuestion: CreateElicitationRequest = {
         type: "string",
         title: "Other",
         description:
-          "Type your own answer instead of choosing an option above (optional).",
+          "Type your own answer, or add a note to the option you chose above (optional).",
         _meta: {
           _askUserQuestionCustomAnswer: {
             questionId: "question_0",
@@ -98,10 +98,9 @@ describe("a question, as a form", () => {
   });
 
   test("the free-text box says which question it belongs to", () => {
-    // Drawn as a seventh field it would read as a second question. The marker
-    // is un-namespaced in the adapter on purpose — several agents bridge their
-    // own "ask the user" tool this way — so it is read as the shared thing it
-    // is.
+    // Drawn as a seventh field it would read as a second question. Upstream
+    // sends the marker to JetBrains' client only; kolu's adapter patch is what
+    // sends it here.
     expect(
       field(formIn(oneQuestion).fields, "question_0_custom"),
     ).toMatchObject({
