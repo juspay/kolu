@@ -135,7 +135,9 @@ describe("a saved ask row, before and after a choice could carry a preview", () 
   });
   const previewRead = (choice: object) => {
     const [row] = readPersistedTranscript(
-      inMemoryStore({ rows: [askRow(choice)] } as unknown as PersistedTranscript),
+      inMemoryStore({
+        rows: [askRow(choice)],
+      } as unknown as PersistedTranscript),
       "transcript.json",
       "state",
     ).rows;
