@@ -324,8 +324,11 @@ describe("the manifest", () => {
     // The agent REGISTRY is where per-agent knowledge is folded, so the ACP
     // engine the orchestrator runs is registered there too — a daemon
     // that named one agent directly would be the defect
-    // `agentDepFence.test.ts` exists to refuse.
-    "integrations/agents": ["@kolu/acp/engine"],
+    // `agentDepFence.test.ts` exists to refuse. The projections door is a
+    // TEST's: `adapterAskForm.test.ts` reads the packaged adapter's own form
+    // through `formOf`, so what it proves is what the client will read. A
+    // production file here importing it would be the finding.
+    "integrations/agents": ["@kolu/acp", "@kolu/acp/engine"],
     // THE CONVERSATION'S OWN PACKAGE reads the ENGINE door alone: the
     // integration's `Registering` — its name, its leg, and whether this
     // machine has the adapter at all. The protocol's own payloads never reach
