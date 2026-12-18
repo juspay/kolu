@@ -679,7 +679,9 @@ describe("transcriptText", () => {
           label: "Mode",
           hint: null,
           kind: "choice",
-          choices: [{ value: "trivial", label: "trivial", hint: null, preview: null }],
+          choices: [
+            { value: "trivial", label: "trivial", hint: null, preview: null },
+          ],
           required: true,
           attachedTo: null,
         },

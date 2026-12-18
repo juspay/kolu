@@ -238,7 +238,8 @@ describe("a question, as a form", () => {
 describe("an option's preview", () => {
   /** A mockup as the agent writes one: several lines, leading spaces, columns
    *  lined up by spaces — every byte of which is the point. */
-  const MOCKUP = "┌─ Settings ─────┐\n  name    [____]\n  email   [____]\n└────────────────┘";
+  const MOCKUP =
+    "┌─ Settings ─────┐\n  name    [____]\n  email   [____]\n└────────────────┘";
 
   /** The adapter's own spelling of an option that carries a preview. */
   const withPreview = (label: string, preview: unknown) => ({
