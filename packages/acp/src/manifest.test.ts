@@ -326,8 +326,8 @@ describe("the manifest", () => {
     // that named one agent directly would be the defect
     // `agentDepFence.test.ts` exists to refuse. The projections door is a
     // TEST's: `adapterAskForm.test.ts` reads the packaged adapter's own form
-    // through `formOf`, so what it proves is what the client will read. A
-    // production file here importing it would be the finding.
+    // through `formOf`, so what it proves is what the client will read. The
+    // test below holds that no other file here opens it.
     "integrations/agents": ["@kolu/acp", "@kolu/acp/engine"],
     // THE CONVERSATION'S OWN PACKAGE reads the ENGINE door alone: the
     // integration's `Registering` — its name, its leg, and whether this
@@ -371,5 +371,15 @@ describe("the manifest", () => {
     for (const pkg of Object.keys(MAY)) {
       expect([pkg, imported.has(pkg)]).toEqual([pkg, true]);
     }
+  });
+
+  test("the agent registry opens the projections door in a test only", () => {
+    // Its row allows `@kolu/acp` so that a TEST can read the packaged
+    // adapter's form the way the client does; a production file there
+    // reading a protocol payload would be the registry speaking ACP.
+    const opened = sources("integrations/agents")
+      .filter((source) => source.specifiers.includes("@kolu/acp"))
+      .map((source) => path.relative(PACKAGES, source.file));
+    expect(opened.filter((file) => !file.endsWith(".test.ts"))).toEqual([]);
   });
 });
