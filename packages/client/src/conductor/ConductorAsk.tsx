@@ -25,7 +25,12 @@
  *  own words replaces the pick, and picking replaces the words. The card that
  *  read `IMPL HARNESS — OpenCode · omp` — an option pressed AND a name typed —
  *  told the agent two things and made it ask again. A `choices` question is a
- *  list by definition and keeps both. */
+ *  list by definition and keeps both.
+ *
+ *  AN OPTION MAY CARRY A PREVIEW, and a question shows one under its options,
+ *  the one {@link askPreview} picks. Drawn as the agent wrote it — fixed-width,
+ *  spacing kept, as text. Focus is this form's own UI state; a settled card is
+ *  the record and shows none. */
 
 import {
   type AskAnswer,
@@ -33,7 +38,16 @@ import {
   type ConductorAskRow,
   YES_NO,
 } from "kolu-common/conductor";
-import { type Component, createMemo, For, Match, Show, Switch } from "solid-js";
+import {
+  type Component,
+  createMemo,
+  createSignal,
+  For,
+  Match,
+  Show,
+  Switch,
+} from "solid-js";
+import { askPreview } from "./askPreview";
 import { askLead, askQuestions, askRecord } from "./askRecord";
 import QuestionBlock from "./QuestionBlock";
 import {
@@ -74,6 +88,16 @@ const ConductorAsk: Component<{
    *  option chip asks, of itself, to colour and mark itself. */
   const picked = (key: string, value: string): boolean =>
     askDraft(props.row.id, key).includes(value);
+  /** The option chip that has keyboard focus, if any — what a person is
+   *  looking at before they pick, so its preview is the one shown. */
+  const [focused, setFocused] = createSignal<{
+    readonly field: string;
+    readonly value: string;
+  } | null>(null);
+  const focusedIn = (key: string): string | null => {
+    const now = focused();
+    return now !== null && now.field === key ? now.value : null;
+  };
 
   /**
    * WHAT IS SENT, derived from the draft in one place.
@@ -254,6 +278,13 @@ const ConductorAsk: Component<{
                               },
                             ]}
                             onClick={() => pick(field, choice.value)}
+                            onFocus={() =>
+                              setFocused({
+                                field: field.key,
+                                value: choice.value,
+                              })
+                            }
+                            onBlur={() => setFocused(null)}
                           >
                             {choice.label}
                           </button>
@@ -291,6 +322,33 @@ const ConductorAsk: Component<{
                   </div>
                 </Match>
               </Switch>
+              {/* The option's preview, under the options and above the
+                  "Other" box. The text is a text node in a `pre-wrap` block:
+                  never markdown, never HTML. */}
+              <Show
+                when={askPreview(
+                  field,
+                  askDraft(props.row.id, field.key),
+                  focusedIn(field.key),
+                )}
+              >
+                {(preview) => (
+                  <figure
+                    data-testid="conductor-ask-preview"
+                    data-field={field.key}
+                    data-value={preview().value}
+                    aria-label={`Preview: ${preview().label}`}
+                    class="mt-1.5 mb-0 mx-0 rounded-md border border-edge-bright bg-surface-0"
+                  >
+                    <figcaption class="px-2 pt-1 text-[0.66rem] text-fg-2">
+                      {preview().label}
+                    </figcaption>
+                    <pre class="m-0 max-h-56 overflow-auto px-2 pt-0.5 pb-1.5 font-mono text-[0.7rem] leading-snug text-fg whitespace-pre-wrap break-words">
+                      {preview().text}
+                    </pre>
+                  </figure>
+                )}
+              </Show>
               {/* The CLI's per-question "Other" box, drawn inside the block it
                   extends because that is the question it answers. */}
               <Show when={otherFor(field.key)}>

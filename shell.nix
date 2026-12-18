@@ -22,12 +22,15 @@ pkgs.mkShell {
     # rather than a tile.
     KOLU_AGENT_DISTRO_SRC = "${sources.agent-distro}";
     # The pinned ACP adapter ALONE — no `claude`, and it refuses to start
-    # without one — for the one test that must choose the CLI itself to keep a
-    # real sign-in out of the suite:
+    # without one — for the tests that read the packaged adapter itself, and
+    # choose its CLI where they start it, to keep a real sign-in out of the
+    # suite:
     # `packages/integrations/agents/src/adapterSignIn.test.ts` starts the
     # packaged adapter with a recording stand-in as `CLAUDE_CODE_EXECUTABLE` and
-    # proves the login the adapter advertises reaches it, and
-    # `adapterSessionList.test.ts` beside it reads the patched `session/list`.
+    # proves the login the adapter advertises reaches it,
+    # `adapterSessionList.test.ts` beside it reads the patched `session/list`,
+    # and `adapterAskForm.test.ts` reads the packaged `AskUserQuestion` form
+    # (each "Other" box's question, each option's preview).
     # Nothing in production reads this: kolu-server spawns the pair,
     # `KOLU_ACP_AGENT`.
     KOLU_ACP_ADAPTER = "${pkgs.kolu-acp-adapter}/bin/claude-agent-acp";

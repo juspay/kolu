@@ -1,0 +1,20 @@
+--- a/dist/elicitation.js
++++ b/dist/elicitation.js
+@@ -161,7 +161,16 @@
+                 ? {
+                     _meta: withAirMeta({ [LEGACY_AIR_CUSTOM_ANSWER_KEY]: customAnswer }, AIR_CUSTOM_ANSWER_KEY, customAnswer),
+                 }
+-                : {}),
++                : {
++                    // kolu patch (custom-answer-says-its-question): a client that is
++                    // not AIR draws this field too, and without the marker it is one
++                    // more free-text question beside the select it belongs to, so the
++                    // per-question "Other" box (and its note on a single-select's pick)
++                    // reads as a separate question. Every client gets the root key
++                    // (what 0.81.2 sent to all of them); the `jetbrains.air` corner and
++                    // the request-level `customAnswerFields` list stay AIR's.
++                    _meta: { [LEGACY_AIR_CUSTOM_ANSWER_KEY]: customAnswer },
++                }),
+         };
+     });
+     const requestedSchema = {
