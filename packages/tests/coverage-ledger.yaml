@@ -6020,3 +6020,16 @@ retirements:
       file: packages/tests/features/conductor-turns.feature
       symbol: "Scenario: A message sent mid-reply waits below the whole reply, and Stop ends it with the turn"
       test: "The same journey up to Stop. From adapter 0.86.0 (upstream PR 1228) a cancel also ends the message waiting at the agent (measured: at 0.81.2 it still ran after the cancel; at 0.117.1, by stopAndClear.live.test.ts, it does not), and the fixture agent now does the same, so the old last step (the waiting message answered after Stop) asserted the older adapter. The revision asserts that the waiting message is never answered and that the next one gets its own reply under it."
+  - id: revise-d85ddd057cb13def6b8e
+    revisionId: revision-d85ddd057cb13def6b8e
+    action: revised
+    status: landed
+    promise: A question the agent asks is answered from the transcript
+    defectSurface: [conductor, attention-alerts]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-c623c90d884f8627c5e5]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: A question the agent asks is answered from the transcript"
+      test: "The same elicitation round trip, answered the same way, with the same badge and record assertions. One step is added: a question whose options carry no preview draws no preview box."
