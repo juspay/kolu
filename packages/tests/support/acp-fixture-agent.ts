@@ -25,8 +25,8 @@
  *                      wider than the window
  *   ask me something — a form elicitation, which stops the turn until a person
  *                      answers; the turn ends when they do
- *   ask me with previews — the same, in the Claude adapter's own
- *                      `AskUserQuestion` shape: one single-select whose
+ *   ask me with previews — the same, with the Claude adapter's own
+ *                      `AskUserQuestion` fields: one single-select whose
  *                      options carry previews (`oak` and `birch`; `pine`
  *                      none), and its "Other" box marked as that question's
  *   work slowly      — a turn that stays open long enough for a second prompt
@@ -1518,10 +1518,13 @@ const turn = async (
     return;
   }
   if (text === "ask me with previews") {
-    // EXACTLY what kolu's patched build of the Claude adapter sends for one
-    // single-select `AskUserQuestion` (`dist/elicitation.js`): a titled
-    // `oneOf` whose options carry `preview` under the adapter's own `_meta`
-    // key, then the question's "Other" box, marked as that question's.
+    // The form's FIELDS exactly as kolu's patched build of the Claude adapter
+    // sends them for one single-select `AskUserQuestion`
+    // (`dist/elicitation.js`): a titled `oneOf` whose options carry `preview`
+    // under the adapter's own `_meta` key, then the question's "Other" box,
+    // marked as that question's. The request has no `toolCallId`: the
+    // adapter's names the `AskUserQuestion` call, which this fixture never
+    // makes.
     const answered = Promise.withResolvers<void>();
     const preview = (shown: string) => ({
       _meta: { "_claude/askUserQuestionOption": { preview: shown } },
