@@ -226,6 +226,11 @@ let slowTurn: unknown = null;
  *  what an agent that finished one prompt and took up the next one looks like
  *  on the wire. */
 let talkingTurn: unknown = null;
+/** ... and the `speakAgainThenDie` turn, held the same way: it has spoken when
+ *  it is held, speaks AGAIN when the next prompt arrives, and then the process
+ *  exits with neither prompt answered — words from the turn ahead that reach
+ *  this end after the message behind it went out. */
+let dyingTurn: unknown = null;
 /**
  * ... and A TURN THE AGENT STARTED BY ITSELF (`ownTurn`). No prompt is behind
  * it, so nothing this process owes an answer for says it is running: only the
@@ -286,13 +291,18 @@ let busy = false;
  *  which is the opposite promise to the one above and the one a product has
  *  to draw differently. */
 const noQueue = process.argv.includes("--no-queue");
+/** `--cancel-ends-all-running-first` is the cancel below answering the RUNNING
+ *  prompt before the ones waiting behind it. Which order the pinned adapter
+ *  answers in is not known, so a client has to read both the same. */
+const runningFirst = process.argv.includes("--cancel-ends-all-running-first");
 /** A cancel that ends EVERY prompt the agent holds, each with `cancelled`,
  *  rather than only the one it is running — one press, several turns over.
  *  That is the pinned Claude adapter's behaviour, from 0.86.0 (upstream
  *  PR 1228; measured at 0.117.1: a queued prompt is answered `cancelled` and
  *  no turn reads it). The default, where a queued prompt runs once the
  *  cancelled turn ends, is the older adapters' (measured at 0.81.2). */
-const cancelEndsAll = process.argv.includes("--cancel-ends-all");
+const cancelEndsAll =
+  process.argv.includes("--cancel-ends-all") || runningFirst;
 /** `--quiet-load`: a load reports no usage, as the pinned adapter's does —
  *  nothing about how full the context is arrives until the first turn. */
 const quietLoad = process.argv.includes("--quiet-load");
@@ -340,6 +350,17 @@ function enqueue(message: Message): void {
         content: { type: "text", text: "A-reply-part-3" },
       });
       finish(held, "end_turn");
+    }
+    if (dyingTurn !== null) {
+      dyingTurn = null;
+      update(session, {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: " and still talking" },
+      });
+      setTimeout(() => {
+        process.stderr.write("fixture-agent: gone\n");
+        process.exit(1);
+      }, 50);
     }
     return;
   }
@@ -410,6 +431,11 @@ function cancelWork(): void {
     slowTurn = null;
     if (cancelEndsAll) {
       const behind = waiting.splice(0, waiting.length);
+      if (runningFirst) {
+        finish(held, "cancelled");
+        for (const one of behind) respond(one.id, { stopReason: "cancelled" });
+        return;
+      }
       for (const one of behind) respond(one.id, { stopReason: "cancelled" });
     }
     finish(held, "cancelled");
@@ -1455,6 +1481,11 @@ function turn(message: Message): void {
       process.stderr.write("fixture-agent: gone\n");
       process.exit(1);
     }, 50);
+    return;
+  }
+  if (text === "speakAgainThenDie") {
+    says("about to fall over");
+    dyingTurn = message.id;
     return;
   }
   if (text === "die") {

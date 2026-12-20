@@ -5,7 +5,8 @@
  * Messages API (`livePair.testlib.ts`):
  *
  *   1. **Stop** with a message queued behind the running turn cancels both:
- *      each is answered `cancelled`, and no turn of the model ever reads the
+ *      each is answered `cancelled`, the queued message's row is marked
+ *      `delivery: "cancelled"`, and no turn of the model ever reads the
  *      queued message: a prompt sent after the cancel is answered, and a
  *      queued prompt that ran would have been answered before it (measured
  *      at 0.81.2, the queued prompt still ran after the cancel; at 0.117.1 it
@@ -126,6 +127,14 @@ describe.skipIf(!LIVE)(
         );
         expect(pair.ended.get(held)?.outcome).toBe("cancelled");
         expect(pair.ended.get(queued)?.outcome).toBe("cancelled");
+        // THE QUEUED MESSAGE'S ROW SAYS NOTHING RAN IT; the held one ran.
+        const rows = pair.harness.rows();
+        expect(rows.find((one) => one.id === queued)).toMatchObject({
+          delivery: "cancelled",
+        });
+        expect(rows.find((one) => one.id === held)).not.toHaveProperty(
+          "delivery",
+        );
         // ONE MORE PROMPT, answered: the agent answers in order, so a queued
         // prompt that ran after the cancel would have been answered first.
         const after = await pair.send("AFTER-CANARY are you there");

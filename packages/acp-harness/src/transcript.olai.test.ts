@@ -1720,9 +1720,9 @@ describe("a message the agent has not started on", () => {
   });
 
   test("taking up a row that never waited changes nothing", () => {
-    // The caller's rule is "clear whoever is at the head now", asked on every
-    // turn that ends — so most of these land on a row that never carried the
-    // mark, and a no-op is what makes that rule safe to state that simply.
+    // The caller's rule is "clear whoever the evidence is about", asked on
+    // every turn that ends — so most of these land on a row that never carried
+    // the mark, and a no-op is what makes that rule safe to state that simply.
     const transcript = conversation();
     const row = transcript.user("done order");
 

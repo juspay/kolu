@@ -3402,6 +3402,111 @@ describe("a message waiting here when the conversation ends", () => {
   }, 20_000);
 });
 
+// ONE PRESS OF CANCEL ENDS EVERY PROMPT THE PINNED ADAPTER HOLDS, the one it is
+// running and the ones waiting behind it, and no turn ever reads those. A
+// message that was waiting must say so on its own row — and in whichever order
+// the agent answers the two prompts, since that order is not known.
+describe("a message waiting at the agent when a cancel lands", () => {
+  const cancelledBehind = async (args: ReadonlyArray<string>) => {
+    const running = await open("agent.ts", { args });
+    const slow = await running.harness.prompt(typed("slow", []), false);
+    const hello = await running.harness.prompt(typed("hello", []), false);
+    expect(queuedOf(running, hello.rowId)).toBe(true);
+
+    await running.harness.cancel();
+    await until("both turns ended", () => running.ended.length === 2);
+    expect(running.ended.map((one) => one.outcome)).toEqual([
+      "cancelled",
+      "cancelled",
+    ]);
+    // THE MESSAGE THAT WAITED says nothing ran it; the one that ran says
+    // nothing of the kind.
+    expect(deliveryOf(running, hello.rowId)).toBe("cancelled");
+    expect(queuedOf(running, hello.rowId)).toBe(false);
+    expect(deliveryOf(running, slow.rowId)).toBeUndefined();
+    // ONE LINE FOR THE PRESS, under the turn that was running: the waiting
+    // message's mark is its own account.
+    const notices = running
+      .rows()
+      .filter(
+        (row) => row.kind === "notice" && row.text === "the turn was cancelled",
+      );
+    expect(notices.map((row) => row.turn)).toEqual([slow.rowId]);
+
+    // ... AND IT IS STILL THEIRS TO SEND.
+    await running.harness.sendAgain(hello.rowId, "hello", []);
+    await settled(running, "the message sent again never ended");
+    expect(running.ended.at(-1)).toMatchObject({
+      row: hello.rowId,
+      outcome: "ended",
+    });
+    expect(textOfKind(running, "agent")).toContain("hello back");
+    expect(deliveryOf(running, hello.rowId)).toBeUndefined();
+  };
+
+  test("answered after the running prompt's answer, it is marked cancelled", async () => {
+    await cancelledBehind(["--cancel-ends-all"]);
+  }, 20_000);
+
+  test("answered before the running prompt's answer, it is marked the same", async () => {
+    await cancelledBehind(["--cancel-ends-all-running-first"]);
+  }, 20_000);
+
+  test("an agent that runs it after the cancel leaves it unmarked", async () => {
+    const running = await open("agent.ts");
+    await running.harness.prompt(typed("ask", []), false);
+    await theQuestion(running);
+    const hello = await running.harness.prompt(typed("hello", []), false);
+    expect(queuedOf(running, hello.rowId)).toBe(true);
+
+    await running.harness.cancel();
+    await until("both turns ended", () => running.ended.length === 2);
+    expect(running.ended.find((one) => one.row === hello.rowId)?.outcome).toBe(
+      "ended",
+    );
+    expect(textOfKind(running, "agent")).toContain("hello back");
+    expect(deliveryOf(running, hello.rowId)).toBeUndefined();
+    expect(queuedOf(running, hello.rowId)).toBe(false);
+  }, 20_000);
+
+  test("a turn this end started is marked too, and keeps no words to send", async () => {
+    const running = await open("agent.ts", { args: ["--cancel-ends-all"] });
+    await running.harness.hostTurn(rung("slow"), "slow");
+    const behind = await running.harness.hostTurn(rung("hello"), "hello");
+    expect(queuedOf(running, behind.rowId)).toBe(true);
+
+    await running.harness.cancel();
+    await until("both turns ended", () => running.ended.length === 2);
+    expect(deliveryOf(running, behind.rowId)).toBe("cancelled");
+    expect(queuedOf(running, behind.rowId)).toBe(false);
+    await expect(
+      running.harness.sendAgain(behind.rowId, "hello", []),
+    ).rejects.toThrow("that message is not waiting to be sent again");
+  }, 20_000);
+
+  test("an agent that dies with it waiting marks it unanswered, whatever the turn ahead said", async () => {
+    const running = await open("agent.ts");
+    const first = await running.harness.prompt(
+      typed("speakAgainThenDie", []),
+      false,
+    );
+    await until("the first turn spoke", () =>
+      textOfKind(running, "agent").some((one) =>
+        one.includes("about to fall over"),
+      ),
+    );
+    const hello = await running.harness.prompt(typed("hello", []), false);
+    expect(queuedOf(running, hello.rowId)).toBe(true);
+    await dead(running);
+
+    await until("both turns ended", () => running.ended.length === 2);
+    expect(deliveryOf(running, hello.rowId)).toBe("unanswered");
+    expect(queuedOf(running, hello.rowId)).toBe(false);
+    // The turn that spoke plainly arrived.
+    expect(deliveryOf(running, first.rowId)).toBeUndefined();
+  }, 20_000);
+});
+
 describe("the standing prompt around a compaction", () => {
   const compacts = ({ used }: { readonly used: number }): boolean =>
     used >= 200_000;

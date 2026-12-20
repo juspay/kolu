@@ -48,7 +48,9 @@
  * reported to the end that started it ({@link ./turns.ts}): an agent that takes
  * it up the moment it is free is one working for that end before the end has
  * heard anything. The row's own *queued* mark says either thing, because
- * either is "next in line, and not being worked on yet".
+ * either is "next in line, and not being worked on yet". It comes off only on
+ * evidence that the agent took the message up, so a cancel that ends the
+ * message while it still says so marks it `cancelled`: nothing ran it.
  */
 
 import { readFile } from "node:fs/promises";
@@ -643,7 +645,9 @@ export type HarnessChange<Row extends AnyRow> =
  *
  *   - `"ended"` — the agent finished it. `why` is `null`.
  *   - `"cancelled"` — somebody stopped it, which the agent answers as the
- *     turn's own stop reason. Nothing failed.
+ *     turn's own stop reason. Nothing failed. A turn still waiting at the agent
+ *     when that answer came was never run, and its row says so (`delivery:
+ *     "cancelled"`).
  *   - `"refused"` — the agent said no, with its sentence in `why`.
  *   - `"unanswered"` — nothing came back at all (the pipe died, a deadline
  *     passed), with this end's sentence in `why`.
@@ -734,10 +738,13 @@ export interface Harness<Row extends AnyRow> {
    * something above the words the first time composes it again, and a file the
    * row names may live somewhere else now.
    *
+   * A message a cancel ended while it waited at the agent is the person's in
+   * the same way: nothing ran it, so it is sent again where it is.
+   *
    * REFUSED for a row that is not waiting to be sent: one that went, one
    * nothing ever answered about (an agent that went quiet may have the message
    * already, so a second copy is a duplicate offered to somebody with no way
-   * to tell), and one this conversation never minted.
+   * to tell), one this end started, and one this conversation never minted.
    */
   sendAgain(
     rowId: string,
@@ -1892,7 +1899,6 @@ export const startHarness = async <Row extends AnyRow>(
     for (const ticket of stranded) {
       turns.leave(ticket);
       const { body } = withWords(ticket).payload;
-      report(transcript.taken(ticket.key));
       report(
         hostRows.has(ticket.key)
           ? transcript.refused(ticket.key)
@@ -2244,9 +2250,18 @@ export const startHarness = async <Row extends AnyRow>(
       report(transcript.sent(ticket.key));
       if (stopReason === "cancelled") {
         outcome = "cancelled";
-        // ONE PRESS, ONE LINE: a cancel nobody asked for is always news, and
-        // the turns a press stopped all say the one thing it did.
-        if (!ticket.stopped || !cancelSaid) {
+        // STILL WAITING, SO NOTHING RAN IT: the row says so itself, keeping a
+        // person's words to send again, and is no line of the press's.
+        if (transcript.waiting(ticket.key)) {
+          report(
+            transcript.cancelled(
+              ticket.key,
+              hostRows.has(ticket.key) ? undefined : body,
+            ),
+          );
+        } else if (!ticket.stopped || !cancelSaid) {
+          // ONE PRESS, ONE LINE: a cancel nobody asked for is always news, and
+          // the turns a press stopped all say the one thing it did.
           cancelSaid = ticket.stopped;
           notice("the turn was cancelled", ticket.key);
         }
@@ -2281,8 +2296,11 @@ export const startHarness = async <Row extends AnyRow>(
         outcome = "unanswered";
         // ... AND A TURN THAT SPOKE DID ARRIVE: offering to send words again
         // that the agent visibly worked on is the duplicate this mark exists
-        // to prevent.
-        if (heard === quietAt) report(transcript.unanswered(ticket.key));
+        // to prevent. What the conversation said is not this turn's when its
+        // row is still waiting: nothing took that one up.
+        if (heard === quietAt || transcript.waiting(ticket.key)) {
+          report(transcript.unanswered(ticket.key));
+        }
       }
       notice(`the turn could not be run: ${why}`, ticket.key);
     } finally {
@@ -2302,11 +2320,15 @@ export const startHarness = async <Row extends AnyRow>(
       // behind another that ends while a third still runs never becomes the
       // head, and would say it is waiting for ever.
       report(transcript.taken(ticket.key));
-      // ... and so does the row of whatever the agent has now, which is the
-      // turn this ending made room for — if it went on the wire ({@link go}
-      // decides both marks, so this is only the one already there).
+      // ... and so does the row of whatever the agent has now — but only after
+      // an ending the agent MOVES ON from. One cancel ends every prompt it
+      // holds, and a closed pipe ends them all too, so after those the next
+      // turn's row waits for its own frames or its own answer ({@link go}
+      // decides the marks of a turn that waited here).
       const head = turns.head;
-      if (head !== null) report(transcript.taken(head.key));
+      if (head !== null && (outcome === "ended" || outcome === "refused")) {
+        report(transcript.taken(head.key));
+      }
       publish();
       // SAID LAST, and once: every row this turn moved is already out, so a
       // caller acting on the ending acts on a transcript that has finished
@@ -2775,9 +2797,10 @@ export const startHarness = async <Row extends AnyRow>(
    *
    * THE GATE IS THE TRANSCRIPT'S OWN BOOKKEEPING: a row is re-sendable only
    * while it is holding an undelivered prompt ({@link Transcript.undelivered}),
-   * which is exactly a row the agent REFUSED and has not since taken. A row
-   * that went, a row nothing ever answered about, and a row this conversation
-   * never minted are all refused by name.
+   * which is exactly a person's row that nothing RAN — refused, or cancelled
+   * while it waited — and that has not gone since. A row that went, a row
+   * nothing ever answered about, and a row this conversation never minted are
+   * all refused by name.
    */
   const sendAgain = async (
     rowId: string,

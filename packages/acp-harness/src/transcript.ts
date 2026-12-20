@@ -731,10 +731,10 @@ export class Transcript<Row extends AnyRow> {
     return this.#waiting(key, true);
   }
 
-  /** ... and the agent has taken it up. Called on every turn that ends rather
-   *  than only where a mark was made — a row that never said it was waiting is a
-   *  no-op here, which is what makes the caller's rule "clear whoever is at the
-   *  head now" rather than "remember which rows you marked". */
+  /** ... and the agent has taken it up. Called on evidence rather than only
+   *  where a mark was made — a row that never said it was waiting is a no-op
+   *  here, which is what makes the caller's rule "clear whoever the evidence is
+   *  about" rather than "remember which rows you marked". */
   taken(key: string): Change<Row> {
     return this.#waiting(key, false);
   }
