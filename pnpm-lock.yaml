@@ -340,13 +340,13 @@ importers:
         specifier: workspace:*
         version: link:../../juspay/agent-distro
       '@solidjs/web':
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6(solid-js@2.0.6)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
     devDependencies:
       '@types/node':
@@ -537,7 +537,7 @@ importers:
         specifier: ^2.0.0
         version: 2.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
       '@solidjs/web':
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6(solid-js@2.0.6)
       '@xterm/addon-clipboard':
         specifier: ^0.2.0
@@ -570,7 +570,7 @@ importers:
         specifier: workspace:*
         version: link:../nonempty
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
       solid-sonner:
         specifier: ^1.0.0
@@ -1346,7 +1346,7 @@ importers:
         specifier: workspace:*
         version: link:../integrations/pty
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
       tsx:
         specifier: ^4.19.0
@@ -2040,7 +2040,7 @@ importers:
         specifier: workspace:*
         version: link:../url-shape
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
     devDependencies:
       '@kolu/solid-test-setup':
@@ -2065,10 +2065,10 @@ importers:
         specifier: workspace:*
         version: link:../..
       '@solidjs/web':
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6(solid-js@2.0.6)
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
     devDependencies:
       '@kolu/solid-test-setup':
@@ -2108,13 +2108,13 @@ importers:
         specifier: workspace:*
         version: link:../theme
       '@solidjs/web':
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6(solid-js@2.0.6)
       anyforge:
         specifier: workspace:*
         version: link:../integrations/anyforge
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
     devDependencies:
       '@kolu/daemon-test-gate':
@@ -2148,10 +2148,10 @@ importers:
         specifier: workspace:*
         version: link:../theme
       '@solidjs/web':
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6(solid-js@2.0.6)
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
     devDependencies:
       typescript:
@@ -2164,13 +2164,13 @@ importers:
         specifier: workspace:*
         version: link:../theme
       '@solidjs/web':
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6(solid-js@2.0.6)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
     devDependencies:
       '@kolu/solid-test-setup':
@@ -2201,7 +2201,7 @@ importers:
         specifier: workspace:*
         version: link:../url-shape
       '@solidjs/web':
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6(solid-js@2.0.6)
       dompurify:
         specifier: ^3.5.0
@@ -2225,7 +2225,7 @@ importers:
         specifier: ^4.2.0
         version: 4.2.0
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
       yaml:
         specifier: ^2.8.3
@@ -2253,10 +2253,10 @@ importers:
         specifier: ^3.0.0
         version: 3.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
       '@solidjs/web':
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6(solid-js@2.0.6)
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
     devDependencies:
       '@kolu/solid-test-setup':
@@ -2284,10 +2284,10 @@ importers:
   packages/solid-pwa-install:
     dependencies:
       '@solidjs/web':
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6(solid-js@2.0.6)
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
     devDependencies:
       '@types/node':
@@ -2309,13 +2309,13 @@ importers:
         specifier: workspace:*
         version: link:../theme
       '@solidjs/web':
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6(solid-js@2.0.6)
       kolu-agents:
         specifier: workspace:*
         version: link:../integrations/agents
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
     devDependencies:
       '@types/node':
@@ -2334,7 +2334,7 @@ importers:
         specifier: workspace:*
         version: link:../common
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
       typescript:
         specifier: ^7.0.2
@@ -2361,13 +2361,13 @@ importers:
         specifier: ^2.0.0
         version: 2.0.0(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)
       '@solidjs/web':
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6(solid-js@2.0.6)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
     devDependencies:
       '@kolu/daemon-test-gate':
@@ -2407,13 +2407,13 @@ importers:
         specifier: workspace:*
         version: link:../url-shape
       '@solidjs/web':
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6(solid-js@2.0.6)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
     devDependencies:
       '@effect/platform-node':
@@ -2456,13 +2456,13 @@ importers:
         specifier: workspace:*
         version: link:..
       '@solidjs/web':
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6(solid-js@2.0.6)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
       ws:
         specifier: ^8.23.0
@@ -2607,7 +2607,7 @@ importers:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
       ts-pattern:
         specifier: ^5.9.0
@@ -2724,13 +2724,13 @@ importers:
         specifier: workspace:*
         version: link:../../surface-app
       '@solidjs/web':
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6(solid-js@2.0.6)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
       ws:
         specifier: ^8.23.0
@@ -2776,13 +2776,13 @@ importers:
         specifier: workspace:*
         version: link:../../../../surface-app
       '@solidjs/web':
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6(solid-js@2.0.6)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
       ws:
         specifier: ^8.23.0
@@ -2856,13 +2856,13 @@ importers:
         specifier: workspace:*
         version: link:../../../../surface-remote
       '@solidjs/web':
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6(solid-js@2.0.6)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
       ts-pattern:
         specifier: ^5.9.0
@@ -2933,13 +2933,13 @@ importers:
         specifier: workspace:*
         version: link:../../../surface-remote
       '@solidjs/web':
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6(solid-js@2.0.6)
       effect:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
       ws:
         specifier: ^8.23.0
@@ -3006,7 +3006,7 @@ importers:
         specifier: 4.1.5
         version: 4.1.5
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
       ts-pattern:
         specifier: ^5.9.0
@@ -3292,7 +3292,7 @@ importers:
         specifier: ^3.0.1
         version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
       '@solidjs/web':
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6(solid-js@2.0.6)
       '@types/node':
         specifier: ^22.0.0
@@ -3304,7 +3304,7 @@ importers:
         specifier: ^21.0.4
         version: 21.0.4
       solid-js:
-        specifier: ^2.0.5
+        specifier: ^2.0.6
         version: 2.0.6
       typescript:
         specifier: ^7.0.2
