@@ -26,6 +26,7 @@
  *  asked a question draws nothing at all — the ask row below it IS the
  *  question, so its card said the same words twice (`transcript.ts`). */
 
+import type { Delivery } from "@kolu/acp/wire";
 import { formatBytes } from "@kolu/byte-units";
 import type {
   ConductorRow,
@@ -764,7 +765,7 @@ function WakeRow(props: {
   /** The works this wake-up's turn is about, drawn under its line. */
   works: ReadonlyArray<WorkId>;
 }) {
-  const mark = (): "queued" | "refused" | "unanswered" | undefined =>
+  const mark = (): "queued" | Delivery | undefined =>
     props.row.queued === true ? "queued" : props.row.delivery;
   const when = createMemo(() => wakeWhen(props.row.since));
 
@@ -843,7 +844,7 @@ function UserRow(props: { row: Extract<ConductorRow, { kind: "user" }> }) {
    *  came back — an agent that took it and went silent looks identical to one
    *  that never took it, so no retry is offered rather than one that might
    *  double the message. */
-  const mark = (): "queued" | "refused" | "unanswered" | undefined =>
+  const mark = (): "queued" | Delivery | undefined =>
     props.row.queued === true ? "queued" : props.row.delivery;
   // Always an array on the decoded row — the schema defaults it — so there is
   // no second spelling of "none" to read.

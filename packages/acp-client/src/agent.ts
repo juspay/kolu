@@ -277,8 +277,9 @@ const emitter: Effect.Effect<Emit> = Effect.map(
  * THE TWO QUESTIONS, read off the one value, which is why it is one value:
  *
  *   - *can I honestly offer this again?* — anything but `unanswered`. That is
- *     the row's `delivery` (`@kolu/acp/wire`'s `Delivery`), which stays two
- *     valued because it is only ever asked this one;
+ *     what the row's `delivery` (`@kolu/acp/wire`'s `Delivery`) answers too,
+ *     and only that: its third value, `cancelled`, is a turn ENDING rather
+ *     than a request failing, so it is not a value here;
  *   - *is the agent still there?* — `refused`, and only `refused`. It used to
  *     be unaskable: the two local arms above shared a word with the agent's own
  *     no, so a turn the agent refused was indistinguishable from a turn there

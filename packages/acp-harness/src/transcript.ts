@@ -5,10 +5,10 @@
  * plugin each spread `@kolu/acp/wire`'s row fields into their own schema and add
  * what is theirs) and hands the union to this class. What the class owns is the
  * part that is nobody's product: a keyed, ordered set; one open paragraph at a
- * time; the marks that say a message is waiting, refused or unanswered; and what
- * a turn leaves behind when it ends. Everything product-shaped rides in an
- * `extra` object the caller passes, which this class copies onto the row and
- * never reads.
+ * time; the marks that say a message is waiting, refused, cancelled while it
+ * waited, or unanswered; and what a turn leaves behind when it ends.
+ * Everything product-shaped rides in an `extra` object the caller passes, which
+ * this class copies onto the row and never reads.
  *
  * THREE of the rules here are about an agent repeating itself, and they are here
  * rather than in the protocol layer because they are about what a READER can
@@ -58,6 +58,7 @@ import type {
   AskField,
   AskLink,
   AskOutcome,
+  Delivery,
   FileDiff,
   Saying,
   Spawned,
@@ -459,12 +460,13 @@ export class Transcript<Row extends AnyRow> {
    *  ways of ending, and keyed by task id the two guards would be in two key
    *  spaces. */
   #ended = new Map<string, string>();
-  /** What it would take to send a REFUSED row again, by that row's key. Here,
+  /** What it would take to send a row NOTHING RAN again, by that row's key. Here,
    *  beside the rows, because it is half of one fact and the other half is a
    *  field on the row: a row offering a retry with no prompt behind it draws a
    *  button that refuses, and a prompt with no row is a message nobody can see.
-   *  ONLY refused rows are in here — a row whose delivery went `unanswered` is
-   *  one the agent may already have, so there is no honest retry to offer. */
+   *  ONLY refused and cancelled rows are in here — a row whose delivery went
+   *  `unanswered` is one the agent may already have, so there is no honest
+   *  retry to offer. */
   #undelivered = new Map<string, string>();
   /** The product keys the LAST refusal wrote on each row — kolu's `signIn`,
    *  olai's `auth` — so the next mark can take them off again. Here rather than
@@ -737,6 +739,14 @@ export class Transcript<Row extends AnyRow> {
     return this.#waiting(key, false);
   }
 
+  /** Whether that row still says it is waiting its turn — the witness that the
+   *  agent never took it up, kept until something ends the wait. */
+  waiting(key: string): boolean {
+    return (
+      (this.#rows.get(key) as { queued?: true } | undefined)?.queued === true
+    );
+  }
+
   #waiting(key: string, waiting: boolean): Change<Row> {
     const current = this.#rows.get(key);
     if (current === undefined || !this.#deliverable(current)) {
@@ -780,6 +790,15 @@ export class Transcript<Row extends AnyRow> {
     return change;
   }
 
+  /** That message WAITED at the agent and a cancel ended it before the agent
+   *  took it up. Nothing ran it, so `retry` is kept exactly as a refusal keeps
+   *  it — only if the mark landed. */
+  cancelled(key: string, retry?: string): Change<Row> {
+    const change = this.#mark(key, "cancelled");
+    if (retry !== undefined && says(change)) this.#undelivered.set(key, retry);
+    return change;
+  }
+
   /** NOTHING CAME BACK about that message, and that is all anybody can say. No
    *  retry is offered at all: an agent that went quiet may have the message
    *  already, so sending it again is a duplicate offered to somebody with no way
@@ -817,6 +836,10 @@ export class Transcript<Row extends AnyRow> {
    * mark that outlives its failure is the row telling a person to sign in about
    * a message the agent already has.
    *
+   * A DELIVERY MARK ENDS THE WAIT: `queued` comes off in the same write, since a
+   * row is waiting or marked, never both. Going (`null`) leaves it, because a
+   * prompt that went says nothing about whether the agent took it up.
+   *
    * NOTHING IS MARKED ON A ROW THAT CANNOT CARRY A MARK: a refusal is about a
    * message a turn is the delivery of ({@link TranscriptOptions.deliverable}),
    * and writing `delivery` onto a notice — or kolu's `signIn` onto a wake, whose
@@ -825,7 +848,7 @@ export class Transcript<Row extends AnyRow> {
    */
   #mark(
     key: string,
-    delivery: "refused" | "unanswered" | null,
+    delivery: Delivery | null,
     extra: Partial<Row> = {},
   ): Change<Row> {
     const current = this.#rows.get(key);
@@ -841,6 +864,7 @@ export class Transcript<Row extends AnyRow> {
     const product: Record<string, unknown> = { ...content };
     for (const name of this.#refusalMarks.get(key) ?? []) delete product[name];
     for (const name of Object.keys(extra)) delete product[name];
+    if (delivery !== null) delete product.queued;
     if (delivery === null) {
       this.#refusalMarks.delete(key);
       return this.#put(key, product as unknown as RowContent<Row>);
