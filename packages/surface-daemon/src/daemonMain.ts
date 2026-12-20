@@ -145,8 +145,7 @@ const ANCHOR_MISSES_TO_EXIT = 2;
  *  definition of "gone" and can't drift.
  *
  *  SYNC on the serving loop is deliberate (the
- *  `no-sync-blocking-on-the-serving-loop` carve-out, same shape as the padi
- *  binder's `processAlive` gate read): one `lstat` of a single dirent, fired
+ *  `no-sync-blocking-on-the-serving-loop` carve-out): one `lstat` of a single dirent, fired
  *  once per {@link ANCHOR_POLL_MS} tick inside a daemon and once per
  *  (boot/reconnect) dial in the binder — never per request — and identical in
  *  cost to the `existsSync` kaval's #1713 watcher ran on the same cadence in

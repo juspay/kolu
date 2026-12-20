@@ -14668,6 +14668,42 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "a82a978312e8aa744a098c7c2abacc3874846d68"
+    },
+    {
+      "revisionId": "revision-d2e559de75a87a59bb05",
+      "scenarioKey": "scenario-3ba66995f9d76e902030",
+      "feature": "features/conductor-compaction.feature",
+      "scenario": "The context meter's tip names where the conversation is compacted",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "26974951e6eac5f7554e7c2c812ab9759ec77c5a362e11d144ab163a61e16d3d",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "943eb5bd755bbd368ebb8e0eb0022eb1c3a37483"
+    },
+    {
+      "revisionId": "revision-c623c90d884f8627c5e5",
+      "scenarioKey": "scenario-23806b2981ea03acc05d",
+      "feature": "features/conductor.feature",
+      "scenario": "A question the agent asks is answered from the transcript",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "7a1d3f4cebb630a9ba85dc4e52f232441e51bcf7872109fd159122db6c010907",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "a615a96811bbd292be54aae8a0dbf37ccd69ca46"
+    },
+    {
+      "revisionId": "revision-d6d27c3d7d1191fd7b3d",
+      "scenarioKey": "scenario-45c542b41a9ec31736ab",
+      "feature": "features/conductor.feature",
+      "scenario": "An option's preview is shown under the question, and its Other box is part of it",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "db0dfb686633f9e8987c7d16007deac453e2ee6400f3f907f8ebb1d0f26e5f8a",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "a615a96811bbd292be54aae8a0dbf37ccd69ca46"
     }
   ]
 }

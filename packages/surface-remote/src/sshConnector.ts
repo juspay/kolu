@@ -7,7 +7,7 @@
  * `.drv` per attempt (typically an ssh arch probe), Nix-provision the closure onto
  * the host, spawn `ssh <host> <binary> --stdio`, and wire the stdio byte channel to
  * a contract-typed client — and hands the loop ONE {@link Connection} per dial. The
- * reconnect/backoff/give-up/watchdog machinery is `makeSession`'s.
+ * reconnect/backoff/give-up/connect-watchdog machinery is `makeSession`'s.
  *
  * Multiple consumers each `makeSession({ connectOnce: sshConnector(...) })` and OWN
  * the session they get (no shared pool): kolu's remote-padi arm, drishti's fleet,
@@ -32,6 +32,7 @@ import {
 } from "./host";
 import { DEFAULT_SSH_KEEPALIVE, type SshKeepalive } from "./keepalive";
 import { type ResolveSystemOptions, resolveHostNix } from "./arch";
+import { closedOnce } from "./closedOnce";
 import {
   type AgentResolutionContext,
   type ResolvedAgent,
@@ -47,7 +48,6 @@ import {
   ConnectError,
   type Connection,
   type Connector,
-  surfaceLiveProbe,
 } from "./session";
 
 /** What an ssh agent's dial yields: the surface FACE —
@@ -213,23 +213,22 @@ export interface SshConnectorOptions<S extends SurfaceSpec> {
    *  out-of-range policy at the literal the consumer wrote — never at the first
    *  dial, and never clamped.
    *
-   *  **What it does NOT buy — because it is only ONE of four independent bounds
-   *  on how long a link may be silent:**
+   *  **What it does NOT buy — because it is only ONE of three independent bounds
+   *  on how long a link may be silent** (a connected link has no watchdog: no
+   *  unanswered question ends it):
    *
-   *   1. **`makeSession`'s heartbeat — ≈25s at its defaults, tunable via
-   *      `MakeSessionOptions.liveness`.** The liveness AUTHORITY on a connected
-   *      link: at its defaults it decides first, before this option's 30s
-   *      verdict. Tuned past the link's backstop (below) it gets no vote.
-   *   2. **This option** — the ssh transport's own death, 30s at the default
-   *      policy.
-   *   3. **The link's keep-alive backstop — 60–65s of no frame.** `@kolu/surface`
+   *   1. **This option** — the ssh transport's own death, 30s at the default
+   *      policy. ssh exits and the connection's `closed` resolves.
+   *   2. **The link's keep-alive backstop — 60–65s of no frame.** `@kolu/surface`
    *      owns it (`keepAlive.ts`): a ping every 5s, the link ended once 60s pass
-   *      with nothing decoded from the peer, and no retry survives it. It sits
-   *      above (1) and (2) at their defaults, so it only ends a link they have
-   *      not already judged. Canonical account: `@kolu/surface`'s
-   *      `keepAlive.ts`, measured by `links/stdioPingStall.test.ts`. A policy
-   *      raised past it is inert on a CONNECTED link.
-   *   4. **The provisioning child-lifetime budget, which GROUP-KILLS the
+   *      with nothing decoded from the peer, and no retry survives it. The link
+   *      reports that end and this connector resolves `closed` with it
+   *      (`link-ended`) and kills the child. It sits above (1) at the default,
+   *      so it ends a link whose ssh transport is fine but whose peer has gone
+   *      silent. Canonical account: `@kolu/surface`'s `keepAlive.ts`, measured
+   *      by `links/stdioPingStall.test.ts`. A policy raised past it is inert on
+   *      a CONNECTED link.
+   *   3. **The provisioning child-lifetime budget, which GROUP-KILLS the
    *      child.** ssh keepalives are protocol-level traffic and produce no child
    *      stdout, so they reset none of it. It is not ONE number — it is per
    *      step, and the steps differ:
@@ -248,9 +247,9 @@ export interface SshConnectorOptions<S extends SurfaceSpec> {
    *
    *  So: do not read a raised policy as "this lane now survives a five-minute
    *  interruption". It does not. A connected link whose peer says nothing is
-   *  judged by the watchdog at ~25s and ended by the backstop at 60–65s, and
-   *  during provisioning the tolerance you REQUEST is bounded by whatever (4)
-   *  grants the step the dial is in — inert past 30s for a probe, past the
+   *  ended by the backstop at 60–65s, and during provisioning the tolerance you
+   *  REQUEST is bounded by whatever (3) grants the step the dial is in — inert
+   *  past 30s for a probe, past the
    *  current 120–960s grant for a required build, past 600s for a speculative
    *  copy. What a raised policy prevents is the opposite failure — a 30s
    *  dead-peer verdict tearing down a dial whose peer was merely slow to answer
@@ -291,7 +290,7 @@ export function sshClosedInfo(o: {
 /** Build an ssh {@link Connector} for `(host, binary)`. Each `connectOnce` call
  *  resolves the drv (fail → classified `ConnectError`), provisions the closure,
  *  spawns the ssh child, and returns a {@link Connection} whose `closed` resolves on
- *  the child's exit/error and whose `isAlive` is the reserved `system.live` probe. */
+ *  the child's exit/error or on the link ending itself, whichever comes first. */
 export function sshConnector<S extends SurfaceSpec>(
   opts: SshConnectorOptions<S>,
 ): Connector<AgentClient, SshProv> {
@@ -444,18 +443,9 @@ export function sshConnector<S extends SurfaceSpec>(
 
     // One `closed` per connection: the child's `exit` (a link/agent death — the loop
     // classifies it by `wasConnected`/kind) or `error` (the transport couldn't even
-    // spawn — a local/config fault the loop reads as bounded `"remote"`). `settle`
-    // fires it at most once.
-    let onClosed!: (info: ClosedInfo) => void;
-    const closed = new Promise<ClosedInfo>((resolve) => {
-      onClosed = resolve;
-    });
-    let settled = false;
-    const settle = (info: ClosedInfo): void => {
-      if (settled) return;
-      settled = true;
-      onClosed(info);
-    };
+    // spawn — a local/config fault the loop reads as bounded `"remote"`) — or the
+    // link's own end. First cause wins.
+    const { closed, settle } = closedOnce();
     // A REMOTE dial went through ssh; localhost ran the binary directly (no ssh).
     // Classified here, at the CONNECTOR (see `sshClosedInfo`), rather than
     // leaking a magic `code === 255` into the transport-agnostic session loop.
@@ -590,6 +580,30 @@ export function sshConnector<S extends SurfaceSpec>(
       read: child.stdout,
       write: child.stdin,
       readiness,
+      // The link ended itself — its keep-alive went unanswered, or the peer
+      // wrote a line that is not a frame. The ssh child can outlive that (its
+      // pipe stays open over a peer that has stopped talking), so nothing else
+      // would ever settle `closed`. The report only settles it (first cause
+      // wins): it can fire before this `await` returns, when nothing below
+      // exists yet. The teardown hangs off `closed`, below.
+      onSelfEnd: ({ death }) => settle({ kind: "link-ended", death }),
+    });
+    const teardown = (): void => {
+      // Release the link's scope FIRST (its protocol fibers, its response
+      // handlers), then kill the child. `dispose` is async and idempotent; a
+      // teardown fault must not replace the reason the caller is tearing down,
+      // so it is swallowed the same way the kill already is.
+      void link.dispose().catch(() => {
+        /* best-effort — a link already disposed is fine */
+      });
+      transport.terminate();
+    };
+    // A link that ended itself leaves its ssh child running: take the
+    // transport down, so no ssh process is left behind the dead link. The
+    // session does not tear down a connection that closed by itself. A settle
+    // that came before this line is still delivered.
+    void closed.then((info) => {
+      if (info.kind === "link-ended") teardown();
     });
     const client = buildSurfaceFace(opts.surface, link.dispatch);
 
@@ -601,20 +615,7 @@ export function sshConnector<S extends SurfaceSpec>(
       // two faces, and `client` is only the first).
       dispatch: link.dispatch,
       closed,
-      // The framework-reserved `system.live` round-trip — contract-agnostic, so no
-      // consumer probe is needed. A rejection still counts as alive (the round-trip
-      // completed); only a true non-answer (the loop's watchdog timeout) cycles.
-      isAlive: surfaceLiveProbe(client),
-      teardown: () => {
-        // Release the link's scope FIRST (its protocol fibers, its response
-        // handlers), then kill the child. `dispose` is async and idempotent; a
-        // teardown fault must not replace the reason the caller is tearing down,
-        // so it is swallowed the same way the kill already is.
-        void link.dispose().catch(() => {
-          /* best-effort — a link already disposed is fine */
-        });
-        transport.terminate();
-      },
+      teardown,
     };
   };
 }

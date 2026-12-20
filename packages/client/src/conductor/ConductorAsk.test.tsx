@@ -51,7 +51,12 @@ const choice = (
   label,
   hint: null,
   kind: "choice",
-  choices: values.map((value) => ({ value, label: value, hint: null })),
+  choices: values.map((value) => ({
+    value,
+    label: value,
+    hint: null,
+    preview: null,
+  })),
   required: true,
   attachedTo: null,
 });
@@ -353,5 +358,57 @@ describe("a question still waiting", () => {
     expect(sent()).toEqual([
       { key: "green_other", values: ["only if the PR is mine"] },
     ]);
+  });
+});
+
+describe("an option's preview", () => {
+  const OAK = "┌──────┐\n  oak  │\n└──────┘";
+  const BIRCH = "  birch\n    bark";
+
+  /** One question whose options carry previews — all but `pine`. */
+  const woods = (outcome: ConductorAskRow["ask"]["outcome"] = null) =>
+    askRow({
+      fields: [
+        {
+          ...choice("wood", "Wood", []),
+          choices: [
+            { value: "oak", label: "oak", hint: null, preview: OAK },
+            { value: "birch", label: "birch", hint: null, preview: BIRCH },
+            { value: "pine", label: "pine", hint: null, preview: null },
+          ],
+        },
+        text("wood_other", "Other", "wood"),
+      ],
+      outcome,
+    });
+
+  const preview = (el: HTMLElement) =>
+    el.querySelector<HTMLElement>('[data-testid="conductor-ask-preview"]');
+
+  it("shows the first preview before anything is picked, exactly as written", () => {
+    const shown = preview(mount(woods()));
+    expect(shown?.dataset["field"]).toBe("wood");
+    expect(shown?.dataset["value"]).toBe("oak");
+    expect(shown?.querySelector("pre")?.textContent).toBe(OAK);
+  });
+
+  it("follows a pick, and goes when the pick has none", () => {
+    const el = mount(woods());
+    pick(el, "wood", "birch");
+    expect(preview(el)?.dataset["value"]).toBe("birch");
+    expect(preview(el)?.querySelector("pre")?.textContent).toBe(BIRCH);
+    pick(el, "wood", "pine");
+    expect(preview(el)).toBeNull();
+  });
+
+  it("is not drawn for a question whose options have none", () => {
+    expect(preview(mount(askRow()))).toBeNull();
+  });
+
+  it("is not drawn on a settled card", () => {
+    const el = mount(
+      woods({ how: "answered", answers: [{ key: "wood", values: ["oak"] }] }),
+    );
+    expect(preview(el)).toBeNull();
   });
 });

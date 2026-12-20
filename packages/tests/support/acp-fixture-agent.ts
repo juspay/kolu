@@ -25,6 +25,10 @@
  *                      wider than the window
  *   ask me something — a form elicitation, which stops the turn until a person
  *                      answers; the turn ends when they do
+ *   ask me with previews — the same, with the Claude adapter's own
+ *                      `AskUserQuestion` fields: one single-select whose
+ *                      options carry previews (`oak` and `birch`; `pine`
+ *                      none), and its "Other" box marked as that question's
  *   work slowly      — a turn that stays open long enough for a second prompt
  *                      to be marked `queued` behind it
  *   talk across turns — says the first half of an answer, and waits for the
@@ -1505,6 +1509,67 @@ const turn = async (
             },
           },
           required: ["days"],
+        },
+      },
+      answered.resolve,
+    );
+    await answered.promise;
+    endTurn(id);
+    return;
+  }
+  if (text === "ask me with previews") {
+    // The form's FIELDS exactly as kolu's patched build of the Claude adapter
+    // sends them for one single-select `AskUserQuestion`
+    // (`dist/elicitation.js`): a titled `oneOf` whose options carry `preview`
+    // under the adapter's own `_meta` key, then the question's "Other" box,
+    // marked as that question's. The request has no `toolCallId`: the
+    // adapter's names the `AskUserQuestion` call, which this fixture never
+    // makes.
+    const answered = Promise.withResolvers<void>();
+    const preview = (shown: string) => ({
+      _meta: { "_claude/askUserQuestionOption": { preview: shown } },
+    });
+    askClient(
+      {
+        sessionId: session,
+        mode: "form",
+        message: "Which wood for the shelves?",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            question_0: {
+              type: "string",
+              title: "Wood",
+              oneOf: [
+                {
+                  const: "oak",
+                  title: "oak",
+                  description: "Heavy and dark",
+                  ...preview(
+                    "+----------------------+\n|  OAK SHELF           |\n|    depth    30 cm    |\n|    finish   oiled    |\n+----------------------+",
+                  ),
+                },
+                {
+                  const: "birch",
+                  title: "birch",
+                  ...preview("  birch\n    pale grain\n    clear lacquer"),
+                },
+                { const: "pine", title: "pine" },
+              ],
+            },
+            question_0_custom: {
+              type: "string",
+              title: "Other",
+              description:
+                "Type your own answer, or add a note to the option you chose above (optional).",
+              _meta: {
+                _askUserQuestionCustomAnswer: {
+                  questionId: "question_0",
+                  isCustomAnswer: true,
+                },
+              },
+            },
+          },
         },
       },
       answered.resolve,

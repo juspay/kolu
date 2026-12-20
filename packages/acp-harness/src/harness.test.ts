@@ -3468,7 +3468,7 @@ describe("the standing prompt around a compaction", () => {
   });
 
   test("with no `compacts`, a compaction it did not ride still sends the rules with the next message", async () => {
-    // What a product that sets no compaction point gets (kolu's Model limit):
+    // What a product that sets no compaction point gets:
     // the reports are on, kolu cannot say when the agent will compact, and
     // after any completed compaction the next message is taught.
     const running = await open("agent.ts", {});

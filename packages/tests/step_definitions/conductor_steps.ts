@@ -657,6 +657,101 @@ Then(
   },
 );
 
+/** The waiting question's chip for one option. */
+const askOption = (world: KoluWorld, value: string): Locator =>
+  world.page
+    .locator(ASK)
+    .last()
+    .locator(`[data-testid="conductor-ask-option"][data-value="${value}"]`);
+
+/** The waiting question's preview box. */
+const askPreviewBox = (world: KoluWorld): Locator =>
+  world.page
+    .locator(ASK)
+    .last()
+    .locator('[data-testid="conductor-ask-preview"]');
+
+When(
+  "I pick {string} in the conductor's question",
+  async function (this: KoluWorld, value: string) {
+    await askOption(this, value).click();
+  },
+);
+
+When(
+  "I move keyboard focus to {string} in the conductor's question",
+  async function (this: KoluWorld, value: string) {
+    // Focus WITHOUT a press: what a person tabbing through the options is
+    // looking at before they pick.
+    await askOption(this, value).focus();
+  },
+);
+
+Then(
+  "the conductor's question should preview {string} as:",
+  async function (this: KoluWorld, value: string, text: string) {
+    // The text EXACTLY as the agent wrote it — leading spaces, aligned
+    // columns, line breaks — read off the box's own text, not its layout.
+    const box = askPreviewBox(this);
+    await pollFor({
+      observe: async () =>
+        (await box.count()) === 0
+          ? null
+          : {
+              value: await box.getAttribute("data-value"),
+              text: await box.locator("pre").textContent(),
+            },
+      isDone: (read) => read?.value === value && read.text === text,
+      timeoutMs: POLL_TIMEOUT,
+      onTimeout: (read, elapsedMs) =>
+        new Error(
+          `after ${elapsedMs}ms the question previews ${JSON.stringify(read)}, not ${JSON.stringify({ value, text })}`,
+        ),
+    });
+  },
+);
+
+Then(
+  "the conductor's question should show no preview",
+  async function (this: KoluWorld) {
+    // The form must be ON SCREEN first, or "no box" is true of a card that
+    // has not drawn yet.
+    const ask = this.page.locator(ASK).last();
+    await ask
+      .locator('[data-testid="conductor-ask-option"]')
+      .first()
+      .waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    await pollFor({
+      observe: () => askPreviewBox(this).count(),
+      isDone: (count) => count === 0,
+      timeoutMs: POLL_TIMEOUT,
+      onTimeout: (count, elapsedMs) =>
+        new Error(
+          `after ${elapsedMs}ms the question still shows ${count} preview box(es)`,
+        ),
+    });
+  },
+);
+
+Then(
+  "the Other box {string} should be drawn inside its question",
+  async function (this: KoluWorld, key: string) {
+    // Inside: the question's own "Other" box. Not a question of its own: no
+    // free-text field of that key drawn beside the others.
+    const ask = this.page.locator(ASK).last();
+    await ask
+      .locator(`[data-testid="conductor-ask-other"][data-field="${key}"]`)
+      .waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    assert.equal(
+      await ask
+        .locator(`[data-testid="conductor-ask-input"][data-field="${key}"]`)
+        .count(),
+      0,
+      `"${key}" is drawn as a question of its own`,
+    );
+  },
+);
+
 Then("the conductor pane should be visible", async function (this: KoluWorld) {
   await this.page
     .locator(PANE)

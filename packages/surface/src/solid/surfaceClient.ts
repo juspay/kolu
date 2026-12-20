@@ -155,9 +155,9 @@ export function resolveTransport(transport: unknown): {
         "and pass the WHOLE handle it returns: it probes the reserved `system/live` " +
         "member over the very dispatch it guards AND wires the watchdog, with " +
         "`dispatch` and `live` paired on one object; the handle has no other minter. " +
-        "For a STDIO/UNIX-SOCKET dispatch, wire a `createHeartbeat` + " +
-        "`probeSurfaceLive` watchdog over `system/live` as `surface-remote`'s " +
-        "`hostSession.startLiveness` does. A bare `() => true` or an open/close-only " +
+        "For a STDIO/UNIX-SOCKET dispatch, hold it in a `@kolu/surface-remote` " +
+        "session instead: its connection closes when the link ends, and its state " +
+        "is the liveness to project. A bare `() => true` or an open/close-only " +
         "`() => wireStatus() === 'open'` is half-open-blind — it would paint a " +
         "green/ready dot over a dead backend↔remote link (#1564).",
     );
@@ -699,8 +699,8 @@ function memberOf(face: SurfaceFace, key: string): Record<string, unknown> {
  *  makes its liveness honest, as ONE object) OR a bare in-process `directDispatch`
  *  (no transport, the ONE dispatch that can't half-open). A bare wire dispatch —
  *  websocket, stdio, unix socket — CAN half-open and is REFUSED bare (it throws:
- *  pass the handle, or hand-wire a watchdog as `surface-remote`'s
- *  `hostSession.startLiveness` does). Walks the spec once and pre-binds each
+ *  pass the handle; a stdio or unix-socket dispatch belongs in a
+ *  `@kolu/surface-remote` session). Walks the spec once and pre-binds each
  *  primitive to its member refs, producing `.use(policy)` hooks that drop the
  *  wire-identity args from the per-call signature.
  *

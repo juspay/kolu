@@ -1428,7 +1428,22 @@ What a transport is doing, published from the protocol's connect and disconnect.
 ### `WatchableWire`
 
 What the half-open watchdog needs from a transport:
-`{ status, onStatus, forceReconnect }`.
+`{ status, onStatus, forceReconnect, trySecondConnection }`.
+
+- `forceReconnect()` severs the current connection so the link redials. It is a
+  caller's own decision: the watchdog never calls it.
+- `trySecondConnection()` is what a watchdog calls on a missed probe. It tries
+  another connection before the first is dropped, and resolves a
+  `SecondConnectionVerdict`. It never rejects.
+- One attempt at a time: a call while one is out returns the same promise.
+- Every implementation must have both. A hand-built wire or a test fake
+  implements `trySecondConnection` too.
+
+| `SecondConnectionVerdict` | What happened |
+| --- | --- |
+| `"spoke"` | The first connection delivered a frame while the second was tried. It is kept; the second is closed. |
+| `"replaced"` | The second was answered while the first stayed silent. The first is severed with code `1000` and the link redials. |
+| `"ended"` | The first ended some other way first: its own close, its keep-alive, `forceReconnect`, `dispose`. The second is closed. |
 
 ### `WireTransport`
 
@@ -1453,8 +1468,8 @@ transport; see [How to choose a link](/surface/choose-a-link).
 | --- | --- | --- |
 | [`websocketLink({ group, url, … })`](#websocketlink) | `@kolu/surface/links/websocket` | Reaches a server over a WebSocket (the browser path). |
 | [`websocketLink().diagnostics`](#websocketlinkdiagnostics) | `@kolu/surface/links/websocket` | The link's own dial history and open count. |
-| [`stdioLink({ group, read, write, readiness })`](#stdiolink) | `@kolu/surface/links/stdio` | Reaches a subprocess or ssh stdio pair; takes a readiness proof. |
-| [`socketDuplexLink({ group, socket, describe })`](#socketduplexlink) | `@kolu/surface/links/stdio` | Reaches an already-connected local unix socket you dialled yourself. |
+| [`stdioLink({ group, read, write, readiness, onSelfEnd? })`](#stdiolink) | `@kolu/surface/links/stdio` | Reaches a subprocess or ssh stdio pair; takes a readiness proof. |
+| [`socketDuplexLink({ group, socket, describe, onSelfEnd? })`](#socketduplexlink) | `@kolu/surface/links/stdio` | Reaches an already-connected local unix socket you dialled yourself. |
 | [`unixSocketLink({ group, socketPath })`](#unixsocketlink) | `@kolu/surface/links/unix-socket` | Reaches a daemon on the same machine; it dials. |
 | [`directDispatch(served)`](#directdispatch) | `@kolu/surface/links/direct` | Calls the in-process handlers, with no wire. |
 | [`followingWire(first)`](#followingwire) | `@kolu/surface/links/following` | One standing wire over a succession of wire links. |
@@ -1530,6 +1545,27 @@ Reaches a server over a WebSocket. This is the browser path.
 - No report carries the frame. `parserMessage` is the one field that can quote
   it, because engines quote a few characters around the fault.
 
+#### The second connection
+
+`wire.trySecondConnection()` builds a second `websocketLink` from the same
+options (`group`, `url`, `isTerminalClose`, `connect`), without `onSelfSever`.
+
+- The second link is asked one question: the reserved `system/live` member.
+  The group must carry one, which every `defineSurface` group does. A group
+  with none is refused when the link is built.
+- An open second socket is not evidence. A server waking from a stall accepts
+  it in the same turn it answers the old one. Only the answer counts.
+- An answer is any result that is not a transport failure. On a transport
+  failure the second link redials by itself and is asked again on its next open.
+- A second link the server retires (the stale-tab close) counts as an answer.
+  The first is severed, and its redial meets the same close.
+- The first is severed only if it is still the current dial and has received
+  nothing since the attempt began.
+- There is no timer. If nothing answers, the first socket's keep-alive ends it,
+  and the verdict is `"ended"`.
+- The second link is disposed on every verdict. Its dials never appear in the
+  first link's `diagnostics`.
+
 ### `websocketLink().diagnostics`
 
 What a client-side diagnostic needs to prove a wire incident without the
@@ -1573,6 +1609,21 @@ Reaches a subprocess or an ssh stdio pair.
 
 - `readiness: StdioReadinessProof` is required. See
   [the readiness gate](#the-stdio-readiness-gate--kolusurfacelinksreadiness).
+- `onSelfEnd(end)` is optional. The link calls it once, when it ends itself.
+  The child's pipe can stay open after the link is gone, so this is how the
+  owner of that child learns the connection is over.
+
+| `SelfEnd` | When the link sends it |
+| --- | --- |
+| `{ death: "keepAliveUnanswered" }` | The keep-alive gave up: nothing was read for `RPC_PING_TIMEOUT_MS`. |
+| `{ death: "undecodableFrame", frame }` | The peer wrote a line that is not a frame. `frame` is an `UndecodableFrame`. |
+
+- It runs after the link has ended and `death` is recorded, no later than the
+  calls in flight fail.
+- It is not called when the stream ends (`streamEnded`) or on `dispose()`. The
+  owner already knows of those.
+- A reporter that throws is logged with `console.error` and changes nothing.
+- `SelfEnd` is exported from `@kolu/surface/links/wire`.
 
 ### `socketDuplexLink`
 
@@ -1583,6 +1634,8 @@ Reaches a unix socket you have already dialled. You own the dial and its
   local unix rendezvous, where epoch safety is owed by the supervisor's
   converge-before-dial discipline rather than by a banner over a pipe that never
   leaves the box.
+- `onSelfEnd(end)` is optional, as on `stdioLink`. When the link ends itself
+  the socket is already destroyed, so its own `close` follows.
 - Its `Socket` parameter is what keeps the ssh or subprocess leg from being
   spelled through it.
 
@@ -1629,22 +1682,23 @@ exported from this subpath.
 | `RPC_PING_FATAL_SILENCE_MS` | 65 s | The worst case, so a silent link dies 60 to 65 s in. |
 
 - No link factory takes a timing parameter.
-- The numbers sit above the liveness checks that know more: the framework
-  watchdog (25 s at its defaults) and ssh's own dead-peer policy (30 s by
-  default).
-- Every watchdog is suspension-aware. The rest depends on the leg.
-- In a browser, `createLiveSignal` is also wake-aware and progress-aware: a
-  probe that times out while frames are still arriving is not a verdict.
-- `makeSession`'s heartbeat, on an ssh or same-box arm, does not count progress.
-  On a same-box arm it consults a process oracle before it cycles anything.
+- The numbers sit above the checks that know more: the browser watchdog (25 s
+  at its defaults) and ssh's own dead-peer policy (30 s by default).
+- In a browser, `createLiveSignal` is suspension-aware, wake-aware and
+  progress-aware. A missed probe drops nothing by itself: the wire tries a
+  second connection first.
+- A session leg (`makeSession`) has no watchdog. The backstop is what ends a
+  link whose peer is up but silent, and the connector closes the connection on
+  that end.
 - A peer that really exits is reported at once by the OS (EOF) on a stdio or
   unix-socket leg.
 - So the pinger only ever ends a link that is alive but saying nothing for a
   minute, after everything above has had its say.
 - On a duplex leg that death is `SurfaceStdioTransportClosed` with
-  `death: "keepAliveUnanswered"`, named by Effect's `onPingTimeout` hook. On the
-  websocket leg it is the same retryable `RpcClientError` as any other socket
-  loss, and the link names it to its host through `onSelfSever`.
+  `death: "keepAliveUnanswered"`, named by Effect's `onPingTimeout` hook and
+  reported to the owner through `onSelfEnd`. On the websocket leg it is the same
+  retryable `RpcClientError` as any other socket loss, and the link names it to
+  its host through `onSelfSever`.
 
 ### Failure and re-subscription across re-dials
 
@@ -1702,7 +1756,7 @@ Why: [Why a roster move does not rebuild your page](/surface/the-client-half#why
 - After `dispose()`, a later `adopt` is refused rather than opening a generation
   nobody will close.
 - A generation's own drop is not a generation change and is forwarded unchanged.
-  `forceReconnect` reaches the current generation, and its status changes reach
+  `forceReconnect` and `trySecondConnection` reach the current generation, and its status changes reach
   the standing funnel, so a reader and a watcher never disagree about what this
   wire is doing.
 - Adopting a generation in the same state publishes nothing at all.
@@ -2708,7 +2762,10 @@ Every surface answers a reserved liveness member, and a client watchdog calls it
 `probeSurfaceLive(client)` calls the reserved `system/live` member: a surface-agnostic round trip a client watchdog uses to tell a live link from a silently half-open one.
 
 - It walks `.surface.system.live` structurally. No app nominates its own probe.
-- The socket and ssh seams default their watchdog to it.
+- The browser seams default their watchdog to it.
+- `reservedLivenessTag(group)` (`@kolu/surface/define`) returns the tag of the first reserved
+  `system/live` member a group carries, and throws when it carries none.
+  `websocketLink` uses it for the second connection's question.
 - `probeSurfaceIdentity(client)` is the `system/identity` twin. It returns the `identified | anonymous` union that `implementSurface`'s `identity` option declares.
 - Both arms carry `startedAt` (the uptime axis) and `processId` (the restart axis).
 
@@ -2738,6 +2795,11 @@ Beyond the heartbeat tuning it takes one option, `siblingKey?: () => string | un
 - A key resolved once at construction would keep probing a member the current generation no longer carries. The "unknown tag" answer then reads as a dead wire, which is the opposite of the truth.
 - Resolve to `undefined` or omit the option: the two spellings mean the same thing, the bare `surface/system/live`. That is a single-surface wire, or a rooted bundle whose root is on every serve this wire can reach.
 - A wire whose roster cannot move passes a constant thunk and pays nothing.
+- On a missed probe it sets `status` to `reconnecting`, so `live` is false
+  while the tab is not being served, and calls `wire.trySecondConnection()`. It
+  never calls `forceReconnect`.
+- On `"spoke"` the status comes back from the wire, which reopens the probe
+  gate. On `"replaced"` or `"ended"` the wire's own status events drive it.
 
 ### `client.health()`
 

@@ -43,8 +43,9 @@ const { lifecycle, serverProcessId, status } = createServerLifecycle({
   // `createLiveSignal` over this same wire, beside the transport it guards (and
   // the branded `LiveSignal` it mints for the clients). So this lifecycle opts the
   // watchdog OUT (`heartbeat: false`) to avoid a SECOND `system/live` probe on the
-  // one wire; the wire-side watchdog calls `forceReconnect()` on a half-open
-  // socket, which this lifecycle observes as a close/open like any other.
+  // one wire; on a missed probe the wire-side watchdog has the wire try a second
+  // connection, and a connection the wire then severs is observed here as a
+  // close/open like any other.
   heartbeat: false,
   // The `pid` echo is NOT fed from here any more. It used to be — this lifecycle
   // published each observed id and `wire.ts` stashed it — which meant the server's
@@ -73,8 +74,9 @@ const { lifecycle, serverProcessId, status } = createServerLifecycle({
 // FIN/RST after a laptop sleep / Wi-Fi roam / NAT idle-eviction — would otherwise
 // sit `OPEN` forever, every stream hung, the UI frozen until a manual reload)
 // lives in `wire.ts`'s `createLiveSignal`, which owns this wire's
-// transport-liveness leg: it probes `system/live` and calls `forceReconnect()` on
-// a missed probe, then mints the BRANDED `LiveSignal` the clients require. So the
+// transport-liveness leg: it probes `system/live`, has the wire try a second
+// connection on a missed probe (`trySecondConnection()`), and mints the BRANDED
+// `LiveSignal` the clients require. So the
 // lifecycle above takes `heartbeat: false` — one watchdog on the wire, beside the
 // transport, not a second one in this UI layer.
 

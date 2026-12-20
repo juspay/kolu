@@ -218,7 +218,7 @@ services: (connection) =>
 
 #### Closing and the heartbeat
 
-Refusing the heartbeat is not a cut: a refused probe counts as alive (`@kolu/surface/heartbeat`), so only an unanswered one trips the client's watchdog, after `interval + timeout` (25 s at the defaults).
+Refusing the heartbeat is not a cut: a refused probe counts as alive (`@kolu/surface/heartbeat`), so only an unanswered one trips the client's watchdog, after `interval + timeout` (25 s at the defaults). Even then the client drops the connection only once a second connection is answered while this one stays silent.
 
 A client with no watchdog (a stdio MCP bridge, a raw socket) never closes. A credential decision must not wait on a liveness heuristic.
 
@@ -497,10 +497,9 @@ These are the pieces a hand-built listener assembles when `serveSurfaceApp` does
 | Option | Effect |
 | --- | --- |
 | `server` | The WS server whose `clients` the reaper sweeps. Its socket type is the one `accept` takes and `onReaped` hands back |
-| `intervalMs` | The sweep cadence. Defaults to 30 s |
 | `onError(err, requestUrl)` | A transport error on an accepted socket. Defaults to a loud `console.error` |
 | `onReject(claimedPid, requestUrl)` | A stale tab the gate closed |
-| `onReaped(ws, requestUrl)` | The reaper terminated this socket: it answered no ping since the previous sweep |
+| `onReaped(ws, requestUrl)` | The reaper terminated this socket: nothing was received from it for longer than `SERVER_TAB_SILENCE_LIMIT_MS` |
 
 - `onReaped` runs in the same turn as `terminate()`. A `ws` socket emits its own `close` on a later tick.
 - It is told only for sockets this acceptor enrolled. A socket in `clients` that never went through `accept` is still terminated, and not reported.
@@ -526,11 +525,22 @@ The WS-upgrade handshake gate (error-handler-first; close `4001`). It takes no l
 
 ### `startWsHeartbeat` · `heartbeatSweep`
 
-The server-side liveness reaper, and its one sweep.
+The server-side liveness reaper, and its one sweep. The server judges a tab on what it has received from it, not on one pong.
 
-- Each sweep terminates every `OPEN` socket that answered no ping since the previous sweep, then pings the rest.
+| Constant | Value | Meaning |
+| --- | --- | --- |
+| `SERVER_HEARTBEAT_INTERVAL_MS` | 30 s | How often the sweep runs and pings every open socket. Fixed, not a setting: it decides when a silent tab is let go. |
+| `SERVER_TAB_SILENCE_LIMIT_MS` | 65 s | How long an open socket may send nothing before it is let go. It equals `RPC_PING_FATAL_SILENCE_MS`. No option changes it. |
+
+- `register(ws)` stamps a socket heard from at enrolment, and again on every `pong` and every `message`. `HeartbeatableSocket.on` takes both events.
+- Each sweep pings every enrolled `OPEN` socket. A hidden tab's timers are throttled by its browser, and the pong, which the browser sends itself, is how a quiet tab proves itself.
+- An `OPEN` socket not heard from for longer than the limit is a suspect. It is judged after the reads already waiting have run, not in the timer's own turn.
+- A suspect is terminated only if it is still `OPEN` and still unheard then. A silent tab is let go at the first sweep past the limit: 65 to 95 s.
+- A socket that was never enrolled is terminated at the sweep, unpinged.
+- `heartbeatSweep(clients, lastHeard, { onReaped?, deps? })` takes the record as a `WeakMap` of monotonic times. `deps` (`{ mono, afterPendingReads }`) is the test seam. `startWsHeartbeat(server, { onReaped?, deps? })` takes the same `deps` and stamps on its `mono`, so the record is written and read on one clock.
 - `onReaped` is told each socket the sweep terminated, after `terminate()`. A reporter that throws is logged with `console.error`, and the sweep goes on.
 - Both are generic in the socket type, so the socket `onReaped` hands back is typed as the caller's own.
+- The limit sits at the tab's own last resort because a tab can try a second connection and the server cannot.
 
 ### `STALE_PROCESS_CLOSE_CODE` · `SERVER_PROCESS_ID_PARAM`
 
@@ -781,12 +791,13 @@ It derives the connection lifecycle (`connecting → connected → disconnected 
 - Pass `() => probeSurfaceIdentity(client.rpc)` (`@kolu/surface/identity`), the framework-reserved round-trip every surface answers.
 - surface-app declares no identity member of its own. An `identity.info` beside `buildInfo` would be two per-process ids in one server, and a stale-tab gate that works only while a consumer keeps them in step.
 - It observes a `WatchableWire` (`link.wire`), not a socket object, so the same lifecycle rides any transport that can report status and force a re-dial.
-- Deriving a lifecycle cannot leave the wire un-watched. It owns a default-on half-open watchdog that probes on an interval and calls `wire.forceReconnect()` when a probe times out, catching a socket that is TCP-dead with no FIN or RST (laptop sleep, Wi-Fi roam, NAT idle-eviction).
+- Deriving a lifecycle cannot leave the wire un-watched. It owns a default-on half-open watchdog that probes on an interval and calls `wire.trySecondConnection()` when a probe times out. That catches a socket that is TCP-dead with no FIN or RST (laptop sleep, Wi-Fi roam, NAT idle-eviction).
+- The watchdog never calls `forceReconnect`. A missed probe alone drops nothing: the wire severs the socket only when a second connection is answered while it stays silent.
 
 | Option | Effect |
 | --- | --- |
 | `livenessProbe` | The watchdog's round-trip. Pass `() => probeSurfaceLive(client.rpc)` so it asks the one reserved question, not an app-nominated verb. `probe` answers which process; this answers whether it answers at all |
-| `heartbeat: false` | Opt out of the default-on watchdog, only when you wire your own `createHeartbeat`. An object tunes `intervalMs` and `timeoutMs` and `onStale`, and observes every definitive verdict with `onProbeSettled(ok, atMs)` |
+| `heartbeat: false` | Opt out of the default-on watchdog, only when you wire your own `createHeartbeat`, whose missed probe calls the same `trySecondConnection`. An object tunes `intervalMs`, `timeoutMs` and `onStale` (a reporter), and observes each verdict with `onProbeSettled(ok, atMs)` |
 | `onProbeError` | Surface a failed identity probe instead of silently holding the prior state |
 
 - There is no `onStaleRestart` and no `restartCloseCode`. The link owns the close-code classifier.

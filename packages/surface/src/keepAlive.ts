@@ -23,21 +23,23 @@
  *
  * THE RULE THEY ENCODE: the pinger is a BACKSTOP. A peer that really dies on
  * a stdio or unix-socket leg is reported by the OS (EOF) at once, so all the
- * pinger adds is "alive but silent", and on every leg that has a liveness
- * watchdog (`./heartbeat.ts`), that is the watchdog's call. Every watchdog
- * is suspension-aware. What else it knows depends on the leg:
+ * pinger adds is "alive but silent for a whole minute". What else bounds a
+ * silence depends on the leg:
  *
- *   - the browser's websocket (`createLiveSignal`) is also wake-aware and
- *     PROGRESS-aware: any inbound frame voids a timed-out probe, within a
- *     budget;
+ *   - the browser's websocket has a watchdog (`createLiveSignal`, over
+ *     `./heartbeat.ts`): suspension-aware, wake-aware and PROGRESS-aware (any
+ *     inbound frame voids a timed-out probe, within a budget). A missed probe
+ *     drops nothing by itself: it has the link try a second connection, and
+ *     the first is severed only when the second is answered while it stays
+ *     silent. If nothing answers, this backstop ends the socket;
  *   - a session leg (`@kolu/surface-remote`'s `makeSession`, over ssh stdio or
- *     a same-box unix socket) is progress-BLIND: a probe answer queued behind
- *     a large frame reads as silence. On a same-box arm a timed-out probe
- *     consults the process oracle (`processAlive`) and keeps probing while the
- *     peer runs. On an ssh arm it force-cycles, and ssh's own dead-peer policy
- *     is a second bound beside it.
+ *     a same-box unix socket) has NO watchdog: no unanswered question ends it.
+ *     On an ssh arm, ssh's own dead-peer policy ends a transport whose host
+ *     vanished. Past that, the backstop is what ends a link whose peer has gone
+ *     silent: the duplex leg reports its own end (`onSelfEnd`), and the
+ *     connector closes the connection on it.
  *
- * A link with no watchdog (a supervisor daemon's link to the daemon it
+ * A link with no other bound (a supervisor daemon's link to the daemon it
  * supervises, a CLI's own connection) has the backstop as its only bound on
  * silence. Where a watchdog or ssh does vote, the backstop must never decide
  * before them.
@@ -60,7 +62,7 @@ export const RPC_PING_INTERVAL_MS = 5_000;
  *
  *  Derived from the bounds it must sit above, at their defaults:
  *
- *    heartbeat verdict   15s interval + 10s timeout          = 25s
+ *    browser heartbeat   15s interval + 10s timeout          = 25s
  *    ssh dead-peer       ServerAliveInterval 10 × CountMax 3 = 30s
  *    pinger backstop     2 × the slowest of those            = 60s
  *
@@ -77,7 +79,7 @@ export const RPC_PING_TIMEOUT_MS = 60_000;
  *  (`RPC_PING_TIMEOUT_MS`, `RPC_PING_TIMEOUT_MS + RPC_PING_INTERVAL_MS`]:
  *  60–65s. `stdioPingStall.test.ts` measures it.
  *
- *  Every other silence budget in the repo — the heartbeat watchdog, ssh's
+ *  Every other silence budget in the repo — the browser heartbeat, ssh's
  *  dead-peer policy at its defaults — sits BELOW it and decides first. The
  *  provisioning child-lifetime budgets sit above it, but they bound a child
  *  that is not yet a connected link. */

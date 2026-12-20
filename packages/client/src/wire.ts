@@ -175,8 +175,9 @@ const { link } = conn;
 // holds without any app step — which is what it takes for it to hold in EVERY app
 // rather than in the apps that remembered (olai#61 is what forgetting looks like).
 
-/** The watchable wire under every client here — status observability plus the
- *  imperative `forceReconnect()`. Handed to `rpc.ts`'s `createServerLifecycle`
+/** The watchable wire under every client here — status observability, the
+ *  watchdog's `trySecondConnection()`, and the imperative `forceReconnect()`
+ *  (kolu's own reconnect e2e hook, below). Handed to `rpc.ts`'s `createServerLifecycle`
  *  (which derives connecting/connected/restarted from its status stream). The
  *  raw socket is no longer reachable: the link owns the dial, the retry
  *  schedule and the terminal-close classifier (PLAN D5). */

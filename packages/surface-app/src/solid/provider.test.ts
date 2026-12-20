@@ -140,7 +140,7 @@ describe("SurfaceAppProvider — updateReady", () => {
   // `createSurfaceSocket` feeds the `pid` echo any more, so the provider has no
   // observation to publish and a turnkey caller has nothing to wire.
 
-  it("starts a heartbeat in the turnkey source — a half-open wire forces a reconnect", async () => {
+  it("starts a heartbeat in the turnkey source — a half-open wire gets a second-connection test", async () => {
     vi.useFakeTimers();
     try {
       const w = fakeWire();
@@ -167,12 +167,14 @@ describe("SurfaceAppProvider — updateReady", () => {
         });
         w.set("open");
         await vi.advanceTimersByTimeAsync(0); // flush the open probe
-        expect(w.reconnects()).toBe(0);
+        expect(w.secondConnections()).toBe(0);
         // One heartbeat interval (default 15s) fires a probe that never answers;
-        // after the default 10s timeout the watchdog forces a reconnect — the
-        // turnkey consumer (drishti's admin wire) gets this with zero wiring.
+        // after the default 10s timeout the watchdog has the wire try a second
+        // connection — the turnkey consumer (drishti's admin wire) gets this with
+        // zero wiring. It drops nothing itself.
         await vi.advanceTimersByTimeAsync(15_000 + 10_000);
-        expect(w.reconnects()).toBe(1);
+        expect(w.secondConnections()).toBe(1);
+        expect(w.reconnects()).toBe(0);
         dispose();
       });
     } finally {

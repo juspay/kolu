@@ -9,7 +9,7 @@
  * EXACTLY the composed `localEnv`, and that the ssh arm still inherits (its child is
  * the LOCAL ssh client, which legitimately needs `SSH_AUTH_SOCK` / `~/.ssh`).
  *
- * Mocks `node:child_process` + `nixCopy` (same approach as `liveness.test.ts`) so no
+ * Mocks `node:child_process` + `nixCopy` (same approach as `connectedLinkEnd.test.ts`) so no
  * real ssh / remote-store Nix command runs; the connector is driven once with a no-op context.
  */
 import { spawn } from "node:child_process";
