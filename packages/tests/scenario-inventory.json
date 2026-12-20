@@ -14704,6 +14704,30 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "a615a96811bbd292be54aae8a0dbf37ccd69ca46"
+    },
+    {
+      "revisionId": "revision-241a849917b1405e63d8",
+      "scenarioKey": "scenario-44e32d3577e174c3202d",
+      "feature": "features/conductor-turns.feature",
+      "scenario": "A message sent mid-reply waits below the whole reply, and Stop ends it with the turn",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "26117d8ede24b97a3b0121ceb36d0b3eeb825a6b528800c612ab714a76c2d7f3",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "684267ffda686ac1cf242aab9680d61b036ec41f"
+    },
+    {
+      "revisionId": "revision-48fa4a29370170591393",
+      "scenarioKey": "scenario-289723e757c9167cd7c9",
+      "feature": "features/conductor-turns.feature",
+      "scenario": "A message Stop ended while it waited still says so after a restart, and goes when sent again",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "8883f99960054cbfdcd4afc4b6c9e031b98bf5997ee20740cae1a8145da86a1c",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "684267ffda686ac1cf242aab9680d61b036ec41f"
     }
   ]
 }

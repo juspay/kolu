@@ -177,13 +177,16 @@ export type ToolStatus = typeof ToolStatus.Type;
 /**
  * What became of a message's DELIVERY, when it did not simply go.
  *
- * Two values because there are exactly two things this end can honestly know.
- * `refused` — the agent said no, or a cancel beat the prompt onto the wire;
- * nothing took it, so *send again* sends it for the FIRST time. `unanswered` —
- * it went out and nothing came back; an agent that took it and then went
- * silent looks identical to one that never took it, so no retry is offered.
+ * Three values, one per thing this end can honestly know, and each says what a
+ * caller may offer. `refused` — the agent said no, or a cancel beat the prompt
+ * onto the wire; nothing took it, so *send again* sends it for the FIRST time.
+ * `cancelled` — it reached the agent and waited behind another turn, and a
+ * cancel ended it before the agent took it up; nothing ran it, so *send again*
+ * is honest here too. `unanswered` — it went out and nothing came back; an
+ * agent that took it and then went silent looks identical to one that never
+ * took it, so no retry is offered.
  */
-export const Delivery = Schema.Literals(["refused", "unanswered"]);
+export const Delivery = Schema.Literals(["refused", "cancelled", "unanswered"]);
 export type Delivery = typeof Delivery.Type;
 
 /** A PIECE of streaming prose appended to a row — never the text so far, so a
@@ -699,8 +702,9 @@ export const userRowFields = {
   kind: Schema.Literal("user"),
   text: Schema.String,
   /** At the agent, next in line — this end sent a prompt while a turn of its
-   *  own was still in flight. Absent once the agent takes it up; absent rather
-   *  than `false`, because the writer only ever writes `true`. */
+   *  own was still in flight. Absent once the wait ends: the agent takes it up,
+   *  or a `delivery` mark says what ended it instead. Absent rather than
+   *  `false`, because the writer only ever writes `true`. */
   queued: Schema.optionalKey(Schema.Literal(true)),
   delivery: Schema.optionalKey(Delivery),
 };

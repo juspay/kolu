@@ -5,10 +5,10 @@
  * plugin each spread `@kolu/acp/wire`'s row fields into their own schema and add
  * what is theirs) and hands the union to this class. What the class owns is the
  * part that is nobody's product: a keyed, ordered set; one open paragraph at a
- * time; the marks that say a message is waiting, refused or unanswered; and what
- * a turn leaves behind when it ends. Everything product-shaped rides in an
- * `extra` object the caller passes, which this class copies onto the row and
- * never reads.
+ * time; the marks that say a message is waiting, refused, cancelled while it
+ * waited, or unanswered; and what a turn leaves behind when it ends.
+ * Everything product-shaped rides in an `extra` object the caller passes, which
+ * this class copies onto the row and never reads.
  *
  * THREE of the rules here are about an agent repeating itself, and they are here
  * rather than in the protocol layer because they are about what a READER can
@@ -58,6 +58,7 @@ import type {
   AskField,
   AskLink,
   AskOutcome,
+  Delivery,
   FileDiff,
   Saying,
   Spawned,
@@ -459,12 +460,13 @@ export class Transcript<Row extends AnyRow> {
    *  ways of ending, and keyed by task id the two guards would be in two key
    *  spaces. */
   #ended = new Map<string, string>();
-  /** What it would take to send a REFUSED row again, by that row's key. Here,
+  /** What it would take to send a row NOTHING RAN again, by that row's key. Here,
    *  beside the rows, because it is half of one fact and the other half is a
    *  field on the row: a row offering a retry with no prompt behind it draws a
    *  button that refuses, and a prompt with no row is a message nobody can see.
-   *  ONLY refused rows are in here — a row whose delivery went `unanswered` is
-   *  one the agent may already have, so there is no honest retry to offer. */
+   *  ONLY refused and cancelled rows are in here — a row whose delivery went
+   *  `unanswered` is one the agent may already have, so there is no honest
+   *  retry to offer. */
   #undelivered = new Map<string, string>();
   /** The product keys the LAST refusal wrote on each row — kolu's `signIn`,
    *  olai's `auth` — so the next mark can take them off again. Here rather than
@@ -726,18 +728,26 @@ export class Transcript<Row extends AnyRow> {
    *  was still running and nothing has started on it. Not a delivery value,
    *  because a queued message has not FAILED at anything. */
   queued(key: string): Change<Row> {
-    return this.#waiting(key, true);
+    return this.#setWaiting(key, true);
   }
 
-  /** ... and the agent has taken it up. Called on every turn that ends rather
-   *  than only where a mark was made — a row that never said it was waiting is a
-   *  no-op here, which is what makes the caller's rule "clear whoever is at the
-   *  head now" rather than "remember which rows you marked". */
+  /** ... and the agent has taken it up. Called on evidence rather than only
+   *  where a mark was made — a row that never said it was waiting is a no-op
+   *  here, which is what makes the caller's rule "clear whoever the evidence is
+   *  about" rather than "remember which rows you marked". */
   taken(key: string): Change<Row> {
-    return this.#waiting(key, false);
+    return this.#setWaiting(key, false);
   }
 
-  #waiting(key: string, waiting: boolean): Change<Row> {
+  /** Whether that row still says it is waiting its turn — the witness that the
+   *  agent never took it up, kept until something ends the wait. */
+  waiting(key: string): boolean {
+    return (
+      (this.#rows.get(key) as { queued?: true } | undefined)?.queued === true
+    );
+  }
+
+  #setWaiting(key: string, waiting: boolean): Change<Row> {
     const current = this.#rows.get(key);
     if (current === undefined || !this.#deliverable(current)) {
       return EMPTY as Change<Row>;
@@ -772,10 +782,25 @@ export class Transcript<Row extends AnyRow> {
    * for a caller that offers a button ({@link undelivered}).
    */
   refused(key: string, extra: Partial<Row> = {}, retry?: string): Change<Row> {
-    const change = this.#mark(key, "refused", extra);
-    // THE PROMPT IS KEPT ONLY IF THE MARK LANDED: a row a replaced session took
-    // away has nothing to offer a retry for, and keeping its words would leave
-    // a button on a row nobody can see.
+    return this.#keeping(key, retry, this.#mark(key, "refused", extra));
+  }
+
+  /** That message WAITED at the agent and a cancel ended it before the agent
+   *  took it up. Nothing ran it, so `retry` is kept exactly as a refusal keeps
+   *  it. */
+  cancelled(key: string, retry?: string): Change<Row> {
+    return this.#keeping(key, retry, this.#mark(key, "cancelled"));
+  }
+
+  /** The words to send a row NOTHING RAN again, kept beside the mark that says
+   *  so — and ONLY IF THE MARK LANDED: a row a replaced session took away has
+   *  nothing to offer a retry for, and keeping its words would leave a button
+   *  on a row nobody can see. */
+  #keeping(
+    key: string,
+    retry: string | undefined,
+    change: Change<Row>,
+  ): Change<Row> {
     if (retry !== undefined && says(change)) this.#undelivered.set(key, retry);
     return change;
   }
@@ -817,6 +842,10 @@ export class Transcript<Row extends AnyRow> {
    * mark that outlives its failure is the row telling a person to sign in about
    * a message the agent already has.
    *
+   * A DELIVERY MARK ENDS THE WAIT: it takes `queued` off in the same write.
+   * Going (`null`) leaves it, because a prompt that went says nothing about
+   * whether the agent took it up.
+   *
    * NOTHING IS MARKED ON A ROW THAT CANNOT CARRY A MARK: a refusal is about a
    * message a turn is the delivery of ({@link TranscriptOptions.deliverable}),
    * and writing `delivery` onto a notice — or kolu's `signIn` onto a wake, whose
@@ -825,7 +854,7 @@ export class Transcript<Row extends AnyRow> {
    */
   #mark(
     key: string,
-    delivery: "refused" | "unanswered" | null,
+    delivery: Delivery | null,
     extra: Partial<Row> = {},
   ): Change<Row> {
     const current = this.#rows.get(key);
@@ -845,6 +874,7 @@ export class Transcript<Row extends AnyRow> {
       this.#refusalMarks.delete(key);
       return this.#put(key, product as unknown as RowContent<Row>);
     }
+    delete product.queued;
     this.#refusalMarks.set(key, Object.keys(extra));
     return this.#put(key, {
       ...product,

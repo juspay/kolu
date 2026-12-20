@@ -337,6 +337,16 @@ describe("a reply still being written when the next message is sent (#2420)", ()
     expect(read(rows, moved).get("u1")).toEqual([B]);
   });
 
+  it("never starts a turn whose message a cancel ended while it waited", () => {
+    const rows: ConductorRow[] = [
+      user("u1", 2),
+      { ...agent("a1", 3), turn: "u1" },
+      { ...user("u2", 4), delivery: "cancelled" },
+    ];
+    const turn = chatTurns(rows).find((one) => one.head.id === "u2");
+    expect(turn?.started).toBeNull();
+  });
+
   it("starts a turn whose message never waited at its first reply too, so the turn before runs through its thinking time", () => {
     // ON RECORD, as a choice: once `queued` comes off, a row cannot say it
     // ever waited, so every turn is taken to start at its first reply. Here

@@ -93,11 +93,12 @@ export interface ChatTurn {
   readonly rows: readonly ConductorRow[];
   /** WHEN IT STARTED, epoch milliseconds, or `null` for a turn that never
    *  ran — its message still waits behind another (`queued`), or the agent
-   *  refused it or left it unanswered (`delivery`). A started turn began at
-   *  its first reply row: a message sent while another turn runs is typed
-   *  long before the agent takes it up. A turn with no reply yet began at its
-   *  head's stamp. A turn that never waited is taken the same way: once
-   *  `queued` comes off, a row cannot say it ever waited. */
+   *  refused it, a cancel ended it while it waited, or it went unanswered
+   *  (`delivery`). A started turn began at its first reply row: a message
+   *  sent while another turn runs is typed long before the agent takes it
+   *  up. A turn with no reply yet began at its head's stamp. A turn that
+   *  never waited is taken the same way: once `queued` comes off, a row
+   *  cannot say it ever waited. */
   readonly started: number | null;
   /** Its window, epoch milliseconds: from the head's stamp up to the moment
    *  the next turn STARTED, or with no end when no later turn has. */

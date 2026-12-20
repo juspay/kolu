@@ -43,7 +43,8 @@ export function finishedReplyOf(
   busy: boolean,
 ): FinishedReply | null {
   // THE TURNS THE AGENT TOOK UP, started by a message: one still waiting, one
-  // refused, one unanswered never started (`ChatTurn.started`).
+  // refused, one cancelled while it waited, one unanswered never started
+  // (`ChatTurn.started`).
   const turns = chatTurns(rows).filter(
     (turn) => turn.message !== null && turn.started !== null,
   );

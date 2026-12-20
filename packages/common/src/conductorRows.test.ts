@@ -155,6 +155,19 @@ describe("a row written before the vocabulary moved", () => {
   });
 });
 
+describe("a message a cancel ended while it waited", () => {
+  // A SAVED CHAT STILL SHOWS IT: the mark is read back off the stored row.
+  const USER_CANCELLED = `{"id":"user-2","seq":13,"since":"2026-01-01T00:00:00.000Z","kind":"user","text":"say hello","mentions":[],"delivery":"cancelled","attachments":[]}`;
+  const WAKE_CANCELLED = `{"id":"wake:14","seq":14,"since":"2026-01-01T00:00:00.000Z","kind":"wake","from":"kolu","events":[],"text":"a terminal stopped","delivery":"cancelled"}`;
+
+  it("decodes on a person's message and on kolu's own, and re-encodes the same", () => {
+    for (const stored of [USER_CANCELLED, WAKE_CANCELLED]) {
+      expect(decode(stored)).toMatchObject({ delivery: "cancelled" });
+      expect(roundTrip(stored)).toEqual(decode(stored));
+    }
+  });
+});
+
 describe("the message a row answers", () => {
   it("is kept on a row written with one", () => {
     const answering = `{"id":"agent:4","seq":5,"since":"2026-01-01T00:00:00.000Z","kind":"agent","text":"the rest of the reply","turn":"user:1"}`;

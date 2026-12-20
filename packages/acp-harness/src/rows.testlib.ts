@@ -23,6 +23,7 @@
 import {
   agentRowFields,
   askRowFields,
+  Delivery,
   noticeRowFields,
   PlanStep,
   rowHead,
@@ -80,7 +81,7 @@ const FixtureRungRowSchema = Schema.Struct({
   text: Schema.String,
   rang: Schema.Array(Schema.String),
   queued: Schema.optionalKey(Schema.Literal(true)),
-  delivery: Schema.optionalKey(Schema.Literals(["refused", "unanswered"])),
+  delivery: Schema.optionalKey(Delivery),
 });
 
 /** ... and its break between two conversations, which is the row kind a
