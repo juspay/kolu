@@ -12,6 +12,7 @@ import { showChat } from "./conductor_steps.ts";
 const TRANSCRIPT = '[data-testid="conductor-transcript"]';
 const ROW = `${TRANSCRIPT} [data-testid="conductor-row"]`;
 const STOP = '[data-testid="conductor-stop"]';
+const SEND_AGAIN = '[data-testid="conductor-send-again"]';
 
 /** One drawn row: its kind, its words, and the mark a message wears. */
 interface Drawn {
@@ -66,6 +67,21 @@ async function untilDrawn(
 /** The index of my message saying `text`, or -1. */
 const mine = (rows: readonly Drawn[], text: string): number =>
   rows.findIndex((row) => row.kind === "user" && row.text.includes(text));
+
+When(
+  "I press send again on my message {string}",
+  async function (this: KoluWorld, text: string) {
+    await showChat(this);
+    // THE ONE MESSAGE OF MINE SAYING IT THAT OFFERS THE PRESS — strict, so a
+    // second row that offers it too fails here rather than taking the click.
+    const button = this.page
+      .locator(`${ROW}[data-row-kind="user"]`)
+      .filter({ hasText: text })
+      .locator(SEND_AGAIN);
+    await button.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    await button.click();
+  },
+);
 
 When("I stop the conductor's turn", async function (this: KoluWorld) {
   const stop = this.page.locator(STOP);

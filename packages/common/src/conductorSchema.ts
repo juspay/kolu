@@ -221,10 +221,11 @@ export type ConductorSignInReason = typeof ConductorSignInReasonSchema.Type;
 /** What a person typed. Never markdown — it is quoted, not rendered.
  *
  *  THE SHARED FIELDS ARE `@kolu/acp/wire`'S, spread here rather than re-typed:
- *  the head, the kind, the text, and the two marks a delivery puts on a row
- *  (`queued`, `delivery`). kolu's own follow — what the message was ABOUT, which
- *  sign-in would fix a refusal, and what rode along with it — and they follow the
- *  shared ones because the shared ones are the vocabulary both chat UIs speak. */
+ *  the head, the kind, the text, and the two fields that say what became of a
+ *  message (`queued`, `delivery`). kolu's own follow — what the message was
+ *  ABOUT, which sign-in would fix a refusal, and what rode along with it — and
+ *  they follow the shared ones because the shared ones are the vocabulary both
+ *  chat UIs speak. */
 export const ConductorUserRowSchema = Schema.Struct({
   ...userRowFields,
   mentions: Schema.optionalKey(Schema.Array(ConductorMentionSchema)),
@@ -672,7 +673,7 @@ export type ConductorWakeEvent = typeof ConductorWakeEventSchema.Type;
  *
  *  `queued` and `delivery` are the user row's own two facts, because a turn
  *  kolu started is a turn like any other — it can wait behind one, be
- *  refused, or go unanswered. */
+ *  refused, be cancelled while it waited, or go unanswered. */
 export const ConductorWakeRowSchema = Schema.Struct({
   ...rowHead,
   kind: Schema.Literal("wake"),

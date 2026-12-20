@@ -1098,11 +1098,11 @@ const sentenceOf = (err: unknown): string => {
  *  ladder to carry a value every existing record already implies.
  *
  *  A turn is a prompt that WENT — a person's line or a wake, unless it was
- *  `refused` (nothing took it) — OR anything only a turn produces: the
- *  agent's prose, a plan, a tool call, a question, a compaction. The second half is not
- *  redundant: the record is capped from the OLD end (`persisted.ts`'s
- *  `ROW_CAP`), and a
- *  turn long enough to push its own prompt out must still count as one. */
+ *  `refused` or `cancelled` (nothing ran it) — OR anything only a turn
+ *  produces: the agent's prose, a plan, a tool call, a question, a
+ *  compaction. The second half is not redundant: the record is capped from the
+ *  OLD end (`persisted.ts`'s `ROW_CAP`), and a turn long enough to push its own
+ *  prompt out must still count as one. */
 const hadATurn = (rows: ReadonlyArray<ConductorRow>): boolean => {
   for (let at = rows.length - 1; at >= 0; at -= 1) {
     const row = rows[at];
@@ -1111,7 +1111,8 @@ const hadATurn = (rows: ReadonlyArray<ConductorRow>): boolean => {
         return false;
       case "user":
       case "wake":
-        if (row.delivery !== "refused") return true;
+        if (row.delivery !== "refused" && row.delivery !== "cancelled")
+          return true;
         break;
       case "agent":
       case "plan":
