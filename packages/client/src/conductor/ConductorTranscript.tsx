@@ -75,6 +75,7 @@ import { sameFields } from "../sameItems";
 import { sameMembers } from "@kolu/surface/solid";
 import type { Turn } from "./turnWorks";
 import { useConductor } from "./useConductor";
+import { markOf, markWords } from "./markWords";
 import { wakeHeadline, wakeWhen } from "./wake";
 import { useFileHolders, useWorkMap } from "./useWorks";
 import WorkChip from "./WorkChip";
@@ -757,15 +758,14 @@ function TranscriptRow(props: {
  *  every refinement of the row around it.
  *
  *  The `queued` / `delivery` marks are the user row's, minus the retry: a turn
- *  kolu started can wait behind one, be refused, or go unanswered exactly as a
- *  typed message can. */
+ *  kolu started can wait behind one, be refused, be cancelled while it waited,
+ *  or go unanswered exactly as a typed message can. */
 function WakeRow(props: {
   row: Extract<ConductorRow, { kind: "wake" }>;
   /** The works this wake-up's turn is about, drawn under its line. */
   works: ReadonlyArray<WorkId>;
 }) {
-  const mark = (): "queued" | "refused" | "unanswered" | undefined =>
-    props.row.queued === true ? "queued" : props.row.delivery;
+  const mark = () => markOf(props.row);
   const when = createMemo(() => wakeWhen(props.row.since));
 
   return (
@@ -821,11 +821,7 @@ function WakeRow(props: {
         {(what) => (
           <div class="mt-1 font-mono text-[0.62rem] text-fg-3">
             <span data-testid="conductor-wake-mark" data-mark={what()}>
-              {what() === "queued"
-                ? "queued"
-                : what() === "refused"
-                  ? "not sent"
-                  : "no answer"}
+              {markWords(what())}
             </span>
           </div>
         )}
@@ -838,13 +834,13 @@ function UserRow(props: { row: Extract<ConductorRow, { kind: "user" }> }) {
   const orch = useConductor();
   /** The mark a message wears when it did not simply go.
    *
-   *  `refused` means nothing took it, so *send again* sends it for the FIRST
-   *  time and the retry is honest. `unanswered` means it went out and nothing
-   *  came back — an agent that took it and went silent looks identical to one
-   *  that never took it, so no retry is offered rather than one that might
-   *  double the message. */
-  const mark = (): "queued" | "refused" | "unanswered" | undefined =>
-    props.row.queued === true ? "queued" : props.row.delivery;
+   *  `refused` means nothing took it, and `cancelled` means a cancel ended it
+   *  while it waited at the agent: nothing ran either, so *send again* sends
+   *  it for the FIRST time and the retry is honest. `unanswered` means it went
+   *  out and nothing came back — an agent that took it and went silent looks
+   *  identical to one that never took it, so no retry is offered rather than
+   *  one that might double the message. */
+  const mark = () => markOf(props.row);
   // Always an array on the decoded row — the schema defaults it — so there is
   // no second spelling of "none" to read.
   const attachments = () => props.row.attachments;
@@ -909,15 +905,7 @@ function UserRow(props: { row: Extract<ConductorRow, { kind: "user" }> }) {
               data-mark={what()}
               data-sign-in={what() === "refused" ? props.row.signIn : undefined}
             >
-              {what() === "queued"
-                ? "queued"
-                : what() === "refused"
-                  ? props.row.signIn === "signed-out"
-                    ? "not sent — nobody is signed in"
-                    : props.row.signIn === "account"
-                      ? "not sent — this account cannot run it now"
-                      : "not sent"
-                  : "no answer"}
+              {markWords(what(), props.row.signIn)}
             </span>
             {/* THE DOOR, BESIDE THE FAILURE IT FIXES: a refusal the agent
                 said (in structure, never in prose) an account could clear.
@@ -933,7 +921,7 @@ function UserRow(props: { row: Extract<ConductorRow, { kind: "user" }> }) {
                 sign in again
               </button>
             </Show>
-            <Show when={what() === "refused"}>
+            <Show when={what() === "refused" || what() === "cancelled"}>
               <button
                 type="button"
                 data-testid="conductor-send-again"
@@ -944,9 +932,9 @@ function UserRow(props: { row: Extract<ConductorRow, { kind: "user" }> }) {
                   // root, so a row minted a moment ago and one restored after
                   // a restart send the same message. Only the thumbnail is
                   // this browser's, and no wire ever carried it.
-                  // Never a steer: the turn this message was refused by is
-                  // over, and a retry is the message being sent for the first
-                  // time.
+                  // Never a steer: the turn this message was refused or
+                  // cancelled with is over, and a retry is the message being
+                  // sent for the first time.
                   orch.prompt(
                     props.row.text,
                     props.row.mentions ?? [],

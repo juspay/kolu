@@ -1720,9 +1720,9 @@ describe("a message the agent has not started on", () => {
   });
 
   test("taking up a row that never waited changes nothing", () => {
-    // The caller's rule is "clear whoever is at the head now", asked on every
-    // turn that ends — so most of these land on a row that never carried the
-    // mark, and a no-op is what makes that rule safe to state that simply.
+    // The caller's rule is "clear whoever the evidence is about", asked on
+    // every turn that ends — so most of these land on a row that never carried
+    // the mark, and a no-op is what makes that rule safe to state that simply.
     const transcript = conversation();
     const row = transcript.user("done order");
 
@@ -1752,7 +1752,111 @@ describe("a message the agent has not started on", () => {
   });
 });
 
-// And the mark is TWO marks, which is the other half of the same rule: a
+// A cancel can end a message's wait before the agent ever took it up. That is
+// a DELIVERY — nothing ran it, so it is a person's to send again — and like
+// every delivery mark it ends the wait: the mark takes `queued` off in the same
+// write.
+
+describe("a message a cancel ended while it waited", () => {
+  test("says so on its own row, stops waiting, and keeps its words", () => {
+    const transcript = conversation();
+    const row = transcript.user("and check the other one");
+    transcript.queued(row.key);
+
+    const marked = transcript.cancelled(row.key, "and check the other one");
+    // ONE change, on the row that was already drawn.
+    expect(touched(marked)).toEqual([row.key]);
+    expect(rows(transcript)).toHaveLength(1);
+    const after = asKind(rows(transcript)[0], "user");
+    expect(after).toMatchObject({
+      kind: "user",
+      text: "and check the other one",
+      delivery: "cancelled",
+    });
+    expect(after?.queued).toBeUndefined();
+    // Nothing ran it, so sending it again is its first time.
+    expect(transcript.undelivered(row.key)).toBe("and check the other one");
+  });
+
+  test("a send that lands takes the mark and the words off", () => {
+    const transcript = conversation();
+    const row = transcript.user("and check the other one");
+    transcript.queued(row.key);
+    transcript.cancelled(row.key, "and check the other one");
+
+    transcript.sent(row.key);
+    expect(asKind(rows(transcript)[0], "user")?.delivery).toBeUndefined();
+    expect(transcript.undelivered(row.key)).toBeNull();
+  });
+
+  test("a row is waiting only from `queued` until something ends the wait", () => {
+    const transcript = conversation();
+    const row = transcript.user("and check the other one");
+    expect(transcript.waiting(row.key)).toBe(false);
+
+    transcript.queued(row.key);
+    expect(transcript.waiting(row.key)).toBe(true);
+    // A message that went is not one that was TAKEN: going says nothing about
+    // whether the agent started on it, so the wait stays.
+    transcript.sent(row.key);
+    expect(transcript.waiting(row.key)).toBe(true);
+    transcript.taken(row.key);
+    expect(transcript.waiting(row.key)).toBe(false);
+
+    for (const end of [
+      (key: string) => transcript.cancelled(key),
+      (key: string) => transcript.refused(key),
+      (key: string) => transcript.unanswered(key),
+    ]) {
+      // ... sent again first, as the one caller that queues a marked row does.
+      transcript.sent(row.key);
+      transcript.queued(row.key);
+      expect(transcript.waiting(row.key)).toBe(true);
+      end(row.key);
+      expect(transcript.waiting(row.key)).toBe(false);
+    }
+  });
+
+  test("a refusal or a silence ends the wait in the same change", () => {
+    for (const [mark, delivery] of [
+      [(t: Transcript<OlaiRow>, key: string) => t.refused(key), "refused"],
+      [
+        (t: Transcript<OlaiRow>, key: string) => t.unanswered(key),
+        "unanswered",
+      ],
+    ] as const) {
+      const transcript = conversation();
+      const row = transcript.user("and check the other one");
+      transcript.queued(row.key);
+
+      const marked = mark(transcript, row.key);
+      expect(touched(marked)).toEqual([row.key]);
+      const after = asKind(checked(marked.upserts[0] as OlaiRow), "user");
+      expect(after?.delivery).toBe(delivery);
+      expect(after?.queued).toBeUndefined();
+    }
+  });
+
+  test("a row that cannot carry a mark, or is gone, changes nothing", () => {
+    const transcript = conversation();
+    transcript.add("notice", "cancelled");
+    const [notice] = rows(transcript);
+    const noticeKey = notice?.id ?? "";
+
+    expect(transcript.cancelled(noticeKey, "words")).toEqual(NOTHING);
+    expect(transcript.undelivered(noticeKey)).toBeNull();
+    expect(transcript.waiting(noticeKey)).toBe(false);
+
+    const row = transcript.user("and check the other one");
+    transcript.queued(row.key);
+    transcript.clear();
+    expect(transcript.cancelled(row.key, "words")).toEqual(NOTHING);
+    expect(transcript.undelivered(row.key)).toBeNull();
+    expect(transcript.waiting(row.key)).toBe(false);
+  });
+});
+
+// And the marks are not one mark, which is the other half of the same rule: a
 // refusal is certain and keeps its prompt, a silence is not and keeps none, so
 // the button a person can press exists exactly where pressing it is honest.
 
