@@ -728,7 +728,7 @@ export class Transcript<Row extends AnyRow> {
    *  was still running and nothing has started on it. Not a delivery value,
    *  because a queued message has not FAILED at anything. */
   queued(key: string): Change<Row> {
-    return this.#waiting(key, true);
+    return this.#setWaiting(key, true);
   }
 
   /** ... and the agent has taken it up. Called on evidence rather than only
@@ -736,7 +736,7 @@ export class Transcript<Row extends AnyRow> {
    *  here, which is what makes the caller's rule "clear whoever the evidence is
    *  about" rather than "remember which rows you marked". */
   taken(key: string): Change<Row> {
-    return this.#waiting(key, false);
+    return this.#setWaiting(key, false);
   }
 
   /** Whether that row still says it is waiting its turn — the witness that the
@@ -747,7 +747,7 @@ export class Transcript<Row extends AnyRow> {
     );
   }
 
-  #waiting(key: string, waiting: boolean): Change<Row> {
+  #setWaiting(key: string, waiting: boolean): Change<Row> {
     const current = this.#rows.get(key);
     if (current === undefined || !this.#deliverable(current)) {
       return EMPTY as Change<Row>;
@@ -782,19 +782,25 @@ export class Transcript<Row extends AnyRow> {
    * for a caller that offers a button ({@link undelivered}).
    */
   refused(key: string, extra: Partial<Row> = {}, retry?: string): Change<Row> {
-    const change = this.#mark(key, "refused", extra);
-    // THE PROMPT IS KEPT ONLY IF THE MARK LANDED: a row a replaced session took
-    // away has nothing to offer a retry for, and keeping its words would leave
-    // a button on a row nobody can see.
-    if (retry !== undefined && says(change)) this.#undelivered.set(key, retry);
-    return change;
+    return this.#keeping(key, retry, this.#mark(key, "refused", extra));
   }
 
   /** That message WAITED at the agent and a cancel ended it before the agent
    *  took it up. Nothing ran it, so `retry` is kept exactly as a refusal keeps
-   *  it — only if the mark landed. */
+   *  it. */
   cancelled(key: string, retry?: string): Change<Row> {
-    const change = this.#mark(key, "cancelled");
+    return this.#keeping(key, retry, this.#mark(key, "cancelled"));
+  }
+
+  /** The words to send a row NOTHING RAN again, kept beside the mark that says
+   *  so — and ONLY IF THE MARK LANDED: a row a replaced session took away has
+   *  nothing to offer a retry for, and keeping its words would leave a button
+   *  on a row nobody can see. */
+  #keeping(
+    key: string,
+    retry: string | undefined,
+    change: Change<Row>,
+  ): Change<Row> {
     if (retry !== undefined && says(change)) this.#undelivered.set(key, retry);
     return change;
   }

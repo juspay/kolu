@@ -429,16 +429,12 @@ function cancelWork(): void {
   if (slowTurn !== null) {
     const held = slowTurn;
     slowTurn = null;
-    if (cancelEndsAll) {
-      const behind = waiting.splice(0, waiting.length);
-      if (runningFirst) {
-        finish(held, "cancelled");
-        for (const one of behind) respond(one.id, { stopReason: "cancelled" });
-        return;
-      }
-      for (const one of behind) respond(one.id, { stopReason: "cancelled" });
-    }
-    finish(held, "cancelled");
+    // THE PROMPTS BEHIND IT LEAVE THE QUEUE FIRST, in either order: `finish`
+    // runs the next prompt in the queue, and none of these may run.
+    const behind = cancelEndsAll ? waiting.splice(0, waiting.length) : [];
+    if (runningFirst) finish(held, "cancelled");
+    for (const one of behind) respond(one.id, { stopReason: "cancelled" });
+    if (!runningFirst) finish(held, "cancelled");
   }
 }
 
