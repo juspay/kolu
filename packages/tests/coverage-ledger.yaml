@@ -6015,7 +6015,7 @@ retirements:
     defectSurface: [conductor, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-e68b7088668f6f28761e]
+    survivorRevisionIds: [revision-241a849917b1405e63d8]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-turns.feature
       symbol: "Scenario: A message sent mid-reply waits below the whole reply, and Stop ends it with the turn"
