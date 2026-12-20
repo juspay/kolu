@@ -75,7 +75,7 @@ import { sameFields } from "../sameItems";
 import { sameMembers } from "@kolu/surface/solid";
 import type { Turn } from "./turnWorks";
 import { useConductor } from "./useConductor";
-import { type Mark, markWords } from "./markWords";
+import { markOf, markWords } from "./markWords";
 import { wakeHeadline, wakeWhen } from "./wake";
 import { useFileHolders, useWorkMap } from "./useWorks";
 import WorkChip from "./WorkChip";
@@ -765,8 +765,7 @@ function WakeRow(props: {
   /** The works this wake-up's turn is about, drawn under its line. */
   works: ReadonlyArray<WorkId>;
 }) {
-  const mark = (): Mark | undefined =>
-    props.row.queued === true ? "queued" : props.row.delivery;
+  const mark = () => markOf(props.row);
   const when = createMemo(() => wakeWhen(props.row.since));
 
   return (
@@ -841,8 +840,7 @@ function UserRow(props: { row: Extract<ConductorRow, { kind: "user" }> }) {
    *  out and nothing came back — an agent that took it and went silent looks
    *  identical to one that never took it, so no retry is offered rather than
    *  one that might double the message. */
-  const mark = (): Mark | undefined =>
-    props.row.queued === true ? "queued" : props.row.delivery;
+  const mark = () => markOf(props.row);
   // Always an array on the decoded row — the schema defaults it — so there is
   // no second spelling of "none" to read.
   const attachments = () => props.row.attachments;

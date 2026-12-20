@@ -10,6 +10,15 @@ import type { ConductorSignInReason } from "kolu-common/conductor";
 /** Waiting at the agent (`queued`), or what became of its delivery. */
 export type Mark = "queued" | Delivery;
 
+/** The mark a message wears, off its row — a person's message or a wake-up —
+ *  or `undefined` when it simply went. */
+export function markOf(row: {
+  readonly queued?: true;
+  readonly delivery?: Delivery;
+}): Mark | undefined {
+  return row.queued === true ? "queued" : row.delivery;
+}
+
 /** `signIn` says which sign-in would fix a refusal; only a person's message
  *  carries one. */
 export function markWords(mark: Mark, signIn?: ConductorSignInReason): string {

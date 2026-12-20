@@ -744,7 +744,8 @@ export interface Harness<Row extends AnyRow> {
    * REFUSED for a row that is not waiting to be sent: one that went, one
    * nothing ever answered about (an agent that went quiet may have the message
    * already, so a second copy is a duplicate offered to somebody with no way
-   * to tell), one this end started, and one this conversation never minted.
+   * to tell), a row this end started that a cancel ended while it waited or
+   * that never left this end, and one this conversation never minted.
    */
   sendAgain(
     rowId: string,
@@ -2797,10 +2798,10 @@ export const startHarness = async <Row extends AnyRow>(
    *
    * THE GATE IS THE TRANSCRIPT'S OWN BOOKKEEPING: a row is re-sendable only
    * while it is holding an undelivered prompt ({@link Transcript.undelivered}),
-   * which is exactly a person's row that nothing RAN — refused, or cancelled
-   * while it waited — and that has not gone since. A row that went, a row
-   * nothing ever answered about, and a row this conversation never minted are
-   * all refused by name.
+   * which is exactly a row nothing RAN whose words were kept — refused by the
+   * agent, or a person's cancelled while it waited — and that has not gone
+   * since. A row that went, a row nothing ever answered about, and a row this
+   * conversation never minted are all refused by name.
    */
   const sendAgain = async (
     rowId: string,

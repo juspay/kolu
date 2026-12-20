@@ -3444,11 +3444,11 @@ describe("a message waiting at the agent when a cancel lands", () => {
     expect(deliveryOf(running, hello.rowId)).toBeUndefined();
   };
 
-  test("answered after the running prompt's answer, it is marked cancelled", async () => {
+  test("answered before the running prompt's answer, it is marked cancelled", async () => {
     await cancelledBehind(["--cancel-ends-all"]);
   }, 20_000);
 
-  test("answered before the running prompt's answer, it is marked the same", async () => {
+  test("answered after the running prompt's answer, it is marked the same", async () => {
     await cancelledBehind(["--cancel-ends-all-running-first"]);
   }, 20_000);
 

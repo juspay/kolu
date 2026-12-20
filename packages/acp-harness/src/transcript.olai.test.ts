@@ -1754,8 +1754,8 @@ describe("a message the agent has not started on", () => {
 
 // A cancel can end a message's wait before the agent ever took it up. That is
 // a DELIVERY — nothing ran it, so it is a person's to send again — and like
-// every delivery mark it ends the wait: a row is waiting or it is marked, never
-// both.
+// every delivery mark it ends the wait: the mark takes `queued` off in the same
+// write.
 
 describe("a message a cancel ended while it waited", () => {
   test("says so on its own row, stops waiting, and keeps its words", () => {
@@ -1808,6 +1808,8 @@ describe("a message a cancel ended while it waited", () => {
       (key: string) => transcript.refused(key),
       (key: string) => transcript.unanswered(key),
     ]) {
+      // ... sent again first, as the one caller that queues a marked row does.
+      transcript.sent(row.key);
       transcript.queued(row.key);
       expect(transcript.waiting(row.key)).toBe(true);
       end(row.key);

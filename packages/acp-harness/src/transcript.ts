@@ -836,9 +836,9 @@ export class Transcript<Row extends AnyRow> {
    * mark that outlives its failure is the row telling a person to sign in about
    * a message the agent already has.
    *
-   * A DELIVERY MARK ENDS THE WAIT: `queued` comes off in the same write, since a
-   * row is waiting or marked, never both. Going (`null`) leaves it, because a
-   * prompt that went says nothing about whether the agent took it up.
+   * A DELIVERY MARK ENDS THE WAIT: it takes `queued` off in the same write.
+   * Going (`null`) leaves it, because a prompt that went says nothing about
+   * whether the agent took it up.
    *
    * NOTHING IS MARKED ON A ROW THAT CANNOT CARRY A MARK: a refusal is about a
    * message a turn is the delivery of ({@link TranscriptOptions.deliverable}),
@@ -864,11 +864,11 @@ export class Transcript<Row extends AnyRow> {
     const product: Record<string, unknown> = { ...content };
     for (const name of this.#refusalMarks.get(key) ?? []) delete product[name];
     for (const name of Object.keys(extra)) delete product[name];
-    if (delivery !== null) delete product.queued;
     if (delivery === null) {
       this.#refusalMarks.delete(key);
       return this.#put(key, product as unknown as RowContent<Row>);
     }
+    delete product.queued;
     this.#refusalMarks.set(key, Object.keys(extra));
     return this.#put(key, {
       ...product,
