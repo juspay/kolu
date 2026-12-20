@@ -653,6 +653,23 @@ export function isReservedSurfaceTag(tag: string): boolean {
   return RESERVED_MEMBERS.some(([ns, v]) => ns === member && v === verb);
 }
 
+/** The tag of the first reserved liveness member a group carries —
+ *  `surface/system/live`, or a composed sibling's `surface/<key>/system/live`.
+ *  Every one is auto-answered, so the first will do. Throws when the group
+ *  carries none: a link built over such a group would have no question to ask
+ *  a second connection, and saying so where the link is built beats learning it
+ *  on the first missed probe. */
+export function reservedLivenessTag(group: RpcGroup.RpcGroup<Rpc.Any>): string {
+  // `/system/live`: the reserved member's last two segments, at any prefix.
+  const suffix = surfaceTag(TAG_SEPARATOR, LIVENESS_NAMESPACE, LIVENESS_VERB);
+  for (const tag of group.requests.keys()) {
+    if (tag.startsWith(SURFACE_TAG_PREFIX) && tag.endsWith(suffix)) return tag;
+  }
+  throw new Error(
+    `reservedLivenessTag: this group carries no reserved \`${LIVENESS_NAMESPACE}${TAG_SEPARATOR}${LIVENESS_VERB}\` member. Build it with \`defineSurface\`, which adds one to every surface.`,
+  );
+}
+
 /** Every name that becomes a tag segment must be a non-empty string free of the
  *  separator. Both halves are load-bearing on a FLAT namespace:
  *

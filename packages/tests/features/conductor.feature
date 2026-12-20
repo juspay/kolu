@@ -335,12 +335,55 @@ Feature: The Conductor
     And I enter conductor mode
     And I send the conductor the prompt "ask me something"
     Then the conductor should be asking
+    And the conductor's question should show no preview
     And the conductor tab should show a badge of 1
     And the conductor tab badge should be the needs-you one
     When I answer the conductor's question with "30"
     Then the conductor should not be asking
     And the conductor tab should show no badge
     And the answered question should read "Retention — 30"
+    And there should be no page errors
+
+  Scenario: An option's preview is shown under the question, and its Other box is part of it
+    # The Claude adapter's own form fields: options that carry a preview (a
+    # mockup the agent wrote), and the question's "Other" box marked as its
+    # own. The steps walk which option's preview is shown, drawn exactly as
+    # written, and that an option with none shows none.
+    When I create a terminal
+    And I enter conductor mode
+    And I send the conductor the prompt "ask me with previews"
+    Then the conductor should be asking
+    And the conductor's question should preview "oak" as:
+      """
+      +----------------------+
+      |  OAK SHELF           |
+      |    depth    30 cm    |
+      |    finish   oiled    |
+      +----------------------+
+      """
+    And I capture the conductor's "chat" as "ask-option-preview"
+    When I pick "birch" in the conductor's question
+    Then the conductor's question should preview "birch" as:
+      """
+        birch
+          pale grain
+          clear lacquer
+      """
+    When I move keyboard focus to "oak" in the conductor's question
+    Then the conductor's question should preview "oak" as:
+      """
+      +----------------------+
+      |  OAK SHELF           |
+      |    depth    30 cm    |
+      |    finish   oiled    |
+      +----------------------+
+      """
+    When I pick "pine" in the conductor's question
+    Then the conductor's question should show no preview
+    And the Other box "question_0_custom" should be drawn inside its question
+    When I answer the conductor's question with "pine"
+    Then the conductor should not be asking
+    And the answered question should read "Wood — pine"
     And there should be no page errors
 
   Scenario: An unanswered question is a needs-you source from the tab row
@@ -579,4 +622,22 @@ Feature: The Conductor
     And the conductor agent row saying "after the diagram" should show no diagram error
     And the conductor agent row saying "after the diagram" should still fold its long list
     And the conductor transcript should be scrolled to the bottom
+    And there should be no page errors
+
+  Scenario: A table in an answer renders as a table, even while it streams
+    # The fixture streams a table cut inside its header row, its delimiter row
+    # and a body row. Until the delimiter row is whole the lines are not yet a
+    # table, and they must not show as raw pipes meanwhile. Once in, the table
+    # keeps its column alignment and the formatting in its cells, and a column
+    # too wide for the chat scrolls the table sideways instead of widening the
+    # conversation.
+    When I create a terminal
+    And I enter conductor mode
+    And I watch the conductor's replies for a table shown as text
+    And I send the conductor the prompt "show a table"
+    Then the conductor transcript should show a row of kind "agent" saying "all green."
+    And the conductor agent row saying "after the table" should show a table aligned "left center right none"
+    And the conductor agent row saying "after the table" should keep the formatting in its table cells
+    And the conductor agent row saying "after the table" should scroll its table sideways inside the chat
+    And the conductor's replies should never have shown a table as text
     And there should be no page errors

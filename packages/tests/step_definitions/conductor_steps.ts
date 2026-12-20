@@ -657,6 +657,101 @@ Then(
   },
 );
 
+/** The waiting question's chip for one option. */
+const askOption = (world: KoluWorld, value: string): Locator =>
+  world.page
+    .locator(ASK)
+    .last()
+    .locator(`[data-testid="conductor-ask-option"][data-value="${value}"]`);
+
+/** The waiting question's preview box. */
+const askPreviewBox = (world: KoluWorld): Locator =>
+  world.page
+    .locator(ASK)
+    .last()
+    .locator('[data-testid="conductor-ask-preview"]');
+
+When(
+  "I pick {string} in the conductor's question",
+  async function (this: KoluWorld, value: string) {
+    await askOption(this, value).click();
+  },
+);
+
+When(
+  "I move keyboard focus to {string} in the conductor's question",
+  async function (this: KoluWorld, value: string) {
+    // Focus WITHOUT a press: what a person tabbing through the options is
+    // looking at before they pick.
+    await askOption(this, value).focus();
+  },
+);
+
+Then(
+  "the conductor's question should preview {string} as:",
+  async function (this: KoluWorld, value: string, text: string) {
+    // The text EXACTLY as the agent wrote it — leading spaces, aligned
+    // columns, line breaks — read off the box's own text, not its layout.
+    const box = askPreviewBox(this);
+    await pollFor({
+      observe: async () =>
+        (await box.count()) === 0
+          ? null
+          : {
+              value: await box.getAttribute("data-value"),
+              text: await box.locator("pre").textContent(),
+            },
+      isDone: (read) => read?.value === value && read.text === text,
+      timeoutMs: POLL_TIMEOUT,
+      onTimeout: (read, elapsedMs) =>
+        new Error(
+          `after ${elapsedMs}ms the question previews ${JSON.stringify(read)}, not ${JSON.stringify({ value, text })}`,
+        ),
+    });
+  },
+);
+
+Then(
+  "the conductor's question should show no preview",
+  async function (this: KoluWorld) {
+    // The form must be ON SCREEN first, or "no box" is true of a card that
+    // has not drawn yet.
+    const ask = this.page.locator(ASK).last();
+    await ask
+      .locator('[data-testid="conductor-ask-option"]')
+      .first()
+      .waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    await pollFor({
+      observe: () => askPreviewBox(this).count(),
+      isDone: (count) => count === 0,
+      timeoutMs: POLL_TIMEOUT,
+      onTimeout: (count, elapsedMs) =>
+        new Error(
+          `after ${elapsedMs}ms the question still shows ${count} preview box(es)`,
+        ),
+    });
+  },
+);
+
+Then(
+  "the Other box {string} should be drawn inside its question",
+  async function (this: KoluWorld, key: string) {
+    // Inside: the question's own "Other" box. Not a question of its own: no
+    // free-text field of that key drawn beside the others.
+    const ask = this.page.locator(ASK).last();
+    await ask
+      .locator(`[data-testid="conductor-ask-other"][data-field="${key}"]`)
+      .waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    assert.equal(
+      await ask
+        .locator(`[data-testid="conductor-ask-input"][data-field="${key}"]`)
+        .count(),
+      0,
+      `"${key}" is drawn as a question of its own`,
+    );
+  },
+);
+
 Then("the conductor pane should be visible", async function (this: KoluWorld) {
   await this.page
     .locator(PANE)
@@ -1000,6 +1095,114 @@ Then(
       fold,
       { control: "false", hidden: 3 },
       `the six-item list is not folded: ${JSON.stringify(fold)}`,
+    );
+  },
+);
+
+// ── A table in an answer ──
+//
+// Every write of a reply's prose is seen: a MutationObserver's callback runs
+// after each task that changed the DOM, and each streamed piece is drawn in
+// a task of its own. What it records is a paragraph or heading in an agent
+// row holding a pipe — a table's lines shown as text, the way they read
+// before the delimiter row makes them a table.
+
+/** Where the watch keeps what it saw, on the page's own window. */
+type TableWatch = { tableAsText: string[] };
+
+When(
+  "I watch the conductor's replies for a table shown as text",
+  async function (this: KoluWorld) {
+    await this.page.evaluate((prose) => {
+      const seen: string[] = [];
+      (window as unknown as TableWatch).tableAsText = seen;
+      new MutationObserver(() => {
+        for (const el of document.querySelectorAll(prose)) {
+          const text = el.textContent ?? "";
+          if (text.includes("|"))
+            seen.push(`${el.tagName.toLowerCase()}: ${text}`);
+        }
+      }).observe(document.body, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+      });
+    }, `${TRANSCRIPT} ${ROW}[data-row-kind="agent"] :is(p, h1, h2, h3, h4, h5, h6)`);
+  },
+);
+
+Then(
+  "the conductor's replies should never have shown a table as text",
+  async function (this: KoluWorld) {
+    const seen = await this.page.evaluate(
+      () => (window as unknown as TableWatch).tableAsText,
+    );
+    assert.deepStrictEqual(seen, [], "a reply showed a table's lines as text");
+  },
+);
+
+Then(
+  "the conductor agent row saying {string} should show a table aligned {string}",
+  async function (this: KoluWorld, text: string, aligned: string) {
+    // Every row, header included, carries its column's alignment, and the
+    // cell is laid out that way — a cell that lost it would read out of line
+    // with the header above it. A column with none set says "none", and
+    // reads from the start, its header too, so a header over a column wider
+    // than the chat is never centred out of view.
+    const table = await agentRowSaying(this, text).evaluate((el) => {
+      const rows = Array.from(el.querySelectorAll("table tr"), (tr) =>
+        Array.from(tr.querySelectorAll("th, td"), (cell) => {
+          const align = cell.getAttribute("align");
+          const want = align ?? "start";
+          const laid = getComputedStyle(cell).textAlign;
+          return laid === want ? (align ?? "none") : `${want} laid out ${laid}`;
+        }).join(" "),
+      );
+      return { rows: rows.length, aligns: [...new Set(rows)] };
+    });
+    assert.deepStrictEqual(
+      table,
+      { rows: 3, aligns: [aligned] },
+      `the table is not aligned "${aligned}" in every row`,
+    );
+  },
+);
+
+Then(
+  "the conductor agent row saying {string} should keep the formatting in its table cells",
+  async function (this: KoluWorld, text: string) {
+    const marks = await agentRowSaying(this, text).evaluate((el) =>
+      Array.from(el.querySelectorAll("td :is(code, strong, em, a)"), (mark) =>
+        mark.tagName.toLowerCase(),
+      ),
+    );
+    assert.deepStrictEqual(
+      marks,
+      ["code", "strong", "code", "em", "a"],
+      "the table's cells lost their inline formatting",
+    );
+  },
+);
+
+Then(
+  "the conductor agent row saying {string} should scroll its table sideways inside the chat",
+  async function (this: KoluWorld, text: string) {
+    const fit = await agentRowSaying(this, text).evaluate((row) => {
+      const table = row.querySelector("table");
+      const transcript = row.closest('[data-testid="conductor-transcript"]');
+      if (table === null || transcript === null) return null;
+      return {
+        tableScrolls: table.scrollWidth > table.clientWidth,
+        tableInsideRow:
+          table.getBoundingClientRect().right <=
+          row.getBoundingClientRect().right + 0.5,
+        chatScrolls: transcript.scrollWidth > transcript.clientWidth,
+      };
+    });
+    assert.deepStrictEqual(
+      fit,
+      { tableScrolls: true, tableInsideRow: true, chatScrolls: false },
+      "the wide table does not scroll inside the chat",
     );
   },
 );
@@ -6208,18 +6411,18 @@ Then(
   },
 );
 
+/** NOTHING UNREAD, NOTHING DRAWN: the board's group is not on the page at
+ *  all — neither an empty list, nor a fold of the decisions already read. A
+ *  read decision is still on its work's own card. */
 Then(
-  "the Decided-for-you list should have nothing to read",
+  "the Decided-for-you section should be gone",
   async function (this: KoluWorld) {
-    await waitForAtLeastOne(
-      this,
-      `${WORK_COLUMN} [data-testid="decided-nothing-to-read"]`,
-    );
     await waitForCount(
       this,
-      `${WORK_COLUMN} [data-testid="decided-row"][data-unread="true"]`,
+      `${WORK_COLUMN} [data-testid="decided-for-you"]`,
       0,
     );
+    await waitForCount(this, `${WORK_COLUMN} [data-testid="decided-row"]`, 0);
   },
 );
 
@@ -6263,13 +6466,6 @@ When(
     else await row.click();
   },
 );
-
-When("I open the read decisions", async function (this: KoluWorld) {
-  const fold = this.page.locator(
-    `${WORK_COLUMN} [data-testid="decided-read-fold"][aria-expanded="false"]`,
-  );
-  if ((await fold.count()) > 0) await fold.click();
-});
 
 /** BACK TO THE BOARD — the works column's own way back while a work is
  *  picked. */

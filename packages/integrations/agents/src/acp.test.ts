@@ -1,5 +1,4 @@
-import { AGENT_ENV, type Where } from "@kolu/acp/engine";
-import { REPORTING_COMPACTION } from "@kolu/acp-claude";
+import { AGENT_ENV, compactionDue, type Where } from "@kolu/acp/engine";
 import { describe, expect, test } from "vitest";
 
 import {
@@ -50,12 +49,17 @@ describe("the Conductor's engine", () => {
             autoCompactEnabled: true,
             autoCompactWindow: 233_000,
           },
+          settingsDelivery: "argv",
         },
       },
     });
-    expect(compacts.at).toBe(200_000);
-    expect(compacts.due({ used: 199_000, size: 1_000_000 })).toBe(false);
-    expect(compacts.due({ used: 201_000, size: 1_000_000 })).toBe(true);
+    expect(compacts.at(1_000_000)).toBe(200_000);
+    expect(compactionDue(compacts, { used: 199_000, size: 1_000_000 })).toBe(
+      false,
+    );
+    expect(compactionDue(compacts, { used: 201_000, size: 1_000_000 })).toBe(
+      true,
+    );
   });
 
   test("opens and fires at the count it is given, not a constant", () => {
@@ -63,17 +67,30 @@ describe("the Conductor's engine", () => {
     expect(leg.rawMessages?.openMeta).toMatchObject({
       claudeCode: { options: { settings: { autoCompactWindow: 533_000 } } },
     });
-    expect(compacts.at).toBe(500_000);
-    expect(compacts.due({ used: 499_000, size: 1_000_000 })).toBe(false);
-    expect(compacts.due({ used: 501_000, size: 1_000_000 })).toBe(true);
+    expect(compacts.at(1_000_000)).toBe(500_000);
+    expect(compactionDue(compacts, { used: 499_000, size: 1_000_000 })).toBe(
+      false,
+    );
+    expect(compactionDue(compacts, { used: 501_000, size: 1_000_000 })).toBe(
+      true,
+    );
   });
 
-  test("on Model limit, asks for compaction reports, sends no setting and names no point", () => {
+  test("on Model limit, compacts when the model's own window is nearly full", () => {
     const { leg, compacts } = conductorCompactingAt("model-limit");
-    expect(leg).toBe(REPORTING_COMPACTION);
     expect(leg.compaction).toBe(true);
-    expect(leg.rawMessages?.openMeta).not.toHaveProperty("claudeCode.options");
-    expect(compacts).toBeUndefined();
+    expect(leg.rawMessages?.openMeta).toMatchObject({
+      claudeCode: {
+        options: {
+          settings: {
+            autoCompactEnabled: true,
+            autoCompactWindow: Number.MAX_SAFE_INTEGER,
+          },
+          settingsDelivery: "argv",
+        },
+      },
+    });
+    expect(compacts.at(1_000_000)).toBe(967_000);
   });
 
   test("hands over where Claude Code kept its own memory, for the bring-over", () => {

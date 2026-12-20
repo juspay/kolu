@@ -44,6 +44,9 @@
  *   die          — the process EXITS mid-turn, which is an adapter that
  *                  crashed: no answer, a closed pipe, and a client that has
  *                  to notice by itself
+ *   close its output — the OUTPUT GOES mid-turn with the process still up:
+ *                  descriptor 1 is closed, so the pipe ends and the client
+ *                  reads *nothing came back* with no exit to report
  *   roster       — one of the agent's own forwarded messages, naming the model
  *                  it is running and what it reached of the servers it was
  *                  handed
@@ -204,6 +207,12 @@ const storedSessions = process.argv.includes("--stored");
 const slowHandshake = process.argv.includes("--slow-handshake");
 let handshakeHeld = false;
 
+/** Whether this process has CLOSED ITS OWN OUTPUT (`close its output`). What
+ *  arrives on stdin afterwards is DROPPED: there is nowhere to answer it, and
+ *  a write to a closed descriptor is a crash. Reading it is what keeps the
+ *  process up — a paused stdin is not a hold on anything. */
+let silent = false;
+
 /** The turn whose prompt is still unanswered, so a cancel can end it. */
 let openTurn: unknown = null;
 /** ... and the `slow` turn, which is held open until a SECOND prompt arrives.
@@ -278,7 +287,11 @@ let busy = false;
  *  to draw differently. */
 const noQueue = process.argv.includes("--no-queue");
 /** A cancel that ends EVERY prompt the agent holds, each with `cancelled`,
- *  rather than only the one it is running — one press, several turns over. */
+ *  rather than only the one it is running — one press, several turns over.
+ *  That is the pinned Claude adapter's behaviour, from 0.86.0 (upstream
+ *  PR 1228; measured at 0.117.1: a queued prompt is answered `cancelled` and
+ *  no turn reads it). The default, where a queued prompt runs once the
+ *  cancelled turn ends, is the older adapters' (measured at 0.81.2). */
 const cancelEndsAll = process.argv.includes("--cancel-ends-all");
 /** `--quiet-load`: a load reports no usage, as the pinned adapter's does —
  *  nothing about how full the context is arrives until the first turn. */
@@ -366,14 +379,53 @@ function refuseTurn(
     turn(next);
   }
 }
+
+/**
+ * END WHATEVER IS RUNNING — after `session/cancel`, and after a `session/close`
+ * too, because ACP says a close MUST cancel anything ongoing in the session as
+ * if a cancel had been asked for.
+ *
+ * `swallowed` first and on its own: it is a prompt the agent took INTO a turn of
+ * its own and never answered, so the turn it was part of is already over.
+ */
+function cancelWork(): void {
+  if (swallowed !== null) {
+    // ... and a CANCEL is the other way out of a swallowed prompt, as
+    // `cancelled` — and it does not stop there.
+    const stuck = swallowed;
+    swallowed = null;
+    respond(stuck.id, { stopReason: "cancelled" });
+  }
+  if (openTurn !== null) {
+    // THE SLOT IS CLEARED BEFORE THE TURN IS FINISHED: `finish` runs the next
+    // prompt in the queue, and one of those may take the slot again — clearing
+    // afterwards would take the NEXT turn's question away from it.
+    const held = openTurn;
+    openTurn = null;
+    finish(held, "cancelled");
+    return;
+  }
+  if (slowTurn !== null) {
+    const held = slowTurn;
+    slowTurn = null;
+    if (cancelEndsAll) {
+      const behind = waiting.splice(0, waiting.length);
+      for (const one of behind) respond(one.id, { stopReason: "cancelled" });
+    }
+    finish(held, "cancelled");
+  }
+}
+
 /** Outgoing requests of our own (the elicitation), by id. */
 let asked = 0;
-
 process.stderr.write("fixture-agent: started\n");
 
 let pending = "";
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk: string) => {
+  // NOTHING IS READ AFTER THE OUTPUT IS GONE: the handle is held open so the
+  // process stays up, and what it carries is dropped ({@link silent}).
+  if (silent) return;
   pending += chunk;
   const lines = pending.split("\n");
   pending = lines.pop() ?? "";
@@ -384,8 +436,11 @@ process.stdin.on("data", (chunk: string) => {
 });
 
 /**
- * THE SETTINGS THIS CONVERSATION REPORTS — the four the pinned Claude adapter
- * 0.81.2 really sends, in its own shape.
+ * THE SETTINGS THIS CONVERSATION REPORTS — four in the pinned Claude
+ * adapter's own shape. The adapter sends five (`ultracode` came in 0.97.0, the
+ * order model, effort, fast, ultracode, mode, agent in 0.109.0);
+ * nothing kolu reads depends on the count or the order, and these four cover
+ * every kind it draws.
  *
  * A MODEL picker whose values are ALIASES (so the harness's own picker reading
  * is exercised), a MODE selector, which is the row a confirmed
@@ -751,14 +806,15 @@ function handle(message: Message): void {
       //
       // `gone-…` is the one the owner's host hit: a session id kolu wrote
       // down and this CLI knows nothing about, refused with the pinned
-      // adapter's own answer (`RequestError.resourceNotFound(sessionId)`,
-      // `-32002 Resource not found: <id>`). `locked-…` is the other refusal a
+      // adapter's own answer — measured at 0.117.1, `-32002 Resource not
+      // found` with the id in `data.sessionId` and not in the sentence.
+      // `locked-…` is the other refusal a
       // load can take — ACP's `-32000`, nobody is signed in — and the two must
       // not be read alike: one is a dead id, the other is a dead agent until
       // somebody signs in.
       const asked = message.params?.sessionId ?? "";
       if (asked.startsWith("gone-")) {
-        refuse(message.id, -32002, `Resource not found: ${asked}`);
+        refuse(message.id, -32002, "Resource not found", { sessionId: asked });
         return;
       }
       if (asked.startsWith("locked-")) {
@@ -871,37 +927,22 @@ function handle(message: Message): void {
       // A CONVERSATION ENDED, which every agent that holds anything per
       // session has to be told — the pinned adapter holds a `claude` CLI, and
       // a client that opened a second conversation without this left the
-      // first one running for the life of the process. This fixture holds
-      // nothing, so answering is all there is to do; the subprocess that has
+      // first one running for the life of the process. The subprocess that has
       // to die is `subprocess-agent.ts`'s, where the count is the assertion.
+      //
+      // ... AND ITS WORK GOES WITH IT: ACP says a close MUST cancel anything
+      // ongoing in the session, as if `session/cancel` had been called. A
+      // session answered as closed with a turn still running is a prompt
+      // nothing will ever answer, which a client cannot tell from an agent
+      // that has hung.
+      cancelWork();
       respond(message.id, {});
       return;
     case "session/cancel":
       // A CANCEL ENDS WHATEVER IS RUNNING, which is what makes the steer's
       // hardest case reachable: a turn a person stopped answers a steer aimed
       // at it the same way a turn that merely finished does.
-      if (swallowed !== null) {
-        // ... and a CANCEL is the other way out of a swallowed prompt, as
-        // `cancelled` — and it does not stop there.
-        const stuck = swallowed;
-        swallowed = null;
-        respond(stuck.id, { stopReason: "cancelled" });
-      }
-      if (openTurn !== null) {
-        finish(openTurn, "cancelled");
-        openTurn = null;
-        return;
-      }
-      if (slowTurn !== null) {
-        const held = slowTurn;
-        slowTurn = null;
-        if (cancelEndsAll) {
-          const behind = waiting.splice(0, waiting.length);
-          for (const one of behind)
-            respond(one.id, { stopReason: "cancelled" });
-        }
-        finish(held, "cancelled");
-      }
+      cancelWork();
       return;
     case "session/prompt":
       enqueue(message);
@@ -923,11 +964,14 @@ function handle(message: Message): void {
     }
 
     default:
-      // A response to a request WE made — the elicitation. Nothing to do: the
-      // turn it belongs to ends when the harness cancels or answers.
+      // A response to a request WE made — the elicitation, and the turn it
+      // belongs to ends here. THE SLOT IS CLEARED FIRST, for the reason the
+      // cancel gives: `finish` runs the next prompt in the queue, and one of
+      // those may take the slot again.
       if (message.method === undefined && openTurn !== null) {
-        finish(openTurn, "end_turn");
+        const answered = openTurn;
         openTurn = null;
+        finish(answered, "end_turn");
       }
       return;
   }
@@ -1419,6 +1463,20 @@ function turn(message: Message): void {
     // rather than through a reply.
     process.stderr.write("fixture-agent: gone\n");
     process.exit(1);
+  }
+  if (text === "close its output") {
+    // THE WIRE ENDS WITH THE PROCESS STILL UP: descriptor 1 is closed under it,
+    // so the parent's read end sees the stream end — which is how a client
+    // learns that nothing more will come back — while stdin is still being
+    // READ, which is the one open handle that keeps the process alive. What
+    // arrives on it is dropped ({@link silent}). `process.stdout.end()` is NOT
+    // this: in Node it flushes and leaves the descriptor open, and the parent
+    // never sees the end.
+    silent = true;
+    // THE DESCRIPTOR ITSELF, not `process.stdout.destroy()`: what the parent
+    // reads is the pipe, and closing 1 is what ends it.
+    process.getBuiltinModule("node:fs").closeSync(1);
+    return;
   }
   if (text === "fail") {
     process.stderr.write("fixture-agent: json-rpc boom\n");

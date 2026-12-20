@@ -17,7 +17,7 @@
  * importing it.
  */
 
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 
 /**
  * One option of a question the agent asked.
@@ -33,6 +33,20 @@ export const AskChoice = Schema.Struct({
   label: Schema.String,
   /** The option's own second line, when it has one. */
   hint: Schema.NullOr(Schema.String),
+  /**
+   * The option's own preview — a mockup, a snippet, a comparison the agent
+   * wrote to show what picking it means — or `null` for an option that has
+   * none. TEXT as the agent wrote it, spaces and line breaks included, and
+   * drawn as written: never markdown, never HTML.
+   *
+   * A DECODING DEFAULT rather than a required key, because a choice is read
+   * back off the saved transcript as well as off the wire: an ask row saved
+   * before previews existed has no such key, and the decoded choice always
+   * carries the field, so no reader needs a second spelling for "none".
+   */
+  preview: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
 });
 export type AskChoice = typeof AskChoice.Type;
 

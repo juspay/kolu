@@ -24,6 +24,8 @@ import { checkCloseFrame } from "./closeFrame";
 import { resolve } from "node:path";
 import { rpcSerializationLayer } from "@kolu/surface/frame-limit";
 import { surfaceProcessId } from "@kolu/surface/identity";
+import { RPC_PING_FATAL_SILENCE_MS } from "@kolu/surface/keepAlive";
+import { monotonicNow } from "@kolu/surface/time";
 import {
   type CellConnector,
   type SurfaceHandlers,
@@ -685,61 +687,105 @@ export function gateStaleSocket(
   return false;
 }
 
-/** Default server heartbeat sweep cadence. A missed pong across one 30s window
- *  is a confident dead-signal for an idle streaming socket without being chatty.
- *  Must comfortably exceed the client's worst-case recovery (createHeartbeat's
- *  intervalMs + timeoutMs, ~25s) so the client's reconnect wins the race and this
- *  reaper never terminates a socket the client is about to revive. */
-export const DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS = 30_000;
+/** The server heartbeat sweep cadence. Every sweep pings every open socket: a
+ *  hidden tab's own timers are throttled by its browser, and the pong — which
+ *  the browser itself sends — is how a quiet tab proves itself.
+ *  {@link SERVER_TAB_SILENCE_LIMIT_MS} decides whether a tab is let go; this
+ *  cadence decides when (the first sweep past the limit), and keeps a silent tab
+ *  asked at least twice inside it. So it is fixed, not a setting. */
+export const SERVER_HEARTBEAT_INTERVAL_MS = 30_000;
+
+/** How long an open socket may go with NOTHING received from it — no pong, no
+ *  message — before the sweep lets it go. The tab's own last resort (its link's
+ *  keep-alive, 60–65 s) must have had its say first, because a tab can try a
+ *  second connection and the server cannot. So this is derived, not picked, and
+ *  no option changes it. A silent tab is let go at the first sweep past it: 65 to
+ *  95 s. */
+export const SERVER_TAB_SILENCE_LIMIT_MS = RPC_PING_FATAL_SILENCE_MS;
 
 /** A server-side WebSocket the liveness heartbeat acts on — the structural subset
  *  of the `ws` package's socket the reaper pings and reaps. Structural for the
- *  reason spelled out on {@link GateableSocket}, its twin. `pong` is the one
- *  inbound event; `ping`/`terminate` are the outbound actions; `readyState`/`OPEN`
- *  gate the non-OPEN skip. */
+ *  reason spelled out on {@link GateableSocket}, its twin. `pong` and `message` are
+ *  the inbound events (anything received is evidence of life); `ping`/`terminate`
+ *  are the outbound actions; `readyState`/`OPEN` gate the non-OPEN skip. */
 export interface HeartbeatableSocket {
   readyState: number;
   readonly OPEN: number;
   ping(): void;
   terminate(): void;
-  on(event: "pong", listener: () => void): unknown;
+  on(event: "pong" | "message", listener: () => void): unknown;
 }
 
-/** One heartbeat sweep over the accepted clients: `terminate()` any that didn't
- *  pong since the previous sweep (absent from `alive`), then `ping()` the rest
- *  and clear their flag so the NEXT sweep can detect a miss. Sockets that aren't
- *  `OPEN` are skipped — a stale tab the gate closed (before the oRPC upgrade) is
- *  mid-close and is neither pinged nor terminated here. Pure over its injected
- *  deps (no timers, no server), so it's unit-testable without a real server.
+/** The sweep's two seams, injected the way `@kolu/surface/heartbeat` injects its
+ *  clocks, so a unit test needs no real loop: the monotonic clock silence is read
+ *  on, and the turn that runs once the reads already waiting have run. */
+export interface HeartbeatSweepDeps {
+  readonly mono: () => number;
+  readonly afterPendingReads: (fn: () => void) => void;
+}
+
+const defaultSweepDeps: HeartbeatSweepDeps = {
+  mono: monotonicNow,
+  // `setImmediate` runs after the event loop's poll phase, so every socket read
+  // already waiting has been handled — and its `pong`/`message` recorded — by the
+  // time the verdict is taken.
+  afterPendingReads: (fn) => {
+    setImmediate(fn);
+  },
+};
+
+/** One heartbeat sweep over the accepted clients. `lastHeard` is when each
+ *  enrolled socket was last heard from (enrol, any `pong`, any `message`), on the
+ *  monotonic clock.
  *
- *  `onReaped` is told each socket this sweep terminated, AFTER its `terminate()`
- *  — act first, report second: a reporter that throws is logged and the sweep
- *  goes on to the next socket. The socket handed back is one from `clients`,
- *  typed as the caller typed it. */
+ *  Every enrolled `OPEN` socket is pinged. An `OPEN` socket not heard from for
+ *  longer than {@link SERVER_TAB_SILENCE_LIMIT_MS}, or never enrolled at all, is a
+ *  SUSPECT, and is judged after the reads already waiting have run — not in the timer's own turn,
+ *  where its answer may be sitting unread. A suspect is terminated only if it is
+ *  still `OPEN` and still unheard then. Sockets that aren't `OPEN` are skipped —
+ *  a stale tab the gate closed is mid-close.
+ *
+ *  `onReaped` is told each socket the sweep terminated, AFTER its `terminate()` —
+ *  act first, report second: a reporter that throws is logged and the sweep goes
+ *  on to the next socket. The socket handed back is one from `clients`, typed as
+ *  the caller typed it. */
 export function heartbeatSweep<S extends HeartbeatableSocket>(
   clients: Iterable<S>,
-  alive: WeakSet<HeartbeatableSocket>,
-  onReaped?: (ws: S) => void,
+  lastHeard: WeakMap<HeartbeatableSocket, number>,
+  opts: { onReaped?: (ws: S) => void; deps?: HeartbeatSweepDeps } = {},
 ): void {
+  const deps = opts.deps ?? defaultSweepDeps;
+  const now = deps.mono();
+  const suspects: { ws: S; heard: number | undefined }[] = [];
   for (const ws of clients) {
     if (ws.readyState !== ws.OPEN) continue;
-    if (!alive.has(ws)) {
-      ws.terminate();
-      if (onReaped !== undefined) {
-        try {
-          onReaped(ws);
-        } catch (err) {
-          console.error(
-            "heartbeatSweep: onReaped reporter threw; the socket was still terminated",
-            err,
-          );
-        }
-      }
+    const heard = lastHeard.get(ws);
+    // Never enrolled: nobody is serving it (a stale tab mid-close), so it is
+    // let go at the sweep, unasked.
+    if (heard === undefined) {
+      suspects.push({ ws, heard });
       continue;
     }
-    alive.delete(ws);
+    if (now - heard > SERVER_TAB_SILENCE_LIMIT_MS) suspects.push({ ws, heard });
     ws.ping();
   }
+  if (suspects.length === 0) return;
+  deps.afterPendingReads(() => {
+    for (const { ws, heard } of suspects) {
+      if (ws.readyState !== ws.OPEN) continue;
+      if (lastHeard.get(ws) !== heard) continue;
+      ws.terminate();
+      if (opts.onReaped === undefined) continue;
+      try {
+        opts.onReaped(ws);
+      } catch (err) {
+        console.error(
+          "heartbeatSweep: onReaped reporter threw; the socket was still terminated",
+          err,
+        );
+      }
+    }
+  });
 }
 
 /**
@@ -752,40 +798,55 @@ export function heartbeatSweep<S extends HeartbeatableSocket>(
  * slept, Wi-Fi roamed, or a NAT/proxy evicted the idle connection) — never fires
  * `close` on the server either. The dead socket lingers in `clients` holding its
  * per-terminal stream subscriptions open forever. This is the server half of the
- * half-open fix; the client half (`createHeartbeat`) is what un-freezes a stuck
- * tab. Here we ping accepted clients on an interval and `terminate()` any that
- * didn't pong since the last sweep, reaping the server-side zombie.
+ * half-open fix. Here we ping accepted clients on an interval and let go of one
+ * we have heard NOTHING from — no pong, no message — for longer than
+ * {@link SERVER_TAB_SILENCE_LIMIT_MS}. One missed pong is not a verdict: the
+ * answer may be here and unread (a stalled server's sweep runs before its socket
+ * reads), or the network may stall for a while.
  *
  * `register(ws)` is called once per accepted connection (AFTER `gateStaleSocket`)
- * — it marks the socket alive and wires its `pong` to re-mark it. Liveness lives
- * in a `WeakSet` the caller re-adds to on every `pong`, NOT monkey-patched onto
- * the socket. The stale-tab gate runs AFTER the ws upgrade accepted the socket
- * but BEFORE the oRPC upgrade and this registration, so a rejected stale tab never
- * enrols here (it is closing) and kolu#1231's protection is untouched — the
- * non-OPEN skip in `heartbeatSweep` covers the brief window it lingers in
- * `clients` while that close settles.
+ * — it stamps the socket heard-from and wires its `pong` and `message` to stamp it
+ * again. The record lives in a `WeakMap`, NOT monkey-patched onto the socket. The
+ * stale-tab gate runs AFTER the ws upgrade accepted the socket but BEFORE the
+ * serve and this registration, so a rejected stale tab never enrols here (it is
+ * closing) and kolu#1231's protection is untouched — the non-OPEN skip in
+ * `heartbeatSweep` covers the brief window it lingers in `clients` while that
+ * close settles.
  *
  * Pass the server's accepted-socket population as `{ clients }` (a `ws`
  * `WebSocketServer` IS one structurally) so surface-app keeps its no-`ws`-dependency
- * stance. The interval is `unref`'d so the heartbeat never keeps the process alive
- * on its own. Returns `stop()` to clear the interval. `onReaped` is
- * {@link heartbeatSweep}'s, passed to every sweep.
+ * stance. The sweep runs every {@link SERVER_HEARTBEAT_INTERVAL_MS}, not a
+ * setting: the cadence decides when a silent tab is let go, and a tab must be
+ * asked at least twice inside the limit. The interval is `unref`'d so the
+ * heartbeat never keeps the process alive on its own. Returns `stop()` to clear
+ * the interval. `onReaped` and `deps` are {@link heartbeatSweep}'s, passed to
+ * every sweep; `register` stamps on the same `deps.mono`, so the record's writer
+ * and its reader read one clock.
  */
 export function startWsHeartbeat<S extends HeartbeatableSocket>(
   server: { clients: Iterable<S> },
-  opts: { intervalMs?: number; onReaped?: (ws: S) => void } = {},
+  opts: { onReaped?: (ws: S) => void; deps?: HeartbeatSweepDeps } = {},
 ): { register: (ws: S) => void; stop: () => void } {
-  const alive = new WeakSet<HeartbeatableSocket>();
-  /** Call exactly once per accepted socket — it attaches a `pong` listener with
-   *  no removal path (the listener dies with the socket); a second call would
-   *  attach a duplicate handler. */
+  const deps = opts.deps ?? defaultSweepDeps;
+  const lastHeard = new WeakMap<HeartbeatableSocket, number>();
+  /** Call exactly once per accepted socket — it attaches `pong` and `message`
+   *  listeners with no removal path (they die with the socket); a second call
+   *  would attach duplicates. */
   const register = (ws: S): void => {
-    alive.add(ws);
-    ws.on("pong", () => alive.add(ws));
+    const heard = (): void => {
+      lastHeard.set(ws, deps.mono());
+    };
+    heard();
+    ws.on("pong", heard);
+    ws.on("message", heard);
   };
   const handle = setInterval(
-    () => heartbeatSweep(server.clients, alive, opts.onReaped),
-    opts.intervalMs ?? DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS,
+    () =>
+      heartbeatSweep(server.clients, lastHeard, {
+        onReaped: opts.onReaped,
+        deps,
+      }),
+    SERVER_HEARTBEAT_INTERVAL_MS,
   );
   handle.unref?.();
   return { register, stop: () => clearInterval(handle) };
@@ -837,8 +898,6 @@ export function acceptSurfaceSocket<S extends HeartbeatableSocket>(opts: {
    *  `WebSocketServer` IS this structurally). Its socket type is the one
    *  `accept` takes and `onReaped` hands back. */
   server: { clients: Iterable<S> };
-  /** Heartbeat sweep cadence (defaults to `startWsHeartbeat`'s 30s). */
-  intervalMs?: number;
   /** Standing transport-error handler installed on every accepted socket by the
    *  stale gate (defaults to a loud `console.error`, like `gateStaleSocket`). The
    *  socket's upgrade `requestUrl` is passed alongside the error so a multi-host
@@ -848,11 +907,12 @@ export function acceptSurfaceSocket<S extends HeartbeatableSocket>(opts: {
   /** Report a rejected stale tab (the claimed `pid` no longer matches). The
    *  upgrade `requestUrl` is passed alongside for the same per-host log context. */
   onReject?: (claimedPid: string, requestUrl: URL) => void;
-  /** The reaper terminated this socket: it answered no ping since the previous sweep.
-   *  Told for every socket this acceptor enrolled, in the same turn as its
-   *  `terminate()`; a `ws` socket emits its own `close` on a later tick. A socket in
-   *  `clients` that never went through `accept` is terminated too, but was never
-   *  enrolled, so it is not reported. */
+  /** The reaper terminated this socket: nothing was received from it — no pong,
+   *  no message — for longer than {@link SERVER_TAB_SILENCE_LIMIT_MS}, still so
+   *  once the reads already waiting had run. Told for every socket this acceptor
+   *  enrolled, in the same turn as its `terminate()`; a `ws` socket emits its own
+   *  `close` on a later tick. A socket in `clients` that never went through
+   *  `accept` is terminated too, but was never enrolled, so it is not reported. */
   onReaped?: (ws: S, requestUrl: URL) => void;
 }): SurfaceSocketAcceptor<S> {
   const { onReaped } = opts;
@@ -860,7 +920,6 @@ export function acceptSurfaceSocket<S extends HeartbeatableSocket>(opts: {
   // the same per-host context `onError` and `onReject` carry.
   const enrolledAt = new WeakMap<S, URL>();
   const heartbeat = startWsHeartbeat(opts.server, {
-    intervalMs: opts.intervalMs,
     onReaped:
       onReaped &&
       ((ws) => {

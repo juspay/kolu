@@ -85,14 +85,11 @@ type AnyParam = Param.Param<Param.ParamKind, any>;
  *  field spelled the same is refused at build (see {@link flagsOf}) rather
  *  than shipping a command with two meanings for one flag.
  *
- *  IT WAS `--json`, and the rename is the same rule applied one level up. A
- *  verb now takes `--json` to ask for its full JSON ANSWER rather than the
- *  one-line summary a renderer would print (`./commands.ts`'s `JSON_FLAG`), and
- *  a flag that means "the whole input" on the way in and "the whole output" on
- *  the way out is a flag with two meanings — the very thing the paragraph above
- *  refuses a verb's own field for. One of the two had to be spelled otherwise,
- *  and the input is the one whose name was never about JSON: what it carries is
- *  the INPUT, and JSON is only how it is written. */
+ *  IT IS NOT `--json`. Every command takes `--json` for its full JSON ANSWER
+ *  (`./commands.ts`'s `JSON_FLAG`), and a flag that meant "the whole input" on
+ *  the way in and "the whole output" on the way out would be a flag with two
+ *  meanings — the very thing the paragraph above refuses a verb's own field
+ *  for. What this carries is the INPUT, and JSON is only how it is written. */
 export const INPUT_FLAG = "input";
 
 /** One assembly's answer: the verb's ENCODED input, or the sentence to refuse

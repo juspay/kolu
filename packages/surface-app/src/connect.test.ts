@@ -26,22 +26,28 @@ import {
 } from "./connect";
 import { FakeWebSocket, fakeWire } from "./fakeSocket.testlib";
 import { FRAME_TOO_LARGE_CLOSE_CODE } from "@kolu/surface/frame-limit";
+import { RPC_PING_FATAL_SILENCE_MS } from "@kolu/surface/keepAlive";
 import { STALE_PROCESS_CLOSE_CODE } from "./index";
-import { DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS } from "./server";
+import {
+  SERVER_HEARTBEAT_INTERVAL_MS,
+  SERVER_TAB_SILENCE_LIMIT_MS,
+} from "./server";
 
-describe("heartbeat timing — client reconnect wins the race vs the server reaper", () => {
-  it("the server's reap window exceeds the client's worst-case recovery", () => {
-    // The client detects a half-open socket and reconnects within (one probe
-    // interval + one probe timeout); the server terminates a socket that misses
-    // ONE ping window. If the server window were <= the client's worst case, the
-    // reaper could terminate a socket the client is about to revive — a spurious
-    // double-recovery. The server window must comfortably exceed it. This pins
-    // the cross-file relationship between two constants in two modules so an edit
-    // to either can't silently break the race.
-    const clientWorstCase =
-      DEFAULT_HEARTBEAT_INTERVAL_MS + DEFAULT_HEARTBEAT_TIMEOUT_MS;
-    expect(DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS).toBeGreaterThan(
-      clientWorstCase,
+describe("heartbeat timing — the tab has its say before the server lets it go", () => {
+  it("the server's silence limit is not below the tab's own last resort, and a silent tab has been asked at least twice", () => {
+    // A tab can try a second connection and the server cannot, so the server's
+    // limit on total silence sits at or above the tab's link keep-alive (60–65s).
+    expect(SERVER_TAB_SILENCE_LIMIT_MS).toBeGreaterThanOrEqual(
+      RPC_PING_FATAL_SILENCE_MS,
+    );
+    // And above the tab's own watchdog verdict, so that test runs first.
+    expect(SERVER_TAB_SILENCE_LIMIT_MS).toBeGreaterThan(
+      DEFAULT_HEARTBEAT_INTERVAL_MS + DEFAULT_HEARTBEAT_TIMEOUT_MS,
+    );
+    // Twice the ping cadence fits inside the limit: a tab let go was pinged at
+    // least twice, so a hidden tab's browser had two chances to pong.
+    expect(2 * SERVER_HEARTBEAT_INTERVAL_MS).toBeLessThanOrEqual(
+      SERVER_TAB_SILENCE_LIMIT_MS,
     );
   });
 });
@@ -247,7 +253,7 @@ describe("createHeartbeat", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it("keeps probing without reconnecting while the server answers", async () => {
+  it("keeps probing without trying a second connection while the server answers", async () => {
     const w = fakeWire("open");
     const probe = vi.fn().mockResolvedValue({ processId: "p1" });
     const { dispose } = createHeartbeat({
@@ -258,11 +264,11 @@ describe("createHeartbeat", () => {
     });
     await vi.advanceTimersByTimeAsync(3000);
     expect(probe).toHaveBeenCalledTimes(3);
-    expect(w.reconnects()).toBe(0);
+    expect(w.secondConnections()).toBe(0);
     dispose();
   });
 
-  it("forces a reconnect when a probe never answers (half-open wire)", async () => {
+  it("tries a second connection when a probe never answers, and drops nothing itself", async () => {
     const w = fakeWire("open");
     const probe = vi.fn().mockReturnValue(new Promise<never>(() => {}));
     const onStale = vi.fn();
@@ -275,10 +281,11 @@ describe("createHeartbeat", () => {
     });
     await vi.advanceTimersByTimeAsync(1000); // tick fires the probe
     expect(probe).toHaveBeenCalledTimes(1);
-    expect(w.reconnects()).toBe(0);
+    expect(w.secondConnections()).toBe(0);
     await vi.advanceTimersByTimeAsync(500); // probe timeout elapses
     expect(onStale).toHaveBeenCalledTimes(1);
-    expect(w.reconnects()).toBe(1);
+    expect(w.secondConnections()).toBe(1);
+    expect(w.reconnects()).toBe(0);
     dispose();
   });
 
@@ -292,11 +299,11 @@ describe("createHeartbeat", () => {
       timeoutMs: 500,
     });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(w.reconnects()).toBe(0);
+    expect(w.secondConnections()).toBe(0);
     dispose();
   });
 
-  it("surfaces a SYNCHRONOUS probe throw — reports it, does NOT reconnect, and does NOT silently count it as alive", async () => {
+  it("surfaces a SYNCHRONOUS probe throw — reports it, tries NO second connection, and does NOT silently count it as alive", async () => {
     const w = fakeWire("open");
     const probe = vi.fn(() => {
       throw new Error("probe miswired");
@@ -317,7 +324,7 @@ describe("createHeartbeat", () => {
     expect(onProbeError).toHaveBeenCalledWith(expect.any(Error));
     // A sync throw is NOT a transport problem, so it must not churn the wire…
     await vi.advanceTimersByTimeAsync(1000); // let the probe timeout window pass
-    expect(w.reconnects()).toBe(0);
+    expect(w.secondConnections()).toBe(0);
     expect(onStale).not.toHaveBeenCalled();
     // …and it must settle so the next tick can probe again (not wedge inFlight).
     expect(probe).toHaveBeenCalledTimes(2);
@@ -335,7 +342,7 @@ describe("createHeartbeat", () => {
     });
     await vi.advanceTimersByTimeAsync(3000);
     expect(probe).not.toHaveBeenCalled();
-    expect(w.reconnects()).toBe(0);
+    expect(w.secondConnections()).toBe(0);
     dispose();
   });
 
@@ -351,7 +358,7 @@ describe("createHeartbeat", () => {
     w.set("retired");
     await vi.advanceTimersByTimeAsync(3000);
     expect(probe).not.toHaveBeenCalled();
-    expect(w.reconnects()).toBe(0);
+    expect(w.secondConnections()).toBe(0);
     dispose();
   });
 
@@ -376,7 +383,7 @@ describe("createHeartbeat", () => {
     resolveProbe?.({});
     await vi.advanceTimersByTimeAsync(1000); // tick 3 → probe again
     expect(probe).toHaveBeenCalledTimes(2);
-    expect(w.reconnects()).toBe(0);
+    expect(w.secondConnections()).toBe(0);
     dispose();
   });
 
@@ -396,7 +403,7 @@ describe("createHeartbeat", () => {
     expect(probe).toHaveBeenCalledTimes(1);
   });
 
-  it("does not reconnect when disposed while a probe is still in flight", async () => {
+  it("tries no second connection when disposed while a probe is still in flight", async () => {
     const w = fakeWire("open");
     const onStale = vi.fn();
     const { dispose } = createHeartbeat({
@@ -410,10 +417,10 @@ describe("createHeartbeat", () => {
     dispose(); // tear down BEFORE the 500ms probe timeout elapses
     await vi.advanceTimersByTimeAsync(2000); // the timeout window passes
     expect(onStale).not.toHaveBeenCalled();
-    expect(w.reconnects()).toBe(0);
+    expect(w.secondConnections()).toBe(0);
   });
 
-  it("still reconnects on a timeout even if the onStale reporter throws", async () => {
+  it("still tries a second connection on a timeout even if the onStale reporter throws", async () => {
     const w = fakeWire("open");
     const onStale = vi.fn(() => {
       throw new Error("logger blew up");
@@ -426,7 +433,7 @@ describe("createHeartbeat", () => {
       onStale,
     });
     await vi.advanceTimersByTimeAsync(1500); // tick + probe timeout
-    expect(w.reconnects()).toBe(1);
+    expect(w.secondConnections()).toBe(1);
     dispose();
   });
 
@@ -443,11 +450,11 @@ describe("createHeartbeat", () => {
     });
     await vi.advanceTimersByTimeAsync(1000);
     expect(probe).toHaveBeenCalledTimes(1);
-    expect(w.reconnects()).toBe(0);
+    expect(w.secondConnections()).toBe(0);
     dispose();
   });
 
-  it("settles a SYNCHRONOUS probe throw even when the onProbeError reporter throws — no spurious reconnect after the timeout window", async () => {
+  it("settles a SYNCHRONOUS probe throw even when the onProbeError reporter throws — no spurious second connection after the timeout window", async () => {
     const w = fakeWire("open");
     const probe = vi.fn(() => {
       throw new Error("probe miswired");
@@ -469,7 +476,7 @@ describe("createHeartbeat", () => {
     // A throwing reporter must NOT leave the probe armed: once the timeout window
     // passes, the sync fault must not be misclassified as a stale transport.
     await vi.advanceTimersByTimeAsync(1000);
-    expect(w.reconnects()).toBe(0);
+    expect(w.secondConnections()).toBe(0);
     expect(onStale).not.toHaveBeenCalled();
     // It settled, so the next tick probes again (not wedged inFlight).
     expect(probe).toHaveBeenCalledTimes(2);

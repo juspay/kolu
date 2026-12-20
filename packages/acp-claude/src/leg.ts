@@ -180,15 +180,18 @@ export const parentToolUseIn = (meta: Meta): string | null =>
  *
  * TWO FIELDS, AND ONE OF THEM IS A GATE:
  *
- *   - **the spawn's own flag.** The adapter stamps `subagent: true` beside the
- *     tool name on every frame it builds for an `Agent`/`Task` call
- *     (`claudeCodeMetaFromToolUse`), and that frame is emitted when the tool
- *     use starts — so it arrives at the moment the agent is sent out rather
- *     than at the moment it reports back. The FLAG rather than the tool NAME,
- *     which the same corner also carries: the name is a word one CLI's tool
- *     table happens to use, and the adapter maps two of them onto this one
- *     boolean. Reading the boolean is reading the adapter's own answer instead
- *     of re-deriving it from a list that is somebody else's to extend.
+ *   - **the adapter's own tool-name stamp.** The adapter writes
+ *     `claudeCode.toolName` on every frame it builds for a tool use
+ *     (`toolUseMeta`), and the frame for an `Agent`/`Task` call is emitted when
+ *     the tool use starts — so it arrives at the moment the agent is sent out
+ *     rather than at the moment it reports back. Those two names are the ones
+ *     the adapter itself treats as a spawn (`isNativeSubagentControlTool`).
+ *     It used to stamp a `subagent: true` flag beside the name, and this read
+ *     the flag; the adapter dropped it for every client but JetBrains' AIR
+ *     (claude-agent-acp 0.82.0, PR 1153), so the name is now the adapter's
+ *     only word on it. It is still the ADAPTER's word, not the tool's payload:
+ *     an MCP tool is always named `mcp__<server>__<tool>` there, so no server
+ *     kolu never handed this conversation can name itself `Agent`.
  *   - **the call's own INPUT.** `subagent_type` is a field of the `Agent`
  *     tool's arguments (the SDK's `AgentInput`), so it rides the `rawInput` of
  *     the frame that announces the spawn — the first thing anybody hears about
@@ -206,19 +209,20 @@ export const parentToolUseIn = (meta: Meta): string | null =>
  * anything a session can call — an MCP server kolu never handed this
  * conversation has only to answer with a `subagentType` in its structured
  * output to be drawn as an agent somebody spawned, with a live rail under it.
- * Gating it on the flag would not save it either: the beat frames carry no
- * flag, so a gate makes the read dead.
+ * Gating it on the tool name would not save it either: that would trust the
+ * response of whatever ran under the name, rather than the arguments the
+ * agent was sent out with.
  *
  * And nothing is lost by dropping it. The kind rides the arguments of the
- * flagged frame that announces the spawn and of the flagged one that refines
- * it, and the transcript holds it sticky from there — so by the time any beat
- * could speak, the answer is already on the row. The only case a beat could
- * have answered alone is a spawn whose arguments never named a kind, and a task
- * with no `subagent_type` in its input has none to report in a beat either.
+ * frame that announces the spawn and of the one that refines it, and the
+ * transcript holds it sticky from there — so by the time any beat could speak,
+ * the answer is already on the row. The only case a beat could have answered
+ * alone is a spawn whose arguments never named a kind, and a task with no
+ * `subagent_type` in its input has none to report in a beat either.
  *
  * NOTHING IS ACCUMULATED HERE. The input arrives incrementally — the adapter
  * emits the `tool_call` as the tool use starts and refines it with a
- * `tool_call_update` as the arguments finish parsing — and the flag, the kind
+ * `tool_call_update` as the arguments finish parsing — and the name, the kind
  * and the completion land on different frames. So a frame answers about the
  * frame: `{}` is an honest "a spawn, and nobody has said which kind", and an
  * absent `kind` reads as "unchanged" to the one thing that holds a row together
@@ -226,18 +230,22 @@ export const parentToolUseIn = (meta: Meta): string | null =>
  * follows.
  */
 export const spawnedIn = (meta: Meta, input: unknown): Spawn | null => {
-  // THE FLAG IS THE ONLY THING THAT OPENS THIS DOOR. Everything below is read
-  // off a frame the adapter itself said was an Agent call, and a frame that
-  // does not say so is answered `null` however suggestively it is shaped.
-  if (claudeIn(meta)?.subagent !== true) return null;
+  // THE ADAPTER'S STAMP IS THE ONLY THING THAT OPENS THIS DOOR. Everything
+  // below is read off a frame the adapter itself said was an `Agent`/`Task`
+  // call, and a frame that does not say so is answered `null` however
+  // suggestively it is shaped.
+  // The two words Claude Code has used for the one tool, as the adapter's own
+  // `isNativeSubagentControlTool` lists them.
+  const tool = toolNameIn(meta);
+  if (tool !== "Agent" && tool !== "Task") return null;
   // ... and then the kind, off the `Agent` tool's own arguments. `rawInput` is
   // the tool's payload rather than the adapter's word, which is exactly why it
   // may not be read on its own: `subagent_type` is a name ONE tool gives one of
   // its arguments, the tools on a session are not a closed set, and an MCP
   // server kolu never handed this conversation is free to take an argument by
-  // that name. Requiring the flag costs nothing — the adapter builds both into
-  // the same frames (`claudeCodeMetaFromToolUse` rides every announcement and
-  // every refinement of an Agent call).
+  // that name. Requiring the stamp costs nothing — the adapter builds both into
+  // the same frames (`toolUseMeta` rides every announcement and every
+  // refinement of an Agent call).
   const args = input as
     | { readonly subagent_type?: unknown; readonly description?: unknown }
     | null
@@ -289,13 +297,16 @@ const betweenIn = (text: string, open: string, close: string): string => {
  * Whether this user-message text is a harness-injected task-notification, and
  * if so the spawning call it belongs to and the report it carries.
  *
- * TWO DOORS, and they are the adapter patch's two doors:
+ * TWO DOORS, for what the live wire no longer sends: Claude Code (2.1.335)
+ * puts no `<task-notification>` message on the stream, and the adapter skips
+ * the record when it replays a stored session. An agent's report arrives on
+ * the spawning call instead ({@link backgroundTaskIn}). What is left for this
+ * reader is an older store, or another adapter:
  *
  *   - **`origin.kind: "task-notification"`** — the discriminator the session
  *     JSONL already stamps. No ACP `user_message_chunk` carries it (the pin's
  *     `toAcpNotifications` stamps `messageId` / `parentToolUseId` and nothing
- *     else); a leftover chunk that has it was a fixture. A patched pin never
- *     forwards the chunk at all.
+ *     else); a leftover chunk that has it was a fixture.
  *   - **the `<task-notification>` wrapper**, only when origin is **missing**,
  *     and only when the trimmed payload starts and ends with the tags — a
  *     replay of an older store, or a leftover the adapter forwarded without
@@ -336,7 +347,8 @@ export const taskNotificationIn = (
  *
  * THE THIRD READING of that same `_meta` corner, and the one that is not in the
  * adapter as it ships: `_meta.claudeCode.backgroundTask` is written by the
- * patch kolu carries on its pin (`../../acp/patches/`). Without it the wire
+ * patch kolu carries on its pin (`../adapter/patches/background-tasks-visible.patch`,
+ * made from `../adapter/background-tasks/source.diff`). Without it the wire
  * says a `Monitor` COMPLETED at the instant it started — the acknowledgement
  * read as the result — so an armed watch and a finished one are the same row,
  * and the death that a person supervising off a monitor must not miss is on no
@@ -750,12 +762,12 @@ export const replyIn = (
 
 // ── what the adapter says it can do, at the handshake ──────────────────
 //
-// VENDORED FROM OLAI (its `packages/plugins/claude/src/leg.ts`, same 0.81.2 pin),
-// which is where this extension was read, measured and argued — the same
-// provenance the patches beside this integration carry
-// (`../adapter/patches/README.md`). kolu steers the Conductor against the
-// adapter olai steers against, so a second reading of the same `_meta` would
-// be the same bet made twice and wrong in one place.
+// VENDORED FROM OLAI (its `packages/plugins/claude/src/leg.ts`, at the 0.81.2
+// pin), which is where this extension was first read, measured and argued.
+// The handshake it reads is unchanged at 0.117.1 (measured: `initialize` still
+// says `_meta.steering.supported` and `claudeCode.promptQueueing`). kolu steers
+// the Conductor against the adapter olai steers against, so a second reading
+// of the same `_meta` would be the same bet made twice and wrong in one place.
 
 /**
  * Whether this agent HOLDS a prompt sent while it is busy, out of what it
@@ -788,15 +800,19 @@ export const QUEUES_WHEN_BUSY = (initialized: unknown): boolean =>
  *
  * A `session/prompt` sent while a turn runs is not this, and it is the ORDINARY
  * path: the adapter enqueues it and the agent reaches it when the running turn
- * is over ({@link QUEUES_WHEN_BUSY}). This one is delivered at the SDK's `now`
- * priority — it pre-empts the current generation and lands between the turn's
- * own steps — so what a person typed reaches the model that is working.
+ * is over ({@link QUEUES_WHEN_BUSY}). This one is delivered at the SDK's `next`
+ * priority (claude-agent-acp 0.117.0): the turn takes the words in at its next
+ * tool boundary, or right after its current cycle when no tool call follows —
+ * so what a person typed reaches the model that is working, without cutting
+ * it off. Measured at 0.117.1: a steer sent while a four-second foreground
+ * command ran left the command to finish, and the request carrying its result
+ * carried the steered words too.
  *
- * PRE-EMPTING MEANS ABORTING, which is why it is a gesture somebody makes on
- * purpose rather than what a mid-turn send does: the interrupted cycle is torn
- * down, and a turn whose work cannot survive that loses it (olai's screenshot
- * is a `/compact` dying as *Request was aborted* under a message that only
- * meant to be next in line).
+ * It no longer pre-empts. Before 0.117.0 it was delivered at `now`, which
+ * tore the running cycle down (olai's screenshot is a `/compact` dying as
+ * *Request was aborted*; at 0.81.2 a running command was moved to the
+ * background to let the words in). It is still a gesture somebody makes on
+ * purpose: words taken into the running turn change what that turn does.
  *
  * An EXTENSION, hence the leading underscore, and named for the agreed ACP
  * steering wire protocol rather than for one adapter — but read here with
@@ -991,17 +1007,29 @@ export const CLAUDE: Leg = {
  * adapter 0.81.2 with claude-code 2.1.325 against a fake Messages API: a window
  * of 100k fired between 66k and 68k, 200k between 166k and 168k, 233k between
  * 198k and 201k. On a model whose own window is smaller than the one given,
- * that smaller window is the one it fires under.
+ * that smaller window is the one it fires under. On adapter 0.117.1 with
+ * claude-code 2.1.335, `compaction.live.test.ts` still holds it: a window of
+ * 233k does not compact at 190k and does at 205k. It is Claude Code's own
+ * 20,000 output reserve plus 13,000 buffer.
  */
 const COMPACT_RESERVE = 33_000;
 
+/** The window sent for the model's limit: Claude Code takes any whole number
+ *  of at least 100,000 and uses the smaller of it and the model's own window
+ *  (read in claude-code 2.1.335; held by `compaction.live.test.ts`). */
+const WIDEST_WINDOW = Number.MAX_SAFE_INTEGER;
+
 /**
  * {@link CLAUDE}, asking for the protocol's compaction reports and opening
- * every session with auto-compaction forced on to fire at `tokens` — and the
- * point it fires at, read off the same number, so the two cannot be built
- * apart: `due` is whether a session so opened compacts before it reads the
- * next message, at `tokens` or sooner on a model whose own window puts the
- * line lower.
+ * every session with auto-compaction forced on at the window `at` names —
+ * together with the point it compacts at, read off the same number, so the
+ * two cannot be built apart.
+ *
+ * A number is a point in tokens: the window sent is that number plus
+ * {@link COMPACT_RESERVE}, and the point is the smaller of that window and
+ * the model's own window, less the reserve. `"model-limit"` sends the widest
+ * window Claude Code takes ({@link WIDEST_WINDOW}), so Claude Code compacts
+ * only when the model's own window is nearly full.
  *
  * The settings ride the open's `_meta` beside the raw-message subscription
  * (`claudeCode.options.settings`, which the adapter hands the CLI as the
@@ -1014,43 +1042,44 @@ const COMPACT_RESERVE = 33_000;
  * launcher in front of this adapter must add its own defaults to it or lose
  * them. agent-distro's `claude` does exactly that at the revision kolu pins,
  * so this says only what is kolu's: how full is full enough to compact.
+ *
+ * IN THE FLAG, NOT OVER STDIN (`settingsDelivery: "argv"`). The adapter's own
+ * default sends a session's settings in the SDK's initialize request and
+ * starts the CLI with `--initialize-fields=settings`, and a launcher in front
+ * can only fold its defaults into a `--settings` flag it can see: agent-distro's
+ * `claude` adds a `--settings` of its own whenever its caller passed none, and
+ * Claude Code refuses the two together — measured, every session opened with
+ * these settings failed to start ("--initialize-fields=settings cannot be used
+ * with --settings"). The adapter reads a client's own `settingsDelivery` last,
+ * so this wins over its default.
  */
 export const compactingAt = (
-  tokens: number,
-): { readonly leg: Leg; readonly compacts: CompactionPoint } => ({
-  leg: {
-    ...CLAUDE,
-    compaction: true,
-    rawMessages: {
-      ...RAW_MESSAGES,
-      openMeta: {
-        ...OPEN_SESSION_META,
-        claudeCode: {
-          ...OPEN_SESSION_META.claudeCode,
-          options: {
-            settings: {
-              autoCompactEnabled: true,
-              autoCompactWindow: tokens + COMPACT_RESERVE,
+  at: number | "model-limit",
+): { readonly leg: Leg; readonly compacts: CompactionPoint } => {
+  // THE ONE NUMBER: the window Claude Code is given. The setting below and the
+  // point both read it.
+  const window = at === "model-limit" ? WIDEST_WINDOW : at + COMPACT_RESERVE;
+  return {
+    leg: {
+      ...CLAUDE,
+      compaction: true,
+      rawMessages: {
+        ...RAW_MESSAGES,
+        openMeta: {
+          ...OPEN_SESSION_META,
+          claudeCode: {
+            ...OPEN_SESSION_META.claudeCode,
+            options: {
+              settings: {
+                autoCompactEnabled: true,
+                autoCompactWindow: window,
+              },
+              settingsDelivery: "argv",
             },
           },
         },
       },
     },
-  },
-  compacts: {
-    at: tokens,
-    due: (usage) =>
-      usage.used >= Math.min(tokens, usage.size - COMPACT_RESERVE),
-  },
-});
-
-/**
- * {@link CLAUDE}, asking for the protocol's compaction reports and setting
- * nothing else — the open's `_meta` is {@link OPEN_SESSION_META} as it is, with
- * no session settings. For a product that leaves WHEN the CLI compacts to the
- * person's own Claude Code settings (including whether it compacts at all) and
- * still wants each compaction reported. The reports are a client capability,
- * not a Claude Code setting: they change how a compaction is told, not when one
- * happens. There is no point to read off it, so it comes with no `compacts`.
- */
-export const REPORTING_COMPACTION: Leg = { ...CLAUDE, compaction: true };
+    compacts: { at: (size) => Math.min(window, size) - COMPACT_RESERVE },
+  };
+};

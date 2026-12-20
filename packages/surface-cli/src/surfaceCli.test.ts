@@ -25,7 +25,7 @@ import { Effect, FileSystem, Layer, Path, Sink, Stdio, Terminal } from "effect";
 import { Command } from "effect/cli";
 import { ChildProcessSpawner } from "effect/process";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { EXIT } from "./exit";
+import { EXIT, isEndpointUsage } from "./exit";
 import { fixtureRoot, serveFixture } from "./fixture.testlib";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -223,6 +223,7 @@ function buildTree(override: string): Promise<Run> {
   const script = `
     import { surfaceCommands } from "./src/commands.ts";
     import { EXPOSE, endpointFlags, resolveFixture, surface, VERBS } from "./src/fixture.testlib.ts";
+    import { Flag } from "effect/cli";
     surfaceCommands({
       core: { surface, expose: EXPOSE },
       verbs: VERBS,
@@ -615,6 +616,75 @@ describe("a resolution that refuses reaches the exit matrix", () => {
   }
 });
 
+describe("a host is told whether the command changes anything before it picks where to dial", () => {
+  /** The fixture whose `resolve` refuses a write and dials for a read. */
+  const host = (args: readonly string[], socket: string): Promise<Run> =>
+    run(args, { fixture: "read-or-write", socket });
+
+  it("refuses a MUTATING verb as a usage error, before anything is dialled", async () => {
+    // The dead socket IS the assertion that nothing was dialled: a dial would
+    // have answered exit 3, so only a refusal that never left the process can
+    // come back as exit 2 here.
+    const refused = await host(["proc_kill", "7"], deadSocket);
+    expect(refused.code).toBe(EXIT.usage);
+    expect(refused.stdout).toBe("");
+    // The host's own sentence, under the binary's name — the face words the
+    // line, as it does for every other usage arm.
+    expect(refused.stderr).toBe(
+      "demo: this command changes something; name a socket\n",
+    );
+  });
+
+  it("dials for a verb that declares it changes nothing", async () => {
+    const counted = await host(["proc_count", "--json"], socketPath);
+    expect(counted.code).toBe(EXIT.ok);
+    expect(JSON.parse(counted.stdout)).toMatchObject({ n: expect.any(Number) });
+  });
+
+  it("dials for a reader — a cell, a collection item, and a collection's keys", async () => {
+    const load = await host(["get", "load"], socketPath);
+    expect(load.code).toBe(EXIT.ok);
+    expect(JSON.parse(load.stdout)).toEqual({ one: 0, five: 0, fifteen: 0 });
+
+    // The bounded read of ONE item is its own `withConnection` call, so a cell
+    // and a key set cannot see it: this is the case that would catch it being
+    // handed `{ mutates: true }`.
+    const item = await host(["get", "processes", "42"], socketPath);
+    expect(item.code).toBe(EXIT.ok);
+    expect(JSON.parse(item.stdout)).toMatchObject({ command: "node" });
+
+    const keys = await host(["keys", "processes"], socketPath);
+    expect(keys.code).toBe(EXIT.ok);
+    expect(JSON.parse(keys.stdout)).toEqual(expect.arrayContaining([42]));
+  });
+
+  it("counts a bespoke verb that says nothing about mutating as mutating", async () => {
+    // The conservative default the whole stack shares: absent is not "read
+    // only", so a host's write guard fires on it.
+    const refused = await host(["poke", "x"], deadSocket);
+    expect(refused.code).toBe(EXIT.usage);
+    expect(refused.stderr).toBe(
+      "demo: this command changes something; name a socket\n",
+    );
+  });
+});
+
+describe("a host's refusal of the command is read by its tag", () => {
+  it("takes a plain object carrying the tag and a `why`, from any copy of the class", () => {
+    // A host mints `EndpointUsage` from ITS copy of this package, so the
+    // consumer cannot ask `instanceof`; it reads the tag. What it will NOT take
+    // is a value carrying the tag and no sentence — that would be printed as
+    // `demo: undefined`, so it falls through to the exit-3 arm like any other
+    // failure.
+    expect(
+      isEndpointUsage({ _tag: "EndpointUsage", why: "name a socket" }),
+    ).toBe(true);
+    expect(isEndpointUsage({ _tag: "EndpointUsage" })).toBe(false);
+    expect(isEndpointUsage({ why: "name a socket" })).toBe(false);
+    expect(isEndpointUsage(new Error("name a socket"))).toBe(false);
+  });
+});
+
 describe("the exit matrix", () => {
   it("0 — the verb did what it was asked", async () => {
     expect((await run(["proc_count"])).code).toBe(EXIT.ok);
@@ -933,6 +1003,21 @@ describe("the projection refuses a malformed command tree at BUILD time", () => 
     expect(built.stderr).toContain('"get"');
   });
 
+  it("refuses a host endpoint flag named like this face's `--json`", async () => {
+    // `--json` goes on every command, so the spread in `mergeConfig` could only
+    // lose a host flag of the same name: the face's boolean would land under the
+    // host's spelling and `resolve` would be handed it. Refused, at build.
+    const built = await buildTree(`
+      endpoint: {
+        flags: { json: Flag.Boolean("json") },
+        resolve: () => resolveFixture({ socket: "/tmp/nowhere.sock" }),
+      },
+    `);
+    expect(built.code).not.toBe(0);
+    expect(built.stderr).toContain('"json"');
+    expect(built.stderr).toContain("Rename the endpoint flag");
+  });
+
   it("refuses a bespoke verb that would shadow a reader command", async () => {
     const built = await buildTree(`
       verbs: { ...VERBS, get: VERBS.echo },
@@ -1043,6 +1128,31 @@ describe("each flag means ONE thing across the mounted command set", () => {
     expect(valued.code).toBe(EXIT.usage);
   });
 
+  it("`--json` is accepted by the readers too, and changes nothing there", async () => {
+    const plain = await run(["get", "load"]);
+    const asked = await run(["get", "load", "--json"]);
+    expect(asked.code).toBe(EXIT.ok);
+    // Byte for byte: a reader's answer is JSON either way, and the flag exists
+    // so a script can pass it to whatever command it drives.
+    expect(asked.stdout).toBe(plain.stdout);
+
+    const keys = await run(["keys", "processes", "--json"]);
+    expect(keys.code).toBe(EXIT.ok);
+    expect(JSON.parse(keys.stdout)).toEqual(expect.arrayContaining([42]));
+
+    // …and the reader's own page offers it, which is where a caller finds out.
+    const help = await run(["get", "--help"], { socket: deadSocket });
+    expect(help.stdout).toContain("--json");
+  });
+
+  it("a verb with no renderer prints the same JSON either way", async () => {
+    const plain = await run(["echo", "hi"]);
+    const asked = await run(["echo", "hi", "--json"]);
+    expect(plain.code).toBe(EXIT.ok);
+    expect(asked.stdout).toBe(plain.stdout);
+    expect(JSON.parse(plain.stdout)).toEqual({ said: "hi" });
+  });
+
   it("`--input` is the INPUT, and `list` — which sends none — takes none", async () => {
     const help = await run(["list", "--help"], { socket: deadSocket });
     expect(help.stdout).not.toContain("--input");
@@ -1051,6 +1161,30 @@ describe("each flag means ONE thing across the mounted command set", () => {
       socket: deadSocket,
     });
     expect(refused.code).toBe(EXIT.usage);
+  });
+});
+
+describe("`--json`'s help line says what it replaces, on the command you are reading", () => {
+  it("a verb with a renderer replaces the one-line summary", async () => {
+    const help = await run(["proc_count", "--help"], { socket: deadSocket });
+    expect(help.stdout).toContain("instead of the one-line summary");
+  });
+
+  it("`list` replaces the table", async () => {
+    const help = await run(["list", "--help"], { socket: deadSocket });
+    expect(help.stdout).toContain("instead of the table");
+  });
+
+  it("a verb with no renderer, and every reader, say the answer is JSON either way", async () => {
+    // `proc_kill` has no `render`; `echo` is a bespoke verb with none either;
+    // and the readers print the data frame and nothing else.
+    for (const command of ["proc_kill", "echo", "get", "keys", "watch"]) {
+      const help = await run([command, "--help"], { socket: deadSocket });
+      expect(help.code).toBe(EXIT.ok);
+      expect(help.stdout).toContain("either way");
+      expect(help.stdout).not.toContain("one-line summary");
+      expect(help.stdout).not.toContain("instead of the table");
+    }
   });
 });
 
@@ -1183,6 +1317,18 @@ describe("the help page a host writes is the page a person reads", () => {
         // The read-only marker a verb's own blurb carries, on the page as well as
         // in the agent's tool listing — one sentence, both faces.
         "  proc_count                  Call proc_count. (read-only)",
+        "",
+        "Other",
+        "  echo [flags]                Echo a line (read-only)",
+        "",
+        "Flags every verb takes",
+        // The host's own endpoint flag first, then this face's two — the app
+        // words the flags it declared, the layout appends the ones it owns.
+        "  --socket <path>             the socket to dial",
+        // `--json` is on every command; what it replaces is said on each
+        // command's own `--help`, and the page states the rule.
+        "  --json                      print the answer as JSON where a command would print a summary or a table; accepted by every command",
+        "  --input <json>              on a verb: the whole input as one JSON object (`-` reads it from stdin), instead of the field flags",
       ].join("\n"),
     );
   });
@@ -1190,7 +1336,10 @@ describe("the help page a host writes is the page a person reads", () => {
   it("names the host's own endpoint flag beside this face's two", async () => {
     const help = await helped(["--help"]);
     expect(help.stdout).toContain("--socket <path>");
-    expect(help.stdout).toContain("--json");
+    // `--json` is accepted by every command, and `--input` only by a verb — the
+    // two lines say which, where a reader meets them.
+    expect(help.stdout).toContain("accepted by every command");
+    expect(help.stdout).toContain("on a verb:");
     expect(help.stdout).toContain("--input <json>");
     expect(help.stdout).toContain(
       "Answers go to stdout; anything else goes to stderr.",

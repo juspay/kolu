@@ -317,8 +317,9 @@ export async function createSurfaceSocket(
  *  primitive owns the race/settle/skip-overlap/dispose algorithm. */
 export interface HeartbeatOptions {
   /** The wire to watch — `createSurfaceSocket(...).link.wire`. The watchdog
-   *  reads its `status()` for the live gate and calls its `forceReconnect()` to
-   *  recover a silently half-open wire. */
+   *  reads its `status()` for the live gate and, on a missed probe, calls its
+   *  `trySecondConnection()`: the wire tries another connection before it
+   *  drops this one. */
   wire: WatchableWire;
   /** A cheap server round-trip whose RESOLUTION is the liveness signal (its value
    *  is ignored) — the framework-reserved `system.live` verb. A REJECTION still
@@ -327,15 +328,15 @@ export interface HeartbeatOptions {
    *  reconnects through — so only a TIMEOUT (no answer at all) means half-open. A
    *  SYNCHRONOUS throw is treated DIFFERENTLY: it means no round-trip happened
    *  (the probe is miswired), so it's reported via `onProbeError` rather than
-   *  silently counted as liveness, and does NOT force a reconnect. */
+   *  silently counted as liveness, and tries no second connection. */
   probe: () => Promise<unknown>;
   /** How often to probe while the wire is OPEN. Default 15s. */
   intervalMs?: number;
-  /** How long to wait for a probe before declaring the wire half-open and
-   *  forcing a reconnect. Default 10s. */
+  /** How long to wait for a probe before trying a second connection. Default
+   *  10s. */
   timeoutMs?: number;
-  /** Report a forced reconnect (a missed probe). Defaults to a `console.warn` so
-   *  a silent half-open recovery is never invisible; pass your own logger. */
+  /** Report a missed probe. Defaults to a `console.warn` so a second-connection
+   *  test is never invisible; pass your own logger. */
   onStale?: () => void;
   /** Report a probe that threw SYNCHRONOUSLY (a miswired/broken probe, distinct
    *  from an async rejection). Defaults to a `console.error` so the heartbeat
@@ -349,13 +350,13 @@ export interface HeartbeatOptions {
 
 const warnStale = () =>
   console.warn(
-    "surface-app: heartbeat probe timed out — forcing reconnect (half-open wire)",
+    "surface-app: heartbeat probe timed out — trying a second connection before dropping this one",
   );
 
 // `error` level, not `warn` (matching `@kolu/surface`'s `liveSignal` reporter): a
 // synchronous throw is an unexpected exception that leaves the watchdog permanently
 // INERT — a hard fault, not the degraded-but-recoverable blip a timed-out probe is
-// (`warnStale`, which recovers by reconnecting). Operators filtering on `error`
+// (`warnStale`, which a second-connection test follows). Operators filtering on `error`
 // must see a heartbeat that has gone silent.
 const warnProbeThrew = (error: unknown) =>
   console.error(
@@ -365,21 +366,22 @@ const warnProbeThrew = (error: unknown) =>
   );
 
 /** A heartbeat watchdog for a reconnecting wire — the wire-shaped WRAPPER over
- *  the lifted `@kolu/surface/heartbeat` primitive. It turns a SILENTLY half-open
+ *  the lifted `@kolu/surface/heartbeat` primitive. It finds a SILENTLY half-open
  *  socket — the TCP died with no FIN/RST (laptop sleep, Wi-Fi roam, NAT/proxy
- *  idle eviction) — into a real close + re-dial, so the transport's EXISTING
- *  recovery (the link's retry schedule + the face's per-subscription re-subscribe
- *  fence) takes over. A half-open socket fires neither `error` nor `close`, so
- *  without this the wire sits `open` forever: every stream hangs and the UI
- *  freezes until a manual reload.
+ *  idle eviction) — so the transport's EXISTING recovery (the link's retry
+ *  schedule + the face's per-subscription re-subscribe fence) takes over. A
+ *  half-open socket fires neither `error` nor `close`, so without this the wire
+ *  sits `open` forever: every stream hangs and the UI freezes until a manual
+ *  reload.
  *
  *  The race/settle/skip-overlap/late-fire-safe-dispose algorithm is the lifted
  *  primitive's; this wrapper only maps the wire's two variation points onto it:
  *  the live GATE is `wire.status() === "open"`, and the on-stale ACTION is
- *  `wire.forceReconnect()` (sever the half-open socket so the link's schedule
- *  dials fresh — with close code 1000, NOT the stale-tab 4001, so the terminal
- *  classifier stays untriggered). The public `onStale` here is a REPORTER
- *  (default `console.warn`), run after the reconnect.
+ *  `wire.trySecondConnection()`. A missed probe alone drops nothing: the wire
+ *  tries another connection, and severs this one (close code 1000, NOT the
+ *  stale-tab 4001, so the terminal classifier stays untriggered) only when the
+ *  other is answered while this one stays silent. The public `onStale` here is
+ *  a REPORTER (default `console.warn`), run after the attempt starts.
  *
  *  Returns `dispose()` to stop the interval AND any in-flight probe timeout (wire
  *  it to the consumer's teardown — kolu's `onCleanup`), plus `wake()` — the
@@ -394,7 +396,9 @@ export function createHeartbeat(opts: HeartbeatOptions): {
     timeoutMs: opts.timeoutMs,
     // The two wire variation points: the live gate and the recovery action.
     isLive: () => opts.wire.status() === "open",
-    onStale: () => opts.wire.forceReconnect(),
+    onStale: () => {
+      void opts.wire.trySecondConnection();
+    },
     // surface-app's public `onStale` is a REPORTER (not the action), defaulting to
     // a warn so a silent half-open recovery is never invisible.
     onStaleReport: opts.onStale ?? warnStale,

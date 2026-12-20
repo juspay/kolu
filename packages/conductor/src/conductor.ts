@@ -98,7 +98,7 @@
  * {@link ConductorDeps.fleetMcp}.
  */
 
-import type { NotHere } from "@kolu/acp/engine";
+import { compactionDue, type NotHere } from "@kolu/acp/engine";
 import type { AgentModelLaunch } from "@kolu/agent-distro/models";
 import {
   type Compaction,
@@ -902,8 +902,8 @@ export interface ConductorDeps {
    *  failed for the life of the conversation. */
   readonly fleetMcp: () => FleetMcpEndpoint | null;
   /** WHERE THE CONVERSATION IS COMPACTED — the person's choice, owned by the
-   *  host's preferences: a number of tokens, or Model limit, where kolu sends
-   *  no setting and the person's own Claude Code settings decide.
+   *  host's preferences: a number of tokens, or Model limit, which compacts as
+   *  late as the model allows.
    *
    *  A THUNK, read at each bring-up of the agent and nowhere else: the agent
    *  reads the setting only when it opens or loads a session, so a value read
@@ -2150,11 +2150,10 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
     generation += 1;
     const mine = generation;
     // WHERE THIS SPAWN COMPACTS ({@link ConductorDeps.compactsAt}), read once
-    // and built by one call, so its three readers cannot disagree: the leg the
-    // agent opens its sessions with, the point the harness sends the rules
-    // again at (none on Model limit), and the choice the header says.
-    const choice = compactsAt();
-    const { leg, compacts } = conductorCompactingAt(choice);
+    // and built by one call, so its readers cannot disagree: the leg the agent
+    // opens its sessions with, the point the harness sends the rules again at,
+    // and the cell's `compactsAt`.
+    const { leg, compacts } = conductorCompactingAt(compactsAt());
     // THE WHOLE BRING-UP IS ONE PROMISE, assigned to `starting` on the line
     // after it is made and never awaited before then — so two readers arriving
     // in the same tick share it rather than spawning two adapters. It has to
@@ -2231,7 +2230,7 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
         numbering: "continues",
         whenLoadRefused: "fresh",
         whenReplayed: "drop",
-        ...(compacts === undefined ? {} : { compacts: compacts.due }),
+        compacts: (usage) => compactionDue(compacts, usage),
         onCompaction: (compaction) => {
           if (disposed || mine !== generation) return;
           sayCompaction(compaction);
@@ -2276,7 +2275,10 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
               steers: change.state.steers,
               busySince: change.state.busySince,
               ...serverAuthored,
-              compactsAt: choice,
+              compactsAt:
+                change.state.usage === null
+                  ? null
+                  : compacts.at(change.state.usage.size),
               fleet: [...fleet.ids()],
             };
             // A DIFFERENT CONVERSATION TAKES THE FLEET WITH IT: the terminals

@@ -1,6 +1,6 @@
 # kolu-acp-claude
 
-The npm shim the Claude ACP adapter derivation builds from. It is a manifest and its lockfile, nothing else: one pinned dependency, `@agentclientprotocol/claude-agent-acp`, plus two `overrides` entries. There is no source and no export.
+The npm shim the Claude ACP adapter derivation builds from. It is a manifest and its lockfile, nothing else: one pinned dependency, `@agentclientprotocol/claude-agent-acp`. There is no source and no export.
 
 ## Who reads it
 
@@ -10,4 +10,4 @@ The npm shim the Claude ACP adapter derivation builds from. It is a manifest and
 
 - **The name is load bearing.** `npmDepsHash` in `acp-adapter.nix` covers the lockfile, root entry included, so renaming the package or editing the lockfile by hand makes the build fail on a hash mismatch. Bump the dependency with npm, then update that hash.
 - **A bump is a review of the patches.** They apply with `patch -p1 -F0` to a compiled bundle, so a moved hunk fails the build rather than landing in the wrong place. That red build is the point.
-- **The `overrides` entries have reasons.** One forces `@modelcontextprotocol/sdk` past the version GHSA-6qxp-vccf-f47h affects, which a transitive peer would otherwise resolve below. The other forces zod's 4.6.7 line over the 4.6.5 the adapter declares, because the adapter's pin is exact and the pin itself is the one thing a dependency bump must not move: `../patches/README.md` is the review a pin bump owes. The `//overrides` note beside them says so; keep them together.
+- **No `overrides`, and a forced line needs a reason.** The lockfile resolves `@modelcontextprotocol/sdk` past the versions GHSA-6qxp-vccf-f47h affects (below 1.31.0) and takes zod at the exact version the adapter pins, so nothing is forced. Add an override only for a reason you can name, and write that reason in an `//overrides` note beside it. Check the advisory again at every pin bump: it is a transitive peer the lockfile could resolve below.

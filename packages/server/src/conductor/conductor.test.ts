@@ -2542,7 +2542,25 @@ describe("a compaction, as one line in the chat", () => {
     ]);
   });
 
-  it("hands the harness, and tells the browser, the point the preference names", async () => {
+  const pushUsage = (
+    agent: Spawned,
+    usage: { used: number; size: number },
+  ): void => {
+    agent.push({
+      kind: "state",
+      state: {
+        ...DEFAULT_CONDUCTOR_STATE,
+        taught: true,
+        methods: [],
+        title: null,
+        queues: false,
+        phase: "working",
+        usage,
+      },
+    });
+  };
+
+  it("handles the preference's point, and less on a model that holds less", async () => {
     const r = rig();
     r.compactAt(500_000);
     await r.host.prompt("hello", [], [], false);
@@ -2557,8 +2575,19 @@ describe("a compaction, as one line in the chat", () => {
     expect(agent.options.compacts?.({ used: 501_000, size: 1_000_000 })).toBe(
       true,
     );
-    agent.opened();
+    pushUsage(agent, { used: 10_000, size: 1_000_000 });
     expect(r.host.state().compactsAt).toBe(500_000);
+    pushUsage(agent, { used: 10_000, size: 200_000 });
+    expect(r.host.state().compactsAt).toBe(167_000);
+  });
+
+  it("has no point until the agent reports a usage", async () => {
+    const r = rig();
+    await r.host.prompt("hello", [], [], false);
+    const agent = r.spawns[0];
+    if (agent === undefined) throw new Error("the host spawned nothing");
+    agent.opened();
+    expect(r.host.state().compactsAt).toBeNull();
   });
 
   it("keeps the running agent's point when the preference moves, and takes the new one at the next bring-up", async () => {
@@ -2566,11 +2595,10 @@ describe("a compaction, as one line in the chat", () => {
     await r.host.prompt("hello", [], [], false);
     const first = r.spawns[0];
     if (first === undefined) throw new Error("the host spawned nothing");
-    first.opened();
     r.compactAt(100_000);
     // The running agent opened its session at 200k: the harness's reading
     // and what the browser is told both stay there.
-    first.opened();
+    pushUsage(first, { used: 150_000, size: 1_000_000 });
     expect(r.host.state().compactsAt).toBe(200_000);
     expect(first.options.compacts?.({ used: 150_000, size: 1_000_000 })).toBe(
       false,
@@ -2585,23 +2613,37 @@ describe("a compaction, as one line in the chat", () => {
     expect(second.options.compacts?.({ used: 101_000, size: 1_000_000 })).toBe(
       true,
     );
-    second.opened();
+    pushUsage(second, { used: 101_000, size: 1_000_000 });
     expect(r.host.state().compactsAt).toBe(100_000);
   });
 
-  it("on Model limit, hands the harness the leg with no settings and no point, and serves the choice", async () => {
+  it("on Model limit, compacts where it says and not before", async () => {
     const r = rig();
     r.compactAt("model-limit");
     await r.host.prompt("hello", [], [], false);
     const agent = r.spawns[0];
     if (agent === undefined) throw new Error("the host spawned nothing");
     expect(agent.options.leg.compaction).toBe(true);
-    expect(agent.options.leg.rawMessages?.openMeta).not.toHaveProperty(
-      "claudeCode.options",
+    expect(agent.options.leg.rawMessages?.openMeta).toMatchObject({
+      claudeCode: {
+        options: {
+          settings: {
+            autoCompactEnabled: true,
+            autoCompactWindow: Number.MAX_SAFE_INTEGER,
+          },
+          settingsDelivery: "argv",
+        },
+      },
+    });
+    expect(agent.options.compacts).toBeDefined();
+    pushUsage(agent, { used: 10_000, size: 1_000_000 });
+    expect(r.host.state().compactsAt).toBe(967_000);
+    expect(agent.options.compacts?.({ used: 966_000, size: 1_000_000 })).toBe(
+      false,
     );
-    expect(agent.options.compacts).toBeUndefined();
-    agent.opened();
-    expect(r.host.state().compactsAt).toBe("model-limit");
+    expect(agent.options.compacts?.({ used: 967_000, size: 1_000_000 })).toBe(
+      true,
+    );
   });
 });
 
@@ -5577,6 +5619,55 @@ describe("a work that has ended", () => {
     // The file says the same thing, immediately: a cap's whole point is that
     // what was there is gone.
     expect(Object.keys(r.works.value())).not.toContain(oldest);
+  });
+
+  it("caps the remembered history before publishing it at startup", async () => {
+    // Fifty-one finished works and one in progress, as the last kolu-server
+    // left them on disk.
+    const done = Array.from({ length: 51 }, (_, index) =>
+      storedWork({
+        key: workKey(`work-${index}`),
+        title: `work ${index}`,
+        state: {
+          kind: "ended",
+          at: `2026-01-02T00:${String(index).padStart(2, "0")}:00.000Z`,
+          outcome: { kind: "stopped", by: "you" },
+          kept: [],
+        },
+      }),
+    );
+    const active = storedWork({ key: workKey("work-51"), title: "work 51" });
+    const r = rig({ works: storedWorks(...done, active) });
+    const keptFinished = done.slice(-20);
+    // THE FILE AND THE WIRE keep the order the file had: the twenty kept,
+    // then the work in progress.
+    const stored = [...keptFinished, active].map((one) => workIdOf(one.key));
+    // THE READER is given the works in progress first, then the finished ones
+    // newest first.
+    const read = [
+      workIdOf(active.key),
+      ...[...keptFinished].reverse().map((one) => workIdOf(one.key)),
+    ];
+
+    // THE CAP RUNS BEFORE ANYTHING IS PUBLISHED, and the smaller record is
+    // written once.
+    expect(r.host.works().map(([id]) => id)).toEqual(read);
+    expect(r.worksPublished().map(({ id }) => id)).toEqual(stored);
+    expect(Object.keys(r.works.value())).toEqual(stored);
+    expect(r.works.writes()).toBe(1);
+    await vi.waitFor(() => {
+      expect(r.files.swept()).toHaveLength(1);
+    });
+    expect(r.files.swept()[0]).toEqual(stored.map(workDirOf));
+
+    // A SECOND START READS ONLY WHAT THE FIRST WROTE: there is nothing to
+    // trim, so there is nothing to write and nothing to sweep.
+    const second = rig({ works: r.works.value() });
+    expect(second.host.works().map(([id]) => id)).toEqual(read);
+    expect(second.worksPublished().map(({ id }) => id)).toEqual(stored);
+    await drained();
+    expect(second.works.writes()).toBe(0);
+    expect(second.files.swept()).toEqual([]);
   });
 
   it("SAYS SO when the copy could not be made", async () => {

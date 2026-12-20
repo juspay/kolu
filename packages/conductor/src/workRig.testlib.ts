@@ -65,7 +65,13 @@ export interface WorkRig {
   readonly errors: Array<unknown>;
 }
 
-export function workRig(): WorkRig {
+/** THE TWO FILE CALLS A TEST MAY REPLACE — `list` and `keep`, the ones whose
+ *  TIMING is what the cap's tests are about. `sweep` and `move` are the rig's
+ *  own records of what landed, so a test cannot quietly turn them into
+ *  something that no longer records. */
+type FileOverrides = Partial<Pick<WorkFiles, "list" | "keep">>;
+
+export function workRig(fileOverrides: FileOverrides = {}): WorkRig {
   const errors: Array<unknown> = [];
   const log = {
     warn: () => {},
@@ -93,6 +99,7 @@ export function workRig(): WorkRig {
       if (files.failMoves) throw new Error(`could not rename ${from}`);
       files.ops.push({ kind: "move", from, to });
     },
+    ...fileOverrides,
   };
   const views = workCodeViewStore({
     records: records<"workCodeViews">(),

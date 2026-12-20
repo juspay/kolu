@@ -24,7 +24,7 @@ unfamiliar, look it up here.
 
 - **Link** — how a client reaches a served surface over one transport. Every link yields the same typed client: `directDispatch`, `websocketLink`, `unixSocketLink`, `stdioLink`. → [Choose a link](/surface/choose-a-link)
 - **Dispatch** — what a link hands back: one flat `{ unary, stream }` pair keyed by wire tag. It is the seam between the client face and the transport. → [Reference](/surface/ref-surface#surfacedispatch)
-- **Watchdog** — a heartbeat that tells a live connection from a silently dead one, since a socket can read open while no bytes flow. Wire links carry one. → [@kolu/surface-app](/surface/ref-surface-app)
+- **Watchdog** — a browser tab's heartbeat over its websocket, since a socket can read open while no bytes flow. A missed probe has the wire try a second connection before it drops the first. → [@kolu/surface-app](/surface/ref-surface-app)
 - **Health** — what `client.health()` reports: whether the transport is up, and what each subscription is doing. The app decides what to show. → [Reactive honesty](/surface/reactive-honesty)
 - **Reactive honesty** — the discipline that a live view never silently lies. It opens with a snapshot, fails loud on a broken stream, and is read fine-grained. → [Reactive honesty](/surface/reactive-honesty)
 

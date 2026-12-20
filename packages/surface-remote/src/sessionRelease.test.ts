@@ -80,7 +80,6 @@ function countingConnector(): Dials {
       return {
         client: fakeClient(),
         closed,
-        isAlive: () => Promise.resolve(),
         teardown: () => {
           tornDown += 1;
           resolveClosed({ kind: "endpoint-down" });
@@ -100,7 +99,6 @@ const mk = (connectOnce: Connector<FakeClient, never>) =>
     connectOnce,
     initialConnection: "connecting",
     reconnectDelayMs: 1000,
-    liveness: false,
     label: "h",
     log: silentLogger,
   });
@@ -203,7 +201,6 @@ describe("pin / release", () => {
       return {
         client: fakeClient(),
         closed: new Promise<ClosedInfo>(() => {}),
-        isAlive: () => Promise.resolve(),
         teardown: () => {
           tornDown += 1;
         },
@@ -240,7 +237,6 @@ describe("the absent arm", () => {
       },
       initialConnection: "connecting",
       reconnectDelayMs: 1000,
-      liveness: false,
       label: "odu",
       log: silentLogger,
     });
@@ -280,13 +276,11 @@ describe("the absent arm", () => {
         return {
           client: fakeClient(),
           closed,
-          isAlive: () => Promise.resolve(),
           teardown: () => resolveClosed({ kind: "endpoint-down" }),
         };
       },
       initialConnection: "connecting",
       reconnectDelayMs: 1000,
-      liveness: false,
       label: "odu",
       log: silentLogger,
     });
@@ -319,7 +313,6 @@ describe("the absent arm", () => {
       },
       initialConnection: "connecting",
       reconnectDelayMs: 1,
-      liveness: false,
       label: "odu",
       log: silentLogger,
     });

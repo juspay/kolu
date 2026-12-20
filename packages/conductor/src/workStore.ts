@@ -176,7 +176,10 @@ export interface WorkStore {
    *  and every write parsed with the works before it is assigned. */
   readonly members: MemberStore;
   /** The boot read: the remembered works, the members that go with them, and
-   *  where each work's Code view stood. */
+   *  where each work's Code view stood. Only the newest
+   *  {@link FINISHED_KEPT} finished works are kept — the rest are dropped,
+   *  with their kept files and Code views, before anything is published, and
+   *  the smaller record is written once. */
   readonly load: (
     kept: PersistedWorks,
     members: PersistedMembers,
@@ -220,9 +223,11 @@ export interface WorkStore {
    *  the work's kept files FIRST, then its record, members, Code view and
    *  live PR to the new id; a work ended because its branch already runs as
    *  another open work ends the ordinary way (questions dropped, files kept)
-   *  with no cap. Nothing is ever removed. `nothing` is a re-key with nothing
-   *  to do; `deferred` one left for the next answer. A `held` work whose
-   *  root is unchanged is not rewritten. */
+   *  with no cap — so the list holds ONE MORE finished work than the cap
+   *  until the next ordinary ending, start or restore caps it. Nothing is
+   *  ever removed. A `held` work whose root is unchanged is not rewritten.
+   *  `nothing` is a re-key with nothing to do; `deferred` one left for the
+   *  next answer. */
   readonly rekey: (id: WorkId, root: string) => Promise<RekeyDone>;
   /** The stored branch works on `host` and `branch` whose repository git has
    *  not named yet — `as-written` or `held` — ended ones included, each
@@ -263,8 +268,10 @@ export interface WorkStore {
   /** The keys changed hands: the act, on the work's timeline. */
   readonly handover: (ref: string, what: "taken-over" | "handed-back") => void;
   /** EVERY WORK, REPLACED — a restored backup, with its members and its
-   *  works' Code views. Answers the refs that are no longer members of
-   *  anything. */
+   *  works' Code views. Only the newest {@link FINISHED_KEPT} finished works
+   *  are kept: the rest are dropped, with their kept files and Code views,
+   *  before anything is published. Answers the refs that are no longer
+   *  members of anything. */
   readonly restore: (
     kept: PersistedWorks,
     members: PersistedMembers,
@@ -494,15 +501,31 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
   };
 
   /** THE RULE FOR EVERY WAY A WORK GOES — the finished cap, a declined card,
-   *  a restored backup that lacks it: what it left behind goes too. Its kept
-   *  files are swept, and its Code view is forgotten, so neither outlives the
-   *  work. Said here once; the three places a work goes each ask it. */
+   *  a restored backup that lacks it, and a copy that lands after its work was
+   *  evicted: what it left behind goes too. Its kept files are swept, and its
+   *  Code view is forgotten, so neither outlives the work. Said here once;
+   *  every place a work goes asks it. */
   const forgetGone = (): void => {
     viewsKeepTheirWorks();
     onFiles(
       () => deps.workFiles.sweep([...value.works.keys()].map(workDirOf)),
       "kolu-server: the conductor could not delete the files of works it no longer keeps",
     );
+  };
+
+  /** THE FINISHED CAP, SAID ONCE — drop every finished work past the newest
+   *  {@link FINISHED_KEPT}, and let what they left behind go with them
+   *  ({@link forgetGone}). Answers whether it dropped anything, so a caller
+   *  adds only its own publish and save.
+   *
+   *  It waits on no host and no copy: it is a count over the records, which is
+   *  what keeps the cap running when a listing never answers. */
+  const capHistory = (): boolean => {
+    const { dropped } = capFinished(everyWork(), FINISHED_KEPT);
+    if (dropped.length === 0) return false;
+    dropWorks(dropped.map(([id]) => id));
+    forgetGone();
+    return true;
   };
 
   /** The ended works whose files are being kept RIGHT NOW. A re-key leaves
@@ -519,24 +542,54 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
       ? Option.some({ host: hostOf(work), worktree: work.worktree.path })
       : Option.none();
 
+  /** THE TWO WAYS THE COPY AT AN ENDING COMES OUT: it RAN — whatever came of
+   *  it is on the record, and whether that is enough to retire the folder is
+   *  the record's answer, read afterwards — or it never ran at all because the
+   *  work moved on. The second is its own value because it is the one that
+   *  must STOP a caller: a copy that copied nothing has settled nothing, and
+   *  the folder is not this call's to touch. */
+  type KeepOutcome =
+    | {
+        /** THE COPY RAN, and its result is on the record: a success as the
+         *  kept files (or, when some were too big or the folder held more, as
+         *  `keep-failed` with the reason), and a failure as `keep-failed`.
+         *  `unreachable` is the host's words when its listing could not be
+         *  read at all — the keep then holds only the files kolu saw appear. */
+        readonly kind: "ran";
+        readonly unreachable: string | null;
+      }
+    | {
+        /** THE WORK MOVED ON while the listing was pending — a reopen, a
+         *  restore, or a newer ending — so nothing was copied and nothing was
+         *  written back. A newer ending has a close-out of its own that settles
+         *  the folder; a reopen or a restore starts none, and the folder stays
+         *  as it is. This call touches neither. */
+        readonly kind: "moved-on";
+      };
+
+  /** ... and a copy that ran, which is what a tidy takes. */
+  type Ran = Extract<KeepOutcome, { kind: "ran" }>;
+
   /** THE COPY HALF OF AN ENDING — list `.waterfall/` in the work's folder and
    *  copy it into kolu, sharing one function between the ending and a tidy so
-   *  a folder's files are saved the same way whenever they are saved.
-   *
-   *  Answers the HOST'S WORDS when the listing could not be read (the keep
-   *  then holds only the files kolu saw appear) and `null` otherwise. The
+   *  a folder's files are saved the same way whenever they are saved. The
    *  copy's own outcome is caught and written as `keep-failed`; the WRITE of
    *  it is not — a store fault there is a defect, never a sentence on the
-   *  timeline. */
+   *  timeline.
+   *
+   *  {@link KeepOutcome} is the whole of what it answers, and the `moved-on`
+   *  arm is the one a caller must act on: the files of the ending this call
+   *  started with are nobody's to save any more, and tidying the folder now
+   *  would remove files the newest ending has not copied yet. */
   const keepEnding = async (
     id: WorkId,
     at: { host: string; worktree: string },
-  ): Promise<string | null> => {
+  ): Promise<KeepOutcome> => {
     closing.add(id);
     const ending = value.works.get(id);
     if (ending === undefined || ending.state.kind !== "ended") {
       closing.delete(id);
-      return null;
+      return { kind: "moved-on" };
     }
     const paths = new Set(filesSeen(ending));
     let more = false;
@@ -552,27 +605,56 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
         "kolu-server: the conductor could not list a finished work's files",
       );
     }
-    const ended = value.works.get(id);
-    if (ended !== undefined && paths.size > 0) {
-      let kept: Work;
-      try {
-        const done = await deps.workFiles.keep({
-          ...at,
-          work: workDirOf(id),
-          paths: [...paths],
-        });
-        const copied = keepFiles(ended, { files: done.kept, at: nowIso() });
-        kept = Option.match(notKeptWhy({ tooBig: done.tooBig, more }), {
+    /** THE ENDING THAT STARTED THIS COPY, if it is still the one on the work.
+     *  Compared by the `state` object itself, which every ending (and
+     *  `keepFiles`) makes anew — sound only while ONE COPY runs per ending,
+     *  which is what the ending's own close-out does: a second ending starts
+     *  its own copy, and this one then answers `moved-on` rather than writing
+     *  over it. */
+    const sameEnding = (): Work | undefined => {
+      const current = value.works.get(id);
+      return current?.state === ending.state ? current : undefined;
+    };
+    try {
+      // THE WORK MOVED ON while the listing was pending: nothing of THIS
+      // ending's is left to save, and no directory was made by a copy that
+      // never started.
+      if (sameEnding() === undefined) return { kind: "moved-on" };
+      // NOTHING TO COPY: the folder holds no files kolu saw, so there is no
+      // copy to make and the listing's words stand on their own.
+      if (paths.size === 0) return { kind: "ran", unreachable };
+      const result = await deps.workFiles
+        .keep({ ...at, work: workDirOf(id), paths: [...paths] })
+        .then(
+          (done) => ({ kind: "copied", done }) as const,
+          (err: unknown) => ({ kind: "failed", err }) as const,
+        );
+      const current = sameEnding();
+      if (current === undefined) {
+        // THE WORK MOVED ON WHILE THE COPY RAN — a reopen, a restore, or a
+        // newer ending. Its answer is not this ending's to write, and the
+        // folder it was saved from is not this call's to retire.
+        if (!value.works.has(id)) {
+          // A copy that started before eviction can still create a directory.
+          forgetGone();
+        }
+        return { kind: "moved-on" };
+      }
+      if (result.kind === "failed") {
+        setWork(id, keepFailed(current, sentenceOf(result.err), nowIso()));
+      } else {
+        const { done } = result;
+        const copied = keepFiles(current, { files: done.kept, at: nowIso() });
+        const kept = Option.match(notKeptWhy({ tooBig: done.tooBig, more }), {
           onNone: () => copied,
           onSome: (why) => keepFailed(copied, why, nowIso()),
         });
-      } catch (err) {
-        kept = keepFailed(ended, sentenceOf(err), nowIso());
+        setWork(id, kept);
       }
-      setWork(id, kept);
+    } finally {
+      closing.delete(id);
     }
-    closing.delete(id);
-    return unreachable;
+    return { kind: "ran", unreachable };
   };
 
   /** THE WORKS WHOSE FOLDER IS BEING RETIRED RIGHT NOW — one tidy per work at
@@ -596,18 +678,15 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
   /** RETIRE A MERGED WORK'S WORKTREE — the careful removal, in the one order
    *  that can lose nothing, and one at a time per work.
    *
-   *  `ending` is the ending that just ran, with the words of its own file
-   *  listing (none when the listing was read): that copy FEEDS this attempt, so
-   *  a merged ending lists and copies `.waterfall/` once, and only a later
-   *  attempt copies again.
+   *  `ending` is the outcome of the ending's own copy — {@link Ran}, never a
+   *  `moved-on` one (that close-out stops before it gets here): it FEEDS this
+   *  attempt, so a merged ending lists and copies `.waterfall/` once, and only
+   *  a later attempt copies again.
    *
    *  The work is re-read after every await: a reopen, a restore or another
    *  ending's write while this runs makes the tidy moot, and the check is
    *  {@link tidyMayRun} each time rather than a snapshot of it. */
-  const tidy = async (
-    id: WorkId,
-    ending?: { readonly unreachable: string | null },
-  ): Promise<void> => {
+  const tidy = async (id: WorkId, ending?: Ran): Promise<void> => {
     if (tidying.has(id)) {
       again.add(id);
       return;
@@ -620,12 +699,17 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
       // THE FILES FIRST: they are about to become unrecoverable, and a copy
       // that did not complete keeps the folder rather than losing them. An
       // ending that just copied them hands that copy on.
-      const unreachable = ending
-        ? ending.unreachable
-        : await keepEnding(id, {
-            host: hostOf(due),
-            worktree: first.value.folder,
-          });
+      const copied =
+        ending ??
+        (await keepEnding(id, {
+          host: hostOf(due),
+          worktree: first.value.folder,
+        }));
+      // A COPY THAT TOOK NOTHING because the work moved on has settled
+      // nothing: a newer ending's close-out saves the files and asks again,
+      // and a reopen or a restore leaves the folder alone.
+      if (copied.kind === "moved-on") return;
+      const unreachable = copied.unreachable;
       const kept = value.works.get(id);
       if (kept === undefined || !tidyMayRun(kept) || kept.key.kind !== "branch")
         return;
@@ -683,34 +767,28 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
     }
   };
 
-  /** THE WORK IS OVER — keep its files, then cap the history. An ending a
-   *  re-key caused (`cap: false`) keeps its files and caps NOTHING: a re-key
-   *  never removes a work or its kept files, so the finished list holds one
-   *  more until the next ordinary ending.
+  /** Keep the ending's files before tidying a merged worktree. Retention has
+   *  already been applied by the ending, independent of either file operation.
    *
-   *  A MERGED WORK IS TIDIED LAST, after its files are kept: that is the one
-   *  moment kolu knows the work is over and what it produced is safe. */
+   *  A COPY THAT COPIED NOTHING STOPS HERE: the work moved on. A newer ending
+   *  has a close-out of its own that settles the folder; a reopen or a restore
+   *  starts none, and the folder stays as it was. Either way, tidying now with
+   *  THIS ending's answer would ask the machine to remove a folder whose files
+   *  the newer record has never copied. */
   const closeOut = async (
     id: WorkId,
     at: Option.Option<{ host: string; worktree: string }>,
-    cap: boolean,
   ): Promise<void> => {
     const ending = value.works.get(id);
     if (ending === undefined || ending.state.kind !== "ended") return;
-    const unreachable = Option.isSome(at)
+
+    const copied: KeepOutcome = Option.isSome(at)
       ? await keepEnding(id, at.value)
-      : null;
-    if (cap) {
-      dropWorks(
-        capFinished(everyWork(), FINISHED_KEPT).dropped.map(
-          ([dropped]) => dropped,
-        ),
-      );
-      forgetGone();
-    }
+      : { kind: "ran", unreachable: null };
+    if (copied.kind === "moved-on") return;
     changed();
     deps.records.now("works");
-    void tidy(id, { unreachable });
+    void tidy(id, copied);
   };
 
   /** WRITE A WORK BACK — and close it out when this is the change that ended
@@ -751,9 +829,15 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
     // a work whose PR was merged after its terminals were already closed is
     // the case this round exists for, and the scope moved all the same.
     if (dropped > 0) deps.records.schedule("members");
+    // A re-key ends a duplicate without removing any finished work.
+    if (cap) {
+      capHistory();
+      changed();
+      deps.records.now("works");
+    }
     deps.worksMoved();
     deps.watchScopeMoved();
-    void closeOut(id, at, cap);
+    void closeOut(id, at);
   };
 
   /** The work a terminal is a member of, if it is one. */
@@ -925,7 +1009,9 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
       // ENDED BECAUSE ITS BRANCH ALREADY RUNS AS ANOTHER OPEN WORK: the
       // ordinary ending — its members leave, its open questions are
       // dropped, its files are kept — and NO CAP: a re-key never removes a
-      // work or its kept files.
+      // work or its kept files. The list then holds ONE MORE finished work
+      // than the cap, until the next ordinary ending, start or restore caps
+      // it.
       if (rekey.ended && ending !== undefined) end(id, ending, false);
       else commit(first.value.works, first.value.members);
     }
@@ -1072,18 +1158,26 @@ export const workStore = (deps: WorkStoreDeps): WorkStore => {
       commit(new Map(Object.entries(kept)), restoredAll(held));
       deps.views.load(views);
       // A view whose work the file no longer holds has nothing to stand in.
+      // The cap asks the same rule again for the works it drops.
       viewsKeepTheirWorks();
+      // THE HISTORY IS CAPPED BEFORE ANYTHING IS PUBLISHED, and the smaller
+      // record is written once: a second start has nothing to trim and writes
+      // nothing.
+      if (capHistory()) deps.records.now("works");
     },
     restore: (kept, held, views) => {
       const before = [...members.all().keys()];
       commit(new Map(Object.entries(kept)), restoredAll(held));
       deps.views.restore(views);
+      // THE CAP RUNS BEFORE ANYTHING IS PUBLISHED here too.
+      const capped = capHistory();
       publishWorks();
       publishReadings();
       // The kept files of works this snapshot never had are unreachable from
       // here on, and a view whose work the snapshot lacks has nothing to
-      // stand in: the one rule takes both.
-      forgetGone();
+      // stand in: the one rule takes both. The cap's own sweep already asked
+      // it when it dropped anything, and swept the same set.
+      if (!capped) forgetGone();
       // NOT on the throttle: a restore's whole point is that what was there is
       // gone, and a window where the file still holds it is a window where the
       // next boot undoes the restore.

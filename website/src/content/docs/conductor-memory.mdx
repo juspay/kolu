@@ -62,23 +62,24 @@ kolu itself never opens those files, and never changes or deletes them. Pressing
 
 ## The conversation and its limit
 
-The header shows how full the conversation's context is, as `148k/1M`. Every turn reads the whole conversation again, so a long one is slow and costly.
+The header shows the conversation against where it is compacted, as `148k/200k`: tokens in the conversation, then the point where Claude Code compacts it. Every turn reads the whole conversation again, so a long one is slow and costly.
 
-When the conversation grows long, Claude Code **compacts** it: it replaces the older part with a summary it writes itself, and the count in the header drops. Unless you choose **Model limit**, kolu sets when, so you never type `/compact`. Hover the count to see the choice the Conductor is running with.
+When the conversation grows long, Claude Code **compacts** it: it replaces the older part with a summary it writes itself, and the count in the header drops. kolu sets when, so you never type `/compact`. Hover the count to see the model's size.
 
 Open **Settings** (the gear in the top bar) and choose in the **Conductor compacts at** row:
 
 | Choice | What happens |
 | --- | --- |
 | **200k** | The default. Claude Code compacts the conversation at 200k tokens. |
-| **Model limit** | kolu sends no compaction setting. Your own Claude Code settings decide when the conversation is compacted, and whether it is at all. |
+| **Model limit** | Claude Code compacts only when the model's own window is nearly full, about 33k below it. That is about 967k on a 1M model. |
 | **Custom** | Type a whole number of thousands from 100 to 1000, then press <kbd>Enter</kbd> or leave the field. `250` compacts at 250k. Anything else is not saved, and the row says so. |
 
 - A new choice applies the next time kolu starts, to the same conversation. **New session** does not apply it.
 - A number below what the conversation already holds compacts it on your next message.
-- With a number, on a model with a 200k window, the conversation is compacted at about 167k at the latest.
+- On a model that holds less than your number, the model's limit applies and the header shows the point in force.
+- A conversation of 200k tokens or more left idle for about an hour may also be compacted then, before Claude Code's one-hour prompt cache runs out. Below 200k it never is, so this comes with **Model limit** or a number above 200k.
 
-With a number, kolu sets the point for the Conductor alone, whatever your own Claude Code settings say. The `claude` you run in your terminals is unchanged either way.
+kolu sets the point for the Conductor alone on every choice, whatever your own Claude Code settings say; only that idle compaction can come first. The `claude` you run in your terminals is unchanged either way.
 
 ## The compaction line
 

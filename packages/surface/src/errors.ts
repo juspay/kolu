@@ -86,9 +86,10 @@ export class SurfaceTransportRetired extends Schema.TaggedError<SurfaceTransport
 export const StdioTransportDeath = Schema.Literals([
   /** Nothing arrived from the peer inside the transport's keep-alive deadline —
    *  not the ping's answer, not any other frame, for a whole minute — AS THIS
-   *  SIDE'S READER SAW IT. The framework watchdog decides long before this on
-   *  every leg it guards, so this is the backstop firing: the peer may still be
-   *  ALIVE and merely too busy to answer — a box under load, not a box that
+   *  SIDE'S READER SAW IT. A session leg has no watchdog, so this backstop is
+   *  what ends a link whose peer has gone silent: the link reports the end to
+   *  its owner (`onSelfEnd`) and the connector closes the connection on it. The
+   *  peer may still be ALIVE and merely too busy to answer — a box under load, not a box that
    *  exited — or this side may not have been able to read (its own event loop
    *  starved). This is NOT evidence that the peer exited. A local stream
    *  consumer that stops pulling is not a cause: delivery is off the link's

@@ -11,10 +11,10 @@
  * That per-app probe is exactly the wiring an app forgets: a half-open socket
  * (laptop sleep, Wi-Fi roam, a NAT/proxy evicting an idle connection) fires
  * neither `close` nor `error`, so without a probe the link sits `OPEN` forever
- * and every stream hangs. `@kolu/surface-app`'s `createHeartbeat` (browser leg)
- * and `@kolu/surface-remote`'s `makeSession` watchdog (ssh leg) both default
- * their probe to `probeSurfaceLive` below, so the watchdog is on by construction
- * and there is no probe for an app to leave unwired.
+ * and every stream hangs. The browser watchdogs (`createLiveSignal`,
+ * `@kolu/surface-app`'s `createHeartbeat`) probe it, and a tab's second
+ * connection (`websocketLink`'s `trySecondConnection`) asks it once, so there is
+ * no probe for an app to leave unwired.
  *
  * `system/live` is the framework twin of an app's own liveness verb (e.g.
  * kaval's `system.heartbeat`): they coexist in the `system` namespace because

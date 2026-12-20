@@ -86,6 +86,7 @@ export const askFields = (
               value: option,
               label: option,
               hint: null,
+              preview: null,
             }),
           ),
         };
@@ -104,6 +105,7 @@ export const askFields = (
                   value: option,
                   label: option,
                   hint: null,
+                  preview: null,
                 }),
               ),
             }

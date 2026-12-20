@@ -172,3 +172,63 @@ describe("sanitizeHtml — mermaid diagrams", () => {
     ).toEqual(["light", "dark"]);
   });
 });
+
+describe("sanitizeHtml — a table in the compact scope", () => {
+  // The chat's own options: message-style breaks, raw HTML escaped, and the
+  // intent allowlist.
+  function compact(markdown: string): HTMLElement {
+    const root = document.createElement("div");
+    root.innerHTML = sanitizeHtml(
+      renderMarkdownToRawHtml(markdown, {
+        breaks: true,
+        rawHtml: false,
+        frontMatter: false,
+      }),
+      { links: true, richHtml: false },
+    );
+    return root;
+  }
+
+  it("keeps a GFM table, its column alignment and the formatting in its cells", () => {
+    const root = compact(
+      "| Check | Result | Took | Note |\n| :--- | :---: | ---: | --- |\n| `lint` | **pass** | 1.2s | [docs](https://example.com/) |\n| test | _skipped_ | 0s | none |",
+    );
+    const row = (tr: Element) =>
+      Array.from(tr.querySelectorAll("th, td"), (cell) => [
+        cell.tagName.toLowerCase(),
+        cell.getAttribute("align"),
+        cell.innerHTML,
+      ]);
+
+    expect(Array.from(root.querySelectorAll("table tr"), row)).toEqual([
+      [
+        ["th", "left", "Check"],
+        ["th", "center", "Result"],
+        ["th", "right", "Took"],
+        ["th", null, "Note"],
+      ],
+      [
+        ["td", "left", "<code>lint</code>"],
+        ["td", "center", "<strong>pass</strong>"],
+        ["td", "right", "1.2s"],
+        [
+          "td",
+          null,
+          '<a href="https://example.com/" target="_blank" rel="noopener noreferrer">docs</a>',
+        ],
+      ],
+      [
+        ["td", "left", "test"],
+        ["td", "center", "<em>skipped</em>"],
+        ["td", "right", "0s"],
+        ["td", null, "none"],
+      ],
+    ]);
+  });
+
+  it("still shows a table an agent wrote as raw HTML as text", () => {
+    const root = compact('<table><tr><td align="center">x</td></tr></table>');
+    expect(root.querySelector("table")).toBeNull();
+    expect(root.textContent).toContain('<td align="center">');
+  });
+});

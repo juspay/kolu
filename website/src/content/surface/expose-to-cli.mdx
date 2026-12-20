@@ -46,6 +46,11 @@ with the endpoint's name beside the thunk that opens it:
 - `resolve` returns an `Effect`, so an order that comes up empty has somewhere
   to say so. Fail it and the user gets exit `3` ("no endpoint to dial"), the
   same arm as a failed dial, instead of a crash.
+- `resolve` is told what is about to run: `request.mutates` is false for a read,
+  and the verb's own `mutates` otherwise.
+- A default address that is safe for a read and not for a write can therefore
+  refuse a write that named none. Fail with `EndpointUsage` and the user gets
+  exit `2` with your sentence, before anything is dialled.
 - `values` is typed from your own flag record, so renaming a flag is a compile
   error rather than an `undefined` your app dials.
 
@@ -134,8 +139,9 @@ example list                             # what this face offers
 
 Every verb also takes `--input '{…}'` (or `--input -` to read it from stdin) as
 the alternative to the field flags: the whole input, as data, for the cases a
-shell would fight you over. Every verb takes `--json` too, which asks for the
-whole answer as data instead of whatever summary the host wrote for it.
+shell would fight you over. Every command takes `--json` too, which asks for the
+answer as data instead of whatever summary the host wrote for it, so a script
+can pass it to any command it drives.
 
 ## Read it from a script
 

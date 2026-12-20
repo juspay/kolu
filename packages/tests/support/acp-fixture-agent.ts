@@ -25,14 +25,19 @@
  *                      wider than the window
  *   ask me something — a form elicitation, which stops the turn until a person
  *                      answers; the turn ends when they do
+ *   ask me with previews — the same, with the Claude adapter's own
+ *                      `AskUserQuestion` fields: one single-select whose
+ *                      options carry previews (`oak` and `birch`; `pine`
+ *                      none), and its "Other" box marked as that question's
  *   work slowly      — a turn that stays open long enough for a second prompt
  *                      to be marked `queued` behind it
  *   talk across turns — says the first half of an answer, and waits for the
  *                      NEXT prompt to arrive (which waits its turn behind
  *                      this one); then says the second half and stays open
- *                      until a cancel, which ends it `cancelled`. Triggers,
- *                      not timers: what the next prompt and Stop do is the
- *                      whole of what moves it
+ *                      until a cancel, which ends it `cancelled` — and the
+ *                      prompt waiting behind it with it. Triggers, not
+ *                      timers: what the next prompt and Stop do is the whole
+ *                      of what moves it
  *   refuse this      — a JSON-RPC error, which is a turn that ENDED rather than
  *                      an agent that has gone
  *   hit the limit    — the account at its usage limit: a JSON-RPC error whose
@@ -103,7 +108,11 @@
  *                      member terminal to ring while it runs and be HELD
  *   work until steered — a turn held open until a STEER arrives
  *                      (`_session/steering`), which it then answers as
- *                      `heard: <the steered words>` before ending
+ *                      `heard: <the steered words>` before ending. A steer
+ *                      sent while a prompt waits behind it goes with that
+ *                      prompt instead, as the pinned adapter's does: this
+ *                      turn ends without it, and the prompt's turn says
+ *                      `heard: <the steered words>` first
  *   work on your own — answers, and then starts a turn OF ITS OWN: nothing
  *                      this process owes an answer for says it is running,
  *                      only the agent's own forwarded word
@@ -111,16 +120,21 @@
  *                      `running` then `idle`), which is what kolu's Claude
  *                      leg reads. A message sent during it goes out on the
  *                      wire and is marked `queued` until this turn's result
- *                      answers it — kolu's third adapter patch, measured in
+ *                      answers it — the pinned adapter's rule since 0.87.0
+ *                      (kolu carried it as a patch before), measured in
  *                      `@kolu/acp-claude`'s `adapter/patches/README.md`
  *   work on your own and swallow it
- *                    — the same turn WITHOUT that patch: the message it takes
+ *                    — the same turn WITHOUT that rule: the message it takes
  *                      in is answered by NOBODY, so the agent says `idle`
  *                      over a prompt still in flight. The next message
  *                      releases it, as the real adapter's next echo does
  *   a kolu wake      — any prompt kolu-server STARTED (it opens with
  *                      `[kolu] I am waking you`) is answered `woke: <refs>`,
  *                      naming the fleet refs the account carried
+ *   hold the next wake — makes the NEXT wake's turn stay open until a steer
+ *                      or a cancel arrives, which then answers it as
+ *                      `heard: <the steered words>`: a person can type into
+ *                      the conversation while kolu's own turn is running
  *   be <N> tokens long — reports a context of N tokens out of 1M, as the
  *                      pinned adapter's `usage_update` does after a turn
  *   compact          — a compaction at the start of the turn: the opening
@@ -144,15 +158,17 @@
  *
  * Turns are served FIFO and one at a time: `queued` is a fact about the agent's
  * own queue, so an adapter that answered out of order could not be used to
- * assert it.
+ * assert it. A cancel answers every prompt still waiting `cancelled`, as the
+ * pinned adapter does.
  *
  * ITS SESSIONS ARE LAZY, the way the pinned adapter's are: `session/new`
  * answers a fresh id and writes NOTHING, and only the first prompt puts that
  * id in the store — so a `session/load` of an id nobody prompted is refused
- * with the adapter's own `-32002 Resource not found: <id>`, in this process or
- * the next. Measured against `claude-agent-acp` 0.81.2: an unprompted id has
- * no file under `~/.claude/projects/` and its load is refused in exactly those
- * words; a prompted one loads. The store is a directory, named as this
+ * with the adapter's own `-32002 Resource not found` (the id in
+ * `data.sessionId`), in this process or the next. Measured against
+ * `claude-agent-acp` 0.81.2: an unprompted id has no file under
+ * `~/.claude/projects/` and its load is refused; a prompted one loads. The
+ * refusal's words are 0.117.1's. The store is a directory, named as this
  * program's one argument, holding one empty file per prompted session — kept
  * on disk because a restart of kolu-server is a NEW process of this agent.
  */
@@ -458,18 +474,43 @@ const lastLine = (message: Incoming): string => {
   return (lines[lines.length - 1] ?? "").trim();
 };
 
+/** THE WAKE `hold the next wake` HELD, let go by the steer or the cancel that
+ *  arrives — answered with the words a steer carried, or with the fact that a
+ *  cancel was what ended it. Bounded, so a scenario whose move never came ends
+ *  its turn and fails on the missing line rather than wedging every later
+ *  prompt. */
+const heldWake = async (): Promise<string> => {
+  const steered = Promise.withResolvers<string | null>();
+  awaitingSteer = steered.resolve;
+  awaitingCancel = () => steered.resolve("(cancelled)");
+  const gaveUp = setTimeout(() => steered.resolve("(nothing)"), 30_000);
+  const heard = await steered.promise;
+  clearTimeout(gaveUp);
+  awaitingSteer = null;
+  awaitingCancel = null;
+  return heard ?? "(the steer went with the waiting message)";
+};
+
+/** A prompt waiting its turn: its request id, the steers that went with it,
+ *  and the turn it runs. */
+interface Waiting {
+  readonly id: unknown;
+  readonly steers: string[];
+  readonly run: (steers: ReadonlyArray<string>) => Promise<void>;
+}
+
 /** One turn at a time, in arrival order. The agent is where a queue lives, so
  *  this is the fixture's half of the `queued` mark. */
-const queue: Array<() => Promise<void>> = [];
+const queue: Array<Waiting> = [];
 let draining = false;
-const enqueue = (run: () => Promise<void>): void => {
-  queue.push(run);
+const enqueue = (waiting: Waiting): void => {
+  queue.push(waiting);
   if (draining) return;
   draining = true;
   void (async () => {
     while (queue.length > 0) {
       const next = queue.shift();
-      if (next !== undefined) await next();
+      if (next !== undefined) await next.run(next.steers);
     }
     draining = false;
   })();
@@ -537,8 +578,14 @@ const say = (text: string): void => {
   });
 };
 
-/** The steer the `work until steered` turn is waiting for, while it waits. */
-let awaitingSteer: ((text: string) => void) | null = null;
+/** The steer the `work until steered` turn is waiting for, while it waits.
+ *  `null`: the steer went with a prompt waiting behind the turn, which then
+ *  ends without hearing it. */
+let awaitingSteer: ((text: string | null) => void) | null = null;
+/** Whether the NEXT turn kolu starts of its own is held, until a steer or a
+ *  cancel arrives: set by `hold the next wake`, taken by the wake that finds
+ *  it ({@link heldWake}). */
+let holdNextWake = false;
 /** The `talk across turns` turn, waiting for the next prompt to ARRIVE —
  *  not to run: that prompt waits its turn behind this one. */
 let awaitingPrompt: (() => void) | null = null;
@@ -759,8 +806,11 @@ const turn = async (
   id: unknown,
   text: string,
   whole: string,
+  steers: ReadonlyArray<string> = [],
 ): Promise<void> => {
   reportServers();
+  // The steers that went with this prompt while it waited are read with it.
+  for (const words of steers) say(`heard: ${words} `);
   // A TURN KOLU STARTED. Matched on the account's own opening, which is the
   // line kolu-server writes to say who is speaking — the rest of the account
   // names each terminal as a fleet ref, and the answer echoes those refs so a
@@ -777,9 +827,16 @@ const turn = async (
     const answered = whole.includes("the human ANSWERED")
       ? (/·\s*[^\n:]+:\s*(.+)/.exec(whole)?.[1]?.trim() ?? "")
       : null;
+    // A WAKE HELD OPEN FOR A SCENARIO (`hold the next wake`): everything it has
+    // to say is said when the steer or the cancel arrives, so a person can type
+    // into the conversation while kolu's own turn is still the one running.
+    const held = holdNextWake;
+    holdNextWake = false;
+    const heard = held ? await heldWake() : null;
     if (answered !== null) say(`answered: ${answered}`);
     else if (whole.includes("the human DECLINED")) say("declined");
     say(`woke: ${[...new Set(refs)].join(", ")}`);
+    if (heard !== null) say(`heard: ${heard}`);
     endTurn(id);
     return;
   }
@@ -1217,7 +1274,7 @@ const turn = async (
       return;
     }
     if (text === "compact until steered") {
-      const steered = Promise.withResolvers<string>();
+      const steered = Promise.withResolvers<string | null>();
       awaitingSteer = steered.resolve;
       const gaveUp = setTimeout(() => steered.resolve("(nothing)"), 30_000);
       await steered.promise;
@@ -1248,8 +1305,18 @@ const turn = async (
     endTurn(id);
     return;
   }
+  if (text === "hold the next wake") {
+    // THE NEXT TURN KOLU STARTS OF ITS OWN is held open until a steer or a
+    // cancel arrives — a TRIGGER, not a timer: what ends it is the scenario's
+    // own next move. The wake's answer is said when it is let go, so a reader
+    // can tell the held turn from one that never ran.
+    holdNextWake = true;
+    say("holding the next wake");
+    endTurn(id);
+    return;
+  }
   if (text === "work until steered") {
-    const steered = Promise.withResolvers<string>();
+    const steered = Promise.withResolvers<string | null>();
     awaitingSteer = steered.resolve;
     // Bounded, so a scenario whose steer never arrived ends its turn and
     // fails on the missing `heard:` rather than wedging every later prompt.
@@ -1257,7 +1324,9 @@ const turn = async (
     const heard = await steered.promise;
     clearTimeout(gaveUp);
     awaitingSteer = null;
-    say(`heard: ${heard}`);
+    // A steer that went with the prompt waiting behind this turn is heard
+    // there, not here: this turn ends without it.
+    if (heard !== null) say(`heard: ${heard}`);
     endTurn(id);
     return;
   }
@@ -1448,6 +1517,67 @@ const turn = async (
     endTurn(id);
     return;
   }
+  if (text === "ask me with previews") {
+    // The form's FIELDS exactly as kolu's patched build of the Claude adapter
+    // sends them for one single-select `AskUserQuestion`
+    // (`dist/elicitation.js`): a titled `oneOf` whose options carry `preview`
+    // under the adapter's own `_meta` key, then the question's "Other" box,
+    // marked as that question's. The request has no `toolCallId`: the
+    // adapter's names the `AskUserQuestion` call, which this fixture never
+    // makes.
+    const answered = Promise.withResolvers<void>();
+    const preview = (shown: string) => ({
+      _meta: { "_claude/askUserQuestionOption": { preview: shown } },
+    });
+    askClient(
+      {
+        sessionId: session,
+        mode: "form",
+        message: "Which wood for the shelves?",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            question_0: {
+              type: "string",
+              title: "Wood",
+              oneOf: [
+                {
+                  const: "oak",
+                  title: "oak",
+                  description: "Heavy and dark",
+                  ...preview(
+                    "+----------------------+\n|  OAK SHELF           |\n|    depth    30 cm    |\n|    finish   oiled    |\n+----------------------+",
+                  ),
+                },
+                {
+                  const: "birch",
+                  title: "birch",
+                  ...preview("  birch\n    pale grain\n    clear lacquer"),
+                },
+                { const: "pine", title: "pine" },
+              ],
+            },
+            question_0_custom: {
+              type: "string",
+              title: "Other",
+              description:
+                "Type your own answer, or add a note to the option you chose above (optional).",
+              _meta: {
+                _askUserQuestionCustomAnswer: {
+                  questionId: "question_0",
+                  isCustomAnswer: true,
+                },
+              },
+            },
+          },
+        },
+      },
+      answered.resolve,
+    );
+    await answered.promise;
+    endTurn(id);
+    return;
+  }
   if (text === "work quietly" || text === "work in flight") {
     // A TURN THAT OPENS WITH ITS MACHINERY — the common shape: the human asks,
     // the agent goes straight to work, and only then says something. The two
@@ -1562,6 +1692,38 @@ const turn = async (
     endTurn(id);
     return;
   }
+
+  if (text === "show a table") {
+    // A TABLE THAT ARRIVES IN PIECES, cut where a half-arrived table shows
+    // worst: inside the header row, inside the delimiter row, and inside a
+    // body row. One cell holds a digest with no place to break a line, so the
+    // table is wider than any chat column; the cells carry inline formatting,
+    // and the delimiter row sets left, centre, right and no alignment.
+    const digest = "0123456789abcdef".repeat(12);
+    const pieces = [
+      "Here is what ran:\n\n",
+      "| Check | Res",
+      "ult | Took | Digest |\n",
+      "| :--- | :-",
+      "--: | ---: | --- |\n",
+      `| \`lint\` | **pass** | 1.2s | \`${digest}\` |\n`,
+      "| test | _skip",
+      "ped_ | 0s | [the docs](https://example.com/) |\n",
+      "\nafter the table",
+      ", all green.",
+    ];
+    for (const piece of pieces) {
+      update({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: piece },
+      });
+      const tick = Promise.withResolvers<void>();
+      setTimeout(tick.resolve, 100);
+      await tick.promise;
+    }
+    endTurn(id);
+    return;
+  }
   update({
     sessionUpdate: "agent_message_chunk",
     content: { type: "text", text: "hello back" },
@@ -1655,8 +1817,8 @@ process.stdin.on("data", (chunk: string) => {
             id: message.id,
             error: {
               code: -32002,
-              message: `Resource not found: ${asked}`,
-              data: { uri: asked },
+              message: "Resource not found",
+              data: { sessionId: asked },
             },
           });
           continue;
@@ -1676,6 +1838,12 @@ process.stdin.on("data", (chunk: string) => {
         // its force-cancel grace runs out.
         awaitingCancel?.();
         drainSwallowed("cancelled");
+        // ... and every prompt still WAITING its turn is answered `cancelled`
+        // and never runs, as the pinned adapter does from 0.86.0 (upstream PR
+        // 1228; measured at 0.117.1: no turn reads the queued prompt).
+        for (const waiting of queue.splice(0)) {
+          respond(waiting.id, { stopReason: "cancelled" });
+        }
         continue;
       case "session/prompt": {
         writeFileSync(join(STORE, session), "");
@@ -1696,7 +1864,11 @@ process.stdin.on("data", (chunk: string) => {
         // BEFORE this prompt is queued, so a turn never hears its own — and
         // the prompt itself waits its turn behind it.
         awaitingPrompt?.();
-        enqueue(() => turn(message.id, text, whole));
+        enqueue({
+          id: message.id,
+          steers: [],
+          run: (steers) => turn(message.id, text, whole, steers),
+        });
         continue;
       }
       case "_session/steering":
@@ -1708,8 +1880,18 @@ process.stdin.on("data", (chunk: string) => {
         respond(message.id, {
           outcome: draining ? "injected" : "promptRequired",
         });
-        // ... and the turn that is WAITING for one hears it now, mid-turn,
-        // which is the whole difference from a queued prompt.
+        // A PROMPT WAITING behind the turn takes the steer with it, as the
+        // pinned adapter does (measured at 0.117.1: the steer is queued
+        // behind the waiting prompt and the model reads both in one request,
+        // after the running turn is answered). The turn that was waiting for a
+        // steer ends without it.
+        if (draining && queue.length > 0) {
+          queue.at(-1)?.steers.push(lastLine(message));
+          awaitingSteer?.(null);
+          continue;
+        }
+        // ... and otherwise the turn that is WAITING for one hears it now,
+        // mid-turn, which is the whole difference from a queued prompt.
         if (draining && awaitingSteer !== null)
           awaitingSteer(lastLine(message));
         continue;

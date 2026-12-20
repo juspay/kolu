@@ -31,8 +31,8 @@ into the frame.
 
 - `inline` — inline-only parse, no block wrapper, for annotation slots. Links
   default off, so the slot's own click handler wins.
-- `compact` — block parse at chat and dock scale. Draws finished mermaid
-  blocks.
+- `compact` — block parse at chat and dock scale. Draws GFM tables and
+  finished mermaid blocks.
 - `document` — full-pane preview: GitHub-faithful soft breaks, Shiki
   highlighting, copy buttons, front-matter table, read-only task-list
   checkboxes, and finished mermaid blocks drawn as diagrams. The preview never
@@ -44,6 +44,11 @@ The host wires the parts that are its concern: `resolveImageSrc` for a
 repo-relative image, `onNavigateRelative` for a repo-relative link,
 `onNavigateWikilink` for `[[Note]]`, and `onFootnote` for a footnote popover.
 Each one unwired leaves that link kind inert, never navigating the app origin.
+
+`streaming` says the text is still arriving. While it is set, a table whose
+delimiter row is not complete is held back, so it appears as a table rather
+than as raw pipes or a heading first. A block variant only.
+
 `onRendered` is called after every write of rendered HTML, including a
 re-render with unchanged text when a diagram lands. It is where a host
 re-applies its own passes over the rendered DOM.
@@ -89,6 +94,9 @@ the text and the button. kolu's Conductor uses it to open a file it names.
   and an error message only as `textContent`. Never parse either as markup.
 - Only a block whose closing fence has arrived is a diagram. An unfinished
   block stays a code block, so streaming text never flashes a parse error.
+- `streaming` only ever withholds the trailing lines of a table still
+  arriving, and only while the last block is a paragraph or heading. A
+  finished text is rendered whole.
 - `LIMITATIONS.md` lists what the renderer does not support, such as maths and
   emoji shortcodes. Keep it in step when you add or drop a feature.
 

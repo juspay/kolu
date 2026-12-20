@@ -40,7 +40,7 @@ There is one Conductor, on the machine running kolu-server. While that machine i
 
 On a phone, the Conductor is the first entry in the pull-down chrome sheet.
 
-Leaving it does not close it: you come back to everything as you left it, including a half-typed message. To ask about one terminal, use its tile action **Ask the Conductor about this**.
+Leaving it does not close it: you come back to everything as you left it, half-typed message included. To ask about one terminal, use its tile action **Ask the Conductor about this**.
 
 ## Type a message
 
@@ -52,22 +52,20 @@ Leaving it does not close it: you come back to everything as you left it, includ
 | `/` | Completes one of the agent's own commands. |
 | <kbd>Alt</kbd> + <kbd>Enter</kbd> | Steers the running turn (see below). |
 
-When the Conductor puts a choice to you, it arrives as a form: one button per option and a box for your own answer.
-
 `@` offers pieces of work before terminals: those needing you, then the rest in progress, then the finished ones still listed. Type part of a title to find one. A terminal in an open work reads as its part in it, such as **planner of «fix the login error»**.
-
-What you name reaches the Conductor above your words: a work by its title and id, a terminal by its name and `host/id`.
 
 ## Talk to it while it works
 
 The message box never locks. While a turn is running:
 
-- <kbd>Enter</kbd> queues your message: it waits last in the chat, marked _queued_, and runs when the turn ends. **Stop** cancels the turn; queued messages still run.
-- <kbd>Alt</kbd> + <kbd>Enter</kbd> steers: your words go into the running turn and the Conductor reads them now. The status line shows **↯ Alt+⏎ steers** when you can.
+- <kbd>Enter</kbd> queues your message: it waits last in the chat, marked _queued_, and runs when the turn ends. **Stop** cancels the turn and the messages queued behind it at the agent.
+- <kbd>Alt</kbd> + <kbd>Enter</kbd> steers: your words go into the running turn, and the Conductor reads them at its next step. A long step makes them wait; **Stop** halts at once. While a queued message still waits, the steer goes with it. The status line shows **↯ Alt+⏎ steers** when you can.
 
-A steer the agent cannot take is queued instead, as is a message with attachments and every message after a queued one.
+A message you queue while kolu's own wake is running waits, marked _queued_, and is sent when that turn ends. A steer the agent cannot take is queued instead, as is a message with attachments and any message you send while one is already waiting.
 
-If the agent goes idle leaving a message unanswered for a minute, a line says so. Your next message releases yours; kolu cancels and resends its own wake once nothing else is in flight.
+A typed `/clear` is refused; use **New session**.
+
+If the agent goes idle leaving a message unanswered for a minute, a line says so and names what releases it: your next message, or **Stop**. kolu cancels an unanswered wake of its own. A message kolu holds is sent once the turn ends, even after **Stop**.
 
 ## The status line
 
@@ -103,7 +101,7 @@ The Conductor does not sit waiting, on a terminal or on you. It says what it has
 
 An answer of yours wakes it too. Nothing wakes it because time passed, and a terminal in no work never wakes it. So the Conductor can only speak to a member of a work in progress: kolu refuses anything it says to another terminal, and it adopts that terminal into a work first.
 
-A wake is a line starting with **kolu**. News during a turn is held, newest state per terminal, and arrives as one wake when the turn ends. Your own messages are never held.
+A wake is a line starting with **kolu**. News during a turn is held, newest state per terminal, and arrives as one wake when the turn ends. Your own messages are never folded into it: each is a turn of its own.
 
 What wakes cannot tell it:
 
@@ -133,7 +131,7 @@ The works take the wide side of the Conductor, and the conversation is a panel o
 
 ## Read the conversation
 
-The header shows who the agent is signed in as, the **model**, the [context used](/conductor-memory) (as `148k/1M`), the [**Away**](/conductor-away) switch, **?** for the help, and the **⋯** menu. Click the model to change it, its reasoning effort or its permission mode.
+The header shows who the agent is signed in as, the **model**, the [context used](/conductor-memory) (as `148k/200k`), the [**Away**](/conductor-away) switch, **?** for the help, and the **⋯** menu. Click the model to change it, its reasoning effort or its permission mode.
 
 | ⋯ menu item | What it does |
 | --- | --- |
@@ -151,6 +149,7 @@ In the transcript:
 - A card for a terminal the Conductor created shows the agent's state, **Look**, and **open tile**.
 - **Look** opens [a live window](/tiles#look-from-the-conductor) on that terminal, over the chat. A [picked work](/work-card#the-picked-work) shows its terminals live beside it.
 - A ` ```mermaid ` block draws as a [diagram](/code-tab#markdown-and-artifacts) once complete, and shows as code until then.
+- A Markdown table appears once its header is complete, and scrolls sideways when too wide.
 - A `— new session —` line means kolu could not resume the conversation after a restart. The agent remembers nothing above it.
 
 ### Point the chat at one work
@@ -162,6 +161,8 @@ The chat then shows only the turns about that work, and the box carries it as a 
 ## When it asks you
 
 A question from the Conductor, or a permission its agent needs, appears as a form in the chat and on the work's card. Nothing is held open: the Conductor ends its turn and is idle while you think. Your answer wakes it, and dismissing the form declines. A question about a work outlasts **New session** and a restart.
+
+A form has a button per option and a box for your answer. Options may carry a preview, such as a mockup. The form shows one, as written, under the options: the option you moved to with the keyboard, else your pick, else the first with one.
 
 The Conductor tab's badge counts what needs you: each piece of work waiting on an answer of yours or on you to merge its green pull request, plus any question asked outside a work. It is violet and absent at zero.
 

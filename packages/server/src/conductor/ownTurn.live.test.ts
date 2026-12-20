@@ -15,12 +15,13 @@
  * What only the two binaries can answer, recorded with its frames in
  * `../../../acp-claude/adapter/patches/README.md`:
  *
- *   1. a prompt sent while that own turn runs a tool is taken INTO the turn;
- *      with kolu's third adapter patch its result answers that prompt as the
- *      turn ends;
+ *   1. a prompt sent while that own turn runs a tool is taken INTO the turn,
+ *      and the turn's result answers that prompt as the turn ends — the rule
+ *      upstream took in (claude-agent-acp PR 1233) after kolu carried it as a
+ *      patch, so this case is now the guard that the pin still holds it;
  *   2. two prompts taken into that turn are both answered, and the turns after
- *      it end normally — a patch that changes how a result is filed must not
- *      upset the turns that follow it;
+ *      it end normally — how a result is filed must not upset the turns that
+ *      follow it;
  *   3. `session_state_changed` brackets the agent's own turn, and a background
  *      task that is only armed reads `idle`;
  *   4. a cancel of the agent's own turn mid-run ends it, and the CLI says
@@ -28,11 +29,6 @@
  *   5. a turn held open for a background subagent stays `running` with no
  *      `idle` — the unanswered-prompt guard's condition never holds there —
  *      and a cancel ends it, after which the CLI says `idle`.
- *
- * And the defect itself, only when `KOLU_ACP_UNPATCHED_AGENT` names an adapter
- * built WITHOUT the third patch: the prompt taken in is never answered, and a
- * cancel releases it `cancelled` when the adapter's force-cancel grace (thirty
- * seconds) runs out, with nothing else sent.
  *
  * NO REAL MODEL, NO CREDENTIAL, NO REAL HOME — the scratch environment and
  * the list of variables removed are `compaction.live.test.ts`'s, kept whole.
@@ -62,9 +58,6 @@ import {
 import type { ConductorRow } from "kolu-common/conductor";
 
 const LIVE = process.env.KOLU_ACP_LIVE === "1" && process.env.KOLU_ACP_AGENT;
-/** An adapter built WITHOUT kolu's third patch, for the one case that shows
- *  the defect it fixes. Unset, that case is skipped. */
-const UNPATCHED = process.env.KOLU_ACP_UNPATCHED_AGENT;
 
 const DEADLINE = 240_000;
 const silent = { info: () => {}, warn: () => {}, error: () => {} };
@@ -412,16 +405,12 @@ describe.skipIf(!LIVE)(
       await closed.promise;
     });
 
-    /** `unpatched`: the adapter `KOLU_ACP_UNPATCHED_AGENT` names, seated the
-     *  same way — the defect the third patch fixes, still in place. */
-    const started = async (unpatched = false) => {
+    const started = async () => {
       frames = [];
       began = Date.now();
       home = await mkdtemp(path.join(tmpdir(), "kolu-own-turn-"));
       const seating = CONDUCTOR_SEAT.at({
-        env: unpatched
-          ? { ...process.env, KOLU_ACP_AGENT: UNPATCHED }
-          : process.env,
+        env: process.env,
         cwd: home,
         found: () => null,
       });
@@ -500,8 +489,8 @@ describe.skipIf(!LIVE)(
      *  stretch while it is only armed; then the agent's OWN turn on its notice,
      *  running its own command — and a wake sent while that command runs, with
      *  the own turn then held open at the fake for eight seconds and released. */
-    const ownTurnWithWake = async (unpatched = false) => {
-      const one = await started(unpatched);
+    const ownTurnWithWake = async () => {
+      const one = await started();
       api.holdOwn(true);
       const start = await one.send("START-CANARY run the command");
       await until("the first turn ends", () => one.ended.has(start), 60_000);
@@ -700,31 +689,6 @@ describe.skipIf(!LIVE)(
             run.raws(cancelledAt).includes("system session_state_changed idle"),
           30_000,
         );
-      },
-      DEADLINE,
-    );
-
-    test.skipIf(UNPATCHED === undefined)(
-      "WITHOUT the third patch: the wake taken in is never answered, and a cancel releases it after the adapter's 30s grace",
-      async () => {
-        const run = await ownTurnWithWake(true);
-        expect(run.apis().some((one) => one.includes("WAKE TAKEN IN"))).toBe(
-          true,
-        );
-        expect(run.afterOwn).toBe("unanswered");
-        const sentAt = Date.now();
-        await run.harness.cancel();
-        record("test", "sent session/cancel");
-        await sleep(25_000);
-        expect(run.ended.has(run.wake)).toBe(false);
-        await until(
-          "the wake is released",
-          () => run.ended.has(run.wake),
-          20_000,
-        );
-        record("test", `released ${Date.now() - sentAt}ms after the cancel`);
-        expect(run.ended.get(run.wake)?.outcome).toBe("cancelled");
-        expect(Date.now() - sentAt).toBeGreaterThanOrEqual(29_000);
       },
       DEADLINE,
     );

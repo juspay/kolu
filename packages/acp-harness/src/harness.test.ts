@@ -260,6 +260,10 @@ const open = async (
     args?: ReadonlyArray<string>;
     clock?: Clock;
     log?: HarnessOptions<FixtureRow>["log"];
+    /** EVERY CHANGE, as it is published — for the one question this fixture's
+     *  `fold` cannot answer: in which order a prompt going on the wire and a
+     *  turn's ending reach the caller. */
+    onChange?: (change: HarnessChange<FixtureRow>) => void;
   } = {},
 ): Promise<Running> => {
   const rows = new Map<string, FixtureRow>();
@@ -267,6 +271,7 @@ const open = async (
   const history: Array<ReadonlyArray<FixtureRow>> = [];
   const ended: Array<TurnEnded> = [];
   const fold = (change: HarnessChange<FixtureRow>): void => {
+    extra.onChange?.(change);
     if (change.kind === "state") {
       states.push(change.state);
       return;
@@ -398,6 +403,60 @@ const waitFor = async (
   }
   throw new Error(`${why}: ${JSON.stringify(running.harness.state().signIn)}`);
 };
+
+/** Until a CONDITION holds — the one way a test here waits, because a time is
+ *  a machine's answer and not the conversation's. */
+const until = async (what: string, check: () => boolean): Promise<void> => {
+  const deadline = Date.now() + 10_000;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`timed out: ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+};
+
+/** A CLOCK A TEST MOVES: the watch's minute is fixed, its clock is not. */
+const movableClock = () => {
+  let now = 0;
+  const due: Array<{ at: number; then: () => void; off: boolean }> = [];
+  const clock: Clock = {
+    now: () => now,
+    after: (ms, then) => {
+      const one = { at: now + ms, then, off: false };
+      due.push(one);
+      return () => {
+        one.off = true;
+      };
+    },
+  };
+  return {
+    clock,
+    armed: () => due.some((one) => !one.off),
+    advance: (ms: number): void => {
+      now += ms;
+      for (const one of due.splice(0)) {
+        if (one.off) continue;
+        if (one.at <= now) one.then();
+        else due.push(one);
+      }
+    },
+  };
+};
+
+/** THE QUESTION ON SCREEN, once a turn has put one there — the only proof a
+ *  prompt really reached the process, since a `prompt sent` line is this end's
+ *  own and a question is the agent's answer to it. */
+const theQuestion = async (running: Running): Promise<string> => {
+  await until(
+    "a question to answer",
+    () => running.harness.state().openAsks.length > 0,
+  );
+  const [askId] = running.harness.state().openAsks;
+  if (askId === undefined) throw new Error("no question to answer");
+  return askId;
+};
+
+/** One form's answer, as the panel sends it: the field the fixture asks for. */
+const ANSWER = [{ key: "branch", values: ["main"] }];
 
 const textOfKind = (
   running: Running,
@@ -1260,9 +1319,7 @@ describe("a conversation the agent does not have", () => {
     expect(notices).toEqual([
       expect.stringContaining("could not be resumed") as unknown as string,
     ]);
-    expect(notices[0]).toContain(
-      "Resource not found: gone-ba0d0775-2692-4460-ad85-61bec0aeb318",
-    );
+    expect(notices[0]).toContain("`session/load` failed: Resource not found");
     // Nothing died: the "the agent exited" line is what a torn-down adapter
     // writes, and there is no torn-down adapter here.
     expect(notices.join("\n")).not.toContain("the agent exited");
@@ -2235,6 +2292,73 @@ const rowOf = (running: Running, id: string): FixtureRow => {
   return found;
 };
 
+/** Whether that row says it is waiting for its turn — the one mark both kinds
+ *  of deliverable row take (`user`, and the product's own row for a turn this
+ *  end started), read without caring which kind it is. */
+const queuedOf = (running: Running, id: string): boolean => {
+  const row = rowOf(running, id);
+  return "queued" in row && row.queued === true;
+};
+
+/** ... and how it says its message ended up, on the same terms. */
+const deliveryOf = (running: Running, id: string): string | undefined => {
+  const row = rowOf(running, id);
+  return "delivery" in row ? row.delivery : undefined;
+};
+
+/** WHAT REACHED THE CALLER, in the order it did: a prompt going on the wire
+ *  (the client's own line) and a turn's ending (the third arm of `onChange`).
+ *
+ *  The ordering rule is exactly this list. Nothing else can see it: the rows
+ *  are a set of marks, and a turn's ending is published as a value a caller
+ *  acts on — so whether the agent was handed a person's words before the end
+ *  that started them was told about its own is a question about two events.
+ *
+ *  AND WHAT THE ROWS SAID at each of those sends, because "marked `queued`" is
+ *  the same shape before and after the rule: a row that goes on the wire the
+ *  moment the agent is free is queued too. The mark must be GONE by the time
+ *  its own prompt leaves, or a reader is told a message is waiting while the
+ *  agent is working on it. */
+const tracker = (): {
+  readonly seen: ReadonlyArray<string>;
+  /** The `queued` mark of every row, read at each `prompt sent`, in that
+   *  order — `marks[1]` is the second prompt's. */
+  readonly marks: ReadonlyArray<ReadonlyMap<string, boolean>>;
+  readonly log: HarnessOptions<FixtureRow>["log"];
+  readonly onChange: (change: HarnessChange<FixtureRow>) => void;
+  /** ... the rows to read, once the harness that publishes them exists. */
+  readonly reading: (rows: () => ReadonlyArray<FixtureRow>) => void;
+} => {
+  const seen: Array<string> = [];
+  const marks: Array<ReadonlyMap<string, boolean>> = [];
+  let rows: () => ReadonlyArray<FixtureRow> = () => [];
+  return {
+    seen,
+    marks,
+    reading: (next) => {
+      rows = next;
+    },
+    log: {
+      ...silent,
+      info: (_about: unknown, said?: string): void => {
+        if (said !== "prompt sent") return;
+        seen.push("sent");
+        marks.push(
+          new Map(
+            rows().map((row) => [
+              row.id,
+              "queued" in row && row.queued === true,
+            ]),
+          ),
+        );
+      },
+    },
+    onChange: (change) => {
+      if (change.kind === "turn") seen.push(`ended ${change.row}`);
+    },
+  };
+};
+
 describe("putting a message INTO the turn that is running", () => {
   test("a steer while a turn runs reaches that turn, and starts none of its own", async () => {
     const running = await open("agent.ts", { leg: steersLeg });
@@ -2255,8 +2379,7 @@ describe("putting a message INTO the turn that is running", () => {
     expect(row.kind).toBe("user");
     expect(row.kind === "user" ? row.queued : "n/a").toBeUndefined();
     expect(row.kind === "user" ? row.delivery : "n/a").toBeUndefined();
-    // ... and the latch is unspent: a steer is not a message held behind a
-    // turn, which is the whole difference between the two lanes.
+    // ... and the steer stays on offer.
     expect(running.harness.state().steers).toBe(true);
 
     // THE PROCESS AT THE OTHER END is the only witness that it landed.
@@ -2355,33 +2478,29 @@ describe("putting a message INTO the turn that is running", () => {
     ).toEqual([]);
   });
 
-  test("one message sent while busy spends the steer for the rest of the session", async () => {
+  test("a message sent while busy leaves the steer on offer, and the next steer lands", async () => {
     const running = await open("agent.ts", { leg: steersLeg });
     await running.harness.prompt(typed("slow", []), false);
-    // The ordinary lane, behind a running turn — which is what poisons a
-    // steer into this session at the pinned adapter, so the gesture is
-    // withdrawn from this conversation from here on.
-    await running.harness.prompt(typed("hello", []), false);
-    expect(running.harness.state().steers).toBe(false);
+    // The ordinary lane, behind a running turn: the agent holds it.
+    const behind = await running.harness.prompt(typed("hello", []), false);
+    expect(queuedOf(running, behind.rowId)).toBe(true);
+    // STILL OFFERED. The adapter kolu pins answers a steer into a session that
+    // has held a queued prompt (measured, `@kolu/acp-claude`'s
+    // `adapter/patches/README.md`), so nothing withdraws the gesture.
+    expect(running.harness.state().steers).toBe(true);
     await settled(running, "the queued turn never ended");
-    expect(running.harness.state().steers).toBe(false);
+    expect(running.harness.state().steers).toBe(true);
 
-    // ... and ASKING for one anyway is an ordinary prompt rather than a
-    // request the agent is made to answer.
+    // ... and a steer after it goes INTO the running turn, not behind it.
     await running.harness.prompt(typed("slow", []), false);
-    const asking = await running.harness.prompt(
+    const steer = await running.harness.prompt(
       typed("and another thing", []),
       true,
     );
-    const queued = rowOf(running, asking.rowId);
-    expect(queued.kind === "user" ? queued.queued : "n/a").toBe(true);
-    await settled(running, "the second queued turn never ended");
-    expect(await steeredInto(running)).toEqual([]);
-
-    // A NEW SESSION CLEARS IT: the latch is about the conversation the adapter
-    // poisoned, and that one is over.
-    await running.harness.newSession();
-    expect(running.harness.state().steers).toBe(true);
+    expect(queuedOf(running, steer.rowId)).toBe(false);
+    await running.harness.cancel();
+    await settled(running, "the steered-into turn never ended");
+    expect(await steeredInto(running)).toEqual(["and another thing"]);
   });
 
   test("an agent that advertises nothing offers no steer at all", async () => {
@@ -2464,19 +2583,34 @@ describe("a turn this end started — nobody typed it", () => {
     expect(row).not.toHaveProperty("signIn");
   });
 
-  test("waits behind a running turn with the mark a person's message takes", async () => {
-    const running = await open("agent.ts");
-    await running.harness.prompt(typed("slow", []), false);
+  test("waits behind a person's turn, and goes once that turn's ending is reported", async () => {
+    const watched = tracker();
+    const running = await open("agent.ts", {
+      log: watched.log,
+      onChange: watched.onChange,
+    });
+    const theirs = await running.harness.prompt(typed("ask", []), false);
+    const askId = await theQuestion(running);
     const { rowId } = await running.harness.hostTurn(
       rung("a terminal stopped"),
       "a terminal stopped",
     );
+    // THE MIRROR OF A PERSON'S MESSAGE BEHIND A WAKE: the wake waits HERE, its
+    // row taking the mark a person's message takes, and the agent is never
+    // handed it while somebody else's turn is the one it is on.
     const waiting = rowOf(running, rowId);
     expect(waiting.kind === "rung" ? waiting.queued : "n/a").toBe(true);
 
+    await running.harness.answer(askId, ANSWER);
     await settled(running, "the queued host turn never ended");
     const taken = rowOf(running, rowId);
     expect(taken.kind === "rung" ? taken.queued : "n/a").toBeUndefined();
+    expect(watched.seen).toEqual([
+      "sent",
+      `ended ${theirs.rowId}`,
+      "sent",
+      `ended ${rowId}`,
+    ]);
   });
 
   test("ends under a cancel the way a person's turn does", async () => {
@@ -2495,6 +2629,377 @@ describe("a turn this end started — nobody typed it", () => {
     // waiting for a turn nothing is going to run.
     const row = rowOf(running, rowId);
     expect(row.kind === "rung" ? row.queued : "n/a").toBeUndefined();
+  });
+});
+
+// TURNS OF DIFFERENT OPENERS ARE NEVER AT THE AGENT TOGETHER, and this is the
+// whole of the rule: a turn an end started has an ending the end has to act on,
+// and the other end's turn went on the wire before it was told — measured in
+// the other product that runs this package as a write refused during a turn it
+// had already finished.
+describe("turns of different openers", () => {
+  test("a person's message waits here behind a host turn, and goes once that turn's ending is reported", async () => {
+    const watched = tracker();
+    const running = await open("agent.ts", {
+      log: watched.log,
+      onChange: watched.onChange,
+    });
+    watched.reading(running.rows);
+    const host = await running.harness.hostTurn(rung("ask"), "ask");
+    const askId = await theQuestion(running);
+    const person = await running.harness.prompt(typed("hello", []), false);
+    // WAITING HERE, and said the way a message the agent holds is said: the row
+    // is marked `queued` — it is next — and nothing of it has gone on the wire.
+    const row = rowOf(running, person.rowId);
+    expect(row.kind === "user" ? row.queued : "n/a").toBe(true);
+    expect(running.harness.state().phase).toBe("asking");
+
+    expect(await running.harness.answer(askId, ANSWER)).toBe(true);
+    await until("both turns ended", () => running.ended.length === 2);
+    // THE ORDER IS THE RULE: nothing of the person's went out until the host
+    // turn's ending had reached the caller that started it.
+    expect(watched.seen).toEqual([
+      "sent",
+      `ended ${host.rowId}`,
+      "sent",
+      `ended ${person.rowId}`,
+    ]);
+    // ... AND THE MARK IS GONE BY THE MOMENT ITS OWN PROMPT LEAVES: it waited
+    // here, and the moment the agent has it nothing is ahead of it any more.
+    expect(watched.marks[1]?.get(person.rowId)).toBe(false);
+    // ... and the message was answered in a turn of its own, which is the same
+    // conversation it would have had behind the agent's queue.
+    expect(textOfKind(running, "agent")).toContain("hello back");
+  });
+
+  test("a turn that is handed over is WATCHED: idle over it, it is cancelled and says so", async () => {
+    // THE WATCH MOVES WITH THE TURN AT THE AGENT. When the turn ahead ended,
+    // nothing was at the agent, so the watch was disarmed; the turn handed over
+    // in its place is the one this end must now watch, and nothing else would
+    // ever arm for it.
+    const moved = movableClock();
+    const warned: string[] = [];
+    const running = await open("agent.ts", {
+      clock: moved.clock,
+      log: { ...silent, warn: (_o, m) => warned.push(m ?? "") },
+    });
+    // AN AGENT THAT SAYS `idle` BECAUSE ITS OWN TURN ENDED — the one clock this
+    // fixture has, and the state the watch needs.
+    await running.harness.prompt(typed("ownTurnUnsaid", []), false);
+    await until("the agent's own turn ended", () =>
+      textOfKind(running, "agent").some((one) =>
+        one.includes("own-turn: done"),
+      ),
+    );
+    const theirs = await running.harness.prompt(typed("ask", []), false);
+    const askId = await theQuestion(running);
+    const waiter = await running.harness.hostTurn(rung("slow"), "slow");
+    expect(queuedOf(running, waiter.rowId)).toBe(true);
+
+    await running.harness.answer(askId, ANSWER);
+    await until("the person's turn ended", () =>
+      running.ended.some((one) => one.row === theirs.rowId),
+    );
+    // THE MARK CAME OFF WHEN IT WENT — nothing is ahead of it at the agent now.
+    expect(queuedOf(running, waiter.rowId)).toBe(false);
+
+    // ONE MINUTE FROM THE TURN THAT WENT, and not from the one before it: the
+    // check armed for the person's turn was for a turn that has ended.
+    moved.advance(60_000);
+    expect(warned).toEqual([
+      "the agent says it is idle and has not answered a turn this end started — cancelling it",
+    ]);
+    await settled(running, "the stuck host turn was never ended");
+    expect(running.ended.find((one) => one.row === waiter.rowId)).toMatchObject(
+      {
+        outcome: "cancelled",
+        stuck: true,
+      },
+    );
+  }, 20_000);
+
+  test("a host row SENT AGAIN waits like a turn this end started — the opener is the row's", async () => {
+    // A ROW THIS END MINTED KEEPS ITS WORDS FOR *SEND AGAIN* like a person's
+    // does, and the verb that sends it again is the person's. Whose turn it is
+    // is the row's, so it waits behind a person's turn rather than going beside
+    // it — which is the same defect one verb further out.
+    const watched = tracker();
+    const running = await open("agent.ts", {
+      log: watched.log,
+      onChange: watched.onChange,
+    });
+    const { rowId } = await running.harness.hostTurn(rung("locked"), "locked");
+    await until("the refused host turn ended", () =>
+      running.ended.some((one) => one.row === rowId),
+    );
+    expect(deliveryOf(running, rowId)).toBe("refused");
+
+    const theirs = await running.harness.prompt(typed("ask", []), false);
+    const askId = await theQuestion(running);
+    await running.harness.sendAgain(rowId, "hello", []);
+    expect(queuedOf(running, rowId)).toBe(true);
+
+    await running.harness.answer(askId, ANSWER);
+    await until("every turn ended", () => running.ended.length === 3);
+    expect(watched.seen).toEqual([
+      "sent",
+      `ended ${rowId}`,
+      "sent",
+      `ended ${theirs.rowId}`,
+      "sent",
+      `ended ${rowId}`,
+    ]);
+    expect(textOfKind(running, "agent")).toContain("hello back");
+  });
+
+  test("a turn of this end's waiting behind a person's messages is left alone while the oldest is still at the agent", async () => {
+    // TWO MESSAGES OF A PERSON'S AT THE AGENT — the second queued there, same
+    // opener — AND A TURN OF THIS END'S WAITING BEHIND THEM. The first ending
+    // leaves the OLDEST ticket still at the agent (the second message), so
+    // `turns.next` is `null` and there is nothing to hand over yet: the queue
+    // is working, the conversation has not ended, and the waiting turn must not
+    // be refused under a sentence about an ending that has not happened.
+    const watched = tracker();
+    const running = await open("agent.ts", {
+      log: watched.log,
+      onChange: watched.onChange,
+    });
+    const first = await running.harness.prompt(typed("ask", []), false);
+    const firstAsked = await theQuestion(running);
+    const second = await running.harness.prompt(typed("ask", []), false);
+    const waiter = await running.harness.hostTurn(rung("hello"), "hello");
+    expect(queuedOf(running, waiter.rowId)).toBe(true);
+
+    await running.harness.answer(firstAsked, ANSWER);
+    await until("the first question was answered", () =>
+      running.ended.some((one) => one.row === first.rowId),
+    );
+    // STILL WAITING, and nothing was refused: the second message is the one at
+    // the agent, and the host turn goes one ending later.
+    expect(queuedOf(running, waiter.rowId)).toBe(true);
+    expect(deliveryOf(running, waiter.rowId)).toBeUndefined();
+    expect(running.ended.filter((one) => one.outcome === "refused")).toEqual(
+      [],
+    );
+
+    const secondAsked = await theQuestion(running);
+    await running.harness.answer(secondAsked, ANSWER);
+    await until("the host turn was answered", () =>
+      running.ended.some((one) => one.row === waiter.rowId),
+    );
+    // ... AND THE ORDER SAYS IT WENT AFTER THE SECOND MESSAGE, not beside it.
+    expect(watched.seen).toEqual([
+      "sent",
+      "sent",
+      `ended ${first.rowId}`,
+      `ended ${second.rowId}`,
+      "sent",
+      `ended ${waiter.rowId}`,
+    ]);
+    expect(textOfKind(running, "agent")).toContain("hello back");
+  }, 20_000);
+
+  test("an ending that came back with NOTHING settles what waits behind it", async () => {
+    // THE WIRE ENDS WITH THE PROCESS STILL UP (a turn this end started closes
+    // its own output), so no conversation end follows and no `gone` is
+    // reported: the only thing that can move the message behind it is this
+    // ending. Left waiting, the row would say queued and the conversation
+    // would say working for good, and Stop could not reach it.
+    const running = await open("agent.ts");
+    const theirs = await running.harness.hostTurn(
+      rung("close its output"),
+      "close its output",
+    );
+    const behind = await running.harness.prompt(typed("hello", []), false);
+    expect(queuedOf(running, behind.rowId)).toBe(true);
+
+    await until("the waiting turn was settled", () =>
+      running.ended.some((one) => one.row === behind.rowId),
+    );
+    // THE ENDING WAS NO ANSWER, and the agent is still there: nothing else
+    // happened to settle it.
+    expect(running.ended.find((one) => one.row === theirs.rowId)?.outcome).toBe(
+      "unanswered",
+    );
+    expect(running.harness.alive()).toBe(true);
+    const said =
+      "the turn ahead of it came back with nothing, so 1 message was not sent";
+    expect(deliveryOf(running, behind.rowId)).toBe("refused");
+    expect(queuedOf(running, behind.rowId)).toBe(false);
+    expect(running.harness.state().busySince).toBe(null);
+    expect(textOfKind(running, "notice")).toContain(said);
+    expect(running.ended.find((one) => one.row === behind.rowId)).toMatchObject(
+      {
+        outcome: "refused",
+        why: said,
+      },
+    );
+  });
+
+  test("two waiting turns go one at a time, in order — and a message sent after the first has gone waits behind the second", async () => {
+    const watched = tracker();
+    const running = await open("agent.ts", {
+      log: watched.log,
+      onChange: watched.onChange,
+    });
+    const theirs = await running.harness.prompt(typed("ask", []), false);
+    const theirsAsked = await theQuestion(running);
+    const first = await running.harness.hostTurn(rung("ask"), "ask");
+    const second = await running.harness.hostTurn(rung("ask"), "ask");
+    // BOTH WAIT, the second behind the first: a turn arriving while one is
+    // waiting laps behind it whatever opened either.
+    expect(queuedOf(running, first.rowId)).toBe(true);
+    expect(queuedOf(running, second.rowId)).toBe(true);
+
+    await running.harness.answer(theirsAsked, ANSWER);
+    const firstAsked = await theQuestion(running);
+    // THE FIRST HAS GONE — its own question is the agent's proof — and a
+    // message typed now waits behind the SECOND, not behind the first.
+    const late = await running.harness.prompt(typed("hello", []), false);
+    expect(queuedOf(running, late.rowId)).toBe(true);
+    expect(watched.seen.filter((one) => one === "sent")).toHaveLength(2);
+
+    await running.harness.answer(firstAsked, ANSWER);
+    const secondAsked = await theQuestion(running);
+    await running.harness.answer(secondAsked, ANSWER);
+    await until("every turn ended", () => running.ended.length === 4);
+    expect(watched.seen).toEqual([
+      "sent",
+      `ended ${theirs.rowId}`,
+      "sent",
+      `ended ${first.rowId}`,
+      "sent",
+      `ended ${second.rowId}`,
+      "sent",
+      `ended ${late.rowId}`,
+    ]);
+  });
+
+  test("a cancel reaches the host turn, and the message waiting behind it goes afterwards", async () => {
+    const watched = tracker();
+    const running = await open("agent.ts", {
+      log: watched.log,
+      onChange: watched.onChange,
+    });
+    const host = await running.harness.hostTurn(rung("slow"), "slow");
+    const person = await running.harness.prompt(typed("hello", []), false);
+    expect(queuedOf(running, person.rowId)).toBe(true);
+
+    await running.harness.cancel();
+    await until("both turns ended", () => running.ended.length === 2);
+    // THE PRESS IS ABOUT THE TURN THE AGENT HAS, and never about a message it
+    // has not been given: that one goes when the cancelled turn's ending has
+    // been reported, and is answered in its own turn.
+    expect(watched.seen).toEqual([
+      "sent",
+      `ended ${host.rowId}`,
+      "sent",
+      `ended ${person.rowId}`,
+    ]);
+    expect(running.ended.find((one) => one.row === host.rowId)?.outcome).toBe(
+      "cancelled",
+    );
+    expect(running.ended.find((one) => one.row === person.rowId)?.outcome).toBe(
+      "ended",
+    );
+    expect(textOfKind(running, "agent")).toContain("hello back");
+  });
+
+  test("a message that waited behind a host turn is marked queued, and answered once that turn ends", async () => {
+    const running = await open("agent.ts", { leg: steersLeg });
+    await running.harness.hostTurn(rung("ask"), "ask");
+    const askId = await theQuestion(running);
+    const person = await running.harness.prompt(typed("hello", []), false);
+    expect(queuedOf(running, person.rowId)).toBe(true);
+
+    await running.harness.answer(askId, ANSWER);
+    await settled(running, "the message behind the host turn never ended");
+    expect(textOfKind(running, "agent")).toContain("hello back");
+  });
+
+  /** AN AGENT THAT STEERS AND PROMISES NO QUEUE, which is the one it matters
+   *  for: a second ordinary prompt could overwrite the pending turn, so this
+   *  end steers a busy send it was not asked to steer. It must not steer one
+   *  that is not going to the agent at all. */
+  const noQueueLeg: Leg = {
+    ...leg,
+    steering: steersLeg.steering,
+  };
+
+  test("an agent with no queue takes a message during a host turn as an ordinary prompt, not a steer", async () => {
+    const running = await open("agent.ts", { leg: noQueueLeg });
+    expect(running.harness.state().steers).toBe(true);
+    expect(running.harness.state().queues).toBe(false);
+    await running.harness.hostTurn(rung("ask"), "ask");
+    const askId = await theQuestion(running);
+    const person = await running.harness.prompt(typed("hello", []), false);
+    // WAITING, not steered: the words are not going to the agent yet, so there
+    // is no busy send for the agent's queue to lose.
+    expect(queuedOf(running, person.rowId)).toBe(true);
+
+    await running.harness.answer(askId, ANSWER);
+    await settled(running, "the message behind the host turn never ended");
+    expect(textOfKind(running, "agent")).toContain("hello back");
+    // THE FIXTURE'S OWN LIST is the witness: nothing was put into the host
+    // turn.
+    expect(await steeredInto(running)).toEqual([]);
+  });
+
+  test("a steer somebody ASKED for still lands in the host turn", async () => {
+    const running = await open("agent.ts", { leg: noQueueLeg });
+    await running.harness.hostTurn(rung("slow"), "slow");
+    const steer = await running.harness.prompt(
+      typed("not that file", []),
+      true,
+    );
+    // NOT QUEUED: the words are inside the turn the agent is on.
+    expect(queuedOf(running, steer.rowId)).toBe(false);
+    await running.harness.cancel();
+    await settled(running, "the steered-into turn never ended");
+    expect(await steeredInto(running)).toEqual(["not that file"]);
+  });
+
+  test("sendAgain of a refused message waits like a new one while a host turn runs", async () => {
+    const watched = tracker();
+    const running = await open("agent.ts", {
+      log: watched.log,
+      onChange: watched.onChange,
+    });
+    const refused = await running.harness.prompt(typed("fail", []), false);
+    await until("the refused turn ended", () =>
+      running.ended.some((one) => one.row === refused.rowId),
+    );
+    expect(deliveryOf(running, refused.rowId)).toBe("refused");
+
+    const host = await running.harness.hostTurn(rung("ask"), "ask");
+    const askId = await theQuestion(running);
+    await running.harness.sendAgain(refused.rowId, "hello", []);
+    // THE ROW IS THE SAME ONE, and it is waiting here exactly as a new message
+    // would be — the refusal it was marked with is gone, because it is about
+    // to be sent.
+    expect(deliveryOf(running, refused.rowId)).toBeUndefined();
+    expect(queuedOf(running, refused.rowId)).toBe(true);
+
+    await running.harness.answer(askId, ANSWER);
+    await settled(running, "the sent-again message never ended");
+    expect(
+      running.ended
+        .filter((one) => one.row === refused.rowId)
+        .map((one) => one.outcome),
+    ).toEqual(["refused", "ended"]);
+    // THE ORDER IS WHAT MAKES THIS ABOUT THE RULE: the marks alone are the same
+    // on both sides — the agent's queue would have marked it `queued` too — and
+    // what differs is that nothing of it went out until the host turn's ending
+    // had been reported.
+    expect(watched.seen).toEqual([
+      "sent",
+      `ended ${refused.rowId}`,
+      "sent",
+      `ended ${host.rowId}`,
+      "sent",
+      `ended ${refused.rowId}`,
+    ]);
+    expect(textOfKind(running, "agent")).toContain("hello back");
   });
 });
 
@@ -2556,42 +3061,6 @@ describe("a turn the AGENT started — nobody prompted it", () => {
     expect(row.kind === "rung" ? row.queued : "n/a").toBeUndefined();
   }, 20_000);
 
-  /** A CLOCK A TEST MOVES: the watch's minute is fixed, its clock is not. */
-  const movableClock = () => {
-    let now = 0;
-    const due: Array<{ at: number; then: () => void; off: boolean }> = [];
-    const clock: Clock = {
-      now: () => now,
-      after: (ms, then) => {
-        const one = { at: now + ms, then, off: false };
-        due.push(one);
-        return () => {
-          one.off = true;
-        };
-      },
-    };
-    return {
-      clock,
-      armed: () => due.some((one) => !one.off),
-      advance: (ms: number): void => {
-        now += ms;
-        for (const one of due.splice(0)) {
-          if (one.off) continue;
-          if (one.at <= now) one.then();
-          else due.push(one);
-        }
-      },
-    };
-  };
-
-  const until = async (what: string, check: () => boolean): Promise<void> => {
-    const deadline = Date.now() + 10_000;
-    while (!check()) {
-      if (Date.now() > deadline) throw new Error(`timed out: ${what}`);
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-  };
-
   // THE GUARD FOR AN ADAPTER THAT DROPS A PROMPT — the pinned one without
   // kolu's third patch (`--swallows`): taken into the agent's own turn, never
   // answered.
@@ -2640,6 +3109,44 @@ describe("a turn the AGENT started — nobody prompted it", () => {
     );
   }, 20_000);
 
+  test("... and with a turn waiting here behind it, the line says what DOES release it", async () => {
+    // THE NEXT MESSAGE CANNOT RELEASE IT ANY MORE: a message sent while this
+    // one is at the agent waits here behind it, so the line must name the press
+    // that does reach it.
+    const moved = movableClock();
+    const warned: string[] = [];
+    const running = await open("agent.ts", {
+      args: ["--swallows"],
+      clock: moved.clock,
+      log: { ...silent, warn: (_o, m) => warned.push(m ?? "") },
+    });
+    await running.harness.prompt(typed("ownTurnUnsaid", []), false);
+    await settled(running, "the first turn never ended");
+    const { rowId } = await running.harness.prompt(
+      typed("are you there", []),
+      false,
+    );
+    await until("the watch arms", moved.armed);
+    const waiter = await running.harness.hostTurn(rung("hello"), "hello");
+    expect(queuedOf(running, waiter.rowId)).toBe(true);
+
+    moved.advance(60_000);
+    expect(warned).toEqual([
+      "the agent says it is idle and has not answered this prompt",
+    ]);
+    const said = running
+      .rows()
+      .filter((row) => row.kind === "notice" && row.turn === rowId)
+      .map((row) => ("text" in row ? row.text : ""));
+    expect(said).toEqual([
+      "the agent says it is idle, and has not answered this message in 60s — Stop releases it",
+    ]);
+    // ... and nothing was cancelled for the person, or for the turn behind it.
+    expect(running.ended.map((one) => one.row)).not.toContain(rowId);
+    expect(running.ended.map((one) => one.row)).not.toContain(waiter.rowId);
+    expect(queuedOf(running, waiter.rowId)).toBe(true);
+  }, 20_000);
+
   test("a host turn it is idle over is cancelled by this end, once, and its ending says so", async () => {
     const moved = movableClock();
     const warned: string[] = [];
@@ -2675,13 +3182,15 @@ describe("a turn the AGENT started — nobody prompted it", () => {
     expect(warned).toHaveLength(1);
   }, 20_000);
 
-  // `session/cancel` ends EVERY turn in flight: one sent for a stuck host turn
-  // would end a person's message behind it too, cancelled by nobody.
-  test("a host turn it is idle over, with a person's message behind it, is said — and nothing is cancelled", async () => {
+  // A MESSAGE WAITING HERE IS NOT A TURN AT THE AGENT, so the rule that keeps
+  // `session/cancel` from ending somebody else's turn no longer applies: with
+  // only its own turn in flight the host turn is cancelled, `stuck` says what
+  // it carried is owed again, and the message behind it then goes.
+  test("a host turn it is idle over, with a message waiting here, is cancelled — and the message then goes", async () => {
     const moved = movableClock();
     const warned: string[] = [];
     const running = await open("agent.ts", {
-      args: ["--swallows", "--keeps-swallowed"],
+      args: ["--swallows"],
       clock: moved.clock,
       log: { ...silent, warn: (_o, m) => warned.push(m ?? "") },
     });
@@ -2689,7 +3198,51 @@ describe("a turn the AGENT started — nobody prompted it", () => {
     await settled(running, "the first turn never ended");
     const { rowId } = await running.harness.hostTurn(rung("hello"), "hello");
     await until("the watch arms", moved.armed);
-    const behind = await running.harness.prompt(typed("slow", []), false);
+    const behind = await running.harness.prompt(typed("hello", []), false);
+    expect(queuedOf(running, behind.rowId)).toBe(true);
+
+    moved.advance(60_000);
+    expect(warned).toEqual([
+      "the agent says it is idle and has not answered a turn this end started — cancelling it",
+    ]);
+    await settled(
+      running,
+      "the host turn and the message behind it never ended",
+    );
+    expect(running.ended.find((one) => one.row === rowId)).toMatchObject({
+      outcome: "cancelled",
+      stuck: true,
+    });
+    // ... AND THE MESSAGE WENT, in a turn of its own, which is the thing a
+    // cancel sent while it was at the agent would have taken with it.
+    expect(running.ended.find((one) => one.row === behind.rowId)?.outcome).toBe(
+      "ended",
+    );
+    expect(textOfKind(running, "agent")).toContain("hello back");
+    moved.advance(120_000);
+    expect(warned).toHaveLength(1);
+  }, 20_000);
+
+  // ... AND TWO TURNS OF KOLU'S OWN ARE STILL TWO TURNS AT THE AGENT: a cancel
+  // ends every one of them, so the guard says and watches instead, exactly as
+  // it did before a message of a person's could wait here.
+  test("two host turns at the agent are said, and only watched — never cancelled", async () => {
+    const moved = movableClock();
+    const watched = tracker();
+    const warned: string[] = [];
+    const running = await open("agent.ts", {
+      args: ["--swallows", "--keeps-swallowed"],
+      clock: moved.clock,
+      log: { ...watched.log, warn: (_o, m) => warned.push(m ?? "") },
+    });
+    await running.harness.prompt(typed("ownTurnUnsaid", []), false);
+    await settled(running, "the first turn never ended");
+    const { rowId } = await running.harness.hostTurn(rung("hello"), "hello");
+    await until("the watch arms", moved.armed);
+    // A SECOND ONE, held open by the fixture, and AT THE AGENT with the first:
+    // the same opener, so its prompt goes on the wire like any other.
+    const also = await running.harness.hostTurn(rung("slow"), "slow");
+    expect(watched.seen.filter((one) => one === "sent")).toHaveLength(3);
 
     moved.advance(60_000);
     expect(warned).toEqual([
@@ -2705,40 +3258,24 @@ describe("a turn the AGENT started — nobody prompted it", () => {
     moved.advance(120_000);
     expect(warned).toHaveLength(1);
     expect(running.ended.find((one) => one.row === rowId)).toBeUndefined();
-    // The next message lets the person's go (the fixture's `slow`); a cancel
-    // sent before it would already have ended it `cancelled`.
-    await running.harness.prompt(typed("hi", []), false);
-    await until("the person's message ends", () =>
-      running.ended.some((one) => one.row === behind.rowId),
+    // ... AND NEITHER TURN WAS CANCELLED YET: the first prompt's own turn ended
+    // (the fixture answered it), and nothing else did.
+    expect(running.ended.map((one) => one.row)).not.toContain(also.rowId);
+    expect(running.ended.filter((one) => one.outcome === "cancelled")).toEqual(
+      [],
     );
-    expect(running.ended.find((one) => one.row === behind.rowId)?.outcome).toBe(
-      "ended",
-    );
-  }, 20_000);
 
-  // ... and SAYING it is not dealing with it: once the messages behind it have
-  // ended and it is the only turn in flight, the same host turn is cancelled.
-  test("a host turn that was only said, because a message was behind it, is cancelled once it is the only turn in flight", async () => {
-    const moved = movableClock();
-    const warned: string[] = [];
-    const running = await open("agent.ts", {
-      args: ["--swallows", "--keeps-swallowed"],
-      clock: moved.clock,
-      log: { ...silent, warn: (_o, m) => warned.push(m ?? "") },
-    });
-    await running.harness.prompt(typed("ownTurnUnsaid", []), false);
-    await settled(running, "the first turn never ended");
-    const { rowId } = await running.harness.hostTurn(rung("hello"), "hello");
-    await until("the watch arms", moved.armed);
-    const behind = await running.harness.prompt(typed("slow", []), false);
-    moved.advance(60_000);
-    const hi = await running.harness.prompt(typed("hi", []), false);
-    await until("both of the person's messages end", () =>
-      [behind.rowId, hi.rowId].every((row) =>
-        running.ended.some((one) => one.row === row),
-      ),
+    // THE SECOND HALF: once the turn beside it has ended, the stuck one is the
+    // only turn AT THE AGENT, and the same minute then cancels it — the rule
+    // the test this replaced also held. A third prompt of kolu's own is what
+    // ends the held one, as the fixture's `slow` turn always ends.
+    const third = await running.harness.hostTurn(rung("hello"), "hello");
+    await until("the held turn ended", () =>
+      running.ended.some((one) => one.row === also.rowId),
     );
-    // The host turn is now the ONLY turn in flight, and the agent says idle.
+    await until("the third turn ended", () =>
+      running.ended.some((one) => one.row === third.rowId),
+    );
     await until("the watch arms again", moved.armed);
     moved.advance(60_000);
     await settled(running, "the stuck host turn was never ended");
@@ -2767,6 +3304,101 @@ describe("a turn the AGENT started — nobody prompted it", () => {
     ]);
     moved.advance(10 * 60_000);
     expect(warned).toHaveLength(1);
+  }, 20_000);
+});
+
+// A MESSAGE THAT WAITED HERE NEVER WENT, so there is nobody to tell it what
+// became of it: the turn it would have been is the CONVERSATION's, and the row
+// is still the person's to send again — unless the product clears, in which
+// case the row goes with the rest.
+describe("a message waiting here when the conversation ends", () => {
+  /** A HOST TURN AT THE AGENT that the fixture will never answer: its own turn
+   *  takes the prompt in and answers it to nobody (`--swallows`). No question
+   *  is left on screen, and no timer is involved. */
+  const held = async (running: Running): Promise<string> => {
+    await running.harness.prompt(typed("ownTurnUnsaid", []), false);
+    await settled(running, "the first turn never ended");
+    const { rowId } = await running.harness.hostTurn(rung("hello"), "hello");
+    return rowId;
+  };
+
+  test("a new session marks it refused, says so once, and keeps the words to send again", async () => {
+    const running = await open("agent.ts", { args: ["--swallows"] });
+    await held(running);
+    const person = await running.harness.prompt(typed("hello", []), false);
+    expect(queuedOf(running, person.rowId)).toBe(true);
+
+    await running.harness.newSession();
+    // THE MARK IS THE REFUSAL one — the words certainly never reached the
+    // agent — and the wait comes off with it.
+    expect(deliveryOf(running, person.rowId)).toBe("refused");
+    expect(queuedOf(running, person.rowId)).toBe(false);
+    const said = "the conversation ended, so 1 message was not sent";
+    expect(textOfKind(running, "notice")).toContain(said);
+    expect(running.ended.find((one) => one.row === person.rowId)).toMatchObject(
+      {
+        outcome: "refused",
+        why: said,
+      },
+    );
+
+    // ... AND IT IS STILL THEIRS TO SEND.
+    await running.harness.sendAgain(person.rowId, "hello", []);
+    await settled(running, "the message sent again never ended");
+    expect(
+      running.ended
+        .filter((one) => one.row === person.rowId)
+        .map((one) => one.outcome),
+    ).toEqual(["refused", "ended"]);
+    expect(textOfKind(running, "agent")).toContain("hello back");
+  }, 20_000);
+
+  test("an agent that dies marks it the same way", async () => {
+    const running = await open("agent.ts");
+    // A TURN THAT SPEAKS AND THEN FALLS OVER: the words reached the person, so
+    // the message they answered is not retried — but the one waiting here never
+    // went at all.
+    await running.harness.hostTurn(rung("speakThenDie"), "speakThenDie");
+    const person = await running.harness.prompt(typed("hello", []), false);
+    expect(queuedOf(running, person.rowId)).toBe(true);
+    await dead(running);
+
+    await until("the message behind it was settled", () =>
+      running.ended.some((one) => one.row === person.rowId),
+    );
+    expect(deliveryOf(running, person.rowId)).toBe("refused");
+    expect(queuedOf(running, person.rowId)).toBe(false);
+    // NOT AT WORK ANY MORE, either: the row stopped saying queued with the last
+    // turn of the conversation.
+    expect(running.harness.state().busySince).toBe(null);
+    // A REFUSAL, and ONE OF TWO SENTENCES — both true of this path: the prompt
+    // is rejected before the agent's exit is reported (measured on this
+    // client), so the ending that settles the message is the turn's own —
+    // unless the exit won the race, and then it is the conversation's.
+    expect(running.ended.find((one) => one.row === person.rowId)?.outcome).toBe(
+      "refused",
+    );
+    expect(running.ended.find((one) => one.row === person.rowId)?.why).toMatch(
+      /^the (conversation ended|turn ahead of it came back with nothing), so 1 message was not sent$/,
+    );
+  }, 20_000);
+
+  test("... and a product that CLEARS loses the row with the rest", async () => {
+    const running = await open("agent.ts", {
+      args: ["--swallows"],
+      whenNewSession: "clear",
+    });
+    await held(running);
+    const person = await running.harness.prompt(typed("hello", []), false);
+    expect(queuedOf(running, person.rowId)).toBe(true);
+
+    await running.harness.newSession();
+    // THE ROWS ARE THE CONVERSATION'S for a product whose panel is the only
+    // copy: a refusal on a row that is about to be deleted is a mark nobody
+    // will ever see.
+    expect(
+      running.rows().find((one) => one.id === person.rowId),
+    ).toBeUndefined();
   }, 20_000);
 });
 
@@ -2836,7 +3468,7 @@ describe("the standing prompt around a compaction", () => {
   });
 
   test("with no `compacts`, a compaction it did not ride still sends the rules with the next message", async () => {
-    // What a product that sets no compaction point gets (kolu's Model limit):
+    // What a product that sets no compaction point gets:
     // the reports are on, kolu cannot say when the agent will compact, and
     // after any completed compaction the next message is taught.
     const running = await open("agent.ts", {});

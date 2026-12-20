@@ -60,16 +60,35 @@ export interface SurfaceDispatch {
  *  `createLiveSignal` (where it used to be a `restartCloseCode` option). */
 export type WireStatus = "connecting" | "open" | "closed" | "retired";
 
+/** How a {@link WatchableWire.trySecondConnection} attempt ended.
+ *
+ *  - `"spoke"`: the first connection delivered a frame while the second was
+ *    being tried — it was slow, not dead. It is kept; the second is closed.
+ *  - `"replaced"`: the second connection was ANSWERED while the first stayed
+ *    silent — the first is dead. It is severed exactly as `forceReconnect`
+ *    severs it, and the link redials on its ordinary schedule.
+ *  - `"ended"`: the first connection ended some other way first (its own
+ *    close, its keep-alive, a caller's `forceReconnect`, `dispose`). The
+ *    second is closed; nothing else is done. */
+export type SecondConnectionVerdict = "spoke" | "replaced" | "ended";
+
 /** The observability + recovery affordances `createLiveSignal`'s half-open
  *  watchdog needs from a wire transport (review #4): Effect's socket layers
  *  expose none of these to callers, so the websocket link wraps its transport
- *  in this shape. `forceReconnect` is the watchdog's recovery action — it
- *  interrupts the protocol fiber so the link re-dials (re-evaluating its URL
- *  thunk: the pid-echo contract, review #6c). */
+ *  in this shape. */
 export interface WatchableWire {
   readonly status: () => WireStatus;
   readonly onStatus: (cb: (s: WireStatus) => void) => () => void;
+  /** Sever the current connection so the link re-dials (re-evaluating its URL
+   *  thunk: the pid-echo contract, review #6c). A caller's own decision — the
+   *  watchdog never calls it. */
   readonly forceReconnect: () => void;
+  /** What a watchdog does when a probe goes unanswered: try a second
+   *  connection before dropping the first, because a tab has no other way to
+   *  tell a dead connection from a slow server. Never rejects. One attempt at a
+   *  time: a call while one is out returns the same promise. See
+   *  {@link SecondConnectionVerdict}. */
+  readonly trySecondConnection: () => Promise<SecondConnectionVerdict>;
 }
 
 /** What a WIRE link factory hands back: the dispatch AND the watchable transport
