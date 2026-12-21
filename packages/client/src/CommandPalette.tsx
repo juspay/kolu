@@ -851,13 +851,26 @@ const CommandPalette: Component<{
    *  (auto-expanded). At root with a non-empty query, nested command
    *  leaves are included so "Search everything" finds Debug leaves.
    *
+   *  HELD WHILE SHUT, like `commandTree` and `currentSelection` above, and
+   *  for the same reason: a shut palette ranks nothing. The frozen tree alone
+   *  does not see to that. A shut palette keeps its query, and a root search
+   *  flattens the tree by calling every group's `children()` — functions
+   *  that read live state themselves (recent repositories, hosts, the active
+   *  terminal's theme), past the frozen tree. Each move of that state
+   *  flattened and ranked the whole tree again for a list nobody is looking
+   *  at. Opening is a change to `props.open`, so the first open frame ranks
+   *  afresh.
+   *
    *  THE SAME ITEMS IN THE SAME ORDER ARE THE SAME LIST. Every run builds a
    *  new array, and the ranker hands back the very items it was given, so a
-   *  run that changed nothing — the active tile moved and the ranking came
-   *  out as it was — holds the same members. The gate keeps that from
-   *  reaching `displayed`, `keyedDisplay` and every row. */
+   *  run that changed nothing — the active tile moved under an open palette
+   *  and the ranking came out as it was — holds the same members. The gate
+   *  keeps that from reaching `displayed`, `keyedDisplay` and every row. */
   const filtered = createMemo(
-    (): (PaletteCommand | PaletteLabel)[] => {
+    (
+      prev?: (PaletteCommand | PaletteLabel)[],
+    ): (PaletteCommand | PaletteLabel)[] => {
+      if (!props.open && prev !== undefined) return prev;
       let items = partitioned().interactive;
       if (mode().kind !== "filter") {
         // Value mode doesn't search — preserve registration order with a
