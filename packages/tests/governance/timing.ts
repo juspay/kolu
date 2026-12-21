@@ -17,7 +17,13 @@ interface Envelope {
     name: string;
     location?: { line?: number };
   };
-  testCase?: { id: string; pickleId: string };
+  testCase?: {
+    id: string;
+    pickleId: string;
+    /** A test step carrying a `hookId` is a Before/After hook; the rest are
+     *  the scenario's own steps. */
+    testSteps?: Array<{ id: string; hookId?: string }>;
+  };
   testCaseStarted?: {
     id: string;
     testCaseId: string;
@@ -26,6 +32,7 @@ interface Envelope {
   };
   testStepFinished?: {
     testCaseStartedId: string;
+    testStepId: string;
     testStepResult?: { status?: string; duration?: Duration };
   };
   testCaseFinished?: {
@@ -45,7 +52,13 @@ export interface AttemptTiming {
   status: string;
   willBeRetried: boolean;
   durationMs: number;
+  /** Every test step of the attempt: `hookDurationMs` +
+   *  `scenarioStepDurationMs`. */
   stepDurationMs: number;
+  /** The attempt's Before/After hooks. */
+  hookDurationMs: number;
+  /** The attempt's Gherkin steps. */
+  scenarioStepDurationMs: number;
 }
 
 export interface TimingReport {
@@ -59,6 +72,10 @@ export interface TimingReport {
     retries: number;
     finalAttemptDurationMs: number;
     allAttemptDurationMs: number;
+    /** Hook time and Gherkin-step time over every attempt. Worker time, not
+     *  wall time: parallel workers add up. */
+    hookDurationMs: number;
+    scenarioStepDurationMs: number;
   };
   features: Array<{
     feature: string;
@@ -135,8 +152,25 @@ export function reduceMessages(
     if (!testCase) throw new Error(`missing testCase ${start.testCaseId}`);
     const pickle = pickles.get(testCase.pickleId);
     if (!pickle) throw new Error(`missing pickle ${testCase.pickleId}`);
-    const results = (steps.get(start.id) ?? []).flatMap((step) =>
+    const finishedSteps = steps.get(start.id) ?? [];
+    const results = finishedSteps.flatMap((step) =>
       step.testStepResult ? [step.testStepResult] : [],
+    );
+    const hookSteps = new Set(
+      (testCase.testSteps ?? []).flatMap((step) =>
+        step.hookId === undefined ? [] : [step.id],
+      ),
+    );
+    const stepDurationMs = results.reduce(
+      (total, result) => total + milliseconds(result.duration),
+      0,
+    );
+    const hookDurationMs = finishedSteps.reduce(
+      (total, step) =>
+        hookSteps.has(step.testStepId)
+          ? total + milliseconds(step.testStepResult?.duration)
+          : total,
+      0,
     );
     return [
       {
@@ -152,10 +186,9 @@ export function reduceMessages(
           0,
           milliseconds(finished.timestamp) - milliseconds(start.timestamp),
         ),
-        stepDurationMs: results.reduce(
-          (total, result) => total + milliseconds(result.duration),
-          0,
-        ),
+        stepDurationMs,
+        hookDurationMs,
+        scenarioStepDurationMs: stepDurationMs - hookDurationMs,
       },
     ];
   });
@@ -187,6 +220,14 @@ export function reduceMessages(
         (total, attempt) => total + attempt.durationMs,
         0,
       ),
+      hookDurationMs: attempts.reduce(
+        (total, attempt) => total + attempt.hookDurationMs,
+        0,
+      ),
+      scenarioStepDurationMs: attempts.reduce(
+        (total, attempt) => total + attempt.scenarioStepDurationMs,
+        0,
+      ),
     },
     features: featureNames.map((feature) => {
       const featureAttempts = attempts.filter(
@@ -210,6 +251,38 @@ export function reduceMessages(
       };
     }),
   };
+}
+
+/** The `count` slowest final attempts, slowest first (ties: feature, then
+ *  scenario, so the list is the same on every read of one report). */
+export function slowestFinalAttempts(
+  report: TimingReport,
+  count: number,
+): AttemptTiming[] {
+  return report.attempts
+    .filter((attempt) => !attempt.willBeRetried)
+    .sort(
+      (a, b) =>
+        b.durationMs - a.durationMs ||
+        a.feature.localeCompare(b.feature) ||
+        a.scenario.localeCompare(b.scenario),
+    )
+    .slice(0, count);
+}
+
+/** The `count` features with the largest final-attempt total, largest first
+ *  (ties: feature path). */
+export function largestFeatures(
+  report: TimingReport,
+  count: number,
+): TimingReport["features"] {
+  return [...report.features]
+    .sort(
+      (a, b) =>
+        b.finalAttemptDurationMs - a.finalAttemptDurationMs ||
+        a.feature.localeCompare(b.feature),
+    )
+    .slice(0, count);
 }
 
 export function reduceMessageFile(input: string, output: string): TimingReport {

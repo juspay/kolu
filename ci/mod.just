@@ -328,8 +328,11 @@ agent-published: install nix
 e2e: install nix
     #!/usr/bin/env bash
     set -euo pipefail
+    dev_build_start="$(date +%s)"
     export KOLU_SERVER="$(nix build .#koluBin-solid-dev --no-link --print-out-paths)/bin/kolu"
     export KOLU_SERVER_NEXT_BUILD="$(nix build .#koluBin-solid-dev-next-padi-build --no-link --print-out-paths)/bin/kolu"
+    # What the lane's two dev-mode builds cost this slice, in its own log.
+    echo "e2e: dev-build=$(( $(date +%s) - dev_build_start ))s"
     # The harness turns the console check on from what the server SERVES
     # (`/solid-dev.json`, shipped by the dev-mode dist). This flag is this
     # lane's assertion that it must be there: a run handed a production server

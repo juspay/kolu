@@ -708,6 +708,7 @@ test: install
     # docs/ci-e2e-macos-ralph-report.md.
     cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
     cap=8; [ "$(uname)" = Darwin ] && cap=6
+    build_start="$(date +%s)"
     KOLU_SERVER="${KOLU_SERVER:-$(nix build .#koluBin --no-link --print-out-paths)/bin/kolu}"
     # THE DEPLOY'S SECOND BUILD: `.#koluBin` again, evaluated from the same flake
     # source and commit string, with a different padi build id
@@ -718,6 +719,9 @@ test: install
     # padi as a real deploy's does (packages/tests/support/hooks.ts,
     # `deployKoluServer`).
     KOLU_SERVER_NEXT_BUILD="${KOLU_SERVER_NEXT_BUILD:-$(nix build .#koluBin-next-padi-build --no-link --print-out-paths)/bin/kolu}"
+    # This recipe's own two builds (near 0 when the caller handed both servers
+    # in, as `ci::e2e` does — that lane prints its own `e2e: dev-build=`).
+    echo "e2e: build=$(( $(date +%s) - build_start ))s"
     cd packages/tests
     # Serialize the cucumber phase across CI runs sharing this host. odu fans
     # each PR's pipeline out independently, so several PRs' e2e lanes land on
@@ -729,6 +733,7 @@ test: install
     # so the lock is stolen rather than waited on. After max-wait we proceed
     # unlocked — degraded mode is exactly today's behavior, never a deadlock.
     # KOLU_E2E_LOCK=0 opts out (e.g. deliberate side-by-side local runs).
+    lock_start="$(date +%s)"
     if [ "${KOLU_E2E_LOCK:-1}" != 0 ]; then
         # `lock` is what cleanup() rms — assign it ONLY after mkdir succeeds.
         # A waiter that set lock=path then died on `sleep 15` used to delete
@@ -755,6 +760,8 @@ test: install
             sleep 15
         done
     fi
+    # Always printed, 0 when nothing held the lock (or the lock is opted out).
+    echo "e2e-lock: waited $(( $(date +%s) - lock_start ))s"
     # Each shard of a sharded `ci::e2e` is its own box with its own lease, so
     # this stays a per-host decision: the odu venue pool leases each CI host
     # exclusively, so external load is not an input to capacity. Size
@@ -776,6 +783,10 @@ test: install
     # very "two recipes shelling out to pnpm install race and corrupt each
     # other's node_modules" hazard ci/mod.just documents. CI invokes this recipe
     # with `just --no-deps test` so even the `install` dep can't race the unit lane.
+    #
+    # The wall-clock second cucumber starts at, so a run record's node times
+    # can be read against it.
+    echo "e2e: cucumber-start epoch=$(date +%s)"
     KOLU_SERVER="$KOLU_SERVER" KOLU_SERVER_NEXT_BUILD="$KOLU_SERVER_NEXT_BUILD" \
         CUCUMBER_PARALLEL="$par" {{ nix_shell_e2e }} pnpm test
 
