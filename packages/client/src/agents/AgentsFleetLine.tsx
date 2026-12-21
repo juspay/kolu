@@ -20,7 +20,7 @@ import {
   openHostDiagnostics,
   releaseHostDiagnosticsAnchor,
 } from "../host/useHostDiagnosticsOpen";
-import { refWithLeave } from "../ui/refWithRelease";
+import { refOnSettled } from "../ui/refWithRelease";
 
 /** One group's dot colour, by its tone. */
 const DOT: Record<AgentFleetGroup<never>["tone"], string> = {
@@ -66,12 +66,11 @@ const AgentsFleetLine: Component<{
               </Show>
               <For each={group().hosts} keyed={(h) => encodeHostKey(h.host)}>
                 {(host, at) => {
-                  // The row's own owner takes back the button it handed to
-                  // the details panel when the row goes (the cleanup its
-                  // settled step returns).
-                  const anchorRef = refWithLeave<HTMLElement>(
-                    () => {},
-                    releaseHostDiagnosticsAnchor,
+                  // A click on this button hands it to the details panel; the
+                  // undo of the row's settled step takes it back when the row
+                  // goes.
+                  const anchorRef = refOnSettled<HTMLElement>(
+                    (el) => () => releaseHostDiagnosticsAnchor(el),
                   );
                   return (
                     <>

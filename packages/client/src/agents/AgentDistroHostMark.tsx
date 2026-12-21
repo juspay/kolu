@@ -22,7 +22,7 @@ import {
   openHostDiagnostics,
   releaseHostDiagnosticsAnchor,
 } from "../host/useHostDiagnosticsOpen";
-import { refWithLeave } from "../ui/refWithRelease";
+import { refOnSettled } from "../ui/refWithRelease";
 import Tip from "../ui/Tip";
 import AgentDistroLogo from "@kolu/agent-distro/solid";
 import { type AgentMark, agentMarkLabel } from "@kolu/agent-distro/status";
@@ -87,15 +87,13 @@ const AgentDistroHostMark: Component<{
   /** The button the details panel hangs off. `box()` runs in the owner of the
    *  `<Show>` branch that renders it, so the anchor is taken back when THAT
    *  button goes — the mark emptying to `none` closes a panel floating
-   *  against it, rather than leaving it against a detached node. The ref only
-   *  records the element (the click hands it over); a ref callback may
-   *  register no cleanup of its own, and taking the anchor back writes the
-   *  panel's state, hence `refWithLeave`: the branch's settled step returns
-   *  the give-back. */
+   *  against it, rather than leaving it against a detached node. Only a click
+   *  on the button hands it to the panel; taking it back writes the panel's
+   *  state, so it is the undo the branch's settled step returns
+   *  (`refOnSettled`), never an `onCleanup`. */
   const box = () => {
-    const anchorRef = refWithLeave<HTMLButtonElement>(
-      () => {},
-      releaseHostDiagnosticsAnchor,
+    const anchorRef = refOnSettled<HTMLButtonElement>(
+      (el) => () => releaseHostDiagnosticsAnchor(el),
     );
     return (
       <button

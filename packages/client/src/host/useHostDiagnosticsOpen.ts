@@ -23,7 +23,9 @@
  *  remounting it (`useAnchoredPopover` repositions when `triggerRef()`
  *  changes), and an element that unmounts while the panel is open closes it
  *  rather than leaving it anchored to a detached node — its opener says so
- *  through {@link releaseHostDiagnosticsAnchor}.
+ *  through {@link releaseHostDiagnosticsAnchor}. An anchor is only ever
+ *  handed over by a click on it, and the opener's settled step is what takes
+ *  it back (the undo that step returns).
  *
  *  Singleton pattern (per `dev/skills/kolu-client/SKILL.md` — state per domain): the
  *  signals are created once at module scope; every consumer imports the same

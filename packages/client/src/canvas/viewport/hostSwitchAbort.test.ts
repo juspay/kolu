@@ -103,19 +103,18 @@ describe("host-switch camera isolation", () => {
       camA = createCamera();
       camB = createCamera();
       const viewport = useCanvasViewport();
-      // The measuring and the attach's release are the owner's (a ref
-      // callback may neither create a primitive nor register a cleanup), so
-      // this root holds both — disposal detaches the container. The release
-      // writes the viewport's signals, so it is the cleanup the settled step
-      // returns, as `refWithLeave` does in production.
+      // The measuring is the owner's (a ref callback may neither create a
+      // primitive nor register a cleanup). The attach and its release write
+      // the viewport's signals, so both are the owner's settled step and the
+      // undo it returns, as `refOnSettled` does in production — disposal
+      // detaches the container.
       createContainerSizeObserver();
       onSettled(() => {
+        viewport.setContainerRef(el, NO_GESTURES);
         return () => viewport.releaseContainer(el);
       });
     });
-    // The attach itself is what the ref does: from outside the owner's body,
-    // which is where its signal write belongs.
-    useCanvasViewport().setContainerRef(el, NO_GESTURES);
+    flush();
     return { camA, camB, viewport: useCanvasViewport(), dispose };
   }
 

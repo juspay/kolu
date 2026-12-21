@@ -13,7 +13,7 @@ vi.mock("../../hostScope/hostScopes", () => ({
   }),
 }));
 vi.mock("./gestures", () => ({ installGestures: () => () => {} }));
-import { refWithLeave } from "../../ui/refWithRelease";
+import { refOnSettled } from "../../ui/refWithRelease";
 import {
   createContainerSizeObserver,
   useCanvasViewport,
@@ -47,22 +47,20 @@ it("waits for laid-out dimensions, uses them for centering and zoom, and release
   document.body.append(host);
   const viewport = useCanvasViewport();
   const dispose = render(() => {
-    // The attach lives in a ref callback, which may neither create a
-    // primitive nor register a cleanup, so the measuring and the release are
-    // both the component's own owner's — exactly the pairing `TerminalCanvas`
-    // uses: `refWithLeave`, whose release is the cleanup the settled step
-    // returns.
+    // The measuring is the component's own owner's (a ref callback may
+    // neither create a primitive nor register a cleanup), and the attach is
+    // exactly the pairing `TerminalCanvas` uses: `refOnSettled`, which
+    // attaches once the owner has settled and releases in that step's undo.
     createContainerSizeObserver();
     return (
       <div
-        ref={refWithLeave<HTMLDivElement>(
-          (el) =>
-            viewport.setContainerRef(el, {
-              wheelTargetScrollsItself: () => false,
-              covered: () => false,
-            }),
-          (el) => viewport.releaseContainer(el),
-        )}
+        ref={refOnSettled<HTMLDivElement>((el) => {
+          viewport.setContainerRef(el, {
+            wheelTargetScrollsItself: () => false,
+            covered: () => false,
+          });
+          return () => viewport.releaseContainer(el);
+        })}
       />
     );
   }, host);

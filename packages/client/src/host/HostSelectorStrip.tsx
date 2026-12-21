@@ -81,7 +81,7 @@ import { AttentionTriplet } from "@kolu/solid-statepip";
 import { hostMarks } from "../attention/attentionMarks";
 import { jumpToAsking } from "../attention/attentionNav";
 import DocLink from "../ui/DocLink";
-import { refWithLeave } from "../ui/refWithRelease";
+import { refOnSettled } from "../ui/refWithRelease";
 import { surface } from "../ui/Surface";
 import { forwardsForHost } from "../forwards/useForwards";
 import { type AnchorSide, useAnchoredPopover } from "../ui/useAnchoredPopover";
@@ -225,16 +225,21 @@ const HostChip: Component<{
     },
     { capture: true },
   );
-  // This chip owns the element it hands the panel: when it unmounts (overflow
-  // fit, the `md` row going away) the chip's settled step hands it back, so
-  // the panel does not stay floating against a detached node.
-  const chipRef = refWithLeave<HTMLDivElement>((el) => {
+  // The details panel hangs off this chip only through a click on its pip.
+  // When the chip unmounts (overflow fit, the `md` row going away) the undo
+  // of its settled step takes the panel back, so the panel does not stay
+  // floating against a detached node.
+  const anchorRef = refOnSettled<HTMLDivElement>(
+    (el) => () => releaseHostDiagnosticsAnchor(el),
+  );
+  const chipRef = (el: HTMLDivElement) => {
     setChipEl(el);
     // A re-orderable chip is the sortable AND its own drag handle: a
     // press anywhere on it picks it up. The pinned chip has no sortable.
     props.drag?.ref(el);
     props.drag?.handleRef(el);
-  }, releaseHostDiagnosticsAnchor);
+    anchorRef(el);
+  };
 
   // UNIFORM SHAPE: measurable SIZE never depends on `isActive()` — only
   // border/bg/text COLOR, and the drag transform is a translate, so a chip keeps
@@ -751,8 +756,8 @@ const HostSelectorStrip: Component = () => {
   // variable is read once as `undefined` and never revisited, so the row is
   // never observed, its width stays 0, the budget below goes negative and
   // every host but the active one folds into "⋯ +N" however much room the
-  // strip has. Writing the element from the `ref` re-runs the compute the
-  // frame it lands.
+  // strip has. A twin entering `measureEls` below in its settled step re-runs
+  // that list's compute in the next round of the same flush.
   const [containerEl, setContainerEl] = createSignal<HTMLDivElement>();
   const [containerWidth, setContainerWidth] = createSignal(0);
   createResizeObserver(containerEl, (rect) => setContainerWidth(rect.width));
@@ -761,8 +766,8 @@ const HostSelectorStrip: Component = () => {
   // The twins the observer holds are ONE list in ONE signal, not a store
   // keyed by host: `createResizeObserver` reads its target inside an effect's
   // compute, so a store read per host made that effect's source count the
-  // pool's size — wide for a large pool (`WIDE_SCOPE_DEPS`). Each twin joins
-  // and leaves the list from its own ref.
+  // pool's size — wide for a large pool (`WIDE_SCOPE_DEPS`). Each twin enters
+  // the list in its item's settled step and leaves in that step's undo.
   const [measureEls, setMeasureEls] = createSignal<readonly HTMLDivElement[]>(
     [],
   );
@@ -941,14 +946,13 @@ const HostSelectorStrip: Component = () => {
         <For each={hostKeys()}>
           {(host) => {
             const key = encodeHostKey(host);
-            // This twin joins the observed list on its ref and leaves it when
-            // the item's render owner goes (the cleanup its settled step
-            // returns), so a departed host leaves no element for the
-            // measuring observer to hold.
-            const measureRef = refWithLeave<HTMLDivElement>(
-              (el) => setMeasureEls((els) => [...els, el]),
-              (el) => setMeasureEls((els) => els.filter((x) => x !== el)),
-            );
+            // This twin enters the observed list once its item has settled
+            // and leaves it in the undo that step returns, so a departed host
+            // leaves no element for the measuring observer to hold.
+            const measureRef = refOnSettled<HTMLDivElement>((el) => {
+              setMeasureEls((els) => [...els, el]);
+              return () => setMeasureEls((els) => els.filter((x) => x !== el));
+            });
             return (
               <div ref={measureRef} data-host-key={key} class="shrink-0">
                 <div class="group -mb-px flex items-center shrink-0 text-xs">

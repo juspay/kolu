@@ -34,7 +34,7 @@ import { useStaleCheck } from "../terminal/staleness";
 import { useTerminalStore } from "../terminal/useTerminalStore";
 import { sameTileContent, type TileId } from "../tile/tileContent";
 import { useTileStore } from "../tile/useTileStore";
-import { refWithLeave } from "../ui/refWithRelease";
+import { refOnSettled } from "../ui/refWithRelease";
 import { useShown } from "../ui/shown";
 import { foldEach } from "@kolu/surface/solid";
 import CanvasMinimap from "./CanvasMinimap";
@@ -171,22 +171,20 @@ const TerminalCanvas: Component<{
   // Flush on canvas unmount so a mobile↔desktop remount never inherits a
   // stale entry whose echo arrived while the canvas was gone. `clear()` writes
   // the module's store, so it is the cleanup the settled step returns, never
-  // an `onCleanup` (see `refWithLeave`'s contract for the one case a cleanup
-  // returned from `onSettled` does not run: a canvas that never settled).
+  // an `onCleanup`.
   onSettled(() => {
     return () => pendingLayouts.clear();
   });
 
-  // The viewport's container is attached from the canvas div's `ref` below;
-  // this component's owner measures it, and its settled step hands it back.
-  const containerRef = refWithLeave<HTMLDivElement>(
-    (el) =>
-      viewport.setContainerRef(el, {
-        wheelTargetScrollsItself: isWheelTargetTerminal,
-        covered: () => posture.layout() !== "tiled",
-      }),
-    (el) => viewport.releaseContainer(el),
-  );
+  // The canvas div below enters the viewport as its container once this
+  // component has settled, and the undo of that step hands it back.
+  const containerRef = refOnSettled<HTMLDivElement>((el) => {
+    viewport.setContainerRef(el, {
+      wheelTargetScrollsItself: isWheelTargetTerminal,
+      covered: () => posture.layout() !== "tiled",
+    });
+    return () => viewport.releaseContainer(el);
+  });
   createContainerSizeObserver();
 
   /** The tile's layout as the SERVER knows it, with a standing local gesture

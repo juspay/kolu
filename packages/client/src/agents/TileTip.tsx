@@ -35,7 +35,7 @@ import { useTerminalCrud } from "../terminal/useTerminalCrud";
 import { useTerminalStore } from "../terminal/useTerminalStore";
 import { ChevronDownIcon, ChevronUpIcon } from "../ui/Icons";
 import { OptionMenu } from "../ui/OptionMenu";
-import { refWithLeave, refWithRelease } from "../ui/refWithRelease";
+import { refOnSettled, refWithRelease } from "../ui/refWithRelease";
 import Tooltip from "../ui/Tip";
 import { chipsThatFit } from "./chipFit";
 import { PLUGIN_SKILLS } from "./pluginSkills";
@@ -312,7 +312,9 @@ const ChipRow: Component<{
   // is still executing — before the returned JSX assigns any `ref`. A plain
   // variable is read once as `undefined` and never revisited, so the element
   // is never observed and a tile that narrows keeps showing chips that no
-  // longer fit.
+  // longer fit. The chip twins enter their list in each item's settled step;
+  // that write re-runs the observer's compute in the next round of the same
+  // flush.
   const [row, setRow] = createSignal<HTMLDivElement>();
   const [rowWidth, setRowWidth] = createSignal<number>();
   createResizeObserver(row, (rect) => setRowWidth(rect.width));
@@ -430,14 +432,13 @@ const ChipRow: Component<{
       >
         <For each={props.chips}>
           {(chip) => {
-            // The twin joins the observed list on its ref and leaves it when
-            // the item's render owner goes (the cleanup its settled step
-            // returns), so a departed chip leaves no element for the
-            // measuring observer to hold.
-            const twinRef = refWithLeave<HTMLSpanElement>(
-              (el) => setTwins((els) => [...els, el]),
-              (el) => setTwins((els) => els.filter((held) => held !== el)),
-            );
+            // The twin enters the observed list once its item has settled and
+            // leaves it in the undo that step returns, so a departed chip
+            // leaves no element for the measuring observer to hold.
+            const twinRef = refOnSettled<HTMLSpanElement>((el) => {
+              setTwins((els) => [...els, el]);
+              return () => setTwins((els) => els.filter((held) => held !== el));
+            });
             return (
               <span ref={twinRef} data-chip-label={chip.label} class={CHIP}>
                 {chip.label}

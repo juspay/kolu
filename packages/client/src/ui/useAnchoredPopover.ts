@@ -204,11 +204,11 @@ export function useAnchoredPopover(
   /** The panel has gone (its `<Show>` closed): drop it, so a closed popover
    *  holds no detached subtree and the dismiss test below has nothing stale
    *  to ask. The caller owns the ref, so the caller owns this too — and it
-   *  must stay the caller's: `refWithLeave` belongs at the JSX site, whose
-   *  owner is the `<Show>`, and this runs as the cleanup that owner's settled
-   *  step returns. Moved inside the hook, it would run on the COMPONENT's
-   *  teardown instead of the close, and a closed popover would hold the
-   *  detached subtree for the life of its trigger. */
+   *  must stay the caller's: `refOnSettled` belongs at the JSX site, whose
+   *  owner is the `<Show>`, so `panelRef` runs in that owner's settled step
+   *  and this in the undo the step returns. Moved inside the hook, it would
+   *  run on the COMPONENT's teardown instead of the close, and a closed
+   *  popover would hold the detached subtree for the life of its trigger. */
   const releasePanel = (): void => setPanelEl(undefined);
 
   const panelStyle = (): JSX.CSSProperties => {

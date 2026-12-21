@@ -16,7 +16,7 @@
 import { createEffect, createUniqueId, For, Show, untrack } from "solid-js";
 
 import { Portal, type JSX } from "@solidjs/web";
-import { refWithLeave } from "./refWithRelease";
+import { refOnSettled } from "./refWithRelease";
 import { surface } from "./Surface";
 import { type AnchorSide, useAnchoredPopover } from "./useAnchoredPopover";
 
@@ -138,9 +138,9 @@ export const OptionMenu = <T extends string>(props: {
    *  happen there — it is an effect over the element and the open fact,
    *  which Solid runs once the DOM is in place. Never a microtask.
    *
-   *  `refWithLeave` is called in the JSX below, so the owner that takes the
-   *  element back when the `<Show>` closes is the `<Show>`'s own: the cleanup
-   *  its settled step returns. */
+   *  `refOnSettled` is called in the JSX below, so the panel enters the hook
+   *  once the `<Show>`'s own scope has settled, and the undo of that step
+   *  takes it back when the `<Show>` closes. */
   createEffect(
     () => ({ open: props.open(), panel: panel() }),
     ({ open, panel }) => {
@@ -155,7 +155,10 @@ export const OptionMenu = <T extends string>(props: {
     <Show when={props.open()}>
       <Portal>
         <div
-          ref={refWithLeave<HTMLElement>(panelRef, releasePanel)}
+          ref={refOnSettled<HTMLElement>((el) => {
+            panelRef(el);
+            return releasePanel;
+          })}
           data-testid={`${props.testIdPrefix}-menu`}
           class={[
             "fixed z-50 flex flex-col",
