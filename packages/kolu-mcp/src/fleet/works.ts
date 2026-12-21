@@ -48,13 +48,13 @@ import {
   AWAY_HOLDS,
   AWAY_REASON_ONE_LINE,
   AwayHoldSchema,
+  isOneLine,
   type Driver,
   type Given,
   type Header,
   KoluChoiceKeySchema,
   type OnGreen,
   OnGreenSchema,
-  oneLine,
   type QuestionFile,
   type RoleSetup,
   type SetupAsk,
@@ -400,8 +400,8 @@ export const workCheckFailure = (
   );
 
 /** A description is read under a label, in a list of them: one line
- *  (`kolu-work`'s {@link oneLine}, the rule a reason takes too). */
-const DESCRIPTION_ONE_LINE = oneLine("a description");
+ *  (`kolu-work`'s {@link isOneLine}, the rule a reason takes too). */
+const DESCRIPTION_ONE_LINE = isOneLine("a description");
 
 /** A LABEL IS WHAT AN ANSWER NAMES, so a question gives each one once: two
  *  options under one label could not be told apart in the record, and the

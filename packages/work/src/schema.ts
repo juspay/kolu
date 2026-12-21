@@ -740,8 +740,9 @@ export const TypedSchema = Schema.String.check(
 /** ... ON ONE LINE: the rule typed words take where they are drawn in a row
  *  of their own — a reason beside a decision, a description under an option.
  *  ONE test, so every such rule is the same rule; `what` is only the noun its
- *  refusal names ("a reason is one line"). */
-export const oneLine = (what: string) =>
+ *  refusal names ("a reason is one line"). Named as the schema's own filters
+ *  are (`isTrimmed`, `isMinLength`). */
+export const isOneLine = (what: string) =>
   Schema.makeFilter((text: string) =>
     /[\r\n]/.test(text) ? `${what} is one line` : undefined,
   );
@@ -750,7 +751,7 @@ export const oneLine = (what: string) =>
  *  `work_ask`'s input applies it after its own description (a filter takes
  *  the annotation before it with it), and the record refuses a reason that
  *  breaks it (`./record.ts`'s `whenAwayFaults`). */
-export const AWAY_REASON_ONE_LINE = oneLine("a reason");
+export const AWAY_REASON_ONE_LINE = isOneLine("a reason");
 
 /** WHY THE CONDUCTOR DECIDES A QUESTION ITSELF while the human is away, as
  *  it must be said: typed words ({@link TypedSchema}) on one line. */
