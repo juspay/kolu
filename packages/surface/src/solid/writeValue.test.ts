@@ -599,6 +599,27 @@ describe("the declared field is identity wherever it appears", () => {
     expect(h.store.v).toEqual({ key: "b", label: "B" });
     h.dispose();
   });
+
+  it("a ROOT keyed `NaN` on two frames holds the second frame", () => {
+    // Solid compares keys with `!==`, under which two `NaN`s differ, so to
+    // Solid this is a different entity every frame. The seam must agree with
+    // that check, or Solid's root throw is what the subscription meets.
+    interface Entity {
+      key: number;
+      label: string;
+    }
+    const h = harness<Entity>();
+    h.write({ key: Number.NaN, label: "A" }, "key");
+    h.observe(() => {
+      createEffect(
+        () => h.store.v?.label,
+        () => {},
+      );
+    });
+    expect(() => h.write({ key: Number.NaN, label: "B" }, "key")).not.toThrow();
+    expect(h.store.v).toEqual({ key: Number.NaN, label: "B" });
+    h.dispose();
+  });
 });
 
 describe("the declared field must be required and non-nullable", () => {

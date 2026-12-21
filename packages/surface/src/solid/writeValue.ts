@@ -46,10 +46,11 @@
  *     outside the arrays carries leaves every object merging per field.
  *   - at the ROOT, a key that reads different on the two frames is not a
  *     replacement but a THROW — "Cannot reconcile states with different
- *     identity" (`reconcileTarget`, reached from `reconcile`). This module
- *     answers that case itself (see {@link frameMerge}) by replacing, which is
- *     what a frame-by-frame merge means: the member now holds a different
- *     entity.
+ *     identity" (`reconcileTarget`, reached from `reconcile`). "Different" is
+ *     `!==`, so two `NaN` keys differ too. This module answers that case
+ *     itself (see {@link frameMerge}) with the same comparison, by replacing,
+ *     which is what a frame-by-frame merge means: the member now holds a
+ *     different entity.
  *   - a value `reconcile` cannot reach at all — a `Date`, `Map`, `Set`, typed
  *     array or class instance — is served RAW by the store (2.0.6: `if
  *     (!isWrappable(v) || isRawValue(v)) return v;`), so there is no proxy to
@@ -251,16 +252,11 @@ function frameMerge<T extends object>(
   }
   const was = (prev as Record<string, unknown>)[arrayKey];
   const now = (next as Record<string, unknown>)[arrayKey];
-  // Identical, or both `NaN`. Solid's own root check (2.0.6 `reconcileTarget`:
-  // `if (k !== undefined && k !== keyFn(next))`) compares with `!==`, under
-  // which two `NaN` keys differ — so a root keyed `NaN` on both frames passes
-  // here and reaches that check's throw.
-  if (
-    was !== undefined &&
-    !(was === now || (Number.isNaN(was) && Number.isNaN(now)))
-  ) {
-    return null;
-  }
+  // Solid's own root check, restated so it is answered before Solid throws
+  // (2.0.6 `reconcileTarget`: `if (k !== undefined && k !== keyFn(next))`).
+  // `!==` counts two `NaN` keys as different, so a root keyed `NaN` is
+  // replaced each frame — as 2.0.6's `merge$1` replaces a row keyed `NaN`.
+  if (was !== undefined && was !== now) return null;
   return reconcile<T, object>(next, arrayKey);
 }
 
