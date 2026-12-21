@@ -25,92 +25,18 @@
  */
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { Pickle } from "@cucumber/messages";
 import { SolidVerdictLedger } from "../support/solidDevBuild.ts";
-import { readCurrentSuite } from "./inventory";
+// The suite reader, the `ui` profile loader and Cucumber's own answer for one
+// pickle are shared with `countScenarios.ts` (`./uiProfile.ts`).
+import { currentSuite, retriesFor, uiProfile as profile } from "./uiProfile";
 
 const packageRoot = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 
-/** CUCUMBER'S OWN RETRY ARITHMETIC, not a copy of it. `retriesForPickle` is
- *  internal — the package exports no subpath for it — so it is loaded by
- *  absolute path from the installed entry point. A rename upstream fails
- *  this file loudly, which is the point: the claim is about what Cucumber
- *  does, so nothing here may reimplement it. */
-const require = createRequire(import.meta.url);
-const cucumberLib = path.dirname(require.resolve("@cucumber/cucumber"));
-const helpers: {
-  retriesForPickle: (
-    pickle: Pickle,
-    options: { retry: number; retryTagFilter: string },
-  ) => number;
-} = require(path.join(cucumberLib, "runtime", "helpers.js"));
-
-/** The cucumber profile this repo's `pnpm test` runs, loaded with the
- *  environment a lane sets. The config reads `process.env` at module scope,
- *  so each load needs its own module instance — the query string is what
- *  gives it one. */
-async function profile(env: Record<string, string | undefined>): Promise<{
-  retry?: number;
-  retryTagFilter?: string;
-}> {
-  const saved = new Map(
-    Object.keys(env).map((key) => [key, process.env[key]] as const),
-  );
-  for (const [key, value] of Object.entries(env)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
-  try {
-    const url = new URL("../cucumber.js", import.meta.url);
-    url.searchParams.set("load", String(loads++));
-    const loaded: unknown = await import(url.href);
-    if (
-      typeof loaded !== "object" ||
-      loaded === null ||
-      !("ui" in loaded) ||
-      typeof loaded.ui !== "object" ||
-      loaded.ui === null
-    ) {
-      throw new Error("cucumber.js no longer exports a `ui` profile");
-    }
-    const ui: object = loaded.ui;
-    const retry = "retry" in ui ? ui.retry : undefined;
-    const filter = "retryTagFilter" in ui ? ui.retryTagFilter : undefined;
-    return {
-      ...(typeof retry === "number" ? { retry } : {}),
-      ...(typeof filter === "string" ? { retryTagFilter: filter } : {}),
-    };
-  } finally {
-    for (const [key, value] of saved) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  }
-}
-let loads = 0;
-
-/** Cucumber's own answer for one pickle under one profile. */
-function retriesFor(
-  pickle: Pickle,
-  options: { retry?: number; retryTagFilter?: string },
-): number {
-  return helpers.retriesForPickle(pickle, {
-    retry: options.retry ?? 0,
-    retryTagFilter: options.retryTagFilter ?? "",
-  });
-}
-
-const head = execFileSync("git", ["rev-parse", "HEAD"], {
-  cwd: path.resolve(packageRoot, "../.."),
-  encoding: "utf8",
-}).trim();
-const suite = readCurrentSuite(packageRoot, head);
+const suite = currentSuite();
 
 test("the e2e lane runs the whole suite at budget 0", async () => {
   // The lane's own recipe file, so a budget reintroduced in CI fails here

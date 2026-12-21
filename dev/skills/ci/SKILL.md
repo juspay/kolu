@@ -64,7 +64,11 @@ client built on Solid's dev runtime, failing on any Solid diagnostic or
 warning, and `ci::e2e-prod` is the short `@shipped-build` set against the
 production build, unsharded), and
 the LAST `^e2e: workers=` line in that node's own log (an unsharded lane's is
-`.ci/<sha7>/<platform>/ci::e2e.log`) for resolved parallelism. Maintain
+`.ci/<sha7>/<platform>/ci::e2e.log`) for resolved parallelism. The line is
+`e2e: workers=<n> (cores=<c> cap=<k> scenarios=<s>)`: `scenarios` is how many
+scenarios that invocation runs (per slice, an upper bound), and the worker
+count is never above it — which is why `ci::e2e-prod`, two scenarios, reports
+`workers=2` on any machine. Maintain
 **one** comment keyed by the
 `<!-- kolu-ci-e2e-metrics -->` marker (edit if present, create if absent) with
 the run identity `<sha7>#<seq>` and a table of

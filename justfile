@@ -729,6 +729,17 @@ test: install
     # in, as `ci::e2e` does — that lane prints its own `e2e: dev-build=`).
     echo "e2e: build=$(( $(date +%s) - build_start ))s"
     cd packages/tests
+    # How many scenarios this invocation will run (the real suite under this
+    # environment's `CUCUMBER_TAGS`; an upper bound per slice under
+    # `CUCUMBER_SHARD`), read before the lock so it is not time spent holding
+    # it. It caps the worker count below: each worker boots its own server +
+    # browser world, and `ci::e2e-prod` used to boot six or eight of them for
+    # two scenarios while holding the suite lock the full suite waits on.
+    scenarios="$({{ nix_shell_e2e }} node --import tsx governance/countScenarios.ts)" || scenarios=""
+    if [[ ! "$scenarios" =~ ^(0|[1-9][0-9]*)$ ]]; then
+        echo "test: governance/countScenarios.ts did not print a whole number of scenarios (got '$scenarios'); refusing to size workers from it" >&2
+        exit 2
+    fi
     # Serialize the cucumber phase across CI runs sharing this host. odu fans
     # each PR's pipeline out independently, so several PRs' e2e lanes land on
     # rasam concurrently (observed: 3 suites = 18 servers + 18 Chromiums on
@@ -742,10 +753,15 @@ test: install
     lock_start="$(date +%s)"
     if [ "${KOLU_E2E_LOCK:-1}" != 0 ]; then
         # `lock` is what cleanup() rms — assign it ONLY after mkdir succeeds.
-        # A waiter that set lock=path then died on `sleep 15` used to delete
+        # A waiter that set lock=path then died while sleeping used to delete
         # a live peer's suite lock (cleanup saw a non-empty path).
+        #
+        # Polled every second: the holder is usually a short lane beside this
+        # one (two scenarios), and a 15 s poll made the full suite sit idle for
+        # most of a poll after the lock was free. "waiting" is said once.
         candidate=/tmp/kolu-e2e-suite.lock
         deadline=$(( $(date +%s) + 3600 ))
+        said_waiting=0
         while true; do
             if mkdir "$candidate" 2>/dev/null; then
                 lock=$candidate
@@ -762,8 +778,11 @@ test: install
                 echo "e2e-lock: waited 60m on pid ${owner:-?}; proceeding unlocked"
                 break
             fi
-            echo "e2e-lock: another suite holds $candidate (pid ${owner:-?}); waiting..."
-            sleep 15
+            if [ "$said_waiting" = 0 ]; then
+                echo "e2e-lock: another suite holds $candidate (pid ${owner:-?}); waiting..."
+                said_waiting=1
+            fi
+            sleep 1
         done
     fi
     # Always printed, 0 when nothing held the lock (or the lock is opted out).
@@ -777,10 +796,13 @@ test: install
     # measured platform cap above and a minimum of one. In particular, never
     # sample the one-minute load average here: it trails the Nix build that runs
     # before Cucumber and made an idle 10-core venue start just one worker.
+    # Last, never more workers than scenarios to give them (`scenarios` above):
+    # a worker with nothing to run still costs its boot.
     par=$(( (cores + 2) / 3 ))
     if (( par < 1 )); then par=1; fi
     if (( par > cap )); then par=$cap; fi
-    echo "e2e: workers=$par (cores=$cores cap=$cap)"
+    if (( scenarios >= 1 && scenarios < par )); then par=$scenarios; fi
+    echo "e2e: workers=$par (cores=$cores cap=$cap scenarios=$scenarios)"
     # No `pnpm install` here: the `install` dep (and, in CI, the ci::install
     # node) already installed the whole workspace, packages/tests included. A
     # second `pnpm install` re-links the shared workspace `node_modules/.bin`,
