@@ -8,13 +8,13 @@
  *
  * ── What a merge can carry across frames ──
  *
- * `reconcile` ADOPTS the incoming frame: at every level it reaches, the store's
- * backing BECOMES the frame's own object by a pointer swap, and the nodes that
- * exist are notified where the two frames disagree (`@solidjs/signals` 2.0.4
- * `dist/dev.js`: `reconcileState` :6525, `applyAdopt` :6564, `adoptPB` :4364).
- * Nothing off the wire is cloned, and nothing already in the store is mutated:
- * a frame handed to the store is frozen by construction, and `snapshot(store)`
- * is always the newest frame's own objects.
+ * The store keeps "one signal per key a reader touches" (`@solidjs/signals`
+ * 2.0.5 release note, the engine 2.0.6 ships): a merge writes each changed
+ * leaf into its own node and writes through neither frame — not the one it was
+ * handed, not the one standing there. `snapshot(store)` is a "Plain copy of
+ * the reader's frame; untouched subtrees keep source identity" (`storeSnapshot`,
+ * 2.0.6 `dist/dev.js`), so once a merge has changed a subtree the snapshot is a
+ * copy, and its identity is not something to assert on.
  *
  * So the thing a merge can carry across records is not the raw object — it is
  * the store PROXY, which is the row identity every consumer actually holds: a
@@ -22,41 +22,47 @@
  * a merge either hands the proxy standing there the incoming element (it keeps
  * its identity and its readers are notified field by field) or drops it for a
  * fresh one (every reader of that row re-reads). `key` is what decides which,
- * and it decides it PER ELEMENT:
+ * and it decides it PER ELEMENT (2.0.6 `reconcileTarget` and `merge$1`):
  *
- *   - `reconcile(v, "id")` / `reconcile(v, fn)` — the aligned prefix is walked
- *     positionally while each pair's keys match; from the first misalignment,
- *     incoming elements are matched to previous ones BY KEY, so a surviving row
- *     keeps its proxy wherever it moved to and an element matching nothing is
- *     replaced (`applyAdopt` :6592, `sameRow` :5136);
- *   - an element whose key reads `undefined` falls back to its POSITION — it
- *     adopts whatever proxy stands at that index (`applyAdopt` :6592, "keyless
- *     item: positional fallback");
+ *   - `reconcile(v, "id")` / `reconcile(v, fn)` — slots are paired in place
+ *     while the incoming key matches the standing row's; from the first slot
+ *     where it does not, an incoming element is matched BY KEY against the
+ *     rows standing from that slot on (`reconcileTarget`: "The old rows' keys
+ *     from the first mismatch on"), so a surviving row keeps its proxy wherever
+ *     it moved to and an element matching nothing gets a fresh row;
+ *   - a keyed merge never hands a row to an element whose key differs from the
+ *     row's, a missing key included (`merge$1`: `if (pk !== undefined && pk !==
+ *     keyFn(nv)) return nv;`). An element whose key reads `undefined` therefore
+ *     gets a fresh row wherever the row at its place has a key, and shares a row
+ *     by POSITION only with a standing row that lacks the key too;
  *   - `reconcile(v, null)` makes every element keyless: the whole array merges
- *     by position — measured here on a 3→4 mid-insert, the proxy that was
- *     record `b` comes to hold record `mid` and the one that was `c` comes to
- *     hold `b`. Solid 2 has no spelling of "replace every element" among its
- *     three documented key forms; the one below is how this module asks for it.
- *   - a nested OBJECT (not an array element) is merged in place unless both
- *     sides carry the key and read DIFFERENT, in which case it is replaced
- *     whole (`descend` :6809). Two `undefined`s are not a mismatch, so a key no
- *     object outside the arrays carries leaves every object merging per field.
+ *     by position (`reconcile`: "`null` positional"). Solid 2 has no spelling of
+ *     "replace every element" among its three key forms; the one below is how
+ *     this module asks for it.
+ *   - a nested OBJECT (not an array element) goes through the same `merge$1`:
+ *     merged in place unless the standing object carries the key and the
+ *     incoming one reads different — absent included — in which case it is
+ *     replaced whole. Two `undefined`s are not a mismatch, so a key no object
+ *     outside the arrays carries leaves every object merging per field.
  *   - at the ROOT, a key that reads different on the two frames is not a
  *     replacement but a THROW — "Cannot reconcile states with different
- *     identity" (`reconcileState` :6553). This module answers that case itself
- *     (see {@link frameMerge}) by replacing, which is what a frame-by-frame
- *     merge means: the member now holds a different entity.
+ *     identity" (`reconcileTarget`, reached from `reconcile`). This module
+ *     answers that case itself (see {@link frameMerge}) by replacing, which is
+ *     what a frame-by-frame merge means: the member now holds a different
+ *     entity.
  *   - a value `reconcile` cannot reach at all — a `Date`, `Map`, `Set`, typed
- *     array or class instance — is served RAW by the store (`isWrappable`
- *     :1969; the draft get traps :5737, :5782 hand such a child back
- *     unwrapped), so there is no proxy to merge into and `reconcileState`
- *     :6556 throws "reconcile target is not a store proxy". {@link frameMerge}
- *     answers that case too, on EITHER side, by replacing.
+ *     array or class instance — is served RAW by the store (2.0.6: `if
+ *     (!isWrappable(v) || isRawValue(v)) return v;`), so there is no proxy to
+ *     merge into and `reconcile` throws "reconcile target is not a store
+ *     proxy". {@link frameMerge} answers that case too, on EITHER side, by
+ *     replacing.
  *
- * A level nothing is observing is skipped: with a key, `descend` adopts only
- * where a node exists below (`:6837`), so an unread row is replaced whatever the
- * key says. Identity is preserved exactly where it is observable, which is why
- * every identity test beside this file OBSERVES the rows it then compares.
+ * A row nothing has wrapped is not kept (`merge$1`: "A row nothing ever wrapped
+ * has no identity or readers to keep."), and under a key a row nothing below
+ * was read in through a node is swapped whole unless the list pass paired it by
+ * key ("A keyed diff of a plain store does not walk a value nothing below ever
+ * read through a node"). Identity is preserved where it is observable, which is
+ * why every identity test beside this file OBSERVES the rows it then compares.
  *
  * **Never keyed unless the member SAID so.** `reconcile(next)` defaults to
  * `key: "id"`: it assumes every array element carries a top-level `id` and that
@@ -65,8 +71,9 @@
  * from a library default is how the assumption gets made without anyone deciding
  * to make it. Worse under the default than under any explicit key: a payload
  * that did not happen to name a field `id` reads EVERY element's key as
- * `undefined`, which is the positional fallback above — the guess silently
- * degrades to the one behaviour this module exists to avoid.
+ * `undefined` on both frames, so every element shares a row by position (above)
+ * — the guess silently degrades to the one behaviour this module exists to
+ * avoid.
  *
  * The downstream report this file's default comes from is exactly that shape: a
  * live view that dropped and duplicated records on the edits that MOVE them
@@ -133,14 +140,14 @@
  * is a property of the schema because it cannot be one of the merge. Solid 2
  * decides keyed-versus-positional PER ELEMENT, so an optional field does not
  * cost an array its keyed diff — it costs the rows that are missing it their
- * identity, one at a time and invisibly: a row whose key reads `undefined`
- * takes the positional fallback and ADOPTS the proxy standing at its index,
- * which under a declared key is some other record's row. Measured: against
- * `[{key:"a"},{key:"b"}]`, the frame `[{n:2},{key:"a"}]` hands `a`'s proxy to
- * the keyless row. That is the recycling the undeclared default exists to
- * prevent, reappearing inside a declaration that was supposed to prevent it —
- * so the field is made unrepresentable-when-absent in the schema, which is the
- * only place it CAN be made unrepresentable: the merge sees values, not schemas.
+ * identity, one at a time and invisibly: an element whose key reads
+ * `undefined` gets a fresh row on every frame wherever the row at its place has
+ * a key, and shares a row by position with another element that lacks the key
+ * — some other record's, once the two have moved. Pinned beside this file:
+ * against `[{key:"a"},{key:"b"}]`, the frame `[{n:2},{key:"a"}]` gives the
+ * keyless element a fresh row, and `a` one too. So the field is made
+ * unrepresentable-when-absent in the schema, which is the only place it CAN be
+ * made unrepresentable: the merge sees values, not schemas.
  *
  * The declared field is IDENTITY WHEREVER IT APPEARS, not only inside arrays: a
  * nested object that happens to carry it is merged in place while it reads the
@@ -150,9 +157,9 @@
  * frame-by-frame merge admits.
  *
  * An undeclared member is replaced-never-recycled, and the suite beside this
- * file pins it. The objects that law protects are the store's PROXIES: a frame
- * is adopted by pointer swap and never mutated, so a row's identity is the
- * proxy standing at its slot, not the frame object behind it.
+ * file pins it. The objects that law protects are the store's PROXIES: a merge
+ * writes through no frame and a snapshot is a copy, so a row's identity is the
+ * proxy standing at its slot, not any frame object behind it.
  */
 
 import { isWrappable, reconcile, type StoreSetter } from "solid-js";
@@ -162,7 +169,8 @@ import { isWrappable, reconcile, type StoreSetter } from "solid-js";
  *  tag map, so their key reads `undefined` and no incoming element can ever
  *  match one. Distinctness would buy nothing — matches are looked up in the
  *  PREVIOUS frame's keys, which are all `undefined` and therefore not indexed at
- *  all (`applyAdopt` :6592). */
+ *  all (2.0.6 `reconcileTarget`: `if (k !== undefined && !byKey.has(k))
+ *  byKey.set(k, p);`). */
 const ELEMENT_OF_THIS_FRAME = true;
 
 /** Tag every array element reachable in `next` — at any depth — and answer with
@@ -205,9 +213,10 @@ function freshElementKey(next: object): (item: unknown) => unknown {
  *  than restated so this module cannot drift from the check it is pre-empting:
  *  a plain object, a null-prototype object or an array is WRAPPABLE; a `Date`,
  *  `Map`, `Set`, typed array, `RegExp` or class instance is not
- *  (`@solidjs/signals` 2.0.4 `dist/dev.js` `isWrappable` :1969). The store
- *  serves an unwrappable child RAW (the draft get traps :5709, :5754), so there
- *  is no store proxy at that slot for `reconcileState` :6528 to merge into.
+ *  (`@solidjs/signals` 2.0.6 `dist/dev.js` `isWrappable`). The store serves an
+ *  unwrappable child RAW (`if (!isWrappable(v) || isRawValue(v)) return v;`), so
+ *  there is no store proxy at that slot, and `reconcile` throws "reconcile
+ *  target is not a store proxy" at one.
  *
  *  The `typeof` half is the narrowing `isWrappable`'s own signature cannot give
  *  from `unknown` — it is the same question asked twice, never a second rule. */
@@ -227,10 +236,10 @@ function mergeable(value: unknown): value is object {
  *  member whose value is such a thing is REPLACED whole, frame for frame, which
  *  is the only merge its shape admits. And, under a declared key, a root whose
  *  key reads DIFFERENT from the incoming one: that is a different entity, which
- *  `reconcileState` :6553 answers with a throw rather than a replacement, while
- *  a replacement is what the member means. A root key that reads `undefined` on
- *  the standing value is no mismatch — the member's key simply does not
- *  describe the root — and merges. */
+ *  Solid's `reconcileTarget` answers with a throw rather than a replacement,
+ *  while a replacement is what the member means. A root key that reads
+ *  `undefined` on the standing value is no mismatch — the member's key simply
+ *  does not describe the root — and merges. */
 function frameMerge<T extends object>(
   prev: unknown,
   next: T,
@@ -242,8 +251,10 @@ function frameMerge<T extends object>(
   }
   const was = (prev as Record<string, unknown>)[arrayKey];
   const now = (next as Record<string, unknown>)[arrayKey];
-  // `sameKey`'s rule (:3876), so this agrees with the check it is pre-empting:
-  // identical, or both `NaN`.
+  // Identical, or both `NaN`. Solid's own root check (2.0.6 `reconcileTarget`:
+  // `if (k !== undefined && k !== keyFn(next))`) compares with `!==`, under
+  // which two `NaN` keys differ — so a root keyed `NaN` on both frames passes
+  // here and reaches that check's throw.
   if (
     was !== undefined &&
     !(was === now || (Number.isNaN(was) && Number.isNaN(now)))
@@ -310,26 +321,25 @@ export function writeWrappedValue<T>(
  *  (`./useCollection.ts`'s `applySnapshot`/`applyDelta`), under the collection's
  *  declared array identity (see {@link reconcileFrame} for what that buys).
  *
- *  `prev` is what the store holds at `key` RIGHT NOW, handed in rather than read
- *  back out of the draft: the deltas store keeps a plain mirror of its dictionary
- *  beside it, and that mirror IS the store's backing by reference — a frame is
- *  adopted by pointer swap, never cloned — so the question "can a merge reach
- *  into what stands there?" is answered without walking the draft at all. The
- *  draft is read only on the path that then merges into it, which is the one
- *  place a mutation proxy for that entry has to exist.
+ *  `prev` is the last frame written at `key`, handed in rather than read back out
+ *  of the draft: the deltas store keeps a plain mirror of those frames beside its
+ *  dictionary, and the store holds their values, so the question "can a merge
+ *  reach into what stands there?" is answered from the mirror without walking
+ *  the draft at all. The draft is read only on the path that then merges into
+ *  it, which is the one place a mutation proxy for that entry has to exist.
  *
  *  A key the dictionary does not hold yet (`prev` undefined), a primitive on
  *  either side, or a value a merge cannot reach is ASSIGNED — the same three
  *  replacements {@link writeWrappedValue} makes, for the same reasons.
  *
- *  The entry the store already adopted is NOT written through: `reconcile` adopts
- *  the incoming frame at every level it reaches (`@solidjs/signals` 2.0.4
- *  `dist/dev.js` `adoptPB` :4364 — "the incoming object becomes the backing by
- *  reference at the fold — no clones, no user-object mutation"), so a `fold`
- *  consumer holding a previous frame's object keeps it frozen, exactly as it did
- *  when every entry was replaced whole. What the merge changes is which READERS
- *  wake: the entry's leaf readers where the two frames disagree, instead of every
- *  reader under that key for the one leaf that moved. */
+ *  The frame standing at that entry is NOT written through: the store keeps a
+ *  changed leaf in that key's own node ("one signal per key a reader touches",
+ *  the `@solidjs/signals` 2.0.5 release note, the engine 2.0.6 ships), so a
+ *  `fold` consumer holding a previous frame's object keeps it as it was,
+ *  exactly as it did when every entry was replaced whole. What the merge
+ *  changes is which READERS wake: the entry's leaf readers where the two frames
+ *  disagree, instead of every reader under that key for the one leaf that
+ *  moved. */
 export function writeEntryValue<T>(
   draft: Record<string, T>,
   key: string,

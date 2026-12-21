@@ -4,9 +4,9 @@
  * That is what `reconcile`'s `key` decides, and it is where the defect lived.
  * What a merge can carry across frames is the store's PROXY for a row — the row
  * identity every consumer actually holds (a `<For>` item, a per-row memo, a
- * component that captured a row) — because Solid 2 never mutates a frame: it
- * ADOPTS one as the store's backing, so the raw value is always the newest
- * frame's and `snapshot(store)` can tell you nothing about what survived. Per
+ * component that captured a row) — because Solid 2 writes through no frame, and
+ * `snapshot(store)` is a plain copy whose identity is not promised, so it can
+ * tell you nothing about what survived. Per
  * array slot a merge either hands the standing proxy the incoming element or
  * drops it for a fresh one; a proxy that is handed ANOTHER RECORD's element is
  * the defect, in one sentence, and it is one a consumer feels directly.
@@ -18,11 +18,11 @@
  * on VALUES, and differ only in which proxies survive and therefore which
  * readers notify. Pinning only values would be a vacuous suite for this change.
  *
- * Identity only EXISTS where something is observing: with a key, a merge adopts
- * a child only where a node lives below it (`@solidjs/signals` 2.0.4
- * `dist/dev.js` `descend` :6809), so an unread row is replaced whatever the key
- * says. Every identity test here therefore OBSERVES the rows it then compares,
- * which is also what a rendered list does.
+ * Identity only EXISTS where something is observing: a row nothing has wrapped
+ * is not kept (`@solidjs/signals` 2.0.6 `dist/dev.js` `merge$1`: "A row nothing
+ * ever wrapped has no identity or readers to keep."). Every identity test here
+ * therefore OBSERVES the rows it then compares, which is also what a rendered
+ * list does.
  *
  * The edits are the ones that MOVE records — mid-insert, mid-delete, reorder.
  * End-appends and in-place field rewrites move nothing, so they merge correctly
@@ -130,7 +130,7 @@ const observe = (rs: readonly Located[]): Seen[] =>
 /** Write a sequence of full snapshots through the real seam, recording — after
  *  each write, before the next — the row PROXIES and the record each one held.
  *  Proxies, because the law under test is about the identity that survives a
- *  merge, and in Solid 2 the raw is always the newest frame. */
+ *  merge, and that identity lives on the proxies, not on any raw object. */
 function merge(frames: readonly Located[][]): {
   steps: Seen[][];
   final: Located[];
@@ -283,19 +283,19 @@ describe("the store merge never recycles a row across records", () => {
     expect(second.map((r) => r.id)).toEqual(["0", "1", "2"]);
   });
 
-  it("the RAW value is always the newest frame — identity lives on the proxies", () => {
-    // Why every assertion in this file reads through the store rather than
-    // `snapshot`: a merge ADOPTS the frame (a pointer swap at each level it
-    // reaches), so the raw the store holds IS the object that was written and no
-    // raw ever survives from one frame to the next. Asserting on raws would make
-    // this suite pass under any key at all.
+  it("a snapshot answers the newest frame's values — identity lives on the proxies", () => {
+    // Why every assertion in this file reads rows through the store rather than
+    // through `snapshot`: row identity lives on the store's proxies, and a
+    // snapshot's identity is not promised — Solid 2.0.6 makes it a "Plain copy
+    // of the reader's frame; untouched subtrees keep source identity", and a
+    // merged subtree is a touched one. So a snapshot is asserted on by value.
     const h = harness<Located[]>();
     const first = rows(["a", "b"]);
     h.write(first);
-    expect(snapshot(h.store).v).toBe(first);
-    const second = rows(["a", "b"]);
+    expect(snapshot(h.store).v).toEqual(first);
+    const second = rows(["a", "c"]);
     h.write(second);
-    expect(snapshot(h.store).v).toBe(second);
+    expect(snapshot(h.store).v).toEqual(second);
     h.dispose();
   });
 
@@ -350,10 +350,9 @@ const trackMembership = (arr: unknown): void => {
  *  deep inside an element (what every per-row binding reads).
  *
  *  EVERY row is observed, not just the one whose leaf is counted, because that is
- *  what a rendered list is: a row nobody reads is replaced under any key (an
- *  unobserved child is never adopted, `descend` :6837), and its replacement is
- *  itself a membership change — so a measurement that watched one row would be
- *  measuring its own blind spot. */
+ *  what a rendered list is: a row nothing has wrapped is replaced under any key
+ *  (`merge$1`, above), and its replacement is itself a membership change — so a
+ *  measurement that watched one row would be measuring its own blind spot. */
 function replay(
   frames: readonly Reading[],
   arrayKey?: string,
@@ -604,14 +603,16 @@ describe("the declared field is identity wherever it appears", () => {
 
 describe("the declared field must be required and non-nullable", () => {
   /** Why it is a requirement and not a preference, pinned as behaviour: the merge
-   *  decides keyed-versus-positional PER ELEMENT, and an element whose key reads
-   *  `undefined` takes the POSITIONAL fallback — it adopts whatever row is
-   *  standing at its index. Inside an array the declaration was supposed to key,
-   *  that row belongs to another record, so an optional field does not merely
-   *  cost identity preservation: it hands one record's row to another. A schema
-   *  that types the field required and non-nullable makes that unrepresentable,
-   *  which is the only place it CAN be made unrepresentable — the merge sees
-   *  values, not schemas. */
+   *  decides keyed-versus-positional PER ELEMENT. A keyed merge never hands a row
+   *  to an element whose key differs from the row's, a missing key included
+   *  (`@solidjs/signals` 2.0.6 `merge$1`), so an element without the field gets
+   *  a fresh row on every frame wherever the row at its place has a key — every
+   *  reader of it re-reads — and shares a row by position only with other
+   *  elements that lack it (the `DON'T carry the key` test above). An optional
+   *  field therefore costs the rows missing it their identity, one at a time. A
+   *  schema that types the field required and non-nullable makes that
+   *  unrepresentable, which is the only place it CAN be made unrepresentable —
+   *  the merge sees values, not schemas. */
   interface Loose {
     key?: string;
     n: number;
@@ -655,7 +656,7 @@ describe("the declared field must be required and non-nullable", () => {
     expect(after[1]).toBe(before[0]);
   });
 
-  it("a row MISSING it takes the position — and the record standing there", () => {
+  it("a row MISSING it is replaced — it never takes the row standing at its place", () => {
     const seen = write([
       [
         { key: "a", n: 1 },
@@ -665,13 +666,15 @@ describe("the declared field must be required and non-nullable", () => {
     ]);
     const [before, after] = seen;
     if (before === undefined || after === undefined) throw new Error("frames");
-    // The keyless row at index 0 adopted the row that was record `a` — the very
-    // recycling the undeclared default exists to prevent, reappearing inside a
-    // declaration that was supposed to prevent it. `a` itself, matched by key at
-    // index 1, cannot have that row too and gets a fresh one.
-    expect(after[0]).toBe(before[0]);
+    // The keyless row at index 0 does not take the row that was record `a`
+    // standing there: its key (absent) differs from that row's. `a`, now at
+    // index 1, is matched by key only against the rows from the first mismatch
+    // on — `b`'s alone — so it gets a fresh row too.
+    expect(after[0]).not.toBe(before[0]);
+    expect(after[0]).not.toBe(before[1]);
     expect(after[0]?.key).toBeUndefined();
     expect(after[1]).not.toBe(before[0]);
+    expect(after[1]).not.toBe(before[1]);
     expect(after.map((r) => r.n)).toEqual([2, 1]);
   });
 });
@@ -679,11 +682,11 @@ describe("the declared field must be required and non-nullable", () => {
 describe("a frame a merge cannot reach is replaced, not merged into", () => {
   /** `reconcile` requires a store PROXY at the slot it merges into, and the
    *  store only wraps what Solid calls wrappable: a plain object, a
-   *  null-prototype object, an array (`@solidjs/signals` 2.0.4 `dist/dev.js`
-   *  `isWrappable` :1969). A `Date`, `Map`, `Set`, typed array or class
-   *  instance is served RAW, so a merge aimed at one throws "reconcile target
-   *  is not a store proxy" (:6528) — on the SECOND frame, because the first
-   *  had nothing to merge into and was written by assignment.
+   *  null-prototype object, an array (`@solidjs/signals` 2.0.6 `dist/dev.js`
+   *  `isWrappable`). A `Date`, `Map`, `Set`, typed array or class instance is
+   *  served RAW, so a merge aimed at one throws "reconcile target is not a
+   *  store proxy" (`reconcile`) — on the SECOND frame, because the first had
+   *  nothing to merge into and was written by assignment.
    *
    *  No kolu member's value is such a thing at its root today; the framework
    *  serves arbitrary app payloads, the in-process link passes values through
@@ -705,7 +708,7 @@ describe("a frame a merge cannot reach is replaced, not merged into", () => {
     expect(h.store.v).toEqual({ at: "2024-01-01" });
     h.write(new Date("2024-06-01T00:00:00.000Z"));
     // A `Date`, not a plain object left carrying a Date's enumerable keys (it
-    // has none) — the merge replaced rather than adopting it as a container.
+    // has none) — the write replaced the object rather than merging into it.
     expect(h.store.v).toBeInstanceOf(Date);
     expect(h.store.v).toEqual(new Date("2024-06-01T00:00:00.000Z"));
     // And the member keeps working afterwards: the next plain frame merges into

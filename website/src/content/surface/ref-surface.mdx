@@ -107,17 +107,15 @@ streams: {
 
 #### Name a field the schema types required and non-nullable
 
-The merge decides keyed-versus-positional *per element*, and an element whose
-key reads `undefined` takes the positional fallback: it adopts whatever row is
-standing at its index.
+The merge decides keyed-versus-positional *per element*. An element whose key
+reads `undefined` never takes a row that has a key.
 
-- Inside an array the declaration was supposed to key, that row belongs to
-  another record — so an optional field does not merely cost identity
-  preservation, it hands one record's row to another, silently and one row at a
-  time.
-- That is the recycling an undeclared member is protected from, reappearing
-  inside a declaration meant to prevent it. The schema is where it is made
-  unrepresentable; the merge sees values, not schemas.
+- Where the row at its place has a key, the element is replaced on every frame,
+  so every reader of that row re-reads each time, one row at a time.
+- It shares a row by position only with other elements that lack the field. Once
+  those move, a row holds a different record.
+- The schema is where a missing field is made unrepresentable; the merge sees
+  values, not schemas.
 
 #### Three things `arrayKey` is not
 
