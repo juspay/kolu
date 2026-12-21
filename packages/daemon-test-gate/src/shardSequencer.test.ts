@@ -64,6 +64,39 @@ test.for(
   expect(holders[0]).toEqual(expect.arrayContaining(sideBySide));
 });
 
+// The two places a file could be lost without a word. Neither can be reached
+// by today's callers — which is exactly why each must fail loudly if it ever
+// is, rather than deal a file to nowhere or keep an empty slice.
+
+test("dealing a file to a slice outside the deal is refused, not dropped", () => {
+  // `dealShards` places every file through `sliceAt`; its own indexes are
+  // always in range, so the refusal is asserted on the guard it calls.
+  const slices = dealShards(["packages/padi/src/some.test.ts"], 2);
+  expect(sliceAt(slices, 0)).toBe(slices[0]);
+  expect(() => sliceAt(slices, 2)).toThrow("no slice 2 among 2");
+  expect(() => sliceAt(slices, -1)).toThrow("no slice -1 among 2");
+});
+
+test("a --shard index outside its count throws instead of running no file", async () => {
+  /** The sequencer over the least of vitest it reads: the package root, the
+   *  shard pair and a logger. */
+  const sequencer = (index: number, count: number): DaemonShardSequencer =>
+    new DaemonShardSequencer({
+      config: {
+        root: join(REPO_ROOT, "packages/padi"),
+        shard: { index, count },
+      },
+      logger: { log: () => {} },
+    } as unknown as Vitest);
+  // In range, the stand-in works: an empty file list is an empty slice.
+  await expect(sequencer(2, 2).shard([])).resolves.toEqual([]);
+  // Out of range, it must not answer "this slice has no files".
+  await expect(sequencer(3, 2).shard([])).rejects.toThrow("no slice 2 among 2");
+  await expect(sequencer(0, 2).shard([])).rejects.toThrow(
+    "no slice -1 among 2",
+  );
+});
+
 test("every file the table lists exists", () => {
   const missing = DAEMON_SHARD_TABLE.flatMap((row) => row.files).filter(
     (file) => !existsSync(join(REPO_ROOT, file)),
