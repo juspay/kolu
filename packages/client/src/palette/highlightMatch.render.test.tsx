@@ -6,11 +6,12 @@
  *  identity but its position, so the `<For>` is by position: a republish
  *  rewrites segments where they stand and rebuilds none. The equality gate in
  *  front of the list stops an equal republish sooner, before any segment is
- *  rewritten; the cases below hold with or without it, so what they witness
- *  is the nodes, not the gate. */
+ *  rewritten. The nodes cannot witness that gate — by position they stay
+ *  either way — so the first case COUNTS what ran: the gate, and nothing
+ *  past it. */
 
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
-import { createSignal, flush } from "solid-js";
+import { createSignal, flush, OBSERVE } from "solid-js";
 import { render } from "@solidjs/web";
 import { afterEach, expect, it } from "vitest";
 import HighlightedText, {
@@ -33,7 +34,17 @@ afterEach(() => {
  *  content. */
 const freshSegments = (): Segment[] => highlightSegments("watch-edge", "edge");
 
-it("keeps its segment nodes across four equal republishes of its row", () => {
+/** EVERY RE-RUN SO FAR — the engine's own `rerun` records: which scope ran,
+ *  and whether it answered what it already had. Subscribed at module load, so
+ *  no run is missed. */
+const reruns: { node: number; changed: boolean }[] = [];
+if (OBSERVE === undefined)
+  throw new Error("this file needs Solid's development build");
+OBSERVE.records.subscribe("rerun", (event) => {
+  reruns.push({ node: event.nodeId, changed: event.changed });
+});
+
+it("stops four equal republishes of its row at the gate, and keeps its segment nodes", () => {
   const [segments, setSegments] = createSignal(freshSegments());
   host = document.createElement("div");
   document.body.append(host);
@@ -42,11 +53,23 @@ it("keeps its segment nodes across four equal republishes of its row", () => {
   const bold = host.querySelector("b");
   expect(bold?.textContent).toBe("edge");
 
+  const mounted = reruns.length;
   for (let i = 0; i < 4; i++) {
     setSegments(freshSegments());
     flush();
   }
 
+  // ONE scope ran, once per republish, and answered "the same split" every
+  // time: the gate. Without it each republish also re-runs the list and
+  // every segment's readers, for text that did not change — and a row is
+  // republished with an equal split whenever only its command or its place
+  // in the list moved.
+  expect(reruns.slice(mounted)).toEqual(
+    Array.from({ length: 4 }, () => ({
+      node: reruns[mounted]?.node,
+      changed: false,
+    })),
+  );
   // The same node, never rebuilt, still showing the same split.
   expect(host.querySelector("b")).toBe(bold);
   expect(host.textContent).toBe("watch-edge");
