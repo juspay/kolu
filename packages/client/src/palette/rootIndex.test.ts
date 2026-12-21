@@ -9,6 +9,12 @@ import {
   searchCorpus,
 } from "./rootIndex";
 
+/** Each fixture command's registration order, told to the ranker BESIDE the
+ *  items (`orderOf`), as the palette tells it: an item carries no order of
+ *  its own. */
+const ORDER = new Map<IndexableItem, number>();
+const orderOf = (entry: IndexableItem): number => ORDER.get(entry) ?? 0;
+
 function item(
   name: string,
   kind: "terminal" | "host" | "command",
@@ -31,10 +37,9 @@ function item(
     terminalId,
     ...rest
   } = extras;
-  return {
+  const made: IndexableItem = {
     name,
     description,
-    sectionOrder,
     row: {
       kind,
       recencyAt,
@@ -45,6 +50,8 @@ function item(
     },
     ...rest,
   };
+  if (sectionOrder !== undefined) ORDER.set(made, sectionOrder);
+  return made;
 }
 
 describe("kindRank", () => {
@@ -102,6 +109,7 @@ describe("filterAndRankPaletteItems", () => {
     const out = filterAndRankPaletteItems(catalog, {
       query: "",
       atRoot: true,
+      orderOf,
     });
     const names = out.map((i) => i.name);
     // Top RECENT_TERMINAL_LIMIT terminals by recency
@@ -116,12 +124,36 @@ describe("filterAndRankPaletteItems", () => {
     expect(
       names.slice(RECENT_TERMINAL_LIMIT, RECENT_TERMINAL_LIMIT + 2),
     ).toEqual(["gpu-box", "local"]);
-    // commands last, by sectionOrder
+    // commands last, by the order told beside them
     expect(names.slice(RECENT_TERMINAL_LIMIT + 2)).toEqual([
       "New terminal",
       "Set theme",
       "Toggle dock",
     ]);
+    // …and the very objects it was handed: ranking copies nothing, so a
+    // command is the same command to whoever draws it on the next run.
+    expect(out.every((ranked) => catalog.includes(ranked))).toBe(true);
+  });
+
+  it("queried root orders commands by the order told beside them", () => {
+    const out = filterAndRankPaletteItems(catalog, {
+      query: "e",
+      atRoot: true,
+      orderOf,
+    });
+    expect(
+      out.filter((ranked) => ranked.row?.kind === "command").map((i) => i.name),
+    ).toEqual(["New terminal", "Set theme", "Toggle dock"]);
+  });
+
+  it("with no order told, commands keep the list's own order", () => {
+    const out = filterAndRankPaletteItems(catalog, {
+      query: "",
+      atRoot: true,
+    });
+    expect(
+      out.filter((ranked) => ranked.row?.kind === "command").map((i) => i.name),
+    ).toEqual(["New terminal", "Toggle dock", "Set theme"]);
   });
 
   it("empty-root Recent excludes the canvas-active terminal", () => {
@@ -239,8 +271,9 @@ describe("filterAndRankPaletteItems", () => {
     const out = filterAndRankPaletteItems(cmds, {
       query: "",
       atRoot: false,
+      orderOf,
     });
-    // no re-sort by sectionOrder when not at root
+    // no re-sort by the told order when not at root
     expect(out.map((i) => i.name)).toEqual(["b-cmd", "a-cmd"]);
   });
 

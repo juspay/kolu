@@ -69,6 +69,17 @@ OBSERVE.records.subscribe("rerun", (event) => {
 });
 const ranFor = (name: string): number => runs.get(name) ?? 0;
 
+/** Runs of every palette ROW's attribute effect — the one that sets
+ *  `aria-selected`, the row's name, its class and its style. The compiler
+ *  names an attribute effect after the attributes it sets, so the rows' is
+ *  the one whose name leads with `div.aria-selected`. */
+const rowAttributeRuns = (): number =>
+  [...runs].reduce(
+    (sum, [name, count]) =>
+      name.startsWith("div.aria-selected") ? sum + count : sum,
+    0,
+  );
+
 const findings = (): ReadonlyArray<string> =>
   takeSolidDiagnostics().map(
     (event) => `[${event.severity ?? "none"}] ${event.code} ${event.message}`,
@@ -171,6 +182,63 @@ it("wakes no reader when a drill-in clears a query that is already clear", () =>
     "child two",
   ]);
   expect(findings(), "the equal query write").toEqual([]);
+});
+
+// A KEY THAT CHANGES NOTHING ABOUT A ROW BUT ITS BOLD LETTERS. Every row
+// still matches, holds the same command at the same place, and the same row
+// leads — so the only thing a row has to do is grow its highlight by a
+// letter. The list used to copy every command on every key to stamp an order
+// on it, so no command kept its identity and every row re-ran whole: its
+// attributes, its description, its kind tag, for a command that had not
+// changed.
+it("wakes no row's attributes when a key keeps its command, its place and its highlight", () => {
+  open([
+    { kind: "action", name: "term one", onSelect: () => {} },
+    { kind: "action", name: "term two", onSelect: () => {} },
+    { kind: "action", name: "term three", onSelect: () => {} },
+  ]);
+  const field = document.querySelector("input");
+  if (!field) throw new Error("the palette rendered no search input");
+  const type = (text: string): void => {
+    field.value = text;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    flush();
+  };
+  const boldIn = (name: string): string | undefined =>
+    options()
+      .find((el) => el.getAttribute("data-palette-name") === name)
+      ?.querySelector("b")?.textContent ?? undefined;
+
+  type("t");
+  expect(shownRows()).toEqual(["term one", "term two", "term three"]);
+  expect(highlighted()).toBe("term one");
+  expect(boldIn("term two")).toBe("t");
+  findings();
+
+  const before = rowAttributeRuns();
+  type("te");
+
+  expect(rowAttributeRuns() - before, "the rows' attribute effects").toBe(0);
+  expect(shownRows(), "the same rows are shown").toEqual([
+    "term one",
+    "term two",
+    "term three",
+  ]);
+  expect(highlighted(), "the same row is still highlighted").toBe("term one");
+  // What the key DID change is drawn: the bold run grew by a letter.
+  expect(boldIn("term two")).toBe("te");
+
+  // And a key that DOES move a row reaches its attributes: the one row left
+  // is now the first and the highlighted one. (This is also what shows the
+  // count above is of effects that exist under this name.)
+  type("tw");
+  expect(shownRows()).toEqual(["term two"]);
+  expect(highlighted()).toBe("term two");
+  expect(
+    rowAttributeRuns() - before,
+    "the surviving row's attribute effect",
+  ).toBeGreaterThan(0);
+  expect(findings(), "typing one more matching letter").toEqual([]);
 });
 
 it("wakes no reader when a second mouse move re-arms hover", () => {

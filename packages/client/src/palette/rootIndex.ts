@@ -57,8 +57,6 @@ export type CurrentSelection = {
 export type IndexableItem = {
   name: string;
   description?: string;
-  /** Stable registration order among commands (section-sorted upstream). */
-  sectionOrder?: number;
   row?: {
     kind: ResultKind;
     searchText?: string;
@@ -236,8 +234,15 @@ export function filterAndRankPaletteItems<T extends IndexableItem>(
      *  are unaffected (this is read only on the empty-root path). The SAME
      *  value {@link defaultSelectionIndex} takes — one fact, one shape. */
     current?: CurrentSelection | null;
+    /** Stable registration order among commands (section-sorted upstream),
+     *  told BESIDE the items rather than stamped on them: an order written
+     *  onto an item means a copy of every item per run, and a copied command
+     *  is a new command to every row that draws it. Left out, every item
+     *  ties and the stable sort keeps the list's own order. */
+    orderOf?: (item: T) => number;
   },
 ): T[] {
+  const orderOf = opts.orderOf ?? (() => 0);
   const tokens = tokenize(opts.query);
   const matched =
     tokens.length === 0
@@ -259,7 +264,7 @@ export function filterAndRankPaletteItems<T extends IndexableItem>(
     const hosts = matched.filter((item) => itemKind(item) === "host");
     const commands = matched
       .filter((item) => itemKind(item) === "command")
-      .sort((a, b) => (a.sectionOrder ?? 0) - (b.sectionOrder ?? 0));
+      .sort((a, b) => orderOf(a) - orderOf(b));
     return [...terminals, ...hosts, ...commands];
   }
 
@@ -272,7 +277,7 @@ export function filterAndRankPaletteItems<T extends IndexableItem>(
       const delta = rankOf(b) - rankOf(a);
       if (delta !== 0) return delta;
     }
-    return (a.sectionOrder ?? 0) - (b.sectionOrder ?? 0);
+    return orderOf(a) - orderOf(b);
   });
 }
 

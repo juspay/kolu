@@ -869,20 +869,24 @@ const CommandPalette: Component<{
     } else if (atRoot && q.trim().length > 0) {
       items = flattenForRootSearch(items);
     }
-    // Stamp sectionOrder so the pure ranker can re-sort commands without
-    // knowing SectionId.
-    const stamped = items.map((cmd, i) => ({
-      ...cmd,
-      sectionOrder: sectionIndex(cmd.section) * 1000 + i,
-    }));
+    // Each command's section order, so the pure ranker can re-sort commands
+    // without knowing SectionId. Told BESIDE the list, in a lookup built once
+    // per run — never stamped onto a copy of each command: a copied command
+    // is a new command to every row that draws it (`sameDisplayEntry`
+    // compares `cmd` by reference), so a key that changed nothing about a
+    // row would still re-run it whole.
+    const sectionOrder = new Map(
+      items.map((cmd, i) => [cmd, sectionIndex(cmd.section) * 1000 + i]),
+    );
     // No `atRoot ?` gate on `current`: the ranker already returns early for a
     // drilled-in level, so re-stating that condition here would only teach the
     // call site the callee's own gating.
     return orEmpty(
-      filterAndRankPaletteItems(stamped, {
+      filterAndRankPaletteItems(items, {
         query: q,
         atRoot,
         current: currentSelection(),
+        orderOf: (cmd) => sectionOrder.get(cmd) ?? 0,
       }),
     );
   });
@@ -1697,19 +1701,31 @@ const CommandPalette: Component<{
                         )}
                       </Show>
                       <Show when={row()}>
-                        {(row) => (
-                          <PaletteRow
-                            cmd={row().cmd}
-                            selected={isSelected(row().index)}
-                            segments={row().segments}
-                            showKindTag={showKindTag()}
-                            drillable={isDrillable(row().cmd)}
-                            onHover={() =>
-                              mouseActive() && setSelectedIndex(row().index)
-                            }
-                            onSelect={() => execute(row().cmd)}
-                          />
-                        )}
+                        {(row) => {
+                          // The entry is one object carrying three things
+                          // that move apart: a key that only grows the
+                          // highlight mints a new entry with the same
+                          // command at the same place. Read through the
+                          // entry, every reader of the command would wake
+                          // for it; each of these stops at its own value.
+                          // The segments go straight through — the label
+                          // gates them itself.
+                          const cmd = createMemo(() => row().cmd);
+                          const index = createMemo(() => row().index);
+                          return (
+                            <PaletteRow
+                              cmd={cmd()}
+                              selected={isSelected(index())}
+                              segments={row().segments}
+                              showKindTag={showKindTag()}
+                              drillable={isDrillable(cmd())}
+                              onHover={() =>
+                                mouseActive() && setSelectedIndex(index())
+                              }
+                              onSelect={() => execute(cmd())}
+                            />
+                          );
+                        }}
                       </Show>
                     </>
                   );
