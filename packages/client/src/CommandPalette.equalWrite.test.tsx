@@ -33,8 +33,14 @@ import type { PaletteItem } from "./CommandPalette";
 vi.mock("./settings/useTips", () => ({
   useTips: () => ({ peekAmbientTipText: () => "" }),
 }));
+/** The canvas's active tile, which a case can move under an open palette. */
+const activeTile = vi.hoisted(() => ({
+  // Filled in below, once solid-js is importable.
+  read: undefined as unknown as () => string | null,
+  move: undefined as unknown as (id: string | null) => void,
+}));
 vi.mock("./useViewState", () => ({
-  useViewState: () => ({ activeId: () => null }),
+  useViewState: () => ({ activeId: () => activeTile.read() }),
 }));
 vi.mock("./wire", () => ({
   encActiveHost: () => "local",
@@ -55,6 +61,11 @@ vi.mock("./palette/CreateIdentityPreview", () => ({ default: () => null }));
 // The real dialog's presence gate reads `animation-name` to tell a running
 // exit animation from none; happy-dom computes the empty string for it.
 installComputedAnimationName();
+
+{
+  const [read, move] = createSignal<string | null>(null);
+  Object.assign(activeTile, { read, move });
+}
 
 const { default: CommandPalette } = await import("./CommandPalette");
 
@@ -182,6 +193,41 @@ it("wakes no reader when a drill-in clears a query that is already clear", () =>
     "child two",
   ]);
   expect(findings(), "the equal query write").toEqual([]);
+});
+
+// THE ACTIVE TILE MOVES UNDER AN OPEN PALETTE THAT LISTS NO TERMINAL. Where
+// the user is feeds the ranking (the Recent band leaves the active tile out),
+// so the list is ranked again — and here comes out holding the same commands
+// in the same order. The ranker hands back the commands it was given, so that
+// is the same list, and nothing that reads the list has anything to do. Four
+// such moves in a row with the list published afresh each time is Solid's
+// `UNSTABLE_MEMO_OUTPUT`, which the e2e lane failed two kaval-restart
+// scenarios on.
+it("republishes no list when the active tile moves and the ranking comes out the same", () => {
+  open(ROWS);
+  findings();
+
+  const before = {
+    filtered: ranFor("filtered"),
+    displayed: ranFor("displayed"),
+  };
+  for (const id of ["tile-1", "tile-2", "tile-3", "tile-4"]) {
+    activeTile.move(id);
+    flush();
+  }
+
+  // Ranked again each time — the move did reach the list —
+  expect(ranFor("filtered") - before.filtered, "the ranking").toBe(4);
+  // — and what reads the list was told nothing.
+  expect(ranFor("displayed") - before.displayed, "the list's reader").toBe(0);
+  expect(shownRows(), "the same rows are shown").toEqual([
+    "first row",
+    "second row",
+    "third row",
+  ]);
+  expect(findings(), "four equal rankings in a row").toEqual([]);
+  activeTile.move(null);
+  flush();
 });
 
 // A KEY THAT CHANGES NOTHING ABOUT A ROW BUT ITS BOLD LETTERS. Every row

@@ -11,6 +11,7 @@
  */
 
 import Dialog from "@corvu-next/dialog";
+import { sameMembers } from "@kolu/surface/solid";
 import { makeEventListener } from "@solid-primitives/event-listener";
 import { sameEach } from "./sameItems";
 import { encodeHostKey } from "kolu-common/hostKey";
@@ -848,46 +849,55 @@ const CommandPalette: Component<{
    *  (`matchesAllTokens` / `tokenize`). At Terminals browse the tree is
    *  host groups, but selection always sees a **flat terminal list**
    *  (auto-expanded). At root with a non-empty query, nested command
-   *  leaves are included so "Search everything" finds Debug leaves. */
-  const filtered = createMemo((): (PaletteCommand | PaletteLabel)[] => {
-    let items = partitioned().interactive;
-    if (mode().kind !== "filter") {
-      // Value mode doesn't search — preserve registration order with a
-      // stable section sort for any tagged labels.
+   *  leaves are included so "Search everything" finds Debug leaves.
+   *
+   *  THE SAME ITEMS IN THE SAME ORDER ARE THE SAME LIST. Every run builds a
+   *  new array, and the ranker hands back the very items it was given, so a
+   *  run that changed nothing — the active tile moved and the ranking came
+   *  out as it was — holds the same members. The gate keeps that from
+   *  reaching `displayed`, `keyedDisplay` and every row. */
+  const filtered = createMemo(
+    (): (PaletteCommand | PaletteLabel)[] => {
+      let items = partitioned().interactive;
+      if (mode().kind !== "filter") {
+        // Value mode doesn't search — preserve registration order with a
+        // stable section sort for any tagged labels.
+        return orEmpty(
+          [...items].sort(
+            (a, b) => sectionIndex(a.section) - sectionIndex(b.section),
+          ),
+        );
+      }
+      const p = path();
+      const q = query();
+      const atRoot = p.length === 0;
+      if (atTerminalsBrowse()) {
+        // Always flatten — empty browse and typed filter share one list.
+        items = flattenHostGroupTerminals(items);
+      } else if (atRoot && q.trim().length > 0) {
+        items = flattenForRootSearch(items);
+      }
+      // No `atRoot ?` gate on `current`: the ranker already returns early for a
+      // drilled-in level, so re-stating that condition here would only teach the
+      // call site the callee's own gating.
       return orEmpty(
-        [...items].sort(
-          (a, b) => sectionIndex(a.section) - sectionIndex(b.section),
-        ),
+        filterAndRankPaletteItems(items, {
+          query: q,
+          atRoot,
+          current: currentSelection(),
+          // Each command's section, so the pure ranker can re-sort commands
+          // without knowing SectionId; its sort is stable, so commands of one
+          // section keep registration order, as in value mode above. Told
+          // BESIDE the list — never stamped onto a copy of each command: a
+          // copied command is a new command to every row that draws it
+          // (`sameDisplayEntry` compares `cmd` by reference), so a key that
+          // changed nothing about a row would still re-run it whole.
+          orderOf: (cmd) => sectionIndex(cmd.section),
+        }),
       );
-    }
-    const p = path();
-    const q = query();
-    const atRoot = p.length === 0;
-    if (atTerminalsBrowse()) {
-      // Always flatten — empty browse and typed filter share one list.
-      items = flattenHostGroupTerminals(items);
-    } else if (atRoot && q.trim().length > 0) {
-      items = flattenForRootSearch(items);
-    }
-    // No `atRoot ?` gate on `current`: the ranker already returns early for a
-    // drilled-in level, so re-stating that condition here would only teach the
-    // call site the callee's own gating.
-    return orEmpty(
-      filterAndRankPaletteItems(items, {
-        query: q,
-        atRoot,
-        current: currentSelection(),
-        // Each command's section, so the pure ranker can re-sort commands
-        // without knowing SectionId; its sort is stable, so commands of one
-        // section keep registration order, as in value mode above. Told
-        // BESIDE the list — never stamped onto a copy of each command: a
-        // copied command is a new command to every row that draws it
-        // (`sameDisplayEntry` compares `cmd` by reference), so a key that
-        // changed nothing about a row would still re-run it whole.
-        orderOf: (cmd) => sectionIndex(cmd.section),
-      }),
-    );
-  });
+    },
+    { equals: sameMembers },
+  );
 
   /** Breadcrumb labels — path names, plus a virtual host segment when a
    *  Terminals search highlight lands on a terminal (so the path reads
