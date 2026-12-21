@@ -54,6 +54,7 @@ import {
   KoluChoiceKeySchema,
   type OnGreen,
   OnGreenSchema,
+  oneLine,
   type QuestionFile,
   type RoleSetup,
   type SetupAsk,
@@ -398,10 +399,9 @@ export const workCheckFailure = (
     { kind: refused, work },
   );
 
-/** A description is read under a label, in a list of them: one line. */
-const DESCRIPTION_ONE_LINE = Schema.makeFilter((text: string) =>
-  /[\r\n]/.test(text) ? "a description is one line" : undefined,
-);
+/** A description is read under a label, in a list of them: one line
+ *  (`kolu-work`'s {@link oneLine}, the rule a reason takes too). */
+const DESCRIPTION_ONE_LINE = oneLine("a description");
 
 /** A LABEL IS WHAT AN ANSWER NAMES, so a question gives each one once: two
  *  options under one label could not be told apart in the record, and the

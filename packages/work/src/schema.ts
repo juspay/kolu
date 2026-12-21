@@ -737,13 +737,20 @@ export const TypedSchema = Schema.String.check(
   Schema.isMinLength(1),
 );
 
-/** ... ON ONE LINE: the one rule a reason the Conductor decides by adds to
- *  typed words. `work_ask`'s input applies it after its own description
- *  (a filter takes the annotation before it with it), and the record
- *  refuses a reason that breaks it (`./record.ts`'s `whenAwayFaults`). */
-export const AWAY_REASON_ONE_LINE = Schema.makeFilter((text: string) =>
-  /[\r\n]/.test(text) ? "a reason is one line" : undefined,
-);
+/** ... ON ONE LINE: the rule typed words take where they are drawn in a row
+ *  of their own — a reason beside a decision, a description under an option.
+ *  ONE test, so every such rule is the same rule; `what` is only the noun its
+ *  refusal names ("a reason is one line"). */
+export const oneLine = (what: string) =>
+  Schema.makeFilter((text: string) =>
+    /[\r\n]/.test(text) ? `${what} is one line` : undefined,
+  );
+
+/** The one rule a reason the Conductor decides by adds to typed words.
+ *  `work_ask`'s input applies it after its own description (a filter takes
+ *  the annotation before it with it), and the record refuses a reason that
+ *  breaks it (`./record.ts`'s `whenAwayFaults`). */
+export const AWAY_REASON_ONE_LINE = oneLine("a reason");
 
 /** WHY THE CONDUCTOR DECIDES A QUESTION ITSELF while the human is away, as
  *  it must be said: typed words ({@link TypedSchema}) on one line. */

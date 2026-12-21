@@ -161,7 +161,9 @@ and `{ hold }`, whether or not the human is away, so the asker asks ONE way;
 `whenAwayFaults` judges it the same either way (a pick the question does not
 offer, two picks without `multiple`, a reason that is not `AwayReasonSchema`
 — typed words on one line, `AWAY_REASON_ONE_LINE` the rule `work_ask`'s input
-checks with too). `hold`'s reasons are `AWAY_HOLDS` (`schema.ts`), the closed list the
+checks with too; it comes from `oneLine(what)`, the one test every one-line
+rule is, which `work_ask` also holds an option's description to). `hold`'s
+reasons are `AWAY_HOLDS` (`schema.ts`), the closed list the
 Conductor is taught — `destructive`, `merge`, `outward`, `spend`,
 `only-you`, `request` — and nothing outside it is the human's. The field
 itself is never written down: the whole stored trace of an own decision is
