@@ -120,7 +120,7 @@ export function optionsShown(list: {
 
 /** TWO READINGS OF THE LIST THAT DRAW THE SAME CHIPS — each option by what
  *  it says rather than by reference, because a question's options are minted
- *  afresh every time the question is read ({@link askOption}), and the same
+ *  afresh every time the question is read, and the same
  *  number left out. What the gate this gives {@link optionsShown}'s memo
  *  keeps is the chips themselves: a pick, or a work that moved, redraws
  *  nothing while the list on screen is the list that was there. */

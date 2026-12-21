@@ -14764,6 +14764,18 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "3b989eb7485cac4f50110d4ae6803ebc09237ac0"
+    },
+    {
+      "revisionId": "revision-7515d76a282e7b82e5aa",
+      "scenarioKey": "scenario-0e4c0afb060bb3ec7b14",
+      "feature": "features/conductor-work.feature",
+      "scenario": "A waterfall's card, from the request to the merge",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "80d445938fd25264297a17ad522e2f4a1f9d1ed849695d9328d2df246c697e12",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "c8143e1d810b26e94f1e6bb1d8dd087ccf522a8a"
     }
   ]
 }

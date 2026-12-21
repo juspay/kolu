@@ -505,7 +505,7 @@ const WorkOpenArgsSchema = Schema.Struct({
             .check(Schema.isMinLength(1))
             .annotate({
               description:
-                "The modes to offer, best first. These are kolu's own words — `full`, `trivial`, `watch` — because the work's mode is READ back off the answer.",
+                "The modes to offer, best first. These are kolu's own words — `full`, `trivial`, `watch` — because the work's mode is READ back off the answer. kolu prints under each word what it means, so the question need not explain them.",
             }),
           given: Schema.optionalKey(WorkModeSchema),
         }),
@@ -516,7 +516,7 @@ const WorkOpenArgsSchema = Schema.Struct({
             .check(Schema.isMinLength(1))
             .annotate({
               description:
-                "What to do when the PR is green — GitHub would merge it, and no check is running or failing — in kolu's own words: `merge` or `hand-over`. The card and the script both read this decision back, so the words are the vocabulary rather than a sentence.",
+                "What to do when the PR is green — GitHub would merge it, and no check is running or failing — in kolu's own words: `merge` or `hand-over`. The card and the script both read this decision back, so the words are the vocabulary rather than a sentence. kolu prints under each word what it means, so the question need not explain them.",
             }),
           given: Schema.optionalKey(OnGreenSchema),
         }),

@@ -37,7 +37,7 @@ import type {
   WorkId,
   WorkMode,
 } from "kolu-work";
-import { ABOUT_WORK, WORK_MODES } from "kolu-work";
+import { ABOUT_WORK, ON_GREEN, WORK_MODES } from "kolu-work";
 import { createSignal, createStore, flush } from "solid-js";
 import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -169,6 +169,7 @@ import { Shown } from "../ui/shown";
 import { forgetAskDraft, setAskDraft } from "./drafts";
 import { createWorkRecord } from "./workRecord";
 import WorkQuestion from "./WorkQuestion";
+import { MODE_MEANING, ON_GREEN_MEANING } from "./workReadings";
 
 const ASK = "ask-1";
 const AT = "2026-01-01T00:00:00.000Z";
@@ -199,6 +200,20 @@ const modeAsked = (id: string): Extract<Asked, { readonly key: "mode" }> => ({
   key: "mode",
   options: [...WORK_MODES],
   question: "Which mode?",
+});
+
+/** What to do on green, whose options are kolu's own words too. */
+const greenAsked = (
+  id: string,
+): Extract<Asked, { readonly key: "on-green" }> => ({
+  kind: "asked",
+  id,
+  ask: ASK,
+  at: AT,
+  topic: "setup",
+  key: "on-green",
+  options: [...ON_GREEN],
+  question: "What on green?",
 });
 
 /** A QUESTION ABOUT THE WORK — the asker's own, which is the only kind with
@@ -1242,6 +1257,33 @@ describe("a question about the work", () => {
     const el = mount(workOf("now", [workAsked("w-plan")]));
     flush();
     expect(described(el, "w-plan", "Approve")).toBeUndefined();
+  });
+});
+
+describe("the setup form's own words", () => {
+  it("says under every mode and every on-green choice what picking it does", () => {
+    // THE WORDS ARE KOLU'S, SO THE LINES ARE KOLU'S: read off the two tables
+    // the form draws them from, which are total over the vocabulary, so a
+    // word added without a line does not compile.
+    const el = mount(
+      workOf("now", [modeAsked("ask-mode"), greenAsked("ask-green")]),
+    );
+    flush();
+    expect(options(el, "ask-mode").sort()).toEqual([...WORK_MODES].sort());
+    for (const mode of WORK_MODES)
+      expect(described(el, "ask-mode", mode)).toBe(MODE_MEANING[mode]);
+    expect(options(el, "ask-green").sort()).toEqual([...ON_GREEN].sort());
+    for (const green of ON_GREEN)
+      expect(described(el, "ask-green", green)).toBe(ON_GREEN_MEANING[green]);
+    // The word on the chip is what is pressed and what is sent.
+    chip(el, "ask-mode", "trivial").click();
+    chip(el, "ask-green", "hand-over").click();
+    flush();
+    submit(el).click();
+    expect(sent()).toEqual({
+      "ask-mode": ["trivial"],
+      "ask-green": ["hand-over"],
+    });
   });
 });
 
