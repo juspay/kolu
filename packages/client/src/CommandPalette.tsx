@@ -13,7 +13,7 @@
 import Dialog from "@corvu-next/dialog";
 import { sameMembers } from "@kolu/surface/solid";
 import { makeEventListener } from "@solid-primitives/event-listener";
-import { sameEach } from "./sameItems";
+import { sameEach, sameFields } from "./sameItems";
 import { encodeHostKey } from "kolu-common/hostKey";
 import {
   type Accessor,
@@ -1718,7 +1718,15 @@ const CommandPalette: Component<{
                           // for it; each of these stops at its own value.
                           // The segments go straight through — the label
                           // gates them itself.
-                          const cmd = createMemo(() => row().cmd);
+                          //
+                          // A command is the same command by its FIELDS: a
+                          // group's or a value input's children come from a
+                          // function, so a refresh of the tree builds them
+                          // again as new objects carrying what the old ones
+                          // carried.
+                          const cmd = createMemo(() => row().cmd, {
+                            equals: sameFields,
+                          });
                           const index = createMemo(() => row().index);
                           return (
                             <PaletteRow

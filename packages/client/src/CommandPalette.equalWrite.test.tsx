@@ -287,6 +287,64 @@ it("wakes no row's attributes when a key keeps its command, its place and its hi
   expect(findings(), "typing one more matching letter").toEqual([]);
 });
 
+// A ROW WHOSE COMMAND IS BUILT AGAIN, THE SAME. A value input's choices come
+// from a function, so every refresh of the command tree builds them anew: new
+// objects carrying the same fields. That is the same command to the row that
+// draws it. Four such refreshes in a row with the command handed to the row
+// as a new one each time is Solid's `UNSTABLE_MEMO_OUTPUT`, which the e2e
+// lane failed the worktree-name scenario on.
+it("wakes no row when a refresh rebuilds its command with the same fields", () => {
+  const worktree: PaletteItem = {
+    kind: "value",
+    name: "new worktree",
+    prefill: () => "",
+    onSubmit: () => {},
+    children: () => [
+      { kind: "label", name: "from main" },
+      { kind: "label", name: "from here" },
+    ],
+  };
+  // Each refresh is a tree that DID change — another command beside the
+  // input — so the tree itself is never an equal republish.
+  const refreshed = (tick: number): PaletteItem[] => [
+    worktree,
+    { kind: "action", name: `elsewhere ${tick}`, onSelect: () => {} },
+  ];
+  const [tree, setTree] = createSignal(refreshed(0));
+  dispose = render(
+    () => (
+      <CommandPalette commands={tree} open={true} onOpenChange={() => {}} />
+    ),
+    document.body,
+  );
+  flush();
+  const input = options().find(
+    (el) => el.getAttribute("data-palette-name") === "new worktree",
+  );
+  if (!input) throw new Error("the palette drew no value-input row");
+  input.click();
+  flush();
+  expect(shownRows(), "the input's choices").toEqual([
+    "from main",
+    "from here",
+  ]);
+  findings();
+
+  const before = rowAttributeRuns();
+  for (let tick = 1; tick <= 4; tick++) {
+    setTree(refreshed(tick));
+    flush();
+  }
+
+  expect(rowAttributeRuns() - before, "the rows' attribute effects").toBe(0);
+  expect(shownRows(), "the same choices are shown").toEqual([
+    "from main",
+    "from here",
+  ]);
+  expect(highlighted(), "the same choice is highlighted").toBe("from main");
+  expect(findings(), "four equal rebuilds in a row").toEqual([]);
+});
+
 it("wakes no reader when a second mouse move re-arms hover", () => {
   open(ROWS);
   const list = document.querySelector<HTMLElement>(".overflow-y-auto");
