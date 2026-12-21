@@ -31,8 +31,13 @@
  *  green are answered from their options and from nowhere else — their
  *  answers are a vocabulary the record and the start command both read, and
  *  an answer outside it is refused where it is recorded. So those two draw no
- *  box to type in. A question ABOUT THE WORK is the asker's own and keeps
- *  one: its answer is words.
+ *  box to type in, and each of their words has kolu's own line under it
+ *  saying what picking it does. A question ABOUT THE WORK is the asker's own
+ *  and keeps a box: its answer is words.
+ *
+ *  WHAT EACH OPTION MEANS IS ON THE OPTION. A question about the work was
+ *  asked with a one-line description for every option, kept on the decision,
+ *  and each is drawn under its option on every face.
  *
  *  WHOSE OPTIONS THEY ARE. Most questions are drawn from the options their
  *  asker gave. The four setup questions about a role's harness and its model
@@ -66,6 +71,7 @@ import {
   isSettled,
   type KoluChoice,
   type Offered,
+  optionDescription,
   type Recalled,
   type SentAnswer,
   type SetupMemory,
@@ -81,7 +87,7 @@ import {
   mapArray,
   Show,
 } from "solid-js";
-import AskOptions, { askOption } from "./AskOptions";
+import AskOptions, { type AskOption, askOption } from "./AskOptions";
 import {
   askChips,
   draftOf,
@@ -106,7 +112,12 @@ import WorkChoiceQuestion, {
   createChoiceField,
 } from "./WorkChoiceQuestion";
 import { workFileName } from "./workFile";
-import { answerWords, decisionLabel } from "./workReadings";
+import {
+  answerWords,
+  decisionLabel,
+  MODE_MEANING,
+  ON_GREEN_MEANING,
+} from "./workReadings";
 
 /** WHAT TO CALL THE BUTTON THAT OPENS THE FILE. The plan is the file this
  *  exists for, so it is named rather than described; anything else is read by
@@ -114,6 +125,30 @@ import { answerWords, decisionLabel } from "./workReadings";
 const readWords = (path: string): string => {
   const name = workFileName(path);
   return name === "plan.md" ? "Read the plan" : `Read ${name}`;
+};
+
+/** THE OPTIONS OF A QUESTION ITS ASKER DREW THEM FOR, each with what picking
+ *  it means. A question about the work carries the line its asker wrote for
+ *  each option. The mode and what to do on green are answered in kolu's own
+ *  words, so their lines are kolu's: read off the two tables by the
+ *  question's key, never asked of the Conductor and never stored. */
+const offeredOptions = (decision: Offered): ReadonlyArray<AskOption> => {
+  if (decision.topic === "work")
+    return decision.options.map((value) =>
+      askOption(value, optionDescription(decision.descriptions, value)),
+    );
+  switch (decision.key) {
+    case "mode":
+      return decision.options.map((value) =>
+        askOption(value, MODE_MEANING[value]),
+      );
+    case "on-green":
+      return decision.options.map((value) =>
+        askOption(value, ON_GREEN_MEANING[value]),
+      );
+    default:
+      return decision satisfies never;
+  }
 };
 
 /** Whether this question takes more than one answer — a fact of a question
@@ -299,7 +334,7 @@ const WorkQuestion: Component<{
     standing: Accessor<Option.Option<Recalled>>;
   }> = (one) => {
     const chips = askChips(
-      () => one.decision.options.map(askOption),
+      () => offeredOptions(one.decision),
       () => one.standing(),
     );
     return (

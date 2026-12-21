@@ -86,6 +86,15 @@ a form answered `trivial` is moot (`unneededSetupQuestions`) and goes.
 declines, stops, reopens and `work_open` calls and checks the three agree at
 every step.
 
+**A question about the work says what each option means.** Its decision keeps
+`options` (the labels an answer names) and `descriptions`, a record from an
+option to the one line its asker wrote for it; `askedOf` and `decideOwn` copy
+both, and `MadeForYou` carries both. The saved shape reads a missing
+`descriptions` key as `{}` (a decoding default, no ladder rung), so a question
+saved before options carried one has none. Read it with `optionDescription`,
+which answers `""` for an option without one and reads own keys only. The
+record does not check a description: `work_ask`'s input does.
+
 **Two kinds of setup question, by who offers the options.** A decision whose
 key is one of `KOLU_CHOICE_KEYS` — a role's harness or model — is one kolu
 draws the options for, live: the harnesses this kolu carries, and what that
@@ -152,7 +161,9 @@ and `{ hold }`, whether or not the human is away, so the asker asks ONE way;
 `whenAwayFaults` judges it the same either way (a pick the question does not
 offer, two picks without `multiple`, a reason that is not `AwayReasonSchema`
 — typed words on one line, `AWAY_REASON_ONE_LINE` the rule `work_ask`'s input
-checks with too). `hold`'s reasons are `AWAY_HOLDS` (`schema.ts`), the closed list the
+checks with too; it comes from `isOneLine(what)`, the one test every one-line
+rule is, which `work_ask` also holds an option's description to). `hold`'s
+reasons are `AWAY_HOLDS` (`schema.ts`), the closed list the
 Conductor is taught — `destructive`, `merge`, `outward`, `spend`,
 `only-you`, `request` — and nothing outside it is the human's. The field
 itself is never written down: the whole stored trace of an own decision is
@@ -168,7 +179,8 @@ call came to is `WorkAsked` (`away.ts`), the
 answer every face takes. `setupAnswersOf` reads only what a PERSON chose, so
 kolu's own hand-over is never offered back as their last answer. The readings
 every face names a question with are here too: `questionLabel` (its header,
-or the question), `saidWords` (what was said, in one phrase) and
+or the question), `optionDescription` (what picking one option means),
+`saidWords` (what was said, in one phrase) and
 `settledQuestions` (every settled question about the work with where its
 answer came from, oldest first — what the `works` resource carries).
 

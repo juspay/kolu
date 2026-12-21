@@ -570,6 +570,16 @@ const WIDE_PAYLOAD = ((): string => {
   return `[${body}]`;
 })();
 
+/** The two options of the plan-approval question, as `work_ask` takes them:
+ *  a label and one line on what picking it means. */
+const PLAN_OPTIONS = [
+  { label: "approve", description: "The implementor starts building it now." },
+  {
+    label: "revise",
+    description: "The planner gets your notes and writes it again.",
+  },
+];
+
 /** Prose, as one chunk — what a scenario waiting on an answer reads. */
 const say = (text: string): void => {
   update({
@@ -967,7 +977,7 @@ const turn = async (
         {
           header: "Plan approval",
           question: "Approve the plan?",
-          options: ["approve", "revise"],
+          options: PLAN_OPTIONS,
           whenAway: {
             decide: ["approve"],
             because: "The plan covers every point of the request.",
@@ -995,7 +1005,7 @@ const turn = async (
         {
           header: "Plan approval",
           question: "Approve the plan?",
-          options: ["approve", "revise"],
+          options: PLAN_OPTIONS,
           file: ".waterfall/plan.md",
           whenAway: {
             decide: ["approve"],
@@ -1026,7 +1036,16 @@ const turn = async (
         {
           header: "Retry strategy",
           question: "What should the flaky check do?",
-          options: ["back off", "fail fast"],
+          options: [
+            {
+              label: "back off",
+              description: "Wait longer before each new try, up to five tries.",
+            },
+            {
+              label: "fail fast",
+              description: "Stop at the first failure and report it.",
+            },
+          ],
           whenAway: {
             decide: ["back off"],
             because: "The plan names no limit.",
@@ -1053,7 +1072,16 @@ const turn = async (
         {
           header: "Deploy trial",
           question: "Did the deploy trial pass on your device?",
-          options: ["it passed", "it failed"],
+          options: [
+            {
+              label: "it passed",
+              description: "The work goes on to its pull request.",
+            },
+            {
+              label: "it failed",
+              description: "The implementor is told and tries again.",
+            },
+          ],
           whenAway: { hold: "only-you" },
         },
       ],
@@ -1562,6 +1590,74 @@ const turn = async (
               title: "Other",
               description:
                 "Type your own answer, or add a note to the option you chose above (optional).",
+              _meta: {
+                _askUserQuestionCustomAnswer: {
+                  questionId: "question_0",
+                  isCustomAnswer: true,
+                },
+              },
+            },
+          },
+        },
+      },
+      answered.resolve,
+    );
+    await answered.promise;
+    endTurn(id);
+    return;
+  }
+  if (text === "explain then ask") {
+    // A REPLY, THEN A QUESTION, the way an agent that explains itself asks:
+    // one paragraph of prose, then the form. The FIELDS are exactly what
+    // kolu's patched build of the Claude adapter sends for one multi-select
+    // `AskUserQuestion` (`dist/elicitation.js`): the question's own sentence
+    // as the message, a titled array whose `items.anyOf` options each carry a
+    // `description`, and the question's "Other" box marked as its own.
+    say(
+      "Two shelves fit this wall. The lower one carries the heavy books, so its finish matters most.",
+    );
+    const answered = Promise.withResolvers<void>();
+    askClient(
+      {
+        sessionId: session,
+        mode: "form",
+        message: "Which finishes should the shelves get?",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            question_0: {
+              type: "array",
+              title: "Finish",
+              items: {
+                anyOf: [
+                  {
+                    const: "oil",
+                    title: "oil",
+                    description: "Soaks in and darkens the grain a little",
+                  },
+                  {
+                    const: "wax",
+                    title: "wax",
+                    description: "A soft sheen that needs a new coat each year",
+                  },
+                  {
+                    const: "lacquer",
+                    title: "lacquer",
+                    description: "A hard clear coat that shrugs off spills",
+                  },
+                  {
+                    const: "paint",
+                    title: "paint",
+                    description: "Hides the grain under one flat colour",
+                  },
+                ],
+              },
+            },
+            question_0_custom: {
+              type: "string",
+              title: "Other",
+              description:
+                "Type your own answer to add to your selection above (optional).",
               _meta: {
                 _askUserQuestionCustomAnswer: {
                   questionId: "question_0",

@@ -4259,6 +4259,7 @@ describe("the 1.72.0 rung — a decision made for the human says whether it was 
     question: `Question ${id}?`,
     header: { kind: "header", text: `Header ${id}` },
     options: ["Approve", "Change it"],
+    descriptions: {},
     multiple: false,
     file: { kind: "none" },
     whenAway,

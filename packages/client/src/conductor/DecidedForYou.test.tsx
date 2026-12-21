@@ -128,6 +128,10 @@ const question = (id: string, whenAway: WhenAway): AboutWorkQuestion => ({
   question: `Question ${id}?`,
   header: { kind: "header", text: `Header ${id}` },
   options: ["Approve", "Change it"],
+  descriptions: {
+    Approve: "The implementor starts now.",
+    "Change it": "The planner gets your notes first.",
+  },
   multiple: false,
   file: { kind: "none" },
   whenAway,
@@ -217,6 +221,18 @@ describe("Decided for you", () => {
     expect(pane?.textContent).toContain("Question a?");
     expect(pane?.textContent).toContain("● Approve");
     expect(pane?.textContent).toContain("picked by the Conductor");
+    // WHAT EACH OPTION MEANT, under it: the one picked and the one that was
+    // not, so the record says what was turned down as well.
+    expect(
+      [
+        ...(pane?.querySelectorAll(
+          '[data-testid="decided-option-description"]',
+        ) ?? []),
+      ].map((one) => one.textContent),
+    ).toEqual([
+      "The implementor starts now.",
+      "The planner gets your notes first.",
+    ]);
     expect(pane?.textContent).toContain(
       "Because of this, kolu set the work to hand over on green",
     );

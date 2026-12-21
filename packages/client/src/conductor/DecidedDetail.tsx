@@ -1,5 +1,6 @@
 /** THE WHOLE RECORD OF ONE DECISION MADE FOR THE HUMAN — the question it
- *  answered, every option with the picked ones marked, when it was read back,
+ *  answered, every option with the picked ones marked and what each one meant
+ *  under it, when it was read back,
  *  and the line that says this decision made kolu hand the work's pull
  *  request over on green.
  *
@@ -8,7 +9,7 @@
  *  decision's body. The wrapper belongs to the face — what it says belongs
  *  here, once. */
 
-import type { MadeForYou } from "kolu-work";
+import { type MadeForYou, optionDescription } from "kolu-work";
 import { type Component, For, Show } from "solid-js";
 import { useShownClock } from "../ui/shown";
 import { whenOf } from "./workReadings";
@@ -33,6 +34,18 @@ const DecidedOption: Component<{
         <span class="text-[0.58rem] text-fg-3">
           {" — picked by the Conductor"}
         </span>
+      </Show>
+      {/* WHAT THE OPTION MEANT, under it — for the one picked and for the
+          ones that were not, which is what was turned down. */}
+      <Show when={optionDescription(props.item.descriptions, props.option)}>
+        {(words) => (
+          <span
+            data-testid="decided-option-description"
+            class="block pl-[1.1em] text-[0.62rem] leading-snug text-fg-2"
+          >
+            {words()}
+          </span>
+        )}
       </Show>
     </li>
   );

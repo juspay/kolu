@@ -577,6 +577,9 @@ export interface ConductorHost {
       readonly header: Header;
       readonly question: string;
       readonly options: ReadonlyArray<string>;
+      /** What picking each option means, by its label — drawn under it on
+       *  every face. */
+      readonly descriptions: Readonly<Record<string, string>>;
       readonly multiple: boolean;
       /** The worktree-relative file the question is about — a plan to
        *  approve, a diff to look at — or none. */
@@ -2759,6 +2762,7 @@ export function startConductorHost(deps: ConductorDeps): ConductorHost {
         header: one.header,
         question: one.question,
         options: one.options,
+        descriptions: one.descriptions,
         multiple: one.multiple,
         file: one.file,
         whenAway: one.whenAway,

@@ -75,6 +75,11 @@ Feature: The works that need you come first, and the chat goes quiet
     And I send the conductor the prompt "ask about the work"
     And I leave the conductor for the host tab
     Then the notification sound should have played 3 times
+    # ... and the question that rang says what each of its options means, on
+    # the card it is answered from.
+    When I enter conductor mode
+    Then the work's card should describe the option "approve" as "The implementor starts building it now."
+    And the work's card should describe the option "revise" as "The planner gets your notes and writes it again."
     And there should be no page errors
 
   Scenario: A reply to a message you typed rings once you have left the Conductor
