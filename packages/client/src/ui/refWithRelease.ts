@@ -69,22 +69,3 @@ export function refOnSettled<E extends Element>(
     held = el;
   };
 }
-
-/** The old shape: the element joins in the ref and leaves with its owner's
- *  settled step. Its callers move to {@link refOnSettled}; it goes with the
- *  last of them. */
-export function refWithLeave<E extends Element>(
-  join: (el: E) => void,
-  leave: (el: E) => void,
-): (el: E) => void {
-  let held: E | undefined;
-  onSettled(() => {
-    return () => {
-      if (held !== undefined) leave(held);
-    };
-  });
-  return (el) => {
-    held = el;
-    join(el);
-  };
-}
