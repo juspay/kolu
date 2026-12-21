@@ -21,7 +21,7 @@
 
 import type { TerminalId } from "kolu-common/surface";
 import { render } from "@solidjs/web";
-import { createSignal, flush } from "solid-js";
+import { createMemo, createSignal, Errored, flush, Show } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import type { TileLayout } from "./TileLayout";
 
@@ -366,4 +366,82 @@ it("shows the canvas's own pending layouts while it is mounted, and none after",
   dispose = undefined;
   flush();
   expect(shownPendingLayouts()).toBeUndefined();
+});
+
+/** The canvas inside an `Errored` beside a thrower that throws while `bad` is
+ *  true, behind a `<Show>` the test opens and closes. */
+function mountBehindBoundary() {
+  const [bad, setBad] = createSignal(false);
+  const [open, setOpen] = createSignal(false);
+  camera.center = { x: 0, y: 0 };
+  const host = document.createElement("div");
+  const Thrower = () => {
+    const value = createMemo(() => {
+      if (bad()) throw new Error("thrower: down");
+      return "up";
+    });
+    return <span>{value()}</span>;
+  };
+  dispose = render(
+    () => (
+      <Errored fallback={(_why) => <p>fault</p>}>
+        <Thrower />
+        <Show when={open()}>
+          <TerminalCanvas
+            tileIds={[TILE]}
+            getLayout={() => undefined}
+            planLayoutChange={() => () => {}}
+            onSelect={() => {}}
+            onClose={() => {}}
+            onOpenWorkspaceSearch={() => {}}
+            onCreate={() => {}}
+            renderTileTitle={() => null}
+            renderTileBody={() => null}
+          />
+        </Show>
+      </Errored>
+    ),
+    host,
+  );
+  flush();
+  const layout = (): TileLayout | null =>
+    JSON.parse(
+      host.querySelector<HTMLElement>('[data-testid="tile"]')?.dataset.layout ??
+        "null",
+    );
+  return { host, setBad, setOpen, layout };
+}
+
+it("shows no pending layouts for a canvas made and dropped behind a fallback", () => {
+  const m = mountBehindBoundary();
+  m.setBad(true);
+  flush();
+  expect(m.host.textContent).toBe("fault");
+  m.setOpen(true);
+  flush();
+  expect(shownPendingLayouts()).toBeUndefined();
+  m.setOpen(false);
+  flush();
+  m.setBad(false);
+  flush();
+  expect(m.host.textContent).toBe("up");
+  expect(shownPendingLayouts()).toBeUndefined();
+});
+
+it("shows a canvas made behind a fallback once the content returns", () => {
+  const m = mountBehindBoundary();
+  m.setBad(true);
+  flush();
+  m.setOpen(true);
+  flush();
+  expect(shownPendingLayouts()).toBeUndefined();
+  m.setBad(false);
+  flush();
+  const shown = shownPendingLayouts();
+  if (!shown) throw new Error("the returned canvas is not shown");
+  // It is the set that canvas paints from: a gesture through it moves the tile.
+  const MOVED: TileLayout = { x: 3, y: 4, w: 300, h: 200 };
+  shown.setOne(TILE as TerminalId, MOVED, m.layout() ?? undefined);
+  flush();
+  expect(m.layout()).toEqual(MOVED);
 });
