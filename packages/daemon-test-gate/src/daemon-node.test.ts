@@ -175,7 +175,7 @@ test("e2e `test` assigns lock= only after mkdir owns the suite lock", () => {
 
 test("create sites import the janitor's leftover prefixes (#2178)", () => {
   const dial = readFileSync(
-    join(REPO_ROOT, "packages", "padi", "src", "dial.test.ts"),
+    join(REPO_ROOT, "packages", "padi", "src", "dial.testlib.ts"),
     "utf8",
   );
   expect(

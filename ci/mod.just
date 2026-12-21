@@ -429,9 +429,10 @@ unit: install
 #
 # SHARDED (the shard contract is at the top of this file): the Linux lane's
 # second-longest pole. Its wall time is a handful of expensive FILES, not one
-# long suite — `packages/padi/src/dial.test.ts` alone is ~170 s of padi's 308 s,
-# almost all of it wall-clock deadlines baked into ONE test — so no package-level
-# fan-out helps and a borrowed box is already worth it.
+# long suite — padi's dial suite (`packages/padi/src/dial*.test.ts`, four files)
+# alone is ~290 s of padi's ~420 s, almost all of it wall-clock product deadlines
+# in the three `dial.kaval*.test.ts` files — so no package-level fan-out helps
+# and a borrowed box is already worth it.
 #
 # N is MEASURED, not guessed. One run at a time with the whole pool free
 # (`selectors: ["ci::daemon"]`, x86_64-linux), the folded `ci::daemon` duration
@@ -447,9 +448,10 @@ unit: install
 #
 # The slowest slice stops moving between 5 and 6 (146 s → 144 s, inside host
 # noise), so 5 is the ceiling: past it a shard only costs a saturated pool and
-# an extra `install` closure without shortening the lane. The residual is
-# padi's ~70 s `dial.test.ts` — ONE file, indivisible by any file-level split —
-# plus the primary box's own `install` closure, which a shard cannot borrow
+# an extra `install` closure without shortening the lane. The residual in those
+# runs was padi's dial suite — then ONE file, indivisible by any file-level
+# split; its long tests have files of their own now — plus the primary box's
+# own `install` closure, which a shard cannot borrow
 # away. These six runs had the pool to themselves; `e2e` shares the SAME
 # optional-worker pool (each root takes a prefix up to its own ceiling, so the
 # two compete only when both are live), which is why the ceiling is not raised
