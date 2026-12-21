@@ -78,7 +78,7 @@ cd packages/tests && REUSE_SERVER=1 HEADLESS=false nix develop ../..#default -c 
 
 | variable | meaning |
 |---|---|
-| `CUCUMBER_TAGS` | Replaces the default tag filter (`not @skip and not @recording`, plus `not @skip-darwin` on macOS). `CUCUMBER_TAGS='@skip'` runs only the skipped scenarios. |
+| `CUCUMBER_TAGS` | Replaces the default tag filter (`not @skip and not @recording and not @recompute`, plus `not @skip-darwin` on macOS; `KOLU_X11CAP` admits `@recording` and `KOLU_E2E_RECOMPUTE` admits `@recompute`). `CUCUMBER_TAGS='@skip'` runs only the skipped scenarios. |
 | `CUCUMBER_PARALLEL` | Worker count; unset means one worker. `just test` sizes it from the host's cores (one world per three cores, capped at 8 — 6 on darwin), `just test-quick` defaults to 4. |
 | `CUCUMBER_RETRY` | Scenario retry budget. Default 0, so a run shows a real failure the first time. Neither CI lane sets one — both pass on the first attempt — and nothing narrows it, so a locally set budget applies to every scenario. |
 | `CUCUMBER_SHARD` | Cucumber's native one-based `<index>/<total>` scenario shard. `ci::e2e` derives it from odu's zero-based `ODU_SHARD_INDEX` and the `ODU_SHARD_TOTAL` it actually obtained, so each borrowed CI box runs one slice. `just test` and `just test-quick` leave it unset and run every scenario. |
@@ -140,6 +140,8 @@ KOLU_SERVER="$tmp/dev/bin/kolu" KOLU_SERVER_NEXT_BUILD="$tmp/next/bin/kolu" \
 ```
 
 Use one worker: with several, each prints its own blocks and they interleave.
+
+**The acts to count.** `features/recompute.feature` (tagged `@recompute`, left out of the default run and admitted by this flag) holds eight everyday acts on a board of twelve terminals: idle, typing, an output burst, switching, pan and zoom, dragging a tile, the palette, and an agent changing state. Its Background builds the board and rests for two seconds, so a scenario's own steps are the act. Run one scenario per process.
 
 **Three limits to read the numbers by.**
 

@@ -14728,6 +14728,102 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "684267ffda686ac1cf242aab9680d61b036ec41f"
+    },
+    {
+      "revisionId": "revision-209d4612a5e1a2aa18d0",
+      "scenarioKey": "scenario-a0e8045b537e21ca2642",
+      "feature": "features/recompute.feature",
+      "scenario": "An agent changing state",
+      "kind": "scenario",
+      "tags": ["@recompute"],
+      "bodyHash": "7d6236ce82bb1750dbb40b6598f651fafe29bada702100f56b7f4273b8ff0cf3",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "004bacb59c6627fd68038875defe743aed4c09d0"
+    },
+    {
+      "revisionId": "revision-6289edf1c5ad1f6fd60b",
+      "scenarioKey": "scenario-13344b8199ea72c8f109",
+      "feature": "features/recompute.feature",
+      "scenario": "Dragging a tile",
+      "kind": "scenario",
+      "tags": ["@recompute"],
+      "bodyHash": "defcb12a9c5cebeec3001a7cbc51e21d8286f4c6c91e3a0879d91d832fd8e105",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "004bacb59c6627fd68038875defe743aed4c09d0"
+    },
+    {
+      "revisionId": "revision-ebbb7dcf7383c99a3ef1",
+      "scenarioKey": "scenario-fdc4afbb932a119d0be4",
+      "feature": "features/recompute.feature",
+      "scenario": "Idle",
+      "kind": "scenario",
+      "tags": ["@recompute"],
+      "bodyHash": "e823f11fca06d864e54bcf225de4c2058b3ec8d2ea2b2f30c45de7715e4c6d22",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "004bacb59c6627fd68038875defe743aed4c09d0"
+    },
+    {
+      "revisionId": "revision-09820b6d41c2a6a55f81",
+      "scenarioKey": "scenario-575c649f061841b3590a",
+      "feature": "features/recompute.feature",
+      "scenario": "Output burst",
+      "kind": "scenario",
+      "tags": ["@recompute"],
+      "bodyHash": "e09583d75619da93622ecdf981c2504cdbf1c6331f2f2b88a22583d191f21fe6",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "004bacb59c6627fd68038875defe743aed4c09d0"
+    },
+    {
+      "revisionId": "revision-08675e56184820c461d6",
+      "scenarioKey": "scenario-8f83aabb195e1cd91f03",
+      "feature": "features/recompute.feature",
+      "scenario": "Palette",
+      "kind": "scenario",
+      "tags": ["@recompute"],
+      "bodyHash": "544cb66c516f0a6324f8eeeea31bdc3963e92304cb37656493375ffa1a3dfc1a",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "004bacb59c6627fd68038875defe743aed4c09d0"
+    },
+    {
+      "revisionId": "revision-a09d00e99e713c52b38f",
+      "scenarioKey": "scenario-1aec021b5100efdf3a87",
+      "feature": "features/recompute.feature",
+      "scenario": "Pan and zoom",
+      "kind": "scenario",
+      "tags": ["@recompute"],
+      "bodyHash": "88a5a0753c2c87453cddcfa1e8c9e5597a81c166f1beb137917e2ce0913cb7f9",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "004bacb59c6627fd68038875defe743aed4c09d0"
+    },
+    {
+      "revisionId": "revision-df22b6c3335be7bbd1fe",
+      "scenarioKey": "scenario-4526ebe993efc8e048d9",
+      "feature": "features/recompute.feature",
+      "scenario": "Switching",
+      "kind": "scenario",
+      "tags": ["@recompute"],
+      "bodyHash": "3481311f4335acf817ce330f48e1c53b90c873775e67edc16d61930f21910ef9",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "004bacb59c6627fd68038875defe743aed4c09d0"
+    },
+    {
+      "revisionId": "revision-89c8e520166574ae1c9f",
+      "scenarioKey": "scenario-316be994500e58fee84c",
+      "feature": "features/recompute.feature",
+      "scenario": "Typing",
+      "kind": "scenario",
+      "tags": ["@recompute"],
+      "bodyHash": "78739e6fbc444271ec50d973a1d9c67b79d97e25b7719ae865d4f0db440c7e8d",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "004bacb59c6627fd68038875defe743aed4c09d0"
     }
   ]
 }
