@@ -161,9 +161,20 @@ export interface KeyedDisplayEntry {
  *  republished unchanged hands each keyed node a NEW entry with identical
  *  fields. The narrowings below gate on this so an unchanged section header
  *  (or host header, or row) stops the republish at the narrowing instead of
- *  re-running every attribute under it. Rows and host headers carry live
- *  command/group payloads, which are compared by reference: a fresh payload is
- *  a real change, because its callbacks and status are what the node renders.
+ *  re-running every attribute under it. A host header carries a live group,
+ *  compared by reference: a fresh one is a real change, because its callbacks
+ *  and status are what the node renders.
+ *
+ *  A ROW'S COMMAND IS THE SAME COMMAND BY ITS FIELDS (`sameFields`). A
+ *  group's or a value input's children come from a function, so a refresh of
+ *  the tree builds them again as new objects carrying what the old ones
+ *  carried — the same callbacks, the same status, so the same thing to
+ *  render. A command rebuilt with a fresh callback differs in a field and is
+ *  still a new command. Nothing reads a command's identity: the highlight and
+ *  Enter go by position, and a path resolves by id or name. This is the ONE
+ *  place that question is answered for a row; the row's own gate on its
+ *  command below asks it the same way.
+ *
  *  A row's segments are compared by content, because every keystroke mints a
  *  fresh split and an unchanged one must not repaint. */
 export function sameDisplayEntry(
@@ -186,7 +197,7 @@ export function sameDisplayEntry(
   return (
     b.kind === "row" &&
     a.index === b.index &&
-    a.cmd === b.cmd &&
+    sameFields(a.cmd, b.cmd) &&
     sameSegments(a.segments, b.segments)
   );
 }
@@ -902,9 +913,11 @@ const CommandPalette: Component<{
           // without knowing SectionId; its sort is stable, so commands of one
           // section keep registration order, as in value mode above. Told
           // BESIDE the list — never stamped onto a copy of each command: a
-          // copied command is a new command to every row that draws it
-          // (`sameDisplayEntry` compares `cmd` by reference), so a key that
-          // changed nothing about a row would still re-run it whole.
+          // list of copies is never the list it was (the gate below knows
+          // an equal ranking by its members being the very items handed
+          // in), and a copy stamped with its position is a different
+          // command to its row (`sameDisplayEntry`) on every key that moves
+          // a row above it.
           orderOf: (cmd) => sectionIndex(cmd.section),
         }),
       );
@@ -1732,11 +1745,11 @@ const CommandPalette: Component<{
                           // The segments go straight through — the label
                           // gates them itself.
                           //
-                          // A command is the same command by its FIELDS: a
-                          // group's or a value input's children come from a
-                          // function, so a refresh of the tree builds them
-                          // again as new objects carrying what the old ones
-                          // carried.
+                          // A command is the same command by its FIELDS, as
+                          // `sameDisplayEntry` says and for its reason. That
+                          // gate closes first when nothing else about the
+                          // entry moved; this one holds the command still
+                          // when the entry's place or highlight did.
                           const cmd = createMemo(() => row().cmd, {
                             equals: sameFields,
                           });

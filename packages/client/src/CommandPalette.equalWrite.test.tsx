@@ -331,12 +331,20 @@ it("wakes no row when a refresh rebuilds its command with the same fields", () =
   findings();
 
   const before = rowAttributeRuns();
+  const entryReaders = ranFor("cmd") + ranFor("index");
   for (let tick = 1; tick <= 4; tick++) {
     setTree(refreshed(tick));
     flush();
   }
 
   expect(rowAttributeRuns() - before, "the rows' attribute effects").toBe(0);
+  // And the row's ENTRY was handed on to nobody: the one answer to "is this
+  // the same command" is given where the entry is narrowed, so what reads
+  // the entry (the row's command and its place) is never asked.
+  expect(
+    ranFor("cmd") + ranFor("index") - entryReaders,
+    "the readers of the rows' entries",
+  ).toBe(0);
   expect(shownRows(), "the same choices are shown").toEqual([
     "from main",
     "from here",

@@ -237,8 +237,9 @@ export function filterAndRankPaletteItems<T extends IndexableItem>(
     /** A command's place among commands — its section. Commands that tie
      *  keep the list's own order: the sort is stable. Told BESIDE the items
      *  rather than stamped on them: an order written onto an item means a
-     *  copy of every item per run, and a copied command is a new command to
-     *  every row that draws it. */
+     *  copy of every item per run, so the list handed back would never hold
+     *  the items it was given, and no caller could tell an equal ranking
+     *  from a new one. */
     orderOf: (item: T) => number;
   },
 ): T[] {
