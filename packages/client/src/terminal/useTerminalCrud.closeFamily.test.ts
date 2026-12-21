@@ -153,8 +153,8 @@ vi.mock("../right-panel/useRightPanel", () => ({
 vi.mock("./useTerminalSearch", () => ({
   useTerminalSearch: () => ({ removeTerminal: vi.fn(), reset: vi.fn() }),
 }));
-vi.mock("../canvas/usePendingLayouts", () => ({
-  usePendingLayouts: () => ({}),
+vi.mock("../canvas/pendingLayouts", () => ({
+  shownPendingLayouts: () => undefined,
 }));
 vi.mock("../settings/useTips", () => ({
   useTips: () => ({ showTipOnce: vi.fn() }),

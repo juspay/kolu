@@ -59,7 +59,7 @@ vi.mock("./useCanvasCenterOnSwitch", () => ({
 vi.mock("./useViewPosture", () => ({
   useViewPosture: () => ({ layout: () => "tiled", toggle: () => {} }),
 }));
-// `usePendingLayouts` is REAL here: a withdrawal only re-places the tile if
+// The canvas's pending layouts are REAL here: a withdrawal only re-places the tile if
 // the override the user's last gesture left behind is genuinely released, and
 // a stub that answers the saved value cannot see that.
 vi.mock("./viewport/useCanvasViewport", () => ({
@@ -99,7 +99,7 @@ vi.mock("./CanvasTile", () => ({
 }));
 
 import TerminalCanvas from "./TerminalCanvas";
-import { usePendingLayouts } from "./usePendingLayouts";
+import { shownPendingLayouts } from "./pendingLayouts";
 
 const TILE = "tile-1";
 const FAR: TileLayout = { x: 9000, y: 9000, w: 300, h: 200 };
@@ -108,8 +108,6 @@ let dispose: (() => void) | undefined;
 afterEach(() => {
   dispose?.();
   dispose = undefined;
-  // The pending store is a module singleton.
-  usePendingLayouts().clear();
 });
 
 it("re-places a tile from the current camera once its own layout has gone", () => {
@@ -220,7 +218,8 @@ it("writes the re-placed layout when a tile's own layout is withdrawn", () => {
   // The user drags it, and that gesture's own echo lands: the override is
   // released, and the tile paints at the saved value alone.
   const DRAGGED: TileLayout = { x: 9500, y: 9400, w: 300, h: 200 };
-  usePendingLayouts().setOne(TILE as TerminalId, DRAGGED, FAR);
+  // A gesture reaches the canvas's set the way one raised outside it does.
+  shownPendingLayouts()?.setOne(TILE as TerminalId, DRAGGED, FAR);
   flush();
   setSaved(DRAGGED);
   flush();

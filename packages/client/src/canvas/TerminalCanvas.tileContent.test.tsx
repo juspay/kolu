@@ -51,11 +51,11 @@ vi.mock("./useCanvasCenterOnSwitch", () => ({
 vi.mock("./useViewPosture", () => ({
   useViewPosture: () => ({ layout: () => "tiled", toggle: () => {} }),
 }));
-vi.mock("./usePendingLayouts", () => ({
-  usePendingLayouts: () => ({
+vi.mock("./pendingLayouts", () => ({
+  showPendingLayouts: () => () => {},
+  createPendingLayouts: () => ({
     setOne: () => {},
     previewOne: () => {},
-    clear: () => {},
     dropIds: () => {},
     deadIds: () => [],
     hasOverride: () => false,

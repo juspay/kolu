@@ -51,7 +51,7 @@ import {
 import { planTilePlacements } from "./tilePlacementPlan";
 import { useCanvasCenterOnSwitch } from "./useCanvasCenterOnSwitch";
 import { useCanvasFocus } from "./useCanvasFocus";
-import { usePendingLayouts } from "./usePendingLayouts";
+import { createPendingLayouts, showPendingLayouts } from "./pendingLayouts";
 import { useTileAura } from "./useTileAura";
 import { useTileTheme } from "./useTileTheme";
 import { useViewPosture } from "./useViewPosture";
@@ -80,8 +80,8 @@ const TerminalCanvas: Component<{
    *  the arrange logic itself lives in `useCanvasArrange`.
    *
    *  Threaded as a prop rather than consumed via a singleton hook
-   *  (the way `useCanvasViewport` and `usePendingLayouts` are read
-   *  inside `CanvasMinimap`) because the arrange action is bound once
+   *  (the way `useCanvasViewport` is read inside `CanvasMinimap`)
+   *  because the arrange action is bound once
    *  at the composition root (App.tsx) and passed down — the prop
    *  captures that bound result; the minimap doesn't know or care
    *  about the arrange policy. */
@@ -136,7 +136,7 @@ const TerminalCanvas: Component<{
    *  handshake. Each entry is stamped with the saved layout it was minted
    *  against, so the echo RELEASES it by arriving — in the flush that
    *  delivers it, with no write and no second pass. */
-  const pendingLayouts = usePendingLayouts();
+  const pendingLayouts = createPendingLayouts();
   // The gesture is minted against the layout it was COMPUTED from — `layoutOf`,
   // not the saved value. A brand-new tile's layout is the default this canvas
   // DERIVED, written through `planLayoutChange`; stamping the gesture with the
@@ -167,13 +167,13 @@ const TerminalCanvas: Component<{
     { name: "dropDeadPendingLayouts" },
   );
 
-  // Pending lives at module scope (singleton, shared with useCanvasArrange).
-  // Flush on canvas unmount so a mobile↔desktop remount never inherits a
-  // stale entry whose echo arrived while the canvas was gone. `clear()` writes
-  // the module's store, so it is the cleanup the settled step returns, never
-  // an `onCleanup`.
+  // The pending layouts are this canvas's own and die with it, so a
+  // mobile↔desktop remount starts from a fresh set. Once the canvas has
+  // settled it is the one on screen: gestures raised outside it (arrange,
+  // reset size, create) reach its set through `shownPendingLayouts()`, and
+  // the undo of this step takes it back.
   onSettled(() => {
-    return () => pendingLayouts.clear();
+    return showPendingLayouts(pendingLayouts);
   });
 
   // The canvas div below enters the viewport as its container once this
@@ -198,9 +198,9 @@ const TerminalCanvas: Component<{
   /** Effective layout for a tile: a standing pending override, else the saved
    *  layout, else the default this canvas DERIVED for it (`defaultPlacements`
    *  below) while its first layout write is still out. ONE statement of that
-   *  precedence, owned by `usePendingLayouts` — the derived defaults are lent
-   *  to it from this body, so a gesture raised outside the canvas resolves a
-   *  tile to the same box. */
+   *  precedence, owned by `pendingLayouts.ts` — the derived defaults are lent
+   *  to this canvas's set from this body, so a gesture raised outside the
+   *  canvas resolves a tile to the same box. */
   function layoutOf(id: string): TileLayout | undefined {
     return pendingLayouts.resolveShownLayout(
       id as TileId,

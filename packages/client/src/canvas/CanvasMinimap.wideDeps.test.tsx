@@ -24,7 +24,7 @@ import type { TerminalId } from "kolu-common/surface";
 import { render } from "@solidjs/web";
 import { createRoot, flush } from "solid-js";
 import type { Stream as StreamType } from "effect";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import type { TileLayout } from "./TileLayout";
 
 vi.mock("@kolu/surface/client", async (original) => {
@@ -82,7 +82,6 @@ vi.mock("./viewport/useCanvasViewport", () => ({
 import { hostWireMirror } from "../hostScope/hostWireMirror.testlib";
 import { useTerminalMetadata } from "../terminal/useTerminalMetadata";
 import CanvasMinimap from "./CanvasMinimap";
-import { usePendingLayouts } from "./usePendingLayouts";
 
 const TILES = 250;
 const ids = Array.from({ length: TILES }, (_, n) => `tile-${n}` as TerminalId);
@@ -157,7 +156,6 @@ const sameRect = (drawn: Rect | null, wanted: Rect): void => {
 
 let dispose: (() => void) | undefined;
 let disposeStore: (() => void) | undefined;
-beforeEach(() => usePendingLayouts().clear());
 afterEach(() => {
   dispose?.();
   disposeStore?.();

@@ -115,7 +115,7 @@ vi.mock("./CanvasTile", () => ({
 }));
 
 import TerminalCanvas from "./TerminalCanvas";
-import { usePendingLayouts } from "./usePendingLayouts";
+import { shownPendingLayouts } from "./pendingLayouts";
 
 const TILE = "tile-1";
 
@@ -124,8 +124,6 @@ afterEach(() => {
   dispose?.();
   dispose = undefined;
   minimap.startTileDrag = null;
-  // The pending store is a module singleton.
-  usePendingLayouts().clear();
 });
 
 /** Mount the canvas over one tile with no saved layout, with the server's
@@ -333,16 +331,17 @@ it("counts a committed write as its own with later frames riding on it", () => {
   expect(canvas.layout()).toEqual(FRAMED);
 });
 
-/** THE DERIVED DEFAULT IS PUBLISHED TO THE SINGLETON, AND FORGOTTEN.
+/** THE DERIVED DEFAULT IS LENT TO THE SHOWN SET, AND FORGOTTEN.
  *
  *  A gesture raised OUTSIDE the canvas component (`useCanvasArrange`'s reset)
  *  mints against `resolveShownLayout`, so the default this canvas painted has
  *  to be visible there while it is in flight — and gone once the tile's own
  *  layout has landed and the tile has left the placement map. */
-it("publishes the painted default to the singleton and forgets it on landing", () => {
+it("lends the painted default to the shown set and forgets it on landing", () => {
   const canvas = mountCanvas();
   const derived = canvas.layout() as TileLayout;
-  const pending = usePendingLayouts();
+  const pending = shownPendingLayouts();
+  if (!pending) throw new Error("the mounted canvas is not shown");
 
   // In flight: no saved value yet, so the shown layout IS the painted default.
   expect(pending.resolveShownLayout(TILE, undefined)).toEqual(derived);
@@ -351,4 +350,20 @@ it("publishes the painted default to the singleton and forgets it on landing", (
   canvas.setSaved(derived);
   flush();
   expect(pending.resolveShownLayout(TILE, undefined)).toBeUndefined();
+});
+
+it("shows the canvas's own pending layouts while it is mounted, and none after", () => {
+  expect(shownPendingLayouts()).toBeUndefined();
+  const canvas = mountCanvas();
+  const shown = shownPendingLayouts();
+  expect(shown).toBeDefined();
+  // It is the set the canvas paints from: a gesture through it moves the tile.
+  const MOVED: TileLayout = { x: 1, y: 2, w: 300, h: 200 };
+  shown?.setOne(TILE as TerminalId, MOVED, canvas.layout() ?? undefined);
+  flush();
+  expect(canvas.layout()).toEqual(MOVED);
+  dispose?.();
+  dispose = undefined;
+  flush();
+  expect(shownPendingLayouts()).toBeUndefined();
 });

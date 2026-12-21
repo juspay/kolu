@@ -3,7 +3,7 @@
  * ONE SOURCE: the terminal's own record (`TerminalMetadata.subPanel`). This
  * module adds exactly one thing on top of it — the user's IN-FLIGHT change,
  * held until it has landed or failed — which is the same shape
- * `usePendingLayouts.ts` gives a tile's canvas geometry, for the same reason:
+ * `canvas/pendingLayouts.ts` gives a tile's canvas geometry, for the same reason:
  * a gesture must show instantly, and the server is still the truth.
  *
  * It replaces a copy: a browser-side store that answered DEFAULTS until a
@@ -55,8 +55,8 @@
  * so the next thing the record says is either our value (landed) or theirs.
  *
  * HOST-SCOPING: the record is read off the ACTIVE host while the in-flight map
- * is host-independent (keyed by globally-unique TerminalId, like
- * `usePendingLayouts`). A host switch therefore reads `undefined` for an
+ * is host-independent (keyed by globally-unique TerminalId, like a canvas's
+ * pending layouts). A host switch therefore reads `undefined` for an
  * entry's record and retires it as superseded — intended: by then the write
  * has been made, and the tile is not on screen to show anything.
  *

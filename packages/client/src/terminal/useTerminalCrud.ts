@@ -26,7 +26,7 @@ import { stackTitle } from "@kolu/agent-distro/landing";
 import { restartedLabel } from "@kolu/agent-distro/status";
 import { agentLive } from "@kolu/terminal-vocab/agentProjection";
 import { createRestartGuard, type RestartGuard } from "../agents/restartGuard";
-import { usePendingLayouts } from "../canvas/usePendingLayouts";
+import { shownPendingLayouts } from "../canvas/pendingLayouts";
 import { personInput } from "../conductor/personInput";
 import { createSharedRoot } from "../createSharedRoot";
 import { exportScrollbackAsPdf } from "../exportScrollbackAsPdf";
@@ -83,7 +83,6 @@ export const useTerminalCrud = createSharedRoot(() => {
   const subPanel = useSubPanel();
   const terminalSearch = useTerminalSearch();
   const rightPanel = useRightPanel();
-  const pendingLayouts = usePendingLayouts();
   const { showTipOnce } = useTips();
 
   // --- Handlers ---
@@ -277,8 +276,8 @@ export const useTerminalCrud = createSharedRoot(() => {
       // a stale size armed by an earlier create that no new tile consumed.
       //
       // Prefer the active tile's *pending* layout over its echoed metadata:
-      // a just-resized tile's visible size lives in `pendingLayouts.pending`
-      // until the server metadata echo catches up (`getLayout` reads only
+      // a just-resized tile's visible size lives in the shown canvas's pending
+      // layouts until the server metadata echo catches up (`getLayout` reads only
       // the echo). Reading the echo alone would inherit the pre-resize size
       // when a create races the echo. `active()` bundles (id, meta) from one
       // glitch-free read.
@@ -289,10 +288,16 @@ export const useTerminalCrud = createSharedRoot(() => {
       const initializePanel = rightPanel.adoptTileCollapsed(activeId);
       // `active()` bundles (id, meta): meta is null whenever id is null, so the
       // no-active-tile branch is just `undefined` — there's no metadata to read.
+      // The canvas on screen, taken ONCE: the size is armed on it, and a
+      // failed create disarms that same one. No canvas shown: no local
+      // override to prefer and no slot to arm; the create still goes out.
+      const pending = shownPendingLayouts();
       const activeLayout = activeId
-        ? pendingLayouts.resolveLayout(activeId, meta?.canvasLayout)
+        ? pending
+          ? pending.resolveLayout(activeId, meta?.canvasLayout)
+          : meta?.canvasLayout
         : undefined;
-      pendingLayouts.setNextDefaultSize(
+      pending?.setNextDefaultSize(
         activeLayout ? { w: activeLayout.w, h: activeLayout.h } : null,
       );
       const info = yield* activePadiRpc.lifecycle
@@ -317,7 +322,7 @@ export const useTerminalCrud = createSharedRoot(() => {
           // overwrite it.
           Effect.tapError((err) =>
             Effect.sync(() => {
-              pendingLayouts.setNextDefaultSize(null);
+              pending?.setNextDefaultSize(null);
               toast.error(`Failed to create terminal: ${toError(err).message}`);
             }),
           ),
