@@ -427,17 +427,28 @@ unit: install
 # What it cost was structural: `unit` on `daemon`'s critical path, and that
 # closure replayed on every borrowed shard box before its own slice.
 #
-# SHARDED (the shard contract is at the top of this file): the Linux lane's
-# second-longest pole. Its wall time is a handful of expensive FILES, not one
-# long suite — padi's dial suite (`packages/padi/src/dial*.test.ts`, four files)
-# alone is ~290 s of padi's ~420 s, almost all of it wall-clock product deadlines
-# in the three `dial.kaval*.test.ts` files — so no package-level fan-out helps
-# and a borrowed box is already worth it.
+# SHARDED (the shard contract is at the top of this file): one of the Linux
+# lane's two long poles. Its wall time is a handful of expensive FILES, not one
+# long suite: of ~760 s of vitest time unsharded, `@kolu/padi` is ~420 and
+# `kaval` ~115, and nine of their files — wall-clock product deadlines the
+# tests wait out, the same on every machine — are ~430 of that. So no
+# package-level fan-out helps and a borrowed box is already worth it.
+#
+# WHO SPLITS WHAT. `test-daemon` hands every package the same vitest
+# `--shard=<i>/<n>`. padi and kaval deal their files by MEASURED TIME
+# (`DaemonShardSequencer`, packages/daemon-test-gate/src/shardSequencer.ts: a
+# table of those nine files' seconds, longest first to the lightest slice, the
+# rest dealt evenly around them), because vitest's own split — a contiguous
+# run of the list sorted by the SHA-1 of each path — put all the long files in
+# slice 1: 608–713 s against ~175 s for slice 2, over 18 two-machine runs.
+# Every other daemon package keeps vitest's split. The table only moves
+# balance: every file is in exactly one slice either way.
 #
 # N is MEASURED, not guessed. One run at a time with the whole pool free
 # (`selectors: ["ci::daemon"]`, x86_64-linux), the folded `ci::daemon` duration
 # and the slowest slice against the ceiling — measured while the node still
-# carried the `unit` edge, so each borrowed box's closure included it:
+# carried the `unit` edge, so each borrowed box's closure included it, and
+# while padi's dial suite was one file that vitest's split placed:
 #
 #     N   folded daemon   slowest slice
 #     2        352 s           352 s
@@ -448,11 +459,10 @@ unit: install
 #
 # The slowest slice stops moving between 5 and 6 (146 s → 144 s, inside host
 # noise), so 5 is the ceiling: past it a shard only costs a saturated pool and
-# an extra `install` closure without shortening the lane. The residual in those
-# runs was padi's dial suite — then ONE file, indivisible by any file-level
-# split; its long tests have files of their own now — plus the primary box's
-# own `install` closure, which a shard cannot borrow
-# away. These six runs had the pool to themselves; `e2e` shares the SAME
+# an extra `install` closure without shortening the lane. What no shard can
+# borrow away is the longest single file (`dial.kavalComatose.test.ts`, ~123 s
+# of probe deadlines) and the primary box's own `install` closure.
+# These six runs had the pool to themselves; `e2e` shares the SAME
 # optional-worker pool (each root takes a prefix up to its own ceiling, so the
 # two compete only when both are live), which is why the ceiling is not raised
 # further: a count the pool cannot feed is a wait, not a speedup.

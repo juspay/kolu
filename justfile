@@ -405,11 +405,17 @@ _reap-ci-run:
 # SHARDED at the FILE level when odu hands down a pair (the shard contract is at
 # the top of `ci/mod.just`): `ODU_SHARD_INDEX`/`ODU_SHARD_TOTAL` become one
 # vitest `--shard=<index+1>/<total>` appended to every package's `test:daemon`.
-# vitest's split is a CONTIGUOUS slice of the files SORTED BY THE SHA1 OF THEIR
-# PATH (not interleaved, not cost-aware), deterministic for a given file list and
-# N. The pair is validated as `ci::e2e` validates it: a half-set or out-of-range
-# pair is a runner bug, and exit 2 says so instead of quietly running the whole
-# workspace N times or nothing at all.
+# WHO SPLITS WHAT: `@kolu/padi` and `kaval` — whose few long files decide the
+# lane's wall time — wire `DaemonShardSequencer`
+# (`packages/daemon-test-gate/src/shardSequencer.ts`), which deals their files
+# out by a table of measured seconds so the long ones spread over the slices,
+# and prints one `daemon-shard: <i>/<n> <package>: …` line saying what it
+# dealt. Every other package keeps vitest's own split: a CONTIGUOUS slice of
+# the files SORTED BY THE SHA1 OF THEIR PATH (not interleaved, not cost-aware).
+# Both are deterministic for a given file list and N, and both put every file
+# in exactly one slice. The pair is validated as `ci::e2e` validates it: a
+# half-set or out-of-range pair is a runner bug, and exit 2 says so instead of
+# quietly running the whole workspace N times or nothing at all.
 #
 # `--passWithNoTests` is passed ONLY in the sharded branch: a package with fewer
 # files than shards gets an empty slice, and vitest exits non-zero ("No test

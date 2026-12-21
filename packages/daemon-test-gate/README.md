@@ -50,6 +50,30 @@ assertDaemonSpawnAllowed("a kaval daemon");
 Run the gated suites with `just test-daemon` (CI/pu-only); a bare `pnpm test:unit`
 stays fork-free by default.
 
+## Dealing the daemon lane's files (`./shardSequencer`)
+
+`ci::daemon` is sharded: each machine it gets runs every package's
+`test:daemon` with the same vitest `--shard=<i>/<n>`. vitest's own split is
+blind to cost and put padi's and kaval's long files in one slice.
+`./shardSequencer` is what those two packages wire instead:
+
+- **`DaemonShardSequencer`** — vitest's sequencer with `shard` replaced. Set it
+  as the root `test.sequence.sequencer` of a package's `vitest.config.ts`. It
+  prints one line per sharded run:
+  `daemon-shard: <i>/<n> <package>: <k> files; listed: <names>`.
+- **`DAEMON_SHARD_TABLE`** — the slow files and their measured seconds, across
+  packages. A row's files always share a slice.
+- **`dealShards(files, count)`** / **`dealTable(count)`** — the pure deal: the
+  whole table longest-first to the lightest slice, then the package's other
+  files in path order to the lightest slice at weight 1.
+
+**The table only affects balance.** Every file of a package lands in exactly
+one slice whether or not the table names it, so a stale number costs seconds,
+never a test. `shardSequencer.test.ts` holds that over the real padi and kaval
+file lists, and fails on a table path that no longer exists. Unsharded runs
+never reach this code. Do not make a row's seconds a guess: they are the
+files' own vitest times from a run of the lane.
+
 ## CI reap (`just _reap-ci-run`)
 
 The same package ships the end-of-run janitor `test-daemon` and `just test`

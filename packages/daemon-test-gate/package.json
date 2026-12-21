@@ -13,7 +13,8 @@
     ".": "./src/index.ts",
     "./setup": "./src/setup.ts",
     "./ciReap": "./src/ciReap.ts",
-    "./runtimeDepEdges": "./src/runtimeDepEdges.testlib.ts"
+    "./runtimeDepEdges": "./src/runtimeDepEdges.testlib.ts",
+    "./shardSequencer": "./src/shardSequencer.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
