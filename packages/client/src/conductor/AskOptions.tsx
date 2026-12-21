@@ -10,16 +10,21 @@
  *  ({@link optionsShown}). Nothing else about a question changes with its
  *  length.
  *
- *  Searching is a plain case-insensitive contains over the value and the note
- *  beside it, the reading {@link AgentsProfileList}'s add-field already uses
+ *  Searching is a plain case-insensitive contains over the value, the note
+ *  beside it and the description under it, the reading
+ *  {@link AgentsProfileList}'s add-field already uses
  *  for its suggestions. It is NOT the palette's ranking: these options are a
  *  closed list a person is looking AT, and a ranked reorder would move the
  *  thing they were reaching for.
+ *
+ *  Each option is drawn by {@link AskChip}, with its description under its
+ *  name; a list in which any option has one is drawn one option per row.
  */
 
 import { Option } from "effect";
 import { type Component, createMemo, createSignal, For, Show } from "solid-js";
 import { sameEach, sameFields } from "../sameItems";
+import AskChip, { askChipListClass } from "./AskChip";
 
 /** One option as the list draws it. */
 export interface AskOption {
@@ -28,11 +33,20 @@ export interface AskOption {
   /** How it is otherwise known — a harness's title (`Claude Code` beside
    *  `claude`); `""` for an option that is its own name. */
   readonly note: string;
+  /** What picking it means, drawn under it; `""` for an option that came
+   *  with no description. */
+  readonly description: string;
 }
 
-/** An option that is its own name — every option a work's asker offered, and
- *  every model id. */
-export const askOption = (value: string): AskOption => ({ value, note: "" });
+/** AN OPTION THAT IS ITS OWN NAME — the one way to make an option with no
+ *  note beside it: a model id, one of kolu's own words, an option a work's
+ *  asker offered. It says what picking it means when it is given the line,
+ *  and nothing more when it is not. */
+export const askOption = (value: string, description = ""): AskOption => ({
+  value,
+  note: "",
+  description,
+});
 
 /** THE DEFAULT IS DRAWN FIRST. What this person chose last time leads the
  *  list wherever it is drawn, so the thing already selected is also the thing
@@ -55,7 +69,7 @@ export function defaultFirst(
  *  read at a glance. */
 export const OPTION_SEARCH_FROM = 8;
 
-/** The options whose value or note contains `text`, any case. */
+/** The options whose value, note or description contains `text`, any case. */
 function matching(
   options: ReadonlyArray<AskOption>,
   text: string,
@@ -64,7 +78,8 @@ function matching(
   return options.filter(
     (one) =>
       one.value.toLowerCase().includes(needle) ||
-      one.note.toLowerCase().includes(needle),
+      one.note.toLowerCase().includes(needle) ||
+      one.description.toLowerCase().includes(needle),
   );
 }
 
@@ -115,11 +130,6 @@ export function optionsShown(list: {
 const sameShown = sameEach<AskOption>(sameFields);
 const sameView = (a: ShownOptions, b: ShownOptions): boolean =>
   a.hidden === b.hidden && sameShown(a.shown, b.shown);
-
-/** One option chip. The SELECTED state is layered on through the `class`
- *  object, so the shape of a chip is written once and only the two colours
- *  branch. */
-const OPTION_CLASS = "rounded-md border px-2.5 py-1 text-fg cursor-pointer";
 
 const BOX_CLASS =
   "mt-1.5 w-full rounded-md border border-edge-bright bg-surface-0 px-2 py-1 text-fg outline-none focus:border-accent";
@@ -172,36 +182,26 @@ const AskOptions: Component<{
         />
       </Show>
       <Show when={view().shown.length > 0}>
-        <div class="mt-1.5 flex flex-wrap gap-1.5">
+        {/* ONE PER ROW when any option of the QUESTION says what it means,
+            whichever of them a search or the rest state is drawing. */}
+        <div
+          class={askChipListClass(props.options.map((one) => one.description))}
+        >
           {/* KEYED ON THE OPTION'S VALUE, which is its identity: the chips
               survive a list handed over again, so a press lands on the
               button it was aimed at and focus stays where it was. */}
           <For each={view().shown} keyed={(one) => one.value}>
-            {(option) => {
-              const on = () => props.picked(option().value);
-              return (
-                <button
-                  type="button"
-                  data-testid="conductor-ask-option"
-                  data-field={props.field}
-                  data-value={option().value}
-                  data-active={on() ? "" : undefined}
-                  class={[
-                    OPTION_CLASS,
-                    {
-                      "border-accent bg-accent/15": on(),
-                      "border-edge-bright bg-surface-2": !on(),
-                    },
-                  ]}
-                  onClick={() => props.onPick(option().value)}
-                >
-                  {option().value}
-                  <Show when={option().note !== ""}>
-                    <span class="ml-1.5 text-fg-3">{option().note}</span>
-                  </Show>
-                </button>
-              );
-            }}
+            {(option) => (
+              <AskChip
+                field={props.field}
+                value={option().value}
+                label={option().value}
+                note={option().note}
+                description={option().description}
+                active={props.picked(option().value)}
+                onPick={() => props.onPick(option().value)}
+              />
+            )}
           </For>
         </div>
       </Show>

@@ -193,7 +193,10 @@ rings once for each time a terminal reaches it.
   1, 2, 3" and wait for a typed answer.
 - Your prose explains the choice; the form asks it. Give every question
   options, even one whose answer is typed: the form adds a box for their own
-  answer.
+  answer. Say what each option means on the option itself, in its
+  description: a form is read without your reply beside it. `work_ask` takes
+  every option as a label and a one-line description, and refuses one
+  without.
 - "Over to you" is always a question when kolu cannot see it. When a work can
   go no further without the human and its `standing` in `works` does not wait
   on `you` (checks passed but GitHub says `blocked`, a block only they can

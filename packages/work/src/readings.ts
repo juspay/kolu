@@ -72,6 +72,16 @@ export const ownDecisionsSince = (
     (one): one is OwnDecision => isOwnDecision(one) && one.at >= since,
   );
 
+/** WHAT PICKING AN OPTION MEANS, as its asker wrote it — `""` for an option
+ *  that has none, which is every option of a question saved before options
+ *  carried one. An OWN key only: the options are free words, and one called
+ *  `constructor` must not read a description off the record's prototype. */
+export const optionDescription = (
+  descriptions: Readonly<Record<string, string>>,
+  option: string,
+): string =>
+  Object.hasOwn(descriptions, option) ? (descriptions[option] ?? "") : "";
+
 /** WHAT WAS SAID to a question about the work, in one phrase: the options
  *  picked, then the words typed. Total over the three arms, because "said
  *  nothing" is not one of them. */

@@ -4401,7 +4401,7 @@ retirements:
     defectSurface: [conductor, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-33c64733f9510d65e213]
+    survivorRevisionIds: [revision-7515d76a282e7b82e5aa]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-work.feature
       symbol: "Scenario: A waterfall's card, from the request to the merge"
@@ -4414,7 +4414,7 @@ retirements:
     defectSurface: [conductor, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-33c64733f9510d65e213]
+    survivorRevisionIds: [revision-7515d76a282e7b82e5aa]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-work.feature
       symbol: "Scenario: A waterfall's card, from the request to the merge"
@@ -4674,7 +4674,7 @@ retirements:
     defectSurface: [conductor, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-33c64733f9510d65e213]
+    survivorRevisionIds: [revision-7515d76a282e7b82e5aa]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-work.feature
       symbol: "Scenario: A waterfall's card, from the request to the merge"
@@ -4700,7 +4700,7 @@ retirements:
     defectSurface: [conductor, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-33c64733f9510d65e213]
+    survivorRevisionIds: [revision-7515d76a282e7b82e5aa]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-work.feature
       symbol: "Scenario: A waterfall's card, from the request to the merge"
@@ -5105,7 +5105,7 @@ retirements:
     defectSurface: [conductor, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-dadfb02b66f1d37def38]
+    survivorRevisionIds: [revision-967e900cc86e324f59a3]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-needs-you.feature
       symbol: "Scenario: A question about a work chimes wherever you are"
@@ -5365,7 +5365,7 @@ retirements:
     defectSurface: [conductor, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-33c64733f9510d65e213]
+    survivorRevisionIds: [revision-7515d76a282e7b82e5aa]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-work.feature
       symbol: "Scenario: A waterfall's card, from the request to the merge"
@@ -6059,3 +6059,42 @@ retirements:
       file: packages/tests/features/recompute.feature
       symbol: "Scenario: Palette"
       test: "The same act with the same keys: open the palette, type t, e, r, m, Escape. The one typing step became four, one per key, so the recompute tally records each key on its own line."
+  - id: revise-d6d27c3d7d1191fd7b3d
+    revisionId: revision-d6d27c3d7d1191fd7b3d
+    action: revised
+    status: landed
+    promise: An option's preview is shown under the question, and its Other box is part of it
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-998ab3aba7859250b07a]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: An option's preview is shown under the question, and its Other box is part of it"
+      test: "The same single-select form, the same walk through which preview is shown, the same Other box and record assertions. Three steps are added while the form waits: it says the question's own sentence, the option that came with a description shows it, and an option that came with none shows none."
+  - id: revise-dadfb02b66f1d37def38
+    revisionId: revision-dadfb02b66f1d37def38
+    action: revised
+    status: landed
+    promise: A question about a work chimes wherever you are
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-967e900cc86e324f59a3]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-needs-you.feature
+      symbol: "Scenario: A question about a work chimes wherever you are"
+      test: "The same three questions and the same three sound counts. Three steps are added after the last count: back in the Conductor, the card of the work that was asked about draws under each option of its question the description it was asked with."
+  - id: revise-33c64733f9510d65e213
+    revisionId: revision-33c64733f9510d65e213
+    action: revised
+    status: landed
+    promise: A waterfall's card, from the request to the merge
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-7515d76a282e7b82e5aa]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-work.feature
+      symbol: "Scenario: A waterfall's card, from the request to the merge"
+      test: "The same journey from the request to the merge, every step kept. Three steps are added while the setup question waits: the card's copy of it draws under `merge` and under `hand-over` the line that says what picking it does, and the form is captured for evidence."

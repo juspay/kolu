@@ -353,6 +353,9 @@ Feature: The Conductor
     And I enter conductor mode
     And I send the conductor the prompt "ask me with previews"
     Then the conductor should be asking
+    And the conductor's question should say "Which wood for the shelves?"
+    And the option "oak" of the conductor's question should be described as "Heavy and dark"
+    And the option "pine" of the conductor's question should show no description
     And the conductor's question should preview "oak" as:
       """
       +----------------------+
@@ -384,6 +387,29 @@ Feature: The Conductor
     When I answer the conductor's question with "pine"
     Then the conductor should not be asking
     And the answered question should read "Wood — pine"
+    And there should be no page errors
+
+  Scenario: A question says what it asks and what each option means, under the reply that explains it
+    # The Claude adapter's own form for ONE multi-select question, asked after
+    # a paragraph of prose. Three things a person needs while the form waits:
+    # the reply is still on screen above the form, the form says the question
+    # in a sentence and not only its one-word header, and every option says
+    # what picking it means, on the option, without hovering.
+    When I create a terminal
+    And I enter conductor mode
+    And I send the conductor the prompt "explain then ask"
+    Then the conductor should be asking
+    And I capture the conductor's "chat" as "ask-option-descriptions"
+    And the conductor's reply "Two shelves fit this wall." should be drawn above its question, in the chat's visible area
+    And the option "oil" of the conductor's question should be described as "Soaks in and darkens the grain a little"
+    And the option "wax" of the conductor's question should be described as "A soft sheen that needs a new coat each year"
+    And the option "lacquer" of the conductor's question should be described as "A hard clear coat that shrugs off spills"
+    And the option "paint" of the conductor's question should be described as "Hides the grain under one flat colour"
+    And the conductor's question should say "Which finishes should the shelves get?"
+    When I pick "oil" in the conductor's question
+    And I answer the conductor's question with "lacquer"
+    Then the conductor should not be asking
+    And the answered question should read "Finish — oil · lacquer"
     And there should be no page errors
 
   Scenario: An unanswered question is a needs-you source from the tab row

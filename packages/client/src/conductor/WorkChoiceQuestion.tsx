@@ -90,7 +90,7 @@ import { getClockNow } from "../time/clock";
 import { elapsedSince } from "../time/duration";
 import { useShownClock } from "../ui/shown";
 import { padiMap } from "../wire";
-import AskOptions, { type AskOption } from "./AskOptions";
+import AskOptions, { type AskOption, askOption } from "./AskOptions";
 import {
   askChips,
   draftOf,
@@ -111,8 +111,7 @@ interface Choice extends AskOption {
 
 /** A choice that is its own name. */
 const choiceOf = (value: string, chosen: Chosen): Choice => ({
-  value,
-  note: "",
+  ...askOption(value),
   chosen,
 });
 
@@ -256,6 +255,7 @@ const harnessLoaded = (
         options: listing.harnesses.map((one) => ({
           value: one.name,
           note: one.title,
+          description: "",
           chosen: "picked",
         })),
         offered: {

@@ -14836,6 +14836,54 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "f1357ca8c5ead632cbf645ac1d0d096d0f72d85e"
+    },
+    {
+      "revisionId": "revision-beb195c13c8dc5a680f0",
+      "scenarioKey": "scenario-75e8ef5e6294fa279ab7",
+      "feature": "features/conductor.feature",
+      "scenario": "A question says what it asks and what each option means, under the reply that explains it",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "cc4b44771eaca7214f43e3975e38b63bc67dd5075a251418171d3649512a43fa",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "746c23509f112d8d250c08b0bf1e24d5bfdbb6ab"
+    },
+    {
+      "revisionId": "revision-998ab3aba7859250b07a",
+      "scenarioKey": "scenario-45c542b41a9ec31736ab",
+      "feature": "features/conductor.feature",
+      "scenario": "An option's preview is shown under the question, and its Other box is part of it",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "24f3c4336d4f288d704e91c8b0e4911aa5fbfffd002f086420c1d88fe9a8ea96",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "746c23509f112d8d250c08b0bf1e24d5bfdbb6ab"
+    },
+    {
+      "revisionId": "revision-967e900cc86e324f59a3",
+      "scenarioKey": "scenario-5d0a375450042c03001c",
+      "feature": "features/conductor-needs-you.feature",
+      "scenario": "A question about a work chimes wherever you are",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "730c9fb366a0662aebc2a1ba567695eb0334fb9cebaf0ee932407c49ed0e75c3",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "3b989eb7485cac4f50110d4ae6803ebc09237ac0"
+    },
+    {
+      "revisionId": "revision-7515d76a282e7b82e5aa",
+      "scenarioKey": "scenario-0e4c0afb060bb3ec7b14",
+      "feature": "features/conductor-work.feature",
+      "scenario": "A waterfall's card, from the request to the merge",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "80d445938fd25264297a17ad522e2f4a1f9d1ed849695d9328d2df246c697e12",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "c8143e1d810b26e94f1e6bb1d8dd087ccf522a8a"
     }
   ]
 }

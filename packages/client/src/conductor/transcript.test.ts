@@ -662,8 +662,10 @@ describe("foldFailureRuns", () => {
 });
 
 describe("transcriptText", () => {
-  /** The adapter's wrapper sentence, labelled questions, and an "Other" box
-   *  attached to one of them — the shape an `AskUserQuestion` arrives in. */
+  /** The adapter's filler sentence, questions that each carry their header as
+   *  the label and their own sentence as the hint, and an "Other" box attached
+   *  to one of them — the shape an `AskUserQuestion` of several questions
+   *  arrives in. */
   const askRow = (
     outcome: ConductorAskRow["ask"]["outcome"],
   ): ConductorAskRow => ({
@@ -677,7 +679,7 @@ describe("transcriptText", () => {
         {
           key: "mode",
           label: "Mode",
-          hint: null,
+          hint: "How much care does this change need?",
           kind: "choice",
           choices: [
             { value: "trivial", label: "trivial", hint: null, preview: null },
@@ -688,7 +690,7 @@ describe("transcriptText", () => {
         {
           key: "who",
           label: "Implementor",
-          hint: null,
+          hint: "Which agent should build it?",
           kind: "choice",
           choices: [{ value: "omp", label: "omp", hint: null, preview: null }],
           required: true,
@@ -735,6 +737,41 @@ describe("transcriptText", () => {
   it("says what was asked of a form nobody answered", () => {
     expect(transcriptText([askRow({ how: "declined", answers: [] })])).toBe(
       ["ask:", "  Mode", "  Implementor", "  [declined]"].join("\n"),
+    );
+  });
+
+  it("carries a single question's own sentence beside its header", () => {
+    // ONE question: its sentence is the form's message and its field carries
+    // only the header. A paste that read `Wood — oak` would not say what was
+    // asked.
+    const several = askRow({
+      how: "answered",
+      answers: [{ key: "question_0", values: ["oak"] }],
+    });
+    const single: ConductorAskRow = {
+      ...several,
+      text: "Which wood for the shelves?",
+      ask: {
+        ...several.ask,
+        fields: [
+          {
+            key: "question_0",
+            label: "Wood",
+            hint: null,
+            kind: "choice",
+            choices: [
+              { value: "oak", label: "oak", hint: null, preview: null },
+            ],
+            required: false,
+            attachedTo: null,
+          },
+        ],
+      },
+    };
+    expect(transcriptText([single])).toBe(
+      ["ask: Which wood for the shelves?", "  Wood — oak", "  [answered]"].join(
+        "\n",
+      ),
     );
   });
 
