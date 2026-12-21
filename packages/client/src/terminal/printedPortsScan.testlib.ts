@@ -35,7 +35,9 @@ export function runScans(): void {
 /** Forget every terminal {@link printingTerminal} opened. The index is module
  *  state for the page's lifetime, so a suite drops its own entries itself. */
 export function stopScans(): void {
-  for (const tracker of trackers.splice(0, trackers.length)) tracker.dispose();
+  for (const tracker of trackers.splice(0, trackers.length)) {
+    tracker.dispose();
+  }
   passes.length = 0;
   flush();
 }

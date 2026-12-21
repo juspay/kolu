@@ -31,9 +31,15 @@ function ports() {
     disposeRoot = dispose;
     const [store, write] = createStore<Record<string, TileLayout>>({});
     pending = store;
+    // Leaf by leaf onto an entry that is there, as the real writers do: a move
+    // and its release in one frame write equal layouts, and replacing the
+    // entry with a fresh object of the same values is Solid's
+    // `IMMUTABLE_UPDATE_IN_STORE`.
     setPending = (id, layout) =>
       write((all) => {
-        all[id] = layout;
+        const held = all[id];
+        if (held) Object.assign(held, layout);
+        else all[id] = layout;
       });
   });
   const committed: TileLayout[] = [];

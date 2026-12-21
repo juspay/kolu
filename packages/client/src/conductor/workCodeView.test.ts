@@ -168,6 +168,22 @@ describe("a work's Code view in the browser", () => {
     expect(h.reports).toHaveLength(reports);
   });
 
+  it("reports both of two changes made in one turn", async () => {
+    // A MODE CHANGE AND A FILE PICK, no frame between: the second report is
+    // the whole view, so it must carry the first change too.
+    const state = stateFor("w-compose" as WorkId);
+
+    state.setCodeMode("local");
+    state.planSelectedFile("local", "x.ts")();
+    flush();
+    await settle();
+
+    expect(h.reports.at(-1)?.input).toEqual({
+      work: "w-compose",
+      view: { codeMode: "local", selectedFileByMode: { local: "x.ts" } },
+    });
+  });
+
   it("lets go of a work's view and history when the work goes", async () => {
     const work = "branch:local/%2Fsrv%2Fcode%2Fkestrel/export" as WorkId;
     h.setWorks([work]);

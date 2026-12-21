@@ -51,8 +51,9 @@ const setPanX = (v: number): void => cam()?.setPanX(v);
 const setPanY = (v: number): void => cam()?.setPanY(v);
 const setZoom = (v: number): void => cam()?.setZoom(v);
 
-/** Container ref, set on mount — the plain authority every non-reactive path
- *  (the identity guard in `releaseContainer`) reads. */
+/** The attached container, set once the canvas has settled — the plain
+ *  authority every non-reactive path (the identity guard in
+ *  `releaseContainer`) reads. */
 let containerEl: HTMLDivElement | null = null;
 // HOST-SCOPING: host-INDEPENDENT by design — DOM viewport; the camera is per-host above.
 const [observedSize, setObservedSize] = createSignal<{
@@ -60,9 +61,9 @@ const [observedSize, setObservedSize] = createSignal<{
   height: number;
 }>();
 // The reactive mirror of {@link containerEl}: the element to measure, read as a
-// dependency by `createContainerSizeObserver`'s effect. The ref WRITES this (a
-// ref callback may write a signal; it may not create a primitive or register a
-// cleanup), and the owner that asked for the ref observes it.
+// dependency by `createContainerSizeObserver`'s effect. The canvas's settled
+// step WRITES this (through `setContainerRef`) and the undo it returns clears
+// it; the owner that asked for the ref observes it.
 // HOST-SCOPING: host-INDEPENDENT by design — the same DOM viewport as `observedSize`.
 const [measuredContainer, setMeasuredContainer] =
   createSignal<HTMLDivElement | null>(null);
@@ -164,12 +165,11 @@ export interface CanvasViewport {
   panX: Accessor<number>;
   panY: Accessor<number>;
   zoom: Accessor<number>;
-  /** Set container ref — names the element to measure and installs gesture
-   *  listeners. The caller answers the two `GesturePolicy` facts the gesture
-   *  layer can't see for itself, and — because a `ref` callback may neither
-   *  register a cleanup nor create a primitive — pairs this with
-   *  `createContainerSizeObserver()` and `releaseContainer(el)` in its
-   *  component body. */
+  /** Attach the container — names the element to measure and installs
+   *  gesture listeners. The caller answers the two `GesturePolicy` facts the
+   *  gesture layer can't see for itself, calls this from its settled step,
+   *  returns `releaseContainer(el)` as that step's undo, and calls
+   *  `createContainerSizeObserver()` in its component body. */
   setContainerRef: (el: HTMLDivElement, policy: GesturePolicy) => void;
   /** Detach a container attached by `setContainerRef`: drops its gesture
    *  listeners, stops it being measured, aborts transient input, and forgets
@@ -231,12 +231,12 @@ export interface CanvasViewport {
 /** Attach the canvas container: name the element to measure and install
  *  gestures.
  *
- *  Called from the canvas element's `ref`, which is a ref callback — a scope
- *  that may neither register an `onCleanup` nor create a reactive primitive.
- *  So it only WRITES the element (here and into `measuredContainer`); the
- *  measuring is `createContainerSizeObserver`, which the canvas component body
- *  calls on its own owner, and the teardown is `releaseContainer`, which that
- *  same body registers there. */
+ *  Called from the canvas's settled step (`refOnSettled` on the canvas
+ *  element), once the element is on the page. It only WRITES the element
+ *  (here and into `measuredContainer`); the measuring is
+ *  `createContainerSizeObserver`, which the canvas component body calls on
+ *  its own owner, and the teardown is `releaseContainer`, the undo that same
+ *  settled step returns. */
 function setContainerRef(el: HTMLDivElement, policy: GesturePolicy) {
   // A container SWAP drops the old element's listeners and queued delta but
   // keeps the last measurement and any in-flight tween: the new element is
@@ -290,10 +290,10 @@ export function createContainerSizeObserver(): void {
   );
 }
 
-/** Release the container `setContainerRef` attached — the canvas component
- *  body's `onCleanup` half of that call, because a ref callback may register
- *  no cleanup of its own. Guarded on identity: a late unmount of a REPLACED
- *  element must not tear down the container that replaced it. */
+/** Release the container `setContainerRef` attached — the undo the canvas's
+ *  settled step returns. It writes the viewport's signals, so it is never an
+ *  `onCleanup`. Guarded on identity: a late unmount of a REPLACED element
+ *  must not tear down the container that replaced it. */
 function releaseContainer(el: HTMLDivElement) {
   if (containerEl !== el) return;
   cleanupGestures?.();

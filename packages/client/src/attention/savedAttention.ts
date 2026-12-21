@@ -29,7 +29,7 @@ import {
 } from "@kolu/terminal-vocab/terminalId";
 import { Schema } from "effect";
 import { createProjection } from "solid-js";
-import { detachedRoot } from "../detachedRoot";
+import { moduleHome } from "../detachedRoot";
 import {
   defaultInvalidWarning,
   originStorageSync,
@@ -154,9 +154,11 @@ export function createAttentionRecord(opts: {
 
 const KEY_BASE = "kolu-attention";
 
-/** The page's records, one per host, keyed by the encoded host — each under a
- *  {@link detachedRoot} of its own, so the record outlives whichever view
- *  asked for it first. */
+/** The page's records, one per host, keyed by the encoded host — each a root
+ *  of its own under this module's home, made at load, so the record outlives
+ *  whichever view asked for it first and is never built on an ancestor of the
+ *  code asking (see {@link moduleHome}). */
+const buildRecord = moduleHome();
 const records = new Map<
   string,
   { readonly record: AttentionRecord; readonly dispose: () => void }
@@ -167,7 +169,7 @@ const records = new Map<
 export function attentionRecordOf(encHost: string): AttentionRecord {
   let entry = records.get(encHost);
   if (entry === undefined) {
-    entry = detachedRoot((dispose) => ({
+    entry = buildRecord((dispose) => ({
       record: createAttentionRecord({
         name: perHostName(KEY_BASE, decodeHostKey(encHost)),
         storage: localStorage,

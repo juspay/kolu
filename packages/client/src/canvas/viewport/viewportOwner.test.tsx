@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { render } from "@solidjs/web";
-import { flush, onCleanup } from "solid-js";
+import { flush } from "solid-js";
 import { expect, it, vi } from "vitest";
 const camera = vi.hoisted(() => ({
   setPanX: vi.fn(),
@@ -13,6 +13,7 @@ vi.mock("../../hostScope/hostScopes", () => ({
   }),
 }));
 vi.mock("./gestures", () => ({ installGestures: () => () => {} }));
+import { refOnSettled } from "../../ui/refWithRelease";
 import {
   createContainerSizeObserver,
   useCanvasViewport,
@@ -46,24 +47,20 @@ it("waits for laid-out dimensions, uses them for centering and zoom, and release
   document.body.append(host);
   const viewport = useCanvasViewport();
   const dispose = render(() => {
-    // The attach lives in a ref callback, which may neither create a
-    // primitive nor register a cleanup, so the measuring and the release are
-    // both the component's own owner's — exactly the pairing `TerminalCanvas`
-    // uses.
+    // The measuring is the component's own owner's (a ref callback may
+    // neither create a primitive nor register a cleanup), and the attach is
+    // exactly the pairing `TerminalCanvas` uses: `refOnSettled`, which
+    // attaches once the owner has settled and releases in that step's undo.
     createContainerSizeObserver();
-    let containerEl: HTMLDivElement | undefined;
-    onCleanup(() => {
-      if (containerEl) viewport.releaseContainer(containerEl);
-    });
     return (
       <div
-        ref={(el) => {
-          containerEl = el;
+        ref={refOnSettled<HTMLDivElement>((el) => {
           viewport.setContainerRef(el, {
             wheelTargetScrollsItself: () => false,
             covered: () => false,
           });
-        }}
+          return () => viewport.releaseContainer(el);
+        })}
       />
     );
   }, host);

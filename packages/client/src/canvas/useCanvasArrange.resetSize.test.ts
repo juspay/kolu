@@ -10,9 +10,9 @@
  * is still in flight) the default's own echo reads as a foreign layout, the
  * override is released, and the reset snaps straight back to the default size.
  *
- * `usePendingLayouts` is real here: it is the fact under test. The canvas
- * publishes its derived defaults into it, which is how a gesture raised
- * outside the canvas component reaches `layoutOf`.
+ * The pending layouts are real here: they are the fact under test. The canvas
+ * lends its derived defaults to its own set and shows that set, which is how a
+ * gesture raised outside the canvas component reaches `layoutOf`.
  */
 
 import type { TerminalId } from "kolu-common/surface";
@@ -46,23 +46,27 @@ vi.mock("./viewport/useCanvasViewport", () => ({
 }));
 
 import { useCanvasArrange } from "./useCanvasArrange";
-import { usePendingLayouts } from "./usePendingLayouts";
+import { createPendingLayouts, showPendingLayouts } from "./pendingLayouts";
 
 const TILE = "tile-1" as TerminalId;
 /** The default the canvas derived for this brand-new tile and reported; its
  *  echo has not come back yet, so the tile's saved layout is still nothing. */
 const DERIVED: TileLayout = { x: -600, y: -400, w: 420, h: 320 };
 
+let takeBack: (() => void) | undefined;
 afterEach(() => {
   tile.layout = undefined;
   tile.written = [];
-  usePendingLayouts().clear();
+  takeBack?.();
+  takeBack = undefined;
 });
 
 it("holds the reset when the tile's derived default echoes", () => {
-  const pending = usePendingLayouts();
-  // The canvas placed the tile: its placement memo answers that default, and
-  // this singleton reads the memo the canvas lent it.
+  // No canvas here: the case makes the set a canvas would and shows it. The
+  // canvas placed the tile: its placement memo answers that default, and its
+  // set reads the memo the canvas lent it.
+  const pending = createPendingLayouts();
+  takeBack = showPendingLayouts(pending);
   pending.lendDerivedDefaults(() => new Map([[TILE, DERIVED]]));
 
   useCanvasArrange().resetActiveTileSize();

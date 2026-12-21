@@ -20,22 +20,22 @@
 
 import type { TerminalId } from "kolu-common/surface";
 import { createEffect, createRoot, createSignal, flush } from "solid-js";
-import { beforeEach, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import type { TileLayout } from "./TileLayout";
-import { usePendingLayouts } from "./usePendingLayouts";
+import {
+  createPendingLayouts,
+  showPendingLayouts,
+  shownPendingLayouts,
+} from "./pendingLayouts";
 
 const ID = "tile-1" as TerminalId;
 const SAVED: TileLayout = { x: 0, y: 0, w: 300, h: 200 };
 const DRAGGED: TileLayout = { x: 120, y: 80, w: 300, h: 200 };
 
-/** The store is a singleton — start each test from a clean slate, outside any
- *  owner (the wipe is a write). */
-beforeEach(() => usePendingLayouts().clear());
-
-/** The canvas's two consumers of the module, as the canvas wires them: a
- *  layout read, and the dead-tile hygiene pass. */
+/** The canvas's two consumers of its own set, as the canvas wires them: a
+ *  layout read, and the dead-tile hygiene pass. Each case makes its own set. */
 function mountCanvasSide(saved: () => TileLayout | undefined) {
-  const pending = usePendingLayouts();
+  const pending = createPendingLayouts();
   const published: (TileLayout | undefined)[] = [];
   createEffect(
     () => pending.resolveLayout(ID, saved()),
@@ -249,7 +249,7 @@ it("keeps a previewing gesture over a foreign layout, until it commits", () => {
  *  canvas default. The claim is stamped into the record, so the claiming tile
  *  keeps the size across re-derivations of the memo. */
 it("gives the armed create size to the first tile that asks", () => {
-  const pending = usePendingLayouts();
+  const pending = createPendingLayouts();
   const first = "tile-created" as TerminalId;
   const other = "tile-other" as TerminalId;
   pending.setNextDefaultSize({ w: 640, h: 480 });
@@ -259,4 +259,28 @@ it("gives the armed create size to the first tile that asks", () => {
   // Idempotent across re-runs of the derivation.
   expect(pending.claimNextDefaultSize(first)).toEqual({ w: 640, h: 480 });
   expect(pending.claimNextDefaultSize(other)).toBeNull();
+});
+
+it("keeps two canvases' sets apart", () => {
+  const a = createPendingLayouts();
+  const b = createPendingLayouts();
+  a.setOne(ID, DRAGGED, SAVED);
+  a.setNextDefaultSize({ w: 640, h: 480 });
+  flush();
+  expect(a.resolveLayout(ID, SAVED)).toEqual(DRAGGED);
+  expect(b.resolveLayout(ID, SAVED)).toEqual(SAVED);
+  expect(b.hasOverride(ID, SAVED)).toBe(false);
+  expect(b.claimNextDefaultSize(ID)).toBeNull();
+  expect(a.claimNextDefaultSize(ID)).toEqual({ w: 640, h: 480 });
+});
+
+it("an earlier canvas's take-back leaves a later one shown", () => {
+  const earlier = createPendingLayouts();
+  const later = createPendingLayouts();
+  const takeBackEarlier = showPendingLayouts(earlier);
+  const takeBackLater = showPendingLayouts(later);
+  takeBackEarlier();
+  expect(shownPendingLayouts()).toBe(later);
+  takeBackLater();
+  expect(shownPendingLayouts()).toBeUndefined();
 });

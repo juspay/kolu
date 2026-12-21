@@ -20,8 +20,8 @@
  *   3. a changed entry is MERGED into the one standing there, leaf by leaf, so a
  *      delta that moved one field does not wake the record's other readers — and
  *      the frame object a `fold` consumer may be holding is still never written
- *      through, because the merge ADOPTS the incoming frame rather than mutating
- *      what it replaces.
+ *      through, because the store keeps a written leaf in its own node rather
+ *      than in the frame.
  */
 
 import { Schema } from "effect";
@@ -217,14 +217,14 @@ describe("the deltas store — a reconnect snapshot is a visual no-op", () => {
   });
 });
 
-describe("the deltas store — an adopted frame object is frozen, not recycled", () => {
-  it("a later frame is MERGED over the leaf; the object the store previously adopted is untouched", async () => {
+describe("the deltas store — a frame object the store was handed is not recycled", () => {
+  it("a later frame is MERGED over the leaf; the object the store was handed before is untouched", async () => {
     // The aliasing contract folds lean on: `fold` receives the wire's own frame
-    // objects, and the store adopts those SAME objects. The merge the store writes
-    // an entry with does not threaten them — `reconcile` adopts the incoming frame
-    // by pointer swap at every level it reaches and never writes through what stood
-    // there — and this pins that, because a merge that DID write through is how a
-    // fold would silently watch its retained value mutate.
+    // objects, and the store holds those SAME objects. The merge the store writes
+    // an entry with does not threaten them — the store keeps a written leaf in its
+    // own node and never writes through what stood there — and this pins that,
+    // because a merge that DID write through is how a fold would silently watch
+    // its retained value mutate.
     await drive(async ({ view, push }) => {
       const first = { n: 1 };
       push({ kind: "snapshot", entries: [["a", first]] });
@@ -299,7 +299,7 @@ describe("the deltas store — a changed entry moves its leaves, not the record"
       // The record keeps the proxy it had: a consumer holding the row does not
       // see a new object for a field it does not read.
       expect(view.byKey("a")?.()).toBe(recordBefore);
-      // And the frame the store adopted first is not written through.
+      // And the frame the store was handed first is not written through.
       expect(first).toEqual({ title: "one", git: { repoRoot: "/p" } });
 
       // The nested fact moving wakes ITS reader, and only it.
@@ -319,11 +319,11 @@ describe("the frame comparator — the store leaves no tag, so every symbol is c
     // The law the value-diff serves: an entry someone is WATCHING must not
     // re-notify on a reconnect that re-serialized the same content. The "reconnect
     // is a no-op" cases above pin that end-to-end; this one names the mechanism,
-    // which is that there is no mechanism left to need. The store adopts a value
-    // by pointer swap, tracks the wrapping in a private lookup and clones before
-    // a draft write, so an object it has wrapped carries exactly the own symbols
-    // it arrived with — the comparator has nothing to exempt, and every own
-    // symbol it meets is frame content.
+    // which is that there is no mechanism left to need. The store tracks the
+    // wrapping in a private lookup and keeps written leaves in its own nodes, so
+    // an object it has wrapped carries exactly the own symbols it arrived with —
+    // the comparator has nothing to exempt, and every own symbol it meets is
+    // frame content.
     await drive(async ({ view, push }) => {
       const first = { n: 1 };
       push({ kind: "snapshot", entries: [["a", first]] });

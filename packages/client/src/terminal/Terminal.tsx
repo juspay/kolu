@@ -100,7 +100,7 @@ import { handleWebLink } from "./handleWebLink";
 import { createLinkHover, LinkHoverLabel } from "./LinkHoverLabel";
 import { PrintedUrlCardMount } from "./PrintedUrlCard";
 import { deliverScratchPaste } from "./pasteDelivery";
-import { trackPrintedPorts } from "./printedPorts";
+import { indexPrintedPorts } from "./printedPorts";
 import { createGridPublisher } from "./publishGrid";
 import {
   consumeReattachingStream,
@@ -220,11 +220,12 @@ const Terminal: Component<{
     ownedWrite: true,
   });
   /** The live handle as a PLAIN reference — the imperative half's copy of the
-   *  signal above, set and cleared in the very same two places (`onReady`, the
-   *  consumer teardown). The SIGNAL is what the JSX reads; this is what the
-   *  attach loop, the focus verbs and the reset read, because they run from
-   *  effect callbacks and stream callbacks, where reading a signal is
-   *  STRICT_READ_UNTRACKED. */
+   *  signal above, set beside it in `onReady` and cleared in the consumer
+   *  teardown (the signal is not cleared there: it dies with this component,
+   *  and its only readers are this component's). The SIGNAL is what the JSX
+   *  reads; this is what the attach loop, the focus verbs and the reset read,
+   *  because they run from effect callbacks and stream callbacks, where
+   *  reading a signal is STRICT_READ_UNTRACKED. */
   let live: XtermHandle | null = null;
   /** This pane's terminal id, read ONCE. A pane is created FOR an id and is
    *  never re-pointed at another — the canvas and the tab strip key their
@@ -378,7 +379,9 @@ const Terminal: Component<{
 
     // Index the loopback URLs this terminal prints, so its Ports section can
     // claim a server that detached from its process subtree (see printedPorts).
-    const printedPorts = trackPrintedPorts(term, terminalId);
+    // The index starts when this scope settles and stops and drops in the
+    // undo of that step, which runs before the teardown below.
+    const printedPorts = indexPrintedPorts(term, terminalId);
 
     // Consumer teardown registered HERE, inside onReady — NOT at the component
     // body top. `<Xterm>` is a plain JSX child (no own reactive owner), so a
@@ -402,12 +405,10 @@ const Terminal: Component<{
       disposeDiagnostics = null;
       linkProviderDisposable?.dispose();
       linkProviderDisposable = null;
-      printedPorts.dispose();
       backfill?.dispose();
       backfill = null;
       (h.container as HTMLElement & { __xterm?: XTerm }).__xterm = undefined;
       live = null;
-      setHandle(null);
     });
 
     // Linkify `path:line[:col][-end]` references in terminal output. The link

@@ -7,9 +7,10 @@
  */
 
 import type { TerminalId } from "kolu-common/surface";
-import { flush } from "solid-js";
+import { createRoot, flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import {
+  indexPrintedPorts,
   MAX_TRACKED_PORTS,
   portsInText,
   printedPortsOf,
@@ -127,6 +128,8 @@ function fakeTerminal(viewport = 3) {
     setType: (t: "normal" | "alternate") => {
       type = t;
     },
+    /** Whether anything listens for this terminal's writes. */
+    listened: () => onWrite !== undefined,
   };
 }
 
@@ -362,7 +365,7 @@ describe("trackPrintedPorts", () => {
     tracker.dispose();
   });
 
-  it("forgets the terminal on dispose", () => {
+  it("forgets the terminal's index on dispose", () => {
     const f = fakeTerminal();
     f.write("http://localhost:5173/");
     const clock = manual();
@@ -371,7 +374,7 @@ describe("trackPrintedPorts", () => {
     clock.settle();
     expect(printedPortsOf(id)).toEqual([5173]);
     tracker.dispose();
-    // The forget is a staged store write, visible from the next flush.
+    // The drop is a staged store write, visible from the next flush.
     flush();
     expect(printedPortsOf(id)).toEqual([]);
   });
@@ -398,5 +401,51 @@ describe("trackPrintedPorts", () => {
     expect(ports).toContain(20000 + total - 1);
     expect(ports).toContain(20000 + 100);
     tracker.dispose();
+  });
+});
+
+describe("indexPrintedPorts", () => {
+  it("indexes nothing until its owner settles, and drops the index when the owner goes", () => {
+    const f = fakeTerminal();
+    f.write("ready at http://localhost:5173/");
+    const clock = manual();
+    const id = nextId();
+    const dispose = createRoot((d) => {
+      indexPrintedPorts(f.term, id, clock.schedule);
+      return d;
+    });
+    expect(f.listened()).toBe(false);
+    clock.settle();
+    expect(printedPortsOf(id)).toEqual([]);
+    // The owner settled in that flush; its tracker's first scan is scheduled.
+    expect(f.listened()).toBe(true);
+    clock.settle();
+    expect(printedPortsOf(id)).toEqual([5173]);
+    dispose();
+    flush();
+    expect(printedPortsOf(id)).toEqual([]);
+    expect(f.listened()).toBe(false);
+  });
+
+  it("indexes nothing for an owner disposed before it settled", () => {
+    const f = fakeTerminal();
+    f.write("ready at http://localhost:5173/");
+    const clock = manual();
+    const id = nextId();
+    const dispose = createRoot((d) => {
+      indexPrintedPorts(f.term, id, clock.schedule);
+      return d;
+    });
+    dispose();
+    clock.settle();
+    expect(printedPortsOf(id)).toEqual([]);
+    expect(f.listened()).toBe(false);
+  });
+
+  it("refuses to run with no owner", () => {
+    const f = fakeTerminal();
+    expect(() => indexPrintedPorts(f.term, nextId())).toThrow(
+      /must run inside the pane's reactive owner/,
+    );
   });
 });

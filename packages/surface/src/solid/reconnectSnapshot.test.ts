@@ -134,12 +134,11 @@ describe("reconnect snapshot (#12) — a mid-stream drop is invisible to the sub
 
         await settle();
         // The first snapshot is a value, not a change — so `frames` is still empty
-        // and the accessor already reads it. CLONE it: the subscription writes
-        // frames through Solid's `reconcile`, which ADOPTS a frame object and
-        // mutates it on the next write, so a retained reference would silently
-        // become the second snapshot (the same hazard `createUpdatedTracker` clones
-        // for). Reading the value late is exactly what a consumer does NOT do; the
-        // clone models the render that already happened.
+        // and the accessor already reads it. CLONE it: the accessor answers the
+        // store's live proxy, so a retained reference would silently read the
+        // second snapshot once it lands (the same aliasing `createUpdatedTracker`
+        // clones for). Reading the value late is exactly what a consumer does NOT
+        // do; the clone models the render that already happened.
         const first = JSON.parse(JSON.stringify(cell.value())) as unknown;
 
         await waitPastRetry();
