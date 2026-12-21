@@ -403,3 +403,67 @@ it("makes one body for a pane opened behind a fallback once the content returns"
     m.done();
   }
 });
+
+it("keeps the body when a newer shell joins in a later flush and the older one leaves after", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  // Two shells place the same id across rounds: the second opens in a later
+  // flush while the first is still up, so it has already entered when the
+  // first leaves. The first's leave must see the destination is no longer its
+  // own element and leave it alone.
+  const [firstOpen, setFirstOpen] = createSignal(true);
+  const [secondOpen, setSecondOpen] = createSignal(false);
+  const seenLog: boolean[] = [];
+  let mounts = 0;
+  let bodyCleanups = 0;
+  const dispose = render(
+    () => (
+      <WorkspaceTerminals
+        ids={["tile"]}
+        renderBody={(_id, { seen }) => {
+          mounts++;
+          onCleanup(() => bodyCleanups++);
+          createRenderEffect(
+            () => {
+              const now = seen();
+              seenLog.push(now);
+              return now;
+            },
+            () => {},
+          );
+          return <textarea data-terminal="" />;
+        }}
+      >
+        {(outlet) => (
+          <>
+            <Show when={firstOpen()}>
+              <section data-shell="first">{outlet("tile", ALWAYS)}</section>
+            </Show>
+            <Show when={secondOpen()}>
+              <section data-shell="second">{outlet("tile", ALWAYS)}</section>
+            </Show>
+          </>
+        )}
+      </WorkspaceTerminals>
+    ),
+    host,
+  );
+  try {
+    flush();
+    const terminal = host.querySelector("textarea")!;
+    expect(host.querySelector('[data-shell="first"] textarea')).toBe(terminal);
+    setSecondOpen(true);
+    flush();
+    expect(host.querySelector('[data-shell="second"] textarea')).toBe(terminal);
+    setFirstOpen(false);
+    flush();
+    expect(host.querySelector('[data-shell="second"] textarea')).toBe(terminal);
+    expect(mounts).toBe(1);
+    expect(bodyCleanups).toBe(0);
+    expect(seenLog.length).toBeGreaterThan(0);
+    expect(seenLog).not.toContain(false);
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
