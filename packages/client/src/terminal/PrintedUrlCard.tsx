@@ -168,17 +168,9 @@ export const PrintedUrlCard: Component<{ target: PrintedUrlCardTarget }> = (
   // Outside click + Escape — same discipline as useAnchoredPopover, but the
   // "trigger" is a coordinate rather than an element. Nothing reactive is
   // read, so this is mount-time work: it installs once and the returned
-  // cleanup takes the listeners down with the card.
-  //
-  // The same cleanup closes the card on the way out. Terminal unmount (host
-  // switch, tile kill) drops listeners but the singleton target would survive
-  // — remount would reopen a zombie card. Closed only when the singleton still
-  // holds THIS card's target: the mount is keyed, so a second printed URL in
-  // the same terminal disposes this card AFTER the new one's target is
-  // written, and a terminal-wide match would clear the click that just opened
-  // it. The close writes the singleton, so it rides this returned cleanup,
-  // never an `onCleanup`; a card disposed before it settled does not close it
-  // (see `refWithLeave`'s contract).
+  // cleanup takes the two listeners down with the card, and nothing else.
+  // Closing the target when its terminal goes is the terminal's own
+  // (`PrintedUrlCardMount`), so a re-keyed card closes nothing.
   onSettled(() => {
     const onDown = (e: MouseEvent) => {
       const node = e.target as Node;
@@ -197,7 +189,6 @@ export const PrintedUrlCard: Component<{ target: PrintedUrlCardTarget }> = (
     return () => {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
-      if (printedUrlCardTarget() === props.target) closePrintedUrlCard();
     };
   });
 
@@ -570,6 +561,17 @@ export const PrintedUrlCardMount: Component<{ terminalId: TerminalId }> = (
   props,
 ) => {
   const selected = useCardTargetSelector();
+  // The target is set by a click in THIS terminal, so this terminal takes it
+  // back when it goes (host switch, tile kill): otherwise the app-wide target
+  // would survive and reopen a card when the terminal mounts again. A
+  // terminal whose link was clicked was on the page, so it settled.
+  onSettled(() => {
+    const terminalId = props.terminalId;
+    return () => {
+      if (printedUrlCardTarget()?.terminalId === terminalId)
+        closePrintedUrlCard();
+    };
+  });
   return (
     <Show
       keyed
