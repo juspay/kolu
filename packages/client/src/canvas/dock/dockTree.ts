@@ -55,8 +55,8 @@
  *
  *  `flatShortcutRows` is the top-level order `App.tsx` projects to feed
  *  `ActionContext.dockOrderedIds`. Splits deliberately do not claim numeric
- *  shortcuts. `railEntries` is the separate expanded projection for the
- *  collapsed rail, where every split still earns a landing chip.
+ *  shortcuts. The collapsed rail, where every split still earns a landing
+ *  chip, walks the same `topRows` and their `subRows` the cards do.
  *
  *  Repo identity comes from `info.key.group` — the same canonical key
  *  `placementPolicy.ts:getBucketFor` uses for canvas tile clustering,
@@ -134,14 +134,10 @@ export type DockGroup = {
    *  counts. Same DISPLAY order as `clusters` (pre-filter), so "needs-you in
    *  the same order as below" holds by construction. */
   allTopRows: readonly RankedDockRow[];
-  /** Expanded rendered-entry projection. Its length is the section's visible
-   * terminal count; shortcut indices remain on top-level rows only. */
-  railEntries: readonly DockRailEntry[];
+  /** How many terminals the section shows: its `topRows` and every split
+   *  under them, after the filters. The header's "N terminals". */
+  terminalCount: number;
 };
-
-export type DockRailEntry =
-  | { kind: "top"; row: RankedDockRow }
-  | { kind: "split"; row: RankedDockRow["subRows"][number] };
 
 /** One entry of the pinned strip: `needsYouEntry`'s tile/blocked pair plus the
  *  one fact only this module can answer — whether the dock's own filters
@@ -236,7 +232,7 @@ export type DockTree = {
  *     behaving as before.
  *  3. **Derive** — one pass over the sequenced buckets producing every
  *     projection from the same sequence: `clusters` → `allTopRows` → `topRows`
- *     → `railEntries` → `needsYou`, then `flatShortcutRows` / `needsYou`
+ *     → `terminalCount` → `needsYou`, then `flatShortcutRows` / `needsYou`
  *     across groups. Every projection reads the same sequence, so "needs-you
  *     is in the same order as below" is true BY CONSTRUCTION — and the old
  *     intra-group drift the doc called out (the strip accumulated in creation
@@ -382,10 +378,10 @@ export function buildDockTree(
       .filter(({ rows }) => rows.length > 0);
     const allTopRows = sequenced.flatMap(([, rows]) => rows);
     const topRows = clusters.flatMap((c) => c.rows);
-    const railEntries = topRows.flatMap<DockRailEntry>((row) => [
-      { kind: "top", row },
-      ...row.subRows.map((sub) => ({ kind: "split" as const, row: sub })),
-    ]);
+    const terminalCount = topRows.reduce(
+      (count, row) => count + 1 + row.subRows.length,
+      0,
+    );
     // The strip's entry, folded over the SAME sequenced unfiltered rows the
     // header counts — so strip membership and order agree with the sections
     // below by construction.
@@ -401,7 +397,7 @@ export function buildDockTree(
       clusters,
       allTopRows,
       topRows,
-      railEntries,
+      terminalCount,
     };
   });
   // A repo whose every row is filtered out has no header to hang its

@@ -205,24 +205,50 @@ describe("buildDockTree", () => {
     ]);
   });
 
-  it("projects visible entry cardinality and rail splits without widening shortcuts", () => {
+  it("counts a section's terminals as its rows plus their splits, without widening shortcuts", () => {
     const parent = row("a", "idle", 100);
     parent.subRows = [shellSubRow("a-shell"), agentSubRow("a-agent")];
+    const lone = row("b", "idle", 200);
     const tree = buildDockTree(
-      [parent],
-      makeGetInfo({ a: { group: "kolu", color: "#aaa" } }),
+      [parent, lone],
+      makeGetInfo({
+        a: { group: "kolu", color: "#aaa" },
+        b: { group: "kolu", color: "#aaa" },
+      }),
       false,
     );
 
-    expect(tree.groups[0]?.railEntries).toHaveLength(3);
+    // Two tiles and the two splits under one of them.
+    expect(tree.groups[0]?.terminalCount).toBe(4);
+    // The same rows the rail walks: each tile, then its own splits.
     expect(
-      tree.groups[0]?.railEntries.map((entry) => [entry.kind, entry.row.id]),
+      tree.groups[0]?.topRows.map((top) => [
+        top.id,
+        top.subRows.map((sub) => sub.id),
+      ]),
     ).toEqual([
-      ["top", "a"],
-      ["split", "a-shell"],
-      ["split", "a-agent"],
+      ["a", ["a-shell", "a-agent"]],
+      ["b", []],
     ]);
-    expect(tree.flatShortcutRows.map((entry) => entry.id)).toEqual(["a"]);
+    expect(tree.flatShortcutRows.map((entry) => entry.id)).toEqual(["a", "b"]);
+  });
+
+  it("counts only the terminals the ☾ toggle leaves on screen", () => {
+    const parent = row("a", "idle", 100);
+    parent.subRows = [shellSubRow("a-shell"), sleepingSubRow("a-asleep")];
+    const asleep = row("b", "sleeping", 200);
+    const getInfo = makeGetInfo({
+      a: { group: "kolu", color: "#aaa" },
+      b: { group: "kolu", color: "#aaa" },
+    });
+    // Shown: both tiles and both splits.
+    expect(
+      buildDockTree([parent, asleep], getInfo, false).groups[0]?.terminalCount,
+    ).toBe(4);
+    // Hidden: the sleeping tile and the sleeping split leave the count.
+    expect(
+      buildDockTree([parent, asleep], getInfo, true).groups[0]?.terminalCount,
+    ).toBe(2);
   });
 
   // The sibling of the guard above, covering the leg it cannot reach: the row

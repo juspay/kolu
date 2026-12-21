@@ -62,7 +62,6 @@
  *  affordance. App.tsx mounts it (desktop only) inside the empty-state
  *  canvas as well as the populated one. */
 
-import type { DockRailEntry } from "./dockTree";
 import { activeArm } from "@kolu/padi-client/surface";
 
 import {
@@ -417,30 +416,24 @@ const RailOrCards: Component<{
             {(group) => (
               <>
                 <RailSectionMark color={group().color} name={group().name} />
-                <For each={group().railEntries} keyed={(entry) => entry.row.id}>
-                  {(entry) => (
-                    <Show
-                      when={entry().kind === "top"}
-                      fallback={
-                        <RailSubChip
-                          row={
-                            (
-                              entry() as Extract<
-                                DockRailEntry,
-                                { kind: "split" }
-                              >
-                            ).row
-                          }
-                          repoColor={group().color}
-                        />
-                      }
-                    >
+                {/* The same two lists the cards walk — each tile, then its
+                 *  own splits — keyed by id with the row as the item. A row
+                 *  the tree handed back untouched is then the same item
+                 *  here, and its chip is left alone. */}
+                <For each={group().topRows} keyed={(row) => row.id}>
+                  {(row) => (
+                    <>
                       <RailChip
-                        id={entry().row.id}
-                        pip={entry().row.pip}
-                        flatIndex={flatIndexOf().get(entry().row.id) ?? -1}
+                        id={row().id}
+                        pip={row().pip}
+                        flatIndex={flatIndexOf().get(row().id) ?? -1}
                       />
-                    </Show>
+                      <For each={row().subRows} keyed={(sub) => sub.id}>
+                        {(sub) => (
+                          <RailSubChip row={sub()} repoColor={group().color} />
+                        )}
+                      </For>
+                    </>
                   )}
                 </For>
               </>
@@ -830,9 +823,9 @@ const RepoSection: Component<{
                 </span>
                 <span
                   class="dock-cards-section-count font-mono text-[0.6rem]"
-                  title={`${props.group.railEntries.length} terminals`}
+                  title={`${props.group.terminalCount} terminals`}
                 >
-                  {props.group.railEntries.length}
+                  {props.group.terminalCount}
                 </span>
               </span>
               <AttentionTriplet
@@ -1032,7 +1025,7 @@ const RailSectionMark: Component<{ color: string; name: string }> = (props) => (
  * Exported for the shell-pip contract test (`RailSubChip.test.tsx`), which pins
  * that fold. */
 export const RailSubChip: Component<{
-  row: Extract<DockGroup["railEntries"][number], { kind: "split" }>["row"];
+  row: RankedDockRow["subRows"][number];
   repoColor: string;
 }> = (props) => {
   const store = useTerminalStore();

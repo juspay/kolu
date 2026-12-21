@@ -14,8 +14,8 @@ const fixture = vi.hoisted(() => ({
   wakes: 0,
   /** The same wakes, by row: which row's readers re-ran. */
   wakesOf: new Map<string, number>(),
-  /** Runs of each CARD row's shortcut-position reader, by the position it
-   *  read. */
+  /** Runs of each row's shortcut-position readers, by the position read. A
+   *  row has two on the desktop: its card's and its collapsed-rail chip's. */
   hintWakes: new Map<number, number>(),
 }));
 vi.mock("./useDockOrder", () => ({ useDockOrder: () => () => fixture.tree() }));
@@ -65,17 +65,15 @@ vi.mock("./useDockRowDrag", () => ({
 }));
 vi.mock("./NeedsYouStrip", () => ({ NeedsYouStrip: () => null }));
 vi.mock("./HiddenFooter", () => ({ HiddenFooter: () => null }));
-// The one reader of a row's place in the dock-wide order. A card row's counts
-// its own runs, so a test can tell a row whose position was re-read from one
-// left alone. The collapsed rail's chips carry the same hint and are not
-// counted: a rail entry is a fresh wrapper around its row on every rebuild,
-// so its chip re-reads whatever the row did.
+// The one reader of a row's place in the dock-wide order. It counts its own
+// runs, so a test can tell a row whose position was re-read from one left
+// alone. A card row carries one and so does the collapsed rail's chip for the
+// same row — the rail is mounted beside the cards, hidden in cards mode.
 vi.mock("./DockShortcutHint", () => ({
-  DockShortcutHint: (p: { flatIndex: number; class: string }) => {
+  DockShortcutHint: (p: { flatIndex: number }) => {
     const position = createMemo(() => {
       const at = p.flatIndex;
-      if (p.class !== "dock-rail-chip-hint")
-        fixture.hintWakes.set(at, (fixture.hintWakes.get(at) ?? 0) + 1);
+      fixture.hintWakes.set(at, (fixture.hintWakes.get(at) ?? 0) + 1);
       return at;
     });
     return <i data-hint={position()} />;
@@ -166,7 +164,7 @@ function tree(tick: number): DockTree {
         clusters: [{ label: "branch", rows }],
         topRows: rows,
         allTopRows: rows,
-        railEntries: [],
+        terminalCount: rows.length,
       },
     ],
     flatShortcutRows: rows,
@@ -276,10 +274,11 @@ for (const kind of ["desktop", "touch"] as const)
       expect(rows.map((row) => row.textContent)).toEqual(["7", "0"]);
       expect(Object.fromEntries(fixture.wakesOf)).toEqual({ a: 2, b: 1 });
       // The desktop rows also show a shortcut number, read from an id →
-      // position map the dock rebuilds with the tree. Row b sits where it
-      // sat, so its position is not read again.
+      // position map the dock rebuilds with the tree — once on the card and
+      // once on the collapsed rail's chip. Row b sits where it sat, so
+      // neither of its two is read again; row a's two each are.
       if (kind === "desktop")
-        expect(Object.fromEntries(fixture.hintWakes)).toEqual({ 0: 2, 1: 1 });
+        expect(Object.fromEntries(fixture.hintWakes)).toEqual({ 0: 4, 1: 2 });
     } finally {
       dispose();
       host.remove();
