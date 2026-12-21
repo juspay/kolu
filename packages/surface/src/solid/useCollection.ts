@@ -401,12 +401,13 @@ export function useCollectionDeltas<Name extends string, K, T>(
   const [dict, setDict] = createStore<Record<string, T>>(emptyDict<T>());
   // The PLAIN mirror of what the store holds, maintained key-for-key beside it by
   // the two apply functions below — the dictionary twin of `heldOrder`, and for
-  // the same two reasons. A store's backing is COPY-ON-WRITE (a draft write clones
-  // the container it writes into, `@solidjs/signals` 2.0.4 `dist/dev.js`
-  // `cloneRaw`), so a `snapshot(dict)` taken once goes stale at the first write and
-  // one taken per frame copies the whole dictionary — O(N) per O(|frame|) update,
-  // which is the cost this path exists to avoid. Every read inside the frame loop
-  // goes through this instead: the loop is deciding what to write, not rendering.
+  // the same two reasons. A `snapshot(dict)` is a copy ("Plain copy of the
+  // reader's frame", `@solidjs/signals` 2.0.6 `storeSnapshot`), so one taken once
+  // goes stale at the first write and one taken per frame walks the whole
+  // dictionary — O(N) per O(|frame|) update, which is the cost this path exists to
+  // avoid; and reading the draft instead costs a proxy trap per read. Every read
+  // inside the frame loop goes through this instead: the loop is deciding what to
+  // write, not rendering.
   const held: Record<string, T> = emptyDict<T>();
   // The arrival-order key list. A plain signal: the frame loop is the only writer,
   // and `createStreamLifecycle` opens the fiber from the EFFECT PHASE, so no frame
@@ -455,8 +456,8 @@ export function useCollectionDeltas<Name extends string, K, T>(
    *  deliberately a visual no-op. An entry that DID change is MERGED into the
    *  entry standing there ({@link writeEntryValue}), so only the leaves that
    *  actually moved wake their readers; the object a fold may be holding is not
-   *  written through either way, because a merge ADOPTS the incoming frame rather
-   *  than mutating what it replaces. */
+   *  written through either way, because the store keeps a written leaf in its
+   *  own node and mutates no frame it was handed. */
   function applySnapshot(entries: ReadonlyArray<readonly [K, T]>): void {
     const present = new Set<string>();
     const nextOrder: K[] = [];
@@ -533,12 +534,11 @@ export function useCollectionDeltas<Name extends string, K, T>(
       // replacement of the entry: the store tracks leaves, so replacing the
       // container would wake every reader under that key for the one field a
       // delta moved — and a record whose title ticks would re-run the readers of
-      // its git facts. The frame object a fold may be holding stays frozen under
-      // the merge: `reconcile` adopts the incoming frame by pointer swap and
-      // never writes through what stood there (§ the aliasing contract, argued in
-      // `./writeValue.ts`). Membership and the merge's previous value are asked
-      // of the mirror, which is the same key set — and the same backing objects —
-      // the draft holds, and costs no trap.
+      // its git facts. The frame object a fold may be holding keeps its values
+      // under the merge: the store writes through no frame it was handed (§ the
+      // aliasing contract, argued in `./writeValue.ts`). Membership and the
+      // merge's previous value are asked of the mirror, which holds the same key
+      // set and the last frame written at each key, and costs no trap.
       for (const [k, v] of delta.upserts) {
         const sk = String(k);
         if (!(sk in held)) net++;

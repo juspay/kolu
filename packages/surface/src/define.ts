@@ -299,13 +299,13 @@ export interface CellSpec<T = unknown, P = T, TPolicy = never> {
    *
    *  NAME A FIELD THE SCHEMA TYPES REQUIRED AND NON-NULLABLE. The merge decides
    *  keyed-versus-positional PER ELEMENT, and an element whose key reads
-   *  `undefined` takes the positional fallback: it adopts whatever row stands at
-   *  its index, which inside a declared array is some other record's. So an
-   *  optional field does not merely drop that array back to the undeclared
-   *  behaviour — it hands one record's store identity to another, silently and
-   *  one row at a time, which is the whole thing you came here to stop. The
-   *  schema is where that is made unrepresentable; the merge sees values, not
-   *  schemas.
+   *  `undefined` never takes a row that has a key (Solid 2.0.6 `merge$1`): it
+   *  gets a fresh row on every frame wherever the row at its place has a key,
+   *  and shares a row by position only with other elements that lack the field —
+   *  some other record's, once they move. So an optional field costs the rows
+   *  missing it their store identity, silently and one row at a time (pinned in
+   *  `./solid/writeValue.test.ts`). The schema is where that is made
+   *  unrepresentable; the merge sees values, not schemas.
    *
    *  DECLARED HERE and nowhere else: it is a fact about the member's SHAPE, so the
    *  spec is the one place both sides can read it from — the descriptor carries it
@@ -358,11 +358,11 @@ export interface CollectionSpec<K = unknown, T = unknown, TPolicy = never> {
    *      exactly as it does on the per-key path.
    *
    *  That merge does NOT cost a `fold` consumer the frame objects it holds, which
-   *  is the thing this path has to protect: `reconcile` ADOPTS the incoming frame
-   *  at every level it reaches — an internal pointer swap, no clones and no
-   *  user-object mutation (`@solidjs/signals` 2.0.4 `dist/dev.js` `adoptPB`
-   *  :4364) — so a frame handed onward is still frozen, as it was when every
-   *  entry was replaced whole. */
+   *  is the thing this path has to protect: the store keeps each written leaf in
+   *  its own node and writes through no frame it was handed (Solid 2.0.6
+   *  `write$1`), so a frame handed onward keeps the values it arrived with, as
+   *  it did when every entry was replaced whole — pinned by
+   *  `./solid/collectionDeltasStore.test.ts`. */
   arrayKey?: string;
 }
 

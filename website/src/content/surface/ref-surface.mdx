@@ -135,10 +135,9 @@ path merges each entry a frame names through that seam too, so a delta that
 moves one field wakes that field's readers and leaves the entry's other leaves
 alone.
 
-A `fold` consumer holding an earlier entry keeps it unchanged. The merge adopts
-the incoming frame: at every level it reaches, the store's backing becomes the
-new object by an internal pointer swap, and nothing already in the store is
-written to.
+A `fold` consumer holding an earlier entry keeps it unchanged. The store keeps
+each leaf a merge writes in its own node, so no frame it was handed is written
+to.
 
 Arrays whose elements do not carry the field are merged by position: that is the
 declared reach of the key, not a fallback around it, and it too is silent on a
@@ -1087,10 +1086,10 @@ member the bound shapes cannot model.
 #### How a push reconciles
 
 A push merges by the member's declared key, else by a key that identifies no
-element at all, never by an inferred one. A merge adopts the frame rather than
-mutating it, so the raw value is always the newest frame's. What it can carry
-across frames is a row's *store identity*: the proxy a `<For>` item, a per-row
-memo or a component holds.
+element at all, never by an inferred one. A merge writes through no frame, and
+`snapshot()` of the store is a plain copy whose identity is not promised. What a
+merge can carry across frames is a row's *store identity*: the proxy a `<For>`
+item, a per-row memo or a component holds.
 
 #### What a merge without a declared key does
 
@@ -1155,7 +1154,7 @@ pending, error, set, patch, sub }`, where `value` is the accessor and `sub` is t
 - A frame that differs fires exactly once, with `prev` the last-seen value.
 - It returns a `Dispose`. It is optional for the same reason as `complete`: a hand-assembled `Subscription`-shaped value may omit it, while every subscription this package's factories mint provides it.
 - `.changed(handler)` is the same law without the payload: same moments, same `Dispose`, no `{ prev, next }`.
-- `.updated()` must hand its handlers a snapshot, because the store adopts a frame and mutates it on the next write, so a retained pair would change out from under the consumer. That snapshot is two `structuredClone`s of a whole frame, and it is the price of the payload. Subscribing with `.changed()`, the clones do not happen at all.
+- `.updated()` must hand its handlers a copy, because the store holds a frame's own objects behind its proxies, so a consumer changing a retained pair would change what the store serves. That copy is two `structuredClone`s of a whole frame, and it is the price of the payload. Subscribing with `.changed()`, the clones do not happen at all.
 - Reach for `.updated()` when you read `prev` / `next`, `.changed()` when you do not. Neither is a raw arrival count: an equal reconnect snapshot is silent on both.
 
 ### `framesEqual(a, b)`
@@ -1310,7 +1309,7 @@ framework never sees inside the accumulator.
 
 #### What a fold may hold, and what fails it
 
-- The store adopts a value by pointer swap and neither side ever mutates one. A fold that keeps what `init` gave it holds the very objects `byKey` serves, not a second copy of them.
+- The store holds the frame objects it was handed and writes through none of them, and a fold must not change them either. A fold that keeps what `init` gave it holds the objects behind what `byKey` serves, not a second copy of them.
 - On a collection-wide error, fold accessors keep their last value, frozen, exactly as `byKey` does, and the failure surfaces through the shared `error()` / `onError` / health enrolment.
 - A throwing `init` / `step` is reported loudly, never killing the stream, the store or another fold, and it invalidates that fold's accumulator. Later deltas have no valid base to land on, so the accessor returns to `undefined` rather than reading live while frozen forever.
 - Called ownerless, `fold()` throws rather than minting an accumulator nothing can drop.
