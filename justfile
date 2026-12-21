@@ -394,8 +394,10 @@ _reap-ci-run:
 # new rlimit): KOLU_DAEMON_BIND_PID binds every spawned daemon's lifetime to THIS run
 # so none can leak past it (the 182-leaked-dirs state becomes unrepresentable), and
 # `--workspace-concurrency=1` runs one package's suite at a time so a fork storm
-# can't pile up across packages. EXIT trap reaps leftovers the in-process poll
-# cannot (a wedged kaval, #2178).
+# can't pile up across packages. padi and kaval run their own files one at a
+# time as well, with one exception: padi's three kaval-deadline dial files run
+# side by side (`packages/padi/vitest.config.ts` says which and why). EXIT trap
+# reaps leftovers the in-process poll cannot (a wedged kaval, #2178).
 #
 # `test:daemon` — not `test:unit` — is what selects the packages: a daemon-forking
 # package declares that script name and nothing else, so `pnpm -r` runs it HERE and
@@ -438,7 +440,7 @@ test-daemon: install
     # silently ignored and every package would run whole (measured). Appending
     # the flags directly is the form that works for every script shape in the
     # tree — a leading env assignment and `--fileParallelism=false`
-    # (`packages/server`), `--exclude …` (`packages/padi`).
+    # (`packages/server`), `--project=!on-request` (`packages/padi`).
     shard_args=()
     if [[ -n "${ODU_SHARD_INDEX:-}" || -n "${ODU_SHARD_TOTAL:-}" ]]; then
         if [[ ! "${ODU_SHARD_INDEX:-}" =~ ^(0|[1-9][0-9]*)$ ]] \
@@ -479,8 +481,10 @@ test-daemon: install
 # (the test gives them a temp one) and a harness that lists asks its own
 # catalogue; the build sandbox has neither a home it may write nor the network.
 # The two store paths are passed as variables the test REQUIRES — the file is
-# excluded from padi's `test:daemon` lane, so a missing variable must be a loud
-# failure rather than a skip nobody sees.
+# in padi's `on-request` vitest project, which its `test:daemon` lane leaves
+# out (`packages/padi/vitest.config.ts`), so a missing variable must be a loud
+# failure rather than a skip nobody sees. The path below finds the file in
+# that project.
 test-agent-models: install
     #!/usr/bin/env bash
     set -euo pipefail

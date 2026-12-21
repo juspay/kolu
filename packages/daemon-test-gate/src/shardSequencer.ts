@@ -33,16 +33,34 @@ export interface ShardRow {
 }
 
 /**
+ * padi's three kaval-deadline dial files, relative to `packages/padi`: the
+ * ONE list of the files that run side by side. Nearly all of their 258 s
+ * (123 + 93 + 42) is waiting on product deadlines, so overlapped they take as
+ * long as the longest.
+ *
+ * It feeds three things, which is what keeps every test run exactly once:
+ * padi's `vitest.config.ts` uses it as the `include` of its `side-by-side`
+ * project and the `exclude` of its `serial` one, and the table below makes it
+ * one row, so the three always share a slice — and therefore a machine.
+ */
+export const PADI_SIDE_BY_SIDE_TESTS: readonly string[] = [
+  "src/dial.kavalComatose.test.ts",
+  "src/dial.kavalAnswersLate.test.ts",
+  "src/dial.kavalSilent.test.ts",
+];
+
+/**
  * The daemon lane's slow files, across packages: slice `i` of padi and slice
  * `i` of kaval run on the same machine, so their loads are balanced as one.
  * Seconds are from an unsharded run of the lane (the files' own vitest
- * times).
+ * times); the side-by-side row costs its longest file.
  */
 export const DAEMON_SHARD_TABLE: readonly ShardRow[] = [
-  { seconds: 123, files: ["packages/padi/src/dial.kavalComatose.test.ts"] },
-  { seconds: 93, files: ["packages/padi/src/dial.kavalAnswersLate.test.ts"] },
+  {
+    seconds: 123,
+    files: PADI_SIDE_BY_SIDE_TESTS.map((file) => `packages/padi/${file}`),
+  },
   { seconds: 64, files: ["packages/kaval/src/socketDaemon.test.ts"] },
-  { seconds: 42, files: ["packages/padi/src/dial.kavalSilent.test.ts"] },
   { seconds: 32, files: ["packages/padi/src/dial.test.ts"] },
   { seconds: 31, files: ["packages/padi/src/ptyHost/connect.test.ts"] },
   {

@@ -9,7 +9,12 @@ import { existsSync, readdirSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
-import { DAEMON_SHARD_TABLE, dealShards, dealTable } from "./shardSequencer.ts";
+import {
+  DAEMON_SHARD_TABLE,
+  dealShards,
+  dealTable,
+  PADI_SIDE_BY_SIDE_TESTS,
+} from "./shardSequencer.ts";
 
 // packages/daemon-test-gate/src → the repo root (…/kolu or a worktree).
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -39,6 +44,21 @@ test.for(
   expect(new Set(dealt).size).toBe(dealt.length);
   // … and their union is the input.
   expect([...dealt].sort()).toEqual([...files].sort());
+});
+
+test.for(
+  COUNTS,
+)("padi at %i slices: the side-by-side files share one slice", (count) => {
+  // They overlap inside ONE vitest run, so a deal that split them would run
+  // them on different machines and save nothing.
+  const sideBySide = PADI_SIDE_BY_SIDE_TESTS.map(
+    (file) => `packages/padi/${file}`,
+  );
+  const holders = dealShards(testFilesOf("packages/padi"), count).filter(
+    (slice) => sideBySide.some((file) => slice.includes(file)),
+  );
+  expect(holders).toHaveLength(1);
+  expect(holders[0]).toEqual(expect.arrayContaining(sideBySide));
 });
 
 test("every file the table lists exists", () => {

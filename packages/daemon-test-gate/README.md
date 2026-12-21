@@ -63,6 +63,11 @@ blind to cost and put padi's and kaval's long files in one slice.
   `daemon-shard: <i>/<n> <package>: <k> files; listed: <names>`.
 - **`DAEMON_SHARD_TABLE`** — the slow files and their measured seconds, across
   packages. A row's files always share a slice.
+- **`PADI_SIDE_BY_SIDE_TESTS`** — padi's three kaval-deadline dial files, the
+  one list of files that run side by side. padi's `vitest.config.ts` uses it
+  as the `include` of its `side-by-side` project and in the `exclude` of its
+  `serial` one, and the table holds it as one row, so the three overlap on one
+  machine. Every other padi file runs one at a time.
 - **`dealShards(files, count)`** / **`dealTable(count)`** — the pure deal: the
   whole table longest-first to the lightest slice, then the package's other
   files in path order to the lightest slice at weight 1.
@@ -70,9 +75,11 @@ blind to cost and put padi's and kaval's long files in one slice.
 **The table only affects balance.** Every file of a package lands in exactly
 one slice whether or not the table names it, so a stale number costs seconds,
 never a test. `shardSequencer.test.ts` holds that over the real padi and kaval
-file lists, and fails on a table path that no longer exists. Unsharded runs
-never reach this code. Do not make a row's seconds a guess: they are the
-files' own vitest times from a run of the lane.
+file lists, fails on a table path that no longer exists (so a renamed
+side-by-side file goes red instead of quietly running serially), and holds
+the side-by-side files to one slice. Unsharded runs never reach the deal. Do
+not make a row's seconds a guess: they are the files' own vitest times from a
+run of the lane.
 
 ## CI reap (`just _reap-ci-run`)
 

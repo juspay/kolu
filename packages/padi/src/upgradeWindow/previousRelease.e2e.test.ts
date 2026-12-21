@@ -11,8 +11,10 @@
  * fail the suite).
  *
  * Own CI recipe (`ci::upgrade-window`) so the ordinary daemon lane stays fast —
- * and padi's `test:daemon` script `--exclude`s this file, which is what makes
- * that true. It did not for a long time: the lane collected the file too and
+ * and this file sits in padi's `on-request` vitest project, which the
+ * `test:daemon` script does not run (`--project=!on-request`), which is what
+ * makes that true. It did not for a long time: the lane collected the file
+ * too and
  * spent ~3 minutes a run re-deriving the previous tag, nix-building it, and
  * driving the window a second time WITHOUT `KOLU_UPGRADE_WINDOW_REQUIRE`, so
  * the copy that cost the most was also the one that could not fail on a

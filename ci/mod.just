@@ -444,6 +444,18 @@ unit: install
 # Every other daemon package keeps vitest's split. The table only moves
 # balance: every file is in exactly one slice either way.
 #
+# INSIDE padi, files run one at a time — except the dial suite's three
+# kaval-deadline files (`PADI_SIDE_BY_SIDE_TESTS`, the same module), which run
+# SIDE BY SIDE as their own vitest project: 258 s of waiting on product
+# deadlines becomes the longest of the three, ~123 s. They are one row of the
+# table, so they always share a slice and the overlap happens on one machine.
+# Every other padi file, and every kaval file, still runs one at a time.
+# padi's config also names the two files only their own lanes run
+# (`upgrade-window` below and `agent-models`) as an `on-request` project, and
+# its `test:daemon` runs every project but that one: a command-line
+# `--exclude` reaches no vitest project, so the config is where a file's lane
+# is said.
+#
 # N is MEASURED, not guessed. One run at a time with the whole pool free
 # (`selectors: ["ci::daemon"]`, x86_64-linux), the folded `ci::daemon` duration
 # and the slowest slice against the ceiling — measured while the node still
@@ -475,7 +487,9 @@ daemon: install
 # fetches tags, nix-builds previous-tag #kaval AND current #kaval, refuses if
 # their store paths are identical (that would collapse the window to a
 # same-version recycle — the failure mode that green-washed a first landing),
-# then runs one vitest file under the daemon gate. Both platforms.
+# then runs one vitest file under the daemon gate — named by path, which finds
+# it in padi's `on-request` vitest project, the one the `daemon` lane does not
+# run. Both platforms.
 # KOLU_UPGRADE_WINDOW_REQUIRE=1 makes a missing/non-tag/identical previous a
 # hard fail (so CI never silently skips or same-versions). Depends on `nix`
 # so the current flake is already warm; the previous-ref build is additional.
