@@ -14,7 +14,9 @@
  * carries only its header, so the message is printed: it is the question.
  * SEVERAL questions each carry their sentence on their own field under a
  * filler message, which is not printed. A permission request has no fields
- * and its message is the whole ask.
+ * and its message is the whole ask. A field with neither a label nor a hint,
+ * which another agent's form can send, has only the message to be asked by:
+ * it is printed, and it names the record's line.
  *
  * And what each OPTION means: an option's description is drawn under its
  * label, for a single-choice and a multi-choice question alike, and an option
@@ -213,6 +215,27 @@ describe("a settled ask card", () => {
     );
     expect(lead(el)).toBe("Which wood for the shelves?");
     expect(lines(el)).toEqual(["Wood — oak"]);
+  });
+
+  it("keeps the message when it IS the question", () => {
+    // One field with no label and no hint: the question travels as the ask's
+    // own message and nowhere else, so dropping it would leave a card asking
+    // nothing. The Claude adapter never sends this shape; a form from another
+    // agent can.
+    const el = mount(
+      askRow(
+        {
+          fields: [choice("days", null, ["7", "30"])],
+          outcome: {
+            how: "answered",
+            answers: [{ key: "days", values: ["30"] }],
+          },
+        },
+        "Retention in days for the new bucket?",
+      ),
+    );
+    expect(lead(el)).toBe("Retention in days for the new bucket?");
+    expect(lines(el)).toEqual(["Retention in days for the new bucket? — 30"]);
   });
 
   it("shows the questions when the person would not say", () => {
