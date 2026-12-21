@@ -260,7 +260,7 @@ const ConductorAsk: Component<{
                 >
                   <div
                     class={askChipListClass(
-                      field.choices.some((choice) => choice.hint !== null),
+                      field.choices.map((choice) => choice.hint ?? ""),
                     )}
                   >
                     <For each={field.choices}>
@@ -286,7 +286,7 @@ const ConductorAsk: Component<{
                   </div>
                 </Match>
                 <Match when={field.kind === "boolean"}>
-                  <div class={askChipListClass(false)}>
+                  <div class={askChipListClass([])}>
                     <For each={[YES_NO.yes, YES_NO.no]}>
                       {(value) => (
                         <AskChip

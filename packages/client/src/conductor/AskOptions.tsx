@@ -38,11 +38,14 @@ export interface AskOption {
   readonly description: string;
 }
 
-/** An option that is its own name and says nothing more. */
-export const askOption = (value: string): AskOption => ({
+/** AN OPTION THAT IS ITS OWN NAME — the one way to make an option with no
+ *  note beside it: a model id, one of kolu's own words, an option a work's
+ *  asker offered. It says what picking it means when it is given the line,
+ *  and nothing more when it is not. */
+export const askOption = (value: string, description = ""): AskOption => ({
   value,
   note: "",
-  description: "",
+  description,
 });
 
 /** THE DEFAULT IS DRAWN FIRST. What this person chose last time leads the
@@ -120,7 +123,7 @@ export function optionsShown(list: {
 
 /** TWO READINGS OF THE LIST THAT DRAW THE SAME CHIPS — each option by what
  *  it says rather than by reference, because a question's options are minted
- *  afresh every time the question is read, and the same
+ *  afresh every time the question is read ({@link askOption}), and the same
  *  number left out. What the gate this gives {@link optionsShown}'s memo
  *  keeps is the chips themselves: a pick, or a work that moved, redraws
  *  nothing while the list on screen is the list that was there. */
@@ -182,9 +185,7 @@ const AskOptions: Component<{
         {/* ONE PER ROW when any option of the QUESTION says what it means,
             whichever of them a search or the rest state is drawing. */}
         <div
-          class={askChipListClass(
-            props.options.some((one) => one.description !== ""),
-          )}
+          class={askChipListClass(props.options.map((one) => one.description))}
         >
           {/* KEYED ON THE OPTION'S VALUE, which is its identity: the chips
               survive a list handed over again, so a press lands on the

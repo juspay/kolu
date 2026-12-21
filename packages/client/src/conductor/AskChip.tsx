@@ -23,10 +23,16 @@
 
 import { type Component, Show } from "solid-js";
 
-/** How the options of one question are laid out: one per row when any of
- *  them carries a description, wrapping chips when none does. */
-export const askChipListClass = (described: boolean): string =>
-  described ? "mt-1.5 flex flex-col gap-1.5" : "mt-1.5 flex flex-wrap gap-1.5";
+/** HOW THE OPTIONS OF ONE QUESTION ARE LAID OUT, from the descriptions their
+ *  chips are handed (`""` for an option that has none): one per row when any
+ *  of them says something, wrapping chips when none does. The one statement
+ *  of that rule, for every form that draws options. */
+export const askChipListClass = (
+  descriptions: ReadonlyArray<string>,
+): string =>
+  descriptions.some((description) => description !== "")
+    ? "mt-1.5 flex flex-col gap-1.5"
+    : "mt-1.5 flex flex-wrap gap-1.5";
 
 const AskChip: Component<{
   /** The question this option answers. Every option carries it, so two

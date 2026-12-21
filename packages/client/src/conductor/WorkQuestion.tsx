@@ -87,7 +87,7 @@ import {
   mapArray,
   Show,
 } from "solid-js";
-import AskOptions, { type AskOption } from "./AskOptions";
+import AskOptions, { type AskOption, askOption } from "./AskOptions";
 import {
   askChips,
   draftOf,
@@ -134,24 +134,18 @@ const readWords = (path: string): string => {
  *  question's key, never asked of the Conductor and never stored. */
 const offeredOptions = (decision: Offered): ReadonlyArray<AskOption> => {
   if (decision.topic === "work")
-    return decision.options.map((value) => ({
-      value,
-      note: "",
-      description: optionDescription(decision.descriptions, value),
-    }));
+    return decision.options.map((value) =>
+      askOption(value, optionDescription(decision.descriptions, value)),
+    );
   switch (decision.key) {
     case "mode":
-      return decision.options.map((value) => ({
-        value,
-        note: "",
-        description: MODE_MEANING[value],
-      }));
+      return decision.options.map((value) =>
+        askOption(value, MODE_MEANING[value]),
+      );
     case "on-green":
-      return decision.options.map((value) => ({
-        value,
-        note: "",
-        description: ON_GREEN_MEANING[value],
-      }));
+      return decision.options.map((value) =>
+        askOption(value, ON_GREEN_MEANING[value]),
+      );
     default:
       return decision satisfies never;
   }
