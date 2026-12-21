@@ -6,12 +6,14 @@
  *  segment node per tick — four such publishes are Solid's
  *  `UNSTABLE_MEMO_OUTPUT`, which `@kolu/solid-test-setup` fails a test on. */
 
+import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { createSignal, flush } from "solid-js";
 import { render } from "@solidjs/web";
 import { afterEach, expect, it } from "vitest";
 import HighlightedText, {
   highlightSegments,
   type Segment,
+  segmentsForTokens,
 } from "./highlightMatch";
 
 let dispose: (() => void) | undefined;
@@ -45,4 +47,76 @@ it("keeps its segment nodes across four equal republishes of its row", () => {
   // The same node, never rebuilt, still showing the same split.
   expect(host.querySelector("b")).toBe(bold);
   expect(host.textContent).toBe("watch-edge");
+});
+
+const findings = (): string[] =>
+  takeSolidDiagnostics().map((event) => `${event.code} ${event.message}`);
+
+// A KEY THAT MOVES ONE BOUNDARY. Typing a query grows the bold run by one
+// character per key, so each key's split differs from the last and the
+// equality gate above cannot close. A segment has no identity but its
+// position, so the unmoved text before the hit keeps its node and the bold
+// run is rewritten where it stands — a list keyed by segment object throws
+// every segment's scope away per key and builds the `<b>` again.
+//
+// The text node alone does not tell the two apart (the DOM layer reuses an
+// equal text node at the same position whichever way the list is keyed), so
+// the bold ELEMENT is the witness here.
+it("keeps the text a key did not move and rewrites the rest in place", () => {
+  const split = (query: string): Segment[] =>
+    segmentsForTokens("new terminal", [query]);
+  const [segments, setSegments] = createSignal(split("t"));
+  const mounted = document.createElement("div");
+  host = mounted;
+  document.body.append(mounted);
+  dispose = render(() => <HighlightedText segments={segments()} />, mounted);
+  flush();
+  const leadText = (): ChildNode | undefined =>
+    [...mounted.childNodes].find(
+      (node) => node.nodeType === Node.TEXT_NODE && node.textContent === "new ",
+    );
+  const lead = leadText();
+  const bold = mounted.querySelector("b");
+  expect(lead).toBeDefined();
+  expect(mounted.textContent).toBe("new terminal");
+  expect(bold?.textContent).toBe("t");
+
+  for (const query of ["te", "ter", "term"]) {
+    setSegments(split(query));
+    flush();
+    expect(mounted.textContent).toBe("new terminal");
+    expect(
+      [...mounted.querySelectorAll("b")].map((b) => b.textContent),
+    ).toEqual([query]);
+  }
+
+  expect(leadText()).toBe(lead);
+  expect(mounted.querySelector("b")).toBe(bold);
+  expect(findings()).toEqual([]);
+});
+
+// A ROW SLOT HANDED ANOTHER COMMAND'S SPLIT. The palette's rows are slots:
+// a key that changes which command sits in a slot hands this component that
+// command's split, and two commands that match on the same word share a
+// segment. One of two segments equal, both rebuilt, is exactly the update
+// Solid judges `UNSTABLE_LIST_IDENTITY` on a list keyed by segment object.
+it("rewrites a slot's split for another command without rebuilding it", () => {
+  const [segments, setSegments] = createSignal(
+    segmentsForTokens("dock left", ["dock"]),
+  );
+  const mounted = document.createElement("div");
+  host = mounted;
+  document.body.append(mounted);
+  dispose = render(() => <HighlightedText segments={segments()} />, mounted);
+  flush();
+  const bold = mounted.querySelector("b");
+  expect(bold?.textContent).toBe("dock");
+  expect(mounted.textContent).toBe("dock left");
+
+  setSegments(segmentsForTokens("dock right", ["dock"]));
+  flush();
+
+  expect(mounted.textContent).toBe("dock right");
+  expect(mounted.querySelector("b")).toBe(bold);
+  expect(findings()).toEqual([]);
 });
