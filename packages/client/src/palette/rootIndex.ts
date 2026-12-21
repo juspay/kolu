@@ -234,15 +234,15 @@ export function filterAndRankPaletteItems<T extends IndexableItem>(
      *  are unaffected (this is read only on the empty-root path). The SAME
      *  value {@link defaultSelectionIndex} takes — one fact, one shape. */
     current?: CurrentSelection | null;
-    /** Stable registration order among commands (section-sorted upstream),
-     *  told BESIDE the items rather than stamped on them: an order written
-     *  onto an item means a copy of every item per run, and a copied command
-     *  is a new command to every row that draws it. Left out, every item
-     *  ties and the stable sort keeps the list's own order. */
-    orderOf?: (item: T) => number;
+    /** A command's place among commands — its section. Commands that tie
+     *  keep the list's own order: the sort is stable. Told BESIDE the items
+     *  rather than stamped on them: an order written onto an item means a
+     *  copy of every item per run, and a copied command is a new command to
+     *  every row that draws it. */
+    orderOf: (item: T) => number;
   },
 ): T[] {
-  const orderOf = opts.orderOf ?? (() => 0);
+  const { orderOf } = opts;
   const tokens = tokenize(opts.query);
   const matched =
     tokens.length === 0

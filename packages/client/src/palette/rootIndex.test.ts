@@ -146,16 +146,6 @@ describe("filterAndRankPaletteItems", () => {
     ).toEqual(["New terminal", "Set theme", "Toggle dock"]);
   });
 
-  it("with no order told, commands keep the list's own order", () => {
-    const out = filterAndRankPaletteItems(catalog, {
-      query: "",
-      atRoot: true,
-    });
-    expect(
-      out.filter((ranked) => ranked.row?.kind === "command").map((i) => i.name),
-    ).toEqual(["New terminal", "Toggle dock", "Set theme"]);
-  });
-
   it("empty-root Recent excludes the canvas-active terminal", () => {
     const withIds: IndexableItem[] = [
       item("fresh-ws", "terminal", {
@@ -178,6 +168,7 @@ describe("filterAndRankPaletteItems", () => {
     const out = filterAndRankPaletteItems(withIds, {
       query: "",
       atRoot: true,
+      orderOf,
       current: {
         hostKey: "local",
         terminalId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
@@ -209,6 +200,7 @@ describe("filterAndRankPaletteItems", () => {
     const out = filterAndRankPaletteItems(withIds, {
       query: "edge",
       atRoot: true,
+      orderOf,
       current: {
         hostKey: "local",
         terminalId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
@@ -221,6 +213,7 @@ describe("filterAndRankPaletteItems", () => {
     const out = filterAndRankPaletteItems(catalog, {
       query: "edge",
       atRoot: true,
+      orderOf,
     });
     // only fresh-ws has "edge" in corpus
     expect(out.map((i) => i.name)).toEqual(["fresh-ws"]);
@@ -246,6 +239,7 @@ describe("filterAndRankPaletteItems", () => {
     const out = filterAndRankPaletteItems(mixed, {
       query: "builder",
       atRoot: true,
+      orderOf,
     });
     expect(out.map((i) => i.name)).toEqual([
       "ws-b", // more recent workspace first
@@ -259,6 +253,7 @@ describe("filterAndRankPaletteItems", () => {
     const out = filterAndRankPaletteItems(catalog, {
       query: "kolu missing",
       atRoot: true,
+      orderOf,
     });
     expect(out).toEqual([]);
   });
@@ -285,6 +280,7 @@ describe("filterAndRankPaletteItems", () => {
     const out = filterAndRankPaletteItems(cmds, {
       query: "theme",
       atRoot: false,
+      orderOf,
     });
     expect(out.map((i) => i.name)).toEqual(["Set theme"]);
   });
@@ -421,6 +417,7 @@ describe("defaultSelectionIndex", () => {
     const ranked = filterAndRankPaletteItems(rows, {
       query: "",
       atRoot: true,
+      orderOf,
       current: onLocalTerminal(TID_A),
     });
     const names = ranked.map((i) => i.name);
@@ -446,6 +443,7 @@ describe("defaultSelectionIndex", () => {
       query: "",
       atRoot: true,
       current: { hostKey: "local", terminalId: null },
+      orderOf,
     });
     // Plain top-N by warmth — a fresh tab has no trail to protect.
     expect(ranked.map((i) => i.name)).toEqual([
@@ -489,6 +487,7 @@ describe("defaultSelectionIndex", () => {
       query: "",
       atRoot: true,
       current: onLocalTerminal(TID_A),
+      orderOf,
     });
     expect(ranked).toHaveLength(RECENT_TERMINAL_LIMIT);
     expect(ranked.map((i) => i.name)).toContain("came-from");
@@ -605,6 +604,7 @@ describe("defaultSelectionIndex", () => {
       query: "",
       atRoot: true,
       current: onLocalTerminal(TID_A),
+      orderOf,
     });
     const idx = defaultSelectionIndex(ranked, onLocalTerminal(TID_A), "");
     // Terminals lead (kindRank), so the highlight is a TERMINAL even though a
