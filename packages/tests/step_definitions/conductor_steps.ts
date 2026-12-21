@@ -4006,6 +4006,26 @@ Then(
   },
 );
 
+Then(
+  "the work's card should describe the option {string} as {string}",
+  async function (this: KoluWorld, value: string, description: string) {
+    // WHAT THE OPTION MEANS, on the card's own copy of the question — read
+    // off the element the option draws it in, which has to be visible. The
+    // option is found by what it sends: the card may draw other questions.
+    const drawn = workCard(this).locator(
+      `[data-testid="work-question"][data-from="card"] [data-testid="conductor-ask-option"][data-value="${value}"] [data-testid="conductor-ask-option-description"]`,
+    );
+    await waitForValue(
+      `the description the work's card draws on the option "${value}"`,
+      async () =>
+        (await drawn.count()) === 0 || !(await drawn.first().isVisible())
+          ? "(no description drawn)"
+          : ((await drawn.first().textContent()) ?? "").trim(),
+      description,
+    );
+  },
+);
+
 /** ANSWERED WHERE IT STANDS: the shut card's own form, pressed without
  *  opening the card first — which is the whole of what this step adds over
  *  "on the card". */

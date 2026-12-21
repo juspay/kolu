@@ -95,6 +95,10 @@ const question = (id: string, whenAway: WhenAway): AboutWorkQuestion => ({
   question: `Question ${id}?`,
   header: { kind: "header", text: `Retry ${id}` },
   options: ["Approve", "Change it"],
+  descriptions: {
+    Approve: "The implementor starts now.",
+    "Change it": "The planner gets your notes first.",
+  },
   multiple: false,
   file: { kind: "none" },
   whenAway,
@@ -138,6 +142,12 @@ describe("an away decision", () => {
         label: "Retry a",
         question: "Question a?",
         options: ["Approve", "Change it"],
+        // WHAT EACH OPTION MEANT, kept with the decision: a person reading
+        // back what was decided for them reads what was not picked, too.
+        descriptions: {
+          Approve: "The implementor starts now.",
+          "Change it": "The planner gets your notes first.",
+        },
         picked: ["Approve"],
         because: Option.some("It covers the request."),
         read: { kind: "unread" },

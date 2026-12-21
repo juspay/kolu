@@ -209,6 +209,7 @@ const workAsked = (
     readonly question?: string;
     readonly header?: string;
     readonly options?: readonly string[];
+    readonly descriptions?: Readonly<Record<string, string>>;
   } = {},
 ): Extract<Asked, { readonly topic: "work" }> => ({
   kind: "asked",
@@ -222,6 +223,7 @@ const workAsked = (
       ? { kind: "none" }
       : { kind: "header", text: over.header },
   options: over.options ?? ["Approve", "Ask for changes"],
+  descriptions: over.descriptions ?? {},
   multiple: false,
   file: { kind: "none" },
 });
@@ -1197,6 +1199,49 @@ describe("a long list of models", () => {
     all().click();
     flush();
     expect(options(el, "ask-model")).toEqual(["model-10"]);
+  });
+});
+
+/** The description drawn under one option, or none. */
+const described = (
+  el: HTMLElement,
+  field: string,
+  value: string,
+): string | undefined =>
+  chip(el, field, value).querySelector(
+    '[data-testid="conductor-ask-option-description"]',
+  )?.textContent ?? undefined;
+
+describe("a question about the work", () => {
+  it("draws under each option what its asker said it means", () => {
+    const el = mount(
+      workOf("now", [
+        workAsked("w-plan", {
+          descriptions: {
+            Approve: "The implementor starts now.",
+            "Ask for changes": "The planner gets your notes first.",
+          },
+        }),
+      ]),
+    );
+    flush();
+    expect(described(el, "w-plan", "Approve")).toBe(
+      "The implementor starts now.",
+    );
+    expect(described(el, "w-plan", "Ask for changes")).toBe(
+      "The planner gets your notes first.",
+    );
+    // What is pressed and what is sent are the labels, as before.
+    chip(el, "w-plan", "Approve").click();
+    flush();
+    submit(el).click();
+    expect(sent()).toEqual({ "w-plan": ["Approve"] });
+  });
+
+  it("draws no second line for a question saved without descriptions", () => {
+    const el = mount(workOf("now", [workAsked("w-plan")]));
+    flush();
+    expect(described(el, "w-plan", "Approve")).toBeUndefined();
   });
 });
 

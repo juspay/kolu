@@ -34,6 +34,10 @@
  *  box to type in. A question ABOUT THE WORK is the asker's own and keeps
  *  one: its answer is words.
  *
+ *  WHAT EACH OPTION MEANS IS ON THE OPTION. A question about the work was
+ *  asked with a one-line description for every option, kept on the decision,
+ *  and each is drawn under its option on every face.
+ *
  *  WHOSE OPTIONS THEY ARE. Most questions are drawn from the options their
  *  asker gave. The four setup questions about a role's harness and its model
  *  are not: nobody but kolu knows which agents this build carries or which
@@ -66,6 +70,7 @@ import {
   isSettled,
   type KoluChoice,
   type Offered,
+  optionDescription,
   type Recalled,
   type SentAnswer,
   type SetupMemory,
@@ -81,7 +86,7 @@ import {
   mapArray,
   Show,
 } from "solid-js";
-import AskOptions, { askOption } from "./AskOptions";
+import AskOptions, { type AskOption, askOption } from "./AskOptions";
 import {
   askChips,
   draftOf,
@@ -114,6 +119,24 @@ import { answerWords, decisionLabel } from "./workReadings";
 const readWords = (path: string): string => {
   const name = workFileName(path);
   return name === "plan.md" ? "Read the plan" : `Read ${name}`;
+};
+
+/** THE OPTIONS OF A QUESTION ITS ASKER DREW THEM FOR, each with what picking
+ *  it means. A question about the work carries the line its asker wrote for
+ *  each option; the two setup questions are answered in kolu's own words. */
+const offeredOptions = (decision: Offered): ReadonlyArray<AskOption> => {
+  switch (decision.topic) {
+    case "work":
+      return decision.options.map((value) => ({
+        value,
+        note: "",
+        description: optionDescription(decision.descriptions, value),
+      }));
+    case "setup":
+      return decision.options.map(askOption);
+    default:
+      return decision satisfies never;
+  }
 };
 
 /** Whether this question takes more than one answer — a fact of a question
@@ -299,7 +322,7 @@ const WorkQuestion: Component<{
     standing: Accessor<Option.Option<Recalled>>;
   }> = (one) => {
     const chips = askChips(
-      () => one.decision.options.map(askOption),
+      () => offeredOptions(one.decision),
       () => one.standing(),
     );
     return (

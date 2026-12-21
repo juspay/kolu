@@ -39,6 +39,7 @@ import {
   dropQuestions,
   hasOpenAsk,
   isPut,
+  optionDescription,
   type Question,
   type Work,
   type WorkId,
@@ -81,19 +82,23 @@ export const askFields = (
         return {
           ...common,
           kind: one.multiple ? "choices" : "choice",
-          choices: one.options.map(
-            (option): AskChoice => ({
+          // What each option means is logged beside it: the row and the
+          // clipboard's copy say what was offered, not only its names.
+          choices: one.options.map((option): AskChoice => {
+            const description = optionDescription(one.descriptions, option);
+            return {
               value: option,
               label: option,
-              hint: null,
+              hint: description === "" ? null : description,
               preview: null,
-            }),
-          ),
+            };
+          }),
         };
       case "setup":
         // A question kolu draws the options for has none to log: they are
         // read live off the listing and the host, and the answer is logged as
-        // text. The other two are answered in kolu's own words.
+        // text. The other two are answered in kolu's own words, which carry
+        // no hint here: what each word means is the form's to say.
         return "options" in one
           ? {
               ...common,

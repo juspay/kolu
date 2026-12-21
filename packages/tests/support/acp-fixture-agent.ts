@@ -570,6 +570,16 @@ const WIDE_PAYLOAD = ((): string => {
   return `[${body}]`;
 })();
 
+/** The two options of the plan-approval question, as `work_ask` takes them:
+ *  a label and one line on what picking it means. */
+const PLAN_OPTIONS = [
+  { label: "approve", description: "The implementor starts building it now." },
+  {
+    label: "revise",
+    description: "The planner gets your notes and writes it again.",
+  },
+];
+
 /** Prose, as one chunk — what a scenario waiting on an answer reads. */
 const say = (text: string): void => {
   update({
@@ -967,7 +977,7 @@ const turn = async (
         {
           header: "Plan approval",
           question: "Approve the plan?",
-          options: ["approve", "revise"],
+          options: PLAN_OPTIONS,
           whenAway: {
             decide: ["approve"],
             because: "The plan covers every point of the request.",
@@ -995,7 +1005,7 @@ const turn = async (
         {
           header: "Plan approval",
           question: "Approve the plan?",
-          options: ["approve", "revise"],
+          options: PLAN_OPTIONS,
           file: ".waterfall/plan.md",
           whenAway: {
             decide: ["approve"],
@@ -1026,7 +1036,16 @@ const turn = async (
         {
           header: "Retry strategy",
           question: "What should the flaky check do?",
-          options: ["back off", "fail fast"],
+          options: [
+            {
+              label: "back off",
+              description: "Wait longer before each new try, up to five tries.",
+            },
+            {
+              label: "fail fast",
+              description: "Stop at the first failure and report it.",
+            },
+          ],
           whenAway: {
             decide: ["back off"],
             because: "The plan names no limit.",
@@ -1053,7 +1072,16 @@ const turn = async (
         {
           header: "Deploy trial",
           question: "Did the deploy trial pass on your device?",
-          options: ["it passed", "it failed"],
+          options: [
+            {
+              label: "it passed",
+              description: "The work goes on to its pull request.",
+            },
+            {
+              label: "it failed",
+              description: "The implementor is told and tries again.",
+            },
+          ],
           whenAway: { hold: "only-you" },
         },
       ],

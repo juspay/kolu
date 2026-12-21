@@ -273,7 +273,11 @@ export interface FleetWorks {
     questions: ReadonlyArray<{
       readonly header: Header;
       readonly question: string;
+      /** The labels, in the order they were offered — what an answer and a
+       *  `whenAway` decision name. */
       readonly options: ReadonlyArray<string>;
+      /** What picking each option means, by its label. */
+      readonly descriptions: Readonly<Record<string, string>>;
       readonly multiple: boolean;
       readonly file: QuestionFile;
       readonly whenAway: WhenAway;
@@ -394,9 +398,43 @@ export const workCheckFailure = (
     { kind: refused, work },
   );
 
+/** A description is read under a label, in a list of them: one line. */
+const DESCRIPTION_ONE_LINE = Schema.makeFilter((text: string) =>
+  /[\r\n]/.test(text) ? "a description is one line" : undefined,
+);
+
+/** A LABEL IS WHAT AN ANSWER NAMES, so a question gives each one once: two
+ *  options under one label could not be told apart in the record, and the
+ *  second one's description would replace the first's. */
+const DISTINCT_LABELS = Schema.makeFilter(
+  (options: ReadonlyArray<{ readonly label: string }>) => {
+    const labels = options.map((option) => option.label);
+    const twice = labels.find((label, at) => labels.indexOf(label) !== at);
+    return twice === undefined
+      ? undefined
+      : `two options are both labelled ${JSON.stringify(twice)}: give each label once`;
+  },
+);
+
+/** THE OPTIONS OF A QUESTION ABOUT A WORK, as the tool's JSON says them: each
+ *  a label and what picking it means. The record keeps the two apart
+ *  ({@link workAskTool} splits them at the edge): the labels are what an
+ *  answer and a `whenAway` decision name, and the descriptions are what every
+ *  face draws under them. */
 const OptionsSchema = Schema.Array(
-  Schema.String.check(Schema.isMinLength(1)),
-).check(Schema.isMinLength(1));
+  Schema.Struct({
+    label: Schema.String.check(Schema.isMinLength(1)).annotate({
+      description:
+        "The option's short name: what the human presses, and what an answer and a `whenAway` decision name it by. No two options of one question share it.",
+    }),
+    description: TypedSchema.annotate({
+      description:
+        "What picking this option means, in one line. Drawn under its label on every face that shows the question.",
+    }).check(DESCRIPTION_ONE_LINE),
+  }),
+)
+  .check(Schema.isMinLength(1))
+  .check(DISTINCT_LABELS);
 
 /** A role's harness or model, NAMED in the setup: kolu draws the options (the
  *  harnesses this kolu carries; what the harness offers on the work's host)
@@ -1037,7 +1075,7 @@ export function workAskTool(works: FleetWorks): BespokeTool {
     mutates: true,
     title: "Ask the human about a piece of work",
     description:
-      "Ask the human one or more questions ABOUT a piece of work — approving a plan, a tradeoff nobody told you how to make, what to do about a failing check. They see one form; each question is stored as a DECISION on that work and shows on its card, so it survives this conversation and a restart. THIS CALL ANSWERS AT ONCE, with the ask's id: the question does not hold your turn open, and you must not wait for it — say what you asked and end the turn. kolu wakes you when they answer, saying who answered, from where (the card, the chat, the reader) and what; a question they decline, or one whose work ends under it, reaches you the same way. A question they LEAVE BLANK is not answered and stays in front of them, in the same form — so one ask may wake you twice, with what they filled in each time. They may answer from the card, the chat or the reader a file is open in — any of them settles the one question. Every question needs a `header` of two or three words — the card draws the decision as `header — answer`, one line — and options (the human also gets a box to type their own answer). Give `file` when the question is about something they must READ before answering — the plan, for a plan approval — and every face offers them a button that opens it. Keep your reasoning about the choice in your PROSE, never in the question text: a question that argues its own answer is drawn back to the human as a wall of words. " +
+      "Ask the human one or more questions ABOUT a piece of work — approving a plan, a tradeoff nobody told you how to make, what to do about a failing check. They see one form; each question is stored as a DECISION on that work and shows on its card, so it survives this conversation and a restart. THIS CALL ANSWERS AT ONCE, with the ask's id: the question does not hold your turn open, and you must not wait for it — say what you asked and end the turn. kolu wakes you when they answer, saying who answered, from where (the card, the chat, the reader) and what; a question they decline, or one whose work ends under it, reaches you the same way. A question they LEAVE BLANK is not answered and stays in front of them, in the same form — so one ask may wake you twice, with what they filled in each time. They may answer from the card, the chat or the reader a file is open in — any of them settles the one question. Every question needs a `header` of two or three words — the card draws the decision as `header — answer`, one line — and `options` (the human also gets a box to type their own answer). EVERY OPTION IS `{ label, description }`: `label` is the short name the human presses, the name an answer comes back by and the name a `decide` uses; `description` is one line saying what picking it means. kolu draws each description under its label on every face (the card, the chat, the reader), because a form is read without your reply beside it. Two options of one question never share a label; a question with one is refused and nothing is recorded. Give `file` when the question is about something they must READ before answering — the plan, for a plan approval — and every face offers them a button that opens it. Keep your reasoning about the choice in your PROSE, never in the question text: a question that argues its own answer is drawn back to the human as a wall of words. " +
       `EVERY QUESTION CARRIES \`whenAway\`, whether the human is away or not: \`{ decide, because }\` — what you would pick, from the question's own \`options\` (several only with \`multiple\`), and why in one line — or \`{ hold }\` — the reason only they can decide it (${AWAY_HOLDS.join(", ")}). A \`decide\` that is not among the options is refused and nothing is recorded. While they are HERE every question is asked as above and \`whenAway\` is not kept. While they are AWAY, three answers: a \`decide\` is recorded at once as YOUR decision and nobody is asked — it comes back under \`decided\`, and you act on it in the same turn; a \`hold\` is asked as above and comes back under \`held\` — never wait for it, decide it another way or ask it again; and once a work holds ${AWAY_DECISIONS_PER_WORK} of your decisions since they left, the next \`decide\` is held as \`spend\`. Once you decide anything on a work whose \`onGreen\` is \`merge\`, kolu turns it to \`hand-over\`. ` +
       "A question about NO work is not this tool's: it belongs to the conversation alone.",
     handler: (args, _bundle, _signal) => {
@@ -1054,7 +1092,10 @@ export function workAskTool(works: FleetWorks): BespokeTool {
             questions.map((one) => ({
               header: { kind: "header", text: one.header } satisfies Header,
               question: one.question,
-              options: one.options,
+              options: one.options.map((option) => option.label),
+              descriptions: Object.fromEntries(
+                one.options.map((option) => [option.label, option.description]),
+              ),
               multiple: one.multiple === true,
               file: (one.file === undefined
                 ? { kind: "none" }

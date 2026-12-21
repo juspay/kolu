@@ -338,6 +338,9 @@ export type Question = { readonly id: string; readonly question: string } & (
       readonly topic: "work";
       readonly header: Header;
       readonly options: ReadonlyArray<string>;
+      /** What picking each option means, by the option — as its asker wrote
+       *  it, kept with the question so every face can draw it. */
+      readonly descriptions: Readonly<Record<string, string>>;
       readonly multiple: boolean;
       readonly file: QuestionFile;
       readonly whenAway: WhenAway;
@@ -457,6 +460,7 @@ export const decideOwn = (
     topic: "work",
     header: one.header,
     options: [...one.options],
+    descriptions: { ...one.descriptions },
     multiple: one.multiple,
     file: one.file,
     answer: {
@@ -637,6 +641,7 @@ const askedOf = (one: Question, ask: string, at: string): Asked => {
         topic: "work",
         header: one.header,
         options: [...one.options],
+        descriptions: { ...one.descriptions },
         multiple: one.multiple,
         file: one.file,
       };

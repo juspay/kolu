@@ -10,8 +10,9 @@
  *  ({@link optionsShown}). Nothing else about a question changes with its
  *  length.
  *
- *  Searching is a plain case-insensitive contains over the value and the note
- *  beside it, the reading {@link AgentsProfileList}'s add-field already uses
+ *  Searching is a plain case-insensitive contains over the value, the note
+ *  beside it and the description under it, the reading
+ *  {@link AgentsProfileList}'s add-field already uses
  *  for its suggestions. It is NOT the palette's ranking: these options are a
  *  closed list a person is looking AT, and a ranked reorder would move the
  *  thing they were reaching for.
@@ -65,7 +66,7 @@ export function defaultFirst(
  *  read at a glance. */
 export const OPTION_SEARCH_FROM = 8;
 
-/** The options whose value or note contains `text`, any case. */
+/** The options whose value, note or description contains `text`, any case. */
 function matching(
   options: ReadonlyArray<AskOption>,
   text: string,
@@ -74,7 +75,8 @@ function matching(
   return options.filter(
     (one) =>
       one.value.toLowerCase().includes(needle) ||
-      one.note.toLowerCase().includes(needle),
+      one.note.toLowerCase().includes(needle) ||
+      one.description.toLowerCase().includes(needle),
   );
 }
 

@@ -5105,7 +5105,7 @@ retirements:
     defectSurface: [conductor, user-journey]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-dadfb02b66f1d37def38]
+    survivorRevisionIds: [revision-967e900cc86e324f59a3]
     sameCodePathEvidence:
       file: packages/tests/features/conductor-needs-you.feature
       symbol: "Scenario: A question about a work chimes wherever you are"
@@ -6059,3 +6059,16 @@ retirements:
       file: packages/tests/features/conductor.feature
       symbol: "Scenario: An option's preview is shown under the question, and its Other box is part of it"
       test: "The same single-select form, the same walk through which preview is shown, the same Other box and record assertions. Three steps are added while the form waits: it says the question's own sentence, the option that came with a description shows it, and an option that came with none shows none."
+  - id: revise-dadfb02b66f1d37def38
+    revisionId: revision-dadfb02b66f1d37def38
+    action: revised
+    status: landed
+    promise: A question about a work chimes wherever you are
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-967e900cc86e324f59a3]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor-needs-you.feature
+      symbol: "Scenario: A question about a work chimes wherever you are"
+      test: "The same three questions and the same three sound counts. Three steps are added after the last count: back in the Conductor, the card of the work that was asked about draws under each option of its question the description it was asked with."

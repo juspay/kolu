@@ -913,6 +913,14 @@ const aboutWorkFields = {
   topic: Schema.Literal("work"),
   header: HeaderSchema,
   options: Schema.Array(Schema.String),
+  /** WHAT PICKING EACH OPTION MEANS, by the option — the line its asker
+   *  wrote for it, drawn under it wherever the question is. A question saved
+   *  before options carried one omits the key and decodes as none: its
+   *  options say nothing more than their names. Read through
+   *  {@link optionDescription}. */
+  descriptions: Schema.Record(Schema.String, Schema.String).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed({})),
+  ),
   /** Whether more than one option may be picked. */
   multiple: Schema.Boolean,
   file: QuestionFileSchema,
