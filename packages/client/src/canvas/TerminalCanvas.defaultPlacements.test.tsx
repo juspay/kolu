@@ -219,7 +219,9 @@ it("writes the re-placed layout when a tile's own layout is withdrawn", () => {
   // released, and the tile paints at the saved value alone.
   const DRAGGED: TileLayout = { x: 9500, y: 9400, w: 300, h: 200 };
   // A gesture reaches the canvas's set the way one raised outside it does.
-  shownPendingLayouts()?.setOne(TILE as TerminalId, DRAGGED, FAR);
+  const pending = shownPendingLayouts();
+  if (!pending) throw new Error("the mounted canvas is not shown");
+  pending.setOne(TILE as TerminalId, DRAGGED, FAR);
   flush();
   setSaved(DRAGGED);
   flush();
