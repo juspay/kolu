@@ -752,6 +752,116 @@ Then(
   },
 );
 
+Then(
+  "the conductor's question should say {string}",
+  async function (this: KoluWorld, sentence: string) {
+    // The question's OWN sentence, on the waiting form: a form that leads
+    // with a one-word header and a row of options has asked nothing.
+    const said = this.page
+      .locator(ASK)
+      .last()
+      .locator('[data-testid="conductor-ask-text"]');
+    await waitForValue(
+      "the waiting question's sentence",
+      async () =>
+        (await said.count()) === 0
+          ? "(no sentence drawn)"
+          : ((await said.first().textContent()) ?? "").trim(),
+      sentence,
+    );
+  },
+);
+
+/** The description drawn inside one option of the waiting question. */
+const askOptionDescription = (world: KoluWorld, value: string): Locator =>
+  askOption(world, value).locator(
+    '[data-testid="conductor-ask-option-description"]',
+  );
+
+Then(
+  "the option {string} of the conductor's question should be described as {string}",
+  async function (this: KoluWorld, value: string, description: string) {
+    // ON THE OPTION, readable without hovering: the words are read off the
+    // element the option draws them in, and that element has to be visible.
+    const drawn = askOptionDescription(this, value);
+    await waitForValue(
+      `the description drawn on the option "${value}"`,
+      async () =>
+        (await drawn.count()) === 0 || !(await drawn.first().isVisible())
+          ? "(no description drawn)"
+          : ((await drawn.first().textContent()) ?? "").trim(),
+      description,
+    );
+  },
+);
+
+Then(
+  "the option {string} of the conductor's question should show no description",
+  async function (this: KoluWorld, value: string) {
+    // The option must be ON SCREEN first, or "no description" is true of a
+    // form that has not drawn yet.
+    await askOption(this, value).waitFor({
+      state: "visible",
+      timeout: POLL_TIMEOUT,
+    });
+    await waitForValue(
+      `the descriptions drawn on the option "${value}"`,
+      async () => String(await askOptionDescription(this, value).count()),
+      "0",
+    );
+  },
+);
+
+Then(
+  "the conductor's reply {string} should be drawn above its question, in the chat's visible area",
+  async function (this: KoluWorld, text: string) {
+    // WHAT A PERSON SEES WHILE THE FORM WAITS: the reply that explains the
+    // question is the row above the form, and the chat has not scrolled it
+    // out of view to show the form. Read off the boxes the browser laid out,
+    // against the chat's own scrolling box.
+    const reply = agentRowSaying(this, text);
+    const ask = this.page.locator(ASK).last();
+    await reply.waitFor({ state: "attached", timeout: POLL_TIMEOUT });
+    await ask.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    const observe = async () => {
+      const [row, form, chat] = await Promise.all([
+        reply.boundingBox(),
+        ask.boundingBox(),
+        this.page.locator(TRANSCRIPT).boundingBox(),
+      ]);
+      if (row === null || form === null || chat === null) return null;
+      return {
+        above: row.y + row.height <= form.y + 0.5,
+        inView:
+          row.y >= chat.y - 0.5 &&
+          row.y + row.height <= chat.y + chat.height + 0.5,
+        row,
+        form,
+        chat,
+      };
+    };
+    let rowsAtTimeout = "(not observed)";
+    await pollFor({
+      observe,
+      isDone: (seen) => seen?.above === true && seen.inView,
+      timeoutMs: POLL_TIMEOUT,
+      onTick: async () => {
+        rowsAtTimeout = await this.page
+          .locator(`${TRANSCRIPT} ${ROW}`)
+          .evaluateAll((rows) =>
+            rows
+              .map((row) => row.getAttribute("data-row-kind") ?? "?")
+              .join(", "),
+          );
+      },
+      onTimeout: (seen, elapsedMs) =>
+        new Error(
+          `after ${elapsedMs}ms the reply is not above its question and in view: ${JSON.stringify(seen)}; the rows are ${rowsAtTimeout}`,
+        ),
+    });
+  },
+);
+
 Then("the conductor pane should be visible", async function (this: KoluWorld) {
   await this.page
     .locator(PANE)

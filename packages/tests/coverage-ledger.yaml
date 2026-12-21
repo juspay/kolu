@@ -6046,3 +6046,16 @@ retirements:
       file: packages/tests/features/conductor.feature
       symbol: "Scenario: A question the agent asks is answered from the transcript"
       test: "The same elicitation round trip, answered the same way, with the same badge and record assertions. One step is added: a question whose options carry no preview draws no preview box."
+  - id: revise-d6d27c3d7d1191fd7b3d
+    revisionId: revision-d6d27c3d7d1191fd7b3d
+    action: revised
+    status: landed
+    promise: An option's preview is shown under the question, and its Other box is part of it
+    defectSurface: [conductor, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-998ab3aba7859250b07a]
+    sameCodePathEvidence:
+      file: packages/tests/features/conductor.feature
+      symbol: "Scenario: An option's preview is shown under the question, and its Other box is part of it"
+      test: "The same single-select form, the same walk through which preview is shown, the same Other box and record assertions. Three steps are added while the form waits: it says the question's own sentence, the option that came with a description shows it, and an option that came with none shows none."

@@ -9,10 +9,16 @@
  * answers at all. The last one is the compatibility case: a conversation on
  * disk from before, which must still read as the questions it asked.
  *
- * The adapter's wrapper sentence is held here too, because it is what the
- * human saw INSTEAD of their answer: a form whose fields carry their own
- * labels does not print it, and an ask whose message IS the question (a
- * permission request, a single unlabelled field) still does.
+ * The form's own sentence is held here too, in the two shapes the Claude
+ * adapter sends. ONE question travels as the form's message with a field that
+ * carries only its header, so the message is printed: it is the question.
+ * SEVERAL questions each carry their sentence on their own field under a
+ * filler message, which is not printed. A permission request has no fields
+ * and its message is the whole ask.
+ *
+ * And what each OPTION means: an option's description is drawn under its
+ * label, for a single-choice and a multi-choice question alike, and an option
+ * without one has no second line.
  *
  * And the form itself holds ONE ANSWER PER QUESTION: the second half of these
  * watches what the adapter is handed after a pick, after typed words, and
@@ -46,10 +52,11 @@ const choice = (
   key: string,
   label: string | null,
   values: ReadonlyArray<string>,
+  hint: string | null = null,
 ): AskField => ({
   key,
   label,
-  hint: null,
+  hint,
   kind: "choice",
   choices: values.map((value) => ({
     value,
@@ -87,11 +94,23 @@ const text = (
   attachedTo,
 });
 
-/** The shape the Claude Code adapter sends for an `AskUserQuestion`: a wrapper
- *  sentence, labelled questions, and an "Other" box attached to one of them. */
+/** The shape the Claude Code adapter sends for an `AskUserQuestion` of
+ *  SEVERAL questions: a filler sentence as the message, each question's
+ *  header as its field's label and its own sentence as that field's hint, and
+ *  an "Other" box attached to one of them. */
 const FIELDS: ReadonlyArray<AskField> = [
-  choice("mode", "Mode", ["trivial", "thorough"]),
-  choice("implementor", "Implementor", ["omp", "claude"]),
+  choice(
+    "mode",
+    "Mode",
+    ["trivial", "thorough"],
+    "How much care does this change need?",
+  ),
+  choice(
+    "implementor",
+    "Implementor",
+    ["omp", "claude"],
+    "Which agent should build it?",
+  ),
   text("implementor_other", "Other", "implementor"),
 ];
 
@@ -170,29 +189,30 @@ describe("a settled ask card", () => {
     expect(el.querySelector('[data-testid="conductor-ask-submit"]')).toBeNull();
   });
 
-  it("does not print the adapter's wrapper sentence over labelled fields", () => {
+  it("does not print the adapter's filler sentence over questions that carry their own", () => {
     const el = mount(askRow({ outcome: { how: "answered", answers: [] } }));
     expect(lead(el)).toBeUndefined();
     expect(el.textContent).not.toContain("Please answer the following");
   });
 
-  it("keeps the message when it IS the question", () => {
-    // One unlabelled field: the question travels as the ask's own message, so
-    // dropping it would leave a card asking nothing.
+  it("keeps a single question's sentence beside its header", () => {
+    // ONE question: the adapter sends its sentence as the form's message and
+    // its header as the field's label, with no hint. Dropping the message
+    // leaves a card that reads `Wood — oak` and never says what was asked.
     const el = mount(
       askRow(
         {
-          fields: [choice("days", null, ["7", "30"])],
+          fields: [choice("question_0", "Wood", ["oak", "pine"])],
           outcome: {
             how: "answered",
-            answers: [{ key: "days", values: ["30"] }],
+            answers: [{ key: "question_0", values: ["oak"] }],
           },
         },
-        "Retention in days for the new bucket?",
+        "Which wood for the shelves?",
       ),
     );
-    expect(lead(el)).toBe("Retention in days for the new bucket?");
-    expect(lines(el)).toEqual(["Retention in days for the new bucket? — 30"]);
+    expect(lead(el)).toBe("Which wood for the shelves?");
+    expect(lines(el)).toEqual(["Wood — oak"]);
   });
 
   it("shows the questions when the person would not say", () => {
@@ -277,6 +297,24 @@ const submit = (el: HTMLElement): void => {
 };
 
 describe("a question still waiting", () => {
+  it("says a single question's sentence above its header", () => {
+    const el = mount(
+      askRow(
+        { fields: [choice("question_0", "Wood", ["oak", "pine"])] },
+        "Which wood for the shelves?",
+      ),
+    );
+    expect(lead(el)).toBe("Which wood for the shelves?");
+  });
+
+  it("does not print the filler over several questions, which say their own", () => {
+    const el = mount(askRow());
+    expect(lead(el)).toBeUndefined();
+    expect(el.textContent).not.toContain("Please answer the following");
+    expect(el.textContent).toContain("How much care does this change need?");
+    expect(el.textContent).toContain("Which agent should build it?");
+  });
+
   it("sends the typed words alone when they replace a pick", () => {
     // The session that made this a bug: `OpenCode` pressed, `omp` typed, and
     // the agent told both.
@@ -361,26 +399,71 @@ describe("a question still waiting", () => {
   });
 });
 
+describe("an option's description", () => {
+  /** One question whose first option says what it means and whose second
+   *  does not. */
+  const finishes = (kind: "choice" | "choices") =>
+    askRow(
+      {
+        fields: [
+          {
+            ...choice("question_0", "Finish", []),
+            kind,
+            choices: [
+              {
+                value: "oil",
+                label: "oil",
+                hint: "Soaks in and darkens the grain a little",
+                preview: null,
+              },
+              { value: "paint", label: "paint", hint: null, preview: null },
+            ],
+          },
+        ],
+      },
+      "Which finish should the shelves get?",
+    );
+
+  const description = (el: HTMLElement, value: string) =>
+    option(el, "question_0", value).querySelector(
+      '[data-testid="conductor-ask-option-description"]',
+    );
+
+  it.each([
+    "choice",
+    "choices",
+  ] as const)("is drawn on its option in a `%s` question, and an option without one has no second line", (kind) => {
+    const el = mount(finishes(kind));
+    expect(description(el, "oil")?.textContent).toBe(
+      "Soaks in and darkens the grain a little",
+    );
+    expect(description(el, "paint")).toBeNull();
+  });
+});
+
 describe("an option's preview", () => {
   const OAK = "┌──────┐\n  oak  │\n└──────┘";
   const BIRCH = "  birch\n    bark";
 
   /** One question whose options carry previews — all but `pine`. */
   const woods = (outcome: ConductorAskRow["ask"]["outcome"] = null) =>
-    askRow({
-      fields: [
-        {
-          ...choice("wood", "Wood", []),
-          choices: [
-            { value: "oak", label: "oak", hint: null, preview: OAK },
-            { value: "birch", label: "birch", hint: null, preview: BIRCH },
-            { value: "pine", label: "pine", hint: null, preview: null },
-          ],
-        },
-        text("wood_other", "Other", "wood"),
-      ],
-      outcome,
-    });
+    askRow(
+      {
+        fields: [
+          {
+            ...choice("wood", "Wood", []),
+            choices: [
+              { value: "oak", label: "oak", hint: null, preview: OAK },
+              { value: "birch", label: "birch", hint: null, preview: BIRCH },
+              { value: "pine", label: "pine", hint: null, preview: null },
+            ],
+          },
+          text("wood_other", "Other", "wood"),
+        ],
+        outcome,
+      },
+      "Which wood for the shelves?",
+    );
 
   const preview = (el: HTMLElement) =>
     el.querySelector<HTMLElement>('[data-testid="conductor-ask-preview"]');

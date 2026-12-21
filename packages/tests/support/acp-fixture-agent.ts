@@ -1578,6 +1578,74 @@ const turn = async (
     endTurn(id);
     return;
   }
+  if (text === "explain then ask") {
+    // A REPLY, THEN A QUESTION, the way an agent that explains itself asks:
+    // one paragraph of prose, then the form. The FIELDS are exactly what
+    // kolu's patched build of the Claude adapter sends for one multi-select
+    // `AskUserQuestion` (`dist/elicitation.js`): the question's own sentence
+    // as the message, a titled array whose `items.anyOf` options each carry a
+    // `description`, and the question's "Other" box marked as its own.
+    say(
+      "Two shelves fit this wall. The lower one carries the heavy books, so its finish matters most.",
+    );
+    const answered = Promise.withResolvers<void>();
+    askClient(
+      {
+        sessionId: session,
+        mode: "form",
+        message: "Which finishes should the shelves get?",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            question_0: {
+              type: "array",
+              title: "Finish",
+              items: {
+                anyOf: [
+                  {
+                    const: "oil",
+                    title: "oil",
+                    description: "Soaks in and darkens the grain a little",
+                  },
+                  {
+                    const: "wax",
+                    title: "wax",
+                    description: "A soft sheen that needs a new coat each year",
+                  },
+                  {
+                    const: "lacquer",
+                    title: "lacquer",
+                    description: "A hard clear coat that shrugs off spills",
+                  },
+                  {
+                    const: "paint",
+                    title: "paint",
+                    description: "Hides the grain under one flat colour",
+                  },
+                ],
+              },
+            },
+            question_0_custom: {
+              type: "string",
+              title: "Other",
+              description:
+                "Type your own answer to add to your selection above (optional).",
+              _meta: {
+                _askUserQuestionCustomAnswer: {
+                  questionId: "question_0",
+                  isCustomAnswer: true,
+                },
+              },
+            },
+          },
+        },
+      },
+      answered.resolve,
+    );
+    await answered.promise;
+    endTurn(id);
+    return;
+  }
   if (text === "work quietly" || text === "work in flight") {
     // A TURN THAT OPENS WITH ITS MACHINERY — the common shape: the human asks,
     // the agent goes straight to work, and only then says something. The two

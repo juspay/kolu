@@ -13,6 +13,12 @@
  * `_meta["_claude/askUserQuestionOption"]`. A pin bump that moves either
  * fails here, not on a person's screen.
  *
+ * AND WHERE THE WORDS TRAVEL, which kolu's form reads to decide what to
+ * print: an option's `description` arrives as that choice's `hint`; ONE
+ * question's sentence is the form's message and its field has no hint; SEVERAL
+ * questions each carry their sentence as their field's hint, under a filler
+ * message.
+ *
  * NOTHING IS STARTED: the function is a pure builder, imported straight out of
  * the package. No subprocess, no CLI, no conversation.
  *
@@ -132,6 +138,65 @@ describe.skipIf(ADAPTER === "")(
       expect(
         fieldOf(form, "question_0").choices.map((choice) => choice.preview),
       ).toEqual([MOCKUP, null, "const x = 1;\n  // indented"]);
+    });
+
+    test.each([
+      false,
+      true,
+    ])("each option keeps its description as its hint, or has none (multi-select: %s)", (multiSelect) => {
+      const form = formFor([
+        {
+          question: "Which finish should the shelves get?",
+          header: "Finish",
+          multiSelect,
+          options: [
+            { label: "oil", description: "Soaks in and darkens the grain" },
+            { label: "paint" },
+          ],
+        },
+      ]);
+      expect(
+        fieldOf(form, "question_0").choices.map((choice) => choice.hint),
+      ).toEqual(["Soaks in and darkens the grain", null]);
+    });
+
+    test("one question travels as the form's message, and its field has no hint", () => {
+      const form = formFor([
+        {
+          question: "Which wood for the shelves?",
+          header: "Wood",
+          options: [{ label: "oak" }, { label: "pine" }],
+        },
+      ]);
+      expect(form.message).toBe("Which wood for the shelves?");
+      expect(fieldOf(form, "question_0")).toMatchObject({
+        label: "Wood",
+        hint: null,
+      });
+    });
+
+    test("several questions each carry their sentence as their field's hint, under a filler message", () => {
+      const form = formFor([
+        {
+          question: "Which wood for the shelves?",
+          header: "Wood",
+          options: [{ label: "oak" }, { label: "pine" }],
+        },
+        {
+          question: "Which finish should they get?",
+          header: "Finish",
+          options: [{ label: "oil" }, { label: "paint" }],
+        },
+      ]);
+      expect(form.message).toBe("Please answer the following questions.");
+      expect(fieldOf(form, "question_0")).toMatchObject({
+        label: "Wood",
+        hint: "Which wood for the shelves?",
+      });
+      expect(fieldOf(form, "question_1")).toMatchObject({
+        label: "Finish",
+        hint: "Which finish should they get?",
+      });
     });
   },
 );
