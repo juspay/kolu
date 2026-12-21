@@ -1,42 +1,37 @@
-/** A ref that hands something to the element, and an owner that takes it back.
+/** Refs whose element is handed something its owner must take back.
  *
  *  A ref callback is not a scope a cleanup may be registered in (Solid 2
- *  answers `CLEANUP_IN_FORBIDDEN_SCOPE`), so whatever the ref attached is
- *  given back by the owner that ASKED for the ref: the component body, or the
- *  `<For>` item's own render owner. The element is the one thing the ref may
- *  keep, so it is held here and the give-back is handed exactly the element
- *  the ref last recorded. Call either helper where that owner is (in the
- *  render body, not inside another callback), and put the result on the
- *  element's `ref`.
+ *  answers `CLEANUP_IN_FORBIDDEN_SCOPE`), so whatever the element was handed
+ *  is taken back by the owner that ASKED for the ref: the component body, or
+ *  the `<For>` item's own render owner. The element is the one thing the ref
+ *  keeps. Call either helper where that owner is (in the render body, not
+ *  inside another callback), and put the result on the element's `ref`.
  *
- *  THE ONE RULE: `onCleanup` frees. It never writes a signal or a store. A
- *  write that must happen when a scope goes away is returned as the cleanup of
- *  that scope's `onSettled` block. A write to state that dies with the scope
- *  is deleted. (Solid 2.0.5 and later count a write from `onCleanup` as a
- *  write in an owned scope — `REACTIVE_WRITE_IN_OWNED_SCOPE` in a development
- *  build — while a cleanup returned from `onSettled` may write.) So there are
- *  two helpers:
+ *  THE RULE:
  *
- *  - {@link refWithRelease}: the give-back only FREES — a native listener, an
- *    entry in a plain `Map`. `release` runs from `onCleanup`, so it must not
- *    write a signal or a store.
- *  - {@link refWithLeave}: the element JOINS shared state (a signal or a
- *    store) and must LEAVE it with its owner. The join stays in the ref —
- *    Solid counts a ref callback as imperative work, not a computation's, so
- *    it may write, and it writes at once: a shell swap joins the arriving slot
- *    before the departing one leaves, in one update. The leave is the cleanup
- *    `onSettled` returns.
+ *  - `onCleanup` frees. It never writes a signal or a store. (Solid 2.0.5 and
+ *    later count a write from `onCleanup` as a write in an owned scope —
+ *    `REACTIVE_WRITE_IN_OWNED_SCOPE` in a development build.)
+ *  - A part writes state that outlives it in two places only: its settled
+ *    step, or a handler of an event on its own element. The cleanup that same
+ *    settled step returns undoes it.
+ *  - A ref records the element. It may write state its own scope owns, which
+ *    dies with the scope. It writes nothing that outlives the scope.
  *
- *  THE CONTRACT of `refWithLeave`, in full: `leave` runs only for a scope that
- *  settled. Solid holds the settled step of everything behind a boundary's
- *  fallback until the content shows again, so an element joined by a scope
- *  that was created behind a fallback — or in the flush that put it up — and
- *  disposed before the content returned stays joined. In kolu that is the
- *  app-wide fault card (`SurfaceFaultBoundary`, around the whole app): a part
- *  made and dropped behind it keeps what it joined. That can show only if the
- *  page then comes back by itself, without a reload; the card expects a
- *  reload. Accepted as it is: no second writing `onCleanup`, no flag, no
- *  throw. */
+ *  So there are two helpers:
+ *
+ *  - {@link refWithRelease}: the element is handed something that only needs
+ *    FREEING — a native listener, an entry in a plain `Map`. `release` runs
+ *    from `onCleanup`, so it must not write a signal or a store.
+ *  - {@link refOnSettled}: the element ENTERS shared state (a signal or a
+ *    store). It enters in its owner's settled step, and the function `enter`
+ *    returns is that step's cleanup, which takes it out again.
+ *
+ *  Why a part that never settled leaves nothing: it ran no settled step, so it
+ *  entered nothing. Solid holds the settled step of everything behind a
+ *  boundary's fallback until the content shows again, and the content is
+ *  attached in the same flush that runs it, so an element whose owner has not
+ *  settled was never on the page and received no event. */
 
 import { onCleanup, onSettled } from "solid-js";
 
@@ -56,7 +51,28 @@ export function refWithRelease<E extends Element>(
   };
 }
 
-/** A ref whose element JOINS shared state at once, and LEAVES it with its owner. */
+/** A ref whose element ENTERS shared state once its owner has settled. The
+ *  function `enter` returns takes it out again when that owner goes. */
+export function refOnSettled<E extends Element>(
+  enter: (el: E) => () => void,
+): (el: E) => void {
+  let held: E | undefined;
+  onSettled(() => {
+    const el = held;
+    if (el === undefined)
+      throw new Error(
+        "refOnSettled: its owner settled before the ref ran. Call it in the owner whose render builds the element.",
+      );
+    return enter(el);
+  });
+  return (el) => {
+    held = el;
+  };
+}
+
+/** The old shape: the element joins in the ref and leaves with its owner's
+ *  settled step. Its callers move to {@link refOnSettled}; it goes with the
+ *  last of them. */
 export function refWithLeave<E extends Element>(
   join: (el: E) => void,
   leave: (el: E) => void,
