@@ -753,8 +753,14 @@ test: install
     # primitive (no flock(1) on darwin); a dead owner pid means a crashed run,
     # so the lock is stolen rather than waited on. After max-wait we proceed
     # unlocked — degraded mode is exactly today's behavior, never a deadlock.
-    # KOLU_E2E_LOCK=0 opts out (e.g. deliberate side-by-side local runs, and
-    # `ci::e2e-prod`: two scenarios beside its own run's suite).
+    #
+    # The lock ALSO keeps two invocations in ONE checkout apart, which the
+    # harness needs: they share `packages/tests/reports/` — the message stream
+    # and its reduction (`messages.ndjson`, `e2e-timing.json`), the HTML
+    # report, and the per-worker server and padi logs, one of which a deploy
+    # step reads to decide the deploy landed. So KOLU_E2E_LOCK=0 opts out for
+    # runs in SEPARATE checkouts only (e.g. deliberate side-by-side local
+    # runs); `ci::e2e-prod` and its run's suite share a checkout and take turns.
     lock_start="$(date +%s)"
     if [ "${KOLU_E2E_LOCK:-1}" != 0 ]; then
         # `lock` is what cleanup() rms — assign it ONLY after mkdir succeeds.

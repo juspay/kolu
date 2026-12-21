@@ -319,11 +319,12 @@ agent-published: install nix
 # builds this lane's two servers. `.#koluBin-solid-dev` and
 # `.#koluBin-solid-dev-next-padi-build` are `legacyPackages`, outside the
 # packages, checks and dev shells that node realizes, so the edge warmed
-# nothing for them and only made the dev-mode client start building after
-# `nix` had ended (measured: cucumber on the leading box started 39–100 s
-# after `nix` ended). Now the two builds run beside `ci::nix`. What they share
-# with it (padi, kaval, the pnpm deps) is built once: Nix's per-derivation
-# build lock makes whichever node arrives second WAIT, never rebuild.
+# nothing for them. What it cost: the dev-mode build could only START after
+# `nix` had ended (measured: 10 s of build on a warm store, 44 s on a cold
+# one, all of it spent after `nix`). Now the two builds run beside `ci::nix`.
+# What they share with it (padi, kaval, the pnpm deps) is built once: Nix's
+# per-derivation build lock makes whichever node arrives second WAIT, never
+# rebuild.
 #
 # The sharded browser leaf (the shard contract is at the top of this file):
 # the browser suite is the longest pole on the Linux lane and dwarfs the burst
@@ -367,13 +368,29 @@ e2e: install
 # excluded here explicitly. `packages/tests/governance/devLaneRetry.test.ts`
 # holds the tag, the set and the missing retry budget to this recipe.
 #
-# `KOLU_E2E_LOCK=0` (the `test` recipe's own switch): this lane does not take
-# the suite lock. The lock exists for SEPARATE suites that share a machine,
-# and odu leases a machine to one run; this lane is two scenarios on two
-# workers beside its own run's suite, and taking the lock only made that
-# suite wait for it.
+# IT TAKES THE SUITE LOCK, although it is two scenarios on two workers: it
+# runs in the SAME CHECKOUT as its run's suite (`e2e`, or that lane's slice on
+# this box), and the harness is written for one invocation of `just test` per
+# checkout at a time:
+#
+#   * `governance/runE2e.ts` deletes `reports/messages.ndjson` and
+#     `reports/e2e-timing.json` when it starts and reduces the message file
+#     when it ends, and cucumber writes that file and `reports/report.html`
+#     at fixed paths. That stream is a run's only record of its attempts and
+#     retries; side by side, one run ends by reducing the other's.
+#   * `support/hooks.ts` appends each worker's server output to
+#     `reports/server-w<worker>.log` and decides a deploy has landed by
+#     finding a line in that file. Both runs have a worker 0 and a worker 1,
+#     so a line from the other run's server could satisfy the wait — a deploy
+#     scenario could pass that should fail.
+#   * `just test` sizes its workers for one invocation; two at once run more
+#     browser worlds than that sizing allows.
+#
+# So the two lanes take turns, whichever reaches the lock first. When the
+# suite does, this node's seconds include waiting for the whole suite
+# (`e2e-lock: waited` in its log says how long).
 e2e-prod: install nix
-    KOLU_E2E_LOCK=0 CUCUMBER_TAGS='@shipped-build and not @skip' {{ nix_shell }} just --no-deps test
+    CUCUMBER_TAGS='@shipped-build and not @skip' {{ nix_shell }} just --no-deps test
 
 # The browser suite the e2e lane runs: odu's shard pair translated for
 # Cucumber, then the root `test` recipe, which takes `KOLU_SERVER` /
