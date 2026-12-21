@@ -31,7 +31,11 @@ Feature: A piece of work is a stored thing
     And the work's timeline should show a "requested" event
     And the work's timeline should show no "pr-opened" event
     # The setup travelled in the call that opened the work; only what the
-    # request did not already say is put to the human, as ONE question.
+    # request did not already say is put to the human, as ONE question. Its
+    # two answers are kolu's own words, and the form says what each one does.
+    And I capture the conductor's "card question" as "setup-option-descriptions"
+    And the work's card should describe the option "merge" as "The Conductor merges the pull request once its checks pass and GitHub allows it."
+    And the work's card should describe the option "hand-over" as "The Conductor leaves the passing pull request for you to merge."
     When I answer the work's question with "hand-over" in the chat
     Then the work's decisions should include "hand-over" answered from the chat
     # ONE LIST, EACH ROW A LINE: the setup's answers are the first rows of the
