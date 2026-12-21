@@ -2642,6 +2642,10 @@ describe("the conductor's pieces of work", () => {
 
     it.each([
       [
+        "with an option that has no description",
+        [APPROVE, { label: "revise" }],
+      ],
+      [
         "with an option whose description is empty",
         [APPROVE, { label: "revise", description: "" }],
       ],
