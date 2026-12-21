@@ -9,11 +9,14 @@ import { existsSync, readdirSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
+import type { Vitest } from "vitest/node";
 import {
   DAEMON_SHARD_TABLE,
+  DaemonShardSequencer,
   dealShards,
   dealTable,
   PADI_SIDE_BY_SIDE_TESTS,
+  sliceAt,
 } from "./shardSequencer.ts";
 
 // packages/daemon-test-gate/src → the repo root (…/kolu or a worktree).

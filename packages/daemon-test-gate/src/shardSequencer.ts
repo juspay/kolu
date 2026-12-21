@@ -110,6 +110,22 @@ export function dealTable(
 }
 
 /**
+ * The slice at `index`, or a refusal. This module's one promise is that it
+ * never drops a file, so an index outside the deal must not read as "no
+ * slice" — an `undefined` there would lose a file silently when dealing, and
+ * when picking a run's slice it would keep no file at all, which a sharded
+ * lane (`--passWithNoTests`) reports as green.
+ */
+export function sliceAt<T>(slices: readonly T[], index: number): T {
+  const slice = slices[index];
+  if (slice === undefined)
+    throw new Error(
+      `no slice ${index} among ${slices.length}: refusing to lose test files`,
+    );
+  return slice;
+}
+
+/**
  * Deal one package's test files to `count` slices.
  *
  * The whole table is dealt first ({@link dealTable}) — other packages' rows
@@ -136,7 +152,7 @@ export function dealShards(
       slice = lightest(loads);
       loads[slice] = (loads[slice] ?? 0) + 1;
     }
-    slices[slice]?.push(file);
+    sliceAt(slices, slice).push(file);
   }
   return slices;
 }
@@ -171,7 +187,7 @@ export class DaemonShardSequencer extends BaseSequencer {
     const pathOf = (spec: TestSpecification): string =>
       relative(workspace, spec.moduleId).split(sep).join("/");
     const mine = new Set(
-      dealShards(files.map(pathOf), shard.count)[shard.index - 1],
+      sliceAt(dealShards(files.map(pathOf), shard.count), shard.index - 1),
     );
     const kept = files.filter((spec) => mine.has(pathOf(spec)));
     const { sliceOf } = dealTable(shard.count);

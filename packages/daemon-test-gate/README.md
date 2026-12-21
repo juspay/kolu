@@ -71,6 +71,9 @@ blind to cost and put padi's and kaval's long files in one slice.
 - **`dealShards(files, count)`** / **`dealTable(count)`** — the pure deal: the
   whole table longest-first to the lightest slice, then the package's other
   files in path order to the lightest slice at weight 1.
+- **`sliceAt(slices, index)`** — the slice at an index, or a throw. Both the
+  deal and the sequencer read a slice through it, so an index outside the deal
+  fails the run instead of dropping a file or keeping an empty slice.
 
 **The table only affects balance.** Every file of a package lands in exactly
 one slice whether or not the table names it, so a stale number costs seconds,
