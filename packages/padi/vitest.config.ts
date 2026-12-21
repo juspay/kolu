@@ -44,6 +44,8 @@ export default defineConfig({
     //
     // `serial` excludes exactly what the other two include, from the same two
     // lists, so no file can run twice or not at all.
+    // `src/testLanes.watchdog.test.ts` holds that on the value this file
+    // exports: a fourth project, or an `exclude` anywhere else, turns it red.
     fileParallelism: false,
     // Scrub the production daemon-locator env in every worker so a test can
     // never reach a live daemon (#1334 adversary path). See @kolu/daemon-test-gate.

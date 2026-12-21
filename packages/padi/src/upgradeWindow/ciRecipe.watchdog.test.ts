@@ -64,12 +64,14 @@ test("the ordinary daemon lane leaves the window to that recipe", () => {
   // previous tag and nix-built it again, and no KOLU_UPGRADE_WINDOW_REQUIRE, so
   // a collapse there would not even have failed. The file is kept out by
   // LANE MEMBERSHIP, said in padi's vitest config: it sits in the
-  // `on-request` project, the `serial` project excludes that project's list,
-  // and the `test:daemon` script runs every project but `on-request`. (A
-  // command-line `--exclude`, which this once pinned, reaches no vitest
-  // project once a config declares any.) `upgrade-window` names the file
-  // explicitly and keeps running it, which the assertion above pins from the
-  // other end.
+  // `on-request` project and in no other, and the `test:daemon` script runs
+  // every project but `on-request`. This test holds the script;
+  // `../testLanes.watchdog.test.ts` holds the membership, on the config's
+  // value — that the window test is in `on-request`, and that the three
+  // projects hold every test file exactly once. (A command-line `--exclude`,
+  // which this once pinned, reaches no vitest project once a config declares
+  // any.) `upgrade-window` names the file explicitly and keeps running it,
+  // which the assertion above pins from the other end.
   const manifest = JSON.parse(
     readFileSync(join(REPO_ROOT, "packages", "padi", "package.json"), "utf8"),
   ) as { scripts?: Record<string, string> };
@@ -78,28 +80,10 @@ test("the ordinary daemon lane leaves the window to that recipe", () => {
     lane,
     "padi is a daemon-lane package — it must declare `test:daemon`",
   ).toBeDefined();
-  const leftOut =
-    `${WINDOW_TEST}: \`upgrade-window\` owns it, and running it in the lane ` +
-    `too costs ~3 minutes per CI run for a strictly weaker copy`;
   expect(
     lane,
-    `\`test:daemon\` must not run the \`on-request\` project, which holds ${leftOut}`,
+    `\`test:daemon\` must not run the \`on-request\` project, which holds ` +
+      `${WINDOW_TEST}: \`upgrade-window\` owns it, and running it in the lane ` +
+      `too costs ~3 minutes per CI run for a strictly weaker copy`,
   ).toContain("--project=!on-request");
-  const config = readFileSync(
-    join(REPO_ROOT, "packages", "padi", "vitest.config.ts"),
-    "utf8",
-  );
-  expect(
-    /const ON_REQUEST_TESTS = \[([^\]]*)\]/.exec(config)?.[1],
-    `padi's \`ON_REQUEST_TESTS\` must name ${leftOut}`,
-  ).toContain(`"${WINDOW_TEST}"`);
-  expect(config, "the `on-request` project must be exactly that list").toMatch(
-    /name: "on-request",\s*include: ON_REQUEST_TESTS,/,
-  );
-  expect(
-    config,
-    `the \`serial\` project must exclude that list, or the lane runs ${leftOut}`,
-  ).toMatch(
-    /name: "serial",[^}]*exclude: \[[^\]]*\.\.\.ON_REQUEST_TESTS[^\]]*\]/,
-  );
 });
