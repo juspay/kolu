@@ -187,16 +187,11 @@ export function createScrollLock(
    *  items only — it means "output you have not seen", and a resize is not
    *  output. */
   let heldItems: PendingItem[] = [];
-  /** `ownedWrite`: `attachToTerminal`'s teardown empties this mirror from an
-   *  `onCleanup` callback, an owned scope, and a signal written there must
-   *  declare it — without it a development build throws
-   *  `REACTIVE_WRITE_IN_OWNED_SCOPE` the moment the terminal goes. The clear
-   *  cannot move to a cleanup returned from `onSettled`: that registration
-   *  waits for the next settle, which is the #591 leak the comment there
-   *  names. */
-  const [pendingMirror, setPendingMirror] = createSignal<PendingItem[]>([], {
-    ownedWrite: true,
-  });
+  /** The mirror readers subscribe to. It is created by the same component as
+   *  `attachToTerminal`'s teardown and dies with it, so the teardown never
+   *  writes it: it empties `heldItems`, the authority `pending()` answers
+   *  from. */
+  const [pendingMirror, setPendingMirror] = createSignal<PendingItem[]>([]);
   const setPending = (next: PendingItem[]): void => {
     heldItems = next;
     setPendingMirror(next);
@@ -487,11 +482,13 @@ export function createScrollLock(
     const scrollDisposable = term.onScroll(() => untrack(() => onScroll(term)));
     // `onCleanup`, not `onSettled`: called from the lifecycle's `onReady` after
     // the font await, and a registration deferred to the next settle is exactly
-    // the #591 leak (the handler and `termRef` outliving the component).
+    // the #591 leak (the handler and `termRef` outliving the component). It
+    // only frees: the held bytes are dropped from the authority, and the
+    // mirror, which dies with this component, is not written.
     onCleanup(() => {
       scrollDisposable.dispose();
       termRef = null;
-      setPending([]);
+      heldItems = [];
     });
   }
 

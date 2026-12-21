@@ -22,7 +22,7 @@
 import type { TerminalId } from "kolu-common/surface";
 import { createStore, For, Show, untrack } from "solid-js";
 import { Portal, type JSX } from "@solidjs/web";
-import { refWithRelease } from "../ui/refWithRelease";
+import { refWithLeave } from "../ui/refWithRelease";
 
 /** What the shell that places a body says about it — one record, so two
  *  facts of one type can never be passed in each other's place. */
@@ -59,11 +59,12 @@ export function WorkspaceTerminals(props: {
   const [destinations, setDestinations] = createStore<
     Record<string, Destination | undefined>
   >({});
-  /** A shell's placement slot for one body. The destination is released by
-   *  the scope that asked for the outlet (the shell's own render owner, which
-   *  is exactly as long as the slot lives). */
+  /** A shell's placement slot for one body. The slot joins the destinations
+   *  in its ref, and leaves them in the cleanup that the settled step of the
+   *  scope that asked for the outlet returns (the shell's own render owner,
+   *  which is exactly as long as the slot lives). */
   const outlet = (id: TerminalId, placement: ShellPlacement) => {
-    const slotRef = refWithRelease<HTMLDivElement>(
+    const slotRef = refWithLeave<HTMLDivElement>(
       (el) => {
         const destination: Destination = {
           el,
@@ -79,11 +80,11 @@ export function WorkspaceTerminals(props: {
       },
       (el) => {
         // The destination is deleted only while it is still THIS slot's. A
-        // shell swap registers the arriving slot first, and that write is in
-        // the store before this read — so the release sees the new element
-        // and leaves the body where it was just placed (pinned by
-        // "keeps the body when the new shell's slot is placed before the old
-        // is released").
+        // shell swap joins the arriving slot first (its ref), and the
+        // departing slot leaves after (its settled step's cleanup), so the
+        // leave sees the new element and leaves the body where it was just
+        // placed (pinned by "keeps the body when the new shell's slot is
+        // placed before the old is released").
         if (destinations[id]?.el === el)
           setDestinations((all) => {
             delete all[id];

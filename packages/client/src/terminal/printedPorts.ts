@@ -159,11 +159,15 @@ export interface PrintedPortsTracker {
   /** Rows were spliced in above everything — a scrollback backfill. A splice
    *  fires no write, so the backfill controller says so (`onPrepended`). */
   notePrepended(): void;
-  /** Stop, and forget this terminal's index. */
+  /** Stop: free the write listener, the pending scan and the markers. Writes
+   *  no state, so it may run from an `onCleanup`. */
   dispose(): void;
+  /** Forget this terminal's index — a store write, so its owner calls it from
+   *  the cleanup a settled step returns, never from an `onCleanup`. */
+  forget(): void;
 }
 
-/** Index what `term` prints, until `dispose`. Disposing forgets the terminal's
+/** Index what `term` prints, until `dispose`. `forget` drops the terminal's
  *  index; a remount re-reads whatever its buffer holds by then (see "What it
  *  cannot see" above). */
 export function trackPrintedPorts(
@@ -290,6 +294,8 @@ export function trackPrintedPorts(
       cancelPending = undefined;
       resume?.dispose();
       cont?.dispose();
+    },
+    forget: () => {
       setPrinted((index) => {
         delete index[id];
       });

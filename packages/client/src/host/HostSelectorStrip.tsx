@@ -81,7 +81,7 @@ import { AttentionTriplet } from "@kolu/solid-statepip";
 import { hostMarks } from "../attention/attentionMarks";
 import { jumpToAsking } from "../attention/attentionNav";
 import DocLink from "../ui/DocLink";
-import { refWithRelease } from "../ui/refWithRelease";
+import { refWithLeave } from "../ui/refWithRelease";
 import { surface } from "../ui/Surface";
 import { forwardsForHost } from "../forwards/useForwards";
 import { type AnchorSide, useAnchoredPopover } from "../ui/useAnchoredPopover";
@@ -226,9 +226,9 @@ const HostChip: Component<{
     { capture: true },
   );
   // This chip owns the element it hands the panel: when it unmounts (overflow
-  // fit, the `md` row going away) the panel must not stay floating against a
-  // detached node.
-  const chipRef = refWithRelease<HTMLDivElement>((el) => {
+  // fit, the `md` row going away) the chip's settled step hands it back, so
+  // the panel does not stay floating against a detached node.
+  const chipRef = refWithLeave<HTMLDivElement>((el) => {
     setChipEl(el);
     // A re-orderable chip is the sortable AND its own drag handle: a
     // press anywhere on it picks it up. The pinned chip has no sortable.
@@ -942,9 +942,10 @@ const HostSelectorStrip: Component = () => {
           {(host) => {
             const key = encodeHostKey(host);
             // This twin joins the observed list on its ref and leaves it when
-            // the item's render owner hands the element back, so a departed
-            // host leaves no element for the measuring observer to hold.
-            const measureRef = refWithRelease<HTMLDivElement>(
+            // the item's render owner goes (the cleanup its settled step
+            // returns), so a departed host leaves no element for the
+            // measuring observer to hold.
+            const measureRef = refWithLeave<HTMLDivElement>(
               (el) => setMeasureEls((els) => [...els, el]),
               (el) => setMeasureEls((els) => els.filter((x) => x !== el)),
             );

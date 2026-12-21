@@ -21,6 +21,7 @@ import {
   createEffect,
   createSignal,
   onCleanup,
+  onSettled,
   Show,
   untrack,
 } from "solid-js";
@@ -379,6 +380,11 @@ const Terminal: Component<{
     // Index the loopback URLs this terminal prints, so its Ports section can
     // claim a server that detached from its process subtree (see printedPorts).
     const printedPorts = trackPrintedPorts(term, terminalId);
+    // Forgetting the index writes the shared store, so it is the cleanup this
+    // scope's settled step returns; the teardown below only stops the tracker.
+    onSettled(() => {
+      return () => printedPorts.forget();
+    });
 
     // Consumer teardown registered HERE, inside onReady — NOT at the component
     // body top. `<Xterm>` is a plain JSX child (no own reactive owner), so a

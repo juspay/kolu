@@ -11,7 +11,7 @@
  *  never touched by the host we left. RED without the abort seam: both cases
  *  write host B's camera on the drained frame. */
 
-import { createRoot, flush, onCleanup } from "solid-js";
+import { createRoot, flush, onSettled } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createCamera, type HostCamera } from "../../hostScope/createCamera";
 
@@ -105,9 +105,13 @@ describe("host-switch camera isolation", () => {
       const viewport = useCanvasViewport();
       // The measuring and the attach's release are the owner's (a ref
       // callback may neither create a primitive nor register a cleanup), so
-      // this root holds both — disposal detaches the container.
+      // this root holds both — disposal detaches the container. The release
+      // writes the viewport's signals, so it is the cleanup the settled step
+      // returns, as `refWithLeave` does in production.
       createContainerSizeObserver();
-      onCleanup(() => viewport.releaseContainer(el));
+      onSettled(() => {
+        return () => viewport.releaseContainer(el);
+      });
     });
     // The attach itself is what the ref does: from outside the owner's body,
     // which is where its signal write belongs.

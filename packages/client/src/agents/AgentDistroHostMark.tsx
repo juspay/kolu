@@ -22,7 +22,7 @@ import {
   openHostDiagnostics,
   releaseHostDiagnosticsAnchor,
 } from "../host/useHostDiagnosticsOpen";
-import { refWithRelease } from "../ui/refWithRelease";
+import { refWithLeave } from "../ui/refWithRelease";
 import Tip from "../ui/Tip";
 import AgentDistroLogo from "@kolu/agent-distro/solid";
 import { type AgentMark, agentMarkLabel } from "@kolu/agent-distro/status";
@@ -89,9 +89,11 @@ const AgentDistroHostMark: Component<{
    *  button goes — the mark emptying to `none` closes a panel floating
    *  against it, rather than leaving it against a detached node. The ref only
    *  records the element (the click hands it over); a ref callback may
-   *  register no cleanup of its own, hence `refWithRelease`. */
+   *  register no cleanup of its own, and taking the anchor back writes the
+   *  panel's state, hence `refWithLeave`: the branch's settled step returns
+   *  the give-back. */
   const box = () => {
-    const anchorRef = refWithRelease<HTMLButtonElement>(
+    const anchorRef = refWithLeave<HTMLButtonElement>(
       () => {},
       releaseHostDiagnosticsAnchor,
     );

@@ -35,7 +35,7 @@ import { useTerminalCrud } from "../terminal/useTerminalCrud";
 import { useTerminalStore } from "../terminal/useTerminalStore";
 import { ChevronDownIcon, ChevronUpIcon } from "../ui/Icons";
 import { OptionMenu } from "../ui/OptionMenu";
-import { refWithRelease } from "../ui/refWithRelease";
+import { refWithLeave, refWithRelease } from "../ui/refWithRelease";
 import Tooltip from "../ui/Tip";
 import { chipsThatFit } from "./chipFit";
 import { PLUGIN_SKILLS } from "./pluginSkills";
@@ -431,9 +431,10 @@ const ChipRow: Component<{
         <For each={props.chips}>
           {(chip) => {
             // The twin joins the observed list on its ref and leaves it when
-            // the item's render owner hands the element back, so a departed
-            // chip leaves no element for the measuring observer to hold.
-            const twinRef = refWithRelease<HTMLSpanElement>(
+            // the item's render owner goes (the cleanup its settled step
+            // returns), so a departed chip leaves no element for the
+            // measuring observer to hold.
+            const twinRef = refWithLeave<HTMLSpanElement>(
               (el) => setTwins((els) => [...els, el]),
               (el) => setTwins((els) => els.filter((held) => held !== el)),
             );

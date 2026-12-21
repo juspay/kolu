@@ -10,11 +10,11 @@ import {
   type Component,
   createEffect,
   createSignal,
-  onCleanup,
   Show,
 } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { ChevronDownIcon, ChevronUpIcon, CloseIcon } from "../ui/Icons";
+import { refWithLeave } from "../ui/refWithRelease";
 import { surface } from "../ui/Surface";
 import Tip from "../ui/Tip";
 
@@ -63,25 +63,14 @@ const SearchBar: Component<{
   // the detached one and hand it to the focus effect and to the Enter key's
   // `activeElement` test for as long as the bar is mounted.
   //
-  // `ownedWrite`: the clear below runs in the `<Show>` scope's `onCleanup`,
-  // an owned scope, and a signal written there must declare it — without it
-  // a development build throws `REACTIVE_WRITE_IN_OWNED_SCOPE` the moment the
-  // bar closes or unmounts. The clear cannot move to a cleanup returned from
-  // `onSettled`: that cleanup exists only once the settle has run, so an input
-  // whose scope ended first (the bar opened and closed in one flush) would
-  // leave the detached element behind.
+  // The ref is `refWithLeave`, called where the input is built, under the
+  // `<Show>`'s own scope: the ref records the input, and the cleanup that
+  // scope's settled step returns empties the signal when the bar closes or
+  // unmounts. That cleanup runs only for a scope that settled — see
+  // `refWithLeave`'s contract.
   const [inputEl, setInputEl] = createSignal<HTMLInputElement | undefined>(
     undefined,
-    { ownedWrite: true },
   );
-  /** The input's ref, AND its clear: a ref callback may not register its own
-   *  cleanup (`CLEANUP_IN_FORBIDDEN_SCOPE` — "register it in the factory that
-   *  returns the ref"), so the factory is called where the element is built,
-   *  under the `<Show>`'s own scope, and the signal empties with it. */
-  const inputRef = (): ((el: HTMLInputElement) => void) => {
-    onCleanup(() => setInputEl(undefined));
-    return setInputEl;
-  };
   const [query, setQuery] = createSignal("");
   /** THE OPENING THE COUNTS BELONG TO: one addon, one open. */
   const opening = () => ({ open: props.open, addon: props.searchAddon });
@@ -202,7 +191,9 @@ const SearchBar: Component<{
         class={`absolute top-1 right-3 z-10 flex items-center gap-1.5 ${chrome.class} px-2 py-1.5`}
       >
         <input
-          ref={inputRef()}
+          ref={refWithLeave<HTMLInputElement>(setInputEl, () =>
+            setInputEl(undefined),
+          )}
           type="text"
           placeholder="Find…"
           class="bg-surface-2 text-fg text-sm rounded-lg px-2 py-1 w-48 outline-none border border-edge focus:border-accent"

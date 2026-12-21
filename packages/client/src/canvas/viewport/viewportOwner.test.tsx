@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { render } from "@solidjs/web";
-import { flush, onCleanup } from "solid-js";
+import { flush } from "solid-js";
 import { expect, it, vi } from "vitest";
 const camera = vi.hoisted(() => ({
   setPanX: vi.fn(),
@@ -13,6 +13,7 @@ vi.mock("../../hostScope/hostScopes", () => ({
   }),
 }));
 vi.mock("./gestures", () => ({ installGestures: () => () => {} }));
+import { refWithLeave } from "../../ui/refWithRelease";
 import {
   createContainerSizeObserver,
   useCanvasViewport,
@@ -49,21 +50,19 @@ it("waits for laid-out dimensions, uses them for centering and zoom, and release
     // The attach lives in a ref callback, which may neither create a
     // primitive nor register a cleanup, so the measuring and the release are
     // both the component's own owner's — exactly the pairing `TerminalCanvas`
-    // uses.
+    // uses: `refWithLeave`, whose release is the cleanup the settled step
+    // returns.
     createContainerSizeObserver();
-    let containerEl: HTMLDivElement | undefined;
-    onCleanup(() => {
-      if (containerEl) viewport.releaseContainer(containerEl);
-    });
     return (
       <div
-        ref={(el) => {
-          containerEl = el;
-          viewport.setContainerRef(el, {
-            wheelTargetScrollsItself: () => false,
-            covered: () => false,
-          });
-        }}
+        ref={refWithLeave<HTMLDivElement>(
+          (el) =>
+            viewport.setContainerRef(el, {
+              wheelTargetScrollsItself: () => false,
+              covered: () => false,
+            }),
+          (el) => viewport.releaseContainer(el),
+        )}
       />
     );
   }, host);
