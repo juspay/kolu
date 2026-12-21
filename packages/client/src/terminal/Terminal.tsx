@@ -21,7 +21,6 @@ import {
   createEffect,
   createSignal,
   onCleanup,
-  onSettled,
   Show,
   untrack,
 } from "solid-js";
@@ -101,7 +100,7 @@ import { handleWebLink } from "./handleWebLink";
 import { createLinkHover, LinkHoverLabel } from "./LinkHoverLabel";
 import { PrintedUrlCardMount } from "./PrintedUrlCard";
 import { deliverScratchPaste } from "./pasteDelivery";
-import { trackPrintedPorts } from "./printedPorts";
+import { indexPrintedPorts } from "./printedPorts";
 import { createGridPublisher } from "./publishGrid";
 import {
   consumeReattachingStream,
@@ -380,12 +379,9 @@ const Terminal: Component<{
 
     // Index the loopback URLs this terminal prints, so its Ports section can
     // claim a server that detached from its process subtree (see printedPorts).
-    const printedPorts = trackPrintedPorts(term, terminalId);
-    // Forgetting the index writes the shared store, so it is the cleanup this
-    // scope's settled step returns; the teardown below only stops the tracker.
-    onSettled(() => {
-      return () => printedPorts.forget();
-    });
+    // The index starts when this scope settles and stops and drops in the
+    // undo of that step, which runs before the teardown below.
+    const printedPorts = indexPrintedPorts(term, terminalId);
 
     // Consumer teardown registered HERE, inside onReady — NOT at the component
     // body top. `<Xterm>` is a plain JSX child (no own reactive owner), so a
@@ -409,7 +405,6 @@ const Terminal: Component<{
       disposeDiagnostics = null;
       linkProviderDisposable?.dispose();
       linkProviderDisposable = null;
-      printedPorts.dispose();
       backfill?.dispose();
       backfill = null;
       (h.container as HTMLElement & { __xterm?: XTerm }).__xterm = undefined;

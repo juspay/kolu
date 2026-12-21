@@ -37,7 +37,6 @@ export function runScans(): void {
 export function stopScans(): void {
   for (const tracker of trackers.splice(0, trackers.length)) {
     tracker.dispose();
-    tracker.forget();
   }
   passes.length = 0;
   flush();

@@ -51,7 +51,7 @@
 import { parseLoopbackUrl, WEB_URL_PATTERN } from "@kolu/url-shape";
 import { snapToWrapHead } from "@kolu/xterm-kit";
 import type { TerminalId } from "kolu-common/surface";
-import { createRoot, createStore } from "solid-js";
+import { createRoot, createStore, getOwner, onSettled } from "solid-js";
 
 /** Rows read per turn before yielding. */
 export const SCAN_CHUNK_LINES = 2_000;
@@ -159,24 +159,29 @@ export interface PrintedPortsTracker {
   /** Rows were spliced in above everything — a scrollback backfill. A splice
    *  fires no write, so the backfill controller says so (`onPrepended`). */
   notePrepended(): void;
-  /** Stop: free the write listener, the pending scan and the markers. Writes
-   *  no state, so it may run from an `onCleanup`. */
+  /** Stop and forget: free the write listener, the pending scan and the
+   *  markers, and drop this terminal's index. The drop is a store write, so
+   *  this runs from the cleanup a settled step returns (or a test), never
+   *  from an `onCleanup`. */
   dispose(): void;
-  /** Forget this terminal's index — a store write, so its owner calls it from
-   *  the cleanup a settled step returns, never from an `onCleanup`. */
-  forget(): void;
 }
 
-/** Index what `term` prints, until `dispose`. `forget` drops the terminal's
+/** How a scan asks to run later: `run` after `ms`, answering its cancel. */
+export type ScanSchedule = (run: () => void, ms: number) => () => void;
+
+const afterTimeout: ScanSchedule = (run, ms) => {
+  const t = setTimeout(run, ms);
+  return () => clearTimeout(t);
+};
+
+/** Index what `term` prints, until `dispose`, which also drops the terminal's
  *  index; a remount re-reads whatever its buffer holds by then (see "What it
- *  cannot see" above). */
+ *  cannot see" above). It writes the index from its first scan on, so its
+ *  caller is a settled step (see {@link indexPrintedPorts}) or a test. */
 export function trackPrintedPorts(
   term: ScannableTerminal,
   id: TerminalId,
-  schedule: (run: () => void, ms: number) => () => void = (run, ms) => {
-    const t = setTimeout(run, ms);
-    return () => clearTimeout(t);
-  },
+  schedule: ScanSchedule = afterTimeout,
 ): PrintedPortsTracker {
   type Marker = NonNullable<ReturnType<ScannableTerminal["registerMarker"]>>;
   /** Where the next pass resumes: the viewport top at the last completed pass. */
@@ -294,11 +299,39 @@ export function trackPrintedPorts(
       cancelPending = undefined;
       resume?.dispose();
       cont?.dispose();
-    },
-    forget: () => {
       setPrinted((index) => {
         delete index[id];
       });
     },
+  };
+}
+
+/** Index what `term` prints for as long as the calling owner lives, from the
+ *  moment it settles. An owner that never settled indexed nothing. */
+export function indexPrintedPorts(
+  term: ScannableTerminal,
+  id: TerminalId,
+  schedule?: ScanSchedule,
+): { notePrepended(): void } {
+  if (!getOwner()) {
+    throw new Error(
+      `printedPorts: indexPrintedPorts(${id}) must run inside the pane's ` +
+        "reactive owner — the index rides it (it starts when the pane " +
+        "settles and is dropped when the pane is disposed).",
+    );
+  }
+  let tracker: PrintedPortsTracker | undefined;
+  onSettled(() => {
+    const started = trackPrintedPorts(term, id, schedule);
+    tracker = started;
+    return () => {
+      tracker = undefined;
+      started.dispose();
+    };
+  });
+  return {
+    // A prepend reported before the owner settled is not lost: the tracker's
+    // first scan starts at row 0 and reads everything above.
+    notePrepended: () => tracker?.notePrepended(),
   };
 }

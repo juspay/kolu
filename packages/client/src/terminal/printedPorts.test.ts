@@ -7,9 +7,10 @@
  */
 
 import type { TerminalId } from "kolu-common/surface";
-import { flush } from "solid-js";
+import { createRoot, flush } from "solid-js";
 import { describe, expect, it } from "vitest";
 import {
+  indexPrintedPorts,
   MAX_TRACKED_PORTS,
   portsInText,
   printedPortsOf,
@@ -127,6 +128,8 @@ function fakeTerminal(viewport = 3) {
     setType: (t: "normal" | "alternate") => {
       type = t;
     },
+    /** Whether anything listens for this terminal's writes. */
+    listened: () => onWrite !== undefined,
   };
 }
 
@@ -193,7 +196,6 @@ describe("trackPrintedPorts", () => {
     clock.settle();
     expect(printedPortsOf(id)).toEqual([5173]);
     tracker.dispose();
-    tracker.forget();
   });
 
   it("indexes new output, coalescing a burst into one scan", () => {
@@ -208,7 +210,6 @@ describe("trackPrintedPorts", () => {
     clock.settle();
     expect(printedPortsOf(id)).toEqual([18440]);
     tracker.dispose();
-    tracker.forget();
   });
 
   it("reads a soft-wrapped URL whole", () => {
@@ -220,7 +221,6 @@ describe("trackPrintedPorts", () => {
     clock.settle();
     expect(printedPortsOf(id)).toEqual([5173]);
     tracker.dispose();
-    tracker.forget();
   });
 
   it("catches a URL a program redraws INSIDE the viewport above the cursor", () => {
@@ -236,7 +236,6 @@ describe("trackPrintedPorts", () => {
     clock.settle();
     expect(printedPortsOf(id)).toEqual([18440]);
     tracker.dispose();
-    tracker.forget();
   });
 
   it("keeps its place across a scrollback trim", () => {
@@ -251,7 +250,6 @@ describe("trackPrintedPorts", () => {
     clock.settle();
     expect(printedPortsOf(id)).toEqual([3000]);
     tracker.dispose();
-    tracker.forget();
   });
 
   it("reads a long scrollback in chunks without splitting a URL at the edge", () => {
@@ -269,7 +267,6 @@ describe("trackPrintedPorts", () => {
     clock.settle();
     expect(printedPortsOf(id)).toEqual([5173]);
     tracker.dispose();
-    tracker.forget();
   });
 
   it("reads rows a scrollback BACKFILL splices in above everything", () => {
@@ -287,7 +284,6 @@ describe("trackPrintedPorts", () => {
     clock.settle();
     expect(printedPortsOf(id)).toEqual([18440]);
     tracker.dispose();
-    tracker.forget();
   });
 
   it("reads a backfill that lands DURING the first multi-chunk pass", () => {
@@ -306,7 +302,6 @@ describe("trackPrintedPorts", () => {
     q.drain();
     expect(printedPortsOf(id)).toEqual([18440]);
     tracker.dispose();
-    tracker.forget();
   });
 
   it("reads a SECOND backfill that lands during the pass reading the first", () => {
@@ -326,7 +321,6 @@ describe("trackPrintedPorts", () => {
     q.drain();
     expect(printedPortsOf(id)).toEqual([5173]);
     tracker.dispose();
-    tracker.forget();
   });
 
   it("keeps its place when output trims the buffer BETWEEN two chunks", () => {
@@ -357,7 +351,6 @@ describe("trackPrintedPorts", () => {
     for (let i = 0; i < 20 && queue.length > 0; i++) runOne();
     expect(printedPortsOf(id)).toEqual([4321]);
     tracker.dispose();
-    tracker.forget();
   });
 
   it("ignores the alternate buffer", () => {
@@ -370,10 +363,9 @@ describe("trackPrintedPorts", () => {
     clock.settle();
     expect(printedPortsOf(id)).toEqual([]);
     tracker.dispose();
-    tracker.forget();
   });
 
-  it("forgets the terminal's index on forget", () => {
+  it("forgets the terminal's index on dispose", () => {
     const f = fakeTerminal();
     f.write("http://localhost:5173/");
     const clock = manual();
@@ -382,8 +374,7 @@ describe("trackPrintedPorts", () => {
     clock.settle();
     expect(printedPortsOf(id)).toEqual([5173]);
     tracker.dispose();
-    tracker.forget();
-    // The forget is a staged store write, visible from the next flush.
+    // The drop is a staged store write, visible from the next flush.
     flush();
     expect(printedPortsOf(id)).toEqual([]);
   });
@@ -410,6 +401,51 @@ describe("trackPrintedPorts", () => {
     expect(ports).toContain(20000 + total - 1);
     expect(ports).toContain(20000 + 100);
     tracker.dispose();
-    tracker.forget();
+  });
+});
+
+describe("indexPrintedPorts", () => {
+  it("indexes nothing until its owner settles, and drops the index when the owner goes", () => {
+    const f = fakeTerminal();
+    f.write("ready at http://localhost:5173/");
+    const clock = manual();
+    const id = nextId();
+    const dispose = createRoot((d) => {
+      indexPrintedPorts(f.term, id, clock.schedule);
+      return d;
+    });
+    expect(f.listened()).toBe(false);
+    clock.settle();
+    expect(printedPortsOf(id)).toEqual([]);
+    // The owner settled in that flush; its tracker's first scan is scheduled.
+    expect(f.listened()).toBe(true);
+    clock.settle();
+    expect(printedPortsOf(id)).toEqual([5173]);
+    dispose();
+    flush();
+    expect(printedPortsOf(id)).toEqual([]);
+    expect(f.listened()).toBe(false);
+  });
+
+  it("indexes nothing for an owner disposed before it settled", () => {
+    const f = fakeTerminal();
+    f.write("ready at http://localhost:5173/");
+    const clock = manual();
+    const id = nextId();
+    const dispose = createRoot((d) => {
+      indexPrintedPorts(f.term, id, clock.schedule);
+      return d;
+    });
+    dispose();
+    clock.settle();
+    expect(printedPortsOf(id)).toEqual([]);
+    expect(f.listened()).toBe(false);
+  });
+
+  it("refuses to run with no owner", () => {
+    const f = fakeTerminal();
+    expect(() => indexPrintedPorts(f.term, nextId())).toThrow(
+      /must run inside the pane's reactive owner/,
+    );
   });
 });
