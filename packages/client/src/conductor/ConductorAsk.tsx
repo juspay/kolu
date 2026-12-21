@@ -27,6 +27,10 @@
  *  told the agent two things and made it ask again. A `choices` question is a
  *  list by definition and keeps both.
  *
+ *  AN OPTION SAYS WHAT IT MEANS. The description the agent sent with an
+ *  option is drawn under its label ({@link AskChip}), always on screen, and a
+ *  question with any described option lists its options one per row.
+ *
  *  AN OPTION MAY CARRY A PREVIEW, and a question shows one under its options,
  *  the one {@link askPreview} picks. Drawn as the agent wrote it — fixed-width,
  *  spacing kept, as text. Focus is this form's own UI state; a settled card is
@@ -47,6 +51,7 @@ import {
   Show,
   Switch,
 } from "solid-js";
+import AskChip, { askChipListClass } from "./AskChip";
 import { askPreview } from "./askPreview";
 import { askLead, askQuestions, askRecord } from "./askRecord";
 import QuestionBlock from "./QuestionBlock";
@@ -57,11 +62,6 @@ import {
   toggleAskDraft,
 } from "./drafts";
 import { useConductor } from "./useConductor";
-
-/** One option chip. The SELECTED state is layered on through the `class`
- *  object, so the shape of a chip is written once and only the two colours
- *  branch. */
-const OPTION_CLASS = "rounded-md border px-2.5 py-1 text-fg cursor-pointer";
 
 /** Does this question hold exactly ONE answer? A `choice` offers one of its
  *  options and a `boolean` is yes or no; only `choices` is a list. The "Other"
@@ -258,66 +258,47 @@ const ConductorAsk: Component<{
                 <Match
                   when={field.kind === "choice" || field.kind === "choices"}
                 >
-                  <div class="mt-1.5 flex flex-wrap gap-1.5">
+                  <div
+                    class={askChipListClass(
+                      field.choices.some((choice) => choice.hint !== null),
+                    )}
+                  >
                     <For each={field.choices}>
-                      {(choice) => {
-                        const on = () => picked(field.key, choice.value);
-                        return (
-                          <button
-                            type="button"
-                            data-testid="conductor-ask-option"
-                            data-field={field.key}
-                            data-value={choice.value}
-                            data-active={on() ? "" : undefined}
-                            title={choice.hint ?? undefined}
-                            class={[
-                              OPTION_CLASS,
-                              {
-                                "border-accent bg-accent/15": on(),
-                                "border-edge-bright bg-surface-2": !on(),
-                              },
-                            ]}
-                            onClick={() => pick(field, choice.value)}
-                            onFocus={() =>
-                              setFocused({
-                                field: field.key,
-                                value: choice.value,
-                              })
-                            }
-                            onBlur={() => setFocused(null)}
-                          >
-                            {choice.label}
-                          </button>
-                        );
-                      }}
+                      {(choice) => (
+                        <AskChip
+                          field={field.key}
+                          value={choice.value}
+                          label={choice.label}
+                          note=""
+                          description={choice.hint ?? ""}
+                          active={picked(field.key, choice.value)}
+                          onPick={() => pick(field, choice.value)}
+                          onFocus={() =>
+                            setFocused({
+                              field: field.key,
+                              value: choice.value,
+                            })
+                          }
+                          onBlur={() => setFocused(null)}
+                        />
+                      )}
                     </For>
                   </div>
                 </Match>
                 <Match when={field.kind === "boolean"}>
-                  <div class="mt-1.5 flex gap-1.5">
+                  <div class={askChipListClass(false)}>
                     <For each={[YES_NO.yes, YES_NO.no]}>
-                      {(value) => {
-                        const on = () => picked(field.key, value);
-                        return (
-                          <button
-                            type="button"
-                            data-testid="conductor-ask-option"
-                            data-field={field.key}
-                            data-value={value}
-                            data-active={on() ? "" : undefined}
-                            class={[
-                              OPTION_CLASS,
-                              {
-                                "border-accent bg-accent/15": on(),
-                                "border-edge-bright bg-surface-2": !on(),
-                              },
-                            ]}
-                            onClick={() => pick(field, value)}
-                          >
-                            {value === YES_NO.yes ? "Yes" : "No"}
-                          </button>
-                        );
-                      }}
+                      {(value) => (
+                        <AskChip
+                          field={field.key}
+                          value={value}
+                          label={value === YES_NO.yes ? "Yes" : "No"}
+                          note=""
+                          description=""
+                          active={picked(field.key, value)}
+                          onPick={() => pick(field, value)}
+                        />
+                      )}
                     </For>
                   </div>
                 </Match>

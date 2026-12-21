@@ -113,6 +113,7 @@ interface Choice extends AskOption {
 const choiceOf = (value: string, chosen: Chosen): Choice => ({
   value,
   note: "",
+  description: "",
   chosen,
 });
 
@@ -256,6 +257,7 @@ const harnessLoaded = (
         options: listing.harnesses.map((one) => ({
           value: one.name,
           note: one.title,
+          description: "",
           chosen: "picked",
         })),
         offered: {
