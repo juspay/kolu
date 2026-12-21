@@ -68,10 +68,7 @@ the LAST `^e2e: workers=` line in that node's own log (an unsharded lane's is
 `e2e: workers=<n> (cores=<c> cap=<k> scenarios=<s>)`: `scenarios` is how many
 scenarios that invocation runs (per slice, an upper bound), and the worker
 count is never above it — which is why `ci::e2e-prod`, two scenarios, reports
-`workers=2` on any machine. `ci::e2e-prod` shares a checkout with its run's
-suite, so the two take turns on the suite lock: when the suite got it first,
-`ci::e2e-prod`'s duration includes that wait (`e2e-lock: waited <s>s` in its
-log), which is the lock working and not a slow lane. Maintain
+`workers=2` on any machine. Maintain
 **one** comment keyed by the
 `<!-- kolu-ci-e2e-metrics -->` marker (edit if present, create if absent) with
 the run identity `<sha7>#<seq>` and a table of
@@ -83,9 +80,9 @@ settles green, before reporting the gate.
 rows for them** (one logical row and its shard rows; `ci::e2e-prod` is one
 unsharded row). `[metadata("odu:shard=4")]` lets odu borrow up to four free
 pool slots on Linux; the slices are ledger nodes `ci::e2e[k-of-N]@<platform>`
-(their burst dependency copy is `ci::e2e[k-of-N]::ci::install`; the lane does
-not depend on `ci::nix`), and they fold into the ONE logical
-`ci::e2e@<platform>` node whose duration is the slowest slice. So:
+(their burst dependency copies are `ci::e2e[k-of-N]::ci::install` and
+`…::ci::nix`), and they fold into the ONE logical `ci::e2e@<platform>` node
+whose duration is the slowest slice. So:
 
 - the `shards` column is **obtained/ceiling** (`3/4`) — read the obtained count
   from the shard nodes present in the ledger, never assume four;

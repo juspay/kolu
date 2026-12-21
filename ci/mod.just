@@ -59,15 +59,13 @@ nix_shell := if env('IN_NIX_SHELL', '') != '' { '' } else { 'nix develop --accep
 #   * Website, example, and CI-tool Nix outputs live in independent subflakes.
 #     Their nodes depend on `nix` so Nix builds do not fight over CPU, memory,
 #     and store locks; each remains a separate status and source boundary.
-#   * Every other node that invokes `nix build` for something `nix` builds
-#     depends on `nix`: e2e-prod's `.#koluBin`, smoke's `.#default`, and the
-#     pnpm hash rebuild. Their
+#   * Every other node that invokes `nix build` depends on `nix`: e2e's
+#     `.#koluBin-solid-dev`, e2e-prod's `.#koluBin`, smoke's `.#default`,
+#     and the pnpm hash rebuild. Their
 #     commands remain self-contained, but start from a warmed store after the
 #     root evaluator/build process has exited instead of competing with it for
 #     CPU, memory, and Nix locks.
-#   * `home-manager` and `e2e` are the two deliberate exceptions — each
-#     recipe owns why. For both, the edge guards nothing and only makes the
-#     node start later.
+#   * `home-manager` is the one deliberate exception — its recipe owns why.
 #
 # The remaining edges intentionally trade critical-path length for lower peak
 # contention.
@@ -315,27 +313,19 @@ agent-published: install nix
 # `packages/tests/governance/devLaneRetry.test.ts` holds both halves to the
 # real suite.
 #
-# Deliberately NOT dependent on `nix`, like `home-manager`: `ci::nix` never
-# builds this lane's two servers. `.#koluBin-solid-dev` and
-# `.#koluBin-solid-dev-next-padi-build` are `legacyPackages`, outside the
-# packages, checks and dev shells that node realizes, so the edge warmed
-# nothing for them. What it cost: the dev-mode build could only START after
-# `nix` had ended (measured: 10 s of build on a warm store, 44 s on a cold
-# one, all of it spent after `nix`). Now the two builds run beside `ci::nix`.
-# What they share with it (padi, kaval, the pnpm deps) is built once: Nix's
-# per-derivation build lock makes whichever node arrives second WAIT, never
-# rebuild.
+# Depends on `nix` as well as the shared pnpm install, so the two server
+# builds are already-realized lookups, not concurrent Nix builds.
 #
 # The sharded browser leaf (the shard contract is at the top of this file):
 # the browser suite is the longest pole on the Linux lane and dwarfs the burst
-# `install` copy a borrowed box pays, so it is worth up to four slots.
+# `install`+`nix` copies a borrowed box pays, so it is worth up to four slots.
 # Cucumber owns the actual split (`CUCUMBER_SHARD`, packages/tests/cucumber.js);
 # `_e2e-suite` only translates odu's zero-based index into Cucumber's one-based
 # one, and refuses a pair that does not parse. With neither variable set — a
 # local `just ci::e2e`, and every darwin lane — the whole suite runs in one
 # process.
 [metadata("odu:shard=4")]
-e2e: install
+e2e: install nix
     #!/usr/bin/env bash
     set -euo pipefail
     dev_build_start="$(date +%s)"
@@ -367,28 +357,6 @@ e2e: install
 # `CUCUMBER_TAGS` replaces cucumber.js's default filter, so `@skip` is
 # excluded here explicitly. `packages/tests/governance/devLaneRetry.test.ts`
 # holds the tag, the set and the missing retry budget to this recipe.
-#
-# IT TAKES THE SUITE LOCK, although it is two scenarios on two workers: it
-# runs in the SAME CHECKOUT as its run's suite (`e2e`, or that lane's slice on
-# this box), and the harness is written for one invocation of `just test` per
-# checkout at a time:
-#
-#   * `governance/runE2e.ts` deletes `reports/messages.ndjson` and
-#     `reports/e2e-timing.json` when it starts and reduces the message file
-#     when it ends, and cucumber writes that file and `reports/report.html`
-#     at fixed paths. That stream is a run's only record of its attempts and
-#     retries; side by side, one run ends by reducing the other's.
-#   * `support/hooks.ts` appends each worker's server output to
-#     `reports/server-w<worker>.log` and decides a deploy has landed by
-#     finding a line in that file. Both runs have a worker 0 and a worker 1,
-#     so a line from the other run's server could satisfy the wait — a deploy
-#     scenario could pass that should fail.
-#   * `just test` sizes its workers for one invocation; two at once run more
-#     browser worlds than that sizing allows.
-#
-# So the two lanes take turns, whichever reaches the lock first. When the
-# suite does, this node's seconds include waiting for the whole suite
-# (`e2e-lock: waited` in its log says how long).
 e2e-prod: install nix
     CUCUMBER_TAGS='@shipped-build and not @skip' {{ nix_shell }} just --no-deps test
 

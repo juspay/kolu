@@ -186,9 +186,9 @@ rather than quietly running everything or nothing.
 Three consequences worth knowing:
 
 - **Each borrowed box runs its own copy of `e2e`'s dependency closure** —
-  `install` — as an extra node named under the shard
-  (`ci::e2e[2-of-4]::ci::install`). A node is only worth sharding when it is
-  slower than that burst cost.
+  `install` and `nix` — as extra nodes named under the shard
+  (`ci::e2e[2-of-4]::…`). A node is only worth sharding when it is slower than
+  that burst cost.
 - **The GitHub contexts do not change.** Every slice folds into the single
   `ci::e2e@<platform>` status, whose duration is the slowest slice, so
   `just ci::protect` never grows a shard name.
@@ -219,33 +219,22 @@ kaval run prints what it dealt:
 ## Critical path
 
 The large `nix` build is the shared prerequisite for every later node that
-invokes `nix build` for something it builds. Their commands remain
-self-contained, but start from a warmed store instead of running several Nix
-builds at once:
+invokes `nix build`. Their commands remain self-contained, but start from a
+warmed store instead of running several Nix builds at once:
 
 ```text
-          ┌─ home-manager (Darwin checks / Linux VM tests)
-          ├─ install ─── e2e (builds its own dev-mode client)
-setup ────┤
-          │          ┌─ website-nix ─ website-pnpm-hash-fresh
-          │          ├─ surface-examples-nix
-          │          ├─ solid-browser-example-nix
-          └─ nix ────├─ odu-nix
-                     ├─ e2e-prod
-                     ├─ smoke
-                     └─ pnpm-hash-fresh
+                   ┌─ website-nix ─ website-pnpm-hash-fresh
+                   ├─ surface-examples-nix
+                   ├─ solid-browser-example-nix
+                   ├─ odu-nix
+setup ─── nix ─────├─ home-manager (Darwin checks / Linux VM tests)
+                   ├─ e2e
+                   ├─ smoke
+                   └─ pnpm-hash-fresh
 ```
 
 This lengthens the critical path but lowers peak CPU, memory, and Nix-store
 contention.
-
-Two nodes start beside `nix` instead of after it, because the edge would warm
-nothing they need and only delay them:
-
-| Node | Why it does not wait for `nix` |
-| --- | --- |
-| `home-manager` | It builds the same kolu derivations `nix` does; Nix's per-derivation build lock makes whichever arrives second wait, never rebuild |
-| `e2e` | Its two dev-mode servers are `legacyPackages` that `nix` never builds; what they share with `nix` is built once under the same lock |
 
 ## Change the pipeline
 
