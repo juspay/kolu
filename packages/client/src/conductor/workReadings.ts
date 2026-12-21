@@ -346,14 +346,16 @@ export const ON_GREEN_WORD: Record<OnGreen, string> = {
  *  form. The words are kolu's own vocabulary, so the lines are kolu's too:
  *  nobody asks the Conductor for them and nothing stores them with a work.
  *  Total by type, as `MODE_RUNS` is: a mode added to the vocabulary without a
- *  line does not compile. Each line says what that mode's `MODE_RUNS` row
- *  says — who is run, and whether kolu types into the terminals. */
+ *  line does not compile. Each line says which roles that mode's `MODE_RUNS`
+ *  row runs. None says that nothing is typed into a terminal: a watch's
+ *  `driven` is false, which means no lock and nothing the waterfall drives,
+ *  and the Conductor can still speak to the agent in a watched terminal. */
 export const MODE_MEANING: Record<WorkMode, string> = {
   full: "A planner writes a plan for you to approve, an implementor builds it, and the planner reviews it.",
   trivial:
     "One implementor builds straight from your request. No plan and no review.",
   watch:
-    "kolu starts no agents and types into none. It only watches, and tells the Conductor when a terminal stops or asks.",
+    "No planner and no implementor. kolu watches the work's terminals and tells the Conductor when one stops or asks.",
 };
 
 /** WHAT EACH "ON GREEN" CHOICE DOES, in a line — drawn under the word in the
