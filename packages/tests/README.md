@@ -143,12 +143,13 @@ Use one worker: with several, each prints its own blocks and they interleave.
 
 **The acts to count.** `features/recompute.feature` (tagged `@recompute`, left out of the default run and admitted by this flag) holds eight everyday acts on a board of twelve terminals: idle, typing, an output burst, switching, pan and zoom, dragging a tile, the palette, and an agent changing state. Its Background builds the board and rests for two seconds, so a scenario's own steps are the act. Run one scenario per process.
 
-**Four limits to read the numbers by.**
+**Five limits to read the numbers by.**
 
 1. **The build is slower than what ships.** It is Solid's development runtime with a listener on every re-run. Compare two runs of this build with each other; neither is the shipped build's time.
 2. **Time per scope is a rough rank.** The browser's clock is about 0.1 ms coarse, and most scopes run in less. Trust the counts, and the time only to order rows.
 3. **An unchanged re-run is not always waste.** A cheap gate that re-runs and gives the same answer is often what stops everything below it from running. Look at what the row costs and what it shields before removing it.
 4. **An unchanged run of an effect is not free.** Solid runs an effect's side-effect half again on every recompute, so `unchanged` on an effect row means the side effect ran again with the same input. On a memo row it means nothing downstream was told.
+5. **A step's count is what ran between two takes.** The fold is taken as each step ends, so work a step starts that finishes later is charged to the next step, and work after a scenario's last step is not counted.
 
 ## How it works
 

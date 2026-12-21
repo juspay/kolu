@@ -1,10 +1,13 @@
 // @vitest-environment happy-dom
 /** A HIGHLIGHTED LABEL HOLDS ITS SEGMENT NODES while the palette republishes
- *  the row that carries it. `highlightSegments` mints fresh segment objects on
- *  every call, and the list hands each row a NEW split on every refresh, so
- *  without an equality gate the `<For>` below would dispose and rebuild every
- *  segment node per tick — four such publishes are Solid's
- *  `UNSTABLE_MEMO_OUTPUT`, which `@kolu/solid-test-setup` fails a test on. */
+ *  the row that carries it, and while a key moves a boundary inside it.
+ *  `highlightSegments` mints fresh segment objects on every call, and the
+ *  list hands each row a NEW split on every refresh. A segment has no
+ *  identity but its position, so the `<For>` is by position: a republish
+ *  rewrites segments where they stand and rebuilds none. The equality gate in
+ *  front of the list stops an equal republish sooner, before any segment is
+ *  rewritten; the cases below hold with or without it, so what they witness
+ *  is the nodes, not the gate. */
 
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { createSignal, flush } from "solid-js";
