@@ -6,12 +6,7 @@ import type {
   ISearchResultChangeEvent,
   SearchAddon,
 } from "@xterm/addon-search";
-import {
-  type Component,
-  createEffect,
-  createSignal,
-  Show,
-} from "solid-js";
+import { type Component, createEffect, createSignal, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { ChevronDownIcon, ChevronUpIcon, CloseIcon } from "../ui/Icons";
 import { refWithLeave } from "../ui/refWithRelease";
