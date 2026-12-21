@@ -51,10 +51,20 @@ function init() {
   /** A tile's resolved theme name before the default fallback: the active
    *  tile's live preview if any, else its committed `themeName` (which may be
    *  unset). Shared by the ITheme and name-string accessors below so the
-   *  preview-vs-committed rule lives in exactly one place. */
+   *  preview-vs-committed rule lives in exactly one place.
+   *
+   *  THE PREVIEW IS ASKED FIRST, and the selection only while there is one.
+   *  Everything that paints a tile reads its theme — its style, its
+   *  attributes, the minimap, the terminal's own theme effect — so a theme
+   *  that read the active id would re-run all of that on every tile for every
+   *  switch. With no preview a theme depends on no selection at all; with
+   *  one, `isActiveTile` is the per-key answer, so a switch reaches the two
+   *  tiles it moves between. */
   function effectiveThemeName(id: TerminalId): string | undefined {
-    const preview = store.activeId() === id ? previewThemeName() : undefined;
-    return preview ?? getThemeName(id);
+    const preview = previewThemeName();
+    return preview !== undefined && store.isActiveTile(id)
+      ? preview
+      : getThemeName(id);
   }
 
   function getTerminalTheme(id: TerminalId): ITheme {
