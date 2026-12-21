@@ -80,9 +80,9 @@ settles green, before reporting the gate.
 rows for them** (one logical row and its shard rows; `ci::e2e-prod` is one
 unsharded row). `[metadata("odu:shard=4")]` lets odu borrow up to four free
 pool slots on Linux; the slices are ledger nodes `ci::e2e[k-of-N]@<platform>`
-(their burst dependency copies are `ci::e2e[k-of-N]::ci::install` and
-`…::ci::nix`), and they fold into the ONE logical `ci::e2e@<platform>` node
-whose duration is the slowest slice. So:
+(their burst dependency copy is `ci::e2e[k-of-N]::ci::install`; the lane does
+not depend on `ci::nix`), and they fold into the ONE logical
+`ci::e2e@<platform>` node whose duration is the slowest slice. So:
 
 - the `shards` column is **obtained/ceiling** (`3/4`) — read the obtained count
   from the shard nodes present in the ledger, never assume four;

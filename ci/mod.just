@@ -59,13 +59,15 @@ nix_shell := if env('IN_NIX_SHELL', '') != '' { '' } else { 'nix develop --accep
 #   * Website, example, and CI-tool Nix outputs live in independent subflakes.
 #     Their nodes depend on `nix` so Nix builds do not fight over CPU, memory,
 #     and store locks; each remains a separate status and source boundary.
-#   * Every other node that invokes `nix build` depends on `nix`: e2e's
-#     `.#koluBin-solid-dev`, e2e-prod's `.#koluBin`, smoke's `.#default`,
-#     and the pnpm hash rebuild. Their
+#   * Every other node that invokes `nix build` for something `nix` builds
+#     depends on `nix`: e2e-prod's `.#koluBin`, smoke's `.#default`, and the
+#     pnpm hash rebuild. Their
 #     commands remain self-contained, but start from a warmed store after the
 #     root evaluator/build process has exited instead of competing with it for
 #     CPU, memory, and Nix locks.
-#   * `home-manager` is the one deliberate exception — its recipe owns why.
+#   * `home-manager` and `e2e` are the two deliberate exceptions — each
+#     recipe owns why. For both, the edge guards nothing and only makes the
+#     node start later.
 #
 # The remaining edges intentionally trade critical-path length for lower peak
 # contention.
@@ -313,19 +315,26 @@ agent-published: install nix
 # `packages/tests/governance/devLaneRetry.test.ts` holds both halves to the
 # real suite.
 #
-# Depends on `nix` as well as the shared pnpm install, so the two server
-# builds are already-realized lookups, not concurrent Nix builds.
+# Deliberately NOT dependent on `nix`, like `home-manager`: `ci::nix` never
+# builds this lane's two servers. `.#koluBin-solid-dev` and
+# `.#koluBin-solid-dev-next-padi-build` are `legacyPackages`, outside the
+# packages, checks and dev shells that node realizes, so the edge warmed
+# nothing for them and only made the dev-mode client start building after
+# `nix` had ended (measured: cucumber on the leading box started 39–100 s
+# after `nix` ended). Now the two builds run beside `ci::nix`. What they share
+# with it (padi, kaval, the pnpm deps) is built once: Nix's per-derivation
+# build lock makes whichever node arrives second WAIT, never rebuild.
 #
 # The sharded browser leaf (the shard contract is at the top of this file):
 # the browser suite is the longest pole on the Linux lane and dwarfs the burst
-# `install`+`nix` copies a borrowed box pays, so it is worth up to four slots.
+# `install` copy a borrowed box pays, so it is worth up to four slots.
 # Cucumber owns the actual split (`CUCUMBER_SHARD`, packages/tests/cucumber.js);
 # `_e2e-suite` only translates odu's zero-based index into Cucumber's one-based
 # one, and refuses a pair that does not parse. With neither variable set — a
 # local `just ci::e2e`, and every darwin lane — the whole suite runs in one
 # process.
 [metadata("odu:shard=4")]
-e2e: install nix
+e2e: install
     #!/usr/bin/env bash
     set -euo pipefail
     dev_build_start="$(date +%s)"
@@ -357,8 +366,14 @@ e2e: install nix
 # `CUCUMBER_TAGS` replaces cucumber.js's default filter, so `@skip` is
 # excluded here explicitly. `packages/tests/governance/devLaneRetry.test.ts`
 # holds the tag, the set and the missing retry budget to this recipe.
+#
+# `KOLU_E2E_LOCK=0` (the `test` recipe's own switch): this lane does not take
+# the suite lock. The lock exists for SEPARATE suites that share a machine,
+# and odu leases a machine to one run; this lane is two scenarios on two
+# workers beside its own run's suite, and taking the lock only made that
+# suite wait for it.
 e2e-prod: install nix
-    CUCUMBER_TAGS='@shipped-build and not @skip' {{ nix_shell }} just --no-deps test
+    KOLU_E2E_LOCK=0 CUCUMBER_TAGS='@shipped-build and not @skip' {{ nix_shell }} just --no-deps test
 
 # The browser suite the e2e lane runs: odu's shard pair translated for
 # Cucumber, then the root `test` recipe, which takes `KOLU_SERVER` /

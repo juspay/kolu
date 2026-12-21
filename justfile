@@ -753,7 +753,8 @@ test: install
     # primitive (no flock(1) on darwin); a dead owner pid means a crashed run,
     # so the lock is stolen rather than waited on. After max-wait we proceed
     # unlocked — degraded mode is exactly today's behavior, never a deadlock.
-    # KOLU_E2E_LOCK=0 opts out (e.g. deliberate side-by-side local runs).
+    # KOLU_E2E_LOCK=0 opts out (e.g. deliberate side-by-side local runs, and
+    # `ci::e2e-prod`: two scenarios beside its own run's suite).
     lock_start="$(date +%s)"
     if [ "${KOLU_E2E_LOCK:-1}" != 0 ]; then
         # `lock` is what cleanup() rms — assign it ONLY after mkdir succeeds.
