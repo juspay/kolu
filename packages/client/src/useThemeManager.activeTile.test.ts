@@ -1,17 +1,25 @@
 /**
- * A TERMINAL'S THEME DOES NOT DEPEND ON WHICH TILE IS ACTIVE.
+ * A THEME PREVIEW BELONGS TO ONE TILE, and only that tile hears about it.
  *
  * A tile's theme is its committed theme, except for the one tile a live
- * preview is being tried on — the active one. Asked as "is the active id MY
- * id?", every terminal's theme reads the active id itself, so everything that
- * reads a theme (the tile's style and attributes, the minimap, the terminal's
- * own theme effect, which re-assigns the theme and clears the glyph atlas)
- * re-runs on every tile for every switch. Read the other way round — is there
- * a preview at all, and only then is this tile the one it is for — a theme
- * depends on no selection while nothing is being previewed, and while
- * something is, a switch reaches the two tiles it moves between.
+ * preview is being tried on — the active one. Everything that paints a tile
+ * reads its theme (its style and attributes, the minimap, the terminal's own
+ * theme effect, which re-assigns the theme and clears the glyph cache), so
+ * who a theme depends on is who re-runs:
  *
- * Counted on the engine's own `rerun` records, one named memo per terminal.
+ *  - asked as "is the active id MY id?", every terminal's theme reads the
+ *    active id, and every switch re-runs every tile;
+ *  - asked as "is there a preview, and am I the active tile?", every
+ *    terminal's theme reads the preview, and every step through the theme
+ *    picker re-runs every tile.
+ *
+ * Neither names the fact. The fact is "the previewed tile": the active tile
+ * while a preview exists, nobody otherwise. Asked per tile, a switch with no
+ * preview reaches no tile, a preview step reaches one, and a switch during a
+ * preview reaches the two it moves between.
+ *
+ * Counted on the engine's own `rerun` records, one named memo per terminal,
+ * step by step.
  */
 
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
@@ -33,21 +41,15 @@ const state = vi.hoisted(() => ({
   setActiveId: undefined as unknown as (id: string | null) => void,
 }));
 
-// The store's selection, as the real one answers it: the active id, and the
-// per-key "is this the active tile" selector built over that same id. (A
-// `vi.mock` factory is hoisted above this module's imports, so the selector
-// can only be imported from inside it.)
-vi.mock("./terminal/useTerminalStore", async () => {
-  const { createKeySelector } = await import("./createKeySelector");
-  return {
-    useTerminalStore: () => ({
-      activeId: () => state.activeId(),
-      isActiveTile: createKeySelector(() => state.activeId()),
-      getMetadata: () => ({ themeName: undefined }),
-      terminalIds: () => [],
-    }),
-  };
-});
+// The store's selection: the active id. No terminal has a committed theme of
+// its own, so each shows the default until a preview reaches it.
+vi.mock("./terminal/useTerminalStore", () => ({
+  useTerminalStore: () => ({
+    activeId: () => state.activeId(),
+    getMetadata: () => ({ themeName: undefined }),
+    terminalIds: () => [],
+  }),
+}));
 vi.mock("./settings/useColorScheme", () => ({
   useColorScheme: () => ({ isDark: () => true }),
 }));
@@ -77,13 +79,20 @@ OBSERVE.records.subscribe("rerun", (event) => {
 });
 
 const IDS = ["a", "b", "c"] as const;
-const reruns = (): Record<string, number> =>
-  Object.fromEntries(IDS.map((id) => [id, runs.get(`theme:${id}`) ?? 0]));
+type Counts = Record<(typeof IDS)[number], number>;
+const total = (): Counts => ({
+  a: runs.get("theme:a") ?? 0,
+  b: runs.get("theme:b") ?? 0,
+  c: runs.get("theme:c") ?? 0,
+});
 
-const PREVIEW = availableThemes.find((t) => t.name !== DEFAULT_THEME_NAME);
-if (PREVIEW === undefined) throw new Error("the catalogue has one theme");
+const [FIRST, SECOND] = availableThemes.filter(
+  (t) => t.name !== DEFAULT_THEME_NAME,
+);
+if (FIRST === undefined || SECOND === undefined)
+  throw new Error("the catalogue has fewer than three themes");
 
-it("moving the active tile re-runs no terminal's theme, and a preview only the two it moves between", () => {
+it("a preview reaches the one tile it is tried on, and a switch the two it moves between", () => {
   const themes = useThemeManager();
   const shown: Record<string, string | undefined> = {};
   const dispose = createRoot((disposeRoot) => {
@@ -100,49 +109,57 @@ it("moving the active tile re-runs no terminal's theme, and a preview only the t
     return disposeRoot;
   });
   flush();
-  expect(shown).toEqual({
-    a: DEFAULT_THEME_NAME,
-    b: DEFAULT_THEME_NAME,
-    c: DEFAULT_THEME_NAME,
-  });
-  expect(reruns()).toEqual({ a: 0, b: 0, c: 0 });
+
+  /** One step: do it, let it land, and answer whose theme was asked again. */
+  const step = (act: () => void): Counts => {
+    const before = total();
+    act();
+    flush();
+    const after = total();
+    return {
+      a: after.a - before.a,
+      b: after.b - before.b,
+      c: after.c - before.c,
+    };
+  };
+  const plain = DEFAULT_THEME_NAME;
+  expect(shown).toEqual({ a: plain, b: plain, c: plain });
 
   // NO PREVIEW: a → b → a. Nobody's theme can have changed, and nobody's is
   // asked again.
-  state.setActiveId("b");
-  flush();
-  state.setActiveId("a");
-  flush();
-  expect(reruns()).toEqual({ a: 0, b: 0, c: 0 });
+  expect(step(() => state.setActiveId("b"))).toEqual({ a: 0, b: 0, c: 0 });
+  expect(step(() => state.setActiveId("a"))).toEqual({ a: 0, b: 0, c: 0 });
+  expect(shown).toEqual({ a: plain, b: plain, c: plain });
 
-  // A PREVIEW on the active tile: it shows on that tile alone.
-  themes.setPreviewThemeName(PREVIEW.name);
-  flush();
-  expect(shown).toEqual({
-    a: PREVIEW.name,
-    b: DEFAULT_THEME_NAME,
-    c: DEFAULT_THEME_NAME,
+  // A PREVIEW STARTS on the active tile: that tile, and no other.
+  expect(step(() => themes.setPreviewThemeName(FIRST.name))).toEqual({
+    a: 1,
+    b: 0,
+    c: 0,
   });
+  expect(shown).toEqual({ a: FIRST.name, b: plain, c: plain });
 
-  // The active tile moves with the preview on: the tile it left and the tile
-  // it reached are asked again, and the third is not.
-  const before = reruns();
-  state.setActiveId("b");
-  flush();
-  expect(shown).toEqual({
-    a: DEFAULT_THEME_NAME,
-    b: PREVIEW.name,
-    c: DEFAULT_THEME_NAME,
+  // ANOTHER THEME is previewed — one step through the theme picker.
+  expect(step(() => themes.setPreviewThemeName(SECOND.name))).toEqual({
+    a: 1,
+    b: 0,
+    c: 0,
   });
-  const after = reruns();
-  expect({
-    a: (after.a ?? 0) - (before.a ?? 0),
-    b: (after.b ?? 0) - (before.b ?? 0),
-    c: (after.c ?? 0) - (before.c ?? 0),
-  }).toEqual({ a: 1, b: 1, c: 0 });
+  expect(shown).toEqual({ a: SECOND.name, b: plain, c: plain });
 
-  themes.setPreviewThemeName(undefined);
-  flush();
+  // THE ACTIVE TILE MOVES with the preview on: the tile it left and the tile
+  // it reached.
+  expect(step(() => state.setActiveId("b"))).toEqual({ a: 1, b: 1, c: 0 });
+  expect(shown).toEqual({ a: plain, b: SECOND.name, c: plain });
+
+  // THE PREVIEW ENDS: the tile it was on.
+  expect(step(() => themes.setPreviewThemeName(undefined))).toEqual({
+    a: 0,
+    b: 1,
+    c: 0,
+  });
+  expect(shown).toEqual({ a: plain, b: plain, c: plain });
+
   dispose();
   expect(
     takeSolidDiagnostics().map((event) => `${event.code} ${event.message}`),
