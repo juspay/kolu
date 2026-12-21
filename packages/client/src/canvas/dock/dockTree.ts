@@ -364,10 +364,20 @@ export function buildDockTree(
           .filter((row) => !filteredOut(row))
           // The surviving rows' splits, minus the ones the ☾ toggle hides — the
           // rendered row set, so a hidden split cannot sit under a visible parent.
-          .map((row) => ({
-            ...row,
-            subRows: row.subRows.filter((sub) => !filteredOut(sub)),
-          })),
+          //
+          // A row that loses no split is handed back AS IT CAME. The rank
+          // memos upstream keep an untouched tile's row object, and the dock's
+          // lists are keyed by id with the row as the item: a copy here would
+          // rewrite every row's item on every rebuild, so one agent's change
+          // would re-run every row in the dock.
+          .map((row) =>
+            row.subRows.some(filteredOut)
+              ? {
+                  ...row,
+                  subRows: row.subRows.filter((sub) => !filteredOut(sub)),
+                }
+              : row,
+          ),
       }))
       .filter(({ rows }) => rows.length > 0);
     const allTopRows = sequenced.flatMap(([, rows]) => rows);

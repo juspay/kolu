@@ -340,8 +340,13 @@ const RailOrCards: Component<{
   // each row's flat index via `findIndex` over `flatShortcutRows`, costing
   // O(rows²) per render. The map is rebuilt only when the tree
   // changes (one O(n) pass) and every row reads its position in O(1).
+  //
+  // The tree is rebuilt for any row's change, almost always with every row
+  // where it was. The gate keeps that map — the same ids at the same
+  // positions — from being a new value every row re-reads its position off.
   const flatIndexOf = createMemo(
     () => new Map(props.tree.flatShortcutRows.map((r, i) => [r.id, i])),
+    { equals: samePositions },
   );
   // Drag ends by writing the FULL effective order (`tree.order`): every
   // visible slot plus every still-pinned hidden one — the verbs in
@@ -1172,6 +1177,17 @@ const RailChip: Component<{
     </Show>
   );
 };
+
+/** Two `id → flat position` maps that place the same ids at the same
+ *  positions. */
+function samePositions(
+  a: ReadonlyMap<TerminalId, number>,
+  b: ReadonlyMap<TerminalId, number>,
+): boolean {
+  if (a.size !== b.size) return false;
+  for (const [id, at] of a) if (b.get(id) !== at) return false;
+  return true;
+}
 
 function chipTooltip(info: TerminalDisplayInfo, bucket: DockRowBucket): string {
   return `${info.key.group} · ${info.key.label} · ${bucket}`;

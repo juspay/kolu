@@ -637,6 +637,56 @@ describe("buildDockTree", () => {
   });
 });
 
+// A ROW THE REBUILD DID NOT TOUCH IS THE ROW IT WAS HANDED. The rank memos
+// upstream keep an untouched tile's row object, and the dock's lists are keyed
+// by id with the row as the item — so a tree that hands back a COPY of every
+// visible row rewrites every row's item on every rebuild, and one agent's
+// change re-runs the whole dock.
+describe("buildDockTree — row identity", () => {
+  const getInfo = makeGetInfo({
+    a: { group: "kolu", color: "#aaa", label: "one" },
+    b: { group: "kolu", color: "#aaa", label: "two" },
+    c: { group: "pierre", color: "#bbb" },
+  });
+
+  it("hands back the same row object for every row a rebuild did not change", () => {
+    const a = row("a", "idle", 1);
+    const b = { ...row("b", "idle", 2), subRows: [shellSubRow("b-split")] };
+    const c = row("c", "idle", 3);
+    const first = buildDockTree([a, b, c], getInfo, false);
+    // One agent starts working: its row is a new object, the others are not.
+    const moved = row("a", "working", 4);
+    const second = buildDockTree([moved, b, c], getInfo, false);
+
+    for (const tree of [first, second]) {
+      const lead = tree === first ? a : moved;
+      expect(tree.groups[0]?.clusters[0]?.rows[0]).toBe(lead);
+      expect(tree.groups[0]?.clusters[1]?.rows[0]).toBe(b);
+      expect(tree.groups[1]?.clusters[0]?.rows[0]).toBe(c);
+      expect(tree.groups[0]?.topRows[0]).toBe(lead);
+      expect(tree.groups[0]?.topRows[1]).toBe(b);
+      expect(tree.groups[1]?.topRows[0]).toBe(c);
+      expect(tree.flatShortcutRows[1]).toBe(b);
+      expect(tree.flatShortcutRows[2]).toBe(c);
+    }
+  });
+
+  it("copies only a row that loses a split to the ☾ toggle", () => {
+    const whole = { ...row("a", "idle", 1), subRows: [shellSubRow("a-split")] };
+    const trimmed = {
+      ...row("b", "idle", 2),
+      subRows: [shellSubRow("b-awake"), sleepingSubRow("b-asleep")],
+    };
+    const tree = buildDockTree([whole, trimmed], getInfo, true);
+    expect(tree.groups[0]?.topRows[0]).toBe(whole);
+    // The one row whose rendered splits differ from what it was handed.
+    expect(tree.groups[0]?.topRows[1]).not.toBe(trimmed);
+    expect(tree.groups[0]?.topRows[1]?.subRows.map((s) => s.id)).toEqual([
+      "b-awake",
+    ]);
+  });
+});
+
 describe("buildDockTree — allTopRows", () => {
   it("keeps a parked row in its repo's attention set even though it is hidden", () => {
     // The row the activity window dropped is the one that has been waiting

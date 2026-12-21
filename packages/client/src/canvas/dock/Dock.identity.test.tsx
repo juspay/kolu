@@ -5,12 +5,18 @@
 import { createMemo, createSignal, flush } from "solid-js";
 import { type JSX, render } from "@solidjs/web";
 import { expect, it, vi } from "vitest";
-import type { DockTree } from "./dockTree";
+import type { RankedDockRow } from "./dockRowRanking";
+import { buildDockTree, type DockTree } from "./dockTree";
 import type { TerminalId } from "kolu-common/surface";
 const fixture = vi.hoisted(() => ({
   tree: (() => undefined) as unknown as () => DockTree,
   builds: 0,
   wakes: 0,
+  /** The same wakes, by row: which row's readers re-ran. */
+  wakesOf: new Map<string, number>(),
+  /** Runs of each CARD row's shortcut-position reader, by the position it
+   *  read. */
+  hintWakes: new Map<number, number>(),
 }));
 vi.mock("./useDockOrder", () => ({ useDockOrder: () => () => fixture.tree() }));
 vi.mock("../../wire", () => ({ encActiveHost: () => "local" }));
@@ -26,13 +32,21 @@ vi.mock("../useViewPosture", () => ({
   useViewPosture: () => ({ layout: () => "tiled" }),
 }));
 vi.mock("../../tile/useTileStore", () => ({
-  useTileStore: () => ({ isActiveTile: () => false, activate: () => {} }),
+  useTileStore: () => ({
+    isActiveTile: () => false,
+    isFocused: () => false,
+    activate: () => {},
+  }),
 }));
 vi.mock("../../terminal/useTerminalStore", () => ({
   useTerminalStore: () => ({
     getMetadata: () => undefined,
     setDockOrder: () => {},
+    isUnread: () => false,
   }),
+}));
+vi.mock("../../terminal/statePipBind", () => ({
+  useStatePip: () => () => ({ motion: undefined }),
 }));
 vi.mock("./useDockFocus", () => ({ useDockFocus: () => () => {} }));
 vi.mock("./useDockReparent", () => ({ useDockReparent: () => () => {} }));
@@ -51,9 +65,30 @@ vi.mock("./useDockRowDrag", () => ({
 }));
 vi.mock("./NeedsYouStrip", () => ({ NeedsYouStrip: () => null }));
 vi.mock("./HiddenFooter", () => ({ HiddenFooter: () => null }));
-vi.mock("./DockShortcutHint", () => ({ DockShortcutHint: () => null }));
+// The one reader of a row's place in the dock-wide order. A card row's counts
+// its own runs, so a test can tell a row whose position was re-read from one
+// left alone. The collapsed rail's chips carry the same hint and are not
+// counted: a rail entry is a fresh wrapper around its row on every rebuild,
+// so its chip re-reads whatever the row did.
+vi.mock("./DockShortcutHint", () => ({
+  DockShortcutHint: (p: { flatIndex: number; class: string }) => {
+    const position = createMemo(() => {
+      const at = p.flatIndex;
+      if (p.class !== "dock-rail-chip-hint")
+        fixture.hintWakes.set(at, (fixture.hintWakes.get(at) ?? 0) + 1);
+      return at;
+    });
+    return <i data-hint={position()} />;
+  },
+}));
+// A display row with the three facts the collapsed rail's chips read: a tree
+// from the real builder has rail entries, so the rail (mounted, hidden in
+// cards mode) draws one chip per row.
 vi.mock("./dockRowData", () => ({
-  createDockRowData: () => () => ({ meta: {}, info: {} }),
+  createDockRowData: () => () => ({
+    meta: {},
+    info: { key: { group: "repo", label: "branch" }, repoColor: "red" },
+  }),
   dockRowLabel: () => "row",
 }));
 vi.mock("./useDockRowBag", () => ({
@@ -62,6 +97,8 @@ vi.mock("./useDockRowBag", () => ({
       fixture.builds++;
       const value = createMemo(() => {
         fixture.wakes++;
+        const id = props.id();
+        fixture.wakesOf.set(id, (fixture.wakesOf.get(id) ?? 0) + 1);
         return props.recencyAt();
       });
       return {
@@ -92,8 +129,11 @@ vi.mock("@kolu/solid-dockrow", () => ({
   // straight to `textContent`, and happy-dom's setter drops a falsy value — so
   // a `0` recency would leave the span empty here while a real browser shows
   // "0". The row's identity/update contract below is what this fixture pins.
-  DockRow: (p: { id: string; recency: number }) => (
-    <span data-row={p.id}>{String(p.recency)}</span>
+  DockRow: (p: { id: string; recency: number; overlay?: JSX.Element }) => (
+    <>
+      <span data-row={p.id}>{String(p.recency)}</span>
+      {p.overlay}
+    </>
   ),
 }));
 vi.mock("../../dnd", () => ({
@@ -177,6 +217,69 @@ for (const kind of ["desktop", "touch"] as const)
       expect(fixture.builds).toBe(builds);
       // Both accessor props are rechecked once, with no owner reconstruction.
       expect(fixture.wakes).toBe(4);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+/** A ranked row as the rank memos hand one over: an untouched tile keeps its
+ *  row object from one ranking to the next. */
+const ranked = (id: string, ts: number): RankedDockRow => ({
+  id: id as TerminalId,
+  bucket: "idle",
+  pip: "idle",
+  asking: false,
+  ts,
+  subRows: [],
+});
+const oneSection = () => ({ group: "repo", label: "branch", color: "red" });
+
+// THE REAL TREE BUILDER, one row replaced. The case above hands the lists
+// fresh objects for BOTH rows, which is what a rebuild used to produce for
+// every row whether it changed or not. Built by the real `buildDockTree` from
+// ranked rows that keep their identity, a change in one tile must leave the
+// other tile's row alone: its readers do not wake at all.
+for (const kind of ["desktop", "touch"] as const)
+  it(`${kind}: a change in one row wakes no reader of the other`, () => {
+    const a = ranked("a", 0);
+    const b = ranked("b", 0);
+    const [value, setValue] = createSignal(
+      buildDockTree([a, b], oneSection, false),
+    );
+    fixture.tree = value;
+    fixture.wakesOf.clear();
+    fixture.hintWakes.clear();
+    const host = document.createElement("div");
+    document.body.append(host);
+    setDockMode("cards");
+    flush();
+    const dispose = render(
+      () =>
+        kind === "desktop" ? (
+          <Dock onCreate={() => {}} onOpenWorkspaceSearch={() => {}} />
+        ) : (
+          <DockList onSelect={() => {}} />
+        ),
+      host,
+    );
+    flush();
+    try {
+      const rows = [...host.querySelectorAll("[data-row]")];
+      expect(rows.map((row) => row.textContent)).toEqual(["0", "0"]);
+      expect(Object.fromEntries(fixture.wakesOf)).toEqual({ a: 1, b: 1 });
+
+      setValue(buildDockTree([ranked("a", 7), b], oneSection, false));
+      flush();
+
+      expect([...host.querySelectorAll("[data-row]")]).toEqual(rows);
+      expect(rows.map((row) => row.textContent)).toEqual(["7", "0"]);
+      expect(Object.fromEntries(fixture.wakesOf)).toEqual({ a: 2, b: 1 });
+      // The desktop rows also show a shortcut number, read from an id →
+      // position map the dock rebuilds with the tree. Row b sits where it
+      // sat, so its position is not read again.
+      if (kind === "desktop")
+        expect(Object.fromEntries(fixture.hintWakes)).toEqual({ 0: 2, 1: 1 });
     } finally {
       dispose();
       host.remove();
