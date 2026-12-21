@@ -212,8 +212,7 @@ export function createSurfaceHealthRegistry(
   // disagree. The counter is internal (no consumer can write it) and carries no
   // value. The matching DROP is written from the consumer's `onCleanup`, which
   // Solid 2.0.5 and later also count as an owned scope, so it rests on this
-  // switch too: the registry outlives the consumer, and it is the one
-  // `onCleanup` in kolu that writes Solid state.
+  // switch too: the registry outlives the consumer.
   const [membership, bumpMembership] = createSignal(0, {
     equals: false,
     ownedWrite: true,
