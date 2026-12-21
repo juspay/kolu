@@ -64,8 +64,13 @@ Feature: What the screen recomputes for everyday acts
     Then canvas tile 2 position should have changed
 
   Scenario: Palette
+    # One step per key, so each key's own count is on its own line: the first
+    # key of a query matches the most rows.
     When I open the command palette
-    And I type "term" into the palette one key at a time
+    And I type "t" into the palette one key at a time
+    And I type "e" into the palette one key at a time
+    And I type "r" into the palette one key at a time
+    And I type "m" into the palette one key at a time
     And I press Escape
     Then the command palette should not be visible
 

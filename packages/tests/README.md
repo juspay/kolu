@@ -121,7 +121,7 @@ the production set to its tag and its missing budget):
 
 `KOLU_E2E_RECOMPUTE=1` makes any scenario report what the screen recomputed, step by step. It is a counter, not a check: it fails nothing.
 
-**What it counts.** Solid's development runtime hands a record to anyone listening for every re-run of a memo or an effect and for every scheduler drain (a flush). `support/recomputeTally.ts` folds those in the page, and an `AfterStep` hook takes the fold as each step ends:
+**What it counts.** Solid's development runtime hands a record to anyone listening for every re-run of a memo or an effect and for every scheduler drain (a flush). A flush is one whole drain, timed from its start to its end: every scope it re-ran and every DOM write its effects made. It does not include the browser's own layout and paint afterwards. `support/recomputeTally.ts` folds those records in the page, and an `AfterStep` hook takes the fold as each step ends:
 
 - per step: flushes, their total and longest time, scopes created, re-runs, and re-runs that produced the value they already had (`unchanged`);
 - per scope name: how many distinct scopes ran under it (`nodes`), runs, unchanged runs, time, and the three most frequent direct causes.
@@ -143,11 +143,12 @@ Use one worker: with several, each prints its own blocks and they interleave.
 
 **The acts to count.** `features/recompute.feature` (tagged `@recompute`, left out of the default run and admitted by this flag) holds eight everyday acts on a board of twelve terminals: idle, typing, an output burst, switching, pan and zoom, dragging a tile, the palette, and an agent changing state. Its Background builds the board and rests for two seconds, so a scenario's own steps are the act. Run one scenario per process.
 
-**Three limits to read the numbers by.**
+**Four limits to read the numbers by.**
 
 1. **The build is slower than what ships.** It is Solid's development runtime with a listener on every re-run. Compare two runs of this build with each other; neither is the shipped build's time.
 2. **Time per scope is a rough rank.** The browser's clock is about 0.1 ms coarse, and most scopes run in less. Trust the counts, and the time only to order rows.
 3. **An unchanged re-run is not always waste.** A cheap gate that re-runs and gives the same answer is often what stops everything below it from running. Look at what the row costs and what it shields before removing it.
+4. **An unchanged run of an effect is not free.** Solid runs an effect's side-effect half again on every recompute, so `unchanged` on an effect row means the side effect ran again with the same input. On a memo row it means nothing downstream was told.
 
 ## How it works
 

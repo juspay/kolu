@@ -19,7 +19,7 @@ If you find yourself about to write "probably" / "likely" / "I think", stop. Get
 
 ## Slow interactions: count what recomputes first
 
-When the complaint is a slow act (a laggy key, a rough drag, a switch that hitches) and not memory, the measurement is the **recompute tally**: run the scenario that performs the act with `KOLU_E2E_RECOMPUTE=1` and read what Solid re-ran during each step (`packages/tests/README.md` → "Recompute tally" has the command and the three limits the numbers are read by). `packages/tests/features/recompute.feature` holds eight everyday acts on a board of twelve terminals to start from.
+When the complaint is a slow act (a laggy key, a rough drag, a switch that hitches) and not memory, the measurement is the **recompute tally**: run the scenario that performs the act with `KOLU_E2E_RECOMPUTE=1` and read what Solid re-ran during each step (`packages/tests/README.md` → "Recompute tally" has the command and the limits the numbers are read by). `packages/tests/features/recompute.feature` holds eight everyday acts on a board of twelve terminals to start from.
 
 The ground rule above holds here unchanged: measure before reasoning. Name the scope from the tally's rows and its `causes`, not from reading the component; a fix is proven by the same scenario's count moving, and by a unit test that counts that scope's re-runs and failed before the fix.
 
