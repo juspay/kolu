@@ -118,23 +118,30 @@ type WorkCodeDraft = {
  *  assigning a rebuilt `selectedFileByMode` over the map the store already
  *  holds is `IMMUTABLE_UPDATE_IN_STORE` — two keys written, one of them
  *  unchanged — and wakes every reader of the other modes' leaves for a
- *  one-mode change. So `mutate` is that per-leaf write, and the whole-view
- *  report the wire takes is THE SAME MUTATION over a plain copy of where the
- *  view `standing` has it: a caller says the change once, and the browser
- *  cannot come to show one thing while the server was told another. The same
- *  rule, and the same four branches, as the Right panel's `writeFrom` arm
- *  (`right-panel/useRightPanel.ts`), the other face of this interface. */
+ *  one-mode change. So `mutate` is that per-leaf write, made on the store's
+ *  draft — or, for a work this browser holds no entry for yet, on a plain copy
+ *  of where the view `standing` has it — and the whole-view report the wire
+ *  takes is a plain copy of THAT record, taken inside the setter after the
+ *  mutation: a caller says the change once, and the browser cannot come to
+ *  show one thing while the server was told another. Read from the draft, not
+ *  from the store outside the setter, because a store read before the flush
+ *  answers the value of the last flush: two writes in one turn would report
+ *  the second without the first. The same rule, and the same four branches,
+ *  as the Right panel's `writeFrom` arm (`right-panel/useRightPanel.ts`), the
+ *  other face of this interface. */
 function write(
   work: WorkId,
   standing: WorkCodeView,
   mutate: (draft: WorkCodeDraft) => void,
 ): void {
-  const reported = plainCopy(standing);
-  mutate(reported);
+  // Assigned inside the setter below, which the store runs synchronously.
+  let reported!: WorkCodeDraft;
   views()[1]((all) => {
-    const held = all[work];
-    if (held) mutate(held as WorkCodeDraft);
-    else all[work] = reported;
+    const held = all[work] as WorkCodeDraft | undefined;
+    const state = held ?? plainCopy(standing);
+    mutate(state);
+    if (!held) all[work] = state;
+    reported = plainCopy(state);
   });
   runAction(
     "save a work's Code view",
@@ -188,8 +195,9 @@ const plainView = (work: WorkId): WorkCodeView => plainCopy(viewOf(work));
  *  runs in an effect's callback — would not raise STRICT_READ_UNTRACKED.
  *  That hid the finding. The record is read HERE, where the plan is taken
  *  (a handler, or the controller's effect COMPUTE), and what comes back is
- *  the write alone. Two writes in one frame still compose: each plan reads
- *  the store's own draft, which carries the earlier write of that frame. */
+ *  the write alone. Two writes in one frame still compose: each write lands
+ *  on the store's own draft, which carries the earlier write of that frame,
+ *  and the report is read from that draft. */
 export function workCodeState(
   work: WorkId,
   lister: Accessor<CodeLister | null>,
