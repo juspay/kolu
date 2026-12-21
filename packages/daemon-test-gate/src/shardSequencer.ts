@@ -89,15 +89,15 @@ function lightest(loads: readonly number[]): number {
  *
  * @returns the slice of every listed file, and each slice's listed seconds.
  */
-export function dealTable(
-  count: number,
-  table: readonly ShardRow[] = DAEMON_SHARD_TABLE,
-): { sliceOf: Map<string, number>; loads: number[] } {
+export function dealTable(count: number): {
+  sliceOf: Map<string, number>;
+  loads: number[];
+} {
   if (!Number.isInteger(count) || count < 1)
     throw new Error(`a slice count is a whole number ≥ 1, got ${count}`);
   const loads = Array.from({ length: count }, () => 0);
   const sliceOf = new Map<string, number>();
-  const rows = [...table].sort(
+  const rows = [...DAEMON_SHARD_TABLE].sort(
     (a, b) =>
       b.seconds - a.seconds || byPath(a.files[0] ?? "", b.files[0] ?? ""),
   );
@@ -134,17 +134,16 @@ export function sliceAt<T>(slices: readonly T[], index: number): T {
  * slice, each weighing one second, starting from the table's loads.
  *
  * Pure: the answer depends only on the table, the sorted paths and the
- * count. Every given path is in exactly one slice; `count` 1 returns them
- * all.
+ * count. Every given path is in exactly one slice, once, and each slice is in
+ * path order; `count` 1 returns them all.
  *
  * @param files workspace-relative paths of the package's test files.
  */
 export function dealShards(
   files: readonly string[],
   count: number,
-  table: readonly ShardRow[] = DAEMON_SHARD_TABLE,
 ): string[][] {
-  const { sliceOf, loads } = dealTable(count, table);
+  const { sliceOf, loads } = dealTable(count);
   const slices = Array.from({ length: count }, (): string[] => []);
   for (const file of [...new Set(files)].sort(byPath)) {
     let slice = sliceOf.get(file);
@@ -186,14 +185,15 @@ export class DaemonShardSequencer extends BaseSequencer {
     const workspace = workspaceRootAbove(root);
     const pathOf = (spec: TestSpecification): string =>
       relative(workspace, spec.moduleId).split(sep).join("/");
-    const mine = new Set(
-      sliceAt(dealShards(files.map(pathOf), shard.count), shard.index - 1),
+    // This run's slice: its paths, each once, in path order.
+    const mine = sliceAt(
+      dealShards(files.map(pathOf), shard.count),
+      shard.index - 1,
     );
-    const kept = files.filter((spec) => mine.has(pathOf(spec)));
-    const { sliceOf } = dealTable(shard.count);
-    const listed = [...new Set(kept.map(pathOf))]
-      .filter((file) => sliceOf.has(file))
-      .sort(byPath)
+    const kept = files.filter((spec) => mine.includes(pathOf(spec)));
+    const inTable = new Set(DAEMON_SHARD_TABLE.flatMap((row) => row.files));
+    const listed = mine
+      .filter((file) => inTable.has(file))
       .map((file) => relative(root, join(workspace, file)));
     const name: unknown = JSON.parse(
       readFileSync(join(root, "package.json"), "utf8"),

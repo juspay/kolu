@@ -32,7 +32,7 @@ import { fileURLToPath } from "node:url";
 import { SolidVerdictLedger } from "../support/solidDevBuild.ts";
 // The suite reader, the `ui` profile loader and Cucumber's own answer for one
 // pickle are shared with `countScenarios.ts` (`./uiProfile.ts`).
-import { currentSuite, retriesFor, uiProfile as profile } from "./uiProfile";
+import { currentSuite, retriesFor, uiProfile } from "./uiProfile";
 
 const packageRoot = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 
@@ -45,7 +45,7 @@ test("the e2e lane runs the whole suite at budget 0", async () => {
     readFileSync(path.resolve(packageRoot, "../../ci/mod.just"), "utf8"),
     /^\s+CUCUMBER_RETRY=/m,
   );
-  const ui = await profile({
+  const ui = await uiProfile({
     KOLU_E2E_SOLID_DEV: "1",
     CUCUMBER_RETRY: undefined,
   });
@@ -66,7 +66,7 @@ test("the e2e lane runs the whole suite at budget 0", async () => {
 // A locally set budget stays a LOCAL choice: nothing in the profile narrows it,
 // so the CI claim above cannot be met by a filter that happens to match nothing.
 test("nothing narrows a locally set retry budget", async () => {
-  const ui = await profile({ KOLU_E2E_SOLID_DEV: "1", CUCUMBER_RETRY: "2" });
+  const ui = await uiProfile({ KOLU_E2E_SOLID_DEV: "1", CUCUMBER_RETRY: "2" });
   assert.equal(ui.retry, 2);
   assert.equal(ui.retryTagFilter, undefined);
 });
@@ -96,7 +96,7 @@ test("the production set is the tagged scenarios, run once each", async () => {
   const command = prodLaneCommand();
   assert.match(command, /CUCUMBER_TAGS='@shipped-build and not @skip'/);
   assert.doesNotMatch(command, /CUCUMBER_RETRY/);
-  const ui = await profile({
+  const ui = await uiProfile({
     KOLU_E2E_SOLID_DEV: undefined,
     CUCUMBER_RETRY: undefined,
   });

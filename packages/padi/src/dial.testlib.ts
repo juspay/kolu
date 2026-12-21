@@ -48,11 +48,11 @@ const TSX_LOADER = pathToFileURL(
 const RUNTIME_ROOT = mkdtempSync(join(tmpdir(), PADI_DIAL_RT_PREFIX));
 const priorXdg = process.env.XDG_RUNTIME_DIR;
 
-const sleep = (ms: number): Promise<void> =>
+export const sleep = (ms: number): Promise<void> =>
   new Promise((r) => setTimeout(r, ms));
 
 /** Poll `pred` until it holds or `ms` elapses (then throw `msg`). */
-async function waitUntil(
+export async function waitUntil(
   pred: () => boolean,
   ms: number,
   msg: string,
@@ -87,7 +87,10 @@ const spawned: Padi[] = [];
  *  shipped launcher shape). padi spawns its OWN kaval from source, detached, so
  *  the child env forces the detached branch (no `KOLU_PADI_BIN`/systemd here) and
  *  scrubs any inherited `INVOCATION_ID` that would divert it to `systemd-run`. */
-function spawnPadi(stateRoot: string, bindPid: number = process.pid): Padi {
+export function spawnPadi(
+  stateRoot: string,
+  bindPid: number = process.pid,
+): Padi {
   assertDaemonSpawnAllowed("a real padi daemon (node --import loader bin.ts)");
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -135,7 +138,7 @@ function spawnPadi(stateRoot: string, bindPid: number = process.pid): Padi {
   return padi;
 }
 
-async function connect(socketPath: string): Promise<Conn> {
+export async function connect(socketPath: string): Promise<Conn> {
   const link = await unixSocketLink({ group: padiDaemonGroup, socketPath });
   return {
     client: padiClientOver(link.dispatch),
@@ -144,7 +147,10 @@ async function connect(socketPath: string): Promise<Conn> {
 }
 
 /** Poll-connect until padi answers a control-core `hello`, or fail loudly. */
-async function waitForPadi(socketPath: string, ms = 15000): Promise<void> {
+export async function waitForPadi(
+  socketPath: string,
+  ms = 15000,
+): Promise<void> {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
     try {
@@ -159,7 +165,10 @@ async function waitForPadi(socketPath: string, ms = 15000): Promise<void> {
   throw new Error(`padi socket never came up: ${socketPath}`);
 }
 
-async function startPadi(stateRoot: string, waitMs?: number): Promise<Padi> {
+export async function startPadi(
+  stateRoot: string,
+  waitMs?: number,
+): Promise<Padi> {
   const p = spawnPadi(stateRoot);
   await waitForPadi(p.socketPath, waitMs);
   return p;
@@ -167,7 +176,7 @@ async function startPadi(stateRoot: string, waitMs?: number): Promise<Padi> {
 
 /** Start padi and wait for the kaval it spawns to claim its gate — the arrange
  *  every kaval-facing dial case shares. */
-async function startPadiWithKaval(
+export async function startPadiWithKaval(
   stateRoot: string,
   waitMs?: number,
 ): Promise<{ padi: Padi; kavalGate: string; kavalPid: number }> {
@@ -185,13 +194,15 @@ async function startPadiWithKaval(
 
 /** How many terminals the kaval listening at `socket` lists, or undefined when
  *  it did not answer — one probe of the read the supervisor uses. */
-async function kavalTerminalCount(socket: string): Promise<number | undefined> {
+export async function kavalTerminalCount(
+  socket: string,
+): Promise<number | undefined> {
   const probe = await Effect.runPromise(probeKavalStatus(socket));
   return probe.terminalCount ?? undefined;
 }
 
 /** Wait (bounded) until that kaval lists `expected` terminals. */
-async function waitForTerminalCount(
+export async function waitForTerminalCount(
   socket: string,
   expected: number,
   ms: number,
@@ -206,7 +217,7 @@ async function waitForTerminalCount(
 
 /**
  * The pid a gate file records (decimal text), or undefined if unreadable. */
-function gatePid(gatePath: string): number | undefined {
+export function gatePid(gatePath: string): number | undefined {
   try {
     const pid = Number.parseInt(readFileSync(gatePath, "utf8").trim(), 10);
     return Number.isFinite(pid) ? pid : undefined;
@@ -258,13 +269,13 @@ async function reapKaval(p: Padi): Promise<void> {
 
 /** Reap a padi AND the detached kaval it spawned (which outlives padi by design
  *  — the PTYs survive a padi restart). */
-async function reap(p: Padi): Promise<void> {
+export async function reap(p: Padi): Promise<void> {
   p.child.kill("SIGTERM");
   await p.exited;
   await reapKaval(p);
 }
 
-const makeStateRoot = (): string =>
+export const makeStateRoot = (): string =>
   mkdtempSync(join(tmpdir(), PADI_DIAL_SR_PREFIX));
 
 /** A `padi --stdio` FRONT child: its piped stdio IS the wire (the ssh transport,
@@ -284,7 +295,7 @@ const stdioFronts: PadiStdioFront[] = [];
  *  are piped so a `stdioLink` speaks the combined contract straight through the
  *  byte relay to the durable padi the front adopt-or-spawns. Mirrors `spawnPadi`'s
  *  env scrubbing; stderr is inherited so a fatal `padi --stdio:` line is visible. */
-function spawnPadiStdioFront(stateRoot: string): PadiStdioFront {
+export function spawnPadiStdioFront(stateRoot: string): PadiStdioFront {
   assertDaemonSpawnAllowed(
     "a real padi --stdio front (node --import loader bin.ts)",
   );
@@ -331,7 +342,7 @@ function spawnPadiStdioFront(stateRoot: string): PadiStdioFront {
 /** The combined daemon client speaking straight through a front's byte relay.
  *  Opened over the WHOLE daemon group, so both siblings' tags are reachable —
  *  the same one-link-two-faces shape `dialPadiHello` builds. */
-async function stdioClient(front: PadiStdioFront): Promise<Conn> {
+export async function stdioClient(front: PadiStdioFront): Promise<Conn> {
   if (!front.child.stdout || !front.child.stdin)
     throw new Error("stdio front child has no piped stdio");
   // The REAL gate over the REAL front (juspay/kolu#2101): `runPadiStdioBridge`
@@ -361,7 +372,7 @@ async function stdioClient(front: PadiStdioFront): Promise<Conn> {
  *  `afterAll`, and a removal that races a daemon's socket teardown is ENOTEMPTY
  *  (see {@link waitPidGone}). The durable padi does not outlive its own SIGTERM,
  *  so a padi that is still there is killed rather than left to race the removal. */
-async function reapStdioFront(front: PadiStdioFront): Promise<void> {
+export async function reapStdioFront(front: PadiStdioFront): Promise<void> {
   front.child.kill("SIGTERM");
   await front.exited;
   const padiPid = gatePid(padiGatePath(front.socketPath));
@@ -399,7 +410,7 @@ async function reapStdioFront(front: PadiStdioFront): Promise<void> {
  *  file's runtime root for the run and remove the root afterwards, and after
  *  each test reap every padi and stdio front it spawned (and their kavals).
  *  Called once, at the top level of each dial test file. */
-function registerDialHooks(): void {
+export function registerDialHooks(): void {
   beforeAll(() => {
     process.env.XDG_RUNTIME_DIR = RUNTIME_ROOT;
   });
@@ -425,25 +436,3 @@ function registerDialHooks(): void {
     }
   });
 }
-
-export {
-  type Conn,
-  connect,
-  gatePid,
-  kavalTerminalCount,
-  makeStateRoot,
-  type Padi,
-  type PadiStdioFront,
-  reap,
-  reapStdioFront,
-  registerDialHooks,
-  sleep,
-  spawnPadi,
-  spawnPadiStdioFront,
-  startPadi,
-  startPadiWithKaval,
-  stdioClient,
-  waitForPadi,
-  waitForTerminalCount,
-  waitUntil,
-};
