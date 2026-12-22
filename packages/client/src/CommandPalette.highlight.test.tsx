@@ -11,14 +11,27 @@
  *  whole list — and handed to each row as data.
  *
  *  Both halves are asserted here: the diagnostic is what the fix is for, and
- *  the painted segments are what must not change because of it. */
+ *  the painted segments are what must not change because of it.
+ *
+ *  The palette now builds only the rows near its view
+ *  (`palette/paletteWindow.ts`), so "every row" below is every row it BUILT
+ *  for a 300-match list laid out 400px tall: the top of the list, in order.
+ *  That also means no list puts 250 rows on anything any more, so the
+ *  diagnostic can no longer be reproduced from here by a row that reads the
+ *  query: what this file still holds is the split each built row paints, and
+ *  a keystroke that raises nothing. */
 
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { createSignal, flush } from "solid-js";
 import { render } from "@solidjs/web";
-import { installComputedAnimationName } from "@kolu/solid-test-setup/fakes";
+import {
+  installComputedAnimationName,
+  installResizeObserver,
+} from "@kolu/solid-test-setup/fakes";
 import { afterEach, expect, it, vi } from "vitest";
 import type { PaletteItem } from "./CommandPalette";
+import { layOutPaletteList } from "./palette/paletteListLayout.testlib";
+import { PALETTE_OVERSCAN } from "./palette/paletteWindow";
 
 // Keep the palette's real list, its real rows and their real highlighting;
 // replace the surrounding app services with inert surfaces.
@@ -48,6 +61,7 @@ vi.mock("./palette/CreateIdentityPreview", () => ({ default: () => null }));
 // The real dialog's presence gate reads `animation-name` to tell a running
 // exit animation from none; happy-dom computes the empty string for it.
 installComputedAnimationName();
+const layout = installResizeObserver();
 
 const { default: CommandPalette } = await import("./CommandPalette");
 
@@ -76,7 +90,7 @@ const headlines = (): HTMLElement[] => [
   ...document.querySelectorAll<HTMLElement>('[data-testid="palette-branch"]'),
 ];
 
-it("highlights 300 rows on one keystroke without a huge fan-out", () => {
+it("highlights the built rows of 300 on one keystroke without a huge fan-out", () => {
   const [commands] = createSignal(tree());
   dispose = render(
     () => (
@@ -85,7 +99,10 @@ it("highlights 300 rows on one keystroke without a huge fan-out", () => {
     document.body,
   );
   flush();
-  expect(headlines()).toHaveLength(ROWS);
+  layOutPaletteList(layout, 400);
+  const built = headlines().length;
+  expect(built).toBeGreaterThan(PALETTE_OVERSCAN);
+  expect(built).toBeLessThan(ROWS);
   expect(headlines()[0]?.querySelectorAll("b")).toHaveLength(0);
 
   const input = document.querySelector("input");
@@ -94,18 +111,21 @@ it("highlights 300 rows on one keystroke without a huge fan-out", () => {
   input.dispatchEvent(new Event("input", { bubbles: true }));
   flush();
 
-  // Unchanged behaviour: every row still paints its name, with the one `w`
-  // bold inside it.
+  // Unchanged behaviour: every built row still paints its name, with the one
+  // `w` bold inside it. The key matched all 300, so the rows built are again
+  // the top of the list (a search adds a section header above them, which
+  // takes one row's place in the window).
   const painted = headlines();
-  expect(painted).toHaveLength(ROWS);
+  expect(painted.length).toBeGreaterThan(PALETTE_OVERSCAN);
+  expect(painted.length).toBeLessThan(ROWS);
   expect(painted.map((el) => el.textContent)).toEqual(
-    Array.from({ length: ROWS }, (_, i) => label(i)),
+    Array.from({ length: painted.length }, (_, i) => label(i)),
   );
   expect(
     painted.map((el) =>
       [...el.querySelectorAll("b")].map((b) => b.textContent),
     ),
-  ).toEqual(Array.from({ length: ROWS }, () => ["w"]));
+  ).toEqual(Array.from({ length: painted.length }, () => ["w"]));
 
   // The keystroke itself: no diagnostic, so no row is a subscriber on the
   // query. Taken off the collector only to name the finding here — the

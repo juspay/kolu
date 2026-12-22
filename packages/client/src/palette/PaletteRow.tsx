@@ -190,6 +190,11 @@ const PaletteRow: Component<{
   /** Kind tags only during cross-kind root search. */
   showKindTag: boolean;
   drillable: boolean;
+  /** How many options the list holds, and this one's place among them
+   *  (1-based) — said on the option, because only the options near the view
+   *  are in the DOM and a count of siblings would be a count of those. */
+  setSize: number;
+  posInSet: number;
   onSelect: () => void;
   onHover: () => void;
 }> = (props) => {
@@ -264,6 +269,8 @@ const PaletteRow: Component<{
       role="option"
       tabindex={-1}
       aria-selected={props.selected ? "true" : "false"}
+      aria-setsize={props.setSize}
+      aria-posinset={props.posInSet}
       data-selected={props.selected}
       data-palette-kind={kind()}
       data-palette-name={props.cmd.name}

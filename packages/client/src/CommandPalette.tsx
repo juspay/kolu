@@ -22,6 +22,7 @@ import {
   createMemo,
   createSignal,
   For,
+  onCleanup,
   Show,
   untrack,
 } from "solid-js";
@@ -40,6 +41,11 @@ import {
 } from "./palette/highlightMatch";
 import { identityPrimary } from "./palette/identityPrimary";
 import PaletteRow, { type PaletteRowMeta } from "./palette/PaletteRow";
+import {
+  createPaletteWindow,
+  PALETTE_LIST_PAD_PX,
+  type PaletteWindow,
+} from "./palette/paletteWindow";
 import { notePointerMove, type PointerPos } from "./palette/pointerHoverGate";
 import {
   type CurrentSelection,
@@ -427,6 +433,17 @@ function resolveChildren(cmd: PaletteGroup | PaletteValueInput): PaletteItem[] {
 /** Ctrl+key → normalized key for readline-style navigation. */
 const CTRL_KEY_MAP: Record<string, string> = { n: "ArrowDown", p: "ArrowUp" };
 
+/** The listbox's box for a window: as tall as the whole list with the list's
+ *  breathing room at both ends, and padded down to where the window's first
+ *  entry belongs. A pure function of the window, so the binding reads it
+ *  once. */
+const listSpace = (
+  view: PaletteWindow<unknown>,
+): { height: string; "padding-top": string } => ({
+  height: `${view.height + 2 * PALETTE_LIST_PAD_PX}px`,
+  "padding-top": `${view.top + PALETTE_LIST_PAD_PX}px`,
+});
+
 const CommandPalette: Component<{
   commands: Accessor<PaletteItem[]>;
   open: boolean;
@@ -447,7 +464,9 @@ const CommandPalette: Component<{
    *  read (`inputRef()`) is a getter the whole way down, so the trap focuses
    *  the input the palette actually means. */
   const [inputRef, setInputRef] = createSignal<HTMLInputElement>();
-  let listEl!: HTMLDivElement;
+  /** The list's scroll container, as a signal: the window below measures it,
+   *  and the element only exists once the content has rendered. */
+  const [listEl, setListEl] = createSignal<HTMLDivElement>();
   /** THE OPEN EDGE'S RESETS. Each of these facts is "what the user has done
    *  since the palette opened", so an open is where it goes back to nothing —
    *  `createEdgeState` is what makes that reset arrive in the open's own
@@ -1066,6 +1085,36 @@ const CommandPalette: Component<{
     orEmpty(keyDisplayEntries(displayed())),
   );
 
+  /** THE LIST AS A WINDOW (`palette/paletteWindow.ts`): only the entries near
+   *  the view are built. Everything that asks about the list as a whole — the
+   *  highlight, the counts, the keys — asks `keyedDisplay` or `filtered`;
+   *  the `<For>` below is the one reader of the window's entries. */
+  const listWindow = createPaletteWindow({
+    entries: keyedDisplay,
+    scroller: listEl,
+  });
+  /** The place in the whole list of the window's first entry — its own
+   *  value, so a built entry hears of a window that MOVED and not of one that
+   *  only grew taller as its neighbours were measured. */
+  const windowStart = createMemo(() => listWindow.view().firstIndex);
+  /** Where each ROW sits in the display list, by its index among the rows:
+   *  headers take places too, so a row's index is not its place. Gated by
+   *  member: a refresh rebuilds the list with every row where it was. */
+  const rowPlaces = createMemo(
+    (): readonly number[] => {
+      const places: number[] = [];
+      keyedDisplay().forEach((keyed, place) => {
+        if (keyed.entry.kind === "row") places[keyed.entry.index] = place;
+      });
+      return places;
+    },
+    { equals: sameMembers },
+  );
+  /** How many options the whole list holds: what each built option says its
+   *  set size is. A number, so a refresh that rebuilds the rows as they were
+   *  tells no row anything. */
+  const optionCount = createMemo(() => filtered().length);
+
   function drillInto(cmd: DrillableKind) {
     setPath((p) => [...p, cmd]);
     if (cmd.kind === "value") setQuery(cmd.prefill());
@@ -1487,22 +1536,70 @@ const CommandPalette: Component<{
     { name: "paletteHighlightNotify" },
   );
 
-  // Auto-scroll the highlighted row into view. One effect outside <For>:
-  // the per-row JSX sets data-selected on the matching row; this effect
-  // queries it. Tracks `selectedIndex` and `props.open`, which together cover
-  // every way a fresh list lands its highlight (the effect above) — including
-  // an open whose default row is not the first one — so there is no need to
-  // re-scroll on `filtered()` reference churn.
+  /** The highlighted row's place in the display list, or `undefined` with
+   *  nothing to highlight. */
+  const highlightPlace = createMemo(
+    (): number | undefined => rowPlaces()[effectiveIndex()],
+  );
+  // Bring the highlighted row into view, by its PLACE — not by finding its
+  // element, because a row far from the view has none: it is built once the
+  // view reaches it. The compute reads where the row is and how tall (the
+  // window's own arithmetic), and the effect moves the view by the nearest
+  // edge, which is what `scrollIntoView({ block: "nearest" })` did for a row
+  // that existed.
+  //
+  // WHAT THE LAST RUN LEFT: the place it brought into view, and where it left
+  // the view. A row's offset is re-worked as the entries above it are
+  // measured, which re-runs this for the SAME place; that follows the row
+  // only while the view is still where this effect left it. Once the user has
+  // scrolled away from the highlight, nothing here pulls them back until the
+  // highlight itself moves.
+  //
+  // The window hears of the move the way it hears of any scroll: the browser
+  // reports a changed `scrollTop` with a `scroll` event ahead of the frame
+  // that shows it, so the row the view was brought to is built in that frame.
+  //
+  // The view's height is the MEASURED one, and a view not yet measured is not
+  // scrolled at all: on the open's own update the list has no size yet, and
+  // "is the row in view" has no answer until it does. The size arriving
+  // re-runs this, which is what lands an open whose default row is far down
+  // the list.
+  let placed: { place: number; scrollTop: number } | undefined;
   createEffect(
     () => {
-      effectiveIndex();
-      return props.open;
+      const el = listEl();
+      const place = highlightPlace();
+      const viewHeight = listWindow.viewHeight();
+      if (
+        !props.open ||
+        el === undefined ||
+        place === undefined ||
+        viewHeight === 0
+      )
+        return undefined;
+      return {
+        el,
+        place,
+        viewHeight,
+        top: listWindow.offsetOf(place),
+        height: listWindow.heightOf(place),
+      };
     },
-    (open) => {
-      if (!open) return;
-      listEl
-        ?.querySelector<HTMLElement>("[data-selected]")
-        ?.scrollIntoView({ block: "nearest" });
+    (row) => {
+      if (row === undefined) {
+        placed = undefined;
+        return;
+      }
+      const { el } = row;
+      if (placed?.place === row.place && placed.scrollTop !== el.scrollTop)
+        return;
+      // The row with the list's breathing room on both sides of it.
+      const bottom = row.top + row.height + 2 * PALETTE_LIST_PAD_PX;
+      const viewTop = el.scrollTop;
+      if (row.top < viewTop) el.scrollTop = row.top;
+      else if (bottom > viewTop + row.viewHeight)
+        el.scrollTop = bottom - row.viewHeight;
+      placed = { place: row.place, scrollTop: el.scrollTop };
     },
     { name: "paletteHighlightScroll" },
   );
@@ -1615,7 +1712,10 @@ const CommandPalette: Component<{
         </Show>
         <div
           ref={(el) => {
-            listEl = el;
+            setListEl(el);
+            el.addEventListener("scroll", listWindow.onScroll, {
+              passive: true,
+            });
             // mousemove is incidental UI state, not a real interactive event
             // on this scroll container — attach via addEventListener so the
             // div stays a plain layout element (Biome's
@@ -1652,13 +1752,40 @@ const CommandPalette: Component<{
               </div>
             }
           >
-            <div class="py-1 px-1.5" role="listbox">
+            {/* The listbox is as tall as the WHOLE list, and padded down to
+                where the window starts: the entries that are built sit in
+                normal flow at their own place, and the rest is room. */}
+            <div
+              class="px-1.5 box-border"
+              role="listbox"
+              style={listSpace(listWindow.view())}
+            >
               {/* A refresh between mouse-down and mouse-up must not remove
                   the node that owns the pending click. Key by logical identity;
                   read the current entry for updated content and callbacks. */}
-              <For each={keyedDisplay()} keyed={(keyed) => keyed.key}>
-                {(keyed) => {
+              <For
+                each={listWindow.view().entries}
+                keyed={(keyed) => keyed.key}
+              >
+                {(keyed, at) => {
                   const entry = () => keyed().entry;
+                  // This entry's place in the WHOLE list. It is what the
+                  // entry is measured under and what "the first one" means:
+                  // the first built entry is the first child of the listbox
+                  // wherever the window is.
+                  const place = createMemo(() => windowStart() + at());
+                  // The element this entry is measured by, reported under
+                  // its place — again when the place changes, since a height
+                  // is kept per place.
+                  let box!: HTMLDivElement;
+                  createEffect(
+                    place,
+                    (index) => {
+                      listWindow.measure(box, index);
+                    },
+                    { name: "paletteEntryMeasure" },
+                  );
+                  onCleanup(() => listWindow.unmeasure(box));
                   // Each narrowing is a GATE: `keyedDisplay()` republishes a
                   // fresh entry object for every refresh, so without
                   // `sameDisplayEntry` an unchanged header would re-run every
@@ -1685,13 +1812,19 @@ const CommandPalette: Component<{
                     { equals: sameDisplayEntry },
                   );
                   return (
-                    <>
+                    // `flow-root`, so the box is as tall as what it holds
+                    // whatever margins that has; `presentation`, so the
+                    // listbox still owns its options.
+                    <div ref={box} role="presentation" class="flow-root">
                       <Show when={header()}>
                         {(header) => (
                           <div
                             data-testid="palette-section-header"
                             data-section={header().section}
-                            class="flex items-center gap-2 px-2.5 pt-2.5 pb-1 text-[0.64rem] font-semibold tracking-[0.14em] uppercase text-fg-3/80 select-none first:pt-1"
+                            class={[
+                              "flex items-center gap-2 px-2.5 pb-1 text-[0.64rem] font-semibold tracking-[0.14em] uppercase text-fg-3/80 select-none",
+                              place() === 0 ? "pt-1" : "pt-2.5",
+                            ]}
                           >
                             {SECTION_LABELS[header().section]}
                           </div>
@@ -1704,7 +1837,10 @@ const CommandPalette: Component<{
                             data-testid="palette-host-header"
                             data-host-name={host().name}
                             data-count={host().count}
-                            class="palette-host-header first:pt-1"
+                            class={[
+                              "palette-host-header",
+                              { "pt-1": place() === 0 },
+                            ]}
                             style={
                               host().group.row?.hostKey
                                 ? {
@@ -1761,6 +1897,8 @@ const CommandPalette: Component<{
                               segments={row().segments}
                               showKindTag={showKindTag()}
                               drillable={isDrillable(cmd())}
+                              setSize={optionCount()}
+                              posInSet={index() + 1}
                               onHover={() =>
                                 mouseActive() && setSelectedIndex(index())
                               }
@@ -1769,7 +1907,7 @@ const CommandPalette: Component<{
                           );
                         }}
                       </Show>
-                    </>
+                    </div>
                   );
                 }}
               </For>

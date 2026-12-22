@@ -63,12 +63,39 @@ function paletteOption(
   );
 }
 
+/** THE PALETTE BUILDS THE ROWS NEAR ITS VIEW. A row further down the list is
+ *  not in the DOM until the list is scrolled to it, so a step that names a
+ *  row looks for it the way a person does: down the list a screenful at a
+ *  time, and from the top again after the end. A row that is merely late (a
+ *  list still loading) is found by the same loop, which runs to the
+ *  deadline. */
+async function reachPaletteOption(world: KoluWorld, text: string) {
+  const palette = world.page.locator(PALETTE_SELECTOR);
+  const item = paletteOption(palette, text).first();
+  const list = palette.locator('[role="listbox"]').locator("xpath=..");
+  const start = Date.now();
+  while ((await item.count()) === 0) {
+    if (Date.now() - start > POLL_TIMEOUT)
+      throw new Error(
+        `No palette row "${text}" after ${Date.now() - start}ms of scrolling the list`,
+      );
+    if ((await list.count()) > 0)
+      await list.evaluate((el) => {
+        const end = el.scrollHeight - el.clientHeight;
+        el.scrollTop =
+          el.scrollTop >= end - 1 ? 0 : el.scrollTop + el.clientHeight;
+      });
+    await world.waitForFrame();
+  }
+  await item.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+  return item;
+}
+
 When(
   "I select {string} in the palette",
   async function (this: KoluWorld, text: string) {
-    const item = paletteOption(this.page.locator(PALETTE_SELECTOR), text);
-    await item.first().waitFor({ state: "visible", timeout: POLL_TIMEOUT });
-    await item.first().click();
+    const item = await reachPaletteOption(this, text);
+    await item.click();
   },
 );
 
@@ -98,8 +125,13 @@ Then(
 Then(
   "the command palette should show {int} result(s)",
   async function (this: KoluWorld, expected: number) {
+    // Every option says how many the whole list holds (`aria-setsize`): the
+    // options in the DOM are only the ones near the view.
     const items = this.page.locator(`${PALETTE_SELECTOR} [role="option"]`);
-    const count = await items.count();
+    const count =
+      (await items.count()) === 0
+        ? 0
+        : Number(await items.first().getAttribute("aria-setsize"));
     assert.strictEqual(
       count,
       expected,
@@ -165,13 +197,15 @@ Then(
 
 Then(
   "palette item {int} should be selected",
-  async function (this: KoluWorld, index: number) {
+  async function (this: KoluWorld, position: number) {
+    // By the option's place in the whole list (`aria-posinset`), not its
+    // place among the options that happen to be built.
     await this.page.waitForFunction(
-      ([sel, idx]) => {
-        const items = document.querySelectorAll(`${sel} [role="option"]`);
-        return items[idx]?.hasAttribute("data-selected") ?? false;
-      },
-      [PALETTE_SELECTOR, index - 1] as const,
+      ([sel, at]) =>
+        document
+          .querySelector(`${sel} [role="option"][aria-posinset="${at}"]`)
+          ?.getAttribute("aria-selected") === "true",
+      [PALETTE_SELECTOR, position] as const,
       { timeout: POLL_TIMEOUT },
     );
   },
@@ -180,6 +214,7 @@ Then(
 Then(
   "the last palette item should be selected",
   async function (this: KoluWorld) {
+    // The selected option is the one whose place is the size of the list.
     await this.page.waitForFunction(
       (sel) => {
         const items = document.querySelectorAll(`${sel} [role="option"]`);
@@ -231,9 +266,7 @@ Then(
 Then(
   "palette item {string} should have a chevron",
   async function (this: KoluWorld, text: string) {
-    const palette = this.page.locator(PALETTE_SELECTOR);
-    const item = paletteOption(palette, text);
-    await item.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    const item = await reachPaletteOption(this, text);
     const content = await item.textContent();
     assert.ok(
       content?.includes("›"),
@@ -311,8 +344,7 @@ Then(
 Then(
   "palette item {string} should be visible",
   async function (this: KoluWorld, text: string) {
-    const item = paletteOption(this.page.locator(PALETTE_SELECTOR), text);
-    await item.first().waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    await reachPaletteOption(this, text);
   },
 );
 

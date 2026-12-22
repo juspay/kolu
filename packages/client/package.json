@@ -53,6 +53,7 @@
     "@solid-primitives/media": "^4.0.0",
     "@solid-primitives/resize-observer": "^4.0.0",
     "@solid-primitives/storage": "^5.0.1",
+    "@solid-primitives/virtual": "^1.1.2",
     "@solidjs/meta": "^2.0.0",
     "@solidjs/web": "^2.0.6",
     "@xterm/addon-clipboard": "^0.2.0",
