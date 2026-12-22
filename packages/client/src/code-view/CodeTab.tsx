@@ -43,6 +43,7 @@ import {
 import { attachBackForwardMouse } from "@kolu/solid-browser";
 import { FileTree, rowPathsCss } from "@kolu/solid-pierre";
 import { toError } from "@kolu/surface/run-stream";
+import type { Subscription } from "@kolu/surface/solid";
 import type { JSX } from "@solidjs/web";
 import { Effect } from "effect";
 import { encodeHostKey } from "kolu-common/hostKey";
@@ -133,7 +134,6 @@ import { projectFileTreeSearch } from "./fileSearch";
 import type { FileWithSource, FileWithUrl } from "@kolu/solid-fileview";
 import type { CodeDoor } from "./codeDoor";
 import { attachPierreTouchScroll } from "./pierreTouchScroll";
-import { createQueryReading } from "./queryReading";
 import { setShowIgnoredFiles, showIgnoredFiles } from "./showIgnoredFiles";
 
 const EMPTY_STATE: Record<GitDiffMode, string> = {
@@ -572,8 +572,13 @@ const CodeTab: Component<{
   // component only READS their values and WRITES selection.
   const status = () => activeStatus();
   const statusError = () => activeStatus.error();
-  // Each listing the tree is built from, with its readiness, as ONE value
-  // (`queryReading.ts`): the inventory below reads each at one place.
+  // Each listing the tree is built from, with its readiness, as ONE value:
+  // the inventory below reads each at one place.
+  const createQueryReading = <T,>(query: Subscription<T>, name: string) =>
+    createMemo(() => ({ value: query(), pending: query.pending() }), {
+      name,
+      equals: sameFields,
+    });
   const trackedReading = createQueryReading(allPaths, "codeTab.trackedListing");
   const ignoredReading = createQueryReading(
     ignoredPaths,

@@ -43,7 +43,11 @@ import { diskInventory, mergeBrowseInventory } from "./browseInventory";
 import type { CodeLister } from "./codeLister";
 import type { CodeSubject } from "./codeSubject";
 import type { CodeViewState } from "./codeViewState";
-import { createPolledQuery, type PolledQueryConfig } from "./createPolledQuery";
+import {
+  createPolledQuery,
+  type PolledQueryConfig,
+  type QueryReading,
+} from "./createPolledQuery";
 import { showIgnoredFiles } from "./showIgnoredFiles";
 
 /** The client-side text|binary partition, off the wire. `padiSurface`'s
@@ -80,6 +84,18 @@ export interface CodeListingLanding {
 }
 
 type CodeQuery<T> = Subscription<T>;
+
+/** A query's one reading behind the four-face shape this set still hands
+ *  out. */
+function facesOf<T>(
+  reading: Accessor<QueryReading<T>>,
+): Subscription<T> & { readonly complete: Accessor<boolean> } {
+  return Object.assign(() => reading().value, {
+    pending: () => reading().pending,
+    error: () => reading().error,
+    complete: () => reading().complete,
+  });
+}
 
 /** The reads a Code view is handed. */
 export interface CodeQueries {
@@ -231,13 +247,15 @@ export function buildCodeQueries(input: {
       "live" | "pulseHost" | "active" | "pulseProc" | "pulseInput"
     > & { enabled?: () => boolean },
   ): Subscription<Result> & { readonly complete: Accessor<boolean> } {
-    return createPolledQuery({
-      ...config,
-      ...authorities,
-      active: () => authorities.active() && (config.enabled?.() ?? true),
-      pulseProc: () => streams().subscribeRepoChange.unenrolled,
-      pulseInput: (i) => ({ repoPath: i.repoPath }),
-    });
+    return facesOf(
+      createPolledQuery({
+        ...config,
+        ...authorities,
+        active: () => authorities.active() && (config.enabled?.() ?? true),
+        pulseProc: () => streams().subscribeRepoChange.unenrolled,
+        pulseInput: (i) => ({ repoPath: i.repoPath }),
+      }),
+    );
   }
 
   // Always-on local status — feeds the Local badge/count and the browse-tree
@@ -406,56 +424,58 @@ export function buildCodeQueries(input: {
   // by the resumed pulse's first frame — no blank. And the gate stays OPEN in
   // the window between a delete and the listing that proves it, because the
   // view still shows the pick until its inventory says otherwise.
-  const fileContent = createPolledQuery<
-    { repoPath: string; filePath: string },
-    { repoPath: string; filePath: string },
-    unknown,
-    BrowseFileContent
-  >({
-    ...authorities,
-    active: () =>
-      authorities.active() &&
-      codeView() === "browse" &&
-      showsPick(state.selectedFile("browse")),
-    input: () => {
-      const p = shownRepoPath();
-      const s = state.selectedFile("browse");
-      return p && s ? { repoPath: p, filePath: s } : null;
-    },
-    pulseProc: () => streams().subscribeFileChange.unenrolled,
-    pulseInput: (i) => i,
-    query: (i) =>
-      isBinaryPreviewable(i.filePath)
-        ? rpc()
-            .fs.filePreviewTag({ repoPath: i.repoPath, filePath: i.filePath })
-            .pipe(
-              Effect.map(
-                // Cache-bust by CONTENT hash, not mtime: a real change bumps the
-                // tag (so the consumer's URL changes and the img/iframe reloads)
-                // while an identical-content rewrite leaves it stable.
-                (previewTag): BrowseFileContent => ({
-                  kind: "binary",
-                  previewTag,
-                }),
+  const fileContent = facesOf(
+    createPolledQuery<
+      { repoPath: string; filePath: string },
+      { repoPath: string; filePath: string },
+      unknown,
+      BrowseFileContent
+    >({
+      ...authorities,
+      active: () =>
+        authorities.active() &&
+        codeView() === "browse" &&
+        showsPick(state.selectedFile("browse")),
+      input: () => {
+        const p = shownRepoPath();
+        const s = state.selectedFile("browse");
+        return p && s ? { repoPath: p, filePath: s } : null;
+      },
+      pulseProc: () => streams().subscribeFileChange.unenrolled,
+      pulseInput: (i) => i,
+      query: (i) =>
+        isBinaryPreviewable(i.filePath)
+          ? rpc()
+              .fs.filePreviewTag({ repoPath: i.repoPath, filePath: i.filePath })
+              .pipe(
+                Effect.map(
+                  // Cache-bust by CONTENT hash, not mtime: a real change bumps the
+                  // tag (so the consumer's URL changes and the img/iframe reloads)
+                  // while an identical-content rewrite leaves it stable.
+                  (previewTag): BrowseFileContent => ({
+                    kind: "binary",
+                    previewTag,
+                  }),
+                ),
+              )
+          : rpc()
+              .fs.readFile({ repoPath: i.repoPath, filePath: i.filePath })
+              .pipe(
+                Effect.map(
+                  ({ content, truncated }): BrowseFileContent => ({
+                    kind: "text",
+                    content,
+                    truncated,
+                  }),
+                ),
               ),
-            )
-        : rpc()
-            .fs.readFile({ repoPath: i.repoPath, filePath: i.filePath })
-            .pipe(
-              Effect.map(
-                ({ content, truncated }): BrowseFileContent => ({
-                  kind: "text",
-                  content,
-                  truncated,
-                }),
-              ),
-            ),
-    onError: (err) => toast.error(`File content stream: ${err.message}`),
-    // Delete-while-viewing parity: a file removed under the open view fails
-    // with padi's declared `FileGone`; swallow it (keep the last content until
-    // the selection changes).
-    swallowError: (err) => isDeclared(err, FILE_GONE),
-  });
+      onError: (err) => toast.error(`File content stream: ${err.message}`),
+      // Delete-while-viewing parity: a file removed under the open view fails
+      // with padi's declared `FileGone`; swallow it (keep the last content until
+      // the selection changes).
+      swallowError: (err) => isDeclared(err, FILE_GONE),
+    }),
+  );
 
   return {
     localStatus,
