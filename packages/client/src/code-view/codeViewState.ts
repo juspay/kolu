@@ -14,16 +14,17 @@
  *  arrangement (`codeSplit.ts`), and the visible file content, which is read
  *  through the view's query set. */
 
-import type {
-  CodeTabView,
-  RightPanelPerTerminalState,
+import {
+  CODE_TAB_VIEW_ORDER,
+  type CodeTabView,
+  type RightPanelPerTerminalState,
 } from "@kolu/padi-client/surface";
 import {
   type Browser,
   createBrowser,
   DEFAULT_MAX_ENTRIES,
 } from "@kolu/solid-browser";
-import { type Accessor, untrack } from "solid-js";
+import { type Accessor, createMemo, untrack } from "solid-js";
 
 /** A spot in the Code tab's navigable space — the unit `@kolu/solid-browser`'s
  *  history records. `mode` is the All/Local/Branch sub-view, carried *inside*
@@ -156,6 +157,33 @@ export function codeHistoryVerbs(
   };
 }
 
+/** THE FILE SELECTED IN EACH MODE, ONE MEMO PER MODE — the
+ *  {@link CodeViewState.selectedFile} every home hands out.
+ *
+ *  `pick` is the home's own read of one mode's file: whose place it is, that
+ *  place's record, the mode's leaf. As a plain function every ask walked that
+ *  chain in the ASKER's scope, and Solid counts subscriptions, not distinct
+ *  sources, so an asker held the chain once per ask. Here each mode's chain
+ *  is walked in one scope, and an asker holds one subscription per mode it
+ *  asks about, however often it asks. A change the mode's own file does not
+ *  show — another mode's pick, the record being created around it — re-runs
+ *  that scope and tells the asker nothing.
+ *
+ *  Built under the home's owner: the three memos live as long as it does.
+ *  `name` prefixes theirs, so a width report says whose pick it is. */
+export function createSelectedFiles(
+  name: string,
+  pick: (mode: CodeTabView) => string | null,
+): CodeViewState["selectedFile"] {
+  const byMode = new Map(
+    CODE_TAB_VIEW_ORDER.map((mode) => [
+      mode,
+      createMemo(() => pick(mode), { name: `${name}.${mode}` }),
+    ]),
+  );
+  return (mode) => byMode.get(mode)?.() ?? null;
+}
+
 /** The file selected in each mode, as every home stores it. */
 export type SelectedFiles = NonNullable<
   RightPanelPerTerminalState["selectedFileByMode"]
@@ -210,10 +238,17 @@ export function selectionWith(
  *  `useRightPanel().syncRepo`, fed by `RightPanel` from that same read). */
 export interface CodeViewState {
   /** The mode the view SHOWS — the stored mode through `codeModeFor`, so a
-   *  root git cannot list always browses. */
+   *  root git cannot list always browses.
+   *
+   *  ONE MEMO BEHIND IT, in every home: an asker holds one subscription to
+   *  the mode however often it asks, and hears of it only when it moves. */
   readonly codeMode: Accessor<CodeTabView>;
   readonly setCodeMode: (mode: CodeTabView) => void;
-  /** The file selected in `mode`, repo-relative, or `null`. */
+  /** The file selected in `mode`, repo-relative, or `null`.
+   *
+   *  ONE MEMO PER MODE BEHIND IT, in every home
+   *  ({@link createSelectedFiles}): one subscription per ask, and a pick
+   *  written in another mode tells an asker nothing. */
   readonly selectedFile: (mode: CodeTabView) => string | null;
   /** PLAN a selection: `path` in `mode`, `null` to drop the mode's. Every
    *  read the write needs — which place this is, and the record the next one
