@@ -78,6 +78,8 @@ function mount(hostKey: HostKey): HTMLElement {
         segments={[{ text: "tidepool", hit: false }]}
         showKindTag={false}
         drillable={false}
+        setSize={1}
+        posInSet={1}
         onSelect={() => {}}
         onHover={() => {}}
       />

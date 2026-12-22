@@ -217,9 +217,11 @@ Then(
     // The selected option is the one whose place is the size of the list.
     await this.page.waitForFunction(
       (sel) => {
-        const items = document.querySelectorAll(`${sel} [role="option"]`);
-        if (items.length === 0) return false;
-        return items[items.length - 1]?.hasAttribute("data-selected") ?? false;
+        const selected = document.querySelector(
+          `${sel} [role="option"][aria-selected="true"]`,
+        );
+        const size = selected?.getAttribute("aria-setsize");
+        return size != null && selected?.getAttribute("aria-posinset") === size;
       },
       PALETTE_SELECTOR,
       { timeout: POLL_TIMEOUT },
