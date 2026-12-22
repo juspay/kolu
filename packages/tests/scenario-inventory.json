@@ -14884,6 +14884,30 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "c8143e1d810b26e94f1e6bb1d8dd087ccf522a8a"
+    },
+    {
+      "revisionId": "revision-1a92559bb365a8f114cb",
+      "scenarioKey": "scenario-6123d6b747a985d03ee5",
+      "feature": "features/recompute.feature",
+      "scenario": "Focus between two panes of one repository",
+      "kind": "scenario",
+      "tags": ["@recompute"],
+      "bodyHash": "1747943da5e5c0ab1faf0a6577b174ab3904e6a6cd45fcabcce8feb1bbbdfeea",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "0aac94211d4d8a71b577fb3f83567e3183d978d9"
+    },
+    {
+      "revisionId": "revision-18246fb5f48c39dd94a3",
+      "scenarioKey": "scenario-8f83aabb195e1cd91f03",
+      "feature": "features/recompute.feature",
+      "scenario": "Palette",
+      "kind": "scenario",
+      "tags": ["@recompute"],
+      "bodyHash": "060d1c5434b1acb2dc7fbf49d1e71c1e030bada27be7ea30172d56dd9ed000a4",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "0aac94211d4d8a71b577fb3f83567e3183d978d9"
     }
   ]
 }

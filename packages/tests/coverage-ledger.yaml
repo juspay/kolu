@@ -6054,7 +6054,7 @@ retirements:
     defectSurface: [command-palette]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-3cdcfa5cd14506697bf8]
+    survivorRevisionIds: [revision-18246fb5f48c39dd94a3]
     sameCodePathEvidence:
       file: packages/tests/features/recompute.feature
       symbol: "Scenario: Palette"
@@ -6098,3 +6098,16 @@ retirements:
       file: packages/tests/features/conductor-work.feature
       symbol: "Scenario: A waterfall's card, from the request to the merge"
       test: "The same journey from the request to the merge, every step kept. Three steps are added while the setup question waits: the card's copy of it draws under `merge` and under `hand-over` the line that says what picking it does, and the form is captured for evidence."
+  - id: revise-3cdcfa5cd14506697bf8
+    revisionId: revision-3cdcfa5cd14506697bf8
+    action: revised
+    status: landed
+    promise: Palette
+    defectSurface: [command-palette]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-18246fb5f48c39dd94a3]
+    sameCodePathEvidence:
+      file: packages/tests/features/recompute.feature
+      symbol: "Scenario: Palette"
+      test: "The same act, every step kept: open the palette, type t, e, r, m one key a step, Escape. Four steps are added after it: the palette is opened a second time in the same page and shut again, so the tally records an open that is not the page's first."

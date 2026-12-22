@@ -152,7 +152,7 @@ KOLU_SERVER="$tmp/dev/bin/kolu" KOLU_SERVER_NEXT_BUILD="$tmp/next/bin/kolu" \
 
 Use one worker: with several, each prints its own blocks and they interleave.
 
-**The acts to count.** `features/recompute.feature` (tagged `@recompute`, left out of the default run and admitted by this flag) holds eight everyday acts on a board of twelve terminals: idle, typing, an output burst, switching, pan and zoom, dragging a tile, the palette, and an agent changing state. Its Background builds the board and rests for two seconds, so a scenario's own steps are the act. Run one scenario per process.
+**The acts to count.** `features/recompute.feature` (tagged `@recompute`, left out of the default run and admitted by this flag) holds nine everyday acts on a board of twelve terminals: idle, typing, an output burst, switching, pan and zoom, dragging a tile, the palette (opened, searched, and opened again), an agent changing state, and focus moving between two panes of one repository with the Code tab open. Its Background builds the board and rests for two seconds, so a scenario's own steps are the act. Run one scenario per process.
 
 **Five limits to read the numbers by.**
 
