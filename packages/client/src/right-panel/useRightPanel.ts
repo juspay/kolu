@@ -170,18 +170,26 @@ function freshPerTerminalState(): RightPanelPerTerminalState {
  *  hands the write down as a plan ({@link useRightPanel}'s `code`,
  *  `planSeedHistory`, `planAdoptTileCollapsed`).
  *
- *  `record` is the terminal's own record when the caller has ALREADY READ it
- *  for another fact (its git reading, in {@link focusedPaneCodeMode}): handed
- *  over, it is not read a second time here, so the caller's scope reads the
- *  record at one place. Handed nothing, this reads it. */
-function stateOf(
+ *  THE RULE IS WRITTEN ONCE, HERE, and takes a WAY TO GET the terminal's
+ *  record rather than the record: it is the fallback, so it is asked for only
+ *  when this browser has no entry. A pane this browser has written is
+ *  answered without the record being read at all, so none of its readers —
+ *  the collapsed bit, the active tab, the selected file per mode — subscribes
+ *  to the record's slot or wakes when the record changes. */
+function stateFrom(
   id: TerminalId | null,
-  ...record: [terminal: TerminalMetadata | undefined] | []
+  record: (id: TerminalId) => TerminalMetadata | undefined,
 ): RightPanelPerTerminalState {
   if (id === null) return freshPerTerminalState();
-  const terminal =
-    record.length === 0 ? useTerminalStore().getMetadata(id) : record[0];
-  return perTerminal[id] ?? terminal?.rightPanel ?? freshPerTerminalState();
+  return perTerminal[id] ?? record(id)?.rightPanel ?? freshPerTerminalState();
+}
+
+/** {@link stateFrom} with the record read off the terminal store — what every
+ *  reader but one wants. The exception is {@link focusedPaneCodeMode}, which
+ *  has ALREADY READ the record for its git reading and hands that same record
+ *  over, so its scope reads the record at one place. */
+function stateOf(id: TerminalId | null): RightPanelPerTerminalState {
+  return stateFrom(id, (pane) => useTerminalStore().getMetadata(pane));
 }
 
 /** THE FOCUSED PANE'S EFFECTIVE CODE-TAB MODE, as ONE value — the stored mode
@@ -212,7 +220,7 @@ const focusedPaneCodeModeMemo = createSharedRoot(() => {
       const terminal = id === null ? undefined : store.getMetadata(id);
       return codeModeFor(
         codeLister(terminal?.git),
-        stateOf(id, terminal).codeMode,
+        stateFrom(id, () => terminal).codeMode,
       );
     },
     { name: "rightPanel.paneCodeMode" },

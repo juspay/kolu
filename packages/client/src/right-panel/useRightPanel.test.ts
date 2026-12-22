@@ -155,12 +155,17 @@ import { useRightPanel } from "./useRightPanel";
  *  holds, which is what Solid's wide-scope check counts. Subscribed at module
  *  load, so no run is missed. */
 const widthOf = new Map<string, number>();
+/** How many times a named scope has RE-RUN (its creation is not one). */
+const rerunsOf = new Map<string, number>();
 if (OBSERVE === undefined)
   throw new Error("this file needs Solid's development build");
 for (const record of ["create", "rerun"] as const)
   OBSERVE.records.subscribe(record, (event) => {
     widthOf.set(event.nodeName, event.depCount);
   });
+OBSERVE.records.subscribe("rerun", (event) => {
+  rerunsOf.set(event.nodeName, (rerunsOf.get(event.nodeName) ?? 0) + 1);
+});
 
 beforeEach(() => {
   h.host = "host-A";
@@ -422,6 +427,80 @@ describe("useRightPanel — the panel follows the focused pane", () => {
     setOther(1);
     flush();
     expect(widthOf.get("paneModeProbe")).toBe(2);
+    expect(takeSolidDiagnostics()).toEqual([]);
+    dispose();
+  });
+
+  // THE TERMINAL'S RECORD IS THE FALLBACK, AND IS READ ONLY AS ONE. Once this
+  // browser has written a pane's state, that entry answers and the record is
+  // not consulted. A reader of such a pane must therefore not subscribe to
+  // the record: it has fifteen readers (the collapsed bit, the active tab,
+  // the selected file per mode), and each would hold the record's slot at
+  // every place it asks and wake on every change to it.
+  it("does not read the terminal's record for a pane this browser has written", () => {
+    const tile = "lazy-record-tile" as TerminalId;
+    h.activeId = tile;
+    const rp = useRightPanel();
+    rp.code.planSelectedFile("browse", "kept.ts")();
+    rp.collapsePanel();
+    flush();
+    let seen: string | undefined;
+    const dispose = createRoot((letGo) => {
+      // The selected file and the collapsed bit, as one string.
+      const probe = createMemo(
+        () => `${rp.code.selectedFile("browse")} ${rp.collapsed()}`,
+        { name: "writtenPaneProbe" },
+      );
+      createEffect(probe, (state) => {
+        seen = state;
+      });
+      return letGo;
+    });
+    try {
+      flush();
+      expect(seen).toBe("kept.ts true");
+      const before = rerunsOf.get("writtenPaneProbe") ?? 0;
+
+      // THE RECORD CHANGES, to one that disagrees with what this browser wrote.
+      h.metadata = {
+        rightPanel: {
+          collapsed: false,
+          activeTab: "code",
+          codeMode: "browse",
+          selectedFileByMode: { browse: "record.ts" },
+        },
+      };
+
+      expect((rerunsOf.get("writtenPaneProbe") ?? 0) - before).toBe(0);
+      expect(seen).toBe("kept.ts true");
+      expect(takeSolidDiagnostics()).toEqual([]);
+    } finally {
+      dispose();
+    }
+  });
+
+  // …AND IT IS STILL READ WHERE NOTHING IS WRITTEN: the fallback half of the
+  // same rule, so the laziness cannot be had by not reading the record at all.
+  it("follows the terminal's record for a pane this browser has not written", () => {
+    const tile = "lazy-record-unwritten" as TerminalId;
+    h.activeId = tile;
+    const rp = useRightPanel();
+    let seen: boolean | undefined;
+    const dispose = createRoot((letGo) => {
+      createEffect(
+        () => rp.collapsed(),
+        (collapsed) => {
+          seen = collapsed;
+        },
+      );
+      return letGo;
+    });
+    flush();
+    expect(seen).toBe(false);
+    h.metadata = {
+      rightPanel: { collapsed: true, activeTab: "code", codeMode: "local" },
+    };
+    expect(seen).toBe(true);
     expect(takeSolidDiagnostics()).toEqual([]);
     dispose();
   });
