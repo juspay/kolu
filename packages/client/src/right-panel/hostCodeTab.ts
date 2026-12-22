@@ -82,11 +82,10 @@ import { useRightPanel } from "./useRightPanel";
 export function codeGitOf(git: GitFact | undefined): CodeGit {
   if (git === undefined) return { kind: "none" };
   if (git.kind !== "repo") return { kind: git.kind };
-  return {
-    kind: "repo",
-    root: git.info.repoRoot,
-    lister: repoLister(git.info),
-  };
+  // The reading's `info` is read at one place: its root and its lister are
+  // two facts of one object.
+  const info = git.info;
+  return { kind: "repo", root: info.repoRoot, lister: repoLister(info) };
 }
 
 /** The owner of a PANE's place — the Right panel's kind of owner. The front
