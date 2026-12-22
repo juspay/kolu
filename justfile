@@ -394,8 +394,10 @@ _reap-ci-run:
 # new rlimit): KOLU_DAEMON_BIND_PID binds every spawned daemon's lifetime to THIS run
 # so none can leak past it (the 182-leaked-dirs state becomes unrepresentable), and
 # `--workspace-concurrency=1` runs one package's suite at a time so a fork storm
-# can't pile up across packages. EXIT trap reaps leftovers the in-process poll
-# cannot (a wedged kaval, #2178).
+# can't pile up across packages. padi and kaval run their own files one at a
+# time as well, with one exception: padi's three kaval-deadline dial files run
+# side by side (`packages/padi/vitest.config.ts` says which and why). EXIT trap
+# reaps leftovers the in-process poll cannot (a wedged kaval, #2178).
 #
 # `test:daemon` — not `test:unit` — is what selects the packages: a daemon-forking
 # package declares that script name and nothing else, so `pnpm -r` runs it HERE and
@@ -405,11 +407,17 @@ _reap-ci-run:
 # SHARDED at the FILE level when odu hands down a pair (the shard contract is at
 # the top of `ci/mod.just`): `ODU_SHARD_INDEX`/`ODU_SHARD_TOTAL` become one
 # vitest `--shard=<index+1>/<total>` appended to every package's `test:daemon`.
-# vitest's split is a CONTIGUOUS slice of the files SORTED BY THE SHA1 OF THEIR
-# PATH (not interleaved, not cost-aware), deterministic for a given file list and
-# N. The pair is validated as `ci::e2e` validates it: a half-set or out-of-range
-# pair is a runner bug, and exit 2 says so instead of quietly running the whole
-# workspace N times or nothing at all.
+# WHO SPLITS WHAT: `@kolu/padi` and `kaval` — whose few long files decide the
+# lane's wall time — wire `DaemonShardSequencer`
+# (`packages/daemon-test-gate/src/shardSequencer.ts`), which deals their files
+# out by a table of measured seconds so the long ones spread over the slices,
+# and prints one `daemon-shard: <i>/<n> <package>: …` line saying what it
+# dealt. Every other package keeps vitest's own split: a CONTIGUOUS slice of
+# the files SORTED BY THE SHA1 OF THEIR PATH (not interleaved, not cost-aware).
+# Both are deterministic for a given file list and N, and both put every file
+# in exactly one slice. The pair is validated as `ci::e2e` validates it: a
+# half-set or out-of-range pair is a runner bug, and exit 2 says so instead of
+# quietly running the whole workspace N times or nothing at all.
 #
 # `--passWithNoTests` is passed ONLY in the sharded branch: a package with fewer
 # files than shards gets an empty slice, and vitest exits non-zero ("No test
@@ -432,7 +440,7 @@ test-daemon: install
     # silently ignored and every package would run whole (measured). Appending
     # the flags directly is the form that works for every script shape in the
     # tree — a leading env assignment and `--fileParallelism=false`
-    # (`packages/server`), `--exclude …` (`packages/padi`).
+    # (`packages/server`), `--project=!on-request` (`packages/padi`).
     shard_args=()
     if [[ -n "${ODU_SHARD_INDEX:-}" || -n "${ODU_SHARD_TOTAL:-}" ]]; then
         if [[ ! "${ODU_SHARD_INDEX:-}" =~ ^(0|[1-9][0-9]*)$ ]] \
@@ -473,8 +481,10 @@ test-daemon: install
 # (the test gives them a temp one) and a harness that lists asks its own
 # catalogue; the build sandbox has neither a home it may write nor the network.
 # The two store paths are passed as variables the test REQUIRES — the file is
-# excluded from padi's `test:daemon` lane, so a missing variable must be a loud
-# failure rather than a skip nobody sees.
+# in padi's `on-request` vitest project, which its `test:daemon` lane leaves
+# out (`packages/padi/vitest.config.ts`), so a missing variable must be a loud
+# failure rather than a skip nobody sees. The path below finds the file in
+# that project.
 test-agent-models: install
     #!/usr/bin/env bash
     set -euo pipefail
@@ -708,6 +718,7 @@ test: install
     # docs/ci-e2e-macos-ralph-report.md.
     cores="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
     cap=8; [ "$(uname)" = Darwin ] && cap=6
+    build_start="$(date +%s)"
     KOLU_SERVER="${KOLU_SERVER:-$(nix build .#koluBin --no-link --print-out-paths)/bin/kolu}"
     # THE DEPLOY'S SECOND BUILD: `.#koluBin` again, evaluated from the same flake
     # source and commit string, with a different padi build id
@@ -718,7 +729,21 @@ test: install
     # padi as a real deploy's does (packages/tests/support/hooks.ts,
     # `deployKoluServer`).
     KOLU_SERVER_NEXT_BUILD="${KOLU_SERVER_NEXT_BUILD:-$(nix build .#koluBin-next-padi-build --no-link --print-out-paths)/bin/kolu}"
+    # This recipe's own two builds (near 0 when the caller handed both servers
+    # in, as `ci::e2e` does — that lane prints its own `e2e: dev-build=`).
+    echo "e2e: build=$(( $(date +%s) - build_start ))s"
     cd packages/tests
+    # How many scenarios this invocation will run (the real suite under this
+    # environment's `CUCUMBER_TAGS`; an upper bound per slice under
+    # `CUCUMBER_SHARD`), read before the lock so it is not time spent holding
+    # it. It caps the worker count below: each worker boots its own server +
+    # browser world, and `ci::e2e-prod` used to boot six or eight of them for
+    # two scenarios while holding the suite lock the full suite waits on.
+    scenarios="$({{ nix_shell_e2e }} node --import tsx governance/countScenarios.ts)" || scenarios=""
+    if [[ ! "$scenarios" =~ ^(0|[1-9][0-9]*)$ ]]; then
+        echo "test: governance/countScenarios.ts did not print a whole number of scenarios (got '$scenarios'); refusing to size workers from it" >&2
+        exit 2
+    fi
     # Serialize the cucumber phase across CI runs sharing this host. odu fans
     # each PR's pipeline out independently, so several PRs' e2e lanes land on
     # rasam concurrently (observed: 3 suites = 18 servers + 18 Chromiums on
@@ -728,13 +753,26 @@ test: install
     # primitive (no flock(1) on darwin); a dead owner pid means a crashed run,
     # so the lock is stolen rather than waited on. After max-wait we proceed
     # unlocked — degraded mode is exactly today's behavior, never a deadlock.
-    # KOLU_E2E_LOCK=0 opts out (e.g. deliberate side-by-side local runs).
+    #
+    # The lock ALSO keeps two invocations in ONE checkout apart, which the
+    # harness needs: they share `packages/tests/reports/` — the message stream
+    # and its reduction (`messages.ndjson`, `e2e-timing.json`), the HTML
+    # report, and the per-worker server and padi logs, one of which a deploy
+    # step reads to decide the deploy landed. So KOLU_E2E_LOCK=0 opts out for
+    # runs in SEPARATE checkouts only (e.g. deliberate side-by-side local
+    # runs); `ci::e2e-prod` and its run's suite share a checkout and take turns.
+    lock_start="$(date +%s)"
     if [ "${KOLU_E2E_LOCK:-1}" != 0 ]; then
         # `lock` is what cleanup() rms — assign it ONLY after mkdir succeeds.
-        # A waiter that set lock=path then died on `sleep 15` used to delete
+        # A waiter that set lock=path then died while sleeping used to delete
         # a live peer's suite lock (cleanup saw a non-empty path).
+        #
+        # Polled every second: the holder is usually a short lane beside this
+        # one (two scenarios), and a 15 s poll made the full suite sit idle for
+        # most of a poll after the lock was free. "waiting" is said once.
         candidate=/tmp/kolu-e2e-suite.lock
         deadline=$(( $(date +%s) + 3600 ))
+        said_waiting=0
         while true; do
             if mkdir "$candidate" 2>/dev/null; then
                 lock=$candidate
@@ -751,10 +789,15 @@ test: install
                 echo "e2e-lock: waited 60m on pid ${owner:-?}; proceeding unlocked"
                 break
             fi
-            echo "e2e-lock: another suite holds $candidate (pid ${owner:-?}); waiting..."
-            sleep 15
+            if [ "$said_waiting" = 0 ]; then
+                echo "e2e-lock: another suite holds $candidate (pid ${owner:-?}); waiting..."
+                said_waiting=1
+            fi
+            sleep 1
         done
     fi
+    # Always printed, 0 when nothing held the lock (or the lock is opted out).
+    echo "e2e-lock: waited $(( $(date +%s) - lock_start ))s"
     # Each shard of a sharded `ci::e2e` is its own box with its own lease, so
     # this stays a per-host decision: the odu venue pool leases each CI host
     # exclusively, so external load is not an input to capacity. Size
@@ -764,10 +807,13 @@ test: install
     # measured platform cap above and a minimum of one. In particular, never
     # sample the one-minute load average here: it trails the Nix build that runs
     # before Cucumber and made an idle 10-core venue start just one worker.
+    # Last, never more workers than scenarios to give them (`scenarios` above):
+    # a worker with nothing to run still costs its boot.
     par=$(( (cores + 2) / 3 ))
     if (( par < 1 )); then par=1; fi
     if (( par > cap )); then par=$cap; fi
-    echo "e2e: workers=$par (cores=$cores cap=$cap)"
+    if (( scenarios >= 1 && scenarios < par )); then par=$scenarios; fi
+    echo "e2e: workers=$par (cores=$cores cap=$cap scenarios=$scenarios)"
     # No `pnpm install` here: the `install` dep (and, in CI, the ci::install
     # node) already installed the whole workspace, packages/tests included. A
     # second `pnpm install` re-links the shared workspace `node_modules/.bin`,
@@ -776,6 +822,10 @@ test: install
     # very "two recipes shelling out to pnpm install race and corrupt each
     # other's node_modules" hazard ci/mod.just documents. CI invokes this recipe
     # with `just --no-deps test` so even the `install` dep can't race the unit lane.
+    #
+    # The wall-clock second cucumber starts at, so a run record's node times
+    # can be read against it.
+    echo "e2e: cucumber-start epoch=$(date +%s)"
     KOLU_SERVER="$KOLU_SERVER" KOLU_SERVER_NEXT_BUILD="$KOLU_SERVER_NEXT_BUILD" \
         CUCUMBER_PARALLEL="$par" {{ nix_shell_e2e }} pnpm test
 

@@ -328,8 +328,11 @@ agent-published: install nix
 e2e: install nix
     #!/usr/bin/env bash
     set -euo pipefail
+    dev_build_start="$(date +%s)"
     export KOLU_SERVER="$(nix build .#koluBin-solid-dev --no-link --print-out-paths)/bin/kolu"
     export KOLU_SERVER_NEXT_BUILD="$(nix build .#koluBin-solid-dev-next-padi-build --no-link --print-out-paths)/bin/kolu"
+    # What the lane's two dev-mode builds cost this slice, in its own log.
+    echo "e2e: dev-build=$(( $(date +%s) - dev_build_start ))s"
     # The harness turns the console check on from what the server SERVES
     # (`/solid-dev.json`, shipped by the dev-mode dist). This flag is this
     # lane's assertion that it must be there: a run handed a production server
@@ -424,16 +427,40 @@ unit: install
 # What it cost was structural: `unit` on `daemon`'s critical path, and that
 # closure replayed on every borrowed shard box before its own slice.
 #
-# SHARDED (the shard contract is at the top of this file): the Linux lane's
-# second-longest pole. Its wall time is a handful of expensive FILES, not one
-# long suite — `packages/padi/src/dial.test.ts` alone is ~170 s of padi's 308 s,
-# almost all of it wall-clock deadlines baked into ONE test — so no package-level
-# fan-out helps and a borrowed box is already worth it.
+# SHARDED (the shard contract is at the top of this file): one of the Linux
+# lane's two long poles. Its wall time is a handful of expensive FILES, not one
+# long suite: of ~760 s of vitest time unsharded, `@kolu/padi` is ~420 and
+# `kaval` ~115, and nine of their files — wall-clock product deadlines the
+# tests wait out, the same on every machine — are ~430 of that. So no
+# package-level fan-out helps and a borrowed box is already worth it.
+#
+# WHO SPLITS WHAT. `test-daemon` hands every package the same vitest
+# `--shard=<i>/<n>`. padi and kaval deal their files by MEASURED TIME
+# (`DaemonShardSequencer`, packages/daemon-test-gate/src/shardSequencer.ts: a
+# table of those nine files' seconds, longest first to the lightest slice, the
+# rest dealt evenly around them), because vitest's own split — a contiguous
+# run of the list sorted by the SHA-1 of each path — put all the long files in
+# slice 1: 608–713 s against ~175 s for slice 2, over 18 two-machine runs.
+# Every other daemon package keeps vitest's split. The table only moves
+# balance: every file is in exactly one slice either way.
+#
+# INSIDE padi, files run one at a time — except the dial suite's three
+# kaval-deadline files (`PADI_SIDE_BY_SIDE_TESTS`, the same module), which run
+# SIDE BY SIDE as their own vitest project: 258 s of waiting on product
+# deadlines becomes the longest of the three, ~123 s. They are one row of the
+# table, so they always share a slice and the overlap happens on one machine.
+# Every other padi file, and every kaval file, still runs one at a time.
+# padi's config also names the two files only their own lanes run
+# (`upgrade-window` below and `agent-models`) as an `on-request` project, and
+# its `test:daemon` runs every project but that one: a command-line
+# `--exclude` reaches no vitest project, so the config is where a file's lane
+# is said.
 #
 # N is MEASURED, not guessed. One run at a time with the whole pool free
 # (`selectors: ["ci::daemon"]`, x86_64-linux), the folded `ci::daemon` duration
 # and the slowest slice against the ceiling — measured while the node still
-# carried the `unit` edge, so each borrowed box's closure included it:
+# carried the `unit` edge, so each borrowed box's closure included it, and
+# while padi's dial suite was one file that vitest's split placed:
 #
 #     N   folded daemon   slowest slice
 #     2        352 s           352 s
@@ -444,10 +471,10 @@ unit: install
 #
 # The slowest slice stops moving between 5 and 6 (146 s → 144 s, inside host
 # noise), so 5 is the ceiling: past it a shard only costs a saturated pool and
-# an extra `install` closure without shortening the lane. The residual is
-# padi's ~70 s `dial.test.ts` — ONE file, indivisible by any file-level split —
-# plus the primary box's own `install` closure, which a shard cannot borrow
-# away. These six runs had the pool to themselves; `e2e` shares the SAME
+# an extra `install` closure without shortening the lane. What no shard can
+# borrow away is the longest single file (`dial.kavalComatose.test.ts`, ~123 s
+# of probe deadlines) and the primary box's own `install` closure.
+# These six runs had the pool to themselves; `e2e` shares the SAME
 # optional-worker pool (each root takes a prefix up to its own ceiling, so the
 # two compete only when both are live), which is why the ceiling is not raised
 # further: a count the pool cannot feed is a wait, not a speedup.
@@ -460,7 +487,9 @@ daemon: install
 # fetches tags, nix-builds previous-tag #kaval AND current #kaval, refuses if
 # their store paths are identical (that would collapse the window to a
 # same-version recycle — the failure mode that green-washed a first landing),
-# then runs one vitest file under the daemon gate. Both platforms.
+# then runs one vitest file under the daemon gate — named by path, which finds
+# it in padi's `on-request` vitest project, the one the `daemon` lane does not
+# run. Both platforms.
 # KOLU_UPGRADE_WINDOW_REQUIRE=1 makes a missing/non-tag/identical previous a
 # hard fail (so CI never silently skips or same-versions). Depends on `nix`
 # so the current flake is already warm; the previous-ref build is additional.

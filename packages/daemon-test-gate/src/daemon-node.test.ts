@@ -152,7 +152,7 @@ test("e2e `test` keeps the janitor on EXIT after the suite-lock acquire (#2178)"
 
 test("e2e `test` assigns lock= only after mkdir owns the suite lock", () => {
   // cleanup() rms `$lock` whenever it is non-empty. Assigning the suite
-  // path before mkdir succeeds means a waiter killed on `sleep 15` deletes
+  // path before mkdir succeeds means a waiter killed while sleeping deletes
   // a live peer's lock. The wait loop must use a different name; `lock=`
   // of the path is allowed only after mkdir.
   const body = recipeBody(ROOT, "test");
@@ -175,7 +175,7 @@ test("e2e `test` assigns lock= only after mkdir owns the suite lock", () => {
 
 test("create sites import the janitor's leftover prefixes (#2178)", () => {
   const dial = readFileSync(
-    join(REPO_ROOT, "packages", "padi", "src", "dial.test.ts"),
+    join(REPO_ROOT, "packages", "padi", "src", "dial.testlib.ts"),
     "utf8",
   );
   expect(
