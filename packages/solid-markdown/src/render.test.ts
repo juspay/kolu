@@ -471,13 +471,53 @@ describe("mermaidSources — only finished blocks are diagrams", () => {
       expect(texts).toEqual(sources);
     }
   });
+});
 
-  it("leaves footnotes intact in the next render of the same document", () => {
-    const md = "Claim.[^1]\n\n```mermaid\ngraph LR\n```\n\n[^1]: Source.";
-    const before = html(md);
-    mermaidSources(md);
-    expect(html(md)).toBe(before);
-    expect(before).toContain("Source.");
+describe("a pass that only reads a text's structure — it changes no drawing", () => {
+  /** The block options each `<Markdown variant>` renders with: two parsers. */
+  const preview = { breaks: false, rawHtml: true, frontMatter: true } as const;
+  const compact = { breaks: true, rawHtml: false, frontMatter: false } as const;
+  /** The number each footnote reference shows, in reading order. */
+  const references = (out: string): string[] =>
+    [...out.matchAll(/aria-describedby="footnote-label">(\d+)</g)].map(
+      (match) => match[1] ?? "",
+    );
+  /** Two cited notes and a finished diagram block. */
+  const cited =
+    "One.[^a] Two.[^b]\n\n```mermaid\ngraph LR\n```\n\n[^a]: First.\n[^b]: Second.";
+
+  for (const [variant, opts] of [
+    ["the document preview", preview],
+    ["a compact slot", compact],
+  ] as const) {
+    it(`numbers footnotes the same before and after the diagram blocks are listed, in ${variant}`, () => {
+      const before = renderMarkdownToRawHtml(cited, opts);
+      expect(mermaidSources(cited)).toEqual(["graph LR"]);
+      const after = renderMarkdownToRawHtml(cited, opts);
+      expect(references(after)).toEqual(["1", "2"]);
+      expect(after).toBe(before);
+    });
+
+    it(`numbers footnotes from 1 however often the diagram blocks were listed, in ${variant}`, () => {
+      for (let pass = 0; pass < 3; pass++) mermaidSources(cited);
+      expect(references(renderMarkdownToRawHtml(cited, opts))).toEqual([
+        "1",
+        "2",
+      ]);
+    });
+  }
+
+  it("leaves a file preview's footnotes alone while a chat reply streams a table", () => {
+    const file = "see[^1]\n\n[^1]: note";
+    const first = renderMarkdownToRawHtml(file, preview);
+    expect(references(first)).toEqual(["1"]);
+    // A reply still arriving, ending in a table row: the row is held back,
+    // which is decided by reading the text's blocks.
+    renderMarkdownToRawHtml(`${file}\n\n| a | b |`, {
+      ...compact,
+      streaming: true,
+    });
+    expect(renderMarkdownToRawHtml(file, preview)).toBe(first);
   });
 });
 

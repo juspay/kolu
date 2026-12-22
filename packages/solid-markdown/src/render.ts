@@ -68,8 +68,15 @@ export type RenderOptions = {
 // The fixed GFM extension stack — constant across every instance. These are
 // GitHub-Flavored extensions the base parser dropped: stable heading ids (so
 // in-page anchors + footnote back-refs have landing targets), footnotes, and
-// `> [!NOTE]`-style alerts. The plugins reset their slug/counter state per
-// parse, so the cached instance is safe to reuse across documents.
+// `> [!NOTE]`-style alerts.
+//
+// WHAT THEY KEEP BETWEEN CALLS. The heading plugin starts its slugs again at
+// every parse. The footnote plugin starts a document's notes again at every
+// lex, but it COUNTS REFERENCES ON THE PARSER and returns to zero only when a
+// reference is rendered: a call that lexes a reference and renders none
+// leaves the count up for the next call on that parser. So a parser that
+// renders is only ever asked to render (`instance`), and a pass that renders
+// nothing has a parser of its own (`lexBlocks`).
 function useGfmExtensions(inst: Marked): void {
   inst.use(gfmHeadingId());
   inst.use(markedFootnote());
@@ -372,10 +379,12 @@ function rewriteFootnotes(html: string): string {
   );
 }
 
-// The soft-break setting and the raw-HTML toggle are the axes that vary the
-// parser, so cache one configured instance per (breaks, rawHtml). Rendering is
-// synchronous, so a shared instance is safe; the cache just avoids rebuilding
-// the renderer on every call.
+// THE PARSERS THAT RENDER. The soft-break setting and the raw-HTML toggle are
+// the axes that vary the parser, so one configured instance is kept per
+// (breaks, rawHtml) rather than rebuilt on every call; rendering is
+// synchronous, so sharing one is safe. Every call on one of these is a whole
+// parse, lex through render — never a lex alone (`useGfmExtensions` says
+// why; `lexBlocks` has its own).
 const INSTANCES = new Map<string, Marked>();
 function instance(breaks: boolean, rawHtml: boolean): Marked {
   const key = `${breaks}:${rawHtml}`;
@@ -478,18 +487,28 @@ function isFinishedFence(token: Tokens.Code): boolean {
   );
 }
 
-/** The document's top-level block tokens, lexed with the package's own parser,
- *  with `visit` called on every token, nested ones included. Block structure
- *  does not depend on the `breaks` / `rawHtml` switches the instances differ
- *  by, so one instance serves every variant. The extensions' own token walk
- *  runs in the same pass, exactly as `parse` runs it: `marked-footnote` resets
- *  its per-document state there, and a lex without that reset would break
- *  footnotes in the next render on this instance. */
+/** THE PARSER THAT ONLY READS — built once, by the same `buildMarked` every
+ *  rendering parser is built by (one grammar), kept out of `INSTANCES`, and
+ *  never asked to render. A pass over a text's structure draws nothing, so it
+ *  must not be able to change what the next drawing says; the footnote plugin
+ *  counts references on the parser it is given (`useGfmExtensions`), and on
+ *  this one that count is read by nobody. */
+let structureReader: Marked | undefined;
+
+/** The document's top-level block tokens, lexed with the package's own
+ *  grammar on the parser that only reads ({@link structureReader}), with
+ *  `visit` called on every token, nested ones included. Block structure does
+ *  not depend on the `breaks` / `rawHtml` switches the rendering parsers
+ *  differ by, so one reader serves every variant. The extensions' own token
+ *  walk runs in the same pass, exactly as `parse` runs it: the footnote
+ *  plugin ends a document's notes there, and without it the next lex of a
+ *  reference on this parser throws. */
 function lexBlocks(
   markdown: string,
   visit?: (token: Token) => void,
 ): TokensList {
-  const inst = instance(false, true);
+  structureReader ??= buildMarked(false, true);
+  const inst = structureReader;
   const tokens = inst.lexer(markdown);
   const extensionWalk = inst.defaults.walkTokens;
   inst.walkTokens(tokens, (token) => {
