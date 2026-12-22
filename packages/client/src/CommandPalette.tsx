@@ -22,7 +22,6 @@ import {
   createMemo,
   createSignal,
   For,
-  onCleanup,
   Show,
   untrack,
 } from "solid-js";
@@ -41,11 +40,8 @@ import {
 } from "./palette/highlightMatch";
 import { identityPrimary } from "./palette/identityPrimary";
 import PaletteRow, { type PaletteRowMeta } from "./palette/PaletteRow";
-import {
-  createPaletteWindow,
-  PALETTE_LIST_PAD_PX,
-  type PaletteWindow,
-} from "./palette/paletteWindow";
+import { PaletteWindowEntry } from "./palette/PaletteWindowEntry";
+import { createPaletteWindow } from "./palette/paletteWindow";
 import { notePointerMove, type PointerPos } from "./palette/pointerHoverGate";
 import {
   type CurrentSelection,
@@ -432,17 +428,6 @@ function resolveChildren(cmd: PaletteGroup | PaletteValueInput): PaletteItem[] {
 
 /** Ctrl+key → normalized key for readline-style navigation. */
 const CTRL_KEY_MAP: Record<string, string> = { n: "ArrowDown", p: "ArrowUp" };
-
-/** The listbox's box for a window: as tall as the whole list with the list's
- *  breathing room at both ends, and padded down to where the window's first
- *  entry belongs. A pure function of the window, so the binding reads it
- *  once. */
-const listSpace = (
-  view: PaletteWindow<unknown>,
-): { height: string; "padding-top": string } => ({
-  height: `${view.height + 2 * PALETTE_LIST_PAD_PX}px`,
-  "padding-top": `${view.top + PALETTE_LIST_PAD_PX}px`,
-});
 
 const CommandPalette: Component<{
   commands: Accessor<PaletteItem[]>;
@@ -1085,18 +1070,6 @@ const CommandPalette: Component<{
     orEmpty(keyDisplayEntries(displayed())),
   );
 
-  /** THE LIST AS A WINDOW (`palette/paletteWindow.ts`): only the entries near
-   *  the view are built. Everything that asks about the list as a whole — the
-   *  highlight, the counts, the keys — asks `keyedDisplay` or `filtered`;
-   *  the `<For>` below is the one reader of the window's entries. */
-  const listWindow = createPaletteWindow({
-    entries: keyedDisplay,
-    scroller: listEl,
-  });
-  /** The place in the whole list of the window's first entry — its own
-   *  value, so a built entry hears of a window that MOVED and not of one that
-   *  only grew taller as its neighbours were measured. */
-  const windowStart = createMemo(() => listWindow.view().firstIndex);
   /** Where each ROW sits in the display list, by its index among the rows:
    *  headers take places too, so a row's index is not its place. Gated by
    *  member: a refresh rebuilds the list with every row where it was. */
@@ -1541,68 +1514,22 @@ const CommandPalette: Component<{
   const highlightPlace = createMemo(
     (): number | undefined => rowPlaces()[effectiveIndex()],
   );
-  // Bring the highlighted row into view, by its PLACE — not by finding its
-  // element, because a row far from the view has none: it is built once the
-  // view reaches it. The compute reads where the row is and how tall (the
-  // window's own arithmetic), and the effect moves the view by the nearest
-  // edge, which is what `scrollIntoView({ block: "nearest" })` did for a row
-  // that existed.
-  //
-  // WHAT THE LAST RUN LEFT: the place it brought into view, and where it left
-  // the view. A row's offset is re-worked as the entries above it are
-  // measured, which re-runs this for the SAME place; that follows the row
-  // only while the view is still where this effect left it. Once the user has
-  // scrolled away from the highlight, nothing here pulls them back until the
-  // highlight itself moves.
-  //
-  // The window hears of the move the way it hears of any scroll: the browser
-  // reports a changed `scrollTop` with a `scroll` event ahead of the frame
-  // that shows it, so the row the view was brought to is built in that frame.
-  //
-  // The view's height is the MEASURED one, and a view not yet measured is not
-  // scrolled at all: on the open's own update the list has no size yet, and
-  // "is the row in view" has no answer until it does. The size arriving
-  // re-runs this, which is what lands an open whose default row is far down
-  // the list.
-  let placed: { place: number; scrollTop: number } | undefined;
-  createEffect(
-    () => {
-      const el = listEl();
-      const place = highlightPlace();
-      const viewHeight = listWindow.viewHeight();
-      if (
-        !props.open ||
-        el === undefined ||
-        place === undefined ||
-        viewHeight === 0
-      )
-        return undefined;
-      return {
-        el,
-        place,
-        viewHeight,
-        top: listWindow.offsetOf(place),
-        height: listWindow.heightOf(place),
-      };
-    },
-    (row) => {
-      if (row === undefined) {
-        placed = undefined;
-        return;
-      }
-      const { el } = row;
-      if (placed?.place === row.place && placed.scrollTop !== el.scrollTop)
-        return;
-      // The row with the list's breathing room on both sides of it.
-      const bottom = row.top + row.height + 2 * PALETTE_LIST_PAD_PX;
-      const viewTop = el.scrollTop;
-      if (row.top < viewTop) el.scrollTop = row.top;
-      else if (bottom > viewTop + row.viewHeight)
-        el.scrollTop = bottom - row.viewHeight;
-      placed = { place: row.place, scrollTop: el.scrollTop };
-    },
-    { name: "paletteHighlightScroll" },
-  );
+  /** THE LIST AS A WINDOW (`palette/paletteWindow.ts`): only the entries near
+   *  the view are built, and the highlighted row is kept in view. Everything
+   *  that asks about the list as a whole (the highlight, the counts, the
+   *  keys) asks `keyedDisplay` or `filtered`; the `<For>` below is the one
+   *  reader of the window's entries. */
+  const listWindow = createPaletteWindow({
+    entries: keyedDisplay,
+    key: (keyed) => keyed.key,
+    scroller: listEl,
+    // A shut palette keeps no row in view: nobody is looking at its list.
+    inView: () => (props.open ? highlightPlace() : undefined),
+  });
+  /** The place in the whole list of the window's first entry. Its own value,
+   *  so a built entry hears of a window that MOVED and not of one whose
+   *  entries changed around it. */
+  const windowStart = createMemo(() => listWindow.view().firstIndex);
 
   return (
     <ModalDialog
@@ -1713,9 +1640,6 @@ const CommandPalette: Component<{
         <div
           ref={(el) => {
             setListEl(el);
-            el.addEventListener("scroll", listWindow.onScroll, {
-              passive: true,
-            });
             // mousemove is incidental UI state, not a real interactive event
             // on this scroll container — attach via addEventListener so the
             // div stays a plain layout element (Biome's
@@ -1758,7 +1682,7 @@ const CommandPalette: Component<{
             <div
               class="px-1.5 box-border"
               role="listbox"
-              style={listSpace(listWindow.view())}
+              style={listWindow.box()}
             >
               {/* A refresh between mouse-down and mouse-up must not remove
                   the node that owns the pending click. Key by logical identity;
@@ -1769,23 +1693,11 @@ const CommandPalette: Component<{
               >
                 {(keyed, at) => {
                   const entry = () => keyed().entry;
-                  // This entry's place in the WHOLE list. It is what the
-                  // entry is measured under and what "the first one" means:
-                  // the first built entry is the first child of the listbox
-                  // wherever the window is.
-                  const place = createMemo(() => windowStart() + at());
-                  // The element this entry is measured by, reported under
-                  // its place — again when the place changes, since a height
-                  // is kept per place.
-                  let box!: HTMLDivElement;
-                  createEffect(
-                    place,
-                    (index) => {
-                      listWindow.measure(box, index);
-                    },
-                    { name: "paletteEntryMeasure" },
-                  );
-                  onCleanup(() => listWindow.unmeasure(box));
+                  // This entry's place in the WHOLE list, which is what
+                  // "the first one" means: the first built entry is the first
+                  // child of the listbox wherever the window is. A plain
+                  // function: a header's padding is its one reader.
+                  const place = (): number => windowStart() + at();
                   // Each narrowing is a GATE: `keyedDisplay()` republishes a
                   // fresh entry object for every refresh, so without
                   // `sameDisplayEntry` an unchanged header would re-run every
@@ -1812,10 +1724,10 @@ const CommandPalette: Component<{
                     { equals: sameDisplayEntry },
                   );
                   return (
-                    // `flow-root`, so the box is as tall as what it holds
-                    // whatever margins that has; `presentation`, so the
-                    // listbox still owns its options.
-                    <div ref={box} role="presentation" class="flow-root">
+                    <PaletteWindowEntry
+                      window={listWindow.entries}
+                      entryKey={keyed().key}
+                    >
                       <Show when={header()}>
                         {(header) => (
                           <div
@@ -1907,7 +1819,7 @@ const CommandPalette: Component<{
                           );
                         }}
                       </Show>
-                    </div>
+                    </PaletteWindowEntry>
                   );
                 }}
               </For>

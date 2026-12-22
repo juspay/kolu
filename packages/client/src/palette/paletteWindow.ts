@@ -1,134 +1,272 @@
-/** THE PALETTE'S LIST, AS A WINDOW — the rows near the view are built, and the
+/** THE PALETTE'S LIST, AS A WINDOW: the rows near the view are built, and the
  *  rest are room in the scroll container.
  *
- *  A root search's first letter matches several hundred commands, and every
- *  match used to be a row in the DOM: one keystroke built them all in one
- *  update. The list is the same list — every match is still there to arrow to
- *  and to scroll to — but a row exists only while it is near the view.
+ *  A root search's first letter matches several hundred commands. The list
+ *  holds every match (each is there to arrow to and to scroll to), and a row
+ *  exists only while it is near the view.
  *
- *  `@solid-primitives/virtual` owns the arithmetic (which rows, at what
- *  offset, how tall the whole list is), in MEASURED mode: an entry is a
- *  section header, a host header or a row, and they are not one height, so
- *  each mounted entry reports its own and an entry not yet seen is assumed to
- *  be {@link PALETTE_ENTRY_ESTIMATE_PX} tall. This module is the palette's
- *  wiring of it: the scroll container's height, the two numbers below, and the
- *  window as ONE memo. */
+ *  THE COMPONENT SAYS THREE THINGS: the entries, the scroll container, and
+ *  the place to keep in view. It reads back two: what to build
+ *  ({@link PaletteWindow}) and the list's box ({@link PaletteListBox}).
+ *  Everything a windowed list has to know sits here: listening for a scroll,
+ *  the view's height, each built entry's height, where an entry sits, and
+ *  moving the view to one.
+ *
+ *  `@solid-primitives/virtual` owns the arithmetic (which entries, at what
+ *  offset, how tall the whole list is) over heights this module hands it. An
+ *  entry is a section header, a host header or a row, and they are not one
+ *  height: each built entry is measured, and one not yet seen is taken to be
+ *  {@link PALETTE_ENTRY_ESTIMATE_PX} tall. */
 
 import { sameMembers } from "@kolu/surface/solid";
-import { createResizeObserver } from "@solid-primitives/resize-observer";
+import { createEventListener } from "@solid-primitives/event-listener";
+import {
+  createResizeObserver,
+  makeResizeObserver,
+} from "@solid-primitives/resize-observer";
 import { createVirtualList } from "@solid-primitives/virtual";
-import { type Accessor, createMemo, createSignal } from "solid-js";
+import {
+  type Accessor,
+  createEffect,
+  createMemo,
+  createSignal,
+} from "solid-js";
 
 /** How tall an entry is taken to be until it has been measured: a command
  *  row (32.64px in the browser), which is what nearly every entry is. */
 export const PALETTE_ENTRY_ESTIMATE_PX = 33;
 
-/** HOW MANY ENTRIES ARE BUILT PAST EACH EDGE OF THE VIEW — and so how many
- *  the first frame after opening builds, when no size is known yet and the
- *  view is taken to be zero tall. The dialog is at most 40rem (640px) tall,
- *  of which the list gets 517px; the shortest entry is a section header,
- *  29.34px (23.34px for one that leads the list). So 24 entries are at least
- *  698px: taller than the whole dialog, and that first frame is never a list
- *  with a gap under it. */
-export const PALETTE_OVERSCAN = 24;
+/** HOW MANY ENTRIES ARE BUILT PAST EACH EDGE OF THE VIEW, for scrolling and
+ *  for nothing else. A browser may show a scrolled position a frame before
+ *  the page has heard of it, and one notch of a mouse wheel moves the view
+ *  about 100px, which is three rows: with four built past each edge, the
+ *  frame that shows the notch shows rows. An arrow key moves the highlight
+ *  one row, and that row is one of these. */
+export const PALETTE_SCROLL_AHEAD = 4;
 
 /** The list's own breathing room above its first entry and below its last,
- *  in px. One number, because the room is part of the scroll arithmetic: the
- *  window's spacer is padded by it and a highlighted row is brought into view
- *  with it showing. */
-export const PALETTE_LIST_PAD_PX = 4;
+ *  in px. It is part of the scroll arithmetic: the list's box is padded by
+ *  it, and a row is brought into view with it showing. */
+const PALETTE_LIST_PAD_PX = 4;
 
-/** What is built now, and where it sits in the whole list. */
+/** What is built now. */
 export interface PaletteWindow<T> {
   /** The entries to build, in list order. */
   readonly entries: readonly T[];
   /** The place in the whole list of `entries[0]`. */
   readonly firstIndex: number;
-  /** The distance from the top of the list to `entries[0]`, in px. */
-  readonly top: number;
-  /** The height of the whole list, built or not, in px. */
-  readonly height: number;
 }
 
-/** The same entries at the same place in a list of the same height. The
- *  library answers a fresh record, and a fresh slice, per ask — and it is
- *  asked on every scroll event, most of which move no entry in or out. */
+/** The listbox's box: as tall as the whole list with the list's breathing
+ *  room at both ends, and padded down to where the window's first entry
+ *  belongs. The built entries sit in normal flow under that padding, and the
+ *  rest is room. A type alias and not an interface, so it is a style object
+ *  to the element that takes it. */
+export type PaletteListBox = {
+  readonly height: string;
+  readonly "padding-top": string;
+};
+
+/** What a built entry's wrapper (`PaletteWindowEntry.tsx`) tells the window. */
+export interface PaletteWindowEntries {
+  /** The entry's element exists. `key` is asked when a size arrives, so it
+   *  may be a reactive read. */
+  readonly built: (el: Element, key: Accessor<string>) => void;
+  /** The element is gone. */
+  readonly gone: (el: Element) => void;
+}
+
+/** The same entries from the same place. A height arriving moves the list's
+ *  box and leaves this as it was, so a built entry hears of a window that
+ *  moved and not of a measurement. */
 const sameWindow = <T>(a: PaletteWindow<T>, b: PaletteWindow<T>): boolean =>
-  a.firstIndex === b.firstIndex &&
-  a.top === b.top &&
-  a.height === b.height &&
-  sameMembers(a.entries, b.entries);
+  a.firstIndex === b.firstIndex && sameMembers(a.entries, b.entries);
+
+const sameBox = (a: PaletteListBox, b: PaletteListBox): boolean =>
+  a.height === b.height && a["padding-top"] === b["padding-top"];
 
 export function createPaletteWindow<T>(input: {
   /** The whole list. */
   entries: Accessor<readonly T[]>;
+  /** What an entry is called for as long as it is the same entry: its height
+   *  is kept under this, so a list that reorders keeps what it measured. */
+  key: (entry: T) => string;
   /** The scroll container, once it exists. */
   scroller: Accessor<HTMLElement | undefined>;
+  /** The place in the whole list to keep in view, or `undefined` for none
+   *  (no highlight, or a list nobody is looking at). */
+  inView: Accessor<number | undefined>;
 }): {
-  /** The window, as one value: read it once per compute. */
+  /** What to build, as one value: read it once per compute. */
   readonly view: Accessor<PaletteWindow<T>>;
-  /** How tall the scroll container is, in px; 0 until it has been measured
-   *  (and while the palette is shut, when it is not laid out). */
-  readonly viewHeight: Accessor<number>;
-  /** The scroll container's `scroll` listener: the caller attaches it. */
-  readonly onScroll: (event: Event) => void;
-  /** The distance from the top of the list to the entry at `index`, in px. */
-  readonly offsetOf: (index: number) => number;
-  /** The height of the entry at `index`: measured if it has been, else the
-   *  estimate. */
-  readonly heightOf: (index: number) => number;
-  /** Report a mounted entry's element, under its place in the list. Call it
-   *  again when the place changes. */
-  readonly measure: (el: Element, index: number) => void;
-  /** The element is gone. */
-  readonly unmeasure: (el: Element) => void;
+  /** The listbox's box. */
+  readonly box: Accessor<PaletteListBox>;
+  /** For `PaletteWindowEntry`, which wraps each built entry. */
+  readonly entries: PaletteWindowEntries;
 } {
-  // No size yet reads as a view zero tall: the overscan alone is built.
+  // THE VIEW'S HEIGHT is the scroll container's, as last laid out. A
+  // container that is not laid out (the palette is shut) reports no height,
+  // and the last one stands: reopening runs the window once, on the height
+  // the list had.
   //
-  // The height arrives in the observer's own callback. `createElementSize`
-  // from the same package would be the shorter spelling, but it measures the
-  // element in an effect once the element exists and writes the size from
-  // there: the window, which reads that size, then runs once without it and
-  // once with it in one update (Solid's `EFFECT_RELAY_TEAR`).
+  // ZERO UNTIL THE FIRST LAYOUT, so the first open of a page builds the
+  // entries past the edge alone and the rest when the height arrives, before
+  // the first frame is shown. The other choice was a height worked out from
+  // the dialog's own bound; that repeats the stylesheet's number here, and
+  // buys one run on one open per page load.
   const [viewHeight, setViewHeight] = createSignal(0);
-  // A BOX THAT CHANGES IS ASKED WHERE IT IS. The palette's content is not
-  // laid out while it is shut, and an element that loses its box loses its
-  // scroll position too — without a `scroll` event, and a browser may or may
-  // not give the position back when the box returns. So each time the box
-  // changes the container reports its position the way it reports a scroll,
-  // and the window never works from a position the element no longer has.
-  createResizeObserver(input.scroller, (rect, el) => {
-    setViewHeight(rect.height);
-    el.dispatchEvent(new Event("scroll"));
+
+  // EACH BUILT ENTRY'S HEIGHT, under its key, as the browser reports it after
+  // it has laid the entry out: nothing here asks for a layout. One count goes
+  // up when any height changed, and the arithmetic below reads that count.
+  const heights = new Map<string, number>();
+  const [measured, setMeasured] = createSignal(0);
+  const keyOf = new WeakMap<Element, Accessor<string>>();
+  const sizes = makeResizeObserver((records) => {
+    let changed = false;
+    for (const record of records) {
+      const key = keyOf.get(record.target)?.();
+      // An entry with no box (the palette is shut) reports no height.
+      const height =
+        record.borderBoxSize[0]?.blockSize ?? record.contentRect.height;
+      if (key === undefined || height === 0 || heights.get(key) === height)
+        continue;
+      heights.set(key, height);
+      changed = true;
+    }
+    if (changed) setMeasured((count) => count + 1);
   });
-  const [state, onScroll, list] = createVirtualList({
+  // A height is kept while its entry is in the list, built or not: the
+  // entries above the view are what the view's offset is made of.
+  createEffect(input.entries, (list) => {
+    const listed = new Set(list.map(input.key));
+    for (const key of heights.keys()) if (!listed.has(key)) heights.delete(key);
+  });
+
+  const [state, tell, list] = createVirtualList({
     items: input.entries,
     rootHeight: viewHeight,
-    estimatedRowHeight: PALETTE_ENTRY_ESTIMATE_PX,
-    overscanCount: PALETTE_OVERSCAN,
+    // An accessor of a height-by-place function: the library asks it once
+    // per pass, so the pass reads the list and the count once.
+    rowHeight: () => {
+      measured();
+      const entries = input.entries();
+      return (place: number): number => {
+        const entry = entries[place];
+        return (
+          (entry === undefined ? undefined : heights.get(input.key(entry))) ??
+          PALETTE_ENTRY_ESTIMATE_PX
+        );
+      };
+    },
+    overscanCount: PALETTE_SCROLL_AHEAD,
   });
+
+  // WHERE THE VIEW IS. The library keeps the position and learns it from a
+  // `scroll` listener, which reads the scroll container off the event; that
+  // listener is its only way in. A real scroll goes to it as it is. Where
+  // the position may have changed with no scroll (below), it is handed the
+  // container the same way, and nothing is dispatched.
+  const readPosition = (el: HTMLElement): void => {
+    const from: Pick<Event, "target"> = { target: el };
+    tell(from as Event);
+  };
+  createEventListener(input.scroller, "scroll", tell, { passive: true });
+  // A BOX THAT CHANGES IS ASKED WHERE IT IS. A container that loses its box
+  // loses its scroll position too, with no `scroll` event, and a browser may
+  // or may not give the position back when the box returns. So each time the
+  // box changes the position is read again, and the window never works from
+  // one the element no longer has.
+  createResizeObserver(input.scroller, (rect, el) => {
+    if (rect.height > 0) setViewHeight(rect.height);
+    readPosition(el);
+  });
+
   // The library's state accessor is a plain function that slices the list on
-  // every call: asked through ONE memo, it is one source to its readers, and
-  // gated, it tells them only of a window that moved.
+  // every call: asked through ONE memo, it is one source to the two below.
+  const now = createMemo(state, { name: "paletteWindowState" });
   const view = createMemo(
     (): PaletteWindow<T> => {
-      const now = state();
-      return {
-        entries: now.visibleItems,
-        firstIndex: now.firstIndex,
-        top: now.viewerTop,
-        height: now.containerHeight,
-      };
+      const { visibleItems, firstIndex } = now();
+      return { entries: visibleItems, firstIndex };
     },
     { name: "paletteWindow", equals: sameWindow },
   );
+  const box = createMemo(
+    (): PaletteListBox => {
+      const { containerHeight, viewerTop } = now();
+      return {
+        height: `${containerHeight + 2 * PALETTE_LIST_PAD_PX}px`,
+        "padding-top": `${viewerTop + PALETTE_LIST_PAD_PX}px`,
+      };
+    },
+    { name: "paletteListBox", equals: sameBox },
+  );
+
+  // BRING A PLACE INTO VIEW, by its place and not by finding its element: a
+  // row far from the view has none, and is built once the view reaches it.
+  // The compute reads where the entry is and how tall, and the effect moves
+  // the view by the nearest edge, as `scrollIntoView({ block: "nearest" })`
+  // does for an element.
+  //
+  // WHAT THE LAST RUN LEFT: the place it brought into view, and where it left
+  // the view. An entry's offset is re-worked as the entries above it are
+  // measured, which re-runs this for the SAME place; that follows the entry
+  // only while the view is still where this effect left it. Once the user has
+  // scrolled away, nothing here pulls them back until the place changes.
+  //
+  // The window hears of the move as it hears of any scroll: the browser
+  // reports a changed `scrollTop` with a `scroll` event ahead of the frame
+  // that shows it, so the entry the view was brought to is built in that
+  // frame.
+  //
+  // A view that has never been laid out is not scrolled: "is the entry in
+  // view" has no answer until there is a height, and the height arriving
+  // re-runs this.
+  let placed: { place: number; scrollTop: number } | undefined;
+  createEffect(
+    () => {
+      const el = input.scroller();
+      const place = input.inView();
+      const height = viewHeight();
+      if (el === undefined || place === undefined || height === 0)
+        return undefined;
+      return {
+        el,
+        place,
+        viewHeight: height,
+        top: list.getRowOffset(place),
+        height: list.getRowHeight(place),
+      };
+    },
+    (entry) => {
+      if (entry === undefined) {
+        placed = undefined;
+        return;
+      }
+      const { el } = entry;
+      if (placed?.place === entry.place && placed.scrollTop !== el.scrollTop)
+        return;
+      // The entry with the list's breathing room on both sides of it.
+      const bottom = entry.top + entry.height + 2 * PALETTE_LIST_PAD_PX;
+      const viewTop = el.scrollTop;
+      if (entry.top < viewTop) el.scrollTop = entry.top;
+      else if (bottom > viewTop + entry.viewHeight)
+        el.scrollTop = bottom - entry.viewHeight;
+      placed = { place: entry.place, scrollTop: el.scrollTop };
+    },
+    { name: "paletteHighlightScroll" },
+  );
+
   return {
     view,
-    viewHeight,
-    onScroll,
-    offsetOf: list.getRowOffset,
-    heightOf: list.getRowHeight,
-    measure: list.measureElement,
-    unmeasure: list.unmeasureElement,
+    box,
+    entries: {
+      built: (el, key) => {
+        keyOf.set(el, key);
+        sizes.observe(el);
+      },
+      gone: (el) => sizes.unobserve(el),
+    },
   };
 }

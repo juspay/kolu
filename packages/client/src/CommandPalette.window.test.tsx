@@ -26,7 +26,7 @@ import {
   deliverPaletteScroll,
   layOutPaletteList,
 } from "./palette/paletteListLayout.testlib";
-import { PALETTE_OVERSCAN } from "./palette/paletteWindow";
+import { PALETTE_SCROLL_AHEAD } from "./palette/paletteWindow";
 
 vi.mock("./settings/useTips", () => ({
   useTips: () => ({ peekAmbientTipText: () => "" }),
@@ -162,7 +162,7 @@ it("builds fewer than 60 of 300 matches, and each says where it is among all 300
   openAndType();
   const built = options();
   // More than the overscan alone: the list's height reached the window.
-  expect(built.length).toBeGreaterThan(PALETTE_OVERSCAN);
+  expect(built.length).toBeGreaterThan(PALETTE_SCROLL_AHEAD);
   expect(built.length).toBeLessThan(60);
   // The list starts at its top, and every option counts the whole list.
   expect(built[0]?.getAttribute("data-palette-name")).toBe(commandName(0));
