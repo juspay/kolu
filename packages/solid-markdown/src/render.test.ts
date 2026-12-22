@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { mermaidSources, renderMarkdownToRawHtml } from "./render";
+import { mermaidSources } from "./render";
 import { sanitizeHtml } from "./sanitize";
+// The package's own function, with every text it is given here also held to
+// the unit property when this file's tests are over (`units.testlib.ts`).
+import { renderMarkdownToRawHtml } from "./units.testlib";
 import { hasOwnScheme, safeHref } from "./url-policy";
 
 const html = (md: string, inline = false) =>

@@ -464,6 +464,123 @@ export function renderMarkdownToRawHtml(
   return meta + rewriteFootnotes(rewriteAlerts(inst.parse(shown) as string));
 }
 
+/** A block parse's raw HTML, cut where the parser joins its top-level tokens.
+ *
+ *  THIS IS `Marked.parse` TAKEN APART AT ITS LAST STEP, and nothing else about
+ *  it is different. `parse` runs, in this order: the `preprocess` hook (where
+ *  `marked-gfm-heading-id` starts its slug count again), the lexer, the
+ *  `processAllTokens` hook, the extensions' token walk (where
+ *  `marked-footnote` moves its list to the end and `marked-alert` turns a
+ *  quote into an alert), the parser, and the `postprocess` hook. The parser
+ *  is a loop that renders each top-level token and appends the result
+ *  (`Parser.parse`), and holds nothing from one token to the next: what a
+ *  document keeps across its tokens — the heading slugs, the footnote
+ *  numbers — lives in the extensions, and advances as each token is rendered.
+ *  So the same steps are run once, on the same instance, and the parser is
+ *  handed the tokens a group at a time in document order: every counter
+ *  advances exactly as it does in one whole parse, and the pieces joined are
+ *  the whole parse's output.
+ *
+ *  HOW THE TOKENS GROUP INTO UNITS:
+ *   - a `space` token (blank lines; it renders nothing) joins the unit before
+ *     it, or the first unit when it leads the document;
+ *   - consecutive top-level `text` tokens are one unit: they are one run of
+ *     text with no element between them;
+ *   - every other token is its own unit;
+ *   - a unit that renders nothing (a link definition, a footnote's own
+ *     definition) is not listed.
+ *
+ *  RAW HTML MAKES THE BODY ONE UNIT, where raw HTML is admitted
+ *  (`rawHtml`). That is a fact about the text, not about the renderer: a tag
+ *  can open in one block and close in another (`<details>`, a blank line, a
+ *  paragraph, a blank line, `</details>`), so no cut between blocks is known
+ *  to fall between elements. One `html` token at any depth — block or inline
+ *  — is enough. Where raw HTML is escaped to text it opens nothing, and the
+ *  document is cut as any other.
+ *
+ *  NO TOKEN OUTLIVES THIS CALL. The footnote plugin's notes token is one
+ *  object per parser, emptied at the next lex, so a token kept would change
+ *  under its holder: what a caller keeps of a unit is its HTML string. */
+function renderBlockUnits(
+  inst: Marked,
+  markdown: string,
+  rawHtml: boolean,
+): string[] {
+  const options = { ...inst.defaults };
+  const hooks = options.hooks;
+  if (hooks) {
+    hooks.options = options;
+    hooks.block = true;
+  }
+  const source = hooks ? (hooks.preprocess(markdown) as string) : markdown;
+  const lex = hooks ? hooks.provideLexer(true) : inst.Lexer.lex;
+  const lexed = lex(source, options);
+  const tokens = hooks ? hooks.processAllTokens(lexed) : lexed;
+  if (options.walkTokens) inst.walkTokens(tokens, options.walkTokens);
+  const parse = hooks ? hooks.provideParser(true) : inst.Parser.parse;
+  const render = (group: Token[]): string => {
+    const html = parse(group, options) as string;
+    return hooks ? (hooks.postprocess(html) as string) : html;
+  };
+
+  if (rawHtml) {
+    let holdsRawHtml = false;
+    inst.walkTokens(tokens, (token) => {
+      if (token.type === "html") holdsRawHtml = true;
+    });
+    if (holdsRawHtml) return [render(tokens)];
+  }
+
+  const groups: Token[][] = [];
+  // `space` tokens ahead of the first unit: they join it.
+  let leading: Token[] = [];
+  for (const token of tokens) {
+    const last = groups[groups.length - 1];
+    if (token.type === "space") {
+      if (last) last.push(token);
+      else leading.push(token);
+    } else if (
+      token.type === "text" &&
+      last?.[last.length - 1]?.type === "text"
+    ) {
+      last.push(token);
+    } else {
+      groups.push([...leading, token]);
+      leading = [];
+    }
+  }
+  return groups.map(render).filter((html) => html !== "");
+}
+
+/** Parse Markdown to raw (untrusted) HTML, as the UNITS the document is drawn
+ *  by: `renderMarkdownUnits(markdown, opts).join("")` is
+ *  `renderMarkdownToRawHtml(markdown, opts)` for every input, and each unit is
+ *  whole markup on its own, so a unit that did not change need not be
+ *  sanitized or drawn again. Sanitize each before inserting it.
+ *
+ *  A block parse's units are its top-level blocks ({@link renderBlockUnits}
+ *  says how they group, and when a body is one unit). The front-matter
+ *  table, when shown, is always a unit of its own and the first: it is this
+ *  module's own closed markup with every value escaped, so nothing in the
+ *  body — raw HTML included — can reach into it. An inline parse is one
+ *  unit. */
+export function renderMarkdownUnits(
+  markdown: string,
+  opts: RenderOptions,
+): readonly string[] {
+  const rawHtml = opts.rawHtml ?? true;
+  const inst = instance(opts.breaks ?? true, rawHtml);
+  if (opts.inline) return [inst.parseInline(markdown) as string];
+  const { yaml, body } = splitFrontMatter(markdown);
+  const meta =
+    (opts.frontMatter ?? true) && yaml !== null ? renderFrontMatter(yaml) : "";
+  const shown = opts.streaming ? withholdUnfinishedTable(body) : body;
+  const units = renderBlockUnits(inst, shown, rawHtml).map((html) =>
+    rewriteFootnotes(rewriteAlerts(html)),
+  );
+  return meta === "" ? units : [meta, ...units];
+}
+
 // A fence line: up to three spaces of indent, then a run of three or more
 // backticks or tildes. The closer allows only trailing spaces/tabs after it.
 const FENCE_OPENER_RE = /^ {0,3}(`{3,}|~{3,})/;

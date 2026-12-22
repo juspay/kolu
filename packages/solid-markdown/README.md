@@ -15,7 +15,7 @@ for a `<figure>` holding a light and a dark `<img>`.
 | Entry | What it holds |
 | --- | --- |
 | `.` | `Markdown`, `MarkdownVariant`, `bindMarkdownLinks`, `decorateInlineCode`, `InlineCodeAction`, `resolveWikilink`, `WikilinkResolution`. |
-| `./render` | `renderMarkdownToRawHtml`, `splitFrontMatter`, `mermaidSources`, `DIAGRAM_LANG`, `RenderOptions`. Output is untrusted HTML. |
+| `./render` | `renderMarkdownToRawHtml`, `renderMarkdownUnits` (the same HTML, cut into the units a document is drawn by), `splitFrontMatter`, `mermaidSources`, `DIAGRAM_LANG`, `RenderOptions`. Output is untrusted HTML. |
 | `./url-policy` | `safeHref`, `isLoadableImage`, and a re-export of `hasOwnScheme`. |
 | `./markdown.css` | The stylesheet, scoped to `.kolu-md`. |
 
@@ -64,6 +64,16 @@ the text and the button. kolu's Conductor uses it to open a file it names.
 - Raw HTML from `./render` must pass through `sanitizeHtml` before it reaches
   the DOM. Keeping the parse layer DOM-free is what lets it be tested in plain
   Node, where DOMPurify and `window` are absent.
+- `renderMarkdownUnits` joined is `renderMarkdownToRawHtml`, and its units
+  sanitized one at a time and joined are that output sanitized whole.
+  `units.testlib.ts` holds every text the render and sanitize tests render to
+  both, cut at every line end, under each variant's options. A body that
+  holds raw HTML, where raw HTML is admitted, is one unit: a tag can open in
+  one block and close in another.
+- A pass that only reads a text's structure (`mermaidSources`, the check for
+  a table still arriving) lexes on a parser of its own, never on one that
+  renders. The footnote plugin counts references on the parser it is given
+  and returns to zero only when one is rendered.
 - Link and image policy live in the sanitize pass only. Markdown-minted tags and
   inline HTML tags converge there, so one decision covers both.
 - `rawHtml` is decided at the token level, not by the tag allowlist. A compact
@@ -100,6 +110,6 @@ the text and the button. kolu's Conductor uses it to open a file it names.
 - `LIMITATIONS.md` lists what the renderer does not support, such as maths and
   emoji shortcodes. Keep it in step when you add or drop a feature.
 
-Tests sit beside each stage: `render.test.ts`, `sanitize.test.ts`,
-`diagram.test.ts`, `url-policy.test.ts`, `wikilink.test.ts`,
-`highlight.test.ts` and `inlineCode.test.ts`.
+Tests sit beside each stage: `render.test.ts`, `units.test.ts`,
+`sanitize.test.ts`, `diagram.test.ts`, `url-policy.test.ts`,
+`wikilink.test.ts`, `highlight.test.ts` and `inlineCode.test.ts`.
