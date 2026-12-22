@@ -14,10 +14,9 @@
  *  arrangement (`codeSplit.ts`), and the visible file content, which is read
  *  through the view's query set. */
 
-import {
-  CODE_TAB_VIEW_ORDER,
-  type CodeTabView,
-  type RightPanelPerTerminalState,
+import type {
+  CodeTabView,
+  RightPanelPerTerminalState,
 } from "@kolu/padi-client/surface";
 import {
   type Browser,
@@ -161,11 +160,11 @@ export function codeHistoryVerbs(
  *  {@link CodeViewState.selectedFile} every home hands out.
  *
  *  `pick` is the home's own read of one mode's file: whose place it is, that
- *  place's record, the mode's leaf. As a plain function every ask walked that
- *  chain in the ASKER's scope, and Solid counts subscriptions, not distinct
- *  sources, so an asker held the chain once per ask. Here each mode's chain
- *  is walked in one scope, and an asker holds one subscription per mode it
- *  asks about, however often it asks. A change the mode's own file does not
+ *  place's record, the mode's leaf. A plain function would walk that chain
+ *  in the ASKER's scope on every ask, and Solid counts subscriptions, not
+ *  distinct sources, so an asker would hold the chain once per ask. Each
+ *  mode's chain is walked in one scope, and an asker holds one subscription
+ *  per mode it asks about, however often it asks. A change the mode's own file does not
  *  show — another mode's pick, the record being created around it — re-runs
  *  that scope and tells the asker nothing.
  *
@@ -175,13 +174,16 @@ export function createSelectedFiles(
   name: string,
   pick: (mode: CodeTabView) => string | null,
 ): CodeViewState["selectedFile"] {
-  const byMode = new Map(
-    CODE_TAB_VIEW_ORDER.map((mode) => [
-      mode,
-      createMemo(() => pick(mode), { name: `${name}.${mode}` }),
-    ]),
-  );
-  return (mode) => byMode.get(mode)?.() ?? null;
+  const of = (mode: CodeTabView): Accessor<string | null> =>
+    createMemo(() => pick(mode), { name: `${name}.${mode}` });
+  // Total by type: a mode added to `CodeTabView` does not compile until it
+  // has its memo here, so an ask cannot miss.
+  const byMode: Record<CodeTabView, Accessor<string | null>> = {
+    local: of("local"),
+    branch: of("branch"),
+    browse: of("browse"),
+  };
+  return (mode) => byMode[mode]();
 }
 
 /** The file selected in each mode, as every home stores it. */

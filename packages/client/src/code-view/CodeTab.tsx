@@ -962,11 +962,11 @@ const CodeTab: Component<{
    *
    *  WHOSE VIEW THIS IS, IS NOT PART OF IT. The list is a fact about the
    *  repository and the mode; the owner it may be trusted for is
-   *  {@link inventoryStamp}'s, a value of its own. Minted together, a focus
-   *  move between two panes of one repository — a new owner, the same root
-   *  and mode — merged the whole listing again, had the search projection
-   *  compare it path by path, and rebuilt the shadow sheet, for a list that
-   *  had not changed.
+   *  {@link inventoryStamp}'s, a value of its own. Were the two one value, a
+   *  focus move between two panes of one repository (a new owner, the same
+   *  root and mode) would merge the whole listing again, have the search
+   *  projection compare it path by path, and rebuild the shadow sheet, for a
+   *  list that had not changed.
    *
    *  EACH SOURCE IS READ AT ONE PLACE PER RUN — the mode, and each
    *  listing with its readiness. Solid counts subscriptions, not distinct

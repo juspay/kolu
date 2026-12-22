@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 /** THE PALETTE BUILDS THE ROWS NEAR THE VIEW, AND THE LIST IS STILL THE LIST.
  *
- *  A root search's first letter matches several hundred commands. Every match
- *  used to be a row in the DOM; now a row exists only while it is near the
- *  view (`palette/paletteWindow.ts`). What must not change is what a user can
- *  do with the list: arrow to any row, see it when they get there, press it,
- *  and have a press survive the list moving under it.
+ *  A root search's first letter matches several hundred commands, and a row
+ *  exists only while it is near the view (`palette/paletteWindow.ts`). What
+ *  a user can do with the list is the same as if every row existed: arrow to
+ *  any row, see it when they get there, press it, and have a press survive
+ *  the list moving under it.
  *
  *  The real row component is used, so "selected" and "position" are read off
  *  the option the way a screen reader reads them. */

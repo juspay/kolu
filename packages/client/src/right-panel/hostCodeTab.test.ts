@@ -661,11 +661,11 @@ OBSERVE.records.subscribe("rerun", (event) => {
   rerunsOf.set(event.nodeName, (rerunsOf.get(event.nodeName) ?? 0) + 1);
 });
 
-// A WINDOW IS ONE VALUE. A reader that needs what a window answers and
-// whether it has answered used to read the window at two places, and each
-// place walked the active set and then the query: Solid counts subscriptions,
-// so once another reader had subscribed in between, the next run left it
-// holding each of them twice.
+// A WINDOW IS ONE VALUE. A reader needs what a window answers and whether it
+// has answered. Asked for as two functions, each would walk the active set
+// and then the query in the reader's scope: Solid counts subscriptions, so
+// once another reader has subscribed in between, the next run leaves the
+// reader holding each of them twice.
 it("is one subscription to a reader of a window's value and its readiness", async () => {
   switchTo(HOST_A);
   await settle();
