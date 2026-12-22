@@ -15,13 +15,13 @@
 
 import type { CodeTabView } from "@kolu/padi-client/surface";
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
-import type { Subscription } from "@kolu/surface/solid";
 import type { TerminalId } from "kolu-common/surface";
-import { createSignal, flush } from "solid-js";
+import { type Accessor, createSignal, flush } from "solid-js";
 import { render } from "@solidjs/web";
 import { afterEach, expect, it, vi } from "vitest";
 import { Shown } from "../ui/shown";
 import type { BrowseFileContent, CodeQueries } from "./codeQueries";
+import type { QueryReading } from "./createPolledQuery";
 import type { CodeSubject } from "./codeSubject";
 import { codeOwner } from "./codeTabOpenController";
 import type { CodeViewState } from "./codeViewState";
@@ -101,28 +101,27 @@ import CodeTab from "./CodeTab";
 
 const ROOT = "/srv/code/kestrel/.worktrees/export";
 
-/** A settled read holding a fixed `value`. */
-const settled = <T,>(value: T | undefined): Subscription<T> =>
-  Object.assign(() => value, {
-    pending: () => false,
-    error: () => undefined,
-    complete: () => false,
-  });
+/** What a settled read answers with `value`. */
+const answered = <T,>(value: T | undefined): QueryReading<T> => ({
+  value,
+  pending: false,
+  error: undefined,
+  complete: false,
+});
 
-/** A settled read whose value a test re-emits. `Status | Listing` rather than
- *  a free type parameter: `createSignal`'s value overload excludes a function,
- *  which an unconstrained parameter cannot satisfy. */
+/** A settled read holding a fixed `value`. */
+const settled = <T,>(value: T | undefined): Accessor<QueryReading<T>> => {
+  const reading = answered(value);
+  return () => reading;
+};
+
+/** A settled read whose value a test re-emits: each re-emit is a fresh
+ *  reading around the fresh value, as a landing that moved a field is. */
 const feed = <T extends Status | Listing>(initial: T) => {
-  const [value, setValue] = createSignal<Status | Listing>(initial);
-  return [
-    Object.assign(() => value() as T, {
-      pending: () => false,
-      error: () => undefined,
-      complete: () => false,
-    }) as Subscription<T>,
-    // The updater form: the setter's value overload excludes a function too.
-    (next: T) => setValue(() => next),
-  ] as const;
+  const [reading, setReading] = createSignal<QueryReading<T>>(
+    answered(initial),
+  );
+  return [reading, (next: T) => setReading(() => answered(next))] as const;
 };
 
 type Listing = { repoRoot: string; paths: string[] };

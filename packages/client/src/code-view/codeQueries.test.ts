@@ -122,8 +122,8 @@ describe("a Code view's query set", () => {
         showsPick: () => true,
         onListing: () => {},
       });
-      void q.localStatus.pending();
-      void q.allPaths.pending();
+      void q.localStatus();
+      void q.allPaths();
       return dispose;
     });
     await settle();
@@ -181,11 +181,11 @@ describe("the browse file-content read follows the SHOWN pick", () => {
           onListing: () => {},
         });
         leases.lease(() => true, shownPick);
-        void q.fileContent.pending();
+        void q.fileContent();
         await settle();
         emitAll();
         await settle();
-        const landed = q.fileContent();
+        const landed = q.fileContent().value;
 
         // The tree stops showing the pick (it left the settled listing).
         setShownPick(null);
@@ -195,14 +195,14 @@ describe("the browse file-content read follows the SHOWN pick", () => {
         emitAll();
         await settle();
         const readsAfterPause = reads().length - readsAtPause;
-        const heldWhilePaused = q.fileContent();
+        const heldWhilePaused = q.fileContent().value;
 
         // It comes back: the held answer shows with no blank, and the
         // resumed pulse's first frame refreshes it with exactly one read.
         setShownPick("src/main.rs");
         await settle();
-        const valueOnResume = q.fileContent();
-        const pendingOnResume = q.fileContent.pending();
+        const valueOnResume = q.fileContent().value;
+        const pendingOnResume = q.fileContent().pending;
         const readsAtResume = reads().length;
         emitAll();
         await settle();

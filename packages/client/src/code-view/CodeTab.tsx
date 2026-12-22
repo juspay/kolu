@@ -43,7 +43,6 @@ import {
 import { attachBackForwardMouse } from "@kolu/solid-browser";
 import { FileTree, rowPathsCss } from "@kolu/solid-pierre";
 import { toError } from "@kolu/surface/run-stream";
-import type { Subscription } from "@kolu/surface/solid";
 import type { JSX } from "@solidjs/web";
 import { Effect } from "effect";
 import { encodeHostKey } from "kolu-common/hostKey";
@@ -447,7 +446,7 @@ const CodeTab: Component<{
    *  identical-content rewrite does not. With no terminal there is no URL to
    *  build; {@link browseError} says why. */
   const browseFile = createMemo((): FileWithSource | FileWithUrl | null => {
-    const content = fileContent();
+    const content = fileContent().value;
     const path = props.state.selectedFile("browse");
     if (content === undefined || path === null) return null;
     if (content.kind === "text")
@@ -466,12 +465,10 @@ const CodeTab: Component<{
   /** Why the selected file is not drawn: the read failed, or it is bytes only
    *  a terminal's route can fetch and the subject has none. */
   const browseError = createMemo((): Error | undefined => {
-    const failed = fileContent.error();
-    if (failed !== undefined) return failed;
+    const read = fileContent();
+    if (read.error !== undefined) return read.error;
     const path = props.state.selectedFile("browse");
-    return path !== null &&
-      fileContent()?.kind === "binary" &&
-      fileAt() === null
+    return path !== null && read.value?.kind === "binary" && fileAt() === null
       ? new Error(noTerminalToFetch(path))
       : undefined;
   });
@@ -570,25 +567,12 @@ const CodeTab: Component<{
   // is the view-keyed active read — entering Branch performs a fresh read, never a stale
   // error. The queries' INPUTS are the caller's (subject + state); this
   // component only READS their values and WRITES selection.
-  const status = () => activeStatus();
-  const statusError = () => activeStatus.error();
-  // Each listing the tree is built from, with its readiness, as ONE value:
-  // the inventory below reads each at one place.
-  const createQueryReading = <T,>(query: Subscription<T>, name: string) =>
-    createMemo(() => ({ value: query(), pending: query.pending() }), {
-      name,
-      equals: sameFields,
-    });
-  const trackedReading = createQueryReading(allPaths, "codeTab.trackedListing");
-  const ignoredReading = createQueryReading(
-    ignoredPaths,
-    "codeTab.ignoredListing",
-  );
-  const diskReading = createQueryReading(diskRootLevel, "codeTab.diskListing");
-  const statusReading = createQueryReading(
-    activeStatus,
-    "codeTab.activeStatus",
-  );
+  //
+  // EACH READ IS ONE VALUE — what it answers, whether it has answered, and
+  // the failure that answered instead (`createPolledQuery.ts`'s reading) — so
+  // a scope below asks a read once and takes the fields it needs.
+  const status = () => activeStatus().value;
+  const statusError = () => activeStatus().error;
 
   // RETIRE THE READS STILL IN FLIGHT when the REPO SLOT changes. That is all
   // this effect does: the slot-scoped STATE — the filename filter, the standing
@@ -887,9 +871,9 @@ const CodeTab: Component<{
    *  Adding a third source later changes this memo and nothing else.
    *
    *  The overlay's `pending` leg is gated on the toggle because an idle query
-   *  reports `pending` forever (`createPolledQuery`'s faces answer nothing and
-   *  stay pending while the input key is `null`) — with the toggle off it is
-   *  idle by design, not loading.
+   *  reports `pending` forever (`createPolledQuery`'s reading answers nothing
+   *  and stays pending while the input key is `null`) — with the toggle off it
+   *  is idle by design, not loading.
    *
    *  EACH SOURCE IS READ AT ONE PLACE PER RUN — the mode, the scope, and each
    *  listing with its readiness. Solid counts subscriptions, not distinct
@@ -910,7 +894,7 @@ const CodeTab: Component<{
     // so there is no overlay and no collapsed directory to expand. Built
     // through the type's own constructor so a new field can't be forgotten here.
     if (mode !== "browse") {
-      const changed = statusReading();
+      const changed = activeStatus();
       return {
         ...diffInventory(
           changed.value?.files.map((f) => f.path) ?? [],
@@ -947,7 +931,7 @@ const CodeTab: Component<{
     // overlap, readiness covers only the consulted sources) live in
     // `mergeBrowseInventory`, where a table test pins each one.
     if (readsFromDisk()) {
-      const rootLevel = diskReading();
+      const rootLevel = diskRootLevel();
       return {
         ...diskInventory(
           rootLevel.value?.paths,
@@ -957,8 +941,8 @@ const CodeTab: Component<{
         scope: stampOf(rootLevel.value, scope),
       };
     }
-    const tracked = trackedReading();
-    const ignored = ignoredReading();
+    const tracked = allPaths();
+    const ignored = ignoredPaths();
     const showIgnored = showIgnoredFiles();
     const inventory = mergeBrowseInventory(
       tracked.value?.paths,
@@ -1169,8 +1153,8 @@ const CodeTab: Component<{
       // Browse overlays both layers (local primary, branch fallback). Outside
       // browse, decoration comes straight off the active mode's `status` stream.
       if (view() === "browse") {
-        const local = localStatus()?.files ?? [];
-        const branch = branchStatus()?.files ?? [];
+        const local = localStatus().value?.files ?? [];
+        const branch = branchStatus().value?.files ?? [];
         return mergeGitStatusEntries(local, branch);
       }
       const s = status();
@@ -1297,9 +1281,9 @@ const CodeTab: Component<{
   });
 
   // The browse tree's own listing: git's, or the root level read from disk.
-  const browseListing = () => (readsFromDisk() ? diskRootLevel : allPaths);
+  const browseListing = () => (readsFromDisk() ? diskRootLevel : allPaths)();
   const treeError = (): Error | undefined =>
-    isDiffView() ? statusError() : browseListing().error();
+    isDiffView() ? statusError() : browseListing().error;
   // "Is there a tree to paint at all", which is the TRACKED authority's
   // question alone — deliberately not `treeInventory().pending`. The gitignored
   // overlay is additive decoration; waiting on it here would hold the whole
@@ -1307,7 +1291,7 @@ const CodeTab: Component<{
   // extra. The selection/resolution guards read the merged readiness because
   // they ask a different question: is this inventory complete enough to
   // conclude a path is absent.
-  const treeReady = () => (isDiffView() ? status() : browseListing()());
+  const treeReady = () => (isDiffView() ? status() : browseListing().value);
   // Branch base, read off the always-on `branchStatus` so it's correct in
   // any view (the scope switcher annotates the Branch segment even from
   // Local/Browse). `undefined` while pending; `null` once loaded with no
@@ -1316,7 +1300,7 @@ const CodeTab: Component<{
   // on the `branch` arm of the status union — this stream always requests
   // `mode: "branch"`, so the narrow is exhaustive, never a real "wrong arm".
   const branchBase = () => {
-    const s = branchStatus();
+    const s = branchStatus().value;
     return s?.mode === "branch" ? s.base : undefined;
   };
   const branchRef = (): string | null => branchBase()?.ref ?? null;
@@ -1330,8 +1314,8 @@ const CodeTab: Component<{
 
   // Change-count badges on the Local / Branch segments. `0` until the
   // always-on status streams land; the segment hides the pill at 0.
-  const localCount = (): number => localStatus()?.files.length ?? 0;
-  const branchCount = (): number => branchStatus()?.files.length ?? 0;
+  const localCount = (): number => localStatus().value?.files.length ?? 0;
+  const branchCount = (): number => branchStatus().value?.files.length ?? 0;
 
   // Scope catalog — attaches each view's label, tooltip, icon, change count,
   // and group divider to the canonical `CODE_TAB_VIEW_ORDER`. The order itself
@@ -1389,7 +1373,7 @@ const CodeTab: Component<{
    *  invisible. With this guard, the mutual exclusion lives in the data,
    *  so a Switch refactor can't silently flip the rendering. */
   const renamedDiff = createMemo(() => {
-    const d = diff();
+    const d = diff().value;
     if (!d) return undefined;
     if (d.binary) return undefined;
     if (d.hunks.length !== 0) return undefined;
@@ -1784,14 +1768,14 @@ const CodeTab: Component<{
                           </div>
                         }
                       >
-                        <Match when={diff.error()}>
+                        <Match when={diff().error}>
                           {(err) => (
                             <div class="px-2 py-1 text-danger">
                               Error: {err().message}
                             </div>
                           )}
                         </Match>
-                        <Match when={diff()?.binary && diff()}>
+                        <Match when={diff().value?.binary && diff().value}>
                           {(d) => (
                             <BinaryFileHint
                               fileName={d().newFileName ?? d().oldFileName}
@@ -1806,7 +1790,7 @@ const CodeTab: Component<{
                             </div>
                           )}
                         </Match>
-                        <Match when={diff()}>
+                        <Match when={diff().value}>
                           {(d) => (
                             // The comment capture surface is applied here at the
                             // seam — `BrowseDiffView` is a pure presenter, exactly

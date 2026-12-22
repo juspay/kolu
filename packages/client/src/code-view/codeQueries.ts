@@ -22,22 +22,18 @@
  *  the moment the tree stops showing that file. */
 
 import type { CodeTabView } from "@kolu/padi-client/surface";
-import type { Subscription } from "@kolu/surface/solid";
 import { Effect } from "effect";
 import type { HostKey } from "kolu-common/hostKey";
 import { isBinaryPreviewable } from "kolu-common/preview";
-import type {
-  GitDiffMode,
-  GitDiffOutput,
-  GitStatusOutput,
-} from "kolu-git/schemas";
-import { type Accessor, createSignal, onSettled } from "solid-js";
+import type { GitDiffOutput, GitStatusOutput } from "kolu-git/schemas";
+import { type Accessor, createMemo, createSignal, onSettled } from "solid-js";
 import { toast } from "solid-sonner";
 import {
   FILE_GONE,
   isDeclared,
   WORKTREE_BASE_BRANCH_MISSING,
 } from "../rpc/declaredErrors";
+import { sameFields } from "../sameItems";
 import { padiMap, padiRpcOf } from "../wire";
 import { diskInventory, mergeBrowseInventory } from "./browseInventory";
 import type { CodeLister } from "./codeLister";
@@ -83,19 +79,10 @@ export interface CodeListingLanding {
   answer: ScopedCodePaths;
 }
 
-type CodeQuery<T> = Subscription<T>;
-
-/** A query's one reading behind the four-face shape this set still hands
- *  out. */
-function facesOf<T>(
-  reading: Accessor<QueryReading<T>>,
-): Subscription<T> & { readonly complete: Accessor<boolean> } {
-  return Object.assign(() => reading().value, {
-    pending: () => reading().pending,
-    error: () => reading().error,
-    complete: () => reading().complete,
-  });
-}
+/** One read of the set: what it answers now, as one value
+ *  (`createPolledQuery.ts`). A reader asks once and takes the fields it
+ *  needs. */
+type CodeQuery<T> = Accessor<QueryReading<T>>;
 
 /** The reads a Code view is handed. */
 export interface CodeQueries {
@@ -208,7 +195,13 @@ export function buildCodeQueries(input: {
   onListing: (landing: CodeListingLanding) => void;
 }): Omit<CodeQueries, "lease" | "listings"> {
   const { subject, state, showsPick, onListing } = input;
-  const host = (): HostKey => subject().host;
+  // The host is one value: every query's key reads it beside its own input,
+  // which reads the subject too — as a function that was the subject read at
+  // two places in one key.
+  const host = createMemo((): HostKey => subject().host, {
+    name: "codeQueries.host",
+    equals: sameFields,
+  });
   const rpc = () => padiRpcOf(host());
   const streams = () => padiMap.entry(host()).streams;
 
@@ -225,9 +218,6 @@ export function buildCodeQueries(input: {
     return git.kind === "repo" && git.lister === by ? git.root : null;
   };
   const codeView = (): CodeTabView => state.codeMode();
-  const codeDiffMode = (): GitDiffMode | undefined =>
-    codeView() === "browse" ? undefined : (codeView() as GitDiffMode);
-  const codeSelectedPath = (): string | null => state.selectedFile(codeView());
 
   // The ownership authorities, injected once — `live` is the map's transport
   // liveness, `pulseHost` is the subject's host (a bare host change on the same
@@ -246,16 +236,14 @@ export function buildCodeQueries(input: {
       PolledQueryConfig<Input, { repoPath: string }, unknown, Result>,
       "live" | "pulseHost" | "active" | "pulseProc" | "pulseInput"
     > & { enabled?: () => boolean },
-  ): Subscription<Result> & { readonly complete: Accessor<boolean> } {
-    return facesOf(
-      createPolledQuery({
-        ...config,
-        ...authorities,
-        active: () => authorities.active() && (config.enabled?.() ?? true),
-        pulseProc: () => streams().subscribeRepoChange.unenrolled,
-        pulseInput: (i) => ({ repoPath: i.repoPath }),
-      }),
-    );
+  ): CodeQuery<Result> {
+    return createPolledQuery({
+      ...config,
+      ...authorities,
+      active: () => authorities.active() && (config.enabled?.() ?? true),
+      pulseProc: () => streams().subscribeRepoChange.unenrolled,
+      pulseInput: (i) => ({ repoPath: i.repoPath }),
+    });
   }
 
   // Always-on local status — feeds the Local badge/count and the browse-tree
@@ -286,14 +274,15 @@ export function buildCodeQueries(input: {
     },
   });
 
-  // Reuse the retained status reads; mode changes do not create a second query.
-  const selectedStatus = () =>
-    codeDiffMode() === "branch" ? branchStatus : localStatus;
-  const activeStatus = Object.assign(() => selectedStatus()(), {
-    pending: () => selectedStatus().pending(),
-    error: () => selectedStatus().error(),
-    complete: () => selectedStatus().complete(),
-  });
+  // Reuse the retained status reads; mode changes do not create a second
+  // query. ONE MEMO: the mode once, and the chosen query's reading once.
+  // Gated on the reading's fields, so a switch between two reads that both
+  // have nothing to report yet is no change.
+  const activeStatus = createMemo(
+    (): QueryReading<GitStatusOutput> =>
+      (codeView() === "branch" ? branchStatus : localStatus)(),
+    { name: "codeQueries.activeStatus", equals: sameFields },
+  );
 
   // "The browse tree is live" — spelled once, so the two listings that feed it
   // cannot drift into querying for different views (a new view mode added to one
@@ -388,12 +377,12 @@ export function buildCodeQueries(input: {
   const diff = repoQuery({
     input: () => {
       const p = rootListedBy("git");
-      const s = codeSelectedPath();
-      const m = codeDiffMode();
-      if (!p || !s || !m) return null;
-      const file = activeStatus()?.files.find((f) => f.path === s);
+      const mode = codeView();
+      const s = state.selectedFile(mode);
+      if (!p || !s || mode === "browse") return null;
+      const file = activeStatus().value?.files.find((f) => f.path === s);
       if (!file) return null;
-      return { repoPath: p, filePath: s, mode: m, oldPath: file.oldPath };
+      return { repoPath: p, filePath: s, mode, oldPath: file.oldPath };
     },
     query: (i) => rpc().git.getDiff(i),
     onError: (err) => toast.error(`Git diff stream: ${err.message}`),
@@ -424,58 +413,56 @@ export function buildCodeQueries(input: {
   // by the resumed pulse's first frame — no blank. And the gate stays OPEN in
   // the window between a delete and the listing that proves it, because the
   // view still shows the pick until its inventory says otherwise.
-  const fileContent = facesOf(
-    createPolledQuery<
-      { repoPath: string; filePath: string },
-      { repoPath: string; filePath: string },
-      unknown,
-      BrowseFileContent
-    >({
-      ...authorities,
-      active: () =>
-        authorities.active() &&
-        codeView() === "browse" &&
-        showsPick(state.selectedFile("browse")),
-      input: () => {
-        const p = shownRepoPath();
-        const s = state.selectedFile("browse");
-        return p && s ? { repoPath: p, filePath: s } : null;
-      },
-      pulseProc: () => streams().subscribeFileChange.unenrolled,
-      pulseInput: (i) => i,
-      query: (i) =>
-        isBinaryPreviewable(i.filePath)
-          ? rpc()
-              .fs.filePreviewTag({ repoPath: i.repoPath, filePath: i.filePath })
-              .pipe(
-                Effect.map(
-                  // Cache-bust by CONTENT hash, not mtime: a real change bumps the
-                  // tag (so the consumer's URL changes and the img/iframe reloads)
-                  // while an identical-content rewrite leaves it stable.
-                  (previewTag): BrowseFileContent => ({
-                    kind: "binary",
-                    previewTag,
-                  }),
-                ),
-              )
-          : rpc()
-              .fs.readFile({ repoPath: i.repoPath, filePath: i.filePath })
-              .pipe(
-                Effect.map(
-                  ({ content, truncated }): BrowseFileContent => ({
-                    kind: "text",
-                    content,
-                    truncated,
-                  }),
-                ),
+  const fileContent = createPolledQuery<
+    { repoPath: string; filePath: string },
+    { repoPath: string; filePath: string },
+    unknown,
+    BrowseFileContent
+  >({
+    ...authorities,
+    active: () =>
+      authorities.active() &&
+      codeView() === "browse" &&
+      showsPick(state.selectedFile("browse")),
+    input: () => {
+      const p = shownRepoPath();
+      const s = state.selectedFile("browse");
+      return p && s ? { repoPath: p, filePath: s } : null;
+    },
+    pulseProc: () => streams().subscribeFileChange.unenrolled,
+    pulseInput: (i) => i,
+    query: (i) =>
+      isBinaryPreviewable(i.filePath)
+        ? rpc()
+            .fs.filePreviewTag({ repoPath: i.repoPath, filePath: i.filePath })
+            .pipe(
+              Effect.map(
+                // Cache-bust by CONTENT hash, not mtime: a real change bumps the
+                // tag (so the consumer's URL changes and the img/iframe reloads)
+                // while an identical-content rewrite leaves it stable.
+                (previewTag): BrowseFileContent => ({
+                  kind: "binary",
+                  previewTag,
+                }),
               ),
-      onError: (err) => toast.error(`File content stream: ${err.message}`),
-      // Delete-while-viewing parity: a file removed under the open view fails
-      // with padi's declared `FileGone`; swallow it (keep the last content until
-      // the selection changes).
-      swallowError: (err) => isDeclared(err, FILE_GONE),
-    }),
-  );
+            )
+        : rpc()
+            .fs.readFile({ repoPath: i.repoPath, filePath: i.filePath })
+            .pipe(
+              Effect.map(
+                ({ content, truncated }): BrowseFileContent => ({
+                  kind: "text",
+                  content,
+                  truncated,
+                }),
+              ),
+            ),
+    onError: (err) => toast.error(`File content stream: ${err.message}`),
+    // Delete-while-viewing parity: a file removed under the open view fails
+    // with padi's declared `FileGone`; swallow it (keep the last content until
+    // the selection changes).
+    swallowError: (err) => isDeclared(err, FILE_GONE),
+  });
 
   return {
     localStatus,

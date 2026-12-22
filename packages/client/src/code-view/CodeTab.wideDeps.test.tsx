@@ -540,8 +540,8 @@ it("finds the picked file in a 400-row status to key the diff read", async () =>
 });
 
 /** A NEW READER OF WHAT THE INVENTORY READS, from outside the view and through
- *  the same public doors: the place's mode, each listing's value and its
- *  readiness, and the show-ignored preference. The app is full of these — the
+ *  the same public doors: the place's mode, each listing's reading, and the
+ *  show-ignored preference. The app is full of these — the
  *  mode buttons, the status badges, the tree's own decoration — and each one
  *  that subscribes after the inventory did becomes the newest subscriber of
  *  those sources. */
@@ -558,10 +558,8 @@ const newOutsideReader = (): void => {
             queries.ignoredPaths,
             queries.diskRootLevel,
             queries.activeStatus,
-          ]) {
+          ])
             listing();
-            listing.pending();
-          }
           showIgnoredFiles();
         },
         () => {},

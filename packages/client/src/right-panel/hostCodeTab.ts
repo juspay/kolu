@@ -10,9 +10,9 @@
  *  first activation, RETAINED across every switch-away (paused, value held),
  *  and DISPOSED only when the host leaves `padiMap.entries`. The Right panel
  *  hands its Code view {@link rightPanelCodeQueries} — WINDOWS over the shown
- *  host's set — so a switch-BACK, and a `canvasMode` round-trip that unmounts
- *  the Code tab, both find the value already there with no blank and no
- *  `pending` window.
+ *  host's set, one memo per read — so a switch-BACK, and a `canvasMode`
+ *  round-trip that unmounts the Code tab, both find the value already there
+ *  with no blank and no `pending` window.
  *
  *  ── WHY A PARALLEL OWNER, not a `HostScope` member ──────────────────────────
  *  The obvious home is a sibling member of `hostScope/hostScopes.ts` (beside
@@ -62,7 +62,7 @@ import type { HostKey } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
 import { type Accessor, createMemo } from "solid-js";
 import { createSharedRoot } from "../createSharedRoot";
-import { windowedSub } from "../hostScope/windowedSub.ts";
+import { sameFields } from "../sameItems";
 import { useTerminalStore } from "../terminal/useTerminalStore";
 import { activeHost, padiMap } from "../wire";
 import { repoLister } from "../code-view/codeLister";
@@ -73,6 +73,7 @@ import {
   createCodeListings,
 } from "../code-view/codeQueries";
 import type { CodeGit, CodeSubject } from "../code-view/codeSubject";
+import type { QueryReading } from "../code-view/createPolledQuery";
 import { type CodeOwner, codeOwner } from "../code-view/codeTabOpenController";
 import { useRightPanel } from "./useRightPanel";
 
@@ -158,56 +159,69 @@ const codeTabScopes = createSharedRoot(() =>
   ),
 );
 
-/** The ACTIVE host's retained set — `undefined` only during the removal race (the
- *  active host left the pool; `wire.ts`'s reconcile re-points `activeHost` a tick
- *  later). The windows below floor that gap. */
-const activeSet = () => codeTabScopes().active();
+/** One host's retained reads — a set without the panel-wide lease and
+ *  landing bus. */
+type HostCodeQueries = Omit<CodeQueries, "lease" | "listings">;
 
-/** The query set the Right panel hands its Code view: STABLE windows over the
- *  active host's retained set, each delegating to the active host's query so a
- *  switch-BACK reads the held value with no resubscribe. `windowedSub` floors the
- *  removal-race `undefined` (value → floor, pending → true, error passthrough). */
+/** WHAT A WINDOW ANSWERS WITH NO ACTIVE SET — the removal race (the active
+ *  host left the pool; `wire.ts`'s reconcile re-points `activeHost` a tick
+ *  later): nothing to report reads as before the first answer. One shared
+ *  constant, so every window in the gap answers the same object. */
+const NO_ACTIVE_SET: QueryReading<never> = {
+  value: undefined,
+  pending: true,
+  error: undefined,
+  complete: false,
+};
+
+/** THE WINDOWS, built once and app-lifetime, as the subject above is: one
+ *  memo per read, each reading the active set once and that set's reading
+ *  once. A window answers the active host's own reading, so a switch-BACK
+ *  reads the held value with no resubscribe, and a reader of a window holds
+ *  one subscription to it whatever it uses of the answer. Gated on the
+ *  reading's fields: two hosts that both have nothing to report yet answer
+ *  two objects that say the same thing, and a switch between them is no
+ *  change.
+ *
+ *  They used to be `windowedSub` faces — four functions per read, each
+ *  walking the active set and then the query in the READER's scope, so a
+ *  reader of a value and its readiness walked both twice. */
+const windows = createSharedRoot((): HostCodeQueries => {
+  const scopes = codeTabScopes();
+  const windowOf = <T>(
+    read: (set: HostCodeQueries) => Accessor<QueryReading<T>>,
+    name: string,
+  ): Accessor<QueryReading<T>> =>
+    createMemo(
+      (): QueryReading<T> => {
+        const set = scopes.active();
+        return set === undefined ? NO_ACTIVE_SET : read(set)();
+      },
+      { name: `rightPanelCode.${name}`, equals: sameFields },
+    );
+  return {
+    localStatus: windowOf((set) => set.localStatus, "localStatus"),
+    branchStatus: windowOf((set) => set.branchStatus, "branchStatus"),
+    activeStatus: windowOf((set) => set.activeStatus, "activeStatus"),
+    allPaths: windowOf((set) => set.allPaths, "allPaths"),
+    diskRootLevel: windowOf((set) => set.diskRootLevel, "diskRootLevel"),
+    ignoredPaths: windowOf((set) => set.ignoredPaths, "ignoredPaths"),
+    diff: windowOf((set) => set.diff, "diff"),
+    fileContent: windowOf((set) => set.fileContent, "fileContent"),
+  };
+});
+
+/** The query set the Right panel hands its Code view: the windows above,
+ *  behind the stable accessors a view takes once at mount. */
 export const rightPanelCodeQueries: CodeQueries = {
-  localStatus: windowedSub(
-    () => activeSet()?.localStatus,
-    (v) => v,
-    undefined,
-  ),
-  branchStatus: windowedSub(
-    () => activeSet()?.branchStatus,
-    (v) => v,
-    undefined,
-  ),
-  activeStatus: windowedSub(
-    () => activeSet()?.activeStatus,
-    (v) => v,
-    undefined,
-  ),
-  allPaths: windowedSub(
-    () => activeSet()?.allPaths,
-    (v) => v,
-    undefined,
-  ),
-  diskRootLevel: windowedSub(
-    () => activeSet()?.diskRootLevel,
-    (v) => v,
-    undefined,
-  ),
-  ignoredPaths: windowedSub(
-    () => activeSet()?.ignoredPaths,
-    (v) => v,
-    undefined,
-  ),
-  diff: windowedSub(
-    () => activeSet()?.diff,
-    (v) => v,
-    undefined,
-  ),
-  fileContent: windowedSub(
-    () => activeSet()?.fileContent,
-    (v) => v,
-    undefined,
-  ),
+  localStatus: () => windows().localStatus(),
+  branchStatus: () => windows().branchStatus(),
+  activeStatus: () => windows().activeStatus(),
+  allPaths: () => windows().allPaths(),
+  diskRootLevel: () => windows().diskRootLevel(),
+  ignoredPaths: () => windows().ignoredPaths(),
+  diff: () => windows().diff(),
+  fileContent: () => windows().fileContent(),
   lease: leases.lease,
   listings: listings.subscribe,
 };
