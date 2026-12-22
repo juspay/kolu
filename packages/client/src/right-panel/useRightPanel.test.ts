@@ -6,6 +6,7 @@ import {
   createRoot,
   createSignal,
   flush,
+  OBSERVE,
 } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -85,7 +86,9 @@ vi.mock("../wire", () => ({
 // live padi) must surface, not silently revert on reload — see `reportToServer`.
 vi.mock("solid-sonner", () => ({ toast: { error: h.toastError } }));
 
-// The two focus facts are SIGNALS, not plain fields: the panel's write verbs
+// The focus facts and the terminal's record are SIGNALS, not plain fields
+// (the real `getMetadata` is reactive too, and the pane's mode is a memo: a
+// plain field under a memo is a stale read). The panel's write verbs
 // are PLANS (`planSelectedFile`, `planNavigation`) that sample the focused
 // pane and its record where the plan is taken, and the faces beside them
 // (`selectedFile`, `canNavigateBack`) track it — a plain field would notify
@@ -102,6 +105,7 @@ vi.mock("../terminal/useTerminalStore", async () => {
   const [focusedId, setFocusedId] = createSignal<string | null | undefined>(
     undefined,
   );
+  const [metadata, setMetadata] = createSignal<typeof h.metadata>(undefined);
   Object.defineProperty(h, "activeId", {
     get: activeId,
     set: (value: string | null) => {
@@ -118,13 +122,21 @@ vi.mock("../terminal/useTerminalStore", async () => {
     },
     configurable: true,
   });
+  Object.defineProperty(h, "metadata", {
+    get: metadata,
+    set: (value: ReturnType<typeof metadata>) => {
+      setMetadata(() => value);
+      flush();
+    },
+    configurable: true,
+  });
   return {
     useTerminalStore: () => ({
       activeId,
       // Falls back to the active tile (= its main pane) unless a test focuses a
       // split — so every pre-split test keeps reading tile === pane.
       focusedTerminalId: () => focusedId() ?? activeId(),
-      getMetadata: () => h.metadata,
+      getMetadata: () => metadata(),
     }),
   };
 });
@@ -137,6 +149,18 @@ import type { RightPanelPerTerminalState } from "@kolu/padi-client/surface";
 import type { TerminalId } from "kolu-common/surface";
 import type { GitFact } from "@kolu/terminal-vocab/schema";
 import { useRightPanel } from "./useRightPanel";
+
+/** HOW WIDE A NAMED SCOPE STOOD AFTER ITS LAST RUN — `depCount` off the
+ *  engine's own `create` and `rerun` records: the number of SUBSCRIPTIONS it
+ *  holds, which is what Solid's wide-scope check counts. Subscribed at module
+ *  load, so no run is missed. */
+const widthOf = new Map<string, number>();
+if (OBSERVE === undefined)
+  throw new Error("this file needs Solid's development build");
+for (const record of ["create", "rerun"] as const)
+  OBSERVE.records.subscribe(record, (event) => {
+    widthOf.set(event.nodeName, event.depCount);
+  });
 
 beforeEach(() => {
   h.host = "host-A";
@@ -326,6 +350,80 @@ describe("useRightPanel — the panel follows the focused pane", () => {
     h.metadata = { git: { kind: "repo", info: { ...info, isBare: false } } };
     expect(rp.code.codeMode()).toBe("local");
     expect(rp.activeTab()).toEqual({ kind: "code", mode: "local" });
+  });
+
+  // THE PANE'S MODE IS ONE SOURCE TO WHOEVER READS IT. The mode is worked
+  // out from the focused pane's id, its slot, its record, its git fact and
+  // its stored mode. Worked out in the READER's scope, every ask walks that
+  // whole chain there, and a reader that asks at three places holds the chain
+  // three times over once anything else has subscribed in between — which is
+  // how the Code view's file inventory reached Solid's 200-subscription bar.
+  // As one memo, it is one subscription however often a reader asks.
+  it("costs its reader one subscription however often it asks, and still follows the pane", () => {
+    const tile = "pm-tile" as TerminalId;
+    const split = "pm-split" as TerminalId;
+    h.activeId = tile;
+    const rp = useRightPanel();
+    rp.showCode("local");
+    flush();
+    const [other, setOther] = createSignal(0);
+    let seen: string | undefined;
+    const dispose = createRoot((letGo) => {
+      const probe = createMemo(
+        () => {
+          rp.code.codeMode();
+          other();
+          rp.code.codeMode();
+          other();
+          return rp.code.codeMode();
+        },
+        { name: "paneModeProbe" },
+      );
+      createEffect(probe, (mode) => {
+        seen = mode;
+      });
+      return letGo;
+    });
+    flush();
+    // Two sources: the mode, and the signal read between the asks.
+    expect(widthOf.get("paneModeProbe")).toBe(2);
+    expect(seen).toBe("local");
+
+    // FOCUS MOVES to a pane with another stored mode, and back.
+    h.focusedId = split;
+    rp.showCode("branch");
+    flush();
+    expect(seen).toBe("branch");
+    h.focusedId = undefined;
+    expect(seen).toBe("local");
+
+    // THE FOCUSED PANE'S STORED MODE is written.
+    rp.code.setCodeMode("branch");
+    flush();
+    expect(seen).toBe("branch");
+
+    // ITS ROOT becomes one git cannot list, and a checkout again.
+    const info = {
+      repoRoot: "/srv/code/kestrel",
+      repoName: "kestrel",
+      worktreePath: "/srv/code/kestrel",
+      branch: "main",
+      isWorktree: false,
+      mainRepoRoot: "/srv/code/kestrel",
+      remoteUrl: null,
+    };
+    h.metadata = { git: { kind: "repo", info: { ...info, isBare: true } } };
+    expect(seen).toBe("browse");
+    h.metadata = { git: { kind: "repo", info: { ...info, isBare: false } } };
+    expect(seen).toBe("branch");
+
+    // Still two after every one of those re-runs, and with the reader woken
+    // by its other source as well.
+    setOther(1);
+    flush();
+    expect(widthOf.get("paneModeProbe")).toBe(2);
+    expect(takeSolidDiagnostics()).toEqual([]);
+    dispose();
   });
 
   it("a collapse targets the tile, never the focused split", () => {
