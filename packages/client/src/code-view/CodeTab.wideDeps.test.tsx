@@ -26,7 +26,13 @@ import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import type { GitChangeStatus } from "kolu-git/schemas";
 import type { TerminalId } from "kolu-common/surface";
 import { render } from "@solidjs/web";
-import { createSignal, flush } from "solid-js";
+import {
+  createEffect,
+  createRoot,
+  createSignal,
+  flush,
+  OBSERVE,
+} from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import { Shown } from "../ui/shown";
 import type { CodeQueries } from "./codeQueries";
@@ -178,7 +184,7 @@ vi.mock("solid-sonner", () => ({
 
 import CodeTab from "./CodeTab";
 import { buildCodeQueries, createCodeListings } from "./codeQueries";
-import { setShowIgnoredFiles } from "./showIgnoredFiles";
+import { setShowIgnoredFiles, showIgnoredFiles } from "./showIgnoredFiles";
 
 const ROOT = "/srv/code/kestrel/.worktrees/export";
 
@@ -255,7 +261,9 @@ const subjectListedBy = (lister: "git" | "disk"): CodeSubject => ({
   comments: null,
 });
 
-let subject: CodeSubject = subjectListedBy("git");
+/** A signal, as the subject is in the app: the Right panel's is a memo that
+ *  re-answers when focus moves, so a case can move it under a mounted view. */
+const [subject, setSubject] = createSignal<CodeSubject>(subjectListedBy("git"));
 
 const door: CodeDoor = {
   pending: () => null,
@@ -265,7 +273,30 @@ const door: CodeDoor = {
 
 let dispose: (() => void) | undefined;
 
+/** The query set the mounted view reads, so a case can read the same queries
+ *  from outside it. */
+let mounted: Omit<CodeQueries, "lease" | "listings"> | undefined;
+
+/** HOW WIDE `treeInventory` STOOD AFTER EACH OF ITS RUNS — `depCount` off the
+ *  engine's own `create` and `rerun` records, creation first. It is the figure
+ *  `WIDE_SCOPE_DEPS` judges: a count of SUBSCRIPTIONS, so a source the memo
+ *  reads at two places can be in it twice. Subscribed at module load, so no
+ *  run is missed. */
+const widths: number[] = [];
+if (OBSERVE === undefined)
+  throw new Error("this file needs Solid's development build");
+for (const record of ["create", "rerun"] as const)
+  OBSERVE.records.subscribe(record, (event) => {
+    if (event.nodeName === "treeInventory") widths.push(event.depCount);
+  });
+
+/** Readers a case stood up outside the view, to be let go with it. */
+const outsiders: Array<() => void> = [];
+
 afterEach(() => {
+  for (const letGo of outsiders.splice(0)) letGo();
+  mounted = undefined;
+  widths.length = 0;
   dispose?.();
   dispose = undefined;
   document.body.innerHTML = "";
@@ -280,7 +311,7 @@ afterEach(() => {
   h.gitStatus = undefined;
   setCodeMode("browse");
   setPick(null);
-  subject = subjectListedBy("git");
+  setSubject(subjectListedBy("git"));
   setShowIgnoredFiles(false);
   localStorage.clear();
 });
@@ -292,12 +323,13 @@ const mount = (): void => {
   dispose = render(() => {
     const listings = createCodeListings();
     const built = buildCodeQueries({
-      subject: () => subject,
+      subject,
       state: place,
       active: () => true,
       showsPick: () => false,
       onListing: listings.notify,
     });
+    mounted = built;
     const queries: CodeQueries = {
       ...built,
       lease: () => {},
@@ -306,7 +338,7 @@ const mount = (): void => {
     return (
       <Shown value={() => true}>
         <CodeTab
-          subject={subject}
+          subject={subject()}
           state={place}
           queries={queries}
           door={door}
@@ -433,7 +465,7 @@ it("lists 400 changed files in each diff mode, decorated from that mode's layer"
 it("lists a 400-entry root level for a folder git cannot list", async () => {
   // A bare repository's folder: no `git ls-files`, so the tree's one level
   // comes off the disk, and every folder in it is a lazy directory.
-  subject = subjectListedBy("disk");
+  setSubject(subjectListedBy("disk"));
   h.diskRoot = [
     ...Array.from(
       { length: 300 },
@@ -505,4 +537,159 @@ it("finds the picked file in a 400-row status to key the diff read", async () =>
     mode: "local",
     oldPath: "src/mod-03/old-name.ts",
   });
+});
+
+/** A NEW READER OF WHAT THE INVENTORY READS, from outside the view and through
+ *  the same public doors: the place's mode, each listing's value and its
+ *  readiness, and the show-ignored preference. The app is full of these — the
+ *  mode buttons, the status badges, the tree's own decoration — and each one
+ *  that subscribes after the inventory did becomes the newest subscriber of
+ *  those sources. */
+const newOutsideReader = (): void => {
+  const queries = mounted;
+  if (queries === undefined) throw new Error("no view is mounted");
+  outsiders.push(
+    createRoot((letGo) => {
+      createEffect(
+        () => {
+          place.codeMode();
+          for (const listing of [
+            queries.allPaths,
+            queries.ignoredPaths,
+            queries.diskRootLevel,
+            queries.activeStatus,
+          ]) {
+            listing();
+            listing.pending();
+          }
+          showIgnoredFiles();
+        },
+        () => {},
+      );
+      return letGo;
+    }),
+  );
+  flush();
+};
+
+// THE INVENTORY'S WIDTH IS A FACT ABOUT ITS CODE, NOT ABOUT ITS NEIGHBOURS.
+//
+// Solid gives a scope a second subscription to a source it reads again later
+// in the same run, unless its own subscription is still that source's newest.
+// So a memo that reads one source at several places gains a subscription per
+// re-run for as long as other scopes keep subscribing in between, and its
+// width climbs with how busy the page is: in the browser the inventory went
+// 39, 47, 56, 79 ... 183 over one scenario and crossed Solid's 200 bar on a
+// slow run. A memo that reads each source at ONE place can never be counted
+// twice, whoever else is mounted and however often it re-runs.
+//
+// Each arm of the memo, eight rounds: a new outside reader, then one thing
+// the inventory really depends on changes.
+for (const arm of [
+  {
+    name: "a git-listed tree with the gitignored overlay on",
+    prepare: () => {
+      setShowIgnoredFiles(true);
+      h.tracked = trackedPaths(40);
+      h.ignored = ["out/one.log", "out/two.log"];
+    },
+    // A file added on the odd rounds, the overlay flipped on the even ones
+    // (off, on, off, on — so it ends on).
+    change: async (round: number) => {
+      if (round % 2 === 1) {
+        h.tracked = [...h.tracked, `src/added-${round}.ts`];
+        await pump();
+      } else {
+        setShowIgnoredFiles(round % 4 === 0);
+        flush();
+      }
+    },
+    shown: () => [...h.tracked, ...h.ignored],
+  },
+  {
+    name: "a folder only the disk can list",
+    prepare: () => {
+      setSubject(subjectListedBy("disk"));
+      h.diskRoot = ["blob-000", "blob-001", "sub-000/"];
+    },
+    change: async (round: number) => {
+      h.diskRoot = [...h.diskRoot, `blob-added-${round}`];
+      await pump();
+    },
+    shown: () => h.diskRoot,
+  },
+  {
+    name: "a diff mode",
+    prepare: () => {
+      h.tracked = trackedPaths(40);
+      h.local = changed(h.tracked.slice(0, 5), "M");
+      setCodeMode("local");
+    },
+    change: async (round: number) => {
+      h.local = [...h.local, { path: `notes/added-${round}.md`, status: "?" }];
+      await pump();
+    },
+    shown: () => h.local.map((f) => f.path),
+  },
+])
+  it(`keeps the inventory's width flat over eight busy rounds: ${arm.name}`, async () => {
+    arm.prepare();
+    // The mode is a signal write, and the view must be born in that mode.
+    flush();
+    mount();
+    await pump();
+    expect(h.paths).toEqual(arm.shown());
+    findings();
+    const settled = widths.length;
+
+    for (let round = 1; round <= 8; round++) {
+      newOutsideReader();
+      await arm.change(round);
+    }
+
+    // Once per round: each change is one the inventory depends on, and none
+    // of them is told to it twice.
+    expect(widths.length - settled, "runs over the eight rounds").toBe(8);
+    // The same width after every run it has ever made, creation included.
+    expect(
+      [...new Set(widths)],
+      `widths, in order: ${widths.join(", ")}`,
+    ).toHaveLength(1);
+    expect(h.paths).toEqual(arm.shown());
+    expect(findings()).toEqual([]);
+  });
+
+// THE SCOPE IS READ ONLY WHERE THE INVENTORY STAMPS WITH IT. The diff modes
+// list changed files and stamp nothing (`scope: null`), so who owns the view
+// is no part of their answer. Focus moving between two panes of one
+// repository changes the owner and nothing the diff lists: read up front, the
+// scope re-ran the inventory for that, and made the search projection compare
+// the whole list again path by path. The tree itself was never handed a new
+// array (that comparison keeps the one it holds), so the array check below is
+// a guard, not what failed first.
+it("does not rebuild a diff mode's list when only the view's owner changes", async () => {
+  h.tracked = trackedPaths(40);
+  h.local = changed(h.tracked.slice(0, 5), "M");
+  setCodeMode("local");
+  flush();
+  mount();
+  await pump();
+  expect(h.paths).toEqual(h.local.map((f) => f.path));
+  findings();
+  const width = widths.at(-1);
+  const runsBefore = widths.length;
+  const handed = h.paths;
+
+  // Another pane of the same repository takes the view.
+  setSubject({ ...subject(), owner: codeOwner("test-view", "other-pane") });
+  flush();
+
+  // Two subscriptions, the mode and the status; no run for the owner alone;
+  // and the tree holds the array it held.
+  expect({
+    width,
+    runsForTheOwnerAlone: widths.length - runsBefore,
+    sameArrayHanded: h.paths === handed,
+  }).toEqual({ width: 2, runsForTheOwnerAlone: 0, sameArrayHanded: true });
+  expect(findings()).toEqual([]);
 });

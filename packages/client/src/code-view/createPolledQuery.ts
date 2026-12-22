@@ -276,9 +276,20 @@ export function createPolledQuery<Input, PulseInput, Pulse, Result>(
    *  background host publishes: its input can still tick (it reads shared
    *  state), and a switch-BACK must find the answer it had — the held value,
    *  or the failure that was the only answer this key ever got — not a blank
-   *  the pause itself caused. */
-  const shownKey = (): string | null =>
-    active() ? inputState().key : settledKey();
+   *  the pause itself caused.
+   *
+   *  ONE MEMO, owned by the query beside `inputState`, not a function each
+   *  face calls. The gate it asks is other people's state (the Code view's is
+   *  the set's `isActive`, its leases and the mode), and as a function every
+   *  face walked that gate in the READER's scope: a reader of two faces held
+   *  the gate twice (Solid counts subscriptions, not distinct sources) and was
+   *  woken each time the gate was asked again, whether or not it answered the
+   *  same. As a memo the gate is walked here, once, and a reader holds one
+   *  subscription to the key and hears of it only when the key moves. */
+  const shownKey = createMemo(
+    (): string | null => (active() ? inputState().key : settledKey()),
+    { name: "createPolledQuery.shownKey" },
+  );
 
   /** THE FOUR FACES, all derived against that key.
    *

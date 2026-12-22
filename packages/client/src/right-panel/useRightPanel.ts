@@ -53,12 +53,20 @@ import {
   type RightPanelPerTerminalState,
   type RightPanelTab,
   rightPanelView,
+  type TerminalMetadata,
 } from "@kolu/padi-client/surface";
 import { toError } from "@kolu/surface/run-stream";
 import { Effect } from "effect";
 import type { TerminalId } from "kolu-common/surface";
-import { createSignal, createStore, untrack } from "solid-js";
+import {
+  type Accessor,
+  createMemo,
+  createSignal,
+  createStore,
+  untrack,
+} from "solid-js";
 import { toast } from "solid-sonner";
+import { createSharedRoot } from "../createSharedRoot";
 import { runAction } from "../runAction";
 import { useTerminalStore } from "../terminal/useTerminalStore";
 import { useTileStore } from "../tile/useTileStore";
@@ -160,15 +168,66 @@ function freshPerTerminalState(): RightPanelPerTerminalState {
  *  EVERY read here is reactive, so this is a TRACKED-PHASE function: a caller
  *  that needs the record in the effect phase reads it in its own compute and
  *  hands the write down as a plan ({@link useRightPanel}'s `code`,
- *  `planSeedHistory`, `planAdoptTileCollapsed`). */
-function stateOf(id: TerminalId | null): RightPanelPerTerminalState {
+ *  `planSeedHistory`, `planAdoptTileCollapsed`).
+ *
+ *  THE RULE IS WRITTEN ONCE, HERE, and takes a WAY TO GET the terminal's
+ *  record rather than the record: it is the fallback, so it is asked for only
+ *  when this browser has no entry. A pane this browser has written is
+ *  answered without the record being read at all, so none of its readers —
+ *  the collapsed bit, the active tab, the selected file per mode — subscribes
+ *  to the record's slot or wakes when the record changes. */
+function stateFrom(
+  id: TerminalId | null,
+  record: (id: TerminalId) => TerminalMetadata | undefined,
+): RightPanelPerTerminalState {
   if (id === null) return freshPerTerminalState();
-  return (
-    perTerminal[id] ??
-    useTerminalStore().getMetadata(id)?.rightPanel ??
-    freshPerTerminalState()
-  );
+  return perTerminal[id] ?? record(id)?.rightPanel ?? freshPerTerminalState();
 }
+
+/** {@link stateFrom} with the record read off the terminal store — what every
+ *  reader but one wants. The exception is {@link focusedPaneCodeMode}, which
+ *  has ALREADY READ the record for its git reading and hands that same record
+ *  over, so its scope reads the record at one place. */
+function stateOf(id: TerminalId | null): RightPanelPerTerminalState {
+  return stateFrom(id, (pane) => useTerminalStore().getMetadata(pane));
+}
+
+/** THE FOCUSED PANE'S EFFECTIVE CODE-TAB MODE, as ONE value — the stored mode
+ *  through the one browse-only rule ({@link codeModeFor}). Every reader of the
+ *  mode goes through here, so the Code tab, its queries, the per-mode
+ *  selection and `openInCodeTab` all agree.
+ *
+ *  A MEMO, not a function, and that is a dependency-width fact. The mode is
+ *  worked out from the focused pane's id, its slot, its record, its git
+ *  reading and its stored mode. As a plain function every ask walked that
+ *  whole chain in the ASKER's scope, and Solid counts subscriptions, not
+ *  distinct sources: a scope that reads a source again later in one run gets a
+ *  second subscription to it whenever another scope has subscribed in between.
+ *  The Code view's file inventory asked at four places, so it held the chain
+ *  several times over and gained more at every re-run, until Solid's
+ *  wide-scope check judged it at 200. Here the chain is walked in ONE scope,
+ *  with the pane id read once and the pane's record once, and an asker holds
+ *  one subscription however often it asks.
+ *
+ *  Owned for the app's lifetime (`createSharedRoot`, as the panel's Code
+ *  subject is in `hostCodeTab.ts`) rather than built inside
+ *  {@link useRightPanel}, which every caller runs. */
+const focusedPaneCodeModeMemo = createSharedRoot(() => {
+  const store = useTerminalStore();
+  return createMemo(
+    (): CodeTabView => {
+      const id = store.focusedTerminalId();
+      const terminal = id === null ? undefined : store.getMetadata(id);
+      return codeModeFor(
+        codeLister(terminal?.git),
+        stateFrom(id, () => terminal).codeMode,
+      );
+    },
+    { name: "rightPanel.paneCodeMode" },
+  );
+});
+const focusedPaneCodeMode: Accessor<CodeTabView> = () =>
+  focusedPaneCodeModeMemo()();
 
 /** A record's values in plain objects of this module's own — never a store's,
  *  at any depth.
@@ -289,16 +348,6 @@ export function useRightPanel() {
    *  own. Read-only; write through the mutators. */
   function paneState(): RightPanelPerTerminalState {
     return stateOf(store.focusedTerminalId());
-  }
-
-  /** The focused pane's EFFECTIVE Code-tab mode — the stored mode through the
-   *  one browse-only rule ({@link codeModeFor}). Every reader of the mode goes
-   *  through here, so the Code tab, its queries, the per-mode selection and
-   *  `openInCodeTab` all agree. */
-  function paneCodeMode(): CodeTabView {
-    const id = store.focusedTerminalId();
-    const git = id === null ? undefined : store.getMetadata(id)?.git;
-    return codeModeFor(codeLister(git), paneState().codeMode);
   }
 
   /** Write `update` onto `id`'s record from a base the CALLER has already read,
@@ -533,7 +582,7 @@ export function useRightPanel() {
    *  controller's effect COMPUTE — rather than in an effect's callback, where
    *  it would be STRICT_READ_UNTRACKED. */
   const code: CodeViewState = {
-    codeMode: paneCodeMode,
+    codeMode: focusedPaneCodeMode,
     setCodeMode: (mode) => mutatePane({ codeMode: mode }),
     /** Per-mode file selection, keyed by `(focusedPane, mode)` so each pane
      *  remembers its own pick in each of local/branch/browse. */
@@ -679,7 +728,7 @@ export function useRightPanel() {
     activeTab: (): RightPanelTab =>
       rightPanelView({
         activeTab: paneState().activeTab,
-        codeMode: paneCodeMode(),
+        codeMode: focusedPaneCodeMode(),
       }),
     /** The focused pane's Code-tab place — mode, per-mode selection, history —
      *  as the Code view's one state interface. The mode is the persisted

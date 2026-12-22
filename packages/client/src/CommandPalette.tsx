@@ -11,8 +11,9 @@
  */
 
 import Dialog from "@corvu-next/dialog";
+import { sameMembers } from "@kolu/surface/solid";
 import { makeEventListener } from "@solid-primitives/event-listener";
-import { sameEach } from "./sameItems";
+import { sameEach, sameFields } from "./sameItems";
 import { encodeHostKey } from "kolu-common/hostKey";
 import {
   type Accessor,
@@ -160,9 +161,20 @@ export interface KeyedDisplayEntry {
  *  republished unchanged hands each keyed node a NEW entry with identical
  *  fields. The narrowings below gate on this so an unchanged section header
  *  (or host header, or row) stops the republish at the narrowing instead of
- *  re-running every attribute under it. Rows and host headers carry live
- *  command/group payloads, which are compared by reference: a fresh payload is
- *  a real change, because its callbacks and status are what the node renders.
+ *  re-running every attribute under it. A host header carries a live group,
+ *  compared by reference: a fresh one is a real change, because its callbacks
+ *  and status are what the node renders.
+ *
+ *  A ROW'S COMMAND IS THE SAME COMMAND BY ITS FIELDS (`sameFields`). A
+ *  group's or a value input's children come from a function, so a refresh of
+ *  the tree builds them again as new objects carrying what the old ones
+ *  carried — the same callbacks, the same status, so the same thing to
+ *  render. A command rebuilt with a fresh callback differs in a field and is
+ *  still a new command. Nothing reads a command's identity: the highlight and
+ *  Enter go by position, and a path resolves by id or name. This is the ONE
+ *  place that question is answered for a row; the row's own gate on its
+ *  command below asks it the same way.
+ *
  *  A row's segments are compared by content, because every keystroke mints a
  *  fresh split and an unchanged one must not repaint. */
 export function sameDisplayEntry(
@@ -185,7 +197,7 @@ export function sameDisplayEntry(
   return (
     b.kind === "row" &&
     a.index === b.index &&
-    a.cmd === b.cmd &&
+    sameFields(a.cmd, b.cmd) &&
     sameSegments(a.segments, b.segments)
   );
 }
@@ -848,44 +860,70 @@ const CommandPalette: Component<{
    *  (`matchesAllTokens` / `tokenize`). At Terminals browse the tree is
    *  host groups, but selection always sees a **flat terminal list**
    *  (auto-expanded). At root with a non-empty query, nested command
-   *  leaves are included so "Search everything" finds Debug leaves. */
-  const filtered = createMemo((): (PaletteCommand | PaletteLabel)[] => {
-    let items = partitioned().interactive;
-    if (mode().kind !== "filter") {
-      // Value mode doesn't search — preserve registration order with a
-      // stable section sort for any tagged labels.
+   *  leaves are included so "Search everything" finds Debug leaves.
+   *
+   *  HELD WHILE SHUT, like `commandTree` and `currentSelection` above, and
+   *  for the same reason: a shut palette ranks nothing. The frozen tree alone
+   *  does not see to that. A shut palette keeps its query, and a root search
+   *  flattens the tree by calling every group's `children()` — functions
+   *  that read live state themselves (recent repositories, hosts, the active
+   *  terminal's theme), past the frozen tree. Each move of that state
+   *  flattened and ranked the whole tree again for a list nobody is looking
+   *  at. Opening is a change to `props.open`, so the first open frame ranks
+   *  afresh.
+   *
+   *  THE SAME ITEMS IN THE SAME ORDER ARE THE SAME LIST. Every run builds a
+   *  new array, and the ranker hands back the very items it was given, so a
+   *  run that changed nothing — the active tile moved under an open palette
+   *  and the ranking came out as it was — holds the same members. The gate
+   *  keeps that from reaching `displayed`, `keyedDisplay` and every row. */
+  const filtered = createMemo(
+    (
+      prev?: (PaletteCommand | PaletteLabel)[],
+    ): (PaletteCommand | PaletteLabel)[] => {
+      if (!props.open && prev !== undefined) return prev;
+      let items = partitioned().interactive;
+      if (mode().kind !== "filter") {
+        // Value mode doesn't search — preserve registration order with a
+        // stable section sort for any tagged labels.
+        return orEmpty(
+          [...items].sort(
+            (a, b) => sectionIndex(a.section) - sectionIndex(b.section),
+          ),
+        );
+      }
+      const p = path();
+      const q = query();
+      const atRoot = p.length === 0;
+      if (atTerminalsBrowse()) {
+        // Always flatten — empty browse and typed filter share one list.
+        items = flattenHostGroupTerminals(items);
+      } else if (atRoot && q.trim().length > 0) {
+        items = flattenForRootSearch(items);
+      }
+      // No `atRoot ?` gate on `current`: the ranker already returns early for a
+      // drilled-in level, so re-stating that condition here would only teach the
+      // call site the callee's own gating.
       return orEmpty(
-        [...items].sort(
-          (a, b) => sectionIndex(a.section) - sectionIndex(b.section),
-        ),
+        filterAndRankPaletteItems(items, {
+          query: q,
+          atRoot,
+          current: currentSelection(),
+          // Each command's section, so the pure ranker can re-sort commands
+          // without knowing SectionId; its sort is stable, so commands of one
+          // section keep registration order, as in value mode above. Told
+          // BESIDE the list — never stamped onto a copy of each command: a
+          // list of copies is never the list it was (the gate below knows
+          // an equal ranking by its members being the very items handed
+          // in), and a copy stamped with its position is a different
+          // command to its row (`sameDisplayEntry`) on every key that moves
+          // a row above it.
+          orderOf: (cmd) => sectionIndex(cmd.section),
+        }),
       );
-    }
-    const p = path();
-    const q = query();
-    const atRoot = p.length === 0;
-    if (atTerminalsBrowse()) {
-      // Always flatten — empty browse and typed filter share one list.
-      items = flattenHostGroupTerminals(items);
-    } else if (atRoot && q.trim().length > 0) {
-      items = flattenForRootSearch(items);
-    }
-    // Stamp sectionOrder so the pure ranker can re-sort commands without
-    // knowing SectionId.
-    const stamped = items.map((cmd, i) => ({
-      ...cmd,
-      sectionOrder: sectionIndex(cmd.section) * 1000 + i,
-    }));
-    // No `atRoot ?` gate on `current`: the ranker already returns early for a
-    // drilled-in level, so re-stating that condition here would only teach the
-    // call site the callee's own gating.
-    return orEmpty(
-      filterAndRankPaletteItems(stamped, {
-        query: q,
-        atRoot,
-        current: currentSelection(),
-      }),
-    );
-  });
+    },
+    { equals: sameMembers },
+  );
 
   /** Breadcrumb labels — path names, plus a virtual host segment when a
    *  Terminals search highlight lands on a terminal (so the path reads
@@ -1697,19 +1735,39 @@ const CommandPalette: Component<{
                         )}
                       </Show>
                       <Show when={row()}>
-                        {(row) => (
-                          <PaletteRow
-                            cmd={row().cmd}
-                            selected={isSelected(row().index)}
-                            segments={row().segments}
-                            showKindTag={showKindTag()}
-                            drillable={isDrillable(row().cmd)}
-                            onHover={() =>
-                              mouseActive() && setSelectedIndex(row().index)
-                            }
-                            onSelect={() => execute(row().cmd)}
-                          />
-                        )}
+                        {(row) => {
+                          // The entry is one object carrying three things
+                          // that move apart: a key that only grows the
+                          // highlight mints a new entry with the same
+                          // command at the same place. Read through the
+                          // entry, every reader of the command would wake
+                          // for it; each of these stops at its own value.
+                          // The segments go straight through — the label
+                          // gates them itself.
+                          //
+                          // A command is the same command by its FIELDS, as
+                          // `sameDisplayEntry` says and for its reason. That
+                          // gate closes first when nothing else about the
+                          // entry moved; this one holds the command still
+                          // when the entry's place or highlight did.
+                          const cmd = createMemo(() => row().cmd, {
+                            equals: sameFields,
+                          });
+                          const index = createMemo(() => row().index);
+                          return (
+                            <PaletteRow
+                              cmd={cmd()}
+                              selected={isSelected(index())}
+                              segments={row().segments}
+                              showKindTag={showKindTag()}
+                              drillable={isDrillable(cmd())}
+                              onHover={() =>
+                                mouseActive() && setSelectedIndex(index())
+                              }
+                              onSelect={() => execute(cmd())}
+                            />
+                          );
+                        }}
                       </Show>
                     </>
                   );

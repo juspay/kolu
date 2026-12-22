@@ -25,7 +25,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { installResizeObserver } from "@kolu/solid-test-setup/fakes";
-import { createSignal, flush } from "solid-js";
+import { createSignal, flush, OBSERVE } from "solid-js";
 import { render } from "@solidjs/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -74,12 +74,20 @@ vi.mock("../ui/Tip", async () => {
 vi.mock("../capabilities", () => ({
   showsAmbientTips: () => state.tipsOn(),
 }));
-vi.mock("../terminal/useTerminalStore", () => ({
-  useTerminalStore: () => ({
-    getMetadata: () => state.meta(),
-    activeId: () => state.activeId(),
-  }),
-}));
+// The store's selection, as the real one answers it: the per-key "is this the
+// active tile" selector over the active id. (A `vi.mock` factory is hoisted
+// above this module's imports, so the selector can only be imported from
+// inside it.)
+vi.mock("../terminal/useTerminalStore", async () => {
+  const { createKeySelector } = await import("../createKeySelector");
+  return {
+    useTerminalStore: () => ({
+      getMetadata: () => state.meta(),
+      activeId: () => state.activeId(),
+      isActiveTile: createKeySelector(() => state.activeId()),
+    }),
+  };
+});
 vi.mock("../terminal/useTerminalCrud", () => ({
   useTerminalCrud: () => ({
     handleTypeInto: (id: string, text: string, enter: boolean) => ({
@@ -588,6 +596,39 @@ describe("TileTip — where there is none", () => {
     state.setMeta({ state: "sleeping" });
     mount();
     expect(isOpen()).toBe(false);
+  });
+});
+
+describe("TileTip — a switch is the business of the two tiles it moves between", () => {
+  it("re-asks the tip of the tile left and the tile reached, and not a third", () => {
+    if (OBSERVE === undefined)
+      throw new Error("this file needs Solid's development build");
+    // Which tips' `answer` re-ran, by the engine's own node identity.
+    const asked = new Set<number>();
+    const unsubscribe = OBSERVE.records.subscribe("rerun", (event) => {
+      if (event.nodeName === "answer") asked.add(event.nodeId);
+    });
+    dispose?.();
+    host = document.createElement("div");
+    document.body.append(host);
+    dispose = render(
+      () => (
+        <>
+          <TileTip id={"t-1" as never} />
+          <TileTip id={"t-2" as never} />
+          <TileTip id={"t-3" as never} />
+        </>
+      ),
+      host,
+    );
+    flush();
+    try {
+      asked.clear();
+      state.setActiveId("t-2");
+      expect(asked.size).toBe(2);
+    } finally {
+      unsubscribe();
+    }
   });
 });
 

@@ -19,9 +19,19 @@ const cliHasFeatureArgs = process.argv
 // In the `ci::e2e` lane they have no reason to resolve and flake (#1226),
 // so gate them behind KOLU_X11CAP — present only via `just record`.
 const X11CAP = !!process.env.KOLU_X11CAP;
+// `@recompute` (the everyday acts in recompute.feature) is excluded the same
+// way: those scenarios exist to be counted, each builds a board of twelve
+// terminals, and their numbers mean something only with the tally on
+// (support/recomputeTally.ts). KOLU_E2E_RECOMPUTE, which turns the tally on,
+// admits them.
+const RECOMPUTE = !!process.env.KOLU_E2E_RECOMPUTE;
 const baseTags =
   process.env.CUCUMBER_TAGS ||
-  (X11CAP ? "not @skip" : "not @skip and not @recording");
+  [
+    "not @skip",
+    ...(X11CAP ? [] : ["not @recording"]),
+    ...(RECOMPUTE ? [] : ["not @recompute"]),
+  ].join(" and ");
 
 // Platform-conditional skip. `@skip-darwin` scenarios run on Linux but are
 // excluded on aarch64-darwin, where macOS `fs.watch`/FSEvents makes some

@@ -114,3 +114,17 @@ test("the ui profile defines every step of the @recording feature", () => {
     1,
   );
 });
+
+/**
+ * `recompute.feature` is `@recompute`, which the default tag filter excludes
+ * too; only `KOLU_E2E_RECOMPUTE` (the flag that turns the recompute tally on)
+ * admits it. This child sets that key and names the feature, which is the pair
+ * a counted run uses. It proves those steps are DEFINED; a dry run starts no
+ * server, so the flag's demand for a dev-mode one is not asked here.
+ */
+test("the ui profile defines every step of the @recompute feature", () => {
+  assertSelected(
+    dryRun(["features/recompute.feature"], { KOLU_E2E_RECOMPUTE: "1" }),
+    1,
+  );
+});
