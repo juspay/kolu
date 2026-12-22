@@ -5,9 +5,15 @@
  * The transcript's folds run over the WHOLE conversation on every frame
  * (`foldNoticeRuns` → `foldToolRuns` → `foldFailureRuns`), so every row's
  * item object — and the list inside a folded one — is rebuilt while a reply
- * streams. Each row's `<Match>` arm is therefore handed a new-but-equivalent
- * value per chunk unless the arm's own memo closes a gate on it, and Solid's
- * `UNSTABLE_MEMO_OUTPUT` is what says so.
+ * streams. `keepItems` is the gate: it answers the object an item was for as
+ * long as the item says the same thing, so the keyed list tells only the
+ * item a chunk landed in, and only that item's arms are asked. Without it
+ * every row's arms are handed a new-but-equivalent value per chunk.
+ *
+ * Two things are held. No Solid diagnostic is raised while a reply streams.
+ * And a chunk re-runs the scopes of one row: counted as every scope the
+ * engine records a re-run of, under whatever name, for a conversation of
+ * fifty rows against the same chunk in a conversation of one turn.
  *
  * `@kolu/solid-markdown` is scripted (DOMPurify needs more platform than
  * happy-dom gives — see `ConductorProse.test.tsx`), and the app's shared
@@ -199,12 +205,15 @@ describe("a transcript while a reply streams", () => {
     expect(takeSolidDiagnostics()).toEqual([]);
   });
 
-  it("runs nothing of another row for a chunk in a conversation of fifty rows", () => {
-    // Nine finished turns of five rows each — a message, its reply, two
-    // settled calls and a notice — and a tenth still going: its message, a
-    // call still running, two settled ones, and the reply being written.
+  /** A conversation of `finishedTurns` finished turns of five rows each (a
+   *  message, its reply, two settled calls and a notice) and one more still
+   *  going: its message, a call still running, two settled ones, and the
+   *  reply being written. Mounted, with the turns read as the pane reads
+   *  them: one walk of the rows per change, the same turns while they say
+   *  the same. */
+  function mountConversation(finishedTurns: number) {
     const finished: ConductorRow[] = [];
-    for (let turn = 0; turn < 9; turn++) {
+    for (let turn = 0; turn < finishedTurns; turn++) {
       const seq = turn * 5;
       finished.push(
         user(`u${turn}`, seq + 1, `message ${turn}`),
@@ -214,23 +223,23 @@ describe("a transcript while a reply streams", () => {
         notice(`n${turn}`, seq + 5, `note ${turn}`),
       );
     }
+    const at = finishedTurns * 5;
     const open: ConductorRow[] = [
-      user("u9", 46, "message 9"),
-      tool("t9-running", 47, "in_progress"),
-      tool("t9a", 48),
-      tool("t9b", 49),
+      user("u-open", at + 1, "the open message"),
+      tool("t-running", at + 2, "in_progress"),
+      tool("t-open-a", at + 3),
+      tool("t-open-b", at + 4),
     ];
-    const settledRows = [...finished, ...open];
+    const reply = (text: string): ConductorRow => agent("a-open", at + 5, text);
     const [rows, setRows] = createSignal<ReadonlyArray<ConductorRow>>([
-      ...settledRows,
-      agent("a9", 50, "The answer"),
+      ...finished,
+      ...open,
+      reply("The answer"),
     ]);
-    expect(rows()).toHaveLength(50);
     const host = document.createElement("div");
     document.body.append(host);
+    dispose?.();
     dispose = render(() => {
-      // Each row's turn, read as the pane reads it: one walk of the rows per
-      // change, the same turns while they say the same.
       const turns = createMemo(
         (): ReadonlyMap<string, Turn> =>
           turnWorks(rows(), new Map<WorkId, Work>(), new Map()),
@@ -249,6 +258,36 @@ describe("a transcript while a reply streams", () => {
       );
     }, host);
     flush();
+    return { host, rows, setRows, finished, open, reply };
+  }
+
+  /** ONE CHUNK on the open reply, and what it re-ran: how many scopes under
+   *  each name the engine gives them, ours and Solid's own alike. The
+   *  reducer replaces the streaming row's object and leaves every other
+   *  row's alone. */
+  function oneChunk(conversation: ReturnType<typeof mountConversation>) {
+    const { host, setRows, finished, open, reply } = conversation;
+    reran.clear();
+    setRows([...finished, ...open, reply("The answer, a word longer")]);
+    flush();
+    expect(host.textContent).toContain("The answer, a word longer");
+    return Object.fromEntries(
+      [...reran].map(([name, scopes]) => [name, scopes.size]),
+    );
+  }
+
+  it("re-runs for a chunk in fifty rows what it re-runs in a conversation of one turn", () => {
+    // THE MEASURE OF "ONE ROW": the same chunk on the same open turn, with
+    // no turn before it. Whatever that re-runs is the open reply's own.
+    const alone = mountConversation(0);
+    expect(alone.rows()).toHaveLength(5);
+    const ofOneTurn = oneChunk(alone);
+    expect(takeSolidDiagnostics()).toEqual([]);
+    document.body.innerHTML = "";
+
+    const fifty = mountConversation(9);
+    expect(fifty.rows()).toHaveLength(50);
+    const { host } = fifty;
     const lastFold = (): HTMLElement => {
       const fold = [...host.querySelectorAll<HTMLElement>("details")].at(-1);
       if (fold === undefined) throw new Error("the last turn drew no fold");
@@ -258,40 +297,30 @@ describe("a transcript while a reply streams", () => {
     expect(fold.dataset.count).toBe("2");
     expect(takeSolidDiagnostics()).toEqual([]);
 
-    // ONE CHUNK: the reducer replaces the streaming row's object and leaves
-    // every other row's alone.
-    reran.clear();
-    setRows([...settledRows, agent("a9", 50, "The answer, a word longer")]);
-    flush();
-    expect(host.textContent).toContain("The answer, a word longer");
-    /** The scopes a transcript makes ONCE PER ITEM OR PER ROW, by the names
-     *  their declarations give them: an item's four arms, and the works a
-     *  row and a turn head read. With fifty rows on screen, any of them
-     *  running for a row the chunk did not land in runs dozens of times. */
-    const perRow = ["drawn", "fold", "failures", "entry", "works"];
-    expect(
-      Object.fromEntries(perRow.map((name) => [name, reran.get(name)?.size])),
-    ).toEqual({
-      // The reply's own item was handed a new row, so its arms are asked.
+    const ofFifty = oneChunk(fifty);
+    // Nine more turns on screen, forty-five more rows, and not one more
+    // scope: every scope that ran is counted, whatever it is called, so a
+    // row woken for a chunk that did not land in it shows as a larger count
+    // under some name. That holds for the arms too, which are Solid's own
+    // memos of each `<Match>`'s `when`.
+    expect(ofFifty).toEqual(ofOneTurn);
+    // And the two this file can name per row. The reply's item was handed a
+    // new row, so whether it is drawn is asked once; its row and the head
+    // over its item each ask for the turn's works again.
+    expect({ drawn: ofFifty.drawn, works: ofFifty.works }).toEqual({
       drawn: 1,
-      fold: 1,
-      failures: 1,
-      entry: 1,
-      // The reply was handed a new row object, so its row and the head over
-      // its item each ask for the turn's works again: its own two scopes.
-      // Nothing about any turn changed, so no other row reads its works.
       works: 2,
     });
 
     // A CALL THAT SETTLES still joins the fold of its run, in the same
     // element: the gate keeps what says the same, not what changed.
-    setRows([
-      ...finished,
-      open[0] as ConductorRow,
-      tool("t9-running", 47, "completed"),
-      open[2] as ConductorRow,
-      open[3] as ConductorRow,
-      agent("a9", 50, "The answer, a word longer"),
+    fifty.setRows([
+      ...fifty.finished,
+      fifty.open[0] as ConductorRow,
+      tool("t-running", 47, "completed"),
+      fifty.open[2] as ConductorRow,
+      fifty.open[3] as ConductorRow,
+      fifty.reply("The answer, a word longer"),
     ]);
     flush();
     expect(lastFold()).toBe(fold);

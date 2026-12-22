@@ -456,16 +456,6 @@ const ConductorTranscript: Component<{
               const drawn = createMemo(() =>
                 inScope((rowsOf(item())[0] as ConductorRow).id),
               );
-              /** THE ARMS OF THIS ITEM, one memo each, so a `<Match>` hears
-               *  of its own arm alone. `items` answers the object an item
-               *  was for as long as it says the same thing (`keepItems`), so
-               *  these run only for an item that changed; and the arms the
-               *  item is not answer `undefined` again, which tells their
-               *  `<Match>` nothing. That is the whole gate: an arm carries no
-               *  comparison of its own. */
-              const fold = createMemo(() => foldRowsOf(item()));
-              const failures = createMemo(() => failuresOf(item()));
-              const entry = createMemo(() => entryOf(item()));
               return (
                 <>
                   {/* HIDDEN, NEVER UNMOUNTED. `display: contents` leaves the
@@ -476,11 +466,18 @@ const ConductorTranscript: Component<{
                     built again when the turns come back. */}
                   <div class={{ contents: drawn(), hidden: !drawn() }}>
                     <TurnHead rows={rowsOf(item())} />
+                    {/* THE ARMS OF THIS ITEM. `items` answers the object an
+                      item was for as long as it says the same thing
+                      (`keepItems`), and that is the gate: an arm is asked
+                      only for an item that changed. Each `when` narrows the
+                      item where the `<Switch>` reads it, and the `<Switch>`
+                      keeps the answer in a memo of its own, so a memo around
+                      the narrowing would be a second node for one value. */}
                     <Switch>
-                      <Match when={fold()}>
+                      <Match when={foldRowsOf(item())}>
                         {(rows) => <TranscriptFold rows={rows()} />}
                       </Match>
-                      <Match when={failures()}>
+                      <Match when={failuresOf(item())}>
                         {(run) => (
                           <TranscriptFailures
                             tool={run().tool}
@@ -489,7 +486,7 @@ const ConductorTranscript: Component<{
                           />
                         )}
                       </Match>
-                      <Match when={entry()}>
+                      <Match when={entryOf(item())}>
                         {(one) => (
                           <TranscriptRow
                             row={one().row}
