@@ -22,7 +22,7 @@ for a `<figure>` holding a light and a dark `<img>`.
 | Entry | What it holds |
 | --- | --- |
 | `.` | `Markdown`, `MarkdownVariant`, `bindMarkdownLinks`, `decorateInlineCode`, `InlineCodeAction`, `resolveWikilink`, `WikilinkResolution`. |
-| `./render` | `renderMarkdownToRawHtml`, `renderMarkdownUnits` (the same HTML, cut into the units a document is drawn by), `splitFrontMatter`, `mermaidSources`, `DIAGRAM_LANG`, `RenderOptions`. Output is untrusted HTML. |
+| `./render` | `renderMarkdownUnits` (the HTML, cut into the units `<Markdown>` draws a document by), `renderMarkdownToRawHtml` (the same HTML whole: the reference the units are tested against, which nothing in the product calls), `splitFrontMatter`, `mermaidSources`, `DIAGRAM_LANG`, `RenderOptions`. Output is untrusted HTML. |
 | `./url-policy` | `safeHref`, `isLoadableImage`, and a re-export of `hasOwnScheme`. |
 | `./markdown.css` | The stylesheet, scoped to `.kolu-md`. |
 
@@ -123,4 +123,7 @@ and again only when an answer it gave for one of them changes.
 
 Tests sit beside each stage: `render.test.ts`, `units.test.ts`,
 `sanitize.test.ts`, `diagram.test.ts`, `url-policy.test.ts`,
-`wikilink.test.ts`, `highlight.test.ts` and `inlineCode.test.ts`.
+`wikilink.test.ts`, `highlight.test.ts` and `inlineCode.test.ts` are pure.
+`Markdown.units.test.tsx` mounts the component, sanitizer included, and asks
+which DOM node each block is. Every file runs under jsdom, which DOMPurify
+supports.

@@ -18,6 +18,8 @@
     "test:unit": "vitest run"
   },
   "devDependencies": {
+    "@kolu/solid-test-setup": "workspace:*",
+    "@solidjs/vite-plugin": "^3.0.1",
     "jsdom": "30.0.1",
     "typescript": "^7.0.2",
     "vitest": "^5.1.1"

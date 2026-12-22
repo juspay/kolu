@@ -80,7 +80,6 @@
     "@types/node": "^22.0.0",
     "@xterm/headless": "^6.0.0",
     "anyforge": "workspace:*",
-    "jsdom": "30.0.1",
     "kolu-common": "workspace:*",
     "kolu-git": "workspace:*",
     "kolu-github": "workspace:*",

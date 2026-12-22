@@ -1,27 +1,19 @@
-// @vitest-environment jsdom
 /**
  * `<Markdown>` DRAWS A DOCUMENT UNIT BY UNIT: a block whose text did not
  * change keeps its DOM nodes.
  *
- * The component wrote its whole HTML through `innerHTML`, so every piece of a
- * streaming reply replaced every paragraph already on screen, sanitized and
- * decorated the whole reply again, and asked the host about every code span
- * again. It now keeps a unit (a top-level block) by its HTML: a unit that did
+ * The component keeps a unit (a top-level block) by its HTML. A unit that did
  * not change is not sanitized again, is decorated again only when the host's
- * answers changed, and stays the node it was.
+ * answers changed, and stays the node it was: a selection inside it, an
+ * opened `<details>` and a control the host put on it all survive the next
+ * piece of a streaming reply.
  *
- * WHY THIS FILE IS HERE, AND UNDER JSDOM. The package's own suite is pure
- * (`.test.ts`, no Solid plugin), so a test that mounts the component needs a
- * package with both a DOM and the plugin: this one. The package runs FOR
- * REAL, sanitizer included. `ConductorTranscript.redraw.test` does that too,
- * through the whole transcript and under happy-dom, where DOMPurify drops
- * the first element's own tag and keeps what it held (`ConductorProse.test`
- * says more): enough to count effects by, not to ask which node a paragraph
- * is. These cases are about the nodes, so this file runs under jsdom, the
- * environment the package pins its sanitizer in.
+ * The component runs for real, sanitizer included, under jsdom (the
+ * environment this package pins its sanitizer in): these cases ask which node
+ * a block is, and that is the sanitizer's own output.
  */
 
-import { type InlineCodeAction, Markdown } from "@kolu/solid-markdown";
+import { type InlineCodeAction, Markdown } from "./index";
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { render } from "@solidjs/web";
 import { createSignal, flush } from "solid-js";

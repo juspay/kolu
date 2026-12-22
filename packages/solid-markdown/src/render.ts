@@ -441,7 +441,13 @@ function withholdUnfinishedTable(markdown: string): string {
   return lines.slice(0, -drop).join("\n");
 }
 
-/** Parse Markdown to raw (untrusted) HTML. Sanitize before inserting. */
+/** Parse Markdown to raw (untrusted) HTML, the whole text as one string.
+ *
+ *  THE REFERENCE, NOT THE PATH THE COMPONENT DRAWS BY. `<Markdown>` draws
+ *  from {@link renderMarkdownUnits}; nothing in the product calls this. It
+ *  stays because it is the plain statement of what a text renders to, and the
+ *  units are held against it for every text the tests render
+ *  (`units.testlib.ts`). Sanitize before inserting, as with the units. */
 export function renderMarkdownToRawHtml(
   markdown: string,
   opts: RenderOptions,
