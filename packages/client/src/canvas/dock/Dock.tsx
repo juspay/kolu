@@ -254,6 +254,9 @@ const Dock: Component<{
 
   /** Rendered width: the drag's for the maximized cards sidebar, else the
    *  plain `dockWidth`. */
+  const isFloatingDock = (): boolean =>
+    posture.layout() === "tiled" && dockMode() === "rail";
+
   const effectiveDockWidth = (): number =>
     isResizableDock() ? resize.rendered() : dockWidth(dockMode());
 
@@ -273,16 +276,16 @@ const Dock: Component<{
           // background (see base class) so canvas tiles don't bleed
           // through the seams between rows or behind the rounded corners.
           "absolute z-30 top-6 left-4 rounded-2xl shadow-2xl shadow-black/40":
-            posture.layout() === "tiled",
-          "max-h-[calc(100vh-14rem)]": posture.layout() === "tiled",
-          // Maximized: real left-panel flex sibling of the canvas. The
-          // canvas takes the remaining space via `flex-1` next to us
-          // (see TerminalCanvas). Full canvas height comes from the
-          // parent flex container (`stretch` is the default
-          // `align-items`); a right-edge separator reads as a hard
-          // panel boundary rather than a floating card.
-          "relative shrink-0 h-full border-r border-edge":
-            posture.layout() === "maximized",
+            isFloatingDock(),
+          "max-h-[calc(100vh-14rem)]": isFloatingDock(),
+          // Maximized (or expanded cards dock in tiled mode): real left-panel
+          // flex sibling of the canvas so the expanded dock never covers tile
+          // text at column 0. The canvas takes the remaining space via `flex-1`
+          // next to us (see TerminalCanvas). Full canvas height comes from the
+          // parent flex container (`stretch` is the default `align-items`); a
+          // right-edge separator reads as a hard panel boundary rather than a
+          // floating card.
+          "relative shrink-0 h-full border-r border-edge": !isFloatingDock(),
         },
       ]}
       style={{ width: `${effectiveDockWidth()}px` }}
