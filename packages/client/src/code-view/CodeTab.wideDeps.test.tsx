@@ -373,9 +373,8 @@ const mount = (): void => {
     const built = buildCodeQueries({
       subject,
       state: place,
-      active: () => true,
       // The view shows whatever browse pick a case gave it.
-      showsPick: (shown) => shown !== null,
+      leases: { shown: () => true, showsPick: (shown) => shown !== null },
       onListing: listings.notify,
     });
     mounted = built;
@@ -809,11 +808,11 @@ for (const arm of [
 
 // THE LIST DOES NOT KNOW WHOSE VIEW IT IS IN. What the tree lists is a fact
 // about the repository and the mode; who owns the view is only what the list
-// is STAMPED with, for an open to check before it trusts it. Minted as one
-// value, the stamp made the whole list a function of the owner: focus moving
-// between two panes of one repository merged the listing again, made the
-// search projection compare it path by path, and rebuilt the shadow sheet —
-// for a list that had not changed. The stamp is its own value now, and it is
+// is STAMPED with, for an open to check before it trusts it. A list that
+// carried its stamp would be a function of the owner: focus moving between
+// two panes of one repository would merge the listing again, make the search
+// projection compare it path by path, and rebuild the shadow sheet, for a
+// list that had not changed. So the stamp is a value of its own, and it is
 // the only thing a new owner moves.
 const STAMPED = [
   "treeInventory",

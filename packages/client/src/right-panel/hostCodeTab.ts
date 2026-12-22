@@ -152,8 +152,8 @@ const codeTabScopes = createSharedRoot(() =>
     buildCodeQueries({
       subject: rightPanelCodeSubject,
       state: useRightPanel().code,
-      active: () => ctx.isActive() && leases.shown(),
-      showsPick: leases.showsPick,
+      leases,
+      hostShown: ctx.isActive,
       onListing: listings.notify,
     }),
   ),
@@ -183,9 +183,9 @@ const NO_ACTIVE_SET: QueryReading<never> = {
  *  two objects that say the same thing, and a switch between them is no
  *  change.
  *
- *  They used to be `windowedSub` faces — four functions per read, each
- *  walking the active set and then the query in the READER's scope, so a
- *  reader of a value and its readiness walked both twice. */
+ *  One memo and not a function per field: a function would walk the active
+ *  set and then the query in the READER's scope, so a reader of a value and
+ *  its readiness would walk both twice. */
 const windows = createSharedRoot((): HostCodeQueries => {
   const scopes = codeTabScopes();
   const windowOf = <T>(

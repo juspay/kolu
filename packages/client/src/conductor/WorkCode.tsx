@@ -97,8 +97,7 @@ const Read: Component<{
     ...buildCodeQueries({
       subject,
       state,
-      active: leases.shown,
-      showsPick: leases.showsPick,
+      leases,
       onListing: listings.notify,
     }),
     lease: leases.lease,

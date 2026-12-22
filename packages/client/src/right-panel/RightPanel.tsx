@@ -147,7 +147,10 @@ const RightPanel: Component<{
       <div class="flex items-center h-8 shrink-0 bg-surface-1 border-b border-edge">
         <For each={TAB_KINDS}>
           {(kind) => {
-            const isActive = () => rightPanel.activeTab().kind === kind;
+            // One value: three bindings of the button read it.
+            const isActive = createMemo(
+              () => rightPanel.activeTab().kind === kind,
+            );
             return (
               <button
                 type="button"
@@ -231,7 +234,16 @@ const RightPanel: Component<{
       <div class="relative flex-1 min-h-0 overflow-hidden">
         <For each={TAB_KINDS}>
           {(kind) => {
-            const isActive = () => rightPanel.activeTab().kind === kind;
+            const isActive = createMemo(
+              () => rightPanel.activeTab().kind === kind,
+            );
+            // Whether anybody is looking at this tab, as ONE value: every
+            // consumer of work under it asks this (`ui/shown.ts`), and each
+            // would otherwise read the panel's visibility and the active tab
+            // for itself.
+            const shown = createMemo(() => props.visible && isActive(), {
+              name: "rightPanel.shown",
+            });
             return (
               <div
                 class="h-full w-full"
@@ -243,7 +255,7 @@ const RightPanel: Component<{
                 inert={!isActive()}
                 aria-hidden={!isActive() ? "true" : "false"}
               >
-                <Shown value={() => props.visible && isActive()}>
+                <Shown value={shown}>
                   {match(kind)
                     .with("inspector", () => (
                       <MetadataInspector
