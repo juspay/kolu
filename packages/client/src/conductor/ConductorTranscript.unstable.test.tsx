@@ -28,7 +28,7 @@ vi.mock("@kolu/solid-markdown", async () => {
   return {
     Markdown: (props: { markdown: string; onRendered?: () => void }) => {
       const host = document.createElement("div");
-      // A RENDER effect, as the real component's `innerHTML` binding is,
+      // A RENDER effect, as the real component's binding of its nodes is,
       // then the user effect that tells the caller the prose has landed.
       solid.createRenderEffect(
         () => props.markdown,

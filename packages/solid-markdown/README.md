@@ -5,6 +5,13 @@ three stages: `marked` in GFM mode parses to raw HTML (`src/render.ts`),
 DOMPurify sanitizes it (`src/sanitize.ts`), and the `Markdown` component mounts
 the result in a `.kolu-md` container.
 
+The component runs the pipeline unit by unit. A unit is a top-level block of
+the document (`renderMarkdownUnits`), kept by its raw HTML. A unit whose raw
+HTML did not change is not sanitized again and keeps its DOM nodes, so a
+piece of a streaming answer rewrites the paragraph it lands in and nothing
+else. No element is added per unit: the container's children are the blocks
+themselves.
+
 Finished ` ```mermaid ` blocks take a side path. `render.ts` lists them
 (`mermaidSources`), `src/diagram.ts` draws each distinct source once, in a
 hidden sandboxed iframe built for that one block and removed when it answers
@@ -49,15 +56,19 @@ Each one unwired leaves that link kind inert, never navigating the app origin.
 delimiter row is not complete is held back, so it appears as a table rather
 than as raw pipes or a heading first. A block variant only.
 
-`onRendered` is called after every write of rendered HTML, including a
-re-render with unchanged text when a diagram lands. It is where a host
-re-applies its own passes over the rendered DOM.
+`onRendered` is called once per update in which any unit's DOM was written,
+including a re-render with unchanged text when a diagram lands. It is where a
+host re-applies its own passes over the rendered DOM. A write replaces the
+nodes of the units that changed and leaves the rest, so a host's pass must be
+one that can run again over nodes it has already visited.
 
 `inlineCode` makes inline code a host can act on pressable. The host answers
 for one span's exact text (`action`: a name for the press and whether it is
 open now, or `undefined`), and a span it answers for becomes a `<button>`
 around the same `<code>`, with that name as its `aria-label`. `onPress` gets
 the text and the button. kolu's Conductor uses it to open a file it names.
+`action` is asked per unit: about a unit's spans when the unit is first drawn,
+and again only when an answer it gave for one of them changes.
 
 ## What not to break
 

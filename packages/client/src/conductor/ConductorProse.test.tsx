@@ -46,7 +46,8 @@ vi.mock("@kolu/solid-markdown", async () => {
   );
   const [redraws, setRedraws] = solid.createSignal(0);
   markdownMock.redraw = () => setRedraws((n) => n + 1);
-  // What the real component does: the compiled `innerHTML={html()}` binding
+  // What the real component does, written whole where the real one writes
+  // only the blocks that changed: its binding of the rendered nodes
   // is a render effect, so the prose lands in the update's pure phase; then a
   // user effect tells `onRendered`, untracked.
   return {
