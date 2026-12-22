@@ -462,18 +462,10 @@ type FailureRun = Extract<TranscriptItem, { kind: "failures" }>;
 
 /** Two readings of one failure run say the same thing: the same tool, the
  *  same sentence, the same rows. The run itself is built again by the fold on
- *  every frame; `undefined` on either side, because a reader narrows an item
- *  to this arm and it may be another. */
-export const sameFailures = (
-  a: FailureRun | undefined,
-  b: FailureRun | undefined,
-): boolean =>
+ *  every frame. */
+const sameFailures = (a: FailureRun, b: FailureRun): boolean =>
   a === b ||
-  (a !== undefined &&
-    b !== undefined &&
-    a.tool === b.tool &&
-    a.reason === b.reason &&
-    sameMembers(a.rows, b.rows));
+  (a.tool === b.tool && a.reason === b.reason && sameMembers(a.rows, b.rows));
 
 /** Do two items under one key say the same thing? An entry does when it
  *  stands for the same row object the same number of times; a fold, when it

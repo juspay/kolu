@@ -60,7 +60,6 @@ import {
   foldNoticeRuns,
   foldToolRuns,
   keepItems,
-  sameFailures,
   type TranscriptItem,
 } from "./transcript";
 import {
@@ -73,7 +72,6 @@ import {
 } from "./transcriptScroll";
 import type { FileHolders } from "./namedFiles";
 import { chatScope, shownDocument } from "./chatScope";
-import { sameFields } from "../sameItems";
 import { sameMembers } from "@kolu/surface/solid";
 import type { Turn } from "./turnWorks";
 import { useConductor } from "./useConductor";
@@ -458,20 +456,16 @@ const ConductorTranscript: Component<{
               const drawn = createMemo(() =>
                 inScope((rowsOf(item())[0] as ConductorRow).id),
               );
-              /** THE ARMS OF THIS ITEM, each gated on what it SAYS. The
-               *  folds run again over the whole conversation on every chunk
-               *  and mint a fresh item — and a fresh list inside it — around
-               *  the same rows, so an ungated `<Match>` would re-run its
-               *  whole arm per chunk, for every row on screen. */
-              const fold = createMemo(() => foldRowsOf(item()), {
-                equals: sameMembers,
-              });
-              const failures = createMemo(() => failuresOf(item()), {
-                equals: sameFailures,
-              });
-              const entry = createMemo(() => entryOf(item()), {
-                equals: sameFields,
-              });
+              /** THE ARMS OF THIS ITEM, one memo each, so a `<Match>` hears
+               *  of its own arm alone. `items` answers the object an item
+               *  was for as long as it says the same thing (`keepItems`), so
+               *  these run only for an item that changed; and the arms the
+               *  item is not answer `undefined` again, which tells their
+               *  `<Match>` nothing. That is the whole gate: an arm carries no
+               *  comparison of its own. */
+              const fold = createMemo(() => foldRowsOf(item()));
+              const failures = createMemo(() => failuresOf(item()));
+              const entry = createMemo(() => entryOf(item()));
               return (
                 <>
                   {/* HIDDEN, NEVER UNMOUNTED. `display: contents` leaves the
