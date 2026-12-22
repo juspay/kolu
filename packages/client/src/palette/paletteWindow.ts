@@ -162,11 +162,31 @@ export function createPaletteWindow<T>(input: {
     overscanCount: PALETTE_SCROLL_AHEAD,
   });
 
-  // WHERE THE VIEW IS. The library keeps the position and learns it from a
-  // `scroll` listener, which reads the scroll container off the event; that
-  // listener is its only way in. A real scroll goes to it as it is. Where
-  // the position may have changed with no scroll (below), it is handed the
-  // container the same way, and nothing is dispatched.
+  // WHERE THE VIEW IS. The library keeps the position to itself and learns
+  // it from a `scroll` listener. A real scroll goes to that listener as it
+  // is (below).
+  //
+  // `readPosition` IS A WAY ROUND A DEFECT IN THE LIBRARY, NOT A SEAM OF IT.
+  // An element's position can change with no `scroll` event (the box-change
+  // case below), and `@solid-primitives/virtual` has no input for "the
+  // container is at this position": it documents the function it hands back
+  // as its container's scroll handler and promises nothing about what that
+  // reads. So this stands in for the missing input. It hands the handler an
+  // object that is NOT an event, with the container as its `target`, and it
+  // works because of what the handler happens to read today
+  // (`event.target.scrollTop`, version 1.1.2). The cast is there because the
+  // object is not an `Event`.
+  //
+  // THE PIN: `CommandPalette.window.test.tsx`, "starts from the top again
+  // when the palette is shut and reopened". It fails with this call taken
+  // out, and it fails the day the library's handler reads anything else.
+  //
+  // WHERE THE FIX BELONGS: in the library. Either it reads its container's
+  // position again when the container's box comes back, or it offers a
+  // documented way to be handed one. When it does, this function goes.
+  //
+  // Nothing is dispatched: a dispatched `scroll` would tell every listener
+  // on the container of a scroll that did not happen.
   const readPosition = (el: HTMLElement): void => {
     const from: Pick<Event, "target"> = { target: el };
     tell(from as Event);
