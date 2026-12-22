@@ -663,8 +663,10 @@ for (const arm of [
 // list changed files and stamp nothing (`scope: null`), so who owns the view
 // is no part of their answer. Focus moving between two panes of one
 // repository changes the owner and nothing the diff lists: read up front, the
-// scope re-ran the inventory for that and handed the tree a new array of the
-// same paths.
+// scope re-ran the inventory for that, and made the search projection compare
+// the whole list again path by path. The tree itself was never handed a new
+// array (that comparison keeps the one it holds), so the array check below is
+// a guard, not what failed first.
 it("does not rebuild a diff mode's list when only the view's owner changes", async () => {
   h.tracked = trackedPaths(40);
   h.local = changed(h.tracked.slice(0, 5), "M");
