@@ -301,4 +301,58 @@ describe("the browse file-content read follows the SHOWN pick", () => {
     // each view's `shown` and its pick for itself.
     expect(four).toBe(one);
   });
+
+  it("reads a listing whose answer the leasing view's pick is worked out from", async () => {
+    // What the view does: the pick it leases is judged against the listing
+    // (`codeTabShownSelection`), so the pick reads a query of this very set.
+    // The listing's own gate must not depend on the picks, or the two wait on
+    // each other.
+    const result = await new Promise<{
+      listed: unknown;
+      fileRead: boolean;
+    }>((resolve) => {
+      createRoot(async (dispose) => {
+        const leases = createCodeLeases();
+        const q = buildCodeQueries({
+          subject: () => ({
+            owner: codeOwner("test-view", "kestrel"),
+            host: { kind: "local" },
+            git: { kind: "repo", root: "/srv/code/kestrel", lister: "git" },
+            terminalId: null,
+            comments: null,
+          }),
+          state: {
+            codeMode: () => "browse",
+            selectedFile: () => "src/main.rs",
+          },
+          leases,
+          onListing: () => {},
+        });
+        leases.lease(
+          () => true,
+          () =>
+            q.allPaths().value?.paths.includes("src/main.rs")
+              ? "src/main.rs"
+              : null,
+        );
+        void q.fileContent();
+        await settle();
+        for (const emit of [...h.emit]) emit();
+        await settle();
+        // The listing landed, so the pick stands, so the file's pulse opened.
+        for (const emit of [...h.emit]) emit();
+        await settle();
+        resolve({
+          listed: q.allPaths().value,
+          fileRead: h.calls.includes("local:readFile"),
+        });
+        dispose();
+      });
+    });
+    expect(result.listed).toEqual({
+      repoRoot: "/srv/code/kestrel",
+      paths: ["src/main.rs"],
+    });
+    expect(result.fileRead).toBe(true);
+  });
 });

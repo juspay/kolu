@@ -125,21 +125,20 @@ export interface CodeLeases {
   readonly showsPick: (pick: string | null) => boolean;
 }
 
-/** The picks the shown views are showing. `null` when no view is shown, which
- *  an empty list is not: a shown view with nothing picked is still shown. */
-type LeaseStanding = readonly string[] | null;
-
-const sameStanding = (a: LeaseStanding, b: LeaseStanding): boolean =>
-  a === null || b === null ? a === b : sameMembers(a, b);
-
 /** The visibility leases of ONE query set: each mounted view adds its own
  *  `shown` and its own shown pick, and the set reads while any of them is
  *  shown. The pick rides along so a query whose subject is a FILE can ask
  *  whether anyone is looking at that file — a read out of the view, never a
  *  write back into it.
  *
- *  ONE VALUE ANSWERS BOTH QUESTIONS: every query's gate asks the leases, and
- *  a gate that walked them would hold each lease's sources for itself. */
+ *  EACH QUESTION IS ONE VALUE: every query's gate asks the leases, and a gate
+ *  that walked them would hold each lease's sources for itself.
+ *
+ *  AND THEY ARE TWO VALUES, NOT ONE. A view works its pick out from the
+ *  listings of this very set (`codeTabShownSelection`), so the picks depend
+ *  on those queries. `shown` is what a listing's gate asks, and it reads no
+ *  pick: were it one value with the picks, a listing would wait on the pick
+ *  that waits on the listing. */
 export function createCodeLeases(): CodeLeases & {
   readonly lease: (
     shown: Accessor<boolean>,
@@ -149,18 +148,21 @@ export function createCodeLeases(): CodeLeases & {
   const [leases, setLeases] = createSignal<
     readonly { shown: Accessor<boolean>; shownPick: Accessor<string | null> }[]
   >([]);
-  const standing = createMemo(
-    (): LeaseStanding => {
-      const shown = leases().filter((lease) => lease.shown());
-      if (shown.length === 0) return null;
+  const anyShown = createMemo(() => leases().some((lease) => lease.shown()), {
+    name: "codeLeases.shown",
+  });
+  /** The picks the shown views are showing. */
+  const shownPicks = createMemo(
+    (): readonly string[] => {
       const picks: string[] = [];
-      for (const lease of shown) {
+      for (const lease of leases()) {
+        if (!lease.shown()) continue;
         const pick = lease.shownPick();
         if (pick !== null) picks.push(pick);
       }
       return picks;
     },
-    { name: "codeLeases.standing", equals: sameStanding },
+    { name: "codeLeases.shownPicks", equals: sameMembers },
   );
   return {
     // Called from a view's COMPONENT BODY, where writing a signal is
@@ -179,8 +181,8 @@ export function createCodeLeases(): CodeLeases & {
           setLeases((previous) => previous.filter((v) => v !== lease));
       });
     },
-    shown: () => standing() !== null,
-    showsPick: (pick) => pick !== null && (standing()?.includes(pick) ?? false),
+    shown: anyShown,
+    showsPick: (pick) => pick !== null && shownPicks().includes(pick),
   };
 }
 

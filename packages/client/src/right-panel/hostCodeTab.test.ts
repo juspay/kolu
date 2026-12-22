@@ -235,6 +235,10 @@ const [driveBare, setDriveBare] = createSignal(false);
 bag.termId = driveTermId;
 bag.repoRoot = driveRepo;
 bag.bare = driveBare;
+// The browse pick, driven reactively for the same reason: the leases keep the
+// shown views' picks as one value, and hear of a pick that changed.
+const [driveSelected, setDriveSelected] = createSignal<string | null>(null);
+bag.selected = driveSelected;
 
 function switchTo(host: HostKey): void {
   addHost(host);
@@ -267,7 +271,7 @@ beforeEach(async () => {
   bag.branchFailure = null;
   bag.toastError.mockClear();
   bag.mode = () => "browse";
-  bag.selected = () => null;
+  setDriveSelected(null);
   setCodeShown(true);
   createRoot((dispose) => {
     releaseLease = dispose;
@@ -403,7 +407,7 @@ describe("hostCodeTab — per-host query ownership (padi W9)", () => {
   });
 
   it("a watcher pulse re-queries an unchanged preview tag and yields the same tag", async () => {
-    bag.selected = () => "report.html";
+    setDriveSelected("report.html");
     switchTo(HOST_A);
     void codeFileContent();
     await settle();
@@ -428,8 +432,7 @@ describe("hostCodeTab — per-host query ownership (padi W9)", () => {
   });
 
   it("re-keys the file watcher when an in-preview navigation changes the selected path", async () => {
-    const [selected, setSelected] = createSignal("dist/index.html");
-    bag.selected = selected;
+    setDriveSelected("dist/index.html");
     switchTo(HOST_A);
     void codeFileContent();
     await settle();
@@ -441,7 +444,7 @@ describe("hostCodeTab — per-host query ownership (padi W9)", () => {
     await settle();
     expect(bag.previewTagInputs).toEqual([indexInput]);
 
-    setSelected("dist/second.html");
+    setDriveSelected("dist/second.html");
     await settle();
     expect(liveFileInputs()).toEqual([secondInput]);
 
@@ -538,7 +541,7 @@ describe("hostCodeTab — per-host query ownership (padi W9)", () => {
 it("pauses hidden Code queries and retains the browse snapshot through mode switches", async () => {
   const [mode, setMode] = createSignal<"browse" | "local">("browse");
   bag.mode = mode;
-  bag.selected = () => "src/app.ts";
+  setDriveSelected("src/app.ts");
   setShowIgnoredFiles(true);
   switchTo(HOST_A);
   await settle();
