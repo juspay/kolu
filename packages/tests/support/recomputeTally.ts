@@ -14,17 +14,31 @@
  *
  * It judges nothing. `KOLU_E2E_RECOMPUTE=1` turns it on for whatever scenario
  * runs; with it unset no script is added to the page and no hook reads one.
+ *
+ * `KOLU_E2E_RECOMPUTE=detail` also folds two more records: `create` (a
+ * scope's first run) and `effect` (one run of an effect's side-effect half).
+ * They answer "which scopes did this step build, and where did the time
+ * outside the re-runs go". It is a mode of its own because the engine times
+ * every creation only while something listens for one, and a step that
+ * builds thousands of scopes pays for that: time a comparison under `1`, and
+ * read what was built under `detail`.
  */
 
-/** Is this run counting recomputation? `KOLU_E2E_RECOMPUTE=1` says so; any
- *  other value is a caller bug and fails rather than quietly running
- *  uncounted (the same reading as `KOLU_E2E_SOLID_DEV`). */
-export function recomputeTallyEnabled(): boolean {
+/** What a run asked the tally for. */
+export type RecomputeTallyMode = "off" | "counts" | "detail";
+
+/** Is this run counting recomputation, and how much of it?
+ *  `KOLU_E2E_RECOMPUTE=1` counts re-runs and drains, `detail` also what was
+ *  built and what the effects' side-effect halves cost; any other value is a
+ *  caller bug and fails rather than quietly running uncounted (the same
+ *  reading as `KOLU_E2E_SOLID_DEV`). */
+export function recomputeTallyMode(): RecomputeTallyMode {
   const raw = process.env.KOLU_E2E_RECOMPUTE;
-  if (raw === undefined) return false;
-  if (raw === "1") return true;
+  if (raw === undefined) return "off";
+  if (raw === "1") return "counts";
+  if (raw === "detail") return "detail";
   throw new Error(
-    `KOLU_E2E_RECOMPUTE must be "1" (count what each step recomputes) or unset, got "${raw}"`,
+    `KOLU_E2E_RECOMPUTE must be "1" (count what each step recomputes), "detail" (also what it builds) or unset, got "${raw}"`,
   );
 }
 
@@ -58,17 +72,38 @@ export interface TallyRow {
   readonly causes: readonly TallyCause[];
 }
 
+/** Every scope that shares a kind and a name, by what was BUILT and by what
+ *  its side-effect half cost (`detail` only). A row here need not have a
+ *  {@link TallyRow}: a scope built once and never re-run has only this. */
+export interface TallyBuilt {
+  readonly kind: string;
+  readonly name: string;
+  /** First runs (`CreateEvent`), and the sum of their `selfMs`: the scope's
+   *  own compute, without the scopes it built inside. */
+  readonly created: number;
+  readonly createdMs: number;
+  /** Runs of an effect's side-effect half (`EffectRunEvent`), a first run's
+   *  included, and the sum of their `durationMs`. That time holds whatever
+   *  the callback made the browser do, a forced layout included. */
+  readonly effectRuns: number;
+  readonly effectMs: number;
+}
+
 /** What one `take()` answers: everything since the take before it. */
 export interface RecomputeTally {
   readonly flushes: number;
   /** Sum of each drain's `durationMs`, and the longest single one. */
   readonly flushMs: number;
   readonly worstFlushMs: number;
+  /** Each drain's `durationMs`, in the order they ran. */
+  readonly flushDurations: readonly number[];
   /** Scopes created inside the drains (`FlushEvent.created`). */
   readonly created: number;
   readonly reruns: number;
   readonly unchanged: number;
   readonly rows: readonly TallyRow[];
+  /** Present under `detail` only. */
+  readonly built?: readonly TallyBuilt[];
 }
 
 /**
@@ -81,15 +116,39 @@ export interface RecomputeTally {
  * It keeps counts only: no record is retained, so a long scenario costs the
  * page one small object per distinct scope name between two takes.
  */
-export function recomputeTallySource(): string {
+export function recomputeTallySource(mode: "counts" | "detail"): string {
+  const detail = mode === "detail";
   return `function (observe) {
   var totals;
   var rows;
+  var built;
   var reset = function () {
-    totals = { flushes: 0, flushMs: 0, worstFlushMs: 0, created: 0, reruns: 0, unchanged: 0 };
+    totals = { flushes: 0, flushMs: 0, worstFlushMs: 0, flushDurations: [], created: 0, reruns: 0, unchanged: 0 };
     rows = new Map();
+    built = new Map();
   };
   reset();
+  var builtRow = function (kind, name) {
+    var key = kind + " " + name;
+    var row = built.get(key);
+    if (row === undefined) {
+      row = { kind: kind, name: name, created: 0, createdMs: 0, effectRuns: 0, effectMs: 0 };
+      built.set(key, row);
+    }
+    return row;
+  };
+  if (${JSON.stringify(detail)}) {
+    observe.records.subscribe("create", function (event) {
+      var row = builtRow(event.nodeKind, event.nodeName);
+      row.created += 1;
+      row.createdMs += event.selfMs;
+    });
+    observe.records.subscribe("effect", function (event) {
+      var row = builtRow("effect", event.nodeName);
+      row.effectRuns += 1;
+      row.effectMs += event.durationMs;
+    });
+  }
   observe.records.subscribe("rerun", function (event) {
     var key = event.nodeKind + " " + event.nodeName;
     var row = rows.get(key);
@@ -124,6 +183,7 @@ export function recomputeTallySource(): string {
     totals.flushes += 1;
     totals.flushMs += event.durationMs;
     if (event.durationMs > totals.worstFlushMs) totals.worstFlushMs = event.durationMs;
+    totals.flushDurations.push(event.durationMs);
     totals.created += event.created;
   });
   window[${JSON.stringify(RECOMPUTE_TALLY_GLOBAL)}] = {
@@ -147,6 +207,7 @@ export function recomputeTallySource(): string {
           causes: causes.slice(0, 3),
         };
       });
+      if (${JSON.stringify(detail)}) taken.built = Array.from(built.values());
       reset();
       return taken;
     },

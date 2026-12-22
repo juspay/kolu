@@ -95,7 +95,7 @@ cd packages/tests && REUSE_SERVER=1 HEADLESS=false nix develop ../..#default -c 
 | `KOLU_SERVER` | The server under test: a binary path each worker spawns on a random port, or an `http://` URL of a server you are already running. `just test` points it at the nix-built binary, `just test-quick` at `scripts/kolu-source-wrapper.sh`. |
 | `KOLU_SERVER_NEXT_BUILD` | The build a scenario's deploy starts in place of `KOLU_SERVER` (`kolu is deployed under this page`): the same server with a different padi build id, so the new server's binder replaces padi as a real deploy's does. `just test` builds `.#koluBin-next-padi-build` (flake.nix `legacyPackages`: `koluBin` from the same source and commit string, with `padiBuildIdOverride`); `just test-quick` sets the source wrapper, which takes the padi build id and commit from the env the harness passes. A deploy fails when it is unset. |
 | `KOLU_E2E_SOLID_DEV` | `1` asserts this run is the Solid-diagnostics one (`ci::e2e`): BeforeAll fails unless the server serves `/solid-dev.json`, the manifest only the dev-mode client dist ships. The CHECK itself needs no flag — every worker asks any server for that manifest, and a server that has one has its pages' console matched against the `marker` and `warning` strings its own bundle was built from, failing the scenario on the first (`support/solidDevBuild.ts`). It is also how the Solid-diagnostics lane names itself; it does not touch the retry budget. The lane points `KOLU_SERVER` at `.#koluBin-solid-dev` and `KOLU_SERVER_NEXT_BUILD` at `.#koluBin-solid-dev-next-padi-build`. Unset for every other run; any other value fails. |
-| `KOLU_E2E_RECOMPUTE` | `1` counts what Solid recomputes during each step and prints it ([Recompute tally](#recompute-tally)). It needs the dev-mode server (`.#koluBin-solid-dev`); BeforeAll fails on any other. Unset for every other run, which then adds nothing to the page; any other value fails. |
+| `KOLU_E2E_RECOMPUTE` | `1` counts what Solid recomputes during each step and prints it; `detail` also counts what each step builds ([Recompute tally](#recompute-tally)). It needs the dev-mode server (`.#koluBin-solid-dev`); BeforeAll fails on any other. Unset for every other run, which then adds nothing to the page; any other value fails. |
 
 **Two lanes run the suite in CI.** `ci::e2e` runs every scenario against the
 client built on Solid's development runtime, so one run gives both the
@@ -132,10 +132,12 @@ the production set to its tag and its missing budget):
 
 **What it counts.** Solid's development runtime hands a record to anyone listening for every re-run of a memo or an effect and for every scheduler drain (a flush). A flush is one whole drain, timed from its start to its end: every scope it re-ran and every DOM write its effects made. It does not include the browser's own layout and paint afterwards. `support/recomputeTally.ts` folds those records in the page, and an `AfterStep` hook takes the fold as each step ends:
 
-- per step: flushes, their total and longest time, scopes created, re-runs, and re-runs that produced the value they already had (`unchanged`);
+- per step: flushes, their total and longest time, each flush's time in order (`flushDurations`), scopes created, re-runs, and re-runs that produced the value they already had (`unchanged`);
 - per scope name: how many distinct scopes ran under it (`nodes`), runs, unchanged runs, time, and the three most frequent direct causes.
 
-Every step appends one JSON line to `reports/recompute.ndjson` (`scenario`, `step`, the totals, and a `rows` array with every scope). A step that flushed or re-ran anything also prints a block: the totals, then the fifteen rows with the most runs. The file is appended to and never cleared, so delete it before a run whose record you want alone.
+`KOLU_E2E_RECOMPUTE=detail` adds a `built` array, one row per scope name: how many were built and the time of their first runs, and how often an effect's side-effect half ran and for how long (a forced layout shows up there). Use it to name what a step built; time a comparison under `1`, because the engine times every creation only while something listens for one.
+
+Every step appends one JSON line to `reports/recompute.ndjson` (`scenario`, `step`, the totals, and a `rows` array with every scope that re-ran). A step that flushed or re-ran anything also prints a block: the totals, then the fifteen rows with the most runs. The file is appended to and never cleared, so delete it before a run whose record you want alone.
 
 **Running one scenario with it.** Build the two dev-mode servers once, then name the scenario by line:
 
