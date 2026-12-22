@@ -202,9 +202,9 @@ const NO_LOADED_LEVELS: ReadonlyMap<string, readonly string[]> = new Map();
  *  produced for the repo we left. (Both listings are keyed on the same repo,
  *  so in the steady state either both stamp or neither does.)
  *
- *  The scope is HANDED IN — the one the inventory read — rather than read
- *  here: the inventory stamps two listings, and reading the scope once per
- *  listing is reading it at two places. */
+ *  The scope is HANDED IN — the one the stamp's memo read — rather than read
+ *  here: it stamps two listings, and reading the scope once per listing is
+ *  reading it at two places. */
 const stampOf = (
   listing: ScopedCodePaths | undefined,
   scope: CodeTabScope | null,
@@ -960,7 +960,15 @@ const CodeTab: Component<{
    *  and stays pending while the input key is `null`) — with the toggle off it
    *  is idle by design, not loading.
    *
-   *  EACH SOURCE IS READ AT ONE PLACE PER RUN — the mode, the scope, and each
+   *  WHOSE VIEW THIS IS, IS NOT PART OF IT. The list is a fact about the
+   *  repository and the mode; the owner it may be trusted for is
+   *  {@link inventoryStamp}'s, a value of its own. Minted together, a focus
+   *  move between two panes of one repository — a new owner, the same root
+   *  and mode — merged the whole listing again, had the search projection
+   *  compare it path by path, and rebuilt the shadow sheet, for a list that
+   *  had not changed.
+   *
+   *  EACH SOURCE IS READ AT ONE PLACE PER RUN — the mode, and each
    *  listing with its readiness. Solid counts subscriptions, not distinct
    *  sources: a scope that reads a source again later in the same run is
    *  given a second subscription to it whenever another scope has subscribed
@@ -971,31 +979,17 @@ const CodeTab: Component<{
    *  twice: the memo's width is its distinct sources, whatever else is
    *  mounted and however often it re-runs. `CodeTab.wideDeps.test.tsx` holds
    *  that flat for every arm below. */
-  const treeInventory = createMemo<
-    BrowseInventory & { scope: CodeTabScope | null }
-  >(() => {
-    const mode = view();
+  const treeInventory = createMemo<BrowseInventory>(() => {
     // The diff views list CHANGED files, where a gitignored path can't appear —
     // so there is no overlay and no collapsed directory to expand. Built
     // through the type's own constructor so a new field can't be forgotten here.
-    if (mode !== "browse") {
+    if (view() !== "browse") {
       const changed = activeStatus();
-      return {
-        ...diffInventory(
-          changed.value?.files.map((f) => f.path) ?? [],
-          changed.pending,
-        ),
-        // Diff-status results are not owner-stamped. A user open in these modes
-        // takes the fixed-host fresh-read path instead of trusting this inventory.
-        scope: null,
-      };
+      return diffInventory(
+        changed.value?.files.map((f) => f.path) ?? [],
+        changed.pending,
+      );
     }
-    // Read HERE, below the diff arm's return, and not at the top: the diff
-    // arm stamps nothing, so the scope is no source of its answer. Read up
-    // front, a focus move between two panes of one repository (a new owner,
-    // the same root and mode) re-ran the inventory in Local and Branch for
-    // nothing. Still one place per run for both arms that stamp.
-    const scope = currentScope();
     // Copy `paths` out rather than handing a listing's own array on:
     // everything downstream of this memo — the search projection, the frozen
     // tree frame, Pierre's own expansion reconcile — decides whether anything
@@ -1017,38 +1011,51 @@ const CodeTab: Component<{
     // `mergeBrowseInventory`, where a table test pins each one.
     if (readsFromDisk()) {
       const rootLevel = diskRootLevel();
-      return {
-        ...diskInventory(
-          rootLevel.value?.paths,
-          loadedChildren(),
-          rootLevel.pending,
-        ),
-        scope: stampOf(rootLevel.value, scope),
-      };
+      return diskInventory(
+        rootLevel.value?.paths,
+        loadedChildren(),
+        rootLevel.pending,
+      );
     }
     const tracked = allPaths();
     const ignored = ignoredPaths();
-    const showIgnored = showIgnoredFiles();
-    const inventory = mergeBrowseInventory(
+    return mergeBrowseInventory(
       tracked.value?.paths,
       ignored.value?.paths,
       loadedChildren(),
       {
         trackedPending: tracked.pending,
         ignoredPending: ignored.pending,
-        showIgnored,
+        showIgnored: showIgnoredFiles(),
       },
     );
-    const trackedStamp = stampOf(tracked.value, scope);
-    const ignoredStamp = stampOf(ignored.value, scope);
-    return {
-      ...inventory,
-      scope:
-        trackedStamp !== null && (!showIgnored || ignoredStamp !== null)
-          ? trackedStamp
-          : null,
-    };
   });
+
+  /** THE OWNER THE INVENTORY MAY BE TRUSTED FOR — the shown scope, when every
+   *  listing the tree was built from was read for that scope's repository
+   *  ({@link stampOf}'s rule), else `null`. The open controller checks an
+   *  open against it before answering off the inventory.
+   *
+   *  It reads what the stamp is made of and nothing of the list: the scope
+   *  (which carries the mode), who lists the root, each consulted listing's
+   *  own root, and the show-ignored preference — the overlay is consulted
+   *  only while it is on. The diff modes stamp nothing: their changed-file
+   *  status is not owner-stamped, and a user open there takes the
+   *  fixed-host fresh-read path instead of trusting the inventory.
+   *
+   *  It answers the scope memo's own object, so a listing that lands for
+   *  the same repository re-runs this and tells its reader nothing. */
+  const inventoryStamp = createMemo(
+    (): CodeTabScope | null => {
+      const scope = currentScope();
+      if (scope === null || scope.mode !== "browse") return null;
+      if (readsFromDisk()) return stampOf(diskRootLevel().value, scope);
+      const trackedStamp = stampOf(allPaths().value, scope);
+      if (trackedStamp === null || !showIgnoredFiles()) return trackedStamp;
+      return stampOf(ignoredPaths().value, scope);
+    },
+    { name: "codeTab.inventoryStamp" },
+  );
 
   /** A LISTING THAT HAS JUST ANSWERED, as an inventory THIS view may land an
    *  open off — or `null` when it is not one.
@@ -1091,7 +1098,7 @@ const CodeTab: Component<{
       return {
         request: props.door.pending(),
         scope: currentScope(),
-        inventoryScope: inventory.scope,
+        inventoryScope: inventoryStamp(),
         paths: inventory.paths,
         inventoryPending: inventory.pending,
         includeIgnored: showIgnoredFiles(),

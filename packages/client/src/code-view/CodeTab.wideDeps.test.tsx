@@ -63,7 +63,28 @@ const h = vi.hoisted(() => ({
   /** What `<FileTree>` was last handed on each channel. */
   paths: undefined as unknown,
   gitStatus: undefined as unknown,
+  /** The facts the mounted view hands its open controller, as it reads
+   *  them — the one seam the inventory's stamp is published through. */
+  snapshot: undefined as
+    | (() => { inventoryScope: { owner: string } | null })
+    | undefined,
 }));
+
+// The REAL open controller, with the snapshot the view hands it kept so a
+// case can read which owner the inventory is stamped for.
+vi.mock("./codeTabOpenController", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("./codeTabOpenController")>();
+  return {
+    ...actual,
+    createCodeTabOpenController: (
+      options: Parameters<typeof actual.createCodeTabOpenController>[0],
+    ) => {
+      h.snapshot = options.snapshot;
+      actual.createCodeTabOpenController(options);
+    },
+  };
+});
 
 vi.mock("@kolu/surface/client", async () => {
   const { makeControllableStream } = await import("./streamMock.testlib");
@@ -311,6 +332,8 @@ const widthsOf = (name: string): number[][] =>
     .map(([, runs]) => runs);
 /** `treeInventory`'s widths: the view mints one. */
 const inventoryWidths = (): number[] => widthsOf("treeInventory")[0] ?? [];
+/** How many times the scopes of `name` have run, creation included. */
+const runsOf = (name: string): number => widthsOf(name).flat().length;
 
 /** Readers a case stood up outside the view, to be let go with it. */
 const outsiders: Array<() => void> = [];
@@ -332,6 +355,7 @@ afterEach(() => {
   h.pulses.length = 0;
   h.paths = undefined;
   h.gitStatus = undefined;
+  h.snapshot = undefined;
   setCodeMode("browse");
   setPick(null);
   setBrowsePick(null);
@@ -653,7 +677,6 @@ for (const arm of [
     name: "a git-listed tree with the gitignored overlay on",
     inventory: [
       "the mode",
-      "the scope",
       "whether the disk lists the root",
       "the tracked listing",
       "the gitignored listing",
@@ -684,7 +707,6 @@ for (const arm of [
     name: "a folder only the disk can list",
     inventory: [
       "the mode",
-      "the scope",
       "whether the disk lists the root",
       "the root level read from disk",
       "the folder levels opened by hand",
@@ -785,9 +807,120 @@ for (const arm of [
     expect(findings()).toEqual([]);
   });
 
-// THE SCOPE IS READ ONLY WHERE THE INVENTORY STAMPS WITH IT. The diff modes
-// list changed files and stamp nothing (`scope: null`), so who owns the view
-// is no part of their answer. Focus moving between two panes of one
+// THE LIST DOES NOT KNOW WHOSE VIEW IT IS IN. What the tree lists is a fact
+// about the repository and the mode; who owns the view is only what the list
+// is STAMPED with, for an open to check before it trusts it. Minted as one
+// value, the stamp made the whole list a function of the owner: focus moving
+// between two panes of one repository merged the listing again, made the
+// search projection compare it path by path, and rebuilt the shadow sheet —
+// for a list that had not changed. The stamp is its own value now, and it is
+// the only thing a new owner moves.
+const STAMPED = [
+  "treeInventory",
+  "codeTabTreeSearch",
+  "treeShadowCss",
+  "codeTab.inventoryStamp",
+] as const;
+const runsOfStamped = (): Record<(typeof STAMPED)[number], number> => ({
+  treeInventory: runsOf("treeInventory"),
+  codeTabTreeSearch: runsOf("codeTabTreeSearch"),
+  treeShadowCss: runsOf("treeShadowCss"),
+  "codeTab.inventoryStamp": runsOf("codeTab.inventoryStamp"),
+});
+/** The runs since `before`, per scope. */
+const runsSince = (
+  before: Record<(typeof STAMPED)[number], number>,
+): Record<(typeof STAMPED)[number], number> => {
+  const now = runsOfStamped();
+  return {
+    treeInventory: now.treeInventory - before.treeInventory,
+    codeTabTreeSearch: now.codeTabTreeSearch - before.codeTabTreeSearch,
+    treeShadowCss: now.treeShadowCss - before.treeShadowCss,
+    "codeTab.inventoryStamp":
+      now["codeTab.inventoryStamp"] - before["codeTab.inventoryStamp"],
+  };
+};
+/** The owner the inventory is stamped for, as the open controller is told. */
+const stampedOwner = (): string | undefined =>
+  h.snapshot?.().inventoryScope?.owner;
+
+for (const arm of [
+  {
+    name: "a git-listed tree with the gitignored overlay on",
+    prepare: () => {
+      setShowIgnoredFiles(true);
+      h.tracked = trackedPaths(40);
+      h.ignored = ["out/one.log", "out/two.log"];
+    },
+    shown: () => [...h.tracked, ...h.ignored],
+  },
+  {
+    name: "a folder only the disk can list",
+    prepare: () => {
+      setSubject(subjectListedBy("disk"));
+      h.diskRoot = ["blob-000", "blob-001", "sub-000/"];
+    },
+    shown: () => h.diskRoot,
+  },
+]) {
+  it(`re-stamps a browse list, and rebuilds nothing, when only the view's owner changes: ${arm.name}`, async () => {
+    arm.prepare();
+    flush();
+    mount();
+    await pump();
+    expect(h.paths).toEqual(arm.shown());
+    findings();
+    expect(stampedOwner()).toBe(codeOwner("test-view", "export"));
+    const handed = h.paths;
+    const before = runsOfStamped();
+
+    // Another pane of the same repository takes the view.
+    const otherPane = codeOwner("test-view", "other-pane");
+    setSubject({ ...subject(), owner: otherPane });
+    flush();
+
+    expect(runsSince(before)).toEqual({
+      treeInventory: 0,
+      codeTabTreeSearch: 0,
+      treeShadowCss: 0,
+      "codeTab.inventoryStamp": 1,
+    });
+    expect(stampedOwner()).toBe(otherPane);
+    expect(h.paths).toBe(handed);
+    expect(findings()).toEqual([]);
+  });
+
+  it(`runs nothing when the subject is re-emitted saying the same thing: ${arm.name}`, async () => {
+    arm.prepare();
+    flush();
+    mount();
+    await pump();
+    expect(h.paths).toEqual(arm.shown());
+    findings();
+    const handed = h.paths;
+    const before = runsOfStamped();
+
+    // The same owner, host and terminal around an EQUAL git reading in a new
+    // object — what the caller's subject is whenever anything else about the
+    // focused pane's record moves.
+    const standing = subject();
+    setSubject({ ...standing, git: { ...standing.git } });
+    flush();
+
+    expect(runsSince(before)).toEqual({
+      treeInventory: 0,
+      codeTabTreeSearch: 0,
+      treeShadowCss: 0,
+      "codeTab.inventoryStamp": 0,
+    });
+    expect(h.paths).toBe(handed);
+    expect(findings()).toEqual([]);
+  });
+}
+
+// THE SAME IN A DIFF MODE, where the list is not stamped at all: the diff
+// modes list changed files, so who owns the view is no part of their answer
+// or of anything beside it. Focus moving between two panes of one
 // repository changes the owner and nothing the diff lists: read up front, the
 // scope re-ran the inventory for that, and made the search projection compare
 // the whole list again path by path. The tree itself was never handed a new
