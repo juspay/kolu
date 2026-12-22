@@ -112,11 +112,14 @@ The package graduated to a **process**: `package = process = restart-hash`.
   `padiSurface` (sibling key `control`), so a binder reaches it even when
   `padiSurface` is version-skewed. It never versions.
 
-The **stage-1 acceptance gate** is `./dial.test.ts`: a real spawned padi at a
+The **stage-1 acceptance gate** is the dial suite, four files over one shared
+`./dial.testlib.ts`. `./dial.test.ts`: a real spawned padi at a
 private state-root, dialed over its socket, handshakes the control core and
 round-trips a terminal through its own kaval — and two padis at distinct
-state-roots stay isolated. *(kolu-server binds this process in stage 2 — the
-cutover.)*
+state-roots stay isolated. `./dial.kavalComatose.test.ts`,
+`./dial.kavalAnswersLate.test.ts` and `./dial.kavalSilent.test.ts` hold the
+same suite's four cases that wait out a real kaval deadline.
+*(kolu-server binds this process in stage 2 — the cutover.)*
 
 Padi also reads its kaval's build identity through that same frozen control
 fragment, before touching the versioned pty-host surface. A surviving kaval
@@ -1198,6 +1201,38 @@ that changed with a neighbouring daemon's installation would make every client's
 contract a function of the host it happened to reach. The schemas are odu's own
 (`@odu/service-client`, grafted from the npins `odu` pin — see
 [`@kolu/padi-client`](../padi-client)'s README for the graft).
+
+## Tests — which lane a file runs in
+
+`vitest.config.ts` sorts every `src/**/*.test.ts` file into exactly one of
+three vitest projects:
+
+| Project | Which files | How they run |
+| --- | --- | --- |
+| `serial` | every file neither list below names | one at a time, in the service lane (`ci::daemon`) |
+| `side-by-side` | `PADI_SIDE_BY_SIDE_TESTS`, in [`@kolu/daemon-test-gate`](../daemon-test-gate)'s `src/shardSequencer.ts` — the dial suite's three kaval-deadline files | at the same time as each other and nothing else, in the service lane |
+| `on-request` | `ON_REQUEST_TESTS`, in `vitest.config.ts` | only when a recipe names the file by path: `ci::upgrade-window` and `ci::agent-models` |
+
+**A new test file needs nothing:** it lands in `serial` and runs one at a time
+in the service lane. Name a file in one of the two lists only to take it out
+of that.
+
+What a maintainer must not break:
+
+- **One file, one project.** A file in two projects runs twice; a file in none
+  runs nowhere and CI stays green. `serial` excludes exactly what the other
+  two include, from the same two lists.
+- **The lane is said in the config, not on a command line.** The service lane
+  is `test:daemon`, `vitest run --project=!on-request`. A `--exclude` flag
+  reaches no project once a config declares any, so it would leave the file
+  in the lane.
+- **`side-by-side` is for files that hold nothing machine-wide** and mostly
+  wait. Its files overlap on one machine, under whatever else that machine is
+  running.
+
+`src/testLanes.watchdog.test.ts` holds all of this on the value the config
+exports: the three project names, both lists, and `serial`'s exclusion of
+exactly those. A fourth project or an extra `exclude` turns it red.
 
 ## What padi knows nothing about
 

@@ -44,7 +44,7 @@ export interface SuiteCensus {
   darwinDefault: number;
 }
 
-interface ParsedSuite {
+export interface ParsedSuite {
   records: ScenarioRevision[];
   pickles: Pickle[];
   featureFiles: number;

@@ -151,6 +151,11 @@ export const RUN_EDGE_ALLOWLIST: readonly RunEdge[] = [
     why: "the `padi --stdio` front's converge-before-relay pre-step (juspay/kolu#2101) — the twin of kaval's row, for the same reason: a CLI entry whose caller is `bin.ts`'s Promise `.catch`, whose continuation `frontDaemonOverStdio` is Promise-shaped by contract, and which must run the full convergence BEFORE the relay engages (that ordering is the whole fix, so it cannot move inward)",
   },
   {
+    path: "packages/padi/src/dial.testlib.ts",
+    sites: 2,
+    why: "the dial suite's two daemon reads, shared by its four test files: `waitForPadi` poll-dials a REAL padi until its control-core `hello` answers, and `kavalTerminalCount` is one read of the probe the supervisor itself uses. Both are Promise+timeout shaped because what they wait on is a process coming up or a daemon listing a PTY, not a value arriving, and every caller is a vitest `it` body or a helper one awaits — the harness's own Promise boundary, with no Effect caller to compose into. A `.testlib.ts` and not a `.test.ts` because the suite's long kaval-deadline tests sit in files of their own so the daemon lane can deal them out; the alternative is not fewer runs but the SAME two probes copied into each of those files",
+  },
+  {
     path: "packages/padi/src/kavalSupervision.ts",
     sites: 2,
     why: "steady-state kaval supervision's raw-timer edge (juspay/kolu#2101 N1): the tick rides a chained unref'd `setTimeout` for the same written reasons as kaval's self-liveness row, so the probe read and the observe/repair step each cross at the tick boundary — two runs, one cadence, no Effect caller above the timer to compose into",

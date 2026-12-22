@@ -24,8 +24,17 @@ E2E graduation is auditable before any scenario is deleted:
   inventory:update` and then reviewed.
 - Every Cucumber run writes `reports/messages.ndjson` and reduces it to
   `reports/e2e-timing.json`. The report keeps every attempt, retry, wall-clock
-  duration, final-attempt duration, and per-feature totals; reports remain
-  gitignored run artifacts.
+  duration, final-attempt duration, hook time apart from step time, and
+  per-feature totals; reports remain gitignored run artifacts. Because the
+  report stays on the machine that ran the suite, the run also prints where
+  its time went: `e2e timing: hooks=<s>s steps=<s>s` (worker seconds, so
+  parallel workers add up), an `e2e slow: <ms> <feature> :: <scenario>` line
+  for each of the 20 slowest final attempts, and an
+  `e2e feature: <ms> <feature> (<n> scenarios)` line for each of the 10
+  features with the largest total. The recipes around it print
+  `e2e: dev-build=<s>s` (`ci::e2e`'s two dev-mode builds), `e2e: build=<s>s`
+  (`just test`'s own two), `e2e-lock: waited <s>s` and
+  `e2e: cucumber-start epoch=<unix seconds>`.
 - `baseline-census.json` records Wave 0's starting census. Collect at least five
   independently leased runs per platform in a `baseline-samples.json`, then run
   `pnpm baseline:report baseline-samples.json baseline-summary.json`; the

@@ -21,8 +21,9 @@
  * lists asks its own catalogue — neither is available to a Nix check, which
  * builds with no network and a read-only home. The lane builds both packages
  * and names them in the two variables below; this file REFUSES to run without
- * them rather than skipping, because it is excluded from padi's default lanes
- * (`package.json`'s `test:daemon`) and a silent skip would be the same
+ * them rather than skipping, because it is left out of padi's default lanes
+ * (it sits in the `on-request` vitest project, which `package.json`'s
+ * `test:daemon` does not run) and a silent skip would be the same
  * invisible green the bug shipped behind.
  */
 
