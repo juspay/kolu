@@ -158,7 +158,9 @@ In a rendered Markdown document:
 - MDX is previewed as Markdown: component tags are not executed, and the
   sanitizer strips them. Use **Source** for the raw MDX.
 
-Previews live-reload on change. An external link in an HTML preview opens in a
+Previews live-reload on change. A rendered Markdown document redraws only the
+blocks that changed, so a selection in another block holds; a document that
+holds raw HTML is redrawn whole. An external link in an HTML preview opens in a
 new tab, and a link back into kolu itself does not.
 
 ## File comments
