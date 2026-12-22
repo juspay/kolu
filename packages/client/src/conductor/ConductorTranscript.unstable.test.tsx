@@ -16,7 +16,7 @@
 
 import type { ConductorRow, ConductorToolRow } from "kolu-common/conductor";
 import type { Work, WorkId } from "kolu-work";
-import { createSignal, flush } from "solid-js";
+import { createMemo, createSignal, flush, OBSERVE } from "solid-js";
 import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
@@ -68,7 +68,19 @@ vi.mock("./useConductor", () => ({
 
 import ConductorTranscript from "./ConductorTranscript";
 import { Shown } from "../ui/shown";
-import type { Turn } from "./turnWorks";
+import { sameTurns, type Turn, turnWorks } from "./turnWorks";
+
+/** Which scopes re-ran, by name: every run's scope id, so "how many scopes of
+ *  this name ran" is a count of the set. Subscribed at module load, cleared
+ *  by the test before the act it counts. */
+const reran = new Map<string, Set<number>>();
+if (OBSERVE === undefined)
+  throw new Error("this file needs Solid's development build");
+OBSERVE.records.subscribe("rerun", (event) => {
+  const scopes = reran.get(event.nodeName) ?? new Set<number>();
+  reran.set(event.nodeName, scopes);
+  scopes.add(event.nodeId);
+});
 
 let dispose: (() => void) | undefined;
 
@@ -97,16 +109,29 @@ const notice = (id: string, seq: number, text: string): ConductorRow => ({
 });
 
 /** A SETTLED tool call — one that joins the closed "Details" fold rather than
- *  keeping its place in the flow. */
-const tool = (id: string, seq: number): ConductorRow =>
+ *  keeping its place in the flow — or one still running, which keeps it. */
+const tool = (
+  id: string,
+  seq: number,
+  status: "completed" | "in_progress" = "completed",
+): ConductorRow =>
   ({
     id,
     seq,
     since: SINCE,
     kind: "tool",
     text: id,
-    status: "completed",
+    status,
   }) as ConductorToolRow;
+
+const user = (id: string, seq: number, text: string): ConductorRow => ({
+  id,
+  seq,
+  since: SINCE,
+  kind: "user",
+  text,
+  attachments: [],
+});
 
 describe("a transcript while a reply streams", () => {
   it("keeps every other row's arm across four chunks", () => {
@@ -171,6 +196,106 @@ describe("a transcript while a reply streams", () => {
     // Every chunk makes the package report a rewrite from a USER effect, and
     // the transcript's follow effect reads that note: EMPTY, advisories
     // included, so a tear fails at its first sighting.
+    expect(takeSolidDiagnostics()).toEqual([]);
+  });
+
+  it("runs nothing of another row for a chunk in a conversation of fifty rows", () => {
+    // Nine finished turns of five rows each — a message, its reply, two
+    // settled calls and a notice — and a tenth still going: its message, a
+    // call still running, two settled ones, and the reply being written.
+    const finished: ConductorRow[] = [];
+    for (let turn = 0; turn < 9; turn++) {
+      const seq = turn * 5;
+      finished.push(
+        user(`u${turn}`, seq + 1, `message ${turn}`),
+        agent(`a${turn}`, seq + 2, `reply ${turn}`),
+        tool(`t${turn}a`, seq + 3),
+        tool(`t${turn}b`, seq + 4),
+        notice(`n${turn}`, seq + 5, `note ${turn}`),
+      );
+    }
+    const open: ConductorRow[] = [
+      user("u9", 46, "message 9"),
+      tool("t9-running", 47, "in_progress"),
+      tool("t9a", 48),
+      tool("t9b", 49),
+    ];
+    const settledRows = [...finished, ...open];
+    const [rows, setRows] = createSignal<ReadonlyArray<ConductorRow>>([
+      ...settledRows,
+      agent("a9", 50, "The answer"),
+    ]);
+    expect(rows()).toHaveLength(50);
+    const host = document.createElement("div");
+    document.body.append(host);
+    dispose = render(() => {
+      // Each row's turn, read as the pane reads it: one walk of the rows per
+      // change, the same turns while they say the same.
+      const turns = createMemo(
+        (): ReadonlyMap<string, Turn> =>
+          turnWorks(rows(), new Map<WorkId, Work>(), new Map()),
+        { equals: sameTurns },
+      );
+      return (
+        <Shown value={() => true}>
+          <ConductorTranscript
+            rows={rows()}
+            turns={turns()}
+            pending={false}
+            error={undefined}
+            containerRef={() => {}}
+          />
+        </Shown>
+      );
+    }, host);
+    flush();
+    const lastFold = (): HTMLElement => {
+      const fold = [...host.querySelectorAll<HTMLElement>("details")].at(-1);
+      if (fold === undefined) throw new Error("the last turn drew no fold");
+      return fold;
+    };
+    const fold = lastFold();
+    expect(fold.dataset.count).toBe("2");
+    expect(takeSolidDiagnostics()).toEqual([]);
+
+    // ONE CHUNK: the reducer replaces the streaming row's object and leaves
+    // every other row's alone.
+    reran.clear();
+    setRows([...settledRows, agent("a9", 50, "The answer, a word longer")]);
+    flush();
+    expect(host.textContent).toContain("The answer, a word longer");
+    /** The scopes a transcript makes ONCE PER ITEM OR PER ROW, by the names
+     *  their declarations give them: an item's four arms, and the works a
+     *  row and a turn head read. With fifty rows on screen, any of them
+     *  running for a row the chunk did not land in runs dozens of times. */
+    const perRow = ["drawn", "fold", "failures", "entry", "works"];
+    expect(
+      Object.fromEntries(perRow.map((name) => [name, reran.get(name)?.size])),
+    ).toEqual({
+      // The reply's own item was handed a new row, so its arms are asked.
+      drawn: 1,
+      fold: 1,
+      failures: 1,
+      entry: 1,
+      // The reply was handed a new row object, so its row and the head over
+      // its item each ask for the turn's works again: its own two scopes.
+      // Nothing about any turn changed, so no other row reads its works.
+      works: 2,
+    });
+
+    // A CALL THAT SETTLES still joins the fold of its run, in the same
+    // element: the gate keeps what says the same, not what changed.
+    setRows([
+      ...finished,
+      open[0] as ConductorRow,
+      tool("t9-running", 47, "completed"),
+      open[2] as ConductorRow,
+      open[3] as ConductorRow,
+      agent("a9", 50, "The answer, a word longer"),
+    ]);
+    flush();
+    expect(lastFold()).toBe(fold);
+    expect(fold.dataset.count).toBe("3");
     expect(takeSolidDiagnostics()).toEqual([]);
   });
 });

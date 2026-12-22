@@ -70,7 +70,7 @@ import { revealTranscriptRow } from "./transcriptScroll";
 import WorkReader from "./reader/WorkReader";
 import ReaderChrome from "./reader/ReaderChrome";
 import { openReader, readerFilled, readerTarget } from "./reader/useReader";
-import { chatTurns, turnWorks } from "./turnWorks";
+import { chatTurns, sameTurns, turnWorks } from "./turnWorks";
 import {
   finishedReplyOf,
   provideTypedReply,
@@ -90,7 +90,9 @@ const ConductorPane: Component<{
    *  both read this. */
   const workMap = useWorkMap();
   const joins = useJoins();
-  const turns = createMemo(() => turnWorks(feed.rows(), workMap(), joins()));
+  const turns = createMemo(() => turnWorks(feed.rows(), workMap(), joins()), {
+    equals: sameTurns,
+  });
   /** THE ROWS IN THE ORDER THE CHAT IS DRAWN: turn by turn, each turn's rows
    *  under its message — so a message sent while a reply is still being
    *  written waits below the whole of that reply. Read by the two that draw

@@ -23,6 +23,7 @@
  *  none rewrites a row — `Copy transcript` still reads them all. */
 
 import type { Saying } from "@kolu/acp/wire";
+import { sameMembers } from "@kolu/surface/solid";
 import { isTerminalId } from "@kolu/terminal-vocab/terminalId";
 import {
   appendedText,
@@ -454,6 +455,69 @@ export function foldFailureRuns(
   }
   flush();
   return out;
+}
+
+/** One failure run as its line and its rows. */
+type FailureRun = Extract<TranscriptItem, { kind: "failures" }>;
+
+/** Two readings of one failure run say the same thing: the same tool, the
+ *  same sentence, the same rows. The run itself is built again by the fold on
+ *  every frame; `undefined` on either side, because a reader narrows an item
+ *  to this arm and it may be another. */
+export const sameFailures = (
+  a: FailureRun | undefined,
+  b: FailureRun | undefined,
+): boolean =>
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.tool === b.tool &&
+    a.reason === b.reason &&
+    sameMembers(a.rows, b.rows));
+
+/** Do two items under one key say the same thing? An entry does when it
+ *  stands for the same row object the same number of times; a fold, when it
+ *  holds the same rows; a failure run, by {@link sameFailures}. An item never
+ *  changes kind under its key, and one that did would not be the same. */
+function sameItem(a: TranscriptItem, b: TranscriptItem): boolean {
+  switch (a.kind) {
+    case "entry":
+      return (
+        b.kind === "entry" &&
+        a.entry.row === b.entry.row &&
+        a.entry.repeat === b.entry.repeat
+      );
+    case "fold":
+      return b.kind === "fold" && sameMembers(a.rows, b.rows);
+    case "failures":
+      return b.kind === "failures" && sameFailures(a, b);
+  }
+}
+
+/** THE ITEMS A FRAME LEFT AS THEY WERE, KEPT AS THE OBJECTS THEY WERE.
+ *
+ *  The folds above run over the whole conversation on every frame and build
+ *  every item again — a fresh object around the same row, a fresh list around
+ *  the same calls. A frame changes a row or two: a chunk lands in one reply.
+ *  So each of `next`'s items is answered with `previous`'s item of the same
+ *  key when the two say the same thing, and a reader holding an item by
+ *  reference hears only of the items the frame changed. When every item was
+ *  kept, in the places they were, the answer is `previous` itself.
+ *
+ *  Pure, and it rewrites nothing: an item that changed is `next`'s. */
+export function keepItems(
+  previous: readonly TranscriptItem[],
+  next: readonly TranscriptItem[],
+): readonly TranscriptItem[] {
+  const before = new Map(previous.map((item) => [item.key, item]));
+  let unchanged = previous.length === next.length;
+  const kept = next.map((item, at) => {
+    const was = before.get(item.key);
+    const one = was !== undefined && sameItem(was, item) ? was : item;
+    if (one !== previous[at]) unchanged = false;
+    return one;
+  });
+  return unchanged ? previous : kept;
 }
 
 /** ONE ROW as plain text — what the header menu's `Copy transcript` puts on

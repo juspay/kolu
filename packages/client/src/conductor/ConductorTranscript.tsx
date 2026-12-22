@@ -59,6 +59,8 @@ import {
   foldFailureRuns,
   foldNoticeRuns,
   foldToolRuns,
+  keepItems,
+  sameFailures,
   type TranscriptItem,
 } from "./transcript";
 import {
@@ -190,9 +192,17 @@ const ConductorTranscript: Component<{
   /** What is DRAWN: a run of identical notices is one row carrying its count
    *  (`foldNoticeRuns`), never eight copies of one fact; the settled tool
    *  calls of a run are one closed "Details" (`foldToolRuns`); and the same
-   *  failure in a row is one line with its count (`foldFailureRuns`). */
-  const items = createMemo(() =>
-    foldFailureRuns(foldToolRuns(foldNoticeRuns(props.rows))),
+   *  failure in a row is one line with its count (`foldFailureRuns`).
+   *
+   *  The folds build every item again on every frame, so what they answer is
+   *  run through `keepItems`: an item the frame left saying what it said is
+   *  the object it was, and the keyed list below tells only the items that
+   *  changed. */
+  const items = createMemo((previous: readonly TranscriptItem[] | undefined) =>
+    keepItems(
+      previous ?? [],
+      foldFailureRuns(foldToolRuns(foldNoticeRuns(props.rows))),
+    ),
   );
   /** The works themselves, as the re-place trigger below reads them: rows
    *  arriving for a work are a reason to put the scroller back where it was. */
@@ -525,18 +535,6 @@ const failuresOf = (item: TranscriptItem) =>
   item.kind === "failures" ? item : undefined;
 const entryOf = (item: TranscriptItem) =>
   item.kind === "entry" ? item.entry : undefined;
-/** Two readings of one failure run, by what its line says and which rows it
- *  holds — the run itself is rebuilt by the fold on every chunk. */
-const sameFailures = (
-  a: Extract<TranscriptItem, { kind: "failures" }> | undefined,
-  b: Extract<TranscriptItem, { kind: "failures" }> | undefined,
-): boolean =>
-  a === b ||
-  (a !== undefined &&
-    b !== undefined &&
-    a.tool === b.tool &&
-    a.reason === b.reason &&
-    sameMembers(a.rows, b.rows));
 /** The rows an item draws, in order — what its turn's head is read from. */
 const rowsOf = (item: TranscriptItem): ReadonlyArray<ConductorRow> =>
   item.kind === "entry" ? [item.entry.row] : item.rows;

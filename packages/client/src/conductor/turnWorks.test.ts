@@ -15,6 +15,7 @@ import {
   type Joins,
   joinsOfWork,
   mergeJoins,
+  sameTurns,
   turnWorks,
 } from "./turnWorks";
 
@@ -364,5 +365,72 @@ describe("a reply still being written when the next message is sent (#2420)", ()
       { ...agent("a2", 8), turn: "u2" },
     ];
     expect(read(rows, moved).get("u1")).toEqual([B]);
+  });
+});
+
+describe("sameTurns", () => {
+  const works = new Map<WorkId, Work>([
+    [A, work("a", [[`local/${PLANNER}`, 1]])],
+    [B, work("b", [[`local/${IMPLEMENTOR}`, 1]])],
+  ]);
+  const turnsOf = (rows: readonly ConductorRow[]) =>
+    turnWorks(rows, works, joinsOf(works));
+  const rows: ConductorRow[] = [
+    user("u1", 2, [PLANNER]),
+    { ...agent("a1", 3), turn: "u1" },
+    user("u2", 4, [], [B]),
+    { ...agent("a2", 5), turn: "u2" },
+  ];
+
+  it("says two readings of the same rows are the same turns", () => {
+    const one = turnsOf(rows);
+    const other = turnsOf(rows);
+    // Built again, row by row and turn by turn.
+    expect(other).not.toBe(one);
+    expect(other.get("a1")).not.toBe(one.get("a1"));
+    expect(sameTurns(one, other)).toBe(true);
+    expect(sameTurns(one, one)).toBe(true);
+  });
+
+  it("says a piece of a streaming reply moved no turn", () => {
+    const grown = rows.with(3, {
+      ...agent("a2", 5),
+      turn: "u2",
+      text: "ok, and more of it",
+    });
+    expect(sameTurns(turnsOf(rows), turnsOf(grown))).toBe(true);
+  });
+
+  it("says a new row moved them, and a row that left", () => {
+    const more = [...rows, { ...agent("a3", 6), turn: "u2" }];
+    expect(sameTurns(turnsOf(rows), turnsOf(more))).toBe(false);
+    expect(sameTurns(turnsOf(more), turnsOf(rows))).toBe(false);
+    // The same number of rows, one of them another row.
+    const swapped = rows.with(3, { ...agent("a9", 5), turn: "u2" });
+    expect(sameTurns(turnsOf(rows), turnsOf(swapped))).toBe(false);
+  });
+
+  it("says a turn that names another work moved them", () => {
+    // The first message now mentions the second work's terminal too.
+    const named = rows.with(0, user("u1", 2, [PLANNER, IMPLEMENTOR]));
+    expect(sameTurns(turnsOf(rows), turnsOf(named))).toBe(false);
+    // The same two works, named the other way round: the order is drawn.
+    const reversed = rows.with(0, user("u1", 2, [IMPLEMENTOR, PLANNER]));
+    expect(sameTurns(turnsOf(named), turnsOf(reversed))).toBe(false);
+  });
+
+  it("says a row that moved to another turn moved them", () => {
+    const moved = rows.with(3, { ...agent("a2", 5), turn: "u1" });
+    expect(sameTurns(turnsOf(rows), turnsOf(moved))).toBe(false);
+  });
+
+  it("says a work that arrived for a terminal already named moved them", () => {
+    const fewer = new Map<WorkId, Work>([[B, works.get(B) as Work]]);
+    expect(
+      sameTurns(
+        turnWorks(rows, fewer, joinsOf(fewer)),
+        turnWorks(rows, works, joinsOf(works)),
+      ),
+    ).toBe(false);
   });
 });
