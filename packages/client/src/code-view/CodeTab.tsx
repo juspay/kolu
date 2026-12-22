@@ -66,6 +66,7 @@ import { CommentTextSurface } from "../comments/CommentTextSurface";
 import { CommentView, createCommentView } from "../comments/commentView";
 import { triggerDownload } from "../download";
 import { runActionPromise } from "../runAction";
+import { sameFields } from "../sameItems";
 import { useColorScheme } from "../settings/useColorScheme";
 import { filterChipAccent } from "../ui/filterChip";
 import {
@@ -132,6 +133,7 @@ import { projectFileTreeSearch } from "./fileSearch";
 import type { FileWithSource, FileWithUrl } from "@kolu/solid-fileview";
 import type { CodeDoor } from "./codeDoor";
 import { attachPierreTouchScroll } from "./pierreTouchScroll";
+import { createQueryReading } from "./queryReading";
 import { setShowIgnoredFiles, showIgnoredFiles } from "./showIgnoredFiles";
 
 const EMPTY_STATE: Record<GitDiffMode, string> = {
@@ -145,6 +147,24 @@ const NO_BRANCH_BASE = "No branch base to compare";
  *  every read of another slot's levels — returns this same reference, so the
  *  merge memo and the tree below it stay silent (`UNSTABLE_MEMO_OUTPUT`). */
 const NO_LOADED_LEVELS: ReadonlyMap<string, readonly string[]> = new Map();
+
+/** The slot a listing may be stamped with: the one being shown, and only when
+ *  the listing really was read for that slot's repo. An ACTIVE query re-keys
+ *  and the inventory's read happen in the same flush, so the live instance
+ *  needs no such guard; a PAUSED one does — it answers off the stamp its own
+ *  store still carries (`createPolledQuery`'s `shownKey`), which is the whole
+ *  point of the pause, so the listing's OWN repo is what refuses a value
+ *  produced for the repo we left. (Both listings are keyed on the same repo,
+ *  so in the steady state either both stamp or neither does.)
+ *
+ *  The scope is HANDED IN — the one the inventory read — rather than read
+ *  here: the inventory stamps two listings, and reading the scope once per
+ *  listing is reading it at two places. */
+const stampOf = (
+  listing: ScopedCodePaths | undefined,
+  scope: CodeTabScope | null,
+): CodeTabScope | null =>
+  scope !== null && listing?.repoRoot === scope.repoRoot ? scope : null;
 
 /** The flag pair for leaving kolu in a new tab, fire-and-forget: `noopener`
  *  denies the new tab a handle on kolu's `window`, `noreferrer` keeps kolu's
@@ -379,17 +399,25 @@ const CodeTab: Component<{
   // still retires owner-scoped work. The owner and the root come from the
   // SAME subject — one read by the caller — never an owner from one source
   // joined with a root from another.
-  const currentScope = (): CodeTabScope | null => {
-    const owner = props.subject.owner;
-    const repoRoot = repoPath();
-    if (owner === null || repoRoot === null) return null;
-    return {
-      host: props.subject.host,
-      owner,
-      repoRoot,
-      mode: view(),
-    };
-  };
+  //
+  // ONE VALUE IS ONE MEMO: a reader holds one subscription to the scope
+  // however often it asks, instead of walking the subject and the mode in its
+  // own scope each time. Gated on its fields, so a subject re-emitted with the
+  // same host, owner, root and mode is the same scope.
+  const currentScope = createMemo(
+    (): CodeTabScope | null => {
+      const owner = props.subject.owner;
+      const repoRoot = repoPath();
+      if (owner === null || repoRoot === null) return null;
+      return {
+        host: props.subject.host,
+        owner,
+        repoRoot,
+        mode: view(),
+      };
+    },
+    { name: "codeTab.scope", equals: sameFields },
+  );
   /** WHERE A FILE'S BYTES AND ITS COMMENTS BELONG — the subject's host and
    *  terminal, or `null` with no terminal: then a text file still draws and
    *  only commenting is off. */
@@ -534,7 +562,7 @@ const CodeTab: Component<{
   // switch-BACK — and a `canvasMode` round-trip that unmounts this tab — reads
   // the held value with no blank and no `pending` window. The local names are
   // the readers' (`treeGitStatus`, `scopeSegments`, the diff Match, the
-  // selection-stability effects, `status`/`statusPending`/`statusError`).
+  // selection-stability effects, `status`/`statusError`).
   // `localStatus`/`branchStatus` stay warm whenever there's a repo (Local /
   // Branch badges, base/ref, browse overlay); in Branch, the un-fetched-base
   // `WorktreeBaseBranchMissing` raises no toast from the passive `branchStatus`
@@ -543,8 +571,19 @@ const CodeTab: Component<{
   // error. The queries' INPUTS are the caller's (subject + state); this
   // component only READS their values and WRITES selection.
   const status = () => activeStatus();
-  const statusPending = () => activeStatus.pending();
   const statusError = () => activeStatus.error();
+  // Each listing the tree is built from, with its readiness, as ONE value
+  // (`queryReading.ts`): the inventory below reads each at one place.
+  const trackedReading = createQueryReading(allPaths, "codeTab.trackedListing");
+  const ignoredReading = createQueryReading(
+    ignoredPaths,
+    "codeTab.ignoredListing",
+  );
+  const diskReading = createQueryReading(diskRootLevel, "codeTab.diskListing");
+  const statusReading = createQueryReading(
+    activeStatus,
+    "codeTab.activeStatus",
+  );
 
   // RETIRE THE READS STILL IN FLIGHT when the REPO SLOT changes. That is all
   // this effect does: the slot-scoped STATE — the filename filter, the standing
@@ -845,26 +884,39 @@ const CodeTab: Component<{
    *  The overlay's `pending` leg is gated on the toggle because an idle query
    *  reports `pending` forever (`createPolledQuery`'s faces answer nothing and
    *  stay pending while the input key is `null`) — with the toggle off it is
-   *  idle by design, not loading. */
+   *  idle by design, not loading.
+   *
+   *  EACH SOURCE IS READ AT ONE PLACE PER RUN — the mode, the scope, and each
+   *  listing with its readiness. Solid counts subscriptions, not distinct
+   *  sources: a scope that reads a source again later in the same run is
+   *  given a second subscription to it whenever another scope has subscribed
+   *  in between. This memo used to ask the mode at four places and each
+   *  listing through two faces, so it gained subscriptions at every re-run
+   *  (39, 47, 56 … 183 over one browser scenario, and Solid's wide-scope
+   *  check judges 200). Read at one place, a source can never be counted
+   *  twice: the memo's width is its distinct sources, whatever else is
+   *  mounted and however often it re-runs. `CodeTab.wideDeps.test.tsx` holds
+   *  that flat for every arm below. */
   const treeInventory = createMemo<
     BrowseInventory & { scope: CodeTabScope | null }
   >(() => {
-    // The slot a listing may be stamped with: the one we are showing, and only
-    // when the listing really was read for that slot's repo. An ACTIVE query
-    // re-keys and this read happen in the same flush now, so the live instance
-    // needs no such guard; a PAUSED one does — it answers off the stamp its own
-    // store still carries (`createPolledQuery`'s `shownKey`), which is the whole
-    // point of the pause, so the listing's OWN repo is what refuses a value
-    // produced for the repo we left. (Both listings are keyed on the same repo,
-    // so in the steady state either both stamp or neither does.)
-    const stampOf = (
-      listing: ScopedCodePaths | undefined,
-    ): CodeTabScope | null => {
-      const current = currentScope();
-      return current !== null && listing?.repoRoot === current.repoRoot
-        ? current
-        : null;
-    };
+    const mode = view();
+    const scope = currentScope();
+    // The diff views list CHANGED files, where a gitignored path can't appear —
+    // so there is no overlay and no collapsed directory to expand. Built
+    // through the type's own constructor so a new field can't be forgotten here.
+    if (mode !== "browse") {
+      const changed = statusReading();
+      return {
+        ...diffInventory(
+          changed.value?.files.map((f) => f.path) ?? [],
+          changed.pending,
+        ),
+        // Diff-status results are not owner-stamped. A user open in these modes
+        // takes the fixed-host fresh-read path instead of trusting this inventory.
+        scope: null,
+      };
+    }
     // Copy `paths` out rather than handing a listing's own array on:
     // everything downstream of this memo — the search projection, the frozen
     // tree frame, Pierre's own expansion reconcile — decides whether anything
@@ -884,50 +936,38 @@ const CodeTab: Component<{
     // enumerates. The merge's three rules (absent≠empty, tracked wins the
     // overlap, readiness covers only the consulted sources) live in
     // `mergeBrowseInventory`, where a table test pins each one.
-    if (view() === "browse" && readsFromDisk()) {
-      const rootLevel = diskRootLevel();
+    if (readsFromDisk()) {
+      const rootLevel = diskReading();
       return {
         ...diskInventory(
-          rootLevel?.paths,
+          rootLevel.value?.paths,
           loadedChildren(),
-          diskRootLevel.pending(),
+          rootLevel.pending,
         ),
-        scope: stampOf(rootLevel),
+        scope: stampOf(rootLevel.value, scope),
       };
     }
-    if (view() === "browse") {
-      const tracked = allPaths();
-      const ignored = ignoredPaths();
-      const showIgnored = showIgnoredFiles();
-      const inventory = mergeBrowseInventory(
-        tracked?.paths,
-        ignored?.paths,
-        loadedChildren(),
-        {
-          trackedPending: allPaths.pending(),
-          ignoredPending: ignoredPaths.pending(),
-          showIgnored,
-        },
-      );
-      const trackedStamp = stampOf(tracked);
-      const ignoredStamp = stampOf(ignored);
-      const scope =
+    const tracked = trackedReading();
+    const ignored = ignoredReading();
+    const showIgnored = showIgnoredFiles();
+    const inventory = mergeBrowseInventory(
+      tracked.value?.paths,
+      ignored.value?.paths,
+      loadedChildren(),
+      {
+        trackedPending: tracked.pending,
+        ignoredPending: ignored.pending,
+        showIgnored,
+      },
+    );
+    const trackedStamp = stampOf(tracked.value, scope);
+    const ignoredStamp = stampOf(ignored.value, scope);
+    return {
+      ...inventory,
+      scope:
         trackedStamp !== null && (!showIgnored || ignoredStamp !== null)
           ? trackedStamp
-          : null;
-      return { ...inventory, scope };
-    }
-    // The diff views list CHANGED files, where a gitignored path can't appear —
-    // so there is no overlay and no collapsed directory to expand. Built
-    // through the type's own constructor so a new field can't be forgotten here.
-    return {
-      ...diffInventory(
-        status()?.files.map((f) => f.path) ?? [],
-        statusPending(),
-      ),
-      // Diff-status results are not owner-stamped. A user open in these modes
-      // takes the fixed-host fresh-read path instead of trusting this inventory.
-      scope: null,
+          : null,
     };
   });
 

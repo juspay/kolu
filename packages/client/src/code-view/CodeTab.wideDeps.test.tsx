@@ -26,7 +26,13 @@ import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import type { GitChangeStatus } from "kolu-git/schemas";
 import type { TerminalId } from "kolu-common/surface";
 import { render } from "@solidjs/web";
-import { createSignal, flush } from "solid-js";
+import {
+  createEffect,
+  createRoot,
+  createSignal,
+  flush,
+  OBSERVE,
+} from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import { Shown } from "../ui/shown";
 import type { CodeQueries } from "./codeQueries";
@@ -178,7 +184,7 @@ vi.mock("solid-sonner", () => ({
 
 import CodeTab from "./CodeTab";
 import { buildCodeQueries, createCodeListings } from "./codeQueries";
-import { setShowIgnoredFiles } from "./showIgnoredFiles";
+import { setShowIgnoredFiles, showIgnoredFiles } from "./showIgnoredFiles";
 
 const ROOT = "/srv/code/kestrel/.worktrees/export";
 
@@ -265,7 +271,30 @@ const door: CodeDoor = {
 
 let dispose: (() => void) | undefined;
 
+/** The query set the mounted view reads, so a case can read the same queries
+ *  from outside it. */
+let mounted: Omit<CodeQueries, "lease" | "listings"> | undefined;
+
+/** HOW WIDE `treeInventory` STOOD AFTER EACH OF ITS RUNS — `depCount` off the
+ *  engine's own `create` and `rerun` records, creation first. It is the figure
+ *  `WIDE_SCOPE_DEPS` judges: a count of SUBSCRIPTIONS, so a source the memo
+ *  reads at two places can be in it twice. Subscribed at module load, so no
+ *  run is missed. */
+const widths: number[] = [];
+if (OBSERVE === undefined)
+  throw new Error("this file needs Solid's development build");
+for (const record of ["create", "rerun"] as const)
+  OBSERVE.records.subscribe(record, (event) => {
+    if (event.nodeName === "treeInventory") widths.push(event.depCount);
+  });
+
+/** Readers a case stood up outside the view, to be let go with it. */
+const outsiders: Array<() => void> = [];
+
 afterEach(() => {
+  for (const letGo of outsiders.splice(0)) letGo();
+  mounted = undefined;
+  widths.length = 0;
   dispose?.();
   dispose = undefined;
   document.body.innerHTML = "";
@@ -298,6 +327,7 @@ const mount = (): void => {
       showsPick: () => false,
       onListing: listings.notify,
     });
+    mounted = built;
     const queries: CodeQueries = {
       ...built,
       lease: () => {},
@@ -506,3 +536,123 @@ it("finds the picked file in a 400-row status to key the diff read", async () =>
     oldPath: "src/mod-03/old-name.ts",
   });
 });
+
+/** A NEW READER OF WHAT THE INVENTORY READS, from outside the view and through
+ *  the same public doors: the place's mode, each listing's value and its
+ *  readiness, and the show-ignored preference. The app is full of these — the
+ *  mode buttons, the status badges, the tree's own decoration — and each one
+ *  that subscribes after the inventory did becomes the newest subscriber of
+ *  those sources. */
+const newOutsideReader = (): void => {
+  const queries = mounted;
+  if (queries === undefined) throw new Error("no view is mounted");
+  outsiders.push(
+    createRoot((letGo) => {
+      createEffect(
+        () => {
+          place.codeMode();
+          for (const listing of [
+            queries.allPaths,
+            queries.ignoredPaths,
+            queries.diskRootLevel,
+            queries.activeStatus,
+          ]) {
+            listing();
+            listing.pending();
+          }
+          showIgnoredFiles();
+        },
+        () => {},
+      );
+      return letGo;
+    }),
+  );
+  flush();
+};
+
+// THE INVENTORY'S WIDTH IS A FACT ABOUT ITS CODE, NOT ABOUT ITS NEIGHBOURS.
+//
+// Solid gives a scope a second subscription to a source it reads again later
+// in the same run, unless its own subscription is still that source's newest.
+// So a memo that reads one source at several places gains a subscription per
+// re-run for as long as other scopes keep subscribing in between, and its
+// width climbs with how busy the page is: in the browser the inventory went
+// 39, 47, 56, 79 ... 183 over one scenario and crossed Solid's 200 bar on a
+// slow run. A memo that reads each source at ONE place can never be counted
+// twice, whoever else is mounted and however often it re-runs.
+//
+// Each arm of the memo, eight rounds: a new outside reader, then one thing
+// the inventory really depends on changes.
+for (const arm of [
+  {
+    name: "a git-listed tree with the gitignored overlay on",
+    prepare: () => {
+      setShowIgnoredFiles(true);
+      h.tracked = trackedPaths(40);
+      h.ignored = ["out/one.log", "out/two.log"];
+    },
+    // A file added on the odd rounds, the overlay flipped on the even ones
+    // (off, on, off, on — so it ends on).
+    change: async (round: number) => {
+      if (round % 2 === 1) {
+        h.tracked = [...h.tracked, `src/added-${round}.ts`];
+        await pump();
+      } else {
+        setShowIgnoredFiles(round % 4 === 0);
+        flush();
+      }
+    },
+    shown: () => [...h.tracked, ...h.ignored],
+  },
+  {
+    name: "a folder only the disk can list",
+    prepare: () => {
+      subject = subjectListedBy("disk");
+      h.diskRoot = ["blob-000", "blob-001", "sub-000/"];
+    },
+    change: async (round: number) => {
+      h.diskRoot = [...h.diskRoot, `blob-added-${round}`];
+      await pump();
+    },
+    shown: () => h.diskRoot,
+  },
+  {
+    name: "a diff mode",
+    prepare: () => {
+      h.tracked = trackedPaths(40);
+      h.local = changed(h.tracked.slice(0, 5), "M");
+      setCodeMode("local");
+    },
+    change: async (round: number) => {
+      h.local = [...h.local, { path: `notes/added-${round}.md`, status: "?" }];
+      await pump();
+    },
+    shown: () => h.local.map((f) => f.path),
+  },
+])
+  it(`keeps the inventory's width flat over eight busy rounds: ${arm.name}`, async () => {
+    arm.prepare();
+    // The mode is a signal write, and the view must be born in that mode.
+    flush();
+    mount();
+    await pump();
+    expect(h.paths).toEqual(arm.shown());
+    findings();
+    const settled = widths.length;
+
+    for (let round = 1; round <= 8; round++) {
+      newOutsideReader();
+      await arm.change(round);
+    }
+
+    // Once per round: each change is one the inventory depends on, and none
+    // of them is told to it twice.
+    expect(widths.length - settled, "runs over the eight rounds").toBe(8);
+    // The same width after every run it has ever made, creation included.
+    expect(
+      [...new Set(widths)],
+      `widths, in order: ${widths.join(", ")}`,
+    ).toHaveLength(1);
+    expect(h.paths).toEqual(arm.shown());
+    expect(findings()).toEqual([]);
+  });
