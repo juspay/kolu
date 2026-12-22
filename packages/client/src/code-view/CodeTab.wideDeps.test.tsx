@@ -261,7 +261,9 @@ const subjectListedBy = (lister: "git" | "disk"): CodeSubject => ({
   comments: null,
 });
 
-let subject: CodeSubject = subjectListedBy("git");
+/** A signal, as the subject is in the app: the Right panel's is a memo that
+ *  re-answers when focus moves, so a case can move it under a mounted view. */
+const [subject, setSubject] = createSignal<CodeSubject>(subjectListedBy("git"));
 
 const door: CodeDoor = {
   pending: () => null,
@@ -309,7 +311,7 @@ afterEach(() => {
   h.gitStatus = undefined;
   setCodeMode("browse");
   setPick(null);
-  subject = subjectListedBy("git");
+  setSubject(subjectListedBy("git"));
   setShowIgnoredFiles(false);
   localStorage.clear();
 });
@@ -321,7 +323,7 @@ const mount = (): void => {
   dispose = render(() => {
     const listings = createCodeListings();
     const built = buildCodeQueries({
-      subject: () => subject,
+      subject,
       state: place,
       active: () => true,
       showsPick: () => false,
@@ -336,7 +338,7 @@ const mount = (): void => {
     return (
       <Shown value={() => true}>
         <CodeTab
-          subject={subject}
+          subject={subject()}
           state={place}
           queries={queries}
           door={door}
@@ -463,7 +465,7 @@ it("lists 400 changed files in each diff mode, decorated from that mode's layer"
 it("lists a 400-entry root level for a folder git cannot list", async () => {
   // A bare repository's folder: no `git ls-files`, so the tree's one level
   // comes off the disk, and every folder in it is a lazy directory.
-  subject = subjectListedBy("disk");
+  setSubject(subjectListedBy("disk"));
   h.diskRoot = [
     ...Array.from(
       { length: 300 },
@@ -607,7 +609,7 @@ for (const arm of [
   {
     name: "a folder only the disk can list",
     prepare: () => {
-      subject = subjectListedBy("disk");
+      setSubject(subjectListedBy("disk"));
       h.diskRoot = ["blob-000", "blob-001", "sub-000/"];
     },
     change: async (round: number) => {
@@ -656,3 +658,36 @@ for (const arm of [
     expect(h.paths).toEqual(arm.shown());
     expect(findings()).toEqual([]);
   });
+
+// THE SCOPE IS READ ONLY WHERE THE INVENTORY STAMPS WITH IT. The diff modes
+// list changed files and stamp nothing (`scope: null`), so who owns the view
+// is no part of their answer. Focus moving between two panes of one
+// repository changes the owner and nothing the diff lists: read up front, the
+// scope re-ran the inventory for that and handed the tree a new array of the
+// same paths.
+it("does not rebuild a diff mode's list when only the view's owner changes", async () => {
+  h.tracked = trackedPaths(40);
+  h.local = changed(h.tracked.slice(0, 5), "M");
+  setCodeMode("local");
+  flush();
+  mount();
+  await pump();
+  expect(h.paths).toEqual(h.local.map((f) => f.path));
+  findings();
+  const width = widths.at(-1);
+  const runsBefore = widths.length;
+  const handed = h.paths;
+
+  // Another pane of the same repository takes the view.
+  setSubject({ ...subject(), owner: codeOwner("test-view", "other-pane") });
+  flush();
+
+  // Two subscriptions, the mode and the status; no run for the owner alone;
+  // and the tree holds the array it held.
+  expect({
+    width,
+    runsForTheOwnerAlone: widths.length - runsBefore,
+    sameArrayHanded: h.paths === handed,
+  }).toEqual({ width: 2, runsForTheOwnerAlone: 0, sameArrayHanded: true });
+  expect(findings()).toEqual([]);
+});

@@ -901,7 +901,6 @@ const CodeTab: Component<{
     BrowseInventory & { scope: CodeTabScope | null }
   >(() => {
     const mode = view();
-    const scope = currentScope();
     // The diff views list CHANGED files, where a gitignored path can't appear —
     // so there is no overlay and no collapsed directory to expand. Built
     // through the type's own constructor so a new field can't be forgotten here.
@@ -917,6 +916,12 @@ const CodeTab: Component<{
         scope: null,
       };
     }
+    // Read HERE, below the diff arm's return, and not at the top: the diff
+    // arm stamps nothing, so the scope is no source of its answer. Read up
+    // front, a focus move between two panes of one repository (a new owner,
+    // the same root and mode) re-ran the inventory in Local and Branch for
+    // nothing. Still one place per run for both arms that stamp.
+    const scope = currentScope();
     // Copy `paths` out rather than handing a listing's own array on:
     // everything downstream of this memo — the search projection, the frozen
     // tree frame, Pierre's own expansion reconcile — decides whether anything
