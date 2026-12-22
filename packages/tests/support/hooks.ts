@@ -18,6 +18,7 @@ import * as path from "node:path";
 import {
   After,
   AfterAll,
+  AfterStep,
   Before,
   BeforeAll,
   BeforeStep,
@@ -47,6 +48,13 @@ import { stageFakeGh } from "./fake-gh.ts";
 import { waitForPadiCell } from "./padiCellWait.ts";
 import { watchContextPages } from "./pageWatch.ts";
 import { pollFor } from "./poll.ts";
+import {
+  RECOMPUTE_TALLY_GLOBAL,
+  type RecomputeTally,
+  recomputeTallyEnabled,
+  recomputeTallySource,
+  tallyWords,
+} from "./recomputeTally.ts";
 import { stageRenamedBash } from "./renamed-bash.ts";
 import {
   disposeRpcWire,
@@ -586,6 +594,9 @@ let serverProcess: ChildProcess | undefined;
  *  present exactly when the server under test serves the dev-runtime client
  *  (`support/solidDevBuild.ts`), absent for a production one. */
 let solidDevCheck: SolidDevCheck | undefined;
+/** Set once per worker in BeforeAll: is this run counting what each step
+ *  recomputes (`KOLU_E2E_RECOMPUTE=1`, `support/recomputeTally.ts`)? */
+let recomputeTally = false;
 
 // Reuse TCP connections across scenarios to avoid TIME_WAIT socket
 // accumulation on macOS (see #334).
@@ -1384,6 +1395,14 @@ BeforeAll(async () => {
   // console check on — and on the Solid-diagnostics lane, a server that does
   // not fails here rather than passing for having nothing to report.
   solidDevCheck = await solidDevCheckFor(baseUrl);
+  // The tally reads Solid's record channel, which only the development
+  // runtime has: counting against a production server would print nothing
+  // and read as "nothing recomputed".
+  recomputeTally = recomputeTallyEnabled();
+  if (recomputeTally && solidDevCheck === undefined)
+    throw new Error(
+      `KOLU_E2E_RECOMPUTE=1 needs a server whose client is built on Solid's development runtime (.#koluBin-solid-dev), and ${baseUrl} serves no /solid-dev.json`,
+    );
 
   // Launch browser — always use CI args for consistency and performance.
   // KOLU_X11CAP: go HEADFUL at 2× inside Xvfb so x11grab captures real physical
@@ -1601,7 +1620,11 @@ Before(
               }),
             ),
         );
-        await context.addInitScript(solidObserveInitScript());
+        await context.addInitScript(
+          solidObserveInitScript(
+            recomputeTally ? recomputeTallySource() : undefined,
+          ),
+        );
       },
     );
     this.context = created.context;
@@ -1727,6 +1750,27 @@ Before(
 BeforeStep(function (this: KoluWorld, { pickle, pickleStep }) {
   this.currentScenario = pickle.name;
   this.currentStep = pickleStep.text;
+});
+
+// WHAT THE STEP MADE SOLID RECOMPUTE, taken as the step ends
+// (`KOLU_E2E_RECOMPUTE=1` only). Every take is one line in
+// `reports/recompute.ndjson`, and a step that flushed or re-ran anything is
+// printed too. A page that is closed has nothing to ask, and one that has not
+// booted the client yet (the global is installed when the client hands
+// `OBSERVE` over) has counted nothing.
+AfterStep(async function (this: KoluWorld, { pickle, pickleStep }) {
+  if (!recomputeTally || this.page.isClosed()) return;
+  const tally = (await this.page.evaluate(
+    `window[${JSON.stringify(RECOMPUTE_TALLY_GLOBAL)}]?.take() ?? null`,
+  )) as RecomputeTally | null;
+  if (tally === null) return;
+  const at = { scenario: pickle.name, step: pickleStep.text };
+  fs.appendFileSync(
+    path.join("reports", "recompute.ndjson"),
+    `${JSON.stringify({ ...at, ...tally })}\n`,
+  );
+  if (tally.flushes > 0 || tally.reruns > 0)
+    console.info(`[worker:${workerId}] ${tallyWords(tally, at)}`);
 });
 
 // THE SOLID-DIAGNOSTICS LANE'S VERDICT: a scenario whose pages raised a Solid

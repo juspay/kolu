@@ -46,7 +46,7 @@ const group: DockGroup = {
   clusters: [{ label: "main", rows: [parent] }],
   topRows: [parent],
   allTopRows: [parent],
-  railEntries: [],
+  terminalCount: 3,
 };
 
 describe("sectionAttentionIds", () => {

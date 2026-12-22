@@ -125,7 +125,9 @@ const TileTip: Component<{ id: TerminalId }> = (props) => {
       const m = activeArm(store.getMetadata(props.id));
       if (m === undefined) return quiet("not a live terminal");
       return terminalTip({
-        active: store.activeId() === props.id,
+        // The per-key answer, not the active id itself: a switch then re-asks
+        // the tip of the tile it left and the tile it reached, and no other.
+        active: store.isActiveTile(props.id),
         git: m.git,
         foreground: m.foreground,
         agent: m.agent,

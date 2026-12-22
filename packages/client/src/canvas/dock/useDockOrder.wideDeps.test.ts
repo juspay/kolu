@@ -247,6 +247,7 @@ it("orders 42 tiles and 208 panes with no wide scope", async () => {
   // ONE AGENT STARTS WAITING ON YOU, in a depth-2 pane of the deep tile. Its
   // row's class moves, the pinned strip gains exactly that pane — carried with
   // the tile that holds its display identity — and nothing else moves.
+  const rowsBefore = new Map(tree().flatShortcutRows.map((r) => [r.id, r]));
   mirror.pushUrgency({
     ...emptyUrgency,
     awaitingIds: [BLOCKED],
@@ -270,5 +271,11 @@ it("orders 42 tiles and 208 panes with no wide scope", async () => {
   expect(tree().groups[0]?.topRows[0]?.subRows.map((s) => s.id)).toEqual(
     deepSequence.map((s) => s.id),
   );
+  // EVERY OTHER TILE'S ROW IS THE OBJECT IT WAS. The dock's lists are keyed by
+  // id with the row as the item, so a row handed back as a copy is a row
+  // whose every reader re-runs — for a change in a tile it is not.
+  const otherRows = tree().flatShortcutRows.filter((r) => r.id !== tileAt(0));
+  expect(otherRows).toHaveLength(PLAIN_TILES);
+  expect(otherRows.filter((r) => rowsBefore.get(r.id) !== r)).toEqual([]);
   expect(diagnostics()).toEqual([]);
 });

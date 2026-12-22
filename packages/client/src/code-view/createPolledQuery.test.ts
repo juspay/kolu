@@ -6,7 +6,14 @@
 
 import { Effect } from "effect";
 import type { StreamingProcedure } from "@kolu/surface/solid";
-import { createRoot, createSignal } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createRoot,
+  createSignal,
+  flush,
+  OBSERVE,
+} from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { createPolledQuery } from "./createPolledQuery";
 
@@ -78,6 +85,22 @@ function fakeStream(liveAtFirst = true) {
     failPulse: (err: Error) => pulseCtl.latest?.emit({ err }),
   };
 }
+
+/** WHAT THE ENGINE RECORDED OF A NAMED SCOPE: how many times it has re-run,
+ *  and how wide it stood after its last run (`depCount`, the number of
+ *  subscriptions it holds — the figure Solid's wide-scope check judges).
+ *  Subscribed at module load, so no run is missed. */
+const reruns = new Map<string, number>();
+const widthOf = new Map<string, number>();
+if (OBSERVE === undefined)
+  throw new Error("this file needs Solid's development build");
+OBSERVE.records.subscribe("create", (event) => {
+  widthOf.set(event.nodeName, event.depCount);
+});
+OBSERVE.records.subscribe("rerun", (event) => {
+  reruns.set(event.nodeName, (reruns.get(event.nodeName) ?? 0) + 1);
+  widthOf.set(event.nodeName, event.depCount);
+});
 
 describe("createPolledQuery", () => {
   it("idle input: no pulse subscription, no query, pending", async () => {
@@ -774,5 +797,79 @@ describe("createPolledQuery", () => {
     // this query is paused on.
     expect(res.whilePaused).toEqual({ err: "boom", pending: false });
     expect(res.onResume).toEqual({ err: "boom", pending: false });
+  });
+
+  // THE KEY THE FACES ANSWER FOR IS ONE VALUE. It is worked out from the
+  // query's gate and its input, and the gate is other people's state: the
+  // Code view's is "this host is the shown one, and some view holds a lease",
+  // and the mode. Worked out in the READER's scope, every face a reader calls
+  // walked the gate there, so a reader of two faces held the gate twice and
+  // was woken whenever the gate was re-answered, the same way or not.
+  it("tells a reader of its faces nothing when the gate is re-answered the same way", async () => {
+    const res = await new Promise<{
+      shown: { value: unknown; pending: boolean };
+      rerunsOnSecondLease: number;
+      width: number | undefined;
+      afterBothGone: { value: unknown; pending: boolean };
+    }>((resolve) => {
+      createRoot(async (dispose) => {
+        // Shown while EITHER of two views holds a lease.
+        const [first, setFirst] = createSignal(true);
+        const [second, setSecond] = createSignal(false);
+        const { live, pulseProc, pulse } = fakeStream();
+        const q = createPolledQuery({
+          input: () => ({ repoPath: "A" }),
+          live,
+          pulseProc,
+          pulseInput: (i) => ({ repoPath: i.repoPath }),
+          query: asEffect(async (i) => `${i.repoPath}#1`),
+          active: () => {
+            const held = [first(), second()];
+            return held.includes(true);
+          },
+        });
+        const probe = createMemo(() => ({ value: q(), pending: q.pending() }), {
+          name: "facesProbe",
+        });
+        let seen = probe();
+        createEffect(probe, (faces) => {
+          seen = faces;
+        });
+        await settle();
+        pulse();
+        await settle();
+        flush();
+        const shown = seen;
+
+        // THE SECOND LEASE IS TAKEN: the gate is asked again and answers as
+        // it did, so the shown key is the key it was.
+        const before = reruns.get("facesProbe") ?? 0;
+        setSecond(true);
+        flush();
+        await settle();
+        const rerunsOnSecondLease = (reruns.get("facesProbe") ?? 0) - before;
+        const width = widthOf.get("facesProbe");
+
+        // And the gate still reaches the faces when its answer DOES change:
+        // both leases gone pauses the query, which holds what it had.
+        setFirst(false);
+        setSecond(false);
+        flush();
+        await settle();
+        const afterBothGone = seen;
+
+        resolve({ shown, rerunsOnSecondLease, width, afterBothGone });
+        dispose();
+      });
+    });
+    expect(res.shown).toEqual({ value: "A#1", pending: false });
+    // Not woken by the second lease, and two subscriptions wide: the shown
+    // key and the answer (the failure is asked only when no value answers).
+    // Neither lease is among them.
+    expect({
+      reruns: res.rerunsOnSecondLease,
+      width: res.width,
+    }).toEqual({ reruns: 0, width: 2 });
+    expect(res.afterBothGone).toEqual({ value: "A#1", pending: false });
   });
 });

@@ -6046,6 +6046,19 @@ retirements:
       file: packages/tests/features/conductor.feature
       symbol: "Scenario: A question the agent asks is answered from the transcript"
       test: "The same elicitation round trip, answered the same way, with the same badge and record assertions. One step is added: a question whose options carry no preview draws no preview box."
+  - id: revise-08675e56184820c461d6
+    revisionId: revision-08675e56184820c461d6
+    action: revised
+    status: landed
+    promise: Palette
+    defectSurface: [command-palette]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-3cdcfa5cd14506697bf8]
+    sameCodePathEvidence:
+      file: packages/tests/features/recompute.feature
+      symbol: "Scenario: Palette"
+      test: "The same act with the same keys: open the palette, type t, e, r, m, Escape. The one typing step became four, one per key, so the recompute tally records each key on its own line."
   - id: revise-d6d27c3d7d1191fd7b3d
     revisionId: revision-d6d27c3d7d1191fd7b3d
     action: revised

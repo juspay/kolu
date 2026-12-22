@@ -770,6 +770,8 @@ describe("the trail the next boot reads", () => {
       query: "",
       atRoot: true,
       current,
+      // Terminals only: no command here has a place to be told.
+      orderOf: () => 0,
     });
     expect(shown.map((item) => item.name)).toEqual([D, E, B]);
     expect(defaultSelectionIndex(shown, current, "")).toBe(2);

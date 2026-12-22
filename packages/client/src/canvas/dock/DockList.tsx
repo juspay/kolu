@@ -114,9 +114,9 @@ function DockListSection(props: {
           </span>
           <span
             class="dock-cards-section-count font-mono text-[0.6rem]"
-            title={`${props.group.railEntries.length} terminals`}
+            title={`${props.group.terminalCount} terminals`}
           >
-            {props.group.railEntries.length}
+            {props.group.terminalCount}
           </span>
           <AttentionTriplet
             active={attn().activeIds.length}
