@@ -17,9 +17,11 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DIR_FILENAME_POLL_MS } from "kolu-io";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { _settledSharedConfigWatchers } from "./config-watcher.ts";
 import { SKIP_DARWIN_FSWATCH } from "./fs-watch-delivery.testlib.ts";
+import { WATCHER_DEBOUNCE_MS } from "./git-dir.ts";
 import {
   _settledRemoteRefsWatchers,
   listRemoteRefsWatcherRows,
@@ -32,6 +34,12 @@ import { listWorkingTreeWatcherRows } from "./working-tree-watcher.ts";
 function git(cwd: string, ...args: string[]): void {
   execFileSync("git", args, { cwd, stdio: "pipe" });
 }
+
+/** How long the pulse has to stay still before "nothing further" is a
+ *  finding. A write is noticed, at the latest, one stat interval after it —
+ *  the dir+filename watchers' level check beneath their event — and then
+ *  passes two settle windows: the watcher's, and the composed pulse's. */
+const QUIET_WINDOW_MS = DIR_FILENAME_POLL_MS + 2 * WATCHER_DEBOUNCE_MS;
 
 let root: string;
 const offs: Array<() => void> = [];
@@ -295,10 +303,10 @@ describe.skipIf(SKIP_DARWIN_FSWATCH)("repo-change delivery", () => {
   }, 30_000);
 
   // The pulse drives reads, and a read must not be a write the pulse hears:
-  // that would be a loop with no git command running. A fetch pulses, the
-  // pulse reads the status in branch mode as the Code tab does, and then the
-  // pulse is quiet. The two waits are longer than every debounce and the
-  // dir+filename watchers' one-second stat beneath them.
+  // that would be a loop with no git command running. A fetch pulses, each
+  // pulse reads the status in branch mode as the Code tab does, and once
+  // every pulse's read has landed the pulse stays still. Nothing happening
+  // can only be seen over a window: `QUIET_WINDOW_MS`.
   it("a branch-mode read driven by a pulse causes no further pulse", async () => {
     const { origin, upstream } = initOrigin();
     const repo = cloneRepo(origin, "repo");
@@ -319,7 +327,7 @@ describe.skipIf(SKIP_DARWIN_FSWATCH)("repo-change delivery", () => {
     await sleep(2500);
     expect(reads).toBeGreaterThan(readsBefore);
     const settled = pulses();
-    await sleep(2000);
+    await sleep(QUIET_WINDOW_MS);
     expect(pulses()).toBe(settled);
   }, 30_000);
 });
