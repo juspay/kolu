@@ -2,11 +2,11 @@
  * Refcounted shared watcher of a repository's REMOTE-TRACKING REFS.
  *
  * Catches a remote-tracking ref that may have changed: `git fetch`, `git
- * push` (which moves the ref it pushed), `git remote set-head`, a prune, a
- * `git branch -dr`. None of them writes HEAD, the reflog of HEAD, the index,
- * the working tree or `config`, so no other axis of `subscribeRepoChange`
- * hears them — and a status in branch mode is a comparison WITH one of these
- * refs (`origin/<default>`, found through `refs/remotes/origin/HEAD`).
+ * push` (which moves the ref it pushed), `git remote set-head`, a prune. None
+ * of them writes HEAD, the reflog of HEAD, the index, the working tree or
+ * `config`, so no other axis of `subscribeRepoChange` hears them — and a
+ * status in branch mode is a comparison WITH one of these refs
+ * (`origin/<default>`, found through `refs/remotes/origin/HEAD`).
  *
  * In git's files ref store a remote-tracking ref lives in one of two places
  * in the COMMON git dir, and this watches both:
@@ -41,35 +41,26 @@
  * own folder, created a moment after `refs/remotes/` — is invisible to it
  * for good: measured here, a first fetch reported `create remotes` and then
  * nothing for every later fetch. So a created directory that already holds an
- * entry rebuilds the subscription, whose recursive walk covers it, exactly as
- * the working-tree watcher does (`parcel-subtree.ts` holds the shared rules).
+ * entry rebuilds the subscription, whose recursive walk covers it.
  *
- * Every (re)install ends in one reconciliation tick: a ref written between
- * the consumer's snapshot and the watch going live, or inside a subtree
- * parcel was blind to, is in no event, and the tick makes the consumer read
- * again.
+ * That rule, and the rest of the subscription's life — attach, rebuild,
+ * retire, and the reconciliation tick each attach ends in — is
+ * `createSubtreeSubscription`'s in `parcel-subtree.ts`, the one piece the
+ * working-tree watcher uses too. This file adds what is the refs' own: the
+ * path filter, the listeners, and the packed half.
  */
 
 import path from "node:path";
 import {
-  type AsyncSubscription,
-  subscribe as parcelSubscribe,
-} from "@parcel/watcher";
-import {
   createDirFilenameWatcher,
   distinctAskerLabels,
-  type Measured,
-  measured,
-  unmeasured,
   type WatchAsker,
 } from "kolu-io";
 import type { Logger } from "kolu-shared";
 import { resolveGitCommonDir, WATCHER_DEBOUNCE_MS } from "./git-dir.ts";
 import {
-  hasPreexistingEntries,
-  PARCEL_BACKEND,
-  RECURSIVE_DIRECTORIES,
-  sequenceParcelCall,
+  createSubtreeSubscription,
+  type SubtreeFacts,
 } from "./parcel-subtree.ts";
 
 /** The packed half: one `fs.watch` on the common git dir, filtered to
@@ -81,26 +72,14 @@ const packedRefsWatcher = createDirFilenameWatcher({
   logLabel: "git: packed-refs",
 });
 
-/** Where a loose-refs entry stands. */
-export type RemoteRefsWatcherState =
-  | { readonly kind: "installing" }
-  | { readonly kind: "watching" }
-  | { readonly kind: "failed"; readonly message: string };
-
-/** One live loose-refs entry, as a diagnostic row. (The packed half reports
- *  through the dir+filename registry, as `git: packed-refs`.) */
-export interface RemoteRefsWatcherRow {
+/** One live loose-refs entry, as a diagnostic row: who asked, and the
+ *  subscription's facts. (The packed half reports through the dir+filename
+ *  registry, as `git: packed-refs`.) */
+export interface RemoteRefsWatcherRow extends SubtreeFacts {
   readonly kind: "git: remote-refs";
   /** The directory handed to parcel: `<common git dir>/refs`. */
   readonly refsDir: string;
-  /** Directories covered: always unmeasured, as for the working tree. */
-  readonly directories: Measured<number>;
   readonly askers: readonly string[];
-  readonly state: RemoteRefsWatcherState;
-  readonly rebuilds: number;
-  readonly lastRebuildReason: string | null;
-  /** The last completed attach: parcel's unsubscribe plus subscribe. */
-  readonly lastInstallMs: Measured<number>;
 }
 
 interface Subscriber {
@@ -128,13 +107,6 @@ function installSharedRemoteRefsWatcher(
   const remotesDir = path.join(refsDir, "remotes");
   const listeners = new Set<Subscriber>();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let rebuildTimer: ReturnType<typeof setTimeout> | undefined;
-  let subscription: AsyncSubscription | null = null;
-  let cancelled = false;
-  let state: RemoteRefsWatcherState = { kind: "installing" };
-  let rebuilds = 0;
-  let lastRebuildReason: string | null = null;
-  let lastInstallMs: number | undefined;
 
   const fire = (listener: Subscriber): void => {
     try {
@@ -159,130 +131,31 @@ function installSharedRemoteRefsWatcher(
     }, WATCHER_DEBOUNCE_MS);
   };
 
-  /** Rebuild the subscription so parcel's recursive walk covers a directory it
-   *  is blind inside. Debounced on the same window, so a fetch that creates
-   *  `remotes/`, `remotes/origin/` and `remotes/origin/feat/` is one rebuild. */
-  const scheduleRebuild = (reason: string): void => {
-    clearTimeout(rebuildTimer);
-    rebuildTimer = setTimeout(() => {
-      rebuildTimer = undefined;
-      if (cancelled) return;
-      log?.info({ refsDir, reason }, "git: remote-refs watcher rebuilding");
-      rebuilds++;
-      lastRebuildReason = reason;
-      void attach();
-    }, WATCHER_DEBOUNCE_MS);
-  };
-
-  /** `refs/remotes` itself (its creation is the first fetch) or anything
-   *  below it. `refs/heads` and `refs/tags` are other axes' business or
-   *  nobody's. */
-  const isRemoteRefPath = (eventPath: string): boolean =>
-    eventPath === remotesDir || eventPath.startsWith(remotesDir + path.sep);
-
-  const onParcelEvents: Parameters<typeof parcelSubscribe>[1] = (
-    err,
-    events,
-  ) => {
-    if (cancelled) return;
-    if (err) {
-      log?.error(
-        { err: err.message, refsDir },
-        "git: remote-refs watcher callback error",
-      );
-      return;
-    }
-    let heard = false;
-    let sawBlindSubtree = false;
-    for (const event of events) {
-      if (!isRemoteRefPath(event.path)) continue;
-      heard = true;
-      if (
-        !sawBlindSubtree &&
-        event.type === "create" &&
-        hasPreexistingEntries(event.path)
-      ) {
-        sawBlindSubtree = true;
-      }
-    }
-    if (sawBlindSubtree) scheduleRebuild("new subtree parcel cannot see");
-    if (heard) scheduleFire();
-  };
-
-  /** (Re)install parcel's subscription, replacing whatever is attached. The
-   *  teardown and the fresh subscribe are ONE queued call on this directory's
-   *  parcel chain, so they overlap neither each other nor the retirement of a
-   *  previous entry for the same directory. */
-  async function attach(): Promise<void> {
-    await sequenceParcelCall(refsDir, async () => {
-      if (cancelled) return;
-      const attachStartedAt = performance.now();
-      const outgoing = subscription;
-      subscription = null;
-      state = { kind: "installing" };
-      if (outgoing) {
-        await outgoing.unsubscribe().catch((e: Error) => {
-          log?.error(
-            { err: e.message, refsDir },
-            "git: remote-refs unsubscribe failed",
-          );
-        });
-      }
-      try {
-        const sub = await parcelSubscribe(refsDir, onParcelEvents, {
-          backend: PARCEL_BACKEND,
-        });
-        if (cancelled) {
-          // Retired while parcel was subscribing. Inline, not re-queued: this
-          // IS the directory's queued call, and re-queueing would wait behind
-          // itself.
-          await sub.unsubscribe().catch((e: Error) => {
-            log?.error(
-              { err: e.message, refsDir },
-              "git: remote-refs late-unsubscribe failed",
-            );
-          });
-          return;
-        }
-        subscription = sub;
-        lastInstallMs = performance.now() - attachStartedAt;
-        state = { kind: "watching" };
-        log?.info({ refsDir }, "git: remote-refs watcher installed");
-        // Reconcile: whatever was written while no watch was live, or inside
-        // a subtree parcel was blind to, is in no event.
-        if (listeners.size > 0) scheduleFire();
-      } catch (e) {
-        const message = e instanceof Error ? e.message : String(e);
-        state = { kind: "failed", message };
-        log?.error(
-          { err: message, refsDir },
-          "git: remote-refs watcher install failed",
-        );
-      }
-    });
-  }
-
-  void attach();
+  const subtree = createSubtreeSubscription({
+    dir: refsDir,
+    label: "git: remote-refs",
+    fields: { refsDir },
+    log,
+    // `refs/remotes` itself (its creation is the first fetch) or anything
+    // below it. `refs/heads` and `refs/tags` are other axes' business or
+    // nobody's.
+    within: (eventPath) =>
+      eventPath === remotesDir || eventPath.startsWith(remotesDir + path.sep),
+    onEvents: scheduleFire,
+    onAttached: () => {
+      if (listeners.size > 0) scheduleFire();
+    },
+  });
+  subtree.start();
 
   return {
     row: () => ({
       kind: "git: remote-refs",
       refsDir,
-      directories: RECURSIVE_DIRECTORIES,
       askers: distinctAskerLabels(
         [...listeners].map((listener) => listener.asker),
       ),
-      state,
-      rebuilds,
-      lastRebuildReason,
-      lastInstallMs:
-        state.kind !== "failed" && lastInstallMs !== undefined
-          ? measured(lastInstallMs)
-          : unmeasured(
-              state.kind === "failed"
-                ? `install failed: ${state.message}`
-                : "first install still in progress",
-            ),
+      ...subtree.facts(),
     }),
     subscribe(onChange, asker) {
       const listener: Subscriber = { onChange, asker };
@@ -291,29 +164,15 @@ function installSharedRemoteRefsWatcher(
       // its snapshot was taken before it resolved the common dir, and a ref
       // written in between reached the watch before the listener did. One
       // that joins during an install is covered by that install's tick.
-      if (state.kind === "watching") fire(listener);
+      if (subtree.state().kind === "watching") fire(listener);
       return () => {
         if (!listeners.delete(listener)) return;
         if (listeners.size > 0) return;
         clearTimeout(timer);
-        clearTimeout(rebuildTimer);
-        cancelled = true;
-        if (subscription) {
-          // Queue the teardown BEFORE `onLast()` drops the registry entry, so
-          // the next entry for this directory queues its install behind it.
-          const outgoing = subscription;
-          subscription = null;
-          void sequenceParcelCall(refsDir, () =>
-            outgoing.unsubscribe().catch((e: Error) => {
-              log?.error(
-                { err: e.message, refsDir },
-                "git: remote-refs unsubscribe failed",
-              );
-            }),
-          );
-        }
+        // Before `onLast()` drops the registry entry, so the next entry for
+        // this directory queues its install behind this teardown.
+        subtree.retire();
         onLast();
-        log?.info({ refsDir }, "git: remote-refs watcher retired");
       };
     },
   };

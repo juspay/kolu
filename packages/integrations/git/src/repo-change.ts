@@ -220,8 +220,8 @@ function repoChangeEntry(repoRoot: string, log?: Logger): SharedComposed {
  *
  * Axis 6 is the base a branch status compares against: `origin/<default>`,
  * found through `refs/remotes/origin/HEAD`. `git fetch`, `git push`, `git
- * remote set-head`, a prune and a `git branch -dr` move those refs and write
- * nothing any other axis watches. It hears the subtree appear, since a remote
+ * remote set-head` and a prune move those refs and write nothing any other
+ * axis watches. It hears the subtree appear, since a remote
  * never fetched has no `refs/remotes/` yet, and a folder created under it
  * later (a second remote, a branch name with a slash).
  *

@@ -35,6 +35,7 @@ Functions accept `log?: Logger` (from `anyagent`). Pass a pino child logger in p
 | `repo-change.ts` | `subscribeRepoChange`, `subscribeFileChange`                                    | The Code tab's composed watchers (HEAD, reflog, index, working tree, the repository's config, remote-tracking refs) |
 | `remote-refs-watcher.ts` | `watchGitRemoteRefs`, `listRemoteRefsWatcherRows`                      | A repository's remote-tracking refs, shared per common git dir: `refs/remotes/` at any depth (a `@parcel/watcher` subscription rooted at `refs/`, so it hears the subtree appear) and `packed-refs` |
 | `working-tree-watcher.ts` | `watchWorkingTree`, `listWorkingTreeWatcherRows`                       | The shared `@parcel/watcher` subscription per repo, and its diagnostic rows |
+| `parcel-subtree.ts` | none outside the package (`createSubtreeSubscription`)                          | The life of a `@parcel/watcher` subscription — attach, rebuild, retire — for the working-tree and remote-refs watchers. The only code here that calls parcel |
 
 ## The careful removal
 
