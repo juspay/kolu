@@ -142,8 +142,14 @@ function installSharedRemoteRefsWatcher(
     within: (eventPath) =>
       eventPath === remotesDir || eventPath.startsWith(remotesDir + path.sep),
     onEvents: scheduleFire,
+    // The attach tick fires at once, as the tick for a listener that joins a
+    // live watch does below and as the single-file axes' does: an attach has
+    // no burst to settle, and the composed pulse settles it anyway. Sent
+    // through this watcher's own window it reached the composed pulse as the
+    // pulse the single-file axes had started was due, and when it came a
+    // moment after, the open cost a pulse more.
     onAttached: () => {
-      if (listeners.size > 0) scheduleFire();
+      for (const listener of [...listeners]) fire(listener);
     },
   });
   subtree.start();

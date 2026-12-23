@@ -18,6 +18,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DIR_FILENAME_POLL_MS } from "kolu-io";
+import type { Logger } from "kolu-shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { _settledSharedConfigWatchers } from "./config-watcher.ts";
 import { SKIP_DARWIN_FSWATCH } from "./fs-watch-delivery.testlib.ts";
@@ -25,6 +26,7 @@ import { WATCHER_DEBOUNCE_MS } from "./git-dir.ts";
 import {
   _settledRemoteRefsWatchers,
   listRemoteRefsWatcherRows,
+  watchGitRemoteRefs,
 } from "./remote-refs-watcher.ts";
 import { subscribeRepoChange } from "./repo-change.ts";
 import { getStatus } from "./review.ts";
@@ -300,6 +302,49 @@ describe.skipIf(SKIP_DARWIN_FSWATCH)("repo-change delivery", () => {
         (r) => r.refsDir === path.join(gitDir, "refs"),
       ),
     ).toHaveLength(1);
+  }, 30_000);
+
+  // The attach tick tells a consumer to read again once the watch is live. It
+  // has no burst to settle, and the composed pulse settles it anyway — so it
+  // fires in the turn the watch goes live, as the single-file axes' does, and
+  // lands in the pulse their ticks have already started. Sent through the
+  // watcher's own 150 ms window it arrived as that pulse was due: in a large
+  // clone, 1 open in 15 had a third pulse, a round of every Code view read
+  // that answered nothing.
+  //
+  // "The turn the watch goes live" is the turn its `installed` line is
+  // logged: the owner is told of the attach right after it.
+  it("the loose refs' attach tick fires in the turn the watch goes live", async () => {
+    const repo = initRepo("repo");
+    let goingLive = false;
+    let tickedGoingLive = false;
+    const { promise: live, resolve: wentLive } = Promise.withResolvers<void>();
+    const log = {
+      info: (_fields: unknown, msg: string) => {
+        if (msg !== "git: remote-refs watcher installed") return;
+        goingLive = true;
+        queueMicrotask(() => {
+          goingLive = false;
+          wentLive();
+        });
+      },
+      error: () => {},
+      warn: () => {},
+      debug: () => {},
+    } as unknown as Logger;
+    offs.push(
+      watchGitRemoteRefs(
+        repo,
+        "test",
+        () => {
+          if (goingLive) tickedGoingLive = true;
+        },
+        log,
+      ),
+    );
+
+    await live;
+    expect(tickedGoingLive).toBe(true);
   }, 30_000);
 
   // The pulse drives reads, and a read must not be a write the pulse hears:

@@ -185,8 +185,10 @@ fetch creating it must be an event. That filter (`within`) and its listeners
 are all it adds to `createSubtreeSubscription`: it ignores nothing, and is
 shared per common git dir (one subscription for all of a repo's worktrees). A
 first fetch creates `remotes/` and `remotes/origin/` back to back, which is the
-blind-subtree rebuild. A listener that joins a live watch gets a
-reconciliation tick of its own. Its rows come from
+blind-subtree rebuild. Its reconciliation tick fires at once, not through its
+150 ms window: an attach has no burst to settle, and sent late it could start
+a pulse of its own at open. A listener that joins a live watch gets a tick of
+its own, also at once. Its rows come from
 `listRemoteRefsWatcherRows()`, and its log lines are the shared ones under
 `git: remote-refs`.
 
