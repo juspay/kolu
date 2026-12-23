@@ -40,6 +40,9 @@ interface ListWatch {
   /** Every height the ResizeObserver reported, in order. */
   heights: number[];
   noted: ListNote | null;
+  /** Where the list sat while the palette was shut; null until that is
+   *  read. */
+  shutAt: number | null;
   /** Whether the last watched click landed in the palette; null until one
    *  is heard. */
   clickInPalette: boolean | null;
@@ -55,6 +58,7 @@ interface ListReading {
   heard: number | null;
   heights: number[];
   noted: ListNote | null;
+  shutAt: number | null;
   clickInPalette: boolean | null;
 }
 
@@ -87,6 +91,7 @@ async function readList(world: KoluWorld): Promise<ListReading> {
       heard: watch.heard,
       heights: watch.heights.slice(),
       noted: watch.noted,
+      shutAt: watch.shutAt,
       clickInPalette: watch.clickInPalette,
     };
   });
@@ -105,6 +110,7 @@ When(
         heard: null,
         heights: [],
         noted: null,
+        shutAt: null,
         clickInPalette: null,
       };
       list.addEventListener(
@@ -153,8 +159,8 @@ When(
 When(
   "I move the palette highlight down until the list scrolls",
   async function (this: KoluWorld) {
-    // The highlight wraps from the last row to the first, so one pass down
-    // the rows is every chance the list has to scroll.
+    // The arrow keys stop at the last row, so one pass down the rows is
+    // every chance the list has to scroll.
     const rows = await this.page.locator(OPTION_SELECTOR).count();
     for (let pressed = 0; pressed < rows - 1; pressed++) {
       await this.page.keyboard.press("ArrowDown");
@@ -204,14 +210,21 @@ Then(
       "a shut palette's list must keep the height it had while open, " +
         "sit where its last scroll event said, and report no size change",
     );
+    // Kept for the reopen: the list must then be somewhere else.
+    await this.page.evaluate(() => {
+      const watch = (window as WatchedWindow).__shutPaletteWatch;
+      if (watch) watch.shutAt = watch.list.scrollTop;
+    });
   },
 );
 
 Then(
-  "the palette list watcher should agree with the reopened list",
+  "reopening should have scrolled the palette list, and its watcher heard where to",
   async function (this: KoluWorld) {
-    // The palette moves its highlight into view when it opens. That is a real
-    // scroll, and the browser reports it with the next frame.
+    // An opening palette puts its highlight on its default row and moves
+    // that row into view. Shut at its far end, the list has to scroll to do
+    // that: the element moves at once, and the browser reports the scroll
+    // with the next frame. This is the one wait, and it is for that event.
     await this.page
       .waitForFunction(
         () => {
@@ -227,6 +240,22 @@ Then(
           `the reopened list is at ${scrollTop} and the last scroll event said ${heard}`,
         );
       });
+    const now = await readList(this);
+    assert.ok(
+      now.shutAt !== null,
+      "the list was not read while the palette was shut",
+    );
+    assert.notStrictEqual(
+      now.scrollTop,
+      now.shutAt,
+      `reopening did not move the list: it was shut at ${now.shutAt} and is still there, ` +
+        "so nothing shows that a scroll made on reopen is heard",
+    );
+    assert.strictEqual(
+      now.heard,
+      now.scrollTop,
+      `the reopened list moved from ${now.shutAt} to ${now.scrollTop}, and the last scroll event said ${now.heard}`,
+    );
   },
 );
 

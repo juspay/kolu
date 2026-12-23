@@ -228,17 +228,22 @@ Feature: Command Palette
     # learns its position only from scroll events is right about a shut list
     # only if that list keeps its box: without one it reads scrollTop 0 and
     # a zero size, and no scroll event says so.
+    #
+    # The list is shut at its far end (Shift+Tab wraps the highlight to the
+    # last row), so that reopening, which puts the highlight back on its
+    # default row, has to scroll: a scroll made on reopen must be heard too.
     When I open the command palette
     Then the command palette should be visible
     When I watch the palette list's scroll position and size
-    And I move the palette highlight down until the list scrolls
-    Then the palette list watcher should have heard where the list scrolled to
+    And I press Shift+Tab
+    Then the last palette item should be selected
+    And the palette list watcher should have heard where the list scrolled to
     When I press Escape
     Then the command palette should not be visible
     And the shut palette list should keep its size and scroll position
     When I open the command palette
     Then the command palette should be visible
-    And the palette list watcher should agree with the reopened list
+    And reopening should have scrolled the palette list, and its watcher heard where to
     And the palette list should never have reported a height of 0
     And there should be no page errors
 
