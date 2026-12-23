@@ -16,5 +16,7 @@ const source = {
 
 A single-form file retains its appliance while the selected renderer is the
 same object. Two-form files mount each mode on first use and retain it across
-toggles. A hidden mode holds its previous file until revealed. Keep renderer
-objects stable; changing the renderer selects a different appliance.
+toggles: the mode not shown is a `RetainedHost` (`@kolu/solid-retained`), so it
+keeps its layout and its scroll position. A hidden mode holds its previous file
+until revealed. Keep renderer objects stable; changing the renderer selects a
+different appliance.

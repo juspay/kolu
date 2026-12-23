@@ -2,13 +2,24 @@
  * Shared modal dialog — Corvu Dialog with backdrop, centered layout,
  * and auto-refocus of the active terminal on close.
  *
- * Uses forceMount to keep the dialog always in the DOM. This avoids
- * perceptible mount lag when opening (portal + cmdk tree instantiation).
+ * WHAT STAYS IN THE PAGE WHILE A DIALOG IS SHUT: its portal, its backdrop
+ * and its frame, always (`forceMount`). Its content only when the dialog
+ * force-mounts its own `Dialog.Content`; Corvu removes the content on close
+ * otherwise. Force-mounting avoids a perceptible mount lag when opening
+ * (portal + cmdk tree instantiation).
+ *
+ * A SHUT DIALOG IS A RETAINED HOST (`RetainedHost`): the frame keeps its box,
+ * so whatever is mounted in it keeps its size and its scroll position, while
+ * none of it can be seen, pressed, focused or read out. The backdrop is an
+ * empty element with nothing to keep, so shut it simply has no box
+ * (`data-[closed]:hidden`).
+ *
  * Corvu still manages focus trapping, scroll lock, and Escape-to-close
- * based on the open prop — forceMount only affects DOM presence.
+ * based on the open prop — force-mounting only affects DOM presence.
  */
 
 import Dialog from "@corvu-next/dialog";
+import { RetainedHost } from "@kolu/solid-retained";
 import { type Component, createEffect } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import {
@@ -162,16 +173,14 @@ const ModalDialog: Component<{
             },
           ]}
         />
-        <div
-          class={[
-            props.size === "fit" ? FRAME_CLASS.fit : FRAME_CLASS.top,
-            { hidden: !props.open },
-          ]}
+        <RetainedHost
+          shown={props.open}
+          class={props.size === "fit" ? FRAME_CLASS.fit : FRAME_CLASS.top}
         >
           <div class={["pointer-events-auto", SIZE_CLASS[props.size ?? "md"]]}>
             {props.children}
           </div>
-        </div>
+        </RetainedHost>
       </Dialog.Portal>
     </Dialog>
   );

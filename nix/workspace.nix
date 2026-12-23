@@ -170,6 +170,7 @@ let
     "@kolu/solid-pierre" = ../packages/solid-pierre;
     "@kolu/solid-markdown" = ../packages/solid-markdown;
     "@kolu/solid-pwa-install" = ../packages/solid-pwa-install;
+    "@kolu/solid-retained" = ../packages/solid-retained;
     "@kolu/solid-fileview" = ../packages/solid-fileview;
     "@kolu/solid-browser" = ../packages/solid-browser;
     "@kolu/solid-statepip" = ../packages/solid-statepip;

@@ -403,6 +403,7 @@
       "dir": "packages/solid-fileview",
       "workspace": [
         "@kolu/solid-markdown",
+        "@kolu/solid-retained",
         "@kolu/theme"
       ],
       "external": {
@@ -453,6 +454,14 @@
     },
     "@kolu/solid-pwa-install": {
       "dir": "packages/solid-pwa-install",
+      "workspace": [],
+      "external": {
+        "@solidjs/web": "^2.0.6",
+        "solid-js": "^2.0.6"
+      }
+    },
+    "@kolu/solid-retained": {
+      "dir": "packages/solid-retained",
       "workspace": [],
       "external": {
         "@solidjs/web": "^2.0.6",
@@ -981,6 +990,7 @@
         "@kolu/solid-markdown",
         "@kolu/solid-pierre",
         "@kolu/solid-pwa-install",
+        "@kolu/solid-retained",
         "@kolu/solid-statepip",
         "@kolu/surface",
         "@kolu/surface-app",

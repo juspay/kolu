@@ -114,6 +114,40 @@ describe("ModalDialog", () => {
     expect(behind).toEqual([{ handled: false, dialogs: 1 }]);
   });
 
+  it("keeps a force-mounted dialog's content out of reach while shut, and in reach while open", () => {
+    const [open, setOpen] = createSignal(false);
+    root = document.createElement("div");
+    document.body.append(root);
+    dispose = render(
+      () => (
+        <ModalDialog open={open()} onOpenChange={setOpen}>
+          <Dialog.Content forceMount data-testid="kept-content">
+            made-up
+          </Dialog.Content>
+        </ModalDialog>
+      ),
+      root,
+    );
+    flush();
+    const content = document.querySelector('[data-testid="kept-content"]');
+    expect(content).not.toBeNull();
+    expect(content?.closest("[inert]")).not.toBeNull();
+
+    setOpen(true);
+    flush();
+    expect(document.querySelector('[data-testid="kept-content"]')).toBe(
+      content,
+    );
+    expect(content?.closest("[inert]")).toBeNull();
+
+    setOpen(false);
+    flush();
+    expect(document.querySelector('[data-testid="kept-content"]')).toBe(
+      content,
+    );
+    expect(content?.closest("[inert]")).not.toBeNull();
+  });
+
   it("takes focus off the page and onto the element the dialog names", async () => {
     const landed = await openAndSettleFocus();
     expect(landed?.getAttribute("data-testid")).toBe("field");

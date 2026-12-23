@@ -24,6 +24,7 @@
   },
   "dependencies": {
     "@kolu/solid-markdown": "workspace:*",
+    "@kolu/solid-retained": "workspace:*",
     "@kolu/theme": "workspace:*",
     "@solidjs/web": "^2.0.6",
     "solid-js": "^2.0.6"
