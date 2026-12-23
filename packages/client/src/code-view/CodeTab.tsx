@@ -42,6 +42,7 @@ import {
 } from "@kolu/padi-client/surface";
 import { attachBackForwardMouse } from "@kolu/solid-browser";
 import { FileTree, rowPathsCss } from "@kolu/solid-pierre";
+import { RetainedHost } from "@kolu/solid-retained";
 import { toError } from "@kolu/surface/run-stream";
 import type { JSX } from "@solidjs/web";
 import { Effect } from "effect";
@@ -160,12 +161,6 @@ const isLoading = (listing: TreeListing): boolean =>
 /** How one mode's tree host stands: hidden while another mode is shown,
  *  dimmed while its own listing is loading or failed, live otherwise. */
 type TreePosture = "hidden" | "dimmed" | "live";
-
-/** A tree host's `style`, from its posture and nothing else. */
-const postureStyle = (posture: TreePosture): JSX.CSSProperties => ({
-  "content-visibility": posture === "hidden" ? "hidden" : "visible",
-  opacity: posture === "dimmed" ? 0.4 : 1,
-});
 
 /** What the diff pane draws: nothing yet, the failure, the binary
  *  placeholder, the rename hint, or the diff itself. */
@@ -1674,9 +1669,9 @@ const CodeTab: Component<{
                   {(mode) => {
                     // HOW THIS MODE'S HOST STANDS, as one value: hidden while
                     // another mode is shown, dimmed while its own listing is
-                    // loading or failed, live otherwise. The host element's
-                    // `style` and `inert` are written from it and nothing
-                    // else, and the frame below thaws on it. A hidden mode
+                    // loading or failed, live otherwise. The host below is
+                    // written from it and nothing else, and the frame thaws
+                    // on it. A hidden mode
                     // asks only for the mode, so its host is silent through
                     // every listing the shown mode lands.
                     const posture = createMemo(
@@ -1772,12 +1767,19 @@ const CodeTab: Component<{
                     return (
                       <Show when={frame()}>
                         {(current) => (
-                          <div
+                          // Each mode's tree is kept while the other is
+                          // looked at (`RetainedHost`). The shown one is
+                          // dimmed and out of reach while its listing is
+                          // loading or failed.
+                          <RetainedHost
+                            shown={posture() !== "hidden"}
+                            inert={posture() === "dimmed"}
                             data-code-tree-mode={mode}
-                            class="absolute inset-0 h-full w-full min-h-0"
-                            style={postureStyle(posture())}
-                            inert={posture() !== "live"}
                             ref={setTreeHost}
+                            class={[
+                              "absolute inset-0 h-full w-full min-h-0",
+                              { "opacity-40": posture() === "dimmed" },
+                            ]}
                           >
                             <FileTree
                               paths={current().paths}
@@ -1823,7 +1825,7 @@ const CodeTab: Component<{
                               class="h-full w-full"
                               style={pierreTreesStyle}
                             />
-                          </div>
+                          </RetainedHost>
                         )}
                       </Show>
                     );

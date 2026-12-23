@@ -311,10 +311,20 @@ let mounted: Omit<CodeQueries, "lease" | "listings"> | undefined;
  *  SUBSCRIPTIONS, so a source a scope reads at two places can be in it twice.
  *  Subscribed at module load, so no run is missed. */
 const series = new Map<string, Map<number, number[]>>();
+/** The scopes that write a `RetainedHost`'s element. The engine names every
+ *  element written through a spread `div.spread`, so one is told from another
+ *  by the owner it was made under. */
+const retainedHostScopes = new Set<number>();
 if (OBSERVE === undefined)
   throw new Error("this file needs Solid's development build");
+const observe = OBSERVE;
 for (const record of ["create", "rerun"] as const)
-  OBSERVE.records.subscribe(record, (event) => {
+  observe.records.subscribe(record, (event, node) => {
+    if (
+      record === "create" &&
+      observe.ownerPath(node)?.at(-2) === "<RetainedHost>"
+    )
+      retainedHostScopes.add(event.nodeId);
     let named = series.get(event.nodeName);
     if (named === undefined) {
       named = new Map();
@@ -342,6 +352,7 @@ afterEach(() => {
   for (const letGo of outsiders.splice(0)) letGo();
   mounted = undefined;
   series.clear();
+  retainedHostScopes.clear();
   dispose?.();
   dispose = undefined;
   document.body.innerHTML = "";
@@ -655,8 +666,9 @@ const FRAME_LIVE = [
   "the repo slot",
   "the shadow sheet",
 ];
-/** The effect that writes one mode's host element: its `style` and its
- *  `inert` both ask for the posture, back to back — one subscription. */
+/** The effect that writes one mode's host element (a `RetainedHost`): whether
+ *  it is shown, whether it is out of reach and its dim class all ask for the
+ *  posture, back to back — one subscription. */
 const HOST_EFFECT = ["its posture"];
 /** The shown file. (The door's pending request is a fifth in the app; this
  *  harness's door answers a constant.) */
@@ -792,11 +804,10 @@ for (const arm of [
     ).toHaveLength(1);
     // THE HOSTS' EFFECTS — a mode has a host once its frame has thawed, so
     // one here — each one subscription wide at every run.
-    const hostEffect = [...series.keys()].find(
-      (name) => name.startsWith("div.style") && name.endsWith("div.inert"),
-    );
-    const hosts = widthsOf(hostEffect ?? "");
-    expect(hosts, `host effects, named ${hostEffect}`).toHaveLength(1);
+    const hosts = [...(series.get("div.spread") ?? [])]
+      .filter(([id]) => retainedHostScopes.has(id))
+      .map(([, runs]) => runs);
+    expect(hosts, "host effects").toHaveLength(1);
     for (const runs of hosts)
       expect(
         [...new Set(runs)],

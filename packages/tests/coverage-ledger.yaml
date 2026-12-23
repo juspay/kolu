@@ -6098,6 +6098,19 @@ retirements:
       file: packages/tests/features/conductor-work.feature
       symbol: "Scenario: A waterfall's card, from the request to the merge"
       test: "The same journey from the request to the merge, every step kept. Three steps are added while the setup question waits: the card's copy of it draws under `merge` and under `hand-over` the line that says what picking it does, and the form is captured for evidence."
+  - id: revise-edc815cc07f5beb25e1a
+    revisionId: revision-edc815cc07f5beb25e1a
+    action: revised
+    status: landed
+    promise: A shut palette keeps its list's size and scroll position
+    defectSurface: [command-palette, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-c296f229395da262d769]
+    sameCodePathEvidence:
+      file: packages/tests/features/command-palette.feature
+      symbol: "Scenario: A shut palette keeps its list's size and scroll position"
+      test: "The same watcher and the same while-shut step, unchanged. The list is now shut at its far end (Shift+Tab to the last row) instead of after its first few pixels of scroll, so that reopening has to move it; the last step then asserts that the list is no longer where it was shut and that the watcher heard where it went, where it used to pass on a position heard before the shut."
   - id: revise-3cdcfa5cd14506697bf8
     revisionId: revision-3cdcfa5cd14506697bf8
     action: revised

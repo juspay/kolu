@@ -19,6 +19,7 @@
  *  when `!visible` so e2e selectors can assert collapse state without
  *  inspecting widths. */
 
+import { RetainedHost } from "@kolu/solid-retained";
 import { Shown } from "../ui/shown";
 
 import type {
@@ -222,7 +223,8 @@ const RightPanel: Component<{
           </div>
         )}
       </Show>
-      {/* Both tabs are always rendered; the inactive one is display:none.
+      {/* Both tabs are always rendered; the inactive one is hidden
+       *  (`RetainedHost`, stacked under the active one).
        *  Mounting both keeps each tab's local state (CodeTab's selected file,
        *  Pierre's tree expansion, scroll position) alive across tab switches
        *  — wrapping a single `match(...).exhaustive()` over `activeTab()`
@@ -245,16 +247,7 @@ const RightPanel: Component<{
               name: "rightPanel.shown",
             });
             return (
-              <div
-                class="h-full w-full"
-                style={{
-                  position: isActive() ? "relative" : "absolute",
-                  inset: "0",
-                  "content-visibility": isActive() ? "visible" : "hidden",
-                }}
-                inert={!isActive()}
-                aria-hidden={!isActive() ? "true" : "false"}
-              >
+              <RetainedHost shown={isActive()} stacked class="h-full w-full">
                 <Shown value={shown}>
                   {match(kind)
                     .with("inspector", () => (
@@ -277,7 +270,7 @@ const RightPanel: Component<{
                     ))
                     .exhaustive()}
                 </Shown>
-              </div>
+              </RetainedHost>
             );
           }}
         </For>

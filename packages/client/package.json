@@ -36,6 +36,7 @@
     "@kolu/solid-markdown": "workspace:*",
     "@kolu/solid-pierre": "workspace:*",
     "@kolu/solid-pwa-install": "workspace:*",
+    "@kolu/solid-retained": "workspace:*",
     "@kolu/solid-statepip": "workspace:*",
     "@kolu/surface": "workspace:*",
     "@kolu/surface-app": "workspace:*",

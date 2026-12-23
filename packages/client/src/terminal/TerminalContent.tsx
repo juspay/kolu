@@ -5,6 +5,7 @@
  *  sub-panel state internally — callers provide only the shell. */
 
 import Resizable from "@corvu-next/resizable";
+import { RetainedHost } from "@kolu/solid-retained";
 import { sleepingArm } from "@kolu/padi-client/surface";
 import type { ITheme } from "@xterm/xterm";
 import { Effect } from "effect";
@@ -364,21 +365,15 @@ const TerminalContent: Component<{
               <Show
                 when={subLive(subId)}
                 fallback={
-                  // Mirror `Terminal`'s own stacking for an inactive tab: only
-                  // the selected sub occupies the pane, the rest stay absolute
-                  // and hidden. A dormant sub reaches this arm, and its Wake
+                  // Stacked exactly as `Terminal`'s own host is
+                  // (`RetainedHost`): only the selected sub occupies the
+                  // pane. A dormant sub reaches this arm, and its Wake
                   // asks for the SUB (`handleWake` climbs to the topmost
                   // dormant ancestor server-side, so the parent comes back too).
-                  <div
+                  <RetainedHost
+                    shown={subVisible(subId)}
+                    stacked
                     class="w-full h-full"
-                    style={{
-                      position: subVisible(subId) ? "relative" : "absolute",
-                      inset: "0",
-                      "content-visibility": subVisible(subId)
-                        ? "visible"
-                        : "hidden",
-                    }}
-                    inert={!subVisible(subId)}
                   >
                     <DormantTileBody
                       size="sub"
@@ -390,7 +385,7 @@ const TerminalContent: Component<{
                         subPanel.focusVisibleSubPane(props.terminalId, subId)
                       }
                     />
-                  </div>
+                  </RetainedHost>
                 }
               >
                 <Terminal

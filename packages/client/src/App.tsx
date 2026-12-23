@@ -16,6 +16,7 @@ import Resizable from "@corvu-next/resizable";
 import { activeArm, sleepingArm } from "@kolu/padi-client/surface";
 import { attachPageZoomGuard } from "@kolu/solid-browser";
 import { createPwaInstall } from "@kolu/solid-pwa-install";
+import { RetainedHost } from "@kolu/solid-retained";
 import { Meta, Title } from "@solidjs/meta";
 import { Effect } from "effect";
 import type { TerminalId } from "kolu-common/surface";
@@ -809,15 +810,11 @@ const App: Component = () => {
          *  amount of hoisting individual signals out of the pane is
          *  (`/solidjs`, "Preserve views and identity").
          *
-         *  `content-visibility: hidden` rather than `display: none` on an
+         *  It hides as every kept view does (`RetainedHost`), on an
          *  out-of-flow, explicitly sized host (`absolute inset-0`): the host
          *  keeps its geometry, so coming back does not re-lay-out a column of
-         *  cards that had been given no size, while the subtree is skipped —
-         *  not painted, not laid out, not reachable by tab order or
-         *  find-in-page — exactly as the right panel's inactive tab and a
-         *  backgrounded terminal are. `inert` is the input half of the same
-         *  fact: a hidden full-window layer must not take a press meant for
-         *  the canvas under it.
+         *  cards that had been given no size, and a hidden full-window layer
+         *  takes no press meant for the canvas under it.
          *
          *  Hidden is not the same as asleep, and the pane is told which:
          *  `Shown` carries the one accessor every piece of work in the
@@ -836,18 +833,11 @@ const App: Component = () => {
          *  floating dock (`z-30`) and a maximized tile (`z-40`) — and below
          *  the chrome (`z-50`) that carries the tab you leave by. */}
         <Show when={conductorEverSelected()}>
-          <div
-            class="absolute inset-0 z-[45]"
-            style={{
-              "content-visibility": conductorMode() ? "visible" : "hidden",
-            }}
-            inert={!conductorMode()}
-            aria-hidden={!conductorMode() ? "true" : "false"}
-          >
+          <RetainedHost shown={conductorMode()} class="absolute inset-0 z-[45]">
             <Shown value={conductorMode}>
               <ConductorPane class="absolute inset-0" />
             </Shown>
-          </div>
+          </RetainedHost>
         </Show>
       </div>
       <IntentEditorDialog

@@ -482,6 +482,9 @@ importers:
       '@kolu/solid-pwa-install':
         specifier: workspace:*
         version: link:../solid-pwa-install
+      '@kolu/solid-retained':
+        specifier: workspace:*
+        version: link:../solid-retained
       '@kolu/solid-statepip':
         specifier: workspace:*
         version: link:../solid-statepip
@@ -2147,6 +2150,9 @@ importers:
       '@kolu/solid-markdown':
         specifier: workspace:*
         version: link:../solid-markdown
+      '@kolu/solid-retained':
+        specifier: workspace:*
+        version: link:../solid-retained
       '@kolu/theme':
         specifier: workspace:*
         version: link:../theme
@@ -2302,6 +2308,34 @@ importers:
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: ^5.1.1
+        version: 5.1.1(@types/node@22.19.15)(happy-dom@21.0.4)(jsdom@30.0.1)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+
+  packages/solid-retained:
+    dependencies:
+      '@solidjs/web':
+        specifier: ^2.0.6
+        version: 2.0.6(solid-js@2.0.6)
+      solid-js:
+        specifier: ^2.0.6
+        version: 2.0.6
+    devDependencies:
+      '@kolu/solid-test-setup':
+        specifier: workspace:*
+        version: link:../solid-test-setup
+      '@solidjs/vite-plugin':
+        specifier: ^3.0.1
+        version: 3.0.1(@babel/core@7.29.7)(@solidjs/web@2.0.6(solid-js@2.0.6))(solid-js@2.0.6)(vite@8.3.8(@types/node@22.19.15)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsx@4.23.15)(yaml@2.8.3))
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.19.15
+      happy-dom:
+        specifier: ^21.0.4
+        version: 21.0.4
       typescript:
         specifier: ^7.0.2
         version: 7.0.2

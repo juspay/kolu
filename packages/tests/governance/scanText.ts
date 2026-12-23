@@ -154,19 +154,28 @@ const TEST_FILE = /\.test(?:-d)?\.tsx?$/;
 export interface WalkOptions {
   readonly roots: readonly string[];
   readonly skipTests?: boolean;
+  /** Open `*.css` too: for a scan whose question a stylesheet rule answers
+   *  as well as a line of TypeScript does. */
+  readonly stylesheets?: boolean;
 }
 
-function walk(dir: string, skipTests: boolean, out: string[]): void {
+function walk(dir: string, options: WalkOptions, out: string[]): void {
+  const wanted =
+    options.stylesheets === true ? /\.(ts|tsx|css)$/ : /\.(ts|tsx)$/;
   for (const entry of readdirSync(dir)) {
     if (SKIPPED.has(entry)) continue;
     const full = path.join(dir, entry);
-    if (statSync(full).isDirectory()) walk(full, skipTests, out);
-    else if (/\.(ts|tsx)$/.test(entry) && !(skipTests && TEST_FILE.test(entry)))
+    if (statSync(full).isDirectory()) walk(full, options, out);
+    else if (
+      wanted.test(entry) &&
+      !(options.skipTests === true && TEST_FILE.test(entry))
+    )
       out.push(full);
   }
 }
 
-/** Every TypeScript file under `options.roots`, absolute and sorted. */
+/** Every TypeScript file under `options.roots` (and every stylesheet, when
+ *  the scan asks for them), absolute and sorted. */
 export function walkSources(
   repoRoot: string,
   options: WalkOptions,
@@ -174,8 +183,7 @@ export function walkSources(
   const files: string[] = [];
   for (const root of options.roots) {
     const dir = path.join(repoRoot, root);
-    if (statSync(dir).isDirectory())
-      walk(dir, options.skipTests === true, files);
+    if (statSync(dir).isDirectory()) walk(dir, options, files);
   }
   return files.sort();
 }

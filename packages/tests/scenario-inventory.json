@@ -14886,6 +14886,42 @@
       "firstSeenSha": "c8143e1d810b26e94f1e6bb1d8dd087ccf522a8a"
     },
     {
+      "revisionId": "revision-edc815cc07f5beb25e1a",
+      "scenarioKey": "scenario-a38e163e2ea674838889",
+      "feature": "features/command-palette.feature",
+      "scenario": "A shut palette keeps its list's size and scroll position",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "9d3bd788414ed5b1445ec21fe15c9f8b8c6d9a00321334e8ec51e75cc41a28d6",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "c9b661a2da50c636359051794177816e2d3f218d"
+    },
+    {
+      "revisionId": "revision-b6494edfb04140cef902",
+      "scenarioKey": "scenario-7154e2b1e058551b369f",
+      "feature": "features/command-palette.feature",
+      "scenario": "A shut palette cannot be focused, clicked or read out",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "8348d54741e52431c644a8440d3eba4f2026add1f1cc340c914f9c7ee284243f",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "337efba3eae724d2fb7d827c9e5e0d097c48380c"
+    },
+    {
+      "revisionId": "revision-c296f229395da262d769",
+      "scenarioKey": "scenario-a38e163e2ea674838889",
+      "feature": "features/command-palette.feature",
+      "scenario": "A shut palette keeps its list's size and scroll position",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "c198fc873a1bd195bfbd1f514ed4bdf140445f3ee9459e31166207d41db020df",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "a5c1318b7f5524fb1dd7ff86f5374cc423de21fe"
+    },
+    {
       "revisionId": "revision-1a92559bb365a8f114cb",
       "scenarioKey": "scenario-6123d6b747a985d03ee5",
       "feature": "features/recompute.feature",
@@ -14895,7 +14931,7 @@
       "bodyHash": "1747943da5e5c0ab1faf0a6577b174ab3904e6a6cd45fcabcce8feb1bbbdfeea",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "0aac94211d4d8a71b577fb3f83567e3183d978d9"
+      "firstSeenSha": "5148892327811ef69e39d4c68deaa09c60152119"
     },
     {
       "revisionId": "revision-18246fb5f48c39dd94a3",
@@ -14907,7 +14943,7 @@
       "bodyHash": "060d1c5434b1acb2dc7fbf49d1e71c1e030bada27be7ea30172d56dd9ed000a4",
       "exampleRows": [],
       "executions": 1,
-      "firstSeenSha": "0aac94211d4d8a71b577fb3f83567e3183d978d9"
+      "firstSeenSha": "5148892327811ef69e39d4c68deaa09c60152119"
     }
   ]
 }
