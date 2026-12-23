@@ -217,6 +217,9 @@ const Dock: Component<{
    *  invoked by the dock's search-icon button. */
   onOpenWorkspaceSearch: () => void;
   onCreate: () => void;
+  /** Force floating overlay posture (used by the empty-canvas mount in App.tsx,
+   *  whose parent is a non-flex `relative` container with no tiles to cover). */
+  floating?: boolean;
 }> = (props) => {
   const tree = useDockOrder();
   const posture = useViewPosture();
@@ -252,6 +255,10 @@ const Dock: Component<{
   // share a gesture.
   const resize = createWidthDrag(DOCK_CARDS_WIDTH, hostEl);
 
+  const isFloatingDock = (): boolean =>
+    Boolean(props.floating) ||
+    (posture.layout() === "tiled" && dockMode() === "rail");
+
   /** Rendered width: the drag's for the maximized cards sidebar, else the
    *  plain `dockWidth`. */
   const effectiveDockWidth = (): number =>
@@ -273,16 +280,16 @@ const Dock: Component<{
           // background (see base class) so canvas tiles don't bleed
           // through the seams between rows or behind the rounded corners.
           "absolute z-30 top-6 left-4 rounded-2xl shadow-2xl shadow-black/40":
-            posture.layout() === "tiled",
-          "max-h-[calc(100vh-14rem)]": posture.layout() === "tiled",
-          // Maximized: real left-panel flex sibling of the canvas. The
-          // canvas takes the remaining space via `flex-1` next to us
-          // (see TerminalCanvas). Full canvas height comes from the
-          // parent flex container (`stretch` is the default
-          // `align-items`); a right-edge separator reads as a hard
-          // panel boundary rather than a floating card.
-          "relative shrink-0 h-full border-r border-edge":
-            posture.layout() === "maximized",
+            isFloatingDock(),
+          "max-h-[calc(100vh-14rem)]": isFloatingDock(),
+          // Maximized (or expanded cards dock in tiled mode): real left-panel
+          // flex sibling of the canvas so the expanded dock never covers tile
+          // text at column 0. The canvas takes the remaining space via `flex-1`
+          // next to us (see TerminalCanvas). Full canvas height comes from the
+          // parent flex container (`stretch` is the default `align-items`); a
+          // right-edge separator reads as a hard panel boundary rather than a
+          // floating card.
+          "relative shrink-0 h-full border-r border-edge": !isFloatingDock(),
         },
       ]}
       style={{ width: `${effectiveDockWidth()}px` }}
