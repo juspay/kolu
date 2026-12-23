@@ -54,3 +54,6 @@ Depended on by `kolu-client` and `@kolu/solid-fileview`.
   caller.
 - **The child nodes are never rebuilt by a flip of `shown`.** That is the
   reason the piece exists, and `RetainedHost.test.tsx` holds it.
+- **Nothing else writes `content-visibility`.** A governance check
+  (`packages/tests/governance/retainedHiding.ts`) fails any other package
+  source that does.
