@@ -14944,6 +14944,18 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "5148892327811ef69e39d4c68deaa09c60152119"
+    },
+    {
+      "revisionId": "revision-d4daa7a0ea50e6841927",
+      "scenarioKey": "scenario-0d156270473aec0e4bbe",
+      "feature": "features/code-tab.feature",
+      "scenario": "Fetching the missing base branch clears the Branch view's error",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "5b741aa438d88ad66ddf91a6ab6cee9ce11d63b49a1af8da9c07379f9d23d638",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "350c913c10478f704c0ebdad0fdc65e8d62abdb4"
     }
   ]
 }

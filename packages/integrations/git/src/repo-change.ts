@@ -1,7 +1,7 @@
 /**
  * Composed primitives that drive the live Code-view streaming endpoints.
  *
- *   `subscribeRepoChange(repoRoot)`  → axes 1+2+3+4+5 collapsed
+ *   `subscribeRepoChange(repoRoot)`  → axes 1+2+3+4+5+6 collapsed
  *   `subscribeFileChange(repoRoot, filePath)`  → axes 1+4 narrowed
  *
  * Both refcounted per their key, both fan out to listeners through one
@@ -40,6 +40,7 @@ import { watchGitConfig } from "./config-watcher.ts";
 import { watchGitHead } from "./head-watcher.ts";
 import { watchGitIndex } from "./index-watcher.ts";
 import { watchGitReflog } from "./reflog-watcher.ts";
+import { watchGitRemoteRefs } from "./remote-refs-watcher.ts";
 import { watchWorkingTree } from "./working-tree-watcher.ts";
 
 /** How long a composed entry outlives its LAST reference before the upstream
@@ -183,6 +184,7 @@ function repoChangeEntry(repoRoot: string, log?: Logger): SharedComposed {
         (askers, cb) => watchGitIndex(repoRoot, askers, cb, log),
         (askers, cb) => watchWorkingTree(repoRoot, askers, cb, log),
         (askers, cb) => watchGitConfig(repoRoot, askers, cb, log),
+        (askers, cb) => watchGitRemoteRefs(repoRoot, askers, cb, log),
       ],
       () => repoChangeWatchers.delete(repoRoot),
       "git: repo-change",
@@ -196,28 +198,34 @@ function repoChangeEntry(repoRoot: string, log?: Logger): SharedComposed {
 
 /**
  * Subscribe to "any file or git-state change in this repo." Refcounted per
- * `repoRoot`. Composes five watcher primitives:
+ * `repoRoot`. Composes six watcher primitives:
  *
  *   1. `watchGitHead`          — branch identity (`.git/HEAD`)
  *   2. `watchGitReflog`        — HEAD movement (`.git/logs/HEAD`)
  *   3. `watchGitIndex`         — staging (`.git/index`)
  *   4. `watchWorkingTree`      — saves / creates / deletes / renames
- *   5. `watchGitConfig`        — the remotes (the shared `config`)
+ *   5. `watchGitConfig`        — the repository's config (the shared `config`)
+ *   6. `watchGitRemoteRefs`    — the remote-tracking refs (`refs/remotes/`
+ *                                at any depth, and `packed-refs`)
  *
- * Axis 5 is here because a status in branch mode is an answer ABOUT the
- * remotes: `resolveBase` answers "no base" for a repo with no `origin` and a
- * `BASE_BRANCH_NOT_FOUND` error for one whose `origin` was never fetched, and
- * `git remote add` moves a repo from the first to the second by writing
- * `config` and nothing else — not HEAD, not the reflog, not the index, not a
- * file in the working tree. Without it that answer stood until an unrelated
- * change pulsed. The watcher is the refcounted one `subscribeGitInfo` already
- * holds for a terminal in the repo, so a repo a terminal sits in gains no OS
- * handle from this.
+ * Axes 5 and 6 are here because the reads this pulse drives depend on more
+ * than the checkout. Axis 5 is the repository's own `config`: every git read
+ * depends on it (file mode, untracked-file settings, the ignore file's path),
+ * and a status in branch mode depends on its remotes — `resolveBase` answers
+ * "no base" for a repo with no `origin` and a `BASE_BRANCH_NOT_FOUND` error
+ * for one whose `origin` was never fetched, and `git remote add` moves a repo
+ * from the first to the second by writing `config` and nothing else. It is the
+ * refcounted watcher `subscribeGitInfo` already holds for a terminal in the
+ * repo, so a repo a terminal sits in gains no OS handle from it.
  *
- * NOT covered: a remote REF moving (`git fetch`, `git push`, `git remote
- * set-head`) writes under `refs/remotes/` or `packed-refs`, which no axis here
- * watches — a branch status stays on the base it last resolved until one of
- * the five pulses.
+ * Axis 6 is the base a branch status compares against: `origin/<default>`,
+ * found through `refs/remotes/origin/HEAD`. `git fetch`, `git push`, `git
+ * remote set-head`, a prune and a `git branch -dr` move those refs and write
+ * nothing any other axis watches. It hears the subtree appear, since a remote
+ * never fetched has no `refs/remotes/` yet, and a folder created under it
+ * later (a second remote, a branch name with a slash).
+ *
+ * Both are shared per COMMON git dir, so a repo's worktrees hold one of each.
  *
  * Drives `git.onStatusChange` and `git.onDiffChange`.
  */

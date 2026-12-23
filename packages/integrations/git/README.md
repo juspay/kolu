@@ -32,7 +32,8 @@ Functions accept `log?: Logger` (from `anyagent`). Pass a pino child logger in p
 | `browse.ts`    | `listAll`, `listIgnored`, `listDirectory`, `readFile`, `filePreviewTag`           | Code-tab listings + file reads (`listDirectory` opens a collapsed ignored dir, and every folder of a bare repo's folder) |
 | `safe-path.ts` | `resolveUnder`                                                                    | Path traversal guard                                                     |
 | `errors.ts`    | `GitError`, `GitResult`, `ok`, `err`                                              | Sum-type error types and constructors                                    |
-| `repo-change.ts` | `subscribeRepoChange`, `subscribeFileChange`                                    | The Code tab's composed watchers (HEAD, reflog, index, working tree, shared config) |
+| `repo-change.ts` | `subscribeRepoChange`, `subscribeFileChange`                                    | The Code tab's composed watchers (HEAD, reflog, index, working tree, the repository's config, remote-tracking refs) |
+| `remote-refs-watcher.ts` | `watchGitRemoteRefs`, `listRemoteRefsWatcherRows`                      | A repository's remote-tracking refs, shared per common git dir: `refs/remotes/` at any depth (a `@parcel/watcher` subscription rooted at `refs/`, so it hears the subtree appear) and `packed-refs` |
 | `working-tree-watcher.ts` | `watchWorkingTree`, `listWorkingTreeWatcherRows`                       | The shared `@parcel/watcher` subscription per repo, and its diagnostic rows |
 
 ## The careful removal
@@ -61,6 +62,8 @@ merged work's folder is about to go, and neither passes `--force`.
 Every watch takes a required asker: `subscribeGitInfo(cwd, asker, onChange)`, `subscribeRepoChange(repo, asker, onChange)`, `subscribeFileChange(repo, file, asker, onChange)`, `watchWorkingTree(repo, asker, onChange)` and the leaf `watchGit*` watchers. The asker is an opaque label (`kolu-io`'s `WatchAsker`); padi spells its labels in one module. A composed watcher hands its leaf watchers a live view of its own askers, so a HEAD or working-tree row names the terminal or stream at the top. In its 30 s retire grace a composed entry's view says it has no subscriber, so no row is ever left naming nobody.
 
 `listWorkingTreeWatcherRows()` reports one row per working-tree entry: its askers, its state, the number of ignored paths handed to parcel, its rebuild count and last rebuild reason, and the time of the last completed attach. The state is one of `installing`, `watching`, `no-working-tree` (a bare repo's folder, where nothing is installed) and `failed` with git's or parcel's message. A row in `no-working-tree` or `failed` has no install time and says why.
+
+`listRemoteRefsWatcherRows()` reports one row per repository whose loose remote-tracking refs are watched, with the same askers, state, rebuild count and reason, and attach time. Its `packed-refs` half is a dir+filename watch and reports through `kolu-io`'s `listDirWatcherRows()` as `git: packed-refs`.
 
 ## Server integration
 

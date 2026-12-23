@@ -6,7 +6,7 @@
  * | --- | --- | --- |
  * | children | the child meter at Node's spawn seam | `kolu-io` `child-meter.ts` |
  * | stalls | `monitorEventLoopDelay` | `./stalls.ts` |
- * | watchers | the dir+filename and working-tree registries | `kolu-io`, `kolu-git` |
+ * | watchers | the dir+filename, working-tree and remote-refs registries | `kolu-io`, `kolu-git` |
  * | kernelWatches | `/proc/self/fdinfo` inotify lines | `./kernelWatches.ts` |
  * | memory | `process.memoryUsage()` | here |
  * | calls | one wrapper over the procedure table | `./calls.ts` |
@@ -20,7 +20,10 @@ import type {
   PadiWatcherRow,
 } from "@kolu/padi-client/surface";
 import { listDirWatcherRows, measured, readChildren } from "kolu-io";
-import { listWorkingTreeWatcherRows } from "kolu-git";
+import {
+  listRemoteRefsWatcherRows,
+  listWorkingTreeWatcherRows,
+} from "kolu-git";
 import type { Logger } from "pino";
 import { type CallsTable, createCallsTable, timeProcedures } from "./calls.ts";
 import { readKernelWatches } from "./kernelWatches.ts";
@@ -48,6 +51,22 @@ function watcherRows(): PadiWatcherRow[] {
       lastRebuildReason: row.lastRebuildReason,
     },
   }));
+  // The other recursive subscription: the loose remote-tracking refs, rooted
+  // at the common git dir's `refs`. It ignores nothing.
+  const refs: PadiWatcherRow[] = listRemoteRefsWatcherRows().map((row) => ({
+    kind: row.kind,
+    root: row.refsDir,
+    askers: [...row.askers],
+    state: row.state,
+    directories: row.directories,
+    rebuilds: row.rebuilds,
+    lastInstallMs: row.lastInstallMs,
+    detail: {
+      kind: "tree",
+      ignoredPaths: measured(0),
+      lastRebuildReason: row.lastRebuildReason,
+    },
+  }));
   const files: PadiWatcherRow[] = listDirWatcherRows().map((row) => ({
     kind: row.kind,
     root: row.dir,
@@ -60,7 +79,9 @@ function watcherRows(): PadiWatcherRow[] {
   }));
   const installMs = (row: PadiWatcherRow): number =>
     row.lastInstallMs.kind === "measured" ? row.lastInstallMs.value : -1;
-  return [...trees, ...files].sort((a, b) => installMs(b) - installMs(a));
+  return [...trees, ...refs, ...files].sort(
+    (a, b) => installMs(b) - installMs(a),
+  );
 }
 
 export function startPadiDiagnostics(log: Logger): PadiDiagnosticsHandle {

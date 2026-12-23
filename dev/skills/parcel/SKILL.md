@@ -15,9 +15,14 @@ description: >-
 
 `@parcel/watcher` is Kolu's default filesystem watcher. Reach for it instead
 of `chokidar`, raw `fs.watch`, or hand-rolled polling whenever a feature
-needs to observe a directory subtree. Today's only consumer is the
-working-tree watcher (`packages/integrations/git/src/working-tree-watcher.ts`)
-— the git-dir watchers (`head-watcher`, `reflog-watcher`, `index-watcher`)
+needs to observe a directory subtree. It has two consumers, both in
+`packages/integrations/git/src/`: the working-tree watcher
+(`working-tree-watcher.ts`) and the remote-tracking refs watcher
+(`remote-refs-watcher.ts`, the loose refs under `refs/remotes/`). The three
+rules every consumer must follow — pin the backend, serialize a directory's
+calls, rebuild on a blind subtree — live in `parcel-subtree.ts`; import them
+rather than restating them.
+The git-dir watchers (`head-watcher`, `reflog-watcher`, `index-watcher`)
 use plain `fs.watch` via `kolu-io`'s `refcounted-dir-watcher.ts` because they
 target a single known file inside `.git/`, where parcel-watcher's recursive
 model would be overkill. New fs-monitoring code should default to parcel-watcher
@@ -29,7 +34,7 @@ Source: `node_modules/.pnpm/@parcel+watcher@2.5.6/node_modules/@parcel/watcher/s
 
 **Kolu pins the OS-native backend explicitly** (`inotify` / `fs-events` /
 `windows`, chosen off `process.platform` — see `PARCEL_BACKEND` in
-`working-tree-watcher.ts`). It does **not** use `backend: "default"`. The pin
+`parcel-subtree.ts`). It does **not** use `backend: "default"`. The pin
 skips the auto-dispatch order below — most importantly the `WatchmanBackend`
 probe, whose per-subscribe `popen` leaks a zombie on watchman-less hosts (see
 next section). If you write a new parcel consumer, pin the backend the same way.
@@ -157,9 +162,27 @@ re-enable watchman deliberately (with a `WATCHMAN_SOCK` that avoids the probe).
 - **`cancelled` guard** on the `.then` — if the last subscriber unsubscribed
   before parcel resolved, late-unsubscribe the AsyncSubscription instead of
   storing it.
-- **Per-`repoRoot` call chain** (`parcelCallChains`) — every `subscribe` and
-  `unsubscribe` for a repo runs one at a time, in issue order. **Never let two
-  parcel calls for the same directory overlap**; see the hazard below.
+- **Per-directory call chain** (`sequenceParcelCall` in `parcel-subtree.ts`,
+  keyed by the directory handed to parcel) — every `subscribe` and
+  `unsubscribe` for a directory runs one at a time, in issue order. **Never
+  let two parcel calls for the same directory overlap**; see the hazard below.
+- **Blind-subtree rebuild** (`hasPreexistingEntries` in `parcel-subtree.ts`) —
+  parcel watches a directory it sees created but never scans it, so a created
+  directory that already holds an entry rebuilds the subscription.
+
+## The remote-tracking refs consumer
+
+`remote-refs-watcher.ts` subscribes to `<common git dir>/refs` and keeps only
+events at or under `refs/remotes`. It is rooted one level above its subject on
+purpose: a remote that was never fetched has no `refs/remotes/`, and the first
+fetch creating it must be an event. It ignores nothing, is shared per common
+git dir (one subscription for all of a repo's worktrees), rebuilds on a blind
+subtree (a first fetch creates `remotes/` and `remotes/origin/` back to back),
+and fires one reconciliation tick after every attach and for a listener that
+joins a live watch. Its rows come from `listRemoteRefsWatcherRows()`, and it
+logs `installed`, `retired`, `rebuilding`, `install failed` and the error
+lines under `git: remote-refs`, the way the working-tree watcher does under
+`git: working-tree`.
 
 ## What Kolu logs
 
@@ -259,7 +282,9 @@ debounce path swallows event paths silently.
 
 - Backend dispatch: `node_modules/.pnpm/@parcel+watcher@2.5.6/node_modules/@parcel/watcher/src/Backend.cc:30`
 - Watchman invocation: `node_modules/.pnpm/@parcel+watcher@2.5.6/node_modules/@parcel/watcher/src/watchman/WatchmanBackend.cc:43`
-- Kolu wrapper: `packages/integrations/git/src/working-tree-watcher.ts`
+- Kolu wrappers: `packages/integrations/git/src/working-tree-watcher.ts`,
+  `packages/integrations/git/src/remote-refs-watcher.ts`
+- Shared parcel rules: `packages/integrations/git/src/parcel-subtree.ts`
 - Composed watcher API: `packages/integrations/git/src/repo-change.ts`
 - Watchman integration issue: juspay/kolu#788
 - Streaming endpoints that consume the watcher: `packages/server/src/router.ts`

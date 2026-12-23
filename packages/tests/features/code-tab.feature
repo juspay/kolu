@@ -2235,3 +2235,26 @@ Feature: Code tab (review + browse)
     And no "No base branch found" error toast should have been shown
     And no "Failed to encode" error toast should have been shown
     And there should be no page errors
+
+  # The error names its own fix. Running it in the terminal moves nothing but
+  # the remote-tracking refs: `refs/remotes/` does not exist before the fetch
+  # and holds the base after it. The Branch view follows with no click.
+  #
+  # The pause is an arrangement, not a wait for the product: the commits just
+  # typed are still pulsing, and a read carried by one of those pulses after
+  # the fetch would clear the error whether or not the fetch was heard. The
+  # error still standing after the pause is the state the fetch has to change.
+  Scenario: Fetching the missing base branch clears the Branch view's error
+    When I run "rm -rf /tmp/kolu-fetchbase /tmp/kolu-fetchbase-origin.git && git init -q --bare /tmp/kolu-fetchbase-origin.git && git init -q /tmp/kolu-fetchbase && cd /tmp/kolu-fetchbase"
+    And I run "printf 'kept\n' > kept.md && git add . && git commit -qm init && git push -q /tmp/kolu-fetchbase-origin.git HEAD"
+    And I run "printf 'mine\n' > mine.md && git add . && git commit -qm mine && git remote add origin /tmp/kolu-fetchbase-origin.git"
+    And I click the Code tab
+    And I click the Code tab mode "branch"
+    Then the Code tab error should say "No base branch found"
+    When nothing happens for 2 seconds
+    Then the Code tab error should say "No base branch found"
+    And the Code tab should not list a changed file "mine.md"
+    When I run "git fetch origin"
+    Then the Code tab should list a changed file "mine.md"
+    And the Code tab should show no error
+    And there should be no page errors
