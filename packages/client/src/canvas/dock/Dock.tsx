@@ -217,6 +217,9 @@ const Dock: Component<{
    *  invoked by the dock's search-icon button. */
   onOpenWorkspaceSearch: () => void;
   onCreate: () => void;
+  /** Force floating overlay posture (used by the empty-canvas mount in App.tsx,
+   *  whose parent is a non-flex `relative` container with no tiles to cover). */
+  floating?: boolean;
 }> = (props) => {
   const tree = useDockOrder();
   const posture = useViewPosture();
@@ -252,11 +255,12 @@ const Dock: Component<{
   // share a gesture.
   const resize = createWidthDrag(DOCK_CARDS_WIDTH, hostEl);
 
+  const isFloatingDock = (): boolean =>
+    Boolean(props.floating) ||
+    (posture.layout() === "tiled" && dockMode() === "rail");
+
   /** Rendered width: the drag's for the maximized cards sidebar, else the
    *  plain `dockWidth`. */
-  const isFloatingDock = (): boolean =>
-    posture.layout() === "tiled" && dockMode() === "rail";
-
   const effectiveDockWidth = (): number =>
     isResizableDock() ? resize.rendered() : dockWidth(dockMode());
 
