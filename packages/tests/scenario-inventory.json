@@ -14896,6 +14896,18 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "c9b661a2da50c636359051794177816e2d3f218d"
+    },
+    {
+      "revisionId": "revision-b6494edfb04140cef902",
+      "scenarioKey": "scenario-7154e2b1e058551b369f",
+      "feature": "features/command-palette.feature",
+      "scenario": "A shut palette cannot be focused, clicked or read out",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "8348d54741e52431c644a8440d3eba4f2026add1f1cc340c914f9c7ee284243f",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "337efba3eae724d2fb7d827c9e5e0d097c48380c"
     }
   ]
 }

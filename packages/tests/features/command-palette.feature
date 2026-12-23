@@ -241,3 +241,23 @@ Feature: Command Palette
     And the palette list watcher should agree with the reopened list
     And the palette list should never have reported a height of 0
     And there should be no page errors
+
+  Scenario: A shut palette cannot be focused, clicked or read out
+    # A shut palette keeps its box, so nothing about its size keeps it out of
+    # reach any more. It must still take no focus and no click, and a screen
+    # reader must not be offered it. The open palette is the control for the
+    # last: the same question finds one dialog there.
+    When I open the command palette
+    Then the command palette should be visible
+    And the accessibility tree should hold 1 dialog
+    When I watch the palette list's scroll position and size
+    And I move the palette highlight down until the list scrolls
+    And I press Escape
+    Then the command palette should not be visible
+    And focusing the shut palette's search input should leave focus outside the palette
+    When I click where the middle of the palette list was
+    Then the click should have landed under the palette, not in it
+    And the command palette should not be visible
+    And focus should be inside a terminal
+    And the accessibility tree should hold 0 dialogs
+    And there should be no page errors

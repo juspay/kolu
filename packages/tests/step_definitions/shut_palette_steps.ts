@@ -16,9 +16,19 @@ import * as assert from "node:assert";
 import { Then, When } from "@cucumber/cucumber";
 import { type KoluWorld, POLL_TIMEOUT } from "../support/world.ts";
 
+const PALETTE_SELECTOR = '[data-testid="command-palette"]';
 /** The list's scroll container is the parent of the listbox. */
-const LISTBOX_SELECTOR = '[data-testid="command-palette"] [role="listbox"]';
+const LISTBOX_SELECTOR = `${PALETTE_SELECTOR} [role="listbox"]`;
 const OPTION_SELECTOR = `${LISTBOX_SELECTOR} [role="option"]`;
+
+/** What is noted about the list while the palette is open, after the
+ *  observer's first report. `middle` is the list's centre in the viewport:
+ *  where a press aimed at the list lands. */
+interface ListNote {
+  reports: number;
+  height: number;
+  middle: { x: number; y: number };
+}
 
 /** The watcher's record, kept on `window` so it outlives the palette's own
  *  open and shut. `list` is the container found while open: the same element
@@ -29,8 +39,10 @@ interface ListWatch {
   heard: number | null;
   /** Every height the ResizeObserver reported, in order. */
   heights: number[];
-  /** Taken after the observer's first report, while open. */
-  noted: { reports: number; height: number } | null;
+  noted: ListNote | null;
+  /** Whether the last watched click landed in the palette; null until one
+   *  is heard. */
+  clickInPalette: boolean | null;
 }
 
 type WatchedWindow = Window & { __shutPaletteWatch?: ListWatch };
@@ -42,7 +54,23 @@ interface ListReading {
   scrollTop: number;
   heard: number | null;
   heights: number[];
-  noted: { reports: number; height: number } | null;
+  noted: ListNote | null;
+  clickInPalette: boolean | null;
+}
+
+/** How many dialogs Chromium's own accessibility tree offers a screen reader:
+ *  nodes of role `dialog` that the tree does not mark ignored. Asked over CDP,
+ *  because the page cannot see what the browser has decided to leave out. */
+async function dialogsReadOut(world: KoluWorld): Promise<number> {
+  const cdp = await world.page.context().newCDPSession(world.page);
+  try {
+    const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+    return nodes.filter(
+      (node) => !node.ignored && node.role?.value === "dialog",
+    ).length;
+  } finally {
+    await cdp.detach();
+  }
 }
 
 // No function in page code may carry an inferred name: tsx's esbuild
@@ -59,6 +87,7 @@ async function readList(world: KoluWorld): Promise<ListReading> {
       heard: watch.heard,
       heights: watch.heights.slice(),
       noted: watch.noted,
+      clickInPalette: watch.clickInPalette,
     };
   });
   assert.ok(reading, "the palette list is not being watched");
@@ -76,6 +105,7 @@ When(
         heard: null,
         heights: [],
         noted: null,
+        clickInPalette: null,
       };
       list.addEventListener(
         "scroll",
@@ -104,9 +134,11 @@ When(
     const noted = await this.page.evaluate(() => {
       const watch = (window as WatchedWindow).__shutPaletteWatch;
       if (!watch) return null;
+      const box = watch.list.getBoundingClientRect();
       watch.noted = {
         reports: watch.heights.length,
-        height: watch.list.getBoundingClientRect().height,
+        height: box.height,
+        middle: { x: box.x + box.width / 2, y: box.y + box.height / 2 },
       };
       return watch.noted;
     });
@@ -205,6 +237,87 @@ Then(
     assert.ok(
       !heights.includes(0),
       `the palette list lost its box: its size reports were ${JSON.stringify(heights)}`,
+    );
+  },
+);
+
+Then(
+  "focusing the shut palette's search input should leave focus outside the palette",
+  async function (this: KoluWorld) {
+    const landed = await this.page.evaluate((sel) => {
+      const input = document.querySelector<HTMLInputElement>(`${sel} input`);
+      if (!input) return "the palette has no input in the page";
+      input.focus();
+      const active = document.activeElement;
+      return active?.closest(sel)
+        ? `inside the palette, on <${active.tagName.toLowerCase()}>`
+        : null;
+    }, PALETTE_SELECTOR);
+    assert.strictEqual(
+      landed,
+      null,
+      `a shut palette took focus: it landed ${landed}`,
+    );
+  },
+);
+
+When(
+  "I click where the middle of the palette list was",
+  async function (this: KoluWorld) {
+    const { noted } = await readList(this);
+    assert.ok(noted, "no place was noted while the palette was open");
+    // The click's own target, heard before anything on the page handles it.
+    await this.page.evaluate((sel) => {
+      const watch = (window as WatchedWindow).__shutPaletteWatch;
+      if (!watch) return;
+      watch.clickInPalette = null;
+      window.addEventListener(
+        "click",
+        (event) => {
+          const palette = document.querySelector(sel);
+          watch.clickInPalette =
+            palette !== null && event.composedPath().includes(palette);
+        },
+        { capture: true, once: true },
+      );
+    }, PALETTE_SELECTOR);
+    await this.page.mouse.click(noted.middle.x, noted.middle.y);
+    await this.waitForFrame();
+  },
+);
+
+Then(
+  "the click should have landed under the palette, not in it",
+  async function (this: KoluWorld) {
+    const { clickInPalette } = await readList(this);
+    assert.strictEqual(
+      clickInPalette,
+      false,
+      clickInPalette === null
+        ? "the page heard no click"
+        : "a shut palette took a click meant for what is under it",
+    );
+  },
+);
+
+Then("focus should be inside a terminal", async function (this: KoluWorld) {
+  const where = await this.page.evaluate(() => {
+    const active = document.activeElement;
+    if (active?.closest("[data-terminal-id]")) return null;
+    return active
+      ? `<${active.tagName.toLowerCase()}> ${active.getAttribute("data-testid") ?? ""}`
+      : "nothing";
+  });
+  assert.strictEqual(where, null, `focus is on ${where}, not in a terminal`);
+});
+
+Then(
+  "the accessibility tree should hold {int} dialog(s)",
+  async function (this: KoluWorld, expected: number) {
+    assert.strictEqual(
+      await dialogsReadOut(this),
+      expected,
+      "dialogs the browser's accessibility tree offers a screen reader",
     );
   },
 );
