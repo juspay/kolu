@@ -1,7 +1,7 @@
 /**
  * Composed primitives that drive the live Code-view streaming endpoints.
  *
- *   `subscribeRepoChange(repoRoot)`  → axes 1+2+3+4 collapsed
+ *   `subscribeRepoChange(repoRoot)`  → axes 1+2+3+4+5 collapsed
  *   `subscribeFileChange(repoRoot, filePath)`  → axes 1+4 narrowed
  *
  * Both refcounted per their key, both fan out to listeners through one
@@ -36,6 +36,7 @@
 import { distinctAskerLabels, type WatchAsker } from "kolu-io";
 import type { Logger } from "kolu-shared";
 import { WATCHER_DEBOUNCE_MS } from "./git-dir.ts";
+import { watchGitConfig } from "./config-watcher.ts";
 import { watchGitHead } from "./head-watcher.ts";
 import { watchGitIndex } from "./index-watcher.ts";
 import { watchGitReflog } from "./reflog-watcher.ts";
@@ -181,6 +182,7 @@ function repoChangeEntry(repoRoot: string, log?: Logger): SharedComposed {
         (askers, cb) => watchGitReflog(repoRoot, askers, cb, log),
         (askers, cb) => watchGitIndex(repoRoot, askers, cb, log),
         (askers, cb) => watchWorkingTree(repoRoot, askers, cb, log),
+        (askers, cb) => watchGitConfig(repoRoot, askers, cb, log),
       ],
       () => repoChangeWatchers.delete(repoRoot),
       "git: repo-change",
@@ -194,12 +196,28 @@ function repoChangeEntry(repoRoot: string, log?: Logger): SharedComposed {
 
 /**
  * Subscribe to "any file or git-state change in this repo." Refcounted per
- * `repoRoot`. Composes all four watcher primitives:
+ * `repoRoot`. Composes five watcher primitives:
  *
  *   1. `watchGitHead`          — branch identity (`.git/HEAD`)
  *   2. `watchGitReflog`        — HEAD movement (`.git/logs/HEAD`)
  *   3. `watchGitIndex`         — staging (`.git/index`)
  *   4. `watchWorkingTree`      — saves / creates / deletes / renames
+ *   5. `watchGitConfig`        — the remotes (the shared `config`)
+ *
+ * Axis 5 is here because a status in branch mode is an answer ABOUT the
+ * remotes: `resolveBase` answers "no base" for a repo with no `origin` and a
+ * `BASE_BRANCH_NOT_FOUND` error for one whose `origin` was never fetched, and
+ * `git remote add` moves a repo from the first to the second by writing
+ * `config` and nothing else — not HEAD, not the reflog, not the index, not a
+ * file in the working tree. Without it that answer stood until an unrelated
+ * change pulsed. The watcher is the refcounted one `subscribeGitInfo` already
+ * holds for a terminal in the repo, so a repo a terminal sits in gains no OS
+ * handle from this.
+ *
+ * NOT covered: a remote REF moving (`git fetch`, `git push`, `git remote
+ * set-head`) writes under `refs/remotes/` or `packed-refs`, which no axis here
+ * watches — a branch status stays on the base it last resolved until one of
+ * the five pulses.
  *
  * Drives `git.onStatusChange` and `git.onDiffChange`.
  */

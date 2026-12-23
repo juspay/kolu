@@ -16,8 +16,9 @@
  *  - the `worktrees` entry of the shared git dir: `git worktree add` and
  *    `git worktree remove` add or drop a folder inside it, which changes the
  *    entry's own stat. `subscribeRepoChange` does not see this — it watches
- *    the main checkout's HEAD, reflog, index and working tree, and none of
- *    them is written. Watched from the first answer that is a repository;
+ *    the main checkout's HEAD, reflog, index and working tree, and the shared
+ *    config, and neither command has to write any of them. Watched from the
+ *    first answer that is a repository;
  *  - the `HEAD` of a checkout: a `git switch` to or from the branch, in any
  *    worktree. Every checkout the last LISTING named is watched, the main
  *    one included. Only a listing re-arms them: an answer that is not one
