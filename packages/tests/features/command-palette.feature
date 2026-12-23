@@ -222,3 +222,22 @@ Feature: Command Palette
     When I type "Set theme" in the palette
     Then palette item "Set theme" should show section tag "cmd"
     And there should be no page errors
+
+  Scenario: A shut palette keeps its list's size and scroll position
+    # The palette's content stays in the page while it is shut. A list that
+    # learns its position only from scroll events is right about a shut list
+    # only if that list keeps its box: without one it reads scrollTop 0 and
+    # a zero size, and no scroll event says so.
+    When I open the command palette
+    Then the command palette should be visible
+    When I watch the palette list's scroll position and size
+    And I move the palette highlight down until the list scrolls
+    Then the palette list watcher should have heard where the list scrolled to
+    When I press Escape
+    Then the command palette should not be visible
+    And the shut palette list should keep its size and scroll position
+    When I open the command palette
+    Then the command palette should be visible
+    And the palette list watcher should agree with the reopened list
+    And the palette list should never have reported a height of 0
+    And there should be no page errors

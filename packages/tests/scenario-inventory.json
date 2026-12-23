@@ -14884,6 +14884,18 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "c8143e1d810b26e94f1e6bb1d8dd087ccf522a8a"
+    },
+    {
+      "revisionId": "revision-edc815cc07f5beb25e1a",
+      "scenarioKey": "scenario-a38e163e2ea674838889",
+      "feature": "features/command-palette.feature",
+      "scenario": "A shut palette keeps its list's size and scroll position",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "9d3bd788414ed5b1445ec21fe15c9f8b8c6d9a00321334e8ec51e75cc41a28d6",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "c9b661a2da50c636359051794177816e2d3f218d"
     }
   ]
 }
