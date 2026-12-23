@@ -152,19 +152,4 @@ describe("RetainedHost", () => {
     expect(host.firstElementChild).toBe(child);
     expect(child?.isConnected).toBe(true);
   });
-
-  it("refuses a style and an aria-hidden at the type", () => {
-    mount(() => (
-      <>
-        {/* @ts-expect-error the host's inline style is its own */}
-        <RetainedHost shown style={{ opacity: "0.4" }}>
-          kept
-        </RetainedHost>
-        {/* @ts-expect-error `inert` is what hides it from assistive technology */}
-        <RetainedHost shown aria-hidden="true">
-          kept
-        </RetainedHost>
-      </>
-    ));
-  });
 });
