@@ -5,7 +5,7 @@
 import type { HostKey } from "kolu-common/hostKey";
 import { encodeHostKey } from "kolu-common/hostKey";
 import { Effect } from "effect";
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, OBSERVE } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
@@ -98,6 +98,19 @@ import { codeOwner } from "./codeTabOpenController";
 
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+/** HOW WIDE EACH QUERY'S GATE STANDS: the subscriptions it held after its
+ *  last run (`depCount`, the figure Solid's wide-scope check judges), by the
+ *  gate's own id. Every query's gate is the memo `createPolledQuery.active`.
+ *  Subscribed at module load, so no run is missed; a case empties it. */
+const gateWidths = new Map<number, number>();
+if (OBSERVE === undefined)
+  throw new Error("this file needs Solid's development build");
+for (const record of ["create", "rerun"] as const)
+  OBSERVE.records.subscribe(record, (event) => {
+    if (event.nodeName === "createPolledQuery.active")
+      gateWidths.set(event.nodeId, event.depCount);
+  });
+
 beforeEach(() => {
   h.calls.length = 0;
   h.pulses.length = 0;
@@ -118,12 +131,11 @@ describe("a Code view's query set", () => {
           comments: null,
         }),
         state: { codeMode: () => "browse", selectedFile: () => null },
-        active: () => true,
-        showsPick: () => true,
+        leases: { shown: () => true, showsPick: () => true },
         onListing: () => {},
       });
-      void q.localStatus.pending();
-      void q.allPaths.pending();
+      void q.localStatus();
+      void q.allPaths();
       return dispose;
     });
     await settle();
@@ -176,16 +188,15 @@ describe("the browse file-content read follows the SHOWN pick", () => {
             codeMode: () => "browse",
             selectedFile: () => "src/main.rs",
           },
-          active: leases.shown,
-          showsPick: leases.showsPick,
+          leases,
           onListing: () => {},
         });
         leases.lease(() => true, shownPick);
-        void q.fileContent.pending();
+        void q.fileContent();
         await settle();
         emitAll();
         await settle();
-        const landed = q.fileContent();
+        const landed = q.fileContent().value;
 
         // The tree stops showing the pick (it left the settled listing).
         setShownPick(null);
@@ -195,14 +206,14 @@ describe("the browse file-content read follows the SHOWN pick", () => {
         emitAll();
         await settle();
         const readsAfterPause = reads().length - readsAtPause;
-        const heldWhilePaused = q.fileContent();
+        const heldWhilePaused = q.fileContent().value;
 
         // It comes back: the held answer shows with no blank, and the
         // resumed pulse's first frame refreshes it with exactly one read.
         setShownPick("src/main.rs");
         await settle();
-        const valueOnResume = q.fileContent();
-        const pendingOnResume = q.fileContent.pending();
+        const valueOnResume = q.fileContent().value;
+        const pendingOnResume = q.fileContent().pending;
         const readsAtResume = reads().length;
         emitAll();
         await settle();
@@ -241,5 +252,107 @@ describe("the browse file-content read follows the SHOWN pick", () => {
       truncated: false,
     });
     expect(done.readsAfterResumeFrame).toBe(1);
+  });
+
+  it("holds a gate no wider for four views leasing the set than for one", async () => {
+    /** The widest gate of a set with `views` views leasing it: every one
+     *  hidden but the last, which shows the stored pick. An answer has to
+     *  get past each hidden view to reach it. */
+    const widestGate = async (views: number): Promise<number> => {
+      gateWidths.clear();
+      const dispose = createRoot((dispose) => {
+        const leases = createCodeLeases();
+        const q = buildCodeQueries({
+          subject: () => ({
+            owner: codeOwner("test-view", "kestrel"),
+            host: { kind: "local" },
+            git: { kind: "repo", root: "/srv/code/kestrel", lister: "git" },
+            terminalId: null,
+            comments: null,
+          }),
+          state: {
+            codeMode: () => "browse",
+            selectedFile: () => "src/main.rs",
+          },
+          leases,
+          onListing: () => {},
+        });
+        for (let view = 0; view < views; view++) {
+          const [shown] = createSignal(view === views - 1);
+          const [pick] = createSignal<string | null>("src/main.rs");
+          leases.lease(shown, pick);
+        }
+        void q.fileContent();
+        void q.allPaths();
+        return dispose;
+      });
+      await settle();
+      // Both gates opened on the leases: each query took its change pulse.
+      expect(h.pulses).toContain("local#file");
+      expect(h.pulses).toContain("local#repo");
+      const widest = Math.max(...gateWidths.values());
+      dispose();
+      h.pulses.length = 0;
+      return widest;
+    };
+    const one = await widestGate(1);
+    const four = await widestGate(4);
+    // A gate asks the leases as one value. One that walked them would hold
+    // each view's `shown` and its pick for itself.
+    expect(four).toBe(one);
+  });
+
+  it("reads a listing whose answer the leasing view's pick is worked out from", async () => {
+    // What the view does: the pick it leases is judged against the listing
+    // (`codeTabShownSelection`), so the pick reads a query of this very set.
+    // The listing's own gate must not depend on the picks, or the two wait on
+    // each other.
+    const result = await new Promise<{
+      listed: unknown;
+      fileRead: boolean;
+    }>((resolve) => {
+      createRoot(async (dispose) => {
+        const leases = createCodeLeases();
+        const q = buildCodeQueries({
+          subject: () => ({
+            owner: codeOwner("test-view", "kestrel"),
+            host: { kind: "local" },
+            git: { kind: "repo", root: "/srv/code/kestrel", lister: "git" },
+            terminalId: null,
+            comments: null,
+          }),
+          state: {
+            codeMode: () => "browse",
+            selectedFile: () => "src/main.rs",
+          },
+          leases,
+          onListing: () => {},
+        });
+        leases.lease(
+          () => true,
+          () =>
+            q.allPaths().value?.paths.includes("src/main.rs")
+              ? "src/main.rs"
+              : null,
+        );
+        void q.fileContent();
+        await settle();
+        for (const emit of [...h.emit]) emit();
+        await settle();
+        // The listing landed, so the pick stands, so the file's pulse opened.
+        for (const emit of [...h.emit]) emit();
+        await settle();
+        resolve({
+          listed: q.allPaths().value,
+          fileRead: h.calls.includes("local:readFile"),
+        });
+        dispose();
+      });
+    });
+    expect(result.listed).toEqual({
+      repoRoot: "/srv/code/kestrel",
+      paths: ["src/main.rs"],
+    });
+    expect(result.fileRead).toBe(true);
   });
 });

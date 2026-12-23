@@ -54,9 +54,14 @@
  * mints a fresh reference by construction, which is what the reference-equality
  * memos downstream of the tree are written against.
  *
- * The returned handle is a `Subscription<Result>` — a callable accessor with
- * `.pending` / `.error` — identical to what `app.streams.X.use(...)` returned,
- * so `q()`, `q.pending()`, `q.error()` all read verbatim downstream.
+ * WHAT IT RETURNS IS ONE ACCESSOR OF ONE VALUE — a {@link QueryReading}: the
+ * value, whether it is still to answer, the failure that answered instead,
+ * and whether the pulse has ended, minted together by one memo. ONE value
+ * because Solid counts SUBSCRIPTIONS, not distinct sources: a scope that
+ * asked a query for its value and then for its readiness would hold it twice
+ * whenever another scope subscribed in between. A reader of the reading holds
+ * one subscription however many of its fields it uses, and hears of it only
+ * when a field moves (`sameFields`).
  *
  * The blank-on-host-switch above is the STANDALONE behavior (`active` defaults to
  * always-on). For the Code tab, `hostCodeTab` instead builds ONE instance per host
@@ -71,7 +76,6 @@ import { pollOnChange } from "@kolu/surface/poll-on-change";
 import {
   framesEqual,
   type StreamingProcedure,
-  type Subscription,
   wireSubscriptionError,
 } from "@kolu/surface/solid";
 import {
@@ -82,6 +86,21 @@ import {
   untrack,
 } from "solid-js";
 import { runActionPromise } from "../runAction";
+import { sameFields } from "../sameItems";
+
+/** WHAT A QUERY ANSWERS NOW, as one value. Every field is derived against the
+ *  key the query answers for (`createPolledQuery`'s `shownKey`), so they can
+ *  never disagree with one another. */
+export interface QueryReading<Result> {
+  /** The answer to the standing key, or `undefined` while there is none. */
+  readonly value: Result | undefined;
+  /** Still to answer: no value and no failure stands for the key. */
+  readonly pending: boolean;
+  /** The failure that answered the standing key instead of a value. */
+  readonly error: Error | undefined;
+  /** The key's pulse ended on its own (a typed end, never an abort). */
+  readonly complete: boolean;
+}
 
 export interface PolledQueryConfig<Input, PulseInput, Pulse, Result> {
   /** The query input; `null` = idle (no pulse subscription, no query). */
@@ -156,7 +175,7 @@ export interface PolledQueryConfig<Input, PulseInput, Pulse, Result> {
 
 export function createPolledQuery<Input, PulseInput, Pulse, Result>(
   config: PolledQueryConfig<Input, PulseInput, Pulse, Result>,
-): Subscription<Result> & { readonly complete: Accessor<boolean> } {
+): Accessor<QueryReading<Result>> {
   const {
     input,
     live,
@@ -174,10 +193,10 @@ export function createPolledQuery<Input, PulseInput, Pulse, Result>(
   // both at once, so no reader can ever see one without the other. Everything
   // this primitive publishes is then DERIVED by comparing that stamp with the
   // standing input's — which is why an input change needs no reset write at
-  // all, and why `sub()`/`pending()` move in the SAME flush as the input
-  // rather than one flush behind it (`EFFECT_RELAY_TEAR`: every memo keyed on
-  // a query's value used to run once with the previous input's answer and
-  // again after the poll's apply arm blanked it).
+  // all, and why the reading's `value` and `pending` move in the SAME flush as
+  // the input rather than one flush behind it (`EFFECT_RELAY_TEAR`: every memo
+  // keyed on a query's value used to run once with the previous input's
+  // answer and again after the poll's apply arm blanked it).
   //
   // ONE source for the whole answer, whatever its size (see the header), and
   // `framesEqual` is what a reconciled store's silence becomes here: a landing
@@ -204,16 +223,14 @@ export function createPolledQuery<Input, PulseInput, Pulse, Result>(
   // a value and a failure are answers, and they are held in two signals whose
   // stamps can differ (a landed key A, then a failed key B), so neither one on
   // its own says which answer is the standing one. This does, and it is what
-  // the PAUSED faces read: a query whose only answer was a failure stays on
-  // that failure instead of falling back to blank-and-pending.
+  // a PAUSED query answers for: a query whose only answer was a failure stays
+  // on that failure instead of falling back to blank-and-pending.
   const [settledKey, setSettledKey] = createSignal<string | null>(null);
   // Mirrors `createSubscription`'s typed-end fact: holds the key whose PULSE
   // stream (the thing that would ever tell this query to requery again) ended
-  // normally — never an abort (an input change / teardown). Without it, this
-  // hand-rolled `Subscription` silently dropped the field a real one always
-  // populates, and a consumer that checks `.complete?.()` (same as any other
-  // stream-backed subscription) would see "not complete" forever even after the
-  // pulse genuinely stopped.
+  // normally — never an abort (an input change / teardown). It is what the
+  // reading's `complete` answers from, so a consumer that asks sees the pulse
+  // genuinely stopped rather than "not complete" forever.
   const [completedKey, setCompletedKey] = createSignal<string | null>(null);
 
   /** The ONE error sink for BOTH channels — the requery AND the pulse stream.
@@ -270,28 +287,34 @@ export function createPolledQuery<Input, PulseInput, Pulse, Result>(
     { equals: (a, b) => a.key === b.key },
   );
 
-  /** THE KEY THE FACES ANSWER FOR — the standing input's while this query is
-   *  the shown one, and the stamp of the LAST LANDING while it is PAUSED,
+  /** THE GATE, AS ONE VALUE. It is other people's state (the Code view's is
+   *  the set's `isActive`, its leases and the mode), and it has two readers
+   *  here: the key below and the poll effect. Walked by the poll effect's own
+   *  compute, a gate SOURCE that moved while the gate still answered the same
+   *  re-ran that compute, and an effect's apply half runs on every run of its
+   *  compute: the pulse was torn down and opened again, and an opened pulse
+   *  yields its snapshot frame, which is a read from the server. As a memo
+   *  the gate is walked here, once, and both readers hear of it only when its
+   *  answer moves. */
+  const isActive = createMemo(active, { name: "createPolledQuery.active" });
+
+  /** THE KEY THE READING ANSWERS FOR — the standing input's while this query
+   *  is the shown one, and the stamp of the LAST LANDING while it is PAUSED,
    *  whether that landing was a value or a failure. Pausing freezes what a
    *  background host publishes: its input can still tick (it reads shared
    *  state), and a switch-BACK must find the answer it had — the held value,
    *  or the failure that was the only answer this key ever got — not a blank
-   *  the pause itself caused.
-   *
-   *  ONE MEMO, owned by the query beside `inputState`, not a function each
-   *  face calls. The gate it asks is other people's state (the Code view's is
-   *  the set's `isActive`, its leases and the mode), and as a function every
-   *  face walked that gate in the READER's scope: a reader of two faces held
-   *  the gate twice (Solid counts subscriptions, not distinct sources) and was
-   *  woken each time the gate was asked again, whether or not it answered the
-   *  same. As a memo the gate is walked here, once, and a reader holds one
-   *  subscription to the key and hears of it only when the key moves. */
+   *  the pause itself caused. */
   const shownKey = createMemo(
-    (): string | null => (active() ? inputState().key : settledKey()),
+    (): string | null => (isActive() ? inputState().key : settledKey()),
     { name: "createPolledQuery.shownKey" },
   );
 
-  /** THE FOUR FACES, all derived against that key.
+  /** THE READING: four fields, all derived against that key, by ONE memo that
+   *  reads the key, the answer, the failure and the ended-pulse stamp once
+   *  each. Gated on its fields, so a landing that changes none of them — the
+   *  answer signal's own `framesEqual` gate keeps the held reference — tells
+   *  a reader nothing.
    *
    *  An answer belongs to the key it was read for: the value while the stamp
    *  matches, nothing while it does not. So a new input is blank and `pending`
@@ -305,62 +328,60 @@ export function createPolledQuery<Input, PulseInput, Pulse, Result>(
    *  difference from master. The answer's stamp moves only on a landing and
    *  `errored` is retired only by one (see the landing below), so an input
    *  that goes A → B → A with no landing for B comes back to A's own answer,
-   *  whichever answer that was. If A LANDED: `value()` is it, `pending()` is
-   *  false, and `complete()` is true again if A's pulse had already ended. If
-   *  A FAILED: `error()` is that failure again with `pending()` false — the
-   *  face that PAINTS, since the error panel reads it (`browseError`,
-   *  `CodeTab.tsx`), where `complete()` has no consumer at all. Master reset
+   *  whichever answer that was. If A LANDED: `value` is it, `pending` is
+   *  false, and `complete` is true again if A's pulse had already ended. If
+   *  A FAILED: `error` is that failure again with `pending` false — the
+   *  field that PAINTS, since the error panel reads it (`browseError`,
+   *  `CodeTab.tsx`), where `complete` has no consumer at all. Master reset
    *  all four on every active run of the poll effect, so it blanked on the way
    *  back and showed one "Loading…" frame before re-answering the same bytes
    *  or re-raising the same failure. Both are honest — an answer to A is still
    *  an answer to A, and the pulse's first frame refreshes it in place — and
    *  this one is a flash less. The one caveat: while the host's transport is
    *  down the `!live()` swallow leaves the held answer standing with no error
-   *  and `pending() === false`, so a re-key cannot refresh it until the
+   *  and `pending === false`, so a re-key cannot refresh it until the
    *  transport is back. The round-trip case in `createPolledQuery.test.ts`
    *  pins it. */
-  const value = (): Result | undefined => {
-    const key = shownKey();
-    const held = answer();
-    return key !== null && held?.key === key ? held.v : undefined;
-  };
-  const pending = (): boolean => {
-    const key = shownKey();
-    return key === null || (answer()?.key !== key && errored()?.key !== key);
-  };
-  const error = (): Error | undefined => {
-    const key = shownKey();
-    const failure = errored();
-    return failure !== null && failure.key === key ? failure.error : undefined;
-  };
-  const complete = (): boolean => {
-    const key = shownKey();
-    return key !== null && completedKey() === key;
-  };
+  const reading = createMemo(
+    (): QueryReading<Result> => {
+      const key = shownKey();
+      const held = answer();
+      const failure = errored();
+      const completed = completedKey();
+      return {
+        value: key !== null && held?.key === key ? held.v : undefined,
+        pending: key === null || (held?.key !== key && failure?.key !== key),
+        error:
+          failure !== null && failure.key === key ? failure.error : undefined,
+        complete: key !== null && completed === key,
+      };
+    },
+    { name: "createPolledQuery.reading", equals: sameFields },
+  );
 
   createEffect(
     () => {
-      const isActive = active();
+      const shown = isActive();
       const { i, key } = inputState();
       // Read once, without depending on them: the pulse stream and its input
       // are resolved for THIS run, and neither is a reason to tear the poll
       // down and re-subscribe.
       return {
-        isActive,
+        shown,
         i,
         key,
         pulse: untrack(pulseProc),
         pulseIn: i === null ? null : untrack(() => pulseInput(i)),
       };
     },
-    ({ isActive, i, key, pulse, pulseIn }) => {
+    ({ shown, i, key, pulse, pulseIn }) => {
       // The previous run's RETURNED cleanup (pulse abort) has already run.
       // While PAUSED (this host is not the shown one), the pulse is torn down
       // — no background polling — and the held answer keeps the value it carries,
       // stamped with the key it answers, for a later resume.
       // (The effect still re-runs when the ACTIVE host's `input` ticks while we are
       // paused, since `input` reads shared state; each such run is this same no-op.)
-      if (!isActive) {
+      if (!shown) {
         // The previous run's returned cleanup (below) has already fired, aborting its
         // `pollOnChange` signal — which tears down BOTH the pulse AND any in-flight
         // requery the core dispatched. That matters: a requery already dispatched would
@@ -373,7 +394,7 @@ export function createPolledQuery<Input, PulseInput, Pulse, Result>(
       }
 
       // ACTIVE. THE ARM WRITES NOTHING: a changed key is already blank and
-      // `pending` through the faces above, and an unchanged one — the
+      // `pending` through the reading above, and an unchanged one — the
       // switch-BACK case — already answers with the value still held,
       // refreshed by the pulse's first frame. All that is left is to
       // subscribe the pulse and hand back its abort.
@@ -414,7 +435,7 @@ export function createPolledQuery<Input, PulseInput, Pulse, Result>(
           // THE LANDING, which is the root fact this primitive exists to
           // publish — not a relay: it comes from the read's own completion, not
           // from an effect's frame. The answer and the key it answers are one
-          // write, so `sub()` and `pending()` cannot disagree, and a read that
+          // write, so `value` and `pending` cannot disagree, and a read that
           // produced the content already standing is no write at all (the
           // signal's own `framesEqual` gate) — which is what makes a requery an
           // update IN PLACE rather than a blank. A fresh answer retires the
@@ -443,16 +464,10 @@ export function createPolledQuery<Input, PulseInput, Pulse, Result>(
     { name: "createPolledQuery.poll" },
   );
 
-  const sub = Object.assign(value, {
-    error,
-    pending,
-    complete,
-  });
-
-  // Drive `onError` off the FAILURE ITSELF, not the key-gated `error()` face:
-  // the face is DERIVED through `shownKey()`, so it tracks `active()` and the
-  // standing input key as well as the failure — and an effect's apply arm runs
-  // on every re-run of its COMPUTE, equal value or not. Wired to the face, one
+  // Drive `onError` off the FAILURE ITSELF, not the reading's key-gated
+  // `error`: that field is DERIVED through `shownKey()`, so it tracks the gate
+  // and the standing input key as well as the failure — and an effect's apply
+  // arm runs on every re-run of its COMPUTE, equal value or not. Wired there, one
   // standing failure therefore fires the callback again on every pause, every
   // resume and every re-key, so a single failed read raises a fresh toast on
   // each mode switch forever. `errored` moves only when a read fails or a
@@ -462,5 +477,5 @@ export function createPolledQuery<Input, PulseInput, Pulse, Result>(
   if (onError)
     wireSubscriptionError({ error: () => errored()?.error }, onError);
 
-  return sub;
+  return reading;
 }

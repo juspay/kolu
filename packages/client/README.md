@@ -41,7 +41,7 @@ owns the one websocket and the singleton subscriptions.
 | `input` | The action registry, keybinds and the shortcut dispatcher. |
 | `intent` | A terminal's intent: editor, markdown body and text helpers. |
 | `kaval`, `padi` | The two daemons as the browser sees them: liveness, info dialogs, updates, the degraded canvas. |
-| `palette` | The command palette's fleet actions and the create-terminal preview. |
+| `palette` | The command palette's fleet actions, the create-terminal preview, its rows, and the window its list is drawn through: only the rows near the view are built. |
 | `recorder` | Screen and mic recording: the button, the popover, the level meter, the webcam overlay. |
 | `right-panel` | The Inspector (agent status, compose, ports, the work part) and the Right panel's home for its Code view: its subject (the focused pane), its per-host reads, its state and its front door. |
 | `rpc` | The typed root procedures, declared errors and the transport overlay. |

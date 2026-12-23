@@ -46,9 +46,12 @@ vi.mock("@kolu/solid-markdown", async () => {
   );
   const [redraws, setRedraws] = solid.createSignal(0);
   markdownMock.redraw = () => setRedraws((n) => n + 1);
-  // What the real component does: the compiled `innerHTML={html()}` binding
-  // is a render effect, so the prose lands in the update's pure phase; then a
-  // user effect tells `onRendered`, untracked.
+  // What the real component does: its binding of the rendered nodes is a
+  // render effect, so the prose lands in the update's pure phase; then a user
+  // effect tells `onRendered`, untracked. And like the real one it writes
+  // block by block: a top-level block whose HTML did not change keeps the
+  // node it was, with whatever the fold put on it. A scripted redraw writes
+  // every block again.
   return {
     ...actual,
     Markdown: (props: {
@@ -61,8 +64,8 @@ vi.mock("@kolu/solid-markdown", async () => {
     }) => {
       const el = document.createElement("div");
       el.className = "kolu-md";
-      // Like the real `html` memo: the decorated prose, re-derived when the
-      // text, what the links answer, or a scripted redraw changes.
+      // The decorated prose, re-derived when the text, what the links
+      // answer, or a scripted redraw changes.
       const html = solid.createMemo(
         () => {
           redraws();
@@ -73,10 +76,28 @@ vi.mock("@kolu/solid-markdown", async () => {
         },
         { equals: false },
       );
+      /** The blocks on screen: the HTML each was written from (the node
+       *  itself may since carry a fold), and the redraw it was written in. */
+      let written: { from: string; node: ChildNode; redraw: number }[] = [];
       solid.createRenderEffect(
-        () => html(),
-        (text) => {
-          el.innerHTML = text;
+        () => ({ text: html(), redraw: redraws() }),
+        ({ text, redraw }) => {
+          const parsed = document.createElement("template");
+          parsed.innerHTML = text;
+          const kept = [...written];
+          written = [...parsed.content.childNodes].map((fresh) => {
+            const from =
+              fresh instanceof Element
+                ? fresh.outerHTML
+                : `#${fresh.nodeType} ${fresh.textContent}`;
+            const at = kept.findIndex(
+              (block) => block.from === from && block.redraw === redraw,
+            );
+            return at === -1
+              ? { from, node: fresh, redraw }
+              : (kept.splice(at, 1)[0] as (typeof kept)[number]);
+          });
+          el.replaceChildren(...written.map((block) => block.node));
         },
       );
       solid.createEffect(
@@ -322,6 +343,37 @@ describe("the Conductor's prose folds a long list", () => {
     control(host)?.click();
     flush();
     expect(visibleItems(firstList(host))).toHaveLength(PROSE_LIST_FOLD_SHOWS);
+  });
+
+  it("keeps an opened list open, with its one control, when a chunk writes another block", () => {
+    const [text, setText] = createSignal(`${bullets(8)}<p>and then</p>`);
+    const host = mount("row-kept-list", text);
+    const list = firstList(host);
+    const controls = (): number =>
+      host.querySelectorAll('[data-testid="conductor-prose-more"]').length;
+    control(host)?.click();
+    flush();
+    expect(visibleItems(list)).toHaveLength(8);
+
+    // The chunk lands in the paragraph. The list is not written again: it is
+    // the node it was, and the fold runs over it a second time.
+    setText(`${bullets(8)}<p>and then some</p>`);
+    flush();
+    expect(firstList(host)).toBe(list);
+    expect(visibleItems(list)).toHaveLength(8);
+    expect(controls()).toBe(1);
+    expect(control(host)?.getAttribute("aria-expanded")).toBe("true");
+
+    // The same control closes it, and a closed list stays closed across the
+    // next chunk.
+    control(host)?.click();
+    flush();
+    setText(`${bullets(8)}<p>and then some more</p>`);
+    flush();
+    expect(firstList(host)).toBe(list);
+    expect(visibleItems(list)).toHaveLength(PROSE_LIST_FOLD_SHOWS);
+    expect(controls()).toBe(1);
+    expect(control(host)?.textContent).toBe("and 5 more");
   });
 
   it("answers a press on a list that only a later chunk brought", () => {

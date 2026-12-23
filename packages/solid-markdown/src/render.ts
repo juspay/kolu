@@ -68,8 +68,15 @@ export type RenderOptions = {
 // The fixed GFM extension stack — constant across every instance. These are
 // GitHub-Flavored extensions the base parser dropped: stable heading ids (so
 // in-page anchors + footnote back-refs have landing targets), footnotes, and
-// `> [!NOTE]`-style alerts. The plugins reset their slug/counter state per
-// parse, so the cached instance is safe to reuse across documents.
+// `> [!NOTE]`-style alerts.
+//
+// WHAT THEY KEEP BETWEEN CALLS. The heading plugin starts its slugs again at
+// every parse. The footnote plugin starts a document's notes again at every
+// lex, but it COUNTS REFERENCES ON THE PARSER and returns to zero only when a
+// reference is rendered: a call that lexes a reference and renders none
+// leaves the count up for the next call on that parser. So a parser that
+// renders is only ever asked to render (`instance`), and a pass that renders
+// nothing has a parser of its own (`lexBlocks`).
 function useGfmExtensions(inst: Marked): void {
   inst.use(gfmHeadingId());
   inst.use(markedFootnote());
@@ -372,10 +379,12 @@ function rewriteFootnotes(html: string): string {
   );
 }
 
-// The soft-break setting and the raw-HTML toggle are the axes that vary the
-// parser, so cache one configured instance per (breaks, rawHtml). Rendering is
-// synchronous, so a shared instance is safe; the cache just avoids rebuilding
-// the renderer on every call.
+// THE PARSERS THAT RENDER. The soft-break setting and the raw-HTML toggle are
+// the axes that vary the parser, so one configured instance is kept per
+// (breaks, rawHtml) rather than rebuilt on every call; rendering is
+// synchronous, so sharing one is safe. Every call on one of these is a whole
+// parse, lex through render — never a lex alone (`useGfmExtensions` says
+// why; `lexBlocks` has its own).
 const INSTANCES = new Map<string, Marked>();
 function instance(breaks: boolean, rawHtml: boolean): Marked {
   const key = `${breaks}:${rawHtml}`;
@@ -432,7 +441,13 @@ function withholdUnfinishedTable(markdown: string): string {
   return lines.slice(0, -drop).join("\n");
 }
 
-/** Parse Markdown to raw (untrusted) HTML. Sanitize before inserting. */
+/** Parse Markdown to raw (untrusted) HTML, the whole text as one string.
+ *
+ *  THE REFERENCE, NOT THE PATH THE COMPONENT DRAWS BY. `<Markdown>` draws
+ *  from {@link renderMarkdownUnits}; nothing in the product calls this. It
+ *  stays because it is the plain statement of what a text renders to, and the
+ *  units are held against it for every text the tests render
+ *  (`units.testlib.ts`). Sanitize before inserting, as with the units. */
 export function renderMarkdownToRawHtml(
   markdown: string,
   opts: RenderOptions,
@@ -453,6 +468,123 @@ export function renderMarkdownToRawHtml(
     (opts.frontMatter ?? true) && yaml !== null ? renderFrontMatter(yaml) : "";
   const shown = opts.streaming ? withholdUnfinishedTable(body) : body;
   return meta + rewriteFootnotes(rewriteAlerts(inst.parse(shown) as string));
+}
+
+/** A block parse's raw HTML, cut where the parser joins its top-level tokens.
+ *
+ *  THIS IS `Marked.parse` TAKEN APART AT ITS LAST STEP, and nothing else about
+ *  it is different. `parse` runs, in this order: the `preprocess` hook (where
+ *  `marked-gfm-heading-id` starts its slug count again), the lexer, the
+ *  `processAllTokens` hook, the extensions' token walk (where
+ *  `marked-footnote` moves its list to the end and `marked-alert` turns a
+ *  quote into an alert), the parser, and the `postprocess` hook. The parser
+ *  is a loop that renders each top-level token and appends the result
+ *  (`Parser.parse`), and holds nothing from one token to the next: what a
+ *  document keeps across its tokens — the heading slugs, the footnote
+ *  numbers — lives in the extensions, and advances as each token is rendered.
+ *  So the same steps are run once, on the same instance, and the parser is
+ *  handed the tokens a group at a time in document order: every counter
+ *  advances exactly as it does in one whole parse, and the pieces joined are
+ *  the whole parse's output.
+ *
+ *  HOW THE TOKENS GROUP INTO UNITS:
+ *   - a `space` token (blank lines; it renders nothing) joins the unit before
+ *     it, or the first unit when it leads the document;
+ *   - consecutive top-level `text` tokens are one unit: they are one run of
+ *     text with no element between them;
+ *   - every other token is its own unit;
+ *   - a unit that renders nothing (a link definition, a footnote's own
+ *     definition) is not listed.
+ *
+ *  RAW HTML MAKES THE BODY ONE UNIT, where raw HTML is admitted
+ *  (`rawHtml`). That is a fact about the text, not about the renderer: a tag
+ *  can open in one block and close in another (`<details>`, a blank line, a
+ *  paragraph, a blank line, `</details>`), so no cut between blocks is known
+ *  to fall between elements. One `html` token at any depth — block or inline
+ *  — is enough. Where raw HTML is escaped to text it opens nothing, and the
+ *  document is cut as any other.
+ *
+ *  NO TOKEN OUTLIVES THIS CALL. The footnote plugin's notes token is one
+ *  object per parser, emptied at the next lex, so a token kept would change
+ *  under its holder: what a caller keeps of a unit is its HTML string. */
+function renderBlockUnits(
+  inst: Marked,
+  markdown: string,
+  rawHtml: boolean,
+): string[] {
+  const options = { ...inst.defaults };
+  const hooks = options.hooks;
+  if (hooks) {
+    hooks.options = options;
+    hooks.block = true;
+  }
+  const source = hooks ? (hooks.preprocess(markdown) as string) : markdown;
+  const lex = hooks ? hooks.provideLexer(true) : inst.Lexer.lex;
+  const lexed = lex(source, options);
+  const tokens = hooks ? hooks.processAllTokens(lexed) : lexed;
+  if (options.walkTokens) inst.walkTokens(tokens, options.walkTokens);
+  const parse = hooks ? hooks.provideParser(true) : inst.Parser.parse;
+  const render = (group: Token[]): string => {
+    const html = parse(group, options) as string;
+    return hooks ? (hooks.postprocess(html) as string) : html;
+  };
+
+  if (rawHtml) {
+    let holdsRawHtml = false;
+    inst.walkTokens(tokens, (token) => {
+      if (token.type === "html") holdsRawHtml = true;
+    });
+    if (holdsRawHtml) return [render(tokens)];
+  }
+
+  const groups: Token[][] = [];
+  // `space` tokens ahead of the first unit: they join it.
+  let leading: Token[] = [];
+  for (const token of tokens) {
+    const last = groups[groups.length - 1];
+    if (token.type === "space") {
+      if (last) last.push(token);
+      else leading.push(token);
+    } else if (
+      token.type === "text" &&
+      last?.[last.length - 1]?.type === "text"
+    ) {
+      last.push(token);
+    } else {
+      groups.push([...leading, token]);
+      leading = [];
+    }
+  }
+  return groups.map(render).filter((html) => html !== "");
+}
+
+/** Parse Markdown to raw (untrusted) HTML, as the UNITS the document is drawn
+ *  by: `renderMarkdownUnits(markdown, opts).join("")` is
+ *  `renderMarkdownToRawHtml(markdown, opts)` for every input, and each unit is
+ *  whole markup on its own, so a unit that did not change need not be
+ *  sanitized or drawn again. Sanitize each before inserting it.
+ *
+ *  A block parse's units are its top-level blocks ({@link renderBlockUnits}
+ *  says how they group, and when a body is one unit). The front-matter
+ *  table, when shown, is always a unit of its own and the first: it is this
+ *  module's own closed markup with every value escaped, so nothing in the
+ *  body — raw HTML included — can reach into it. An inline parse is one
+ *  unit. */
+export function renderMarkdownUnits(
+  markdown: string,
+  opts: RenderOptions,
+): readonly string[] {
+  const rawHtml = opts.rawHtml ?? true;
+  const inst = instance(opts.breaks ?? true, rawHtml);
+  if (opts.inline) return [inst.parseInline(markdown) as string];
+  const { yaml, body } = splitFrontMatter(markdown);
+  const meta =
+    (opts.frontMatter ?? true) && yaml !== null ? renderFrontMatter(yaml) : "";
+  const shown = opts.streaming ? withholdUnfinishedTable(body) : body;
+  const units = renderBlockUnits(inst, shown, rawHtml).map((html) =>
+    rewriteFootnotes(rewriteAlerts(html)),
+  );
+  return meta === "" ? units : [meta, ...units];
 }
 
 // A fence line: up to three spaces of indent, then a run of three or more
@@ -478,18 +610,28 @@ function isFinishedFence(token: Tokens.Code): boolean {
   );
 }
 
-/** The document's top-level block tokens, lexed with the package's own parser,
- *  with `visit` called on every token, nested ones included. Block structure
- *  does not depend on the `breaks` / `rawHtml` switches the instances differ
- *  by, so one instance serves every variant. The extensions' own token walk
- *  runs in the same pass, exactly as `parse` runs it: `marked-footnote` resets
- *  its per-document state there, and a lex without that reset would break
- *  footnotes in the next render on this instance. */
+/** THE PARSER THAT ONLY READS — built once, by the same `buildMarked` every
+ *  rendering parser is built by (one grammar), kept out of `INSTANCES`, and
+ *  never asked to render. A pass over a text's structure draws nothing, so it
+ *  must not be able to change what the next drawing says; the footnote plugin
+ *  counts references on the parser it is given (`useGfmExtensions`), and on
+ *  this one that count is read by nobody. */
+let structureReader: Marked | undefined;
+
+/** The document's top-level block tokens, lexed with the package's own
+ *  grammar on the parser that only reads ({@link structureReader}), with
+ *  `visit` called on every token, nested ones included. Block structure does
+ *  not depend on the `breaks` / `rawHtml` switches the rendering parsers
+ *  differ by, so one reader serves every variant. The extensions' own token
+ *  walk runs in the same pass, exactly as `parse` runs it: the footnote
+ *  plugin ends a document's notes there, and without it the next lex of a
+ *  reference on this parser throws. */
 function lexBlocks(
   markdown: string,
   visit?: (token: Token) => void,
 ): TokensList {
-  const inst = instance(false, true);
+  structureReader ??= buildMarked(false, true);
+  const inst = structureReader;
   const tokens = inst.lexer(markdown);
   const extensionWalk = inst.defaults.walkTokens;
   inst.walkTokens(tokens, (token) => {

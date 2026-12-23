@@ -2235,3 +2235,34 @@ Feature: Code tab (review + browse)
     And no "No base branch found" error toast should have been shown
     And no "Failed to encode" error toast should have been shown
     And there should be no page errors
+
+  # What a person sees when they do what the error says: `git fetch origin` in
+  # the terminal, and the error gives way to the comparison with no click.
+  # The fetch moves nothing but the remote-tracking refs: `refs/remotes/` does
+  # not exist before it and holds the base after it.
+  #
+  # Each write is typed alone and its effect is on screen before the next: a
+  # write is read one pulse after it lands, and a read still on its way when
+  # the fetch runs would show the fetched base whether or not the fetch was
+  # heard. (Typed as one line, the scenario passed on a build with no watcher
+  # for these refs: the pulse for that line's own writes fired as the fetch
+  # ran.) That the fetch itself pulses is pinned where the pulse can be
+  # counted, in `repo-change.delivery.test.ts`.
+  Scenario: Fetching the missing base branch clears the Branch view's error
+    When I run "rm -rf /tmp/kolu-fetchbase /tmp/kolu-fetchbase-origin.git && git init -q --bare /tmp/kolu-fetchbase-origin.git && git init -q /tmp/kolu-fetchbase && cd /tmp/kolu-fetchbase"
+    And I run "printf 'kept\n' > kept.md && git add . && git commit -qm init && git push -q /tmp/kolu-fetchbase-origin.git HEAD"
+    And I click the Code tab
+    And I click the Code tab mode "browse"
+    Then the file browser should show a file "kept.md"
+    When I click the Code tab mode "local"
+    And I run "printf 'mine\n' > mine.md"
+    Then the Code tab should list a changed file "mine.md"
+    When I run "git add . && git commit -qm mine"
+    Then the Code tab should not list a changed file "mine.md"
+    When I click the Code tab mode "branch"
+    And I run "git remote add origin /tmp/kolu-fetchbase-origin.git"
+    Then the Code tab error should say "No base branch found"
+    When I run "git fetch origin"
+    Then the Code tab should list a changed file "mine.md"
+    And the Code tab should show no error
+    And there should be no page errors

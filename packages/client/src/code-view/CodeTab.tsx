@@ -48,7 +48,11 @@ import type { JSX } from "@solidjs/web";
 import { Effect } from "effect";
 import { encodeHostKey } from "kolu-common/hostKey";
 import { buildTerminalFileUrl } from "kolu-common/preview";
-import type { GitDiffMode } from "kolu-git/schemas";
+import type {
+  GitDiffMode,
+  GitDiffOutput,
+  GitStatusOutput,
+} from "kolu-git/schemas";
 import {
   type Component,
   createEffect,
@@ -134,7 +138,6 @@ import { projectFileTreeSearch } from "./fileSearch";
 import type { FileWithSource, FileWithUrl } from "@kolu/solid-fileview";
 import type { CodeDoor } from "./codeDoor";
 import { attachPierreTouchScroll } from "./pierreTouchScroll";
-import { createQueryReading } from "./queryReading";
 import { setShowIgnoredFiles, showIgnoredFiles } from "./showIgnoredFiles";
 
 const EMPTY_STATE: Record<GitDiffMode, string> = {
@@ -143,6 +146,42 @@ const EMPTY_STATE: Record<GitDiffMode, string> = {
 };
 
 const NO_BRANCH_BASE = "No branch base to compare";
+
+/** The listing the shown mode's tree is built from: whether it has answered,
+ *  and the failure that answered instead. */
+interface TreeListing {
+  readonly ready: boolean;
+  readonly error: Error | undefined;
+}
+
+/** Still to answer, with no failure to show instead. */
+const isLoading = (listing: TreeListing): boolean =>
+  !listing.ready && listing.error === undefined;
+
+/** How one mode's tree host stands: hidden while another mode is shown,
+ *  dimmed while its own listing is loading or failed, live otherwise. */
+type TreePosture = "hidden" | "dimmed" | "live";
+
+/** What the diff pane draws: nothing yet, the failure, the binary
+ *  placeholder, the rename hint, or the diff itself. */
+type DiffPane =
+  | { readonly kind: "loading" }
+  | { readonly kind: "error"; readonly error: Error }
+  | { readonly kind: "binary"; readonly fileName: string | null }
+  | {
+      readonly kind: "renamed";
+      readonly oldFileName: string;
+      readonly newFileName: string;
+    }
+  | { readonly kind: "diff"; readonly diff: GitDiffOutput };
+
+/** `pane` when it is of `kind`, for a `<Match>` to narrow on: one read of the
+ *  pane per arm, and the arm's callback gets it typed. */
+const paneOf = <K extends DiffPane["kind"]>(
+  pane: DiffPane,
+  kind: K,
+): Extract<DiffPane, { kind: K }> | undefined =>
+  pane.kind === kind ? (pane as Extract<DiffPane, { kind: K }>) : undefined;
 
 /** The ONE empty lazy-level map: every slot that has opened no folder — and
  *  every read of another slot's levels — returns this same reference, so the
@@ -158,9 +197,9 @@ const NO_LOADED_LEVELS: ReadonlyMap<string, readonly string[]> = new Map();
  *  produced for the repo we left. (Both listings are keyed on the same repo,
  *  so in the steady state either both stamp or neither does.)
  *
- *  The scope is HANDED IN — the one the inventory read — rather than read
- *  here: the inventory stamps two listings, and reading the scope once per
- *  listing is reading it at two places. */
+ *  The scope is HANDED IN — the one the stamp's memo read — rather than read
+ *  here: it stamps two listings, and reading the scope once per listing is
+ *  reading it at two places. */
 const stampOf = (
   listing: ScopedCodePaths | undefined,
   scope: CodeTabScope | null,
@@ -290,7 +329,32 @@ const CodeTab: Component<{
   // The tree's share is a preference per arrangement, not part of a view's
   // place.
   const split = createCodeSplit(() => props.arrangement);
-  const terminalId = () => props.subject.terminalId;
+
+  // ── ONE VALUE IS ONE MEMO, AND A SCOPE READS EACH SOURCE AT ONE PLACE ──
+  // The rule every scope in this file follows. Solid counts SUBSCRIPTIONS,
+  // not distinct sources: a scope that reads a source, then something else,
+  // then that source again holds it twice once any other scope has subscribed
+  // in between, so a scope that reads one thing at several places grows wider
+  // the busier the page is. So each fact below is worked out in ONE scope of
+  // its own, and a scope that needs it reads that memo once and binds it to a
+  // local. A helper that hides a reactive read is a read wherever it is
+  // called; the helpers here are therefore memos, or pure functions of a
+  // value their caller has already read.
+  //
+  // THE SUBJECT'S FACTS. The subject is one value from the caller, re-emitted
+  // whenever anything about the focused pane moves; each fact a scope below
+  // needs is taken from it once, here, and is silent while that fact stands.
+  /** Where the subject stands with git. A fresh record per subject, so it is
+   *  gated on its fields: the same root, listed the same way, is the same
+   *  reading. */
+  const git = createMemo(() => props.subject.git, {
+    name: "codeTab.git",
+    equals: sameFields,
+  });
+  /** The terminal whose route serves a file's bytes, or none. */
+  const terminalId = createMemo(() => props.subject.terminalId, {
+    name: "codeTab.terminalId",
+  });
 
   // Read `codeMode` directly rather than projecting it from `activeTab`.
   // CodeTab now stays mounted across the Inspector tab toggle (#818); a
@@ -368,25 +432,33 @@ const CodeTab: Component<{
   // Where the subject stands with git: still being sensed, outside any repo,
   // or in one. The empty-state copy tells "not checked yet" apart from "not a
   // repo".
-  const gitKind = () => props.subject.git.kind;
+  const gitKind = createMemo(() => git().kind, { name: "codeTab.gitKind" });
   // The repo root to browse, or `null` when there is nothing to browse yet or
   // at all — every consumer of a root needs a root, whichever case it is.
-  const repoPath = () => {
-    const git = props.subject.git;
-    return git.kind === "repo" ? git.root : null;
-  };
+  const repoPath = createMemo(
+    () => {
+      const reading = git();
+      return reading.kind === "repo" ? reading.root : null;
+    },
+    { name: "codeTab.repoPath" },
+  );
   // Who lists that root — git, or the disk when git cannot (a bare
   // repository's folder). Disk mode is browse-only (the state's `codeMode`
   // answers "browse" there, through `codeModeFor`), has no scope switch or eye
   // toggle, and builds its tree from one level per opened folder.
-  const lister = () => {
-    const git = props.subject.git;
-    return git.kind === "repo" ? git.lister : null;
-  };
-  const readsFromDisk = () => lister() === "disk";
-  const isDiffView = () => view() !== "browse";
-  const diffMode = (): GitDiffMode | undefined =>
-    view() === "browse" ? undefined : (view() as GitDiffMode);
+  const lister = createMemo(
+    () => {
+      const reading = git();
+      return reading.kind === "repo" ? reading.lister : null;
+    },
+    { name: "codeTab.lister" },
+  );
+  const readsFromDisk = createMemo(() => lister() === "disk", {
+    name: "codeTab.readsFromDisk",
+  });
+  const isDiffView = createMemo(() => view() !== "browse", {
+    name: "codeTab.isDiffView",
+  });
 
   // Selection is per owner, keyed by mode, kept by the state (the Right
   // panel's in `TerminalMetadata.rightPanel.selectedFileByMode`, per pane).
@@ -407,15 +479,11 @@ const CodeTab: Component<{
   // same host, owner, root and mode is the same scope.
   const currentScope = createMemo(
     (): CodeTabScope | null => {
-      const owner = props.subject.owner;
-      const repoRoot = repoPath();
-      if (owner === null || repoRoot === null) return null;
-      return {
-        host: props.subject.host,
-        owner,
-        repoRoot,
-        mode: view(),
-      };
+      // The subject, read ONCE: the owner, the host and the root of one
+      // emission, never an owner from one joined with a root from another.
+      const { owner, host, git: reading } = props.subject;
+      if (owner === null || reading.kind !== "repo") return null;
+      return { host, owner, repoRoot: reading.root, mode: view() };
     },
     { name: "codeTab.scope", equals: sameFields },
   );
@@ -424,10 +492,8 @@ const CodeTab: Component<{
    *  only commenting is off. */
   const fileAt = createMemo(
     () => {
-      const id = terminalId();
-      return id === null
-        ? null
-        : { host: encodeHostKey(props.subject.host), terminalId: id };
+      const { terminalId: id, host } = props.subject;
+      return id === null ? null : { host: encodeHostKey(host), terminalId: id };
     },
     {
       // Two strings rebuilt into a record on every subject tick: compare the
@@ -448,7 +514,7 @@ const CodeTab: Component<{
    *  identical-content rewrite does not. With no terminal there is no URL to
    *  build; {@link browseError} says why. */
   const browseFile = createMemo((): FileWithSource | FileWithUrl | null => {
-    const content = fileContent();
+    const content = fileContent().value;
     const path = props.state.selectedFile("browse");
     if (content === undefined || path === null) return null;
     if (content.kind === "text")
@@ -467,16 +533,19 @@ const CodeTab: Component<{
   /** Why the selected file is not drawn: the read failed, or it is bytes only
    *  a terminal's route can fetch and the subject has none. */
   const browseError = createMemo((): Error | undefined => {
-    const failed = fileContent.error();
-    if (failed !== undefined) return failed;
+    const read = fileContent();
+    if (read.error !== undefined) return read.error;
     const path = props.state.selectedFile("browse");
-    return path !== null &&
-      fileContent()?.kind === "binary" &&
-      fileAt() === null
+    return path !== null && read.value?.kind === "binary" && fileAt() === null
       ? new Error(noTerminalToFetch(path))
       : undefined;
   });
-  const selectedPath = (): string | null => props.state.selectedFile(view());
+  /** The STORED pick of the shown mode — one value, so one memo: its readers
+   *  hold it once instead of the mode and that mode's pick each. */
+  const selectedPath = createMemo(
+    (): string | null => props.state.selectedFile(view()),
+    { name: "codeTab.selectedPath" },
+  );
   // The single selection funnel, grounded in the standing inventory frame:
   // see `createCodeTabSelect`. `treeInventory` is declared below, so it is
   // reached through a thunk. It PLANS — every read the write needs happens
@@ -515,10 +584,13 @@ const CodeTab: Component<{
     slot: string | null;
     needle: string;
   }>({ slot: null, needle: "" });
-  const searchQuery = (): string => {
-    const state = searchState();
-    return state.slot === repoSlotKey() ? state.needle : "";
-  };
+  const searchQuery = createMemo(
+    (): string => {
+      const state = searchState();
+      return state.slot === repoSlotKey() ? state.needle : "";
+    },
+    { name: "codeTab.searchQuery" },
+  );
   const setSearchQuery = (needle: string): void => {
     const slot = untrack(repoSlotKey);
     // A write of the needle this slot already READS is not a change: retyping
@@ -543,7 +615,7 @@ const CodeTab: Component<{
   // spurious `selectedPath = null` would fire without explicit guards:
   //
   //   1. `pending()` gate on the membership check — gitStatus / fsList
-  //      stream resubscribes briefly drop `treePaths()` to `[]`; without
+  //      stream resubscribes briefly drop the tree's paths to `[]`; without
   //      the gate, the membership check reads transient empty as
   //      "selected file is missing" and deletes the slot.
   //   2. `handleSelect` ignores Pierre's `null` events — Pierre fires
@@ -563,7 +635,7 @@ const CodeTab: Component<{
   // switch-BACK — and a `canvasMode` round-trip that unmounts this tab — reads
   // the held value with no blank and no `pending` window. The local names are
   // the readers' (`treeGitStatus`, `scopeSegments`, the diff Match, the
-  // selection-stability effects, `status`/`statusError`).
+  // selection-stability effects, `treeListing`).
   // `localStatus`/`branchStatus` stay warm whenever there's a repo (Local /
   // Branch badges, base/ref, browse overlay); in Branch, the un-fetched-base
   // `WorktreeBaseBranchMissing` raises no toast from the passive `branchStatus`
@@ -571,20 +643,10 @@ const CodeTab: Component<{
   // is the view-keyed active read — entering Branch performs a fresh read, never a stale
   // error. The queries' INPUTS are the caller's (subject + state); this
   // component only READS their values and WRITES selection.
-  const status = () => activeStatus();
-  const statusError = () => activeStatus.error();
-  // Each listing the tree is built from, with its readiness, as ONE value
-  // (`queryReading.ts`): the inventory below reads each at one place.
-  const trackedReading = createQueryReading(allPaths, "codeTab.trackedListing");
-  const ignoredReading = createQueryReading(
-    ignoredPaths,
-    "codeTab.ignoredListing",
-  );
-  const diskReading = createQueryReading(diskRootLevel, "codeTab.diskListing");
-  const statusReading = createQueryReading(
-    activeStatus,
-    "codeTab.activeStatus",
-  );
+  //
+  // EACH READ IS ONE VALUE — what it answers, whether it has answered, and
+  // the failure that answered instead (`createPolledQuery.ts`'s reading) — so
+  // a scope below asks a read once and takes the fields it needs.
 
   // RETIRE THE READS STILL IN FLIGHT when the REPO SLOT changes. That is all
   // this effect does: the slot-scoped STATE — the filename filter, the standing
@@ -645,10 +707,13 @@ const CodeTab: Component<{
     slot: string | null;
     dir: { path: string } | null;
   }>({ slot: null, dir: null });
-  const revealDir = (): { path: string } | null => {
-    const state = revealState();
-    return state.slot === repoSlotKey() ? state.dir : null;
-  };
+  const revealDir = createMemo(
+    (): { path: string } | null => {
+      const state = revealState();
+      return state.slot === repoSlotKey() ? state.dir : null;
+    },
+    { name: "codeTab.revealDir" },
+  );
   const setRevealDir = (dir: { path: string } | null): void => {
     setRevealState({ slot: untrack(repoSlotKey), dir });
   };
@@ -680,10 +745,13 @@ const CodeTab: Component<{
     slot: string | null;
     levels: ReadonlyMap<string, readonly string[]>;
   }>({ slot: null, levels: NO_LOADED_LEVELS });
-  const loadedChildren = (): ReadonlyMap<string, readonly string[]> => {
-    const state = loadedState();
-    return state.slot === repoSlotKey() ? state.levels : NO_LOADED_LEVELS;
-  };
+  const loadedChildren = createMemo(
+    (): ReadonlyMap<string, readonly string[]> => {
+      const state = loadedState();
+      return state.slot === repoSlotKey() ? state.levels : NO_LOADED_LEVELS;
+    },
+    { name: "codeTab.loadedChildren" },
+  );
   /** Record one lazy level under the slot the read was ISSUED for. A fresh Map
    *  per write: the merge memo reads this by reference, and an in-place `set`
    *  would leave the tree painting the previous level. */
@@ -796,7 +864,7 @@ const CodeTab: Component<{
       // branch. The reveal isn't a content navigation, so it's not
       // recorded in back/forward history.
       //
-      // Resolution ran against the full `treePaths()`, but the mounted
+      // Resolution ran against the full inventory's paths, but the mounted
       // tree shows `treeSearch().projectedPaths` — a *filtered* set when a
       // browse search is active. A folder outside the current filter has no
       // row to reveal, so the request would be silently consumed with
@@ -883,11 +951,19 @@ const CodeTab: Component<{
    *  Adding a third source later changes this memo and nothing else.
    *
    *  The overlay's `pending` leg is gated on the toggle because an idle query
-   *  reports `pending` forever (`createPolledQuery`'s faces answer nothing and
-   *  stay pending while the input key is `null`) — with the toggle off it is
-   *  idle by design, not loading.
+   *  reports `pending` forever (`createPolledQuery`'s reading answers nothing
+   *  and stays pending while the input key is `null`) — with the toggle off it
+   *  is idle by design, not loading.
    *
-   *  EACH SOURCE IS READ AT ONE PLACE PER RUN — the mode, the scope, and each
+   *  WHOSE VIEW THIS IS, IS NOT PART OF IT. The list is a fact about the
+   *  repository and the mode; the owner it may be trusted for is
+   *  {@link inventoryStamp}'s, a value of its own. Were the two one value, a
+   *  focus move between two panes of one repository (a new owner, the same
+   *  root and mode) would merge the whole listing again, have the search
+   *  projection compare it path by path, and rebuild the shadow sheet, for a
+   *  list that had not changed.
+   *
+   *  EACH SOURCE IS READ AT ONE PLACE PER RUN — the mode, and each
    *  listing with its readiness. Solid counts subscriptions, not distinct
    *  sources: a scope that reads a source again later in the same run is
    *  given a second subscription to it whenever another scope has subscribed
@@ -898,31 +974,17 @@ const CodeTab: Component<{
    *  twice: the memo's width is its distinct sources, whatever else is
    *  mounted and however often it re-runs. `CodeTab.wideDeps.test.tsx` holds
    *  that flat for every arm below. */
-  const treeInventory = createMemo<
-    BrowseInventory & { scope: CodeTabScope | null }
-  >(() => {
-    const mode = view();
+  const treeInventory = createMemo<BrowseInventory>(() => {
     // The diff views list CHANGED files, where a gitignored path can't appear —
     // so there is no overlay and no collapsed directory to expand. Built
     // through the type's own constructor so a new field can't be forgotten here.
-    if (mode !== "browse") {
-      const changed = statusReading();
-      return {
-        ...diffInventory(
-          changed.value?.files.map((f) => f.path) ?? [],
-          changed.pending,
-        ),
-        // Diff-status results are not owner-stamped. A user open in these modes
-        // takes the fixed-host fresh-read path instead of trusting this inventory.
-        scope: null,
-      };
+    if (view() !== "browse") {
+      const changed = activeStatus();
+      return diffInventory(
+        changed.value?.files.map((f) => f.path) ?? [],
+        changed.pending,
+      );
     }
-    // Read HERE, below the diff arm's return, and not at the top: the diff
-    // arm stamps nothing, so the scope is no source of its answer. Read up
-    // front, a focus move between two panes of one repository (a new owner,
-    // the same root and mode) re-ran the inventory in Local and Branch for
-    // nothing. Still one place per run for both arms that stamp.
-    const scope = currentScope();
     // Copy `paths` out rather than handing a listing's own array on:
     // everything downstream of this memo — the search projection, the frozen
     // tree frame, Pierre's own expansion reconcile — decides whether anything
@@ -943,41 +1005,52 @@ const CodeTab: Component<{
     // overlap, readiness covers only the consulted sources) live in
     // `mergeBrowseInventory`, where a table test pins each one.
     if (readsFromDisk()) {
-      const rootLevel = diskReading();
-      return {
-        ...diskInventory(
-          rootLevel.value?.paths,
-          loadedChildren(),
-          rootLevel.pending,
-        ),
-        scope: stampOf(rootLevel.value, scope),
-      };
+      const rootLevel = diskRootLevel();
+      return diskInventory(
+        rootLevel.value?.paths,
+        loadedChildren(),
+        rootLevel.pending,
+      );
     }
-    const tracked = trackedReading();
-    const ignored = ignoredReading();
-    const showIgnored = showIgnoredFiles();
-    const inventory = mergeBrowseInventory(
+    const tracked = allPaths();
+    const ignored = ignoredPaths();
+    return mergeBrowseInventory(
       tracked.value?.paths,
       ignored.value?.paths,
       loadedChildren(),
       {
         trackedPending: tracked.pending,
         ignoredPending: ignored.pending,
-        showIgnored,
+        showIgnored: showIgnoredFiles(),
       },
     );
-    const trackedStamp = stampOf(tracked.value, scope);
-    const ignoredStamp = stampOf(ignored.value, scope);
-    return {
-      ...inventory,
-      scope:
-        trackedStamp !== null && (!showIgnored || ignoredStamp !== null)
-          ? trackedStamp
-          : null,
-    };
   });
 
-  const treePaths = () => treeInventory().paths;
+  /** THE OWNER THE INVENTORY MAY BE TRUSTED FOR — the shown scope, when every
+   *  listing the tree was built from was read for that scope's repository
+   *  ({@link stampOf}'s rule), else `null`. The open controller checks an
+   *  open against it before answering off the inventory.
+   *
+   *  It reads what the stamp is made of and nothing of the list: the scope
+   *  (which carries the mode), who lists the root, each consulted listing's
+   *  own root, and the show-ignored preference — the overlay is consulted
+   *  only while it is on. The diff modes stamp nothing: their changed-file
+   *  status is not owner-stamped, and a user open there takes the
+   *  fixed-host fresh-read path instead of trusting the inventory.
+   *
+   *  It answers the scope memo's own object, so a listing that lands for
+   *  the same repository re-runs this and tells its reader nothing. */
+  const inventoryStamp = createMemo(
+    (): CodeTabScope | null => {
+      const scope = currentScope();
+      if (scope === null || scope.mode !== "browse") return null;
+      if (readsFromDisk()) return stampOf(diskRootLevel().value, scope);
+      const trackedStamp = stampOf(allPaths().value, scope);
+      if (trackedStamp === null || !showIgnoredFiles()) return trackedStamp;
+      return stampOf(ignoredPaths().value, scope);
+    },
+    { name: "codeTab.inventoryStamp" },
+  );
 
   /** A LISTING THAT HAS JUST ANSWERED, as an inventory THIS view may land an
    *  open off — or `null` when it is not one.
@@ -999,11 +1072,11 @@ const CodeTab: Component<{
     landed: CodeListingLanding,
   ): CodeTabLandedInventory<readonly string[]> | null => {
     if (view() !== "browse") return null;
+    const fromDisk = readsFromDisk();
     const listed =
       landed.source === "disk"
-        ? readsFromDisk()
-        : !readsFromDisk() &&
-          (landed.source === "tracked" || showIgnoredFiles());
+        ? fromDisk
+        : !fromDisk && (landed.source === "tracked" || showIgnoredFiles());
     if (!listed) return null;
     const current = currentScope();
     return current === null || landed.answer.repoRoot !== current.repoRoot
@@ -1015,15 +1088,18 @@ const CodeTab: Component<{
   // current facts and atomic UI outcomes; it does not carry request/controller
   // slots or reconstruct supersession in promise callbacks.
   createCodeTabOpenController<readonly string[], ResolvedRef>({
-    snapshot: () => ({
-      request: props.door.pending(),
-      scope: currentScope(),
-      inventoryScope: treeInventory().scope,
-      paths: treePaths(),
-      inventoryPending: treeInventory().pending,
-      includeIgnored: showIgnoredFiles(),
-      lister: lister(),
-    }),
+    snapshot: () => {
+      const inventory = treeInventory();
+      return {
+        request: props.door.pending(),
+        scope: currentScope(),
+        inventoryScope: inventoryStamp(),
+        paths: inventory.paths,
+        inventoryPending: inventory.pending,
+        includeIgnored: showIgnoredFiles(),
+        lister: lister(),
+      };
+    },
     seat: props.door.seat,
     // The listing's own landing, as this view reads it: a stream callback
     // outside the graph, so what it reads there it reads `untrack`ed.
@@ -1070,7 +1146,7 @@ const CodeTab: Component<{
   });
 
   const treeSearch = createMemo(
-    () => projectFileTreeSearch(treePaths(), searchQuery()),
+    () => projectFileTreeSearch(treeInventory().paths, searchQuery()),
     {
       name: "codeTabTreeSearch",
       // Equal inventories are not fresh reveal requests. A status refresh must
@@ -1165,11 +1241,11 @@ const CodeTab: Component<{
       // Browse overlays both layers (local primary, branch fallback). Outside
       // browse, decoration comes straight off the active mode's `status` stream.
       if (view() === "browse") {
-        const local = localStatus()?.files ?? [];
-        const branch = branchStatus()?.files ?? [];
+        const local = localStatus().value?.files ?? [];
+        const branch = branchStatus().value?.files ?? [];
         return mergeGitStatusEntries(local, branch);
       }
-      const s = status();
+      const s = activeStatus().value;
       return s ? mergeGitStatusEntries(s.files, []) : undefined;
     },
     {
@@ -1292,52 +1368,78 @@ const CodeTab: Component<{
     };
   });
 
-  // The browse tree's own listing: git's, or the root level read from disk.
-  const browseListing = () => (readsFromDisk() ? diskRootLevel : allPaths);
-  const treeError = (): Error | undefined =>
-    isDiffView() ? statusError() : browseListing().error();
-  // "Is there a tree to paint at all", which is the TRACKED authority's
-  // question alone — deliberately not `treeInventory().pending`. The gitignored
-  // overlay is additive decoration; waiting on it here would hold the whole
-  // tree behind a second `git ls-files` the user is only ever offered as an
-  // extra. The selection/resolution guards read the merged readiness because
-  // they ask a different question: is this inventory complete enough to
-  // conclude a path is absent.
-  const treeReady = () => (isDiffView() ? status() : browseListing()());
-  // Branch base, read off the always-on `branchStatus` so it's correct in
-  // any view (the scope switcher annotates the Branch segment even from
-  // Local/Browse). `undefined` while pending; `null` once loaded with no
-  // resolvable base (a remote-less repo, #1244, degrades to an empty diff
-  // rather than erroring); a `{ ref, sha }` object otherwise. `base` lives only
-  // on the `branch` arm of the status union — this stream always requests
-  // `mode: "branch"`, so the narrow is exhaustive, never a real "wrong arm".
-  const branchBase = () => {
-    const s = branchStatus();
-    return s?.mode === "branch" ? s.base : undefined;
-  };
-  const branchRef = (): string | null => branchBase()?.ref ?? null;
-  // The *actionable* no-base case: Branch is the active view AND it has no
-  // resolvable base (so the empty tree is "nothing to compare against", not
-  // "clean"). The bare `branchBase() === null` question is view-independent —
-  // the badge asks it directly — but the empty-state copy must re-AND the
-  // view, so the compound predicate lives here once instead of at each caller.
-  const branchViewHasNoBase = () =>
-    view() === "branch" && branchBase() === null;
-
-  // Change-count badges on the Local / Branch segments. `0` until the
-  // always-on status streams land; the segment hides the pill at 0.
-  const localCount = (): number => localStatus()?.files.length ?? 0;
-  const branchCount = (): number => branchStatus()?.files.length ?? 0;
+  /** THE LISTING THE SHOWN MODE'S TREE IS BUILT FROM — whether it has
+   *  answered, and the failure that answered instead — as one value: the
+   *  changed-file status in a diff mode, and in browse git's listing, or the
+   *  root level read from disk.
+   *
+   *  "Is there a tree to paint at all" is the TRACKED authority's question
+   *  alone — deliberately not `treeInventory().pending`. The gitignored
+   *  overlay is additive decoration; waiting on it here would hold the whole
+   *  tree behind a second `git ls-files` the user is only ever offered as an
+   *  extra. The selection/resolution guards read the merged readiness because
+   *  they ask a different question: is this inventory complete enough to
+   *  conclude a path is absent.
+   *
+   *  `ready` is a BOOLEAN, not the listing: its readers ask whether there is
+   *  one, and a listing that re-reads to new content is no news to them. */
+  const treeListing = createMemo(
+    (): TreeListing => {
+      const read =
+        view() !== "browse"
+          ? activeStatus()
+          : readsFromDisk()
+            ? diskRootLevel()
+            : allPaths();
+      return { ready: read.value !== undefined, error: read.error };
+    },
+    { name: "codeTab.treeListing", equals: sameFields },
+  );
+  /** Branch base, off a branch status the caller has read — the always-on
+   *  `branchStatus`, so it is correct in any view (the scope switcher
+   *  annotates the Branch segment even from Local/Browse). `undefined` while
+   *  pending; `null` once loaded with no resolvable base (a remote-less repo,
+   *  #1244, degrades to an empty diff rather than erroring); a `{ ref, sha }`
+   *  object otherwise. `base` lives only on the `branch` arm of the status
+   *  union — this stream always requests `mode: "branch"`, so the narrow is
+   *  exhaustive, never a real "wrong arm". */
+  const branchBaseOf = (status: GitStatusOutput | undefined) =>
+    status?.mode === "branch" ? status.base : undefined;
+  /** What the tree pane says in place of an empty tree, or `null` while the
+   *  tree is loading, failed or has rows. The *actionable* no-base case is
+   *  its own line: Branch is the shown view AND it has no resolvable base, so
+   *  the empty tree is "nothing to compare against", not "clean". */
+  const emptyTreeLabel = createMemo(
+    (): string | null => {
+      const listing = treeListing();
+      if (!listing.ready || listing.error !== undefined) return null;
+      if (treeInventory().paths.length !== 0) return null;
+      const mode = view();
+      if (mode === "browse")
+        return readsFromDisk() ? "Empty folder" : "Empty repository";
+      return mode === "branch" && branchBaseOf(branchStatus().value) === null
+        ? NO_BRANCH_BASE
+        : EMPTY_STATE[mode];
+    },
+    { name: "codeTab.emptyTreeLabel" },
+  );
 
   // Scope catalog — attaches each view's label, tooltip, icon, change count,
   // and group divider to the canonical `CODE_TAB_VIEW_ORDER`. The order itself
   // lives in `surface.ts` (shared with the right-click "jump to view" menu);
   // this memo only supplies the per-view metadata. The shared
   // `SegmentedControl` is purely a presenter.
+  //
+  // Each always-on status is read once: the change-count badges on the Local
+  // and Branch segments (`0` until the streams land; the segment hides the
+  // pill at 0), and the branch's base.
   const scopeSegments = createMemo<SegmentedControlOption<CodeTabView>[]>(
     () => {
-      const ref = branchRef();
-      const noBase = branchBase() === null;
+      const local = localStatus().value;
+      const branch = branchStatus().value;
+      const base = branchBaseOf(branch);
+      const ref = base?.ref ?? null;
+      const noBase = base === null;
       const meta: Record<
         CodeTabView,
         Omit<SegmentedControlOption<CodeTabView>, "value" | "label">
@@ -1349,7 +1451,7 @@ const CodeTab: Component<{
         local: {
           hint: "Working tree vs HEAD",
           icon: GitBranchIcon,
-          badge: localCount(),
+          badge: local?.files.length ?? 0,
           // First git segment — set apart from the whole-repo browse tree.
           dividerBefore: true,
         },
@@ -1363,7 +1465,7 @@ const CodeTab: Component<{
           // No base ⇒ not badgeable, so omit the field entirely rather than
           // carry a value the presenter has to special-case. With a base, the
           // badge is the change count (the presenter hides it when 0).
-          ...(noBase ? {} : { badge: branchCount() }),
+          ...(noBase ? {} : { badge: branch?.files.length ?? 0 }),
         },
       };
       return CODE_TAB_VIEW_ORDER.map((value) => ({
@@ -1374,27 +1476,39 @@ const CodeTab: Component<{
     },
   );
 
-  /** Diff value narrowed to "this is a pure-rename" (no hunks, both old +
-   *  new file names present and different). Returning the full diff so the
-   *  rendering Match can read its names without re-narrowing.
+  /** WHAT THE DIFF PANE DRAWS, as one value — the failure, the binary
+   *  placeholder, the rename hint, the diff itself, or nothing yet — so the
+   *  `<Switch>` below asks the diff read once, through this, rather than once
+   *  per arm with other reads in between.
    *
-   *  Binary excluded from the rename predicate: a binary rename satisfies
-   *  hunks.length === 0 with distinct old/new names *and* `binary === true`.
-   *  Without this guard, dispatch between the binary placeholder and the
-   *  rename hint would depend on Switch arm ordering — load-bearing and
-   *  invisible. With this guard, the mutual exclusion lives in the data,
-   *  so a Switch refactor can't silently flip the rendering. */
-  const renamedDiff = createMemo(() => {
-    const d = diff();
-    if (!d) return undefined;
-    if (d.binary) return undefined;
-    if (d.hunks.length !== 0) return undefined;
-    const { oldFileName, newFileName } = d;
-    if (!oldFileName || !newFileName || oldFileName === newFileName) {
-      return undefined;
-    }
-    return { oldFileName, newFileName };
-  });
+   *  The arms are mutually exclusive IN THE DATA, in the order the pane has
+   *  always tried them: a failure first; then binary; then a pure rename (no
+   *  hunks, both old and new file names present and different). Binary is
+   *  excluded from the rename arm by coming first: a binary rename satisfies
+   *  `hunks.length === 0` with distinct names *and* `binary === true`, and
+   *  must draw the binary placeholder. A `<Switch>` refactor cannot flip
+   *  that, since each arm matches one `kind`. */
+  const diffPane = createMemo(
+    (): DiffPane => {
+      const read = diff();
+      if (read.error !== undefined) return { kind: "error", error: read.error };
+      const d = read.value;
+      if (!d) return { kind: "loading" };
+      const { oldFileName, newFileName } = d;
+      if (d.binary)
+        return { kind: "binary", fileName: newFileName ?? oldFileName ?? null };
+      if (
+        d.hunks.length === 0 &&
+        oldFileName &&
+        newFileName &&
+        oldFileName !== newFileName
+      )
+        return { kind: "renamed", oldFileName, newFileName };
+      return { kind: "diff", diff: d };
+    },
+    // A fresh record per run around the same leaves is the same pane.
+    { name: "codeTab.diffPane", equals: sameFields },
+  );
 
   return (
     <CommentView value={comments}>
@@ -1526,7 +1640,7 @@ const CodeTab: Component<{
               minSize={MIN_CODE_PANE_SHARE}
             >
               <div class="relative h-full w-full">
-                <Show when={treeError()}>
+                <Show when={treeListing().error}>
                   {(err) => (
                     <div
                       class="absolute inset-x-0 top-0 z-10 bg-surface-0 px-2 py-1 text-danger"
@@ -1536,29 +1650,40 @@ const CodeTab: Component<{
                     </div>
                   )}
                 </Show>
-                <Show when={!treeReady() && !treeError()}>
+                <Show when={isLoading(treeListing())}>
                   <div class="absolute inset-x-0 top-0 z-10 bg-surface-0 px-2 py-1 text-fg-3/50">
                     Loading…
                   </div>
                 </Show>
-                <Show
-                  when={treeReady() && treePaths().length === 0 && !treeError()}
-                >
-                  <div
-                    class="absolute inset-x-0 top-0 z-10 bg-surface-0 px-2 py-4 text-fg-3/50 text-center"
-                    data-testid="diff-empty"
-                  >
-                    {diffMode()
-                      ? branchViewHasNoBase()
-                        ? NO_BRANCH_BASE
-                        : EMPTY_STATE[diffMode()!]
-                      : readsFromDisk()
-                        ? "Empty folder"
-                        : "Empty repository"}
-                  </div>
+                <Show when={emptyTreeLabel()}>
+                  {(label) => (
+                    <div
+                      class="absolute inset-x-0 top-0 z-10 bg-surface-0 px-2 py-4 text-fg-3/50 text-center"
+                      data-testid="diff-empty"
+                    >
+                      {label()}
+                    </div>
+                  )}
                 </Show>
                 <For each={CODE_TAB_VIEW_ORDER}>
                   {(mode) => {
+                    // HOW THIS MODE'S HOST STANDS, as one value: hidden while
+                    // another mode is shown, dimmed while its own listing is
+                    // loading or failed, live otherwise. The host below is
+                    // written from it and nothing else, and the frame thaws
+                    // on it. A hidden mode
+                    // asks only for the mode, so its host is silent through
+                    // every listing the shown mode lands.
+                    const posture = createMemo(
+                      (): TreePosture => {
+                        if (view() !== mode) return "hidden";
+                        const listing = treeListing();
+                        return listing.ready && listing.error === undefined
+                          ? "live"
+                          : "dimmed";
+                      },
+                      { name: "codeTreePosture" },
+                    );
                     // A mode owns its tree, scroll and expansion. Freeze its input
                     // while hidden or awaiting a new answer; never swap another
                     // mode's inventory into this instance.
@@ -1576,19 +1701,20 @@ const CodeTab: Component<{
                               css: string;
                             }
                           | undefined,
-                      ) =>
-                        view() === mode && treeReady() && !treeError()
-                          ? {
-                              paths: treeSearch().projectedPaths,
-                              expanded: treeSearch().expandedAncestors,
-                              gitStatus: treeGitStatus(),
-                              selected: shownFile(),
-                              reveal: revealDir(),
-                              lazy: treeInventory().lazyDirs,
-                              epoch: repoSlotKey(),
-                              css: treeShadowCss(),
-                            }
-                          : previous,
+                      ) => {
+                        if (posture() !== "live") return previous;
+                        const search = treeSearch();
+                        return {
+                          paths: search.projectedPaths,
+                          expanded: search.expandedAncestors,
+                          gitStatus: treeGitStatus(),
+                          selected: shownFile(),
+                          reveal: revealDir(),
+                          lazy: treeInventory().lazyDirs,
+                          epoch: repoSlotKey(),
+                          css: treeShadowCss(),
+                        };
+                      },
                       {
                         name: "codeTreeFrame",
                         // THE FROZEN FRAME IS A VALUE, so equal facts are the
@@ -1646,13 +1772,13 @@ const CodeTab: Component<{
                           // dimmed and out of reach while its listing is
                           // loading or failed.
                           <RetainedHost
-                            shown={view() === mode}
-                            inert={!!treeError() || !treeReady()}
+                            shown={posture() !== "hidden"}
+                            inert={posture() === "dimmed"}
                             data-code-tree-mode={mode}
                             ref={setTreeHost}
                             class={[
                               "absolute inset-0 h-full w-full min-h-0",
-                              { "opacity-40": !!treeError() || !treeReady() },
+                              { "opacity-40": posture() === "dimmed" },
                             ]}
                           >
                             <FileTree
@@ -1781,21 +1907,19 @@ const CodeTab: Component<{
                           </div>
                         }
                       >
-                        <Match when={diff.error()}>
-                          {(err) => (
+                        <Match when={paneOf(diffPane(), "error")}>
+                          {(failed) => (
                             <div class="px-2 py-1 text-danger">
-                              Error: {err().message}
+                              Error: {failed().error.message}
                             </div>
                           )}
                         </Match>
-                        <Match when={diff()?.binary && diff()}>
-                          {(d) => (
-                            <BinaryFileHint
-                              fileName={d().newFileName ?? d().oldFileName}
-                            />
+                        <Match when={paneOf(diffPane(), "binary")}>
+                          {(binary) => (
+                            <BinaryFileHint fileName={binary().fileName} />
                           )}
                         </Match>
-                        <Match when={renamedDiff()}>
+                        <Match when={paneOf(diffPane(), "renamed")}>
                           {(rename) => (
                             <div class="flex items-center justify-center h-full text-fg-3/50">
                               File renamed: {rename().oldFileName} →{" "}
@@ -1803,8 +1927,8 @@ const CodeTab: Component<{
                             </div>
                           )}
                         </Match>
-                        <Match when={diff()}>
-                          {(d) => (
+                        <Match when={paneOf(diffPane(), "diff")}>
+                          {(shown) => (
                             // The comment capture surface is applied here at the
                             // seam — `BrowseDiffView` is a pure presenter, exactly
                             // like `BrowseFileView`, so "is this commentable?"
@@ -1824,7 +1948,7 @@ const CodeTab: Component<{
                             <CommentTextSurface
                               queue={props.subject.comments}
                               path={path}
-                              contentTick={d().hunks[0] ?? ""}
+                              contentTick={shown().diff.hunks[0] ?? ""}
                               class="h-full w-full"
                               lineAnchored={true}
                             >
@@ -1833,7 +1957,7 @@ const CodeTab: Component<{
                                   props.door.open({ ref, targetMode: "browse" })
                                 }
                                 path={path}
-                                hunk={d().hunks[0] ?? ""}
+                                hunk={shown().diff.hunks[0] ?? ""}
                                 theme={diffTheme()}
                               />
                             </CommentTextSurface>
@@ -1862,10 +1986,7 @@ const CodeTab: Component<{
                         // the very list it resolves against, never a drifted
                         // pair (a stream resubscribe briefly empties it, and
                         // the overlay lands on its own clock).
-                        repoVault={{
-                          paths: treePaths(),
-                          pending: treeInventory().pending,
-                        }}
+                        repoVault={treeInventory()}
                         theme={diffTheme()}
                         initialSelectedLines={selectedRange()}
                         // Following a link inside an HTML preview is the

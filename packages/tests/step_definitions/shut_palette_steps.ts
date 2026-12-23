@@ -14,9 +14,9 @@
 
 import * as assert from "node:assert";
 import { Then, When } from "@cucumber/cucumber";
+import { PALETTE_SELECTOR } from "../support/paletteList.ts";
 import { type KoluWorld, POLL_TIMEOUT } from "../support/world.ts";
 
-const PALETTE_SELECTOR = '[data-testid="command-palette"]';
 /** The list's scroll container is the parent of the listbox. */
 const LISTBOX_SELECTOR = `${PALETTE_SELECTOR} [role="listbox"]`;
 const OPTION_SELECTOR = `${LISTBOX_SELECTOR} [role="option"]`;

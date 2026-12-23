@@ -15,12 +15,12 @@
  *  makes the two repos share folder names: `out/` exists in both. */
 
 import type { CodeTabView } from "@kolu/padi-client/surface";
-import type { Subscription } from "@kolu/surface/solid";
-import { createSignal, flush } from "solid-js";
+import { type Accessor, createSignal, flush } from "solid-js";
 import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Shown } from "../ui/shown";
 import type { CodeQueries, ScopedCodePaths } from "./codeQueries";
+import type { QueryReading } from "./createPolledQuery";
 import type { CodeSubject } from "./codeSubject";
 import { codeOwner } from "./codeTabOpenController";
 import type { CodeDoor } from "./codeDoor";
@@ -107,19 +107,22 @@ const REPO_A = "/srv/code/kestrel";
 const REPO_B = "/srv/code/merlin";
 
 /** A settled read, reactive in the root it is asked about. */
-const level = (root: () => string): Subscription<ScopedCodePaths> =>
-  Object.assign(() => ({ repoRoot: root(), paths: ["out/", "readme.md"] }), {
-    pending: () => false,
-    error: () => undefined,
-    complete: () => false,
+const level =
+  (root: () => string): Accessor<QueryReading<ScopedCodePaths>> =>
+  () => ({
+    value: { repoRoot: root(), paths: ["out/", "readme.md"] },
+    pending: false,
+    error: undefined,
+    complete: false,
   });
 
-const idle = <T,>(): Subscription<T> =>
-  Object.assign(() => undefined, {
-    pending: () => false,
-    error: () => undefined,
-    complete: () => false,
-  });
+const IDLE: QueryReading<never> = {
+  value: undefined,
+  pending: false,
+  error: undefined,
+  complete: false,
+};
+const idle = (): Accessor<QueryReading<never>> => () => IDLE;
 
 const place = (): CodeViewState => {
   const [codeMode, setCodeMode] = createSignal<CodeTabView>("browse");

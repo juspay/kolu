@@ -15,6 +15,7 @@ import {
   foldFailureRuns,
   foldNoticeRuns,
   foldToolRuns,
+  keepItems,
   type TranscriptItem,
   transcriptText,
 } from "./transcript";
@@ -658,6 +659,162 @@ describe("foldFailureRuns", () => {
       // One line, the first reason whole — the address an agent can read.
       'ReadMcpResourceTool ×3: unknown resource "surface://collections/terminals/remote:gossamer/9ab1c0de-1111-4111-8111-111111111111" +2 more',
     ]);
+  });
+});
+
+describe("keepItems", () => {
+  const SINCE = "2026-01-01T00:00:00.000Z";
+  const base = (id: string, seq: number) => ({ id, seq, since: SINCE });
+  const user = (id: string, seq: number): ConductorRow => ({
+    ...base(id, seq),
+    kind: "user",
+    text: "status?",
+    attachments: [],
+  });
+  const notice = (id: string, seq: number, text: string): ConductorRow => ({
+    ...base(id, seq),
+    kind: "notice",
+    text,
+  });
+  const call = (
+    id: string,
+    seq: number,
+    status: "completed" | "in_progress",
+  ): ConductorRow =>
+    ({
+      ...base(id, seq),
+      kind: "tool",
+      text: id,
+      status,
+    }) as unknown as ConductorRow;
+  const failed = (id: string, seq: number, progress: string): ConductorRow =>
+    ({
+      ...base(id, seq),
+      kind: "tool",
+      text: "screen_text",
+      status: "failed",
+      tool: "screen_text",
+      progress,
+    }) as unknown as ConductorRow;
+  const folded = (rows: readonly ConductorRow[]) =>
+    foldFailureRuns(foldToolRuns(foldNoticeRuns(rows)));
+
+  /** A conversation with one of everything the folds make: a fold of two
+   *  settled calls beside one still running, a notice said twice, the same
+   *  failure twice, and a reply at the end. */
+  const rows: readonly ConductorRow[] = [
+    user("u1", 1),
+    call("t1", 2, "completed"),
+    call("t2", 3, "completed"),
+    call("t3", 4, "in_progress"),
+    notice("n1", 5, "the agent exited"),
+    notice("n2", 6, "the agent exited"),
+    failed("f1", 7, "boom"),
+    failed("f2", 8, "boom"),
+    agentRow("a1", 9, "The answer"),
+  ];
+  const previous = folded(rows);
+  const kinds = (items: readonly TranscriptItem[]) =>
+    items.map((item) => `${item.kind}:${item.key}`);
+  /** The places where `kept` holds another object than `previous` does. */
+  const changedAt = (kept: readonly TranscriptItem[]): number[] =>
+    kept.flatMap((item, at) => (item === previous[at] ? [] : [at]));
+
+  it("is the conversation this file thinks it is", () => {
+    expect(kinds(previous)).toEqual([
+      "entry:u1",
+      "fold:fold:u1",
+      "entry:t3",
+      "entry:n1",
+      "failures:failures:f1",
+      "entry:a1",
+    ]);
+  });
+
+  it("answers the previous list itself when the frame changed nothing", () => {
+    const next = folded([...rows]);
+    // The folds built every item again.
+    expect(next.every((item, at) => item !== previous[at])).toBe(true);
+    expect(keepItems(previous, next)).toBe(previous);
+  });
+
+  it("keeps every item but the reply a chunk landed in", () => {
+    const grown = agentRow("a1", 9, "The answer, a word longer");
+    const kept = keepItems(previous, folded(rows.with(8, grown)));
+    expect(kept).not.toBe(previous);
+    expect(changedAt(kept)).toEqual([5]);
+    const reply = kept[5];
+    expect(reply?.kind === "entry" && reply.entry.row).toBe(grown);
+  });
+
+  it("hands on the fold a call settled into, and the rows it now holds", () => {
+    const settled = call("t3", 4, "completed");
+    const kept = keepItems(previous, folded(rows.with(3, settled)));
+    // The running call's own entry is gone and the fold before it grew.
+    expect(kinds(kept)).toEqual([
+      "entry:u1",
+      "fold:fold:u1",
+      "entry:n1",
+      "failures:failures:f1",
+      "entry:a1",
+    ]);
+    const fold = kept[1];
+    expect(fold).not.toBe(previous[1]);
+    expect(fold?.kind === "fold" && fold.rows.map((row) => row.id)).toEqual([
+      "t1",
+      "t2",
+      "t3",
+    ]);
+    // Everything else is the object it was, wherever it now sits.
+    expect(kept[0]).toBe(previous[0]);
+    expect(kept.slice(2)).toEqual(previous.slice(3));
+    expect(kept.slice(2).every((item, at) => item === previous[at + 3])).toBe(
+      true,
+    );
+  });
+
+  it("hands on a notice run that was said once more", () => {
+    const again = [
+      ...rows.slice(0, 6),
+      notice("n3", 6.5, "the agent exited"),
+      ...rows.slice(6),
+    ];
+    const kept = keepItems(previous, folded(again));
+    // Same key, same first row, another count: it does not say the same.
+    expect(changedAt(kept)).toEqual([3]);
+    const run = kept[3];
+    expect(run?.kind === "entry" && run.entry.repeat).toBe(3);
+  });
+
+  it("hands on a failure run that another failure joined, or whose row was replaced", () => {
+    const joined = [
+      ...rows.slice(0, 8),
+      failed("f3", 8.5, "boom"),
+      ...rows.slice(8),
+    ];
+    expect(changedAt(keepItems(previous, folded(joined)))).toEqual([4]);
+    const replaced = rows.with(7, failed("f2", 8, "boom"));
+    expect(changedAt(keepItems(previous, folded(replaced)))).toEqual([4]);
+  });
+
+  it("keeps by key, not by place: a row added above moves the rest and changes none of them", () => {
+    const above = [notice("n0", 0, "connected"), ...rows];
+    const kept = keepItems(previous, folded(above));
+    expect(kept).toHaveLength(previous.length + 1);
+    expect(kept.slice(1).every((item, at) => item === previous[at])).toBe(true);
+  });
+
+  it("answers a shorter list, not the previous one, when the last item left", () => {
+    const kept = keepItems(previous, folded(rows.slice(0, 8)));
+    expect(kept).not.toBe(previous);
+    expect(kept).toHaveLength(previous.length - 1);
+    expect(kept.every((item, at) => item === previous[at])).toBe(true);
+  });
+
+  it("keeps nothing from an empty list, and answers it for nothing", () => {
+    const empty: readonly TranscriptItem[] = [];
+    expect(keepItems(empty, previous)).toEqual(previous);
+    expect(keepItems(empty, [])).toBe(empty);
   });
 });
 

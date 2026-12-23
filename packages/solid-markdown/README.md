@@ -5,6 +5,13 @@ three stages: `marked` in GFM mode parses to raw HTML (`src/render.ts`),
 DOMPurify sanitizes it (`src/sanitize.ts`), and the `Markdown` component mounts
 the result in a `.kolu-md` container.
 
+The component runs the pipeline unit by unit. A unit is a top-level block of
+the document (`renderMarkdownUnits`), kept by its raw HTML. A unit whose raw
+HTML did not change is not sanitized again and keeps its DOM nodes, so a
+piece of a streaming answer rewrites the paragraph it lands in and nothing
+else. No element is added per unit: the container's children are the blocks
+themselves.
+
 Finished ` ```mermaid ` blocks take a side path. `render.ts` lists them
 (`mermaidSources`), `src/diagram.ts` draws each distinct source once, in a
 hidden sandboxed iframe built for that one block and removed when it answers
@@ -15,7 +22,7 @@ for a `<figure>` holding a light and a dark `<img>`.
 | Entry | What it holds |
 | --- | --- |
 | `.` | `Markdown`, `MarkdownVariant`, `bindMarkdownLinks`, `decorateInlineCode`, `InlineCodeAction`, `resolveWikilink`, `WikilinkResolution`. |
-| `./render` | `renderMarkdownToRawHtml`, `splitFrontMatter`, `mermaidSources`, `DIAGRAM_LANG`, `RenderOptions`. Output is untrusted HTML. |
+| `./render` | `renderMarkdownUnits` (the HTML, cut into the units `<Markdown>` draws a document by), `renderMarkdownToRawHtml` (the same HTML whole: the reference the units are tested against, which nothing in the product calls), `splitFrontMatter`, `mermaidSources`, `DIAGRAM_LANG`, `RenderOptions`. Output is untrusted HTML. |
 | `./url-policy` | `safeHref`, `isLoadableImage`, and a re-export of `hasOwnScheme`. |
 | `./markdown.css` | The stylesheet, scoped to `.kolu-md`. |
 
@@ -49,21 +56,35 @@ Each one unwired leaves that link kind inert, never navigating the app origin.
 delimiter row is not complete is held back, so it appears as a table rather
 than as raw pipes or a heading first. A block variant only.
 
-`onRendered` is called after every write of rendered HTML, including a
-re-render with unchanged text when a diagram lands. It is where a host
-re-applies its own passes over the rendered DOM.
+`onRendered` is called once per update in which any unit's DOM was written,
+including a re-render with unchanged text when a diagram lands. It is where a
+host re-applies its own passes over the rendered DOM. A write replaces the
+nodes of the units that changed and leaves the rest, so a host's pass must be
+one that can run again over nodes it has already visited.
 
 `inlineCode` makes inline code a host can act on pressable. The host answers
 for one span's exact text (`action`: a name for the press and whether it is
 open now, or `undefined`), and a span it answers for becomes a `<button>`
 around the same `<code>`, with that name as its `aria-label`. `onPress` gets
 the text and the button. kolu's Conductor uses it to open a file it names.
+`action` is asked per unit: about a unit's spans when the unit is first drawn,
+and again only when an answer it gave for one of them changes.
 
 ## What not to break
 
 - Raw HTML from `./render` must pass through `sanitizeHtml` before it reaches
   the DOM. Keeping the parse layer DOM-free is what lets it be tested in plain
   Node, where DOMPurify and `window` are absent.
+- `renderMarkdownUnits` joined is `renderMarkdownToRawHtml`, and its units
+  sanitized one at a time and joined are that output sanitized whole.
+  `units.testlib.ts` holds every text the render and sanitize tests render to
+  both, cut at every line end, under each variant's options. A body that
+  holds raw HTML, where raw HTML is admitted, is one unit: a tag can open in
+  one block and close in another.
+- A pass that only reads a text's structure (`mermaidSources`, the check for
+  a table still arriving) lexes on a parser of its own, never on one that
+  renders. The footnote plugin counts references on the parser it is given
+  and returns to zero only when one is rendered.
 - Link and image policy live in the sanitize pass only. Markdown-minted tags and
   inline HTML tags converge there, so one decision covers both.
 - `rawHtml` is decided at the token level, not by the tag allowlist. A compact
@@ -100,6 +121,9 @@ the text and the button. kolu's Conductor uses it to open a file it names.
 - `LIMITATIONS.md` lists what the renderer does not support, such as maths and
   emoji shortcodes. Keep it in step when you add or drop a feature.
 
-Tests sit beside each stage: `render.test.ts`, `sanitize.test.ts`,
-`diagram.test.ts`, `url-policy.test.ts`, `wikilink.test.ts`,
-`highlight.test.ts` and `inlineCode.test.ts`.
+Tests sit beside each stage: `render.test.ts`, `units.test.ts`,
+`sanitize.test.ts`, `diagram.test.ts`, `url-policy.test.ts`,
+`wikilink.test.ts`, `highlight.test.ts` and `inlineCode.test.ts` are pure.
+`Markdown.units.test.tsx` mounts the component, sanitizer included, and asks
+which DOM node each block is. Every file runs under jsdom, which DOMPurify
+supports.

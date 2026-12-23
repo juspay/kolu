@@ -14,12 +14,17 @@
 
 import * as assert from "node:assert";
 import { Then, When } from "@cucumber/cucumber";
+import {
+  lookInPalette,
+  PALETTE_SELECTOR,
+  scanPalette,
+} from "../support/paletteList.ts";
+import { pollFor } from "../support/poll.ts";
 import { type KoluWorld, MOD_KEY, POLL_TIMEOUT } from "../support/world.ts";
 
 const DOCK_SELECTOR = '[data-testid="dock"]';
 const DOCK_ROW_SELECTOR = '[data-testid="dock-row"]';
 const DOCK_SEARCH_SELECTOR = '[data-testid="dock-search"]';
-const PALETTE_SELECTOR = '[data-testid="command-palette"]';
 const PALETTE_INPUT_SELECTOR = `${PALETTE_SELECTOR} input`;
 /** Terminal rows in the unified switcher (root or scoped). */
 const CARD_SELECTOR = `${PALETTE_SELECTOR} [role="option"][data-palette-kind="terminal"]`;
@@ -205,18 +210,20 @@ When(
 Then(
   "the workspace switcher should show {int} card(s)",
   async function (this: KoluWorld, expected: number) {
-    const cards = this.page.locator(CARD_SELECTOR);
-    if (expected > 0) {
-      await cards
-        .nth(expected - 1)
-        .waitFor({ state: "visible", timeout: POLL_TIMEOUT });
-    }
-    await this.page.waitForFunction(
-      ({ selector, count }) =>
-        document.querySelectorAll(selector).length === count,
-      { selector: CARD_SELECTOR, count: expected },
-      { timeout: POLL_TIMEOUT },
-    );
+    // Counted over the whole list: the cards in the DOM are only the ones
+    // near the view (`support/paletteList.ts`).
+    await pollFor({
+      observe: async () =>
+        (await scanPalette(this)).filter(
+          (entry) => entry.rowKind === "terminal",
+        ).length,
+      isDone: (count) => count === expected,
+      timeoutMs: POLL_TIMEOUT,
+      onTimeout: (last, elapsedMs) =>
+        new Error(
+          `Expected ${expected} workspace switcher card(s) after ${elapsedMs}ms, got ${last}`,
+        ),
+    });
   },
 );
 
@@ -263,22 +270,24 @@ const HOST_HEADER_SELECTOR = `${PALETTE_SELECTOR} [data-testid="palette-host-hea
 Then(
   "the palette host header {string} should be visible",
   async function (this: KoluWorld, hostName: string) {
-    const header = this.page.locator(HOST_HEADER_SELECTOR, {
-      hasText: hostName,
-    });
-    await header.first().waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    await lookInPalette(
+      this,
+      this.page.locator(HOST_HEADER_SELECTOR, { hasText: hostName }),
+      `host header "${hostName}"`,
+      async () => {},
+    );
   },
 );
 
 Then(
   "the palette host header {string} should show at least {int} terminal(s)",
   async function (this: KoluWorld, hostName: string, min: number) {
-    const header = this.page
-      .locator(HOST_HEADER_SELECTOR)
-      .filter({ hasText: hostName })
-      .first();
-    await header.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
-    const countAttr = await header.getAttribute("data-count");
+    const countAttr = await lookInPalette(
+      this,
+      this.page.locator(HOST_HEADER_SELECTOR).filter({ hasText: hostName }),
+      `host header "${hostName}"`,
+      (header) => header.getAttribute("data-count"),
+    );
     const count = Number(countAttr ?? "0");
     assert.ok(
       count >= min,

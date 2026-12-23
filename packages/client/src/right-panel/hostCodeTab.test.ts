@@ -31,7 +31,14 @@ import {
 import { Effect } from "effect";
 import type { HostKey } from "kolu-common/hostKey";
 import { encodeHostKey } from "kolu-common/hostKey";
-import { createEffect, createRoot, createSignal } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createRoot,
+  createSignal,
+  flush,
+  OBSERVE,
+} from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type PulseSubscription = {
@@ -228,6 +235,10 @@ const [driveBare, setDriveBare] = createSignal(false);
 bag.termId = driveTermId;
 bag.repoRoot = driveRepo;
 bag.bare = driveBare;
+// The browse pick, driven reactively for the same reason: the leases keep the
+// shown views' picks as one value, and hear of a pick that changed.
+const [driveSelected, setDriveSelected] = createSignal<string | null>(null);
+bag.selected = driveSelected;
 
 function switchTo(host: HostKey): void {
   addHost(host);
@@ -237,7 +248,7 @@ function switchTo(host: HostKey): void {
 // The mock `getStatus` returns a deliberately minimal shape carrying an identity
 // `label` + poll count `n` (not the full `GitStatus`), so read it through this cast.
 const read = () =>
-  codeLocalStatus() as { label: string; n: number } | undefined;
+  codeLocalStatus().value as { label: string; n: number } | undefined;
 const label = () => read()?.label;
 
 const [codeShown, setCodeShown] = createSignal(true);
@@ -260,7 +271,7 @@ beforeEach(async () => {
   bag.branchFailure = null;
   bag.toastError.mockClear();
   bag.mode = () => "browse";
-  bag.selected = () => null;
+  setDriveSelected(null);
   setCodeShown(true);
   createRoot((dispose) => {
     releaseLease = dispose;
@@ -268,7 +279,7 @@ beforeEach(async () => {
   });
   // Build the lazy app-lifetime owner (a real consumer reads the facade at mount) so the
   // `scopedByEntry` reactive graph is live and reacts to `switchTo` before the first pulse.
-  void codeLocalStatus.pending();
+  void codeLocalStatus();
 });
 
 describe("hostCodeTab — per-host query ownership (padi W9)", () => {
@@ -283,7 +294,7 @@ describe("hostCodeTab — per-host query ownership (padi W9)", () => {
     // Switch AWAY to B: A pauses (value held), B builds + blanks until its pulse.
     switchTo(HOST_B);
     await settle();
-    expect(codeLocalStatus.pending()).toBe(true); // B is fresh — blank
+    expect(codeLocalStatus().pending).toBe(true); // B is fresh — blank
     pulse();
     await settle();
     expect(label()).toBe("remote:B:local"); // B loaded
@@ -292,7 +303,7 @@ describe("hostCodeTab — per-host query ownership (padi W9)", () => {
     // (not pending) — the instant switch-back — then the pulse refreshes it.
     switchTo(HOST_A);
     await settle();
-    expect(codeLocalStatus.pending()).toBe(false); // resumed from held value, no blank
+    expect(codeLocalStatus().pending).toBe(false); // resumed from held value, no blank
     expect(label()).toBe("local:local"); // A's retained value, instantly
     pulse();
     await settle();
@@ -319,7 +330,7 @@ describe("hostCodeTab — per-host query ownership (padi W9)", () => {
     // membership exit (ownership: dropped when gone).
     switchTo(HOST_A);
     await settle();
-    expect(codeLocalStatus.pending()).toBe(true); // rebuilt fresh, not resurrected
+    expect(codeLocalStatus().pending).toBe(true); // rebuilt fresh, not resurrected
   });
 
   it("retains the value across a CONSUMER unmount/remount — the app-lifetime owner (defect 1 + 2)", async () => {
@@ -363,7 +374,7 @@ describe("hostCodeTab — per-host query ownership (padi W9)", () => {
       return d;
     });
     await settle();
-    expect(codeLocalStatus.pending()).toBe(false); // retained through the unmount — no blank
+    expect(codeLocalStatus().pending).toBe(false); // retained through the unmount — no blank
     expect(label()).toBe("local:local");
     expect(seen2).toBe("local:local");
     dispose2();
@@ -391,24 +402,24 @@ describe("hostCodeTab — per-host query ownership (padi W9)", () => {
     // wiped EVERY host's state on that unmount.
     switchTo(HOST_A);
     await settle();
-    expect(codeLocalStatus.pending()).toBe(false);
+    expect(codeLocalStatus().pending).toBe(false);
     expect(label()).toBe("local:local");
   });
 
   it("a watcher pulse re-queries an unchanged preview tag and yields the same tag", async () => {
-    bag.selected = () => "report.html";
+    setDriveSelected("report.html");
     switchTo(HOST_A);
-    void codeFileContent.pending();
+    void codeFileContent();
     await settle();
 
     const input = { repoPath: "/repo", filePath: "report.html" };
     expect(liveFileInputs()).toEqual([input]);
     filePulse(input);
     await settle();
-    const before = codeFileContent();
+    const before = codeFileContent().value;
     filePulse(input);
     await settle();
-    const after = codeFileContent();
+    const after = codeFileContent().value;
 
     expect(bag.previewTagInputs).toEqual([input, input]);
     expect(before).toEqual(after);
@@ -421,10 +432,9 @@ describe("hostCodeTab — per-host query ownership (padi W9)", () => {
   });
 
   it("re-keys the file watcher when an in-preview navigation changes the selected path", async () => {
-    const [selected, setSelected] = createSignal("dist/index.html");
-    bag.selected = selected;
+    setDriveSelected("dist/index.html");
     switchTo(HOST_A);
-    void codeFileContent.pending();
+    void codeFileContent();
     await settle();
 
     const indexInput = { repoPath: "/repo", filePath: "dist/index.html" };
@@ -434,7 +444,7 @@ describe("hostCodeTab — per-host query ownership (padi W9)", () => {
     await settle();
     expect(bag.previewTagInputs).toEqual([indexInput]);
 
-    setSelected("dist/second.html");
+    setDriveSelected("dist/second.html");
     await settle();
     expect(liveFileInputs()).toEqual([secondInput]);
 
@@ -455,12 +465,12 @@ describe("hostCodeTab — per-host query ownership (padi W9)", () => {
   // query is what fixes it, and this pins that separation.
   it("flipping the show-ignored toggle leaves the main file list untouched — no blank, no re-query", async () => {
     switchTo(HOST_A);
-    void codeAllPaths.pending();
+    void codeAllPaths();
     await settle();
     pulse();
     await settle();
 
-    const settled = codeAllPaths();
+    const settled = codeAllPaths().value;
     expect(settled?.paths).toEqual(["src/app.ts"]);
     const queriesBefore = bag.counts.listAll;
     // Guard against a vacuous pass: if the mock were never reached, the
@@ -472,14 +482,14 @@ describe("hostCodeTab — per-host query ownership (padi W9)", () => {
 
     // Same value object identity is not required, but the value must never go
     // absent (a blank) and the tracked listing must not be re-fetched.
-    expect(codeAllPaths()?.paths).toEqual(["src/app.ts"]);
-    expect(codeAllPaths.pending()).toBe(false);
+    expect(codeAllPaths().value?.paths).toEqual(["src/app.ts"]);
+    expect(codeAllPaths().pending).toBe(false);
     expect(bag.counts.listAll).toBe(queriesBefore);
 
     setShowIgnoredFiles(false);
     await settle();
-    expect(codeAllPaths()?.paths).toEqual(["src/app.ts"]);
-    expect(codeAllPaths.pending()).toBe(false);
+    expect(codeAllPaths().value?.paths).toEqual(["src/app.ts"]);
+    expect(codeAllPaths().pending).toBe(false);
     expect(bag.counts.listAll).toBe(queriesBefore);
   });
 
@@ -490,11 +500,11 @@ describe("hostCodeTab — per-host query ownership (padi W9)", () => {
   // nothing about the repo must not blank the tree or re-dispatch `fs.listAll`.
   it("a pane switch inside one repo re-dispatches NOTHING and never blanks", async () => {
     switchTo(HOST_A);
-    void codeAllPaths.pending();
+    void codeAllPaths();
     await settle();
     pulse();
     await settle();
-    expect(codeAllPaths()?.paths).toEqual(["src/app.ts"]);
+    expect(codeAllPaths().value?.paths).toEqual(["src/app.ts"]);
     const reads = bag.counts.listAll;
     // Guard against a vacuous pass: if the mock were never reached, the
     // equality assertions below would compare `undefined` to `undefined`.
@@ -504,13 +514,13 @@ describe("hostCodeTab — per-host query ownership (padi W9)", () => {
     await settle();
 
     expect(bag.counts.listAll).toBe(reads); // ZERO new dispatches
-    expect(codeAllPaths.pending()).toBe(false); // never blanked
-    expect(codeAllPaths()?.paths).toEqual(["src/app.ts"]); // the value is held
+    expect(codeAllPaths().pending).toBe(false); // never blanked
+    expect(codeAllPaths().value?.paths).toEqual(["src/app.ts"]); // the value is held
   });
 
   it("a REPO change still blanks the listing and re-queries it", async () => {
     switchTo(HOST_A);
-    void codeAllPaths.pending();
+    void codeAllPaths();
     await settle();
     pulse();
     await settle();
@@ -519,50 +529,50 @@ describe("hostCodeTab — per-host query ownership (padi W9)", () => {
 
     setDriveRepo("/other-repo");
     await settle();
-    expect(codeAllPaths.pending()).toBe(true); // blanked — a genuinely new query
+    expect(codeAllPaths().pending).toBe(true); // blanked — a genuinely new query
 
     pulse();
     await settle();
     expect(bag.counts.listAll).toBeGreaterThan(reads);
-    expect(codeAllPaths()?.repoRoot).toBe("/other-repo");
+    expect(codeAllPaths().value?.repoRoot).toBe("/other-repo");
   });
 });
 
 it("pauses hidden Code queries and retains the browse snapshot through mode switches", async () => {
   const [mode, setMode] = createSignal<"browse" | "local">("browse");
   bag.mode = mode;
-  bag.selected = () => "src/app.ts";
+  setDriveSelected("src/app.ts");
   setShowIgnoredFiles(true);
   switchTo(HOST_A);
   await settle();
   pulse();
   await settle();
-  const held = codeAllPaths();
+  const held = codeAllPaths().value;
   expect(held?.paths).toEqual(["src/app.ts"]);
   const reads = bag.counts.listAll;
   const ignoredReads = bag.counts.listIgnored;
-  const content = codeFileContent();
+  const content = codeFileContent().value;
   expect(content).toBeDefined();
   setMode("local");
   await settle();
   pulse();
   await settle();
-  expect(codeAllPaths()).toBe(held);
+  expect(codeAllPaths().value).toBe(held);
   expect(bag.counts.listAll).toBe(reads);
   expect(bag.counts.listIgnored).toBe(ignoredReads);
-  expect(codeFileContent()).toBe(content);
+  expect(codeFileContent().value).toBe(content);
   setMode("browse");
   await settle();
-  expect(codeAllPaths()).toBe(held);
-  expect(codeAllPaths.pending()).toBe(false);
+  expect(codeAllPaths().value).toBe(held);
+  expect(codeAllPaths().pending).toBe(false);
   setCodeShown(false);
   await settle();
   pulse();
   await settle();
-  expect(codeAllPaths()).toBe(held);
+  expect(codeAllPaths().value).toBe(held);
   expect(bag.counts.listAll).toBe(reads);
   expect(bag.counts.listIgnored).toBe(ignoredReads);
-  expect(codeFileContent()).toBe(content);
+  expect(codeFileContent().value).toBe(content);
   setCodeShown(true);
 });
 
@@ -598,13 +608,13 @@ describe("a folder git cannot list (a bare repository's)", () => {
     setDriveBare(true);
     setShowIgnoredFiles(true);
     switchTo(HOST_A);
-    void codeDiskRootLevel.pending();
-    void codeAllPaths.pending();
+    void codeDiskRootLevel();
+    void codeAllPaths();
     await settle();
     pulse();
     await settle();
 
-    expect(codeDiskRootLevel()).toEqual({
+    expect(codeDiskRootLevel().value).toEqual({
       repoRoot: "/repo",
       paths: [".git/", ".worktrees/", "notes.md"],
     });
@@ -623,20 +633,85 @@ describe("a folder git cannot list (a bare repository's)", () => {
     setDriveTermId("t2");
     await settle();
     expect(bag.listDirectoryInputs.length).toBe(reads);
-    expect(codeDiskRootLevel.pending()).toBe(false);
+    expect(codeDiskRootLevel().pending).toBe(false);
     setShowIgnoredFiles(false);
   });
 
   it("a checkout never reads its root from disk", async () => {
     switchTo(HOST_A);
-    void codeDiskRootLevel.pending();
-    void codeAllPaths.pending();
+    void codeDiskRootLevel();
+    void codeAllPaths();
     await settle();
     pulse();
     await settle();
-    expect(codeAllPaths()?.paths).toEqual(["src/app.ts"]);
+    expect(codeAllPaths().value?.paths).toEqual(["src/app.ts"]);
     expect(bag.listDirectoryInputs).toEqual([]);
   });
+});
+
+/** How wide a named scope stood after its last run, and how often it has
+ *  re-run — `depCount` off the engine's own records, the count of
+ *  SUBSCRIPTIONS Solid's wide-scope check judges. */
+const widthOf = new Map<string, number>();
+const rerunsOf = new Map<string, number>();
+if (OBSERVE === undefined)
+  throw new Error("this file needs Solid's development build");
+OBSERVE.records.subscribe("create", (event) => {
+  widthOf.set(event.nodeName, event.depCount);
+});
+OBSERVE.records.subscribe("rerun", (event) => {
+  widthOf.set(event.nodeName, event.depCount);
+  rerunsOf.set(event.nodeName, (rerunsOf.get(event.nodeName) ?? 0) + 1);
+});
+
+// A WINDOW IS ONE VALUE. A reader needs what a window answers and whether it
+// has answered. Asked for as two functions, each would walk the active set
+// and then the query in the reader's scope: Solid counts subscriptions, so
+// once another reader has subscribed in between, the next run leaves the
+// reader holding each of them twice.
+it("is one subscription to a reader of a window's value and its readiness", async () => {
+  switchTo(HOST_A);
+  await settle();
+  pulse();
+  await settle();
+
+  let seen: { paths: readonly string[] | undefined; pending: boolean } = {
+    paths: undefined,
+    pending: true,
+  };
+  const letGo = createRoot((dispose) => {
+    const probe = createMemo(
+      () => {
+        const listing = codeAllPaths();
+        return { paths: listing.value?.paths, pending: listing.pending };
+      },
+      { name: "windowProbe" },
+    );
+    createEffect(probe, (read) => {
+      seen = read;
+    });
+    // Another reader of the same window, subscribing after the probe did.
+    createEffect(codeAllPaths, () => {});
+    return dispose;
+  });
+  try {
+    flush();
+    expect(seen).toEqual({ paths: ["src/app.ts"], pending: false });
+
+    // A real change: the pane moves to another repository, so the window is
+    // blank and pending again, and the probe re-runs.
+    const runsBefore = rerunsOf.get("windowProbe") ?? 0;
+    setDriveRepo("/other-repo");
+    await settle();
+    flush();
+    expect(seen).toEqual({ paths: undefined, pending: true });
+    expect({
+      reruns: (rerunsOf.get("windowProbe") ?? 0) - runsBefore,
+      width: widthOf.get("windowProbe"),
+    }).toEqual({ reruns: 1, width: 1 });
+  } finally {
+    letGo();
+  }
 });
 
 describe("a Branch comparison whose base branch was never fetched", () => {
@@ -647,20 +722,20 @@ describe("a Branch comparison whose base branch was never fetched", () => {
     bag.branchFailure = new WorktreeBaseBranchMissing({ detail: sentence });
     bag.mode = () => "branch";
     switchTo(HOST_A);
-    void codeActiveStatus.pending();
+    void codeActiveStatus();
     await settle();
     pulse();
     await settle();
 
-    expect(codeActiveStatus.error()?.message).toBe(sentence);
-    expect(codeActiveStatus.pending()).toBe(false);
+    expect(codeActiveStatus().error?.message).toBe(sentence);
+    expect(codeActiveStatus().pending).toBe(false);
     expect(bag.toastError).not.toHaveBeenCalled();
   });
 
   it("any other branch failure still toasts", async () => {
     bag.branchFailure = new GitFailed({ detail: "fatal: bad object" });
     switchTo(HOST_A);
-    void codeActiveStatus.pending();
+    void codeActiveStatus();
     await settle();
     pulse();
     await settle();

@@ -7,7 +7,7 @@ import { Effect } from "effect";
 import { ConductorRefused } from "kolu-common/conductorErrors";
 import type { WorkCodeView } from "kolu-common/works";
 import type { WorkId } from "kolu-work";
-import { createEffect, createRoot, flush } from "solid-js";
+import { createEffect, createMemo, createRoot, flush, OBSERVE } from "solid-js";
 import type { CodeViewState } from "../code-view/codeViewState";
 import { takeSolidDiagnostics } from "@kolu/solid-test-setup/setup";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -89,7 +89,63 @@ afterEach(() => {
   for (const dispose of letGo.splice(0)) dispose();
 });
 
+/** How wide a named scope stood after its last run — `depCount` off the
+ *  engine's own records, the count of SUBSCRIPTIONS it holds. */
+const widthOf = new Map<string, number>();
+if (OBSERVE === undefined)
+  throw new Error("this file needs Solid's development build");
+for (const record of ["create", "rerun"] as const)
+  OBSERVE.records.subscribe(record, (event) => {
+    widthOf.set(event.nodeName, event.depCount);
+  });
+
 describe("a work's Code view in the browser", () => {
+  // THE WORK'S PICK IN ONE MODE IS ONE SOURCE TO WHOEVER READS IT, as the
+  // Right panel's is for a pane: worked out in the reader's scope, every ask
+  // walked this browser's views, the served view and the selection map there.
+  it("costs a reader of one mode's pick one subscription however often it asks", async () => {
+    const state = stateFor("w-width" as WorkId);
+    let seen: string | null | undefined;
+    const dispose = createRoot((letGoProbe) => {
+      const probe = createMemo(
+        () => {
+          state.selectedFile("browse");
+          state.selectedFile("browse");
+          return state.selectedFile("browse");
+        },
+        { name: "workPickProbe" },
+      );
+      createEffect(probe, (pick) => {
+        seen = pick;
+      });
+      // Another reader of the same pick, subscribing after the probe did.
+      createEffect(
+        () => state.selectedFile("browse"),
+        () => {},
+      );
+      return letGoProbe;
+    });
+    try {
+      flush();
+      expect(widthOf.get("workPickProbe")).toBe(1);
+      expect(seen).toBeNull();
+
+      // The pick moves, twice: the probe follows and is no wider.
+      state.planSelectedFile("browse", "notes.md")();
+      flush();
+      expect(seen).toBe("notes.md");
+      state.planSelectedFile("browse", "plan.md")();
+      flush();
+      expect(seen).toBe("plan.md");
+      expect(widthOf.get("workPickProbe")).toBe(1);
+      expect(takeSolidDiagnostics()).toEqual([]);
+    } finally {
+      dispose();
+      // The two reports ride a tick behind their writes: let them land here.
+      await settle();
+    }
+  });
+
   it("moves at once, then reports the whole view", async () => {
     const state = stateFor("w-moves" as WorkId);
     h.shown = () => state.selectedFile("browse");

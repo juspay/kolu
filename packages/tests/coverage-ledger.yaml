@@ -6054,7 +6054,7 @@ retirements:
     defectSurface: [command-palette]
     destinationLayer: L5
     replacements: []
-    survivorRevisionIds: [revision-3cdcfa5cd14506697bf8]
+    survivorRevisionIds: [revision-18246fb5f48c39dd94a3]
     sameCodePathEvidence:
       file: packages/tests/features/recompute.feature
       symbol: "Scenario: Palette"
@@ -6111,3 +6111,29 @@ retirements:
       file: packages/tests/features/command-palette.feature
       symbol: "Scenario: A shut palette keeps its list's size and scroll position"
       test: "The same watcher and the same while-shut step, unchanged. The list is now shut at its far end (Shift+Tab to the last row) instead of after its first few pixels of scroll, so that reopening has to move it; the last step then asserts that the list is no longer where it was shut and that the watcher heard where it went, where it used to pass on a position heard before the shut."
+  - id: revise-3cdcfa5cd14506697bf8
+    revisionId: revision-3cdcfa5cd14506697bf8
+    action: revised
+    status: landed
+    promise: Palette
+    defectSurface: [command-palette]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-18246fb5f48c39dd94a3]
+    sameCodePathEvidence:
+      file: packages/tests/features/recompute.feature
+      symbol: "Scenario: Palette"
+      test: "The same act, every step kept: open the palette, type t, e, r, m one key a step, Escape. Four steps are added after it: the palette is opened a second time in the same page and shut again, so the tally records an open that is not the page's first."
+  - id: revise-d4daa7a0ea50e6841927
+    revisionId: revision-d4daa7a0ea50e6841927
+    action: revised
+    status: landed
+    promise: Fetching the missing base branch clears the Branch view's error
+    defectSurface: [code-tab, user-journey]
+    destinationLayer: L5
+    replacements: []
+    survivorRevisionIds: [revision-19ac1505b94bd3c791f7]
+    sameCodePathEvidence:
+      file: packages/tests/features/code-tab.feature
+      symbol: "Scenario: Fetching the missing base branch clears the Branch view's error"
+      test: "The same journey and the same ending: the Branch view shows the missing-base error, `git fetch origin` runs in the terminal, and the changed file is listed with no error and no click. The two-second pause and its re-check are gone. The arrangement that was one typed line is now one write a step, each seen on screen before the next: the file is listed in the Local view, the commit takes it off that list, and the remote added brings the error up in the Branch view."

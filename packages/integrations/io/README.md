@@ -27,7 +27,7 @@ No `kolu-*` dependency except `@kolu/log` and the baked `osfacts-client`, so any
 
 ## Do not break
 
-The module constants here are not caller knobs: `DIR_FILENAME_POLL_MS`, `COALESCE_DEBOUNCE_MS`, `COALESCE_MAX_WAIT_MS` and `DEFAULT_APPEND_POLL_MS` are one bound for every watch site. `./types` must stay node-free, and absence must stay uncached.
+The module constants here are not caller knobs: `DIR_FILENAME_POLL_MS`, `COALESCE_DEBOUNCE_MS`, `COALESCE_MAX_WAIT_MS` and `DEFAULT_APPEND_POLL_MS` are one bound for every watch site. They are exported to be read, as a test that waits out the stat interval does, never to be passed back in. `./types` must stay node-free, and absence must stay uncached.
 
 A watch's asker is required, with no default: a watcher row that cannot name who asked is the gap diagnostics exist to close. The child meter is installed once per process and its unit test starts a real child, so a Node release that moves the spawn seam fails the build. A new `execFileSync` / `spawnSync` site must go through `meterSyncChild`, since the seam does not see it.
 
