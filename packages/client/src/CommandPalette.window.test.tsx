@@ -223,19 +223,38 @@ it("starts from the top again when the palette is shut and reopened", () => {
   const { setOpen } = openAndType();
   press("ArrowDown", 100);
   expect(optionAt(1)).toBeNull();
-  // Shut: the content loses its box, and its scroll position with it.
+  const shutAt = scroller.scrollTop;
+  expect(shutAt).toBeGreaterThan(0);
+  // Shut: the list keeps its box, so it stays where it was scrolled to and
+  // nothing is reported.
   setOpen(false);
   flush();
-  scroller.scrollTop = 0;
-  layout.setSize(scroller, { width: 0, height: 0 });
-  layout.deliver([scroller]);
-  flush();
+  expect(scroller.scrollTop).toBe(shutAt);
+  // Reopened, the highlight is back on the first row, which is above the
+  // view: bringing it into view is what moves the list.
   setOpen(true);
   flush();
-  layOutPaletteList(layout, LIST_HEIGHT_PX);
+  expect(scroller.scrollTop).toBeLessThan(shutAt);
+  // The browser reports that move, and the rows at the top are built.
+  deliverPaletteScroll(scroller);
   expect(optionAt(1)?.getAttribute("data-palette-name")).toBe(commandName(0));
   expect(selectedPosition()).toBe("1");
   expect(drained()).toEqual(CLOSE_MEASURED);
+});
+
+it("keeps the highlighted row built while a window too short squeezes the list to nothing", () => {
+  openAndType();
+  press("ArrowDown", 12);
+  expect(selectedPosition()).toBe("13");
+  // The window is made too short to show any of the list.
+  layout.setSize(scroller, { width: 640, height: 0 });
+  layout.deliver([scroller]);
+  flush();
+  expect(selectedPosition()).toBe("13");
+  // The highlight is still followed: each row it reaches is built.
+  press("ArrowDown", 30);
+  expect(selectedPosition()).toBe("43");
+  expect(drained()).toEqual([]);
 });
 
 it("runs the command of a built row that is clicked", () => {

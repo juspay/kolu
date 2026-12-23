@@ -104,10 +104,14 @@ export function createPaletteWindow<T>(input: {
   /** For `PaletteWindowEntry`, which wraps each built entry. */
   readonly entries: PaletteWindowEntries;
 } {
-  // THE VIEW'S HEIGHT is the scroll container's, as last laid out. A
-  // container that is not laid out (the palette is shut) reports no height,
-  // and the last one stands: reopening runs the window once, on the height
-  // the list had.
+  // THE VIEW'S HEIGHT is the scroll container's, as the browser reports it.
+  // The palette's dialog keeps its layout while it is shut
+  // (`ui/ModalDialog.tsx`), so shutting it reports nothing and reopening runs
+  // the window on the height the list has.
+  //
+  // A REPORT OF NO HEIGHT IS NOT TAKEN. A window too short to show any of the
+  // list squeezes the container to nothing; the last height stands, so the
+  // highlighted row is still built and followed there.
   //
   // ZERO UNTIL THE FIRST LAYOUT, so the first open of a page builds the
   // entries past the edge alone and the rest when the height arrives, before
@@ -126,11 +130,9 @@ export function createPaletteWindow<T>(input: {
     let changed = false;
     for (const record of records) {
       const key = keyOf.get(record.target)?.();
-      // An entry with no box (the palette is shut) reports no height.
       const height =
         record.borderBoxSize[0]?.blockSize ?? record.contentRect.height;
-      if (key === undefined || height === 0 || heights.get(key) === height)
-        continue;
+      if (key === undefined || heights.get(key) === height) continue;
       heights.set(key, height);
       changed = true;
     }
@@ -163,43 +165,13 @@ export function createPaletteWindow<T>(input: {
   });
 
   // WHERE THE VIEW IS. The library keeps the position to itself and learns
-  // it from a `scroll` listener. A real scroll goes to that listener as it
-  // is (below).
-  //
-  // `readPosition` IS A WAY ROUND A DEFECT IN THE LIBRARY, NOT A SEAM OF IT.
-  // An element's position can change with no `scroll` event (the box-change
-  // case below), and `@solid-primitives/virtual` has no input for "the
-  // container is at this position": it documents the function it hands back
-  // as its container's scroll handler and promises nothing about what that
-  // reads. So this stands in for the missing input. It hands the handler an
-  // object that is NOT an event, with the container as its `target`, and it
-  // works because of what the handler happens to read today
-  // (`event.target.scrollTop`, version 1.1.2). The cast is there because the
-  // object is not an `Event`.
-  //
-  // THE PIN: `CommandPalette.window.test.tsx`, "starts from the top again
-  // when the palette is shut and reopened". It fails with this call taken
-  // out, and it fails the day the library's handler reads anything else.
-  //
-  // WHERE THE FIX BELONGS: in the library. Either it reads its container's
-  // position again when the container's box comes back, or it offers a
-  // documented way to be handed one. When it does, this function goes.
-  //
-  // Nothing is dispatched: a dispatched `scroll` would tell every listener
-  // on the container of a scroll that did not happen.
-  const readPosition = (el: HTMLElement): void => {
-    const from: Pick<Event, "target"> = { target: el };
-    tell(from as Event);
-  };
+  // it from the `scroll` handler it hands back, so it is right for as long as
+  // every move of the container is a scroll the browser reports. That holds
+  // here: the container keeps its box and its position while the palette is
+  // shut (`ui/ModalDialog.tsx`), and it stays where it is in the document.
   createEventListener(input.scroller, "scroll", tell, { passive: true });
-  // A BOX THAT CHANGES IS ASKED WHERE IT IS. A container that loses its box
-  // loses its scroll position too, with no `scroll` event, and a browser may
-  // or may not give the position back when the box returns. So each time the
-  // box changes the position is read again, and the window never works from
-  // one the element no longer has.
-  createResizeObserver(input.scroller, (rect, el) => {
+  createResizeObserver(input.scroller, (rect) => {
     if (rect.height > 0) setViewHeight(rect.height);
-    readPosition(el);
   });
 
   // The library's state accessor is a plain function that slices the list on
