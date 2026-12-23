@@ -7,17 +7,22 @@
  * component is the only place that writes `content-visibility`, and it pairs
  * it with `inert` and never with `aria-hidden`.
  *
- * The lines it replaces were written by hand at nine places, and the copies
- * had drifted: some set `aria-hidden` (which the browser refuses on an
- * ancestor of the focused element, with a console warning), some did not;
- * one spelled the stacking differently from the other three. A tenth copy
- * type-checks, lints clean and looks right on screen, so nothing but a scan
- * would stop it.
+ * **Why a scan.** A hand-written copy of those lines is a second owner of the
+ * same decision, free to make it differently: to hide with no `inert`, so a
+ * hidden layer's own box still takes the press meant for what is under it;
+ * to add `aria-hidden`, which the browser refuses on an ancestor of the
+ * focused element with a console warning; to hide from a stylesheet, where
+ * nobody reading the call site sees it. Each of those type-checks, lints
+ * clean and looks right on screen. Nothing but reading the source finds it.
  *
  * **What is a hit.** `content-visibility` or `contentVisibility` anywhere
- * outside a comment, in a non-test TypeScript source or a stylesheet under a
- * package's `src`, outside `packages/solid-retained`. String literals are
- * read, not blanked: a style key IS a string literal
+ * outside a comment, outside `packages/solid-retained`, in either of:
+ * - a non-test TypeScript source under a package's `src`;
+ * - a stylesheet anywhere in a package. A stylesheet need not sit under
+ *   `src` to be the app's: the client imports `packages/theme/theme.css`,
+ *   which sits at its package's root.
+ *
+ * String literals are read, not blanked: a style key IS a string literal
  * (`"content-visibility": …`), and so is a `setProperty` name, an arbitrary
  * Tailwind class and an inline style string.
  *
@@ -27,7 +32,9 @@
  *
  * **Residual risk.** A string that only talks about the property (an error
  * message, say) is a hit too; say it in a comment instead. A name built at
- * run time (`"content-" + "visibility"`) is not seen.
+ * run time (`"content-" + "visibility"`) is not seen. And
+ * `content-visibility: auto` is a hit too, though it hides nothing: the scan
+ * reads the property, not its value. There is none in the tree today.
  */
 
 import { blankComments } from "./runEdges";
@@ -44,12 +51,13 @@ const PROPERTY = /content-visibility|contentVisibility/g;
 /** The package that owns the property. */
 const OWNER = "packages/solid-retained/";
 
-/** Whether a repo-relative path is a package source the law reads. */
+/** Whether a repo-relative path is one the law reads: a package's stylesheet
+ *  wherever it sits, or a TypeScript source under its `src`. */
 export function isRetainedHidingScope(file: string): boolean {
   return (
     file.startsWith("packages/") &&
-    file.includes("/src/") &&
-    !file.startsWith(OWNER)
+    !file.startsWith(OWNER) &&
+    (file.endsWith(".css") || file.includes("/src/"))
   );
 }
 
@@ -68,7 +76,7 @@ export function findRetainedHidingHits(source: string): RetainedHidingHit[] {
   return hits;
 }
 
-/** Scan every package source and stylesheet outside the owner. */
+/** Scan every package's sources and stylesheets, the owner's excepted. */
 export function collectRetainedHidingHits(
   repoRoot: string,
 ): RetainedHidingHit[] {

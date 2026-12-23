@@ -1,8 +1,9 @@
 /**
  * The retained-hiding law's own gate, both directions: a hand-written copy of
  * the hiding lines must fail in each spelling a style can take, and a comment
- * that explains why a view is kept must pass. The copy fixture is the text
- * the nine call sites carried before they were folded into `RetainedHost`.
+ * that explains why a view is kept must pass. The copy fixture is what a
+ * call site writes when it hides a kept view itself instead of drawing it in
+ * `RetainedHost`.
  */
 
 import assert from "node:assert/strict";
@@ -62,6 +63,16 @@ test("passes a comment that says why a view is kept", () => {
     ].join("\n"),
   );
   assert.deepEqual(found, []);
+});
+
+test("reads a package's stylesheet wherever it sits", () => {
+  // The client imports this one, and it is not under a `src`.
+  assert.equal(isRetainedHidingScope("packages/theme/theme.css"), true);
+  assert.equal(isRetainedHidingScope("packages/client/src/index.css"), true);
+  assert.equal(
+    isRetainedHidingScope("packages/solid-retained/src/all.css"),
+    false,
+  );
 });
 
 test("reads package sources, and leaves the owner alone", () => {
