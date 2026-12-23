@@ -14884,6 +14884,18 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "c8143e1d810b26e94f1e6bb1d8dd087ccf522a8a"
+    },
+    {
+      "revisionId": "revision-0ba2b40fdf4f8f542455",
+      "scenarioKey": "scenario-1432634cf7e8d38a6d5a",
+      "feature": "features/printed-url.feature",
+      "scenario": "A hyperlink at column 0 is clickable at 1280px with the cards dock expanded",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "f65f3666be91d884c64dcfd6182fd4e53743fdf143dd00fb297f7fc6be222637",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "ced4f00c92b7a72ee953023c99ea53b8fe8be2b4"
     }
   ]
 }

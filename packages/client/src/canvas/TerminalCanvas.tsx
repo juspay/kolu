@@ -673,13 +673,12 @@ const TerminalCanvas: Component<{
     <DragDropProvider onDragEnd={handleDragEnd}>
       {/* Outer flex container — single mount point for the activity
        *  dock. The dock owns its own posture-conditional positioning:
-       *  in maximized mode it's `relative shrink-0` (real left-panel
-       *  flex sibling — the canvas takes the remaining width via
-       *  `flex-1`); in tiled mode it's `absolute z-30 top-16 left-4`
+       *  in maximized mode and in tiled cards mode it's `relative shrink-0`
+       *  (real left-panel flex sibling — the canvas takes the remaining width
+       *  via `flex-1`); in tiled rail mode it's `absolute z-30 top-6 left-4`
        *  (floats over the canvas). The wrapper is `relative` so the
-       *  dock's absolute coordinates in tiled mode resolve to the same
-       *  `top: 5rem, left: 1rem` they did when mounted inside the
-       *  canvas div.
+       *  dock's absolute coordinates in floating mode resolve inside the
+       *  canvas area.
        *  Mounting the dock once instead of toggling between two
        *  `<Show>` branches avoids tearing down its reactive scope on
        *  posture flips — the prior split-mount approach left the dock
