@@ -13,6 +13,7 @@
  */
 
 import { writeTextToClipboard } from "@kolu/solid-logtail";
+import { RetainedHost } from "@kolu/solid-retained";
 import { makeEventListener } from "@solid-primitives/event-listener";
 import { ClipboardAddon } from "@xterm/addon-clipboard";
 import type { ITheme, Terminal as XTerm } from "@xterm/xterm";
@@ -1366,14 +1367,13 @@ const Terminal: Component<{
     // terminal search; outside any terminal it defers to the browser's native
     // find-in-page. The global dispatcher reads this marker via the
     // `findInTerminal` action's `focusScopeMarker` (input/actions.ts).
-    <div
-      class="w-full h-full relative"
-      style={{
-        position: props.visible ? "relative" : "absolute",
-        inset: "0",
-        "content-visibility": props.visible ? "visible" : "hidden",
-      }}
-      inert={!props.visible}
+    //
+    // A terminal that is not the visible one stays mounted and leaves the
+    // flow (`RetainedHost`, stacked): its xterm keeps its buffer and its box.
+    <RetainedHost
+      shown={props.visible}
+      stacked
+      class="w-full h-full"
       {...TERMINAL_SEARCH_ATTR_PROP}
     >
       <Show when={handle()?.addons.search}>
@@ -1506,7 +1506,7 @@ const Terminal: Component<{
        *  open card. Portal-rendered; lives here so App stays a thin shell. */}
       <PrintedUrlCardMount terminalId={terminalId} />
       <LinkHoverLabel target={linkHover.target()} />
-    </div>
+    </RetainedHost>
   );
 };
 
