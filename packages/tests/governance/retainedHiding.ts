@@ -32,9 +32,13 @@
  *
  * **Residual risk.** A string that only talks about the property (an error
  * message, say) is a hit too; say it in a comment instead. A name built at
- * run time (`"content-" + "visibility"`) is not seen. And
- * `content-visibility: auto` is a hit too, though it hides nothing: the scan
- * reads the property, not its value. There is none in the tree today.
+ * run time (`"content-" + "visibility"`) is not seen. A stylesheet is read
+ * with the reader the TypeScript scans share, to which `//` starts a comment:
+ * a declaration written after a `//` on the same line (after a
+ * `url(http://…)`, say) is not seen. The formatter puts each declaration on a
+ * line of its own. And `content-visibility: auto` is a hit too, though it
+ * hides nothing: the scan reads the property, not its value. There is none
+ * in the tree today.
  */
 
 import { blankComments } from "./runEdges";

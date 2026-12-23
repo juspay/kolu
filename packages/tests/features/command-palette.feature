@@ -248,10 +248,10 @@ Feature: Command Palette
     And there should be no page errors
 
   Scenario: A shut palette cannot be focused, clicked or read out
-    # A shut palette keeps its box, so nothing about its size keeps it out of
-    # reach any more. It must still take no focus and no click, and a screen
-    # reader must not be offered it. The open palette is the control for the
-    # last: the same question finds one dialog there.
+    # A shut palette keeps its box, so its size is not what keeps it out of
+    # reach. It must take no focus and no click, and a screen reader must
+    # not be offered it. The open palette is the control for the last: the
+    # same question finds one dialog there.
     When I open the command palette
     Then the command palette should be visible
     And the accessibility tree should hold 1 dialog

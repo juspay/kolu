@@ -32,7 +32,7 @@ function mount(view: () => JSX.Element): HTMLElement {
 }
 
 describe("RetainedHost", () => {
-  it("skips its contents and takes no input while hidden, and neither while shown", () => {
+  it("skips its contents and takes no input while hidden, and does neither while shown", () => {
     const [shown, setShown] = createSignal(false);
     const host = mount(() => <RetainedHost shown={shown()}>kept</RetainedHost>);
     expect(host.style.getPropertyValue("content-visibility")).toBe("hidden");

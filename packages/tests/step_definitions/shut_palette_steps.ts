@@ -50,17 +50,13 @@ interface ListWatch {
 
 type WatchedWindow = Window & { __shutPaletteWatch?: ListWatch };
 
-/** One look at the watcher and its list, read in the page. */
-interface ListReading {
+/** One look, read in the page: everything the watcher holds, beside what the
+ *  list itself says at that moment. */
+type ListReading = Omit<ListWatch, "list"> & {
   connected: boolean;
   height: number;
   scrollTop: number;
-  heard: number | null;
-  heights: number[];
-  noted: ListNote | null;
-  shutAt: number | null;
-  clickInPalette: boolean | null;
-}
+};
 
 /** How many dialogs Chromium's own accessibility tree offers a screen reader:
  *  nodes of role `dialog` that the tree does not mark ignored. Asked over CDP,
@@ -84,15 +80,12 @@ async function readList(world: KoluWorld): Promise<ListReading> {
   const reading = await world.page.evaluate(() => {
     const watch = (window as WatchedWindow).__shutPaletteWatch;
     if (!watch) return null;
+    const { list, ...held } = watch;
     return {
-      connected: watch.list.isConnected,
-      height: watch.list.getBoundingClientRect().height,
-      scrollTop: watch.list.scrollTop,
-      heard: watch.heard,
-      heights: watch.heights.slice(),
-      noted: watch.noted,
-      shutAt: watch.shutAt,
-      clickInPalette: watch.clickInPalette,
+      ...held,
+      connected: list.isConnected,
+      height: list.getBoundingClientRect().height,
+      scrollTop: list.scrollTop,
     };
   });
   assert.ok(reading, "the palette list is not being watched");
