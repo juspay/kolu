@@ -314,17 +314,17 @@ export const Markdown: Component<{
   streaming?: boolean;
 }> = (props) => {
   const variant = (): MarkdownVariant => props.variant ?? "document";
-  const isDocument = () => variant() === "document";
 
   // Lazily load the Shiki highlighter for the document preview; `highlighter()`
-  // flips from undefined → ready, re-running the html memo so code re-paints.
+  // flips from undefined → ready, which moves the sanitize `policy`, so every
+  // unit is cleaned again and code re-paints.
   // `loadingValue: undefined` is what keeps the preview un-held: the node
   // never suspends, so the document paints at once with plain code and
   // re-paints when the highlighter lands — no `<Loading>` boundary in the
   // preview path, and nothing else on screen waits for a syntax theme.
   // Swallow a load failure (e.g. the lazy `shiki` chunk fails on a flaky
   // network — the very case this lazy-load tolerates) and resolve to null:
-  // an errored read inside the `html` memo would throw to the nearest
+  // an errored read inside the `policy` memo would throw to the nearest
   // `Errored` boundary and, with none in the preview path, blank the whole
   // preview. Null keeps `highlighter() != null` false so code renders plain,
   // matching highlight.ts's per-block fallback.
@@ -335,7 +335,7 @@ export const Markdown: Component<{
   const hasCodeFence = () => /^[ \t]{0,3}(?:```|~~~)/m.test(props.markdown);
   const highlighter = createDeferred<Highlighter | null | undefined>(
     () =>
-      isDocument() && hasCodeFence()
+      variant() === "document" && hasCodeFence()
         ? loadHighlighter().catch((err) => {
             console.warn(
               "markdown: shiki highlighter failed to load; code renders plain",

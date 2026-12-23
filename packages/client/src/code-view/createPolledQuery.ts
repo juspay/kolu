@@ -56,15 +56,12 @@
  *
  * WHAT IT RETURNS IS ONE ACCESSOR OF ONE VALUE — a {@link QueryReading}: the
  * value, whether it is still to answer, the failure that answered instead,
- * and whether the pulse has ended, minted together by one memo. It is NOT a
- * `Subscription` (a callable with a `.pending` / `.error` / `.complete` face
- * each): a reader that needed the value and its readiness read the query at
- * two places, and Solid counts SUBSCRIPTIONS, not distinct sources — a scope
- * that reads a source again later in one run is given a second subscription
- * to it whenever another scope has subscribed in between. So a reader's width
- * grew with how busy the page was. A reader of the reading holds one
- * subscription to this query however many of its fields it uses, and hears of
- * it only when a field moves (`sameFields`).
+ * and whether the pulse has ended, minted together by one memo. ONE value
+ * because Solid counts SUBSCRIPTIONS, not distinct sources: a scope that
+ * asked a query for its value and then for its readiness would hold it twice
+ * whenever another scope subscribed in between. A reader of the reading holds
+ * one subscription however many of its fields it uses, and hears of it only
+ * when a field moves (`sameFields`).
  *
  * The blank-on-host-switch above is the STANDALONE behavior (`active` defaults to
  * always-on). For the Code tab, `hostCodeTab` instead builds ONE instance per host

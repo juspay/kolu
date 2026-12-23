@@ -1726,7 +1726,7 @@ const CommandPalette: Component<{
                   return (
                     <PaletteWindowEntry
                       window={listWindow.entries}
-                      entryKey={keyed().key}
+                      windowKey={keyed().key}
                     >
                       <Show when={header()}>
                         {(header) => (

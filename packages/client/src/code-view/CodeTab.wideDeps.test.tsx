@@ -35,7 +35,7 @@ import {
 } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import { Shown } from "../ui/shown";
-import type { CodeQueries } from "./codeQueries";
+import type { CodeQueries, CodeReads } from "./codeQueries";
 import type { CodeSubject } from "./codeSubject";
 import { codeOwner } from "./codeTabOpenController";
 import type { CodeDoor } from "./codeDoor";
@@ -302,7 +302,7 @@ let dispose: (() => void) | undefined;
 
 /** The query set the mounted view reads, so a case can read the same queries
  *  from outside it. */
-let mounted: Omit<CodeQueries, "lease" | "listings"> | undefined;
+let mounted: CodeReads | undefined;
 
 /** HOW WIDE EVERY SCOPE STOOD AFTER EACH OF ITS RUNS — `depCount` off the
  *  engine's own `create` and `rerun` records, creation first, kept per scope:

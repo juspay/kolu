@@ -24,6 +24,7 @@
 
 import type { Saying } from "@kolu/acp/wire";
 import { sameMembers } from "@kolu/surface/solid";
+import { sameFields } from "../sameItems";
 import { isTerminalId } from "@kolu/terminal-vocab/terminalId";
 import {
   appendedText,
@@ -474,11 +475,7 @@ const sameFailures = (a: FailureRun, b: FailureRun): boolean =>
 function sameItem(a: TranscriptItem, b: TranscriptItem): boolean {
   switch (a.kind) {
     case "entry":
-      return (
-        b.kind === "entry" &&
-        a.entry.row === b.entry.row &&
-        a.entry.repeat === b.entry.repeat
-      );
+      return b.kind === "entry" && sameFields(a.entry, b.entry);
     case "fold":
       return b.kind === "fold" && sameMembers(a.rows, b.rows);
     case "failures":

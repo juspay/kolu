@@ -14,7 +14,7 @@ export function PaletteWindowEntry(props: {
   /** The window's `entries`. */
   window: PaletteWindowEntries;
   /** What the window calls this entry (its `key` for it). */
-  entryKey: string;
+  windowKey: string;
   children: JSX.Element;
 }): JSX.Element {
   let box!: HTMLDivElement;
@@ -23,7 +23,7 @@ export function PaletteWindowEntry(props: {
     <div
       ref={(el) => {
         box = el;
-        props.window.built(el, () => props.entryKey);
+        props.window.built(el, () => props.windowKey);
       }}
       role="presentation"
       class="flow-root"

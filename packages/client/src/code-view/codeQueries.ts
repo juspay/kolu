@@ -23,7 +23,7 @@
 
 import type { CodeTabView } from "@kolu/padi-client/surface";
 import { Effect } from "effect";
-import type { HostKey } from "kolu-common/hostKey";
+import { type HostKey, hostKeysEqual } from "kolu-common/hostKey";
 import { isBinaryPreviewable } from "kolu-common/preview";
 import type { GitDiffOutput, GitStatusOutput } from "kolu-git/schemas";
 import { type Accessor, createMemo, createSignal, onSettled } from "solid-js";
@@ -115,6 +115,10 @@ export interface CodeQueries {
     listener: (landing: CodeListingLanding) => void,
   ) => () => void;
 }
+
+/** A set's reads alone: what {@link buildCodeQueries} builds, before the
+ *  lease and the listings' landings the set is handed out with. */
+export type CodeReads = Omit<CodeQueries, "lease" | "listings">;
 
 /** What a set's leases answer: whether any mounted view is shown, and which
  *  browse pick a shown view is showing. */
@@ -228,17 +232,17 @@ export function buildCodeQueries(input: {
   leases: CodeLeases;
   hostShown?: Accessor<boolean>;
   onListing: (landing: CodeListingLanding) => void;
-}): Omit<CodeQueries, "lease" | "listings"> {
+}): CodeReads {
   const { subject, state, leases, onListing } = input;
   /** The caller's gate beside the leases: a set with no host of its own to
    *  wait for is always on its host. */
-  const onShownHost = input.hostShown ?? (() => true);
+  const hostShown = input.hostShown ?? (() => true);
   // The host is one value: every query's key reads it beside its own input,
   // which reads the subject too. A plain function here would be the subject
   // read at two places in one key.
   const host = createMemo((): HostKey => subject().host, {
     name: "codeQueries.host",
-    equals: sameFields,
+    equals: hostKeysEqual,
   });
   const rpc = () => padiRpcOf(host());
   const streams = () => padiMap.entry(host()).streams;
@@ -263,7 +267,7 @@ export function buildCodeQueries(input: {
   const authorities = {
     live: () => padiMap.live(),
     pulseHost: host,
-    active: () => onShownHost() && leases.shown(),
+    active: () => hostShown() && leases.shown(),
   } as const;
 
   // The three git status reads + the browse file list share the repo-change
@@ -459,7 +463,7 @@ export function buildCodeQueries(input: {
   >({
     ...authorities,
     active: () =>
-      onShownHost() &&
+      hostShown() &&
       codeView() === "browse" &&
       leases.showsPick(state.selectedFile("browse")),
     input: () => {

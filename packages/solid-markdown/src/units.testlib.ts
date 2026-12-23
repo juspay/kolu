@@ -41,7 +41,7 @@ import { type SanitizeOptions, sanitizeHtml } from "./sanitize";
 
 /** The parse and sanitize options each `<Markdown variant>` renders with
  *  (`Markdown.tsx`), less the host's own hooks. */
-export const VARIANTS: readonly {
+const VARIANTS: readonly {
   readonly name: string;
   readonly render: RenderOptions;
   readonly sanitize: SanitizeOptions;

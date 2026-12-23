@@ -69,6 +69,7 @@ import { repoLister } from "../code-view/codeLister";
 import {
   buildCodeQueries,
   type CodeQueries,
+  type CodeReads,
   createCodeLeases,
   createCodeListings,
 } from "../code-view/codeQueries";
@@ -158,10 +159,6 @@ const codeTabScopes = createSharedRoot(() =>
   ),
 );
 
-/** One host's retained reads — a set without the panel-wide lease and
- *  landing bus. */
-type HostCodeQueries = Omit<CodeQueries, "lease" | "listings">;
-
 /** WHAT A WINDOW ANSWERS WITH NO ACTIVE SET — the removal race (the active
  *  host left the pool; `wire.ts`'s reconcile re-points `activeHost` a tick
  *  later): nothing to report reads as before the first answer. One shared
@@ -185,10 +182,10 @@ const NO_ACTIVE_SET: QueryReading<never> = {
  *  One memo and not a function per field: a function would walk the active
  *  set and then the query in the READER's scope, so a reader of a value and
  *  its readiness would walk both twice. */
-const windows = createSharedRoot((): HostCodeQueries => {
+const windows = createSharedRoot((): CodeReads => {
   const scopes = codeTabScopes();
   const windowOf = <T>(
-    read: (set: HostCodeQueries) => Accessor<QueryReading<T>>,
+    read: (set: CodeReads) => Accessor<QueryReading<T>>,
     name: string,
   ): Accessor<QueryReading<T>> =>
     createMemo(

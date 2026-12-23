@@ -5,9 +5,10 @@
  *  holds every match (each is there to arrow to and to scroll to), and a row
  *  exists only while it is near the view.
  *
- *  THE COMPONENT SAYS THREE THINGS: the entries, the scroll container, and
- *  the place to keep in view. It reads back two: what to build
- *  ({@link PaletteWindow}) and the list's box ({@link PaletteListBox}).
+ *  THE COMPONENT SAYS FOUR THINGS: the entries, what each is called, the
+ *  scroll container, and the place to keep in view. It reads back two: what
+ *  to build ({@link PaletteWindow}) and the list's box
+ *  ({@link PaletteListBox}).
  *  Everything a windowed list has to know sits here: listening for a scroll,
  *  the view's height, each built entry's height, where an entry sits, and
  *  moving the view to one.
@@ -19,6 +20,7 @@
  *  {@link PALETTE_ENTRY_ESTIMATE_PX} tall. */
 
 import { sameMembers } from "@kolu/surface/solid";
+import { sameFields } from "../sameItems";
 import { createEventListener } from "@solid-primitives/event-listener";
 import {
   createResizeObserver,
@@ -34,7 +36,7 @@ import {
 
 /** How tall an entry is taken to be until it has been measured: a command
  *  row (32.64px in the browser), which is what nearly every entry is. */
-export const PALETTE_ENTRY_ESTIMATE_PX = 33;
+const PALETTE_ENTRY_ESTIMATE_PX = 33;
 
 /** HOW MANY ENTRIES ARE BUILT PAST EACH EDGE OF THE VIEW, for scrolling and
  *  for nothing else. A browser may show a scrolled position a frame before
@@ -81,9 +83,6 @@ export interface PaletteWindowEntries {
  *  moved and not of a measurement. */
 const sameWindow = <T>(a: PaletteWindow<T>, b: PaletteWindow<T>): boolean =>
   a.firstIndex === b.firstIndex && sameMembers(a.entries, b.entries);
-
-const sameBox = (a: PaletteListBox, b: PaletteListBox): boolean =>
-  a.height === b.height && a["padding-top"] === b["padding-top"];
 
 export function createPaletteWindow<T>(input: {
   /** The whole list. */
@@ -192,7 +191,7 @@ export function createPaletteWindow<T>(input: {
         "padding-top": `${viewerTop + PALETTE_LIST_PAD_PX}px`,
       };
     },
-    { name: "paletteListBox", equals: sameBox },
+    { name: "paletteListBox", equals: sameFields },
   );
 
   // BRING A PLACE INTO VIEW, by its place and not by finding its element: a
