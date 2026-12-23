@@ -324,8 +324,10 @@ describe.skipIf(SKIP_DARWIN_FSWATCH)("repo-change delivery", () => {
     expect(await pulsesAfter(pulses, () => git(repo, "fetch", "-q"))).toBe(
       true,
     );
-    await sleep(2500);
-    expect(reads).toBeGreaterThan(readsBefore);
+    // One read per pulse, so the reads have caught up when there are as many.
+    expect(await waitFor(() => reads > readsBefore && reads === pulses())).toBe(
+      true,
+    );
     const settled = pulses();
     await sleep(QUIET_WINDOW_MS);
     expect(pulses()).toBe(settled);

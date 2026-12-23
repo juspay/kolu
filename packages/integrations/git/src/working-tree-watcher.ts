@@ -295,10 +295,10 @@ function installSharedWorkingTreeWatcher(
     },
   });
 
-    // Bucket events into the listeners they match. A single batch can
-    // hit several listeners (different filePaths) or none (all-ignored
-    // paths slipped through somehow).
-    let sawBlindSubtree = false;
+  /** Buckets events to the listeners they match. A single batch can hit
+   *  several listeners (different filePaths) or none (all-ignored paths
+   *  slipped through somehow). */
+  function onEvents(events: readonly { readonly path: string }[]): void {
     let sawIgnoreRuleEdit = false;
     for (const event of events) {
       // Normalize to NFC before comparing: macOS FSEvents reports
