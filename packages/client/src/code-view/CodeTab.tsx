@@ -42,6 +42,7 @@ import {
 } from "@kolu/padi-client/surface";
 import { attachBackForwardMouse } from "@kolu/solid-browser";
 import { FileTree, rowPathsCss } from "@kolu/solid-pierre";
+import { RetainedHost } from "@kolu/solid-retained";
 import { toError } from "@kolu/surface/run-stream";
 import type { JSX } from "@solidjs/web";
 import { Effect } from "effect";
@@ -1640,18 +1641,19 @@ const CodeTab: Component<{
                     return (
                       <Show when={frame()}>
                         {(current) => (
-                          <div
+                          // Each mode's tree is kept while the other is
+                          // looked at (`RetainedHost`). The shown one is
+                          // dimmed and out of reach while its listing is
+                          // loading or failed.
+                          <RetainedHost
+                            shown={view() === mode}
+                            inert={!!treeError() || !treeReady()}
                             data-code-tree-mode={mode}
-                            class="absolute inset-0 h-full w-full min-h-0"
-                            style={{
-                              "content-visibility":
-                                view() === mode ? "visible" : "hidden",
-                              opacity: treeError() || !treeReady() ? 0.4 : 1,
-                            }}
-                            inert={
-                              view() !== mode || !!treeError() || !treeReady()
-                            }
                             ref={setTreeHost}
+                            class={[
+                              "absolute inset-0 h-full w-full min-h-0",
+                              { "opacity-40": !!treeError() || !treeReady() },
+                            ]}
                           >
                             <FileTree
                               paths={current().paths}
@@ -1697,7 +1699,7 @@ const CodeTab: Component<{
                               class="h-full w-full"
                               style={pierreTreesStyle}
                             />
-                          </div>
+                          </RetainedHost>
                         )}
                       </Show>
                     );

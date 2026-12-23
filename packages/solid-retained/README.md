@@ -37,7 +37,7 @@ package only because views in more than one package are kept this way, and a
 shared package cannot import from the client.
 
 It depends on `solid-js` and `@solidjs/web`, and on no workspace package.
-Depended on by `kolu-client`.
+Depended on by `kolu-client` and `@kolu/solid-fileview`.
 
 ## What not to break
 

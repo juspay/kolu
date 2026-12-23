@@ -403,6 +403,7 @@
       "dir": "packages/solid-fileview",
       "workspace": [
         "@kolu/solid-markdown",
+        "@kolu/solid-retained",
         "@kolu/theme"
       ],
       "external": {

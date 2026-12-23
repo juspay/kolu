@@ -2147,6 +2147,9 @@ importers:
       '@kolu/solid-markdown':
         specifier: workspace:*
         version: link:../solid-markdown
+      '@kolu/solid-retained':
+        specifier: workspace:*
+        version: link:../solid-retained
       '@kolu/theme':
         specifier: workspace:*
         version: link:../theme
