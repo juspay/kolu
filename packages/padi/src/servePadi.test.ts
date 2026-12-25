@@ -47,7 +47,7 @@ import {
   noopPadiSurfaceCtxForTest,
   setPadiSurfaceCtx,
 } from "./padiSurfaceCtx.ts";
-import { fakeEndpoint, stubLog } from "./servePadi.testlib.ts";
+import { fakeEndpoint, stubLog, testDiagnostics } from "./servePadi.testlib.ts";
 import { buildPadiSurfaceDeps } from "./servePadi.ts";
 import { setPadiSessionStore } from "./session/confStores.ts";
 import { getSavedSession, setSavedSession } from "./session/session.ts";
@@ -88,6 +88,7 @@ const activeSnapshot: TerminalSnapshot = {
   agent: null,
   foreground: null,
   ports: { status: "unknown" },
+  program: null,
 };
 
 // Parse through the authored-sleeping schema so the fixture is a VALID sleeping
@@ -99,7 +100,6 @@ const sleepingMeta: AuthoredSleepingTerminal = Schema.decodeUnknownSync(
   state: "sleeping",
   location: LOCAL_LOCATION,
   lastActivityAt: 7,
-  lastAgentCommand: "claude --model sonnet",
   sleptAt: 111,
 });
 
@@ -110,6 +110,7 @@ const sleepingSnapshot: TerminalSnapshot = {
   agent: null,
   foreground: null,
   ports: { status: "unknown" },
+  program: null,
 };
 
 // Parse through the authored-parked schema so the fixture is a VALID parked arm —
@@ -121,7 +122,6 @@ const parkedMeta: AuthoredParkedTerminal = Schema.decodeUnknownSync(
   parkedAt: 999,
   location: LOCAL_LOCATION,
   lastActivityAt: 55,
-  lastAgentCommand: "claude --model opus",
   themeName: "nord",
 });
 
@@ -132,6 +132,7 @@ const parkedSnapshot: TerminalSnapshot = {
   agent: null,
   foreground: null,
   ports: { status: "unknown" },
+  program: null,
 };
 
 function seed(): void {
@@ -163,6 +164,7 @@ function terminalsBacking(): {
   const deps = buildPadiSurfaceDeps({
     endpoint: fakeEndpoint,
     log: stubLog,
+    diagnostics: testDiagnostics,
     startedAt: 0,
     commit: "",
     lifetime: { kind: "forever" },
@@ -202,6 +204,7 @@ describe("padi's own `identity` cell — the per-host hello twin (W4 host-scopin
     const deps = buildPadiSurfaceDeps({
       endpoint: fakeEndpoint,
       log: stubLog,
+      diagnostics: testDiagnostics,
       startedAt: opts.startedAt,
       commit: opts.commit,
       lifetime: { kind: "forever" },
@@ -245,6 +248,7 @@ describe("padi's `status` cell — the expected-kaval axis, OFF-NIX (#17 audit)"
     const deps = buildPadiSurfaceDeps({
       endpoint: fakeEndpoint,
       log: stubLog,
+      diagnostics: testDiagnostics,
       startedAt: 0,
       commit: "",
       lifetime: { kind: "forever" },
@@ -338,6 +342,7 @@ function scratchWrite(): ScratchWriteFn {
   const deps = buildPadiSurfaceDeps({
     endpoint: fakeEndpoint,
     log: stubLog,
+    diagnostics: testDiagnostics,
     startedAt: 0,
     commit: "",
     lifetime: { kind: "forever" },
@@ -411,7 +416,7 @@ describe("padi scratch.write re-enforces the authoritative upload gate (F1)", ()
     ).resolves.toBe("TerminalNotFound");
   });
 
-  it("rejects a SLEEPING id with TerminalNotFound (only an ACTIVE terminal can take an upload)", async () => {
+  it("rejects a SLEEPING id with TerminalNotActive (it EXISTS — it just has no live PTY to write under)", async () => {
     seed();
     const write = scratchWrite();
     await expect(
@@ -420,10 +425,10 @@ describe("padi scratch.write re-enforces the authoritative upload gate (F1)", ()
           input: { terminalId: SLEEPING_ID, name: "notes.md", data: "AAAA" },
         }),
       ),
-    ).resolves.toBe("TerminalNotFound");
+    ).resolves.toBe("TerminalNotActive");
   });
 
-  it("rejects a PARKED id with TerminalNotFound (a reboot placeholder can't take an upload)", async () => {
+  it("rejects a PARKED id with TerminalNotActive (a reboot placeholder can't take an upload)", async () => {
     seed();
     const write = scratchWrite();
     await expect(
@@ -432,7 +437,7 @@ describe("padi scratch.write re-enforces the authoritative upload gate (F1)", ()
           input: { terminalId: PARKED_ID, name: "notes.md", data: "AAAA" },
         }),
       ),
-    ).resolves.toBe("TerminalNotFound");
+    ).resolves.toBe("TerminalNotActive");
   });
 });
 
@@ -513,7 +518,8 @@ describe("padi scratch.write chunked continuation (G9a)", () => {
 
   it("still needs an ACTIVE terminal for every chunk, not just the first", async () => {
     // A terminal that dies mid-upload must stop taking bytes. The liveness gate
-    // runs before the append branch, so this holds for continuations too.
+    // runs before the append branch, so this holds for continuations too — and
+    // it says WHICH refusal: this id is SLEEPING, not absent (kolu#2361).
     seed();
     const write = scratchWrite();
     const first = (await runHandler(
@@ -530,7 +536,7 @@ describe("padi scratch.write chunked continuation (G9a)", () => {
           },
         }),
       ),
-    ).resolves.toBe("TerminalNotFound");
+    ).resolves.toBe("TerminalNotActive");
   });
 
   it("enforces the size cap on the ACCUMULATED total, not the chunk", async () => {
@@ -592,6 +598,7 @@ describe("padi session cell backing is non-recursive + normalizes (review #2)", 
     const deps = buildPadiSurfaceDeps({
       endpoint: fakeEndpoint,
       log: stubLog,
+      diagnostics: testDiagnostics,
       startedAt: 0,
       commit: "",
       lifetime: { kind: "forever" },
@@ -720,6 +727,7 @@ describe("padi restore forfeit — create preserves, session.forfeit discards (K
     const deps = buildPadiSurfaceDeps({
       endpoint: fakeEndpoint,
       log: stubLog,
+      diagnostics: testDiagnostics,
       startedAt: 0,
       commit: "",
       lifetime: { kind: "forever" },
@@ -800,6 +808,7 @@ describe("padi new-terminal theme — lifecycle.create resolves the pushed polic
     const deps = buildPadiSurfaceDeps({
       endpoint: fakeEndpoint,
       log: stubLog,
+      diagnostics: testDiagnostics,
       startedAt: 0,
       commit: "",
       lifetime: { kind: "forever" },

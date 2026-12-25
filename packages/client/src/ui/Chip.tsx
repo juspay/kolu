@@ -6,7 +6,8 @@
  *  color carries state while text stays text-colored (status tones are the
  *  exception: the value IS the state). */
 
-import type { Component, JSX } from "solid-js";
+import type { Component } from "solid-js";
+import type { JSX } from "@solidjs/web";
 
 const TONES = {
   neutral: "border-edge bg-surface-1 text-fg-2",
@@ -23,7 +24,10 @@ const Chip: Component<{
   children: JSX.Element;
 }> = (props) => (
   <span
-    class={`inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-md border px-1.5 py-px font-mono text-[10px] leading-relaxed ${TONES[props.tone ?? "neutral"]}`}
+    class={[
+      "inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-md border px-1.5 py-px font-mono text-[10px] leading-relaxed",
+      TONES[props.tone ?? "neutral"],
+    ]}
     title={props.title}
     data-testid={props["data-testid"]}
   >

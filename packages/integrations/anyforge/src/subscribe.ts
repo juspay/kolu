@@ -16,7 +16,12 @@
  *  `startAgentSensor` takes one `AgentAdapter`. */
 
 import type { Logger } from "@kolu/log";
-import type { PrGitContext, ForgeAdapter } from "./adapter.ts";
+import type {
+  ForgeAdapter,
+  PrAsk,
+  PrGitContext,
+  PrResolveCause,
+} from "./adapter.ts";
 import {
   type PrResult,
   prResultEqual,
@@ -32,6 +37,12 @@ export interface PrWatcher {
    *  an async resolve that emits the result. Pass `null` when the
    *  terminal leaves a repo. */
   setGit: (git: PrGitContext | null) => void;
+  /** ASK AGAIN, NOW — a re-resolve on the context already fed, for a caller
+   *  that has learned the answer may have moved (the repository changed under
+   *  it) and does not want to wait out the poll. It emits only if the answer
+   *  is DIFFERENT, like every other resolve here, so calling it often costs a
+   *  `gh` run and never a frame. A no-op before any context is fed. */
+  refresh: () => void;
   /** Cancel the poll timer and stop accepting updates. */
   stop: () => void;
 }
@@ -48,9 +59,23 @@ function gitContextEqual(
   // stale forge selection stuck until a branch/repo switch.
   return (
     a.repoRoot === b.repoRoot &&
-    a.branch === b.branch &&
+    askEqual(a.ask, b.ask) &&
     a.remoteUrl === b.remoteUrl
   );
+}
+
+/** WHICH PULL REQUEST is asked about is the context's own axis: a work that
+ *  takes a pull request up stops asking about its branch and asks about that
+ *  one by number, and that must re-resolve. */
+function askEqual(a: PrAsk, b: PrAsk): boolean {
+  switch (a.kind) {
+    case "checked-out":
+      return b.kind === "checked-out" && a.branch === b.branch;
+    case "number":
+      return b.kind === "number" && a.number === b.number;
+    default:
+      return a satisfies never;
+  }
 }
 
 /** Subscribe to PR changes for a terminal. `adapter` is the single
@@ -81,9 +106,12 @@ export function subscribePr<S extends PrUnavailableSourceBase>(
     }
   }
 
-  async function fetchAndEmit(git: PrGitContext): Promise<void> {
+  async function fetchAndEmit(
+    git: PrGitContext,
+    cause: PrResolveCause,
+  ): Promise<void> {
     try {
-      const pr = await adapter.resolve(git, log);
+      const pr = await adapter.resolve(git, cause, log);
       // Drop a result whose git context is no longer current. A resolve is
       // async, so a branch/repo switch (or leaving the repo via
       // `setGit(null)`) can land `lastGit` on a different context — or null —
@@ -105,7 +133,7 @@ export function subscribePr<S extends PrUnavailableSourceBase>(
   function setGit(git: PrGitContext | null): void {
     if (gitContextEqual(git, lastGit)) return;
     log?.debug(
-      { from: lastGit?.branch ?? null, to: git?.branch ?? null },
+      { from: lastGit?.ask ?? null, to: git?.ask ?? null },
       "git context changed, re-resolving",
     );
     lastGit = git;
@@ -113,22 +141,25 @@ export function subscribePr<S extends PrUnavailableSourceBase>(
     // flight. If we already last-emitted pending, dedup inside `emit`
     // makes this a no-op.
     emit({ kind: "pending" });
-    if (git) void fetchAndEmit(git);
+    if (git) void fetchAndEmit(git, "context");
   }
 
   const pollTimer = setInterval(() => {
     if (lastGit) {
-      log?.debug({ branch: lastGit.branch }, "poll tick");
-      void fetchAndEmit(lastGit);
+      log?.debug({ ask: lastGit.ask }, "poll tick");
+      void fetchAndEmit(lastGit, "poll");
     }
   }, POLL_INTERVAL_MS);
 
   return {
     setGit,
+    refresh: () => {
+      if (!stopped && lastGit) void fetchAndEmit(lastGit, "refresh");
+    },
     stop: () => {
       stopped = true;
       clearInterval(pollTimer);
-      log?.debug({ branch: lastGit?.branch ?? null }, "stopped");
+      log?.debug({ ask: lastGit?.ask ?? null }, "stopped");
     },
   };
 }

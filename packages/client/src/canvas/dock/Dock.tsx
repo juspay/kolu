@@ -62,41 +62,34 @@
  *  affordance. App.tsx mounts it (desktop only) inside the empty-state
  *  canvas as well as the populated one. */
 
-import type { DockRailEntry } from "./dockTree";
-import { Key } from "@solid-primitives/keyed";
 import { activeArm } from "@kolu/padi-client/surface";
 
 import {
   DockCluster,
-  type DockDragHandlers,
   DockRow as DockRowView,
   DockSection,
 } from "@kolu/solid-dockrow";
 import type { DockRowBucket } from "@kolu/solid-dockrow/rowValues";
 import {
-  closestCenter,
   createDroppable,
   createSortable,
   DragDropProvider,
-  DragDropSensors,
-  DragOverlay,
-  type DragEvent,
+  type DropEvent,
   SortableProvider,
-  maybeTransformStyle,
-} from "@thisbeyond/solid-dnd";
+  transformStyle,
+} from "../../dnd";
 import { AttentionTriplet } from "@kolu/solid-statepip";
-import { createElementSize } from "@solid-primitives/resize-observer";
+import { sameMembers } from "@kolu/surface/solid";
 import type { TerminalId } from "kolu-common/surface";
 import {
   type Component,
-  createEffect,
   createMemo,
   createSignal,
-  type JSX,
-  onCleanup,
-  onMount,
+  For,
+  onSettled,
   Show,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { createSharedRoot } from "../../createSharedRoot";
 import { ACTIONS } from "../../input/actions";
 import { isPlatformModifier } from "../../input/keyboard";
@@ -113,27 +106,22 @@ import { ChevronDownIcon, PlusIcon, SearchIcon } from "../../ui/Icons";
 import { nextAfter } from "../../ui/nextAfter";
 import RepoMonogram from "../../ui/RepoMonogram";
 import { encActiveHost } from "../../wire";
+import { createWidthDrag, WidthResizeHandle } from "../../ui/WidthResizeHandle";
 import { useViewPosture } from "../useViewPosture";
-import { capturePointerGesture } from "../viewport/capturePointerGesture";
 import { chipInitials } from "./chipInitials";
 import { DockShortcutHint } from "./DockShortcutHint";
-import {
-  CARDS_WIDTH_PX,
-  clampDockCardsWidth,
-  dockCardsWidth,
-  effectiveDockCardsWidth,
-  setDockCardsWidth,
-} from "./dockCardsWidth";
+import { DOCK_CARDS_WIDTH } from "./dockCardsWidth";
 import { useDockRowBag } from "./useDockRowBag";
 import { isActiveRow } from "./activeRow";
 import { createDockRowData, dockRowLabel } from "./dockRowData";
 import type { DockBranchCluster, DockGroup, DockTree } from "./dockTree";
 import { arrayMove, moveCluster, moveRepo } from "./dockTree";
+import { rehomePairPossible } from "./dockRehomeTip";
 import {
-  type DockDropTarget,
-  HEADER_DROP_ID,
-  dockCollisionDetector,
+  dockAccepts,
+  dockTargetOf,
   dropHighlightOf,
+  HEADER_DROP_ID,
   reparentDropOf,
   rowIdOfDragId,
 } from "./dockReparent";
@@ -157,17 +145,17 @@ import { useSectionAttention } from "./useSectionAttention";
 export type DockMode = "rail" | "cards";
 
 // Cards-mode width (default + resize bounds + the persisted per-device
-// pref) lives in its own leaf module so the pure clamp is testable
-// without the whole Dock graph. Rail width is shared with the
-// right-panel rail via `RAIL_WIDTH_PX` in `ui/chromeSpacing.ts` so the
-// two collapsed surfaces stay visually paired across the canvas axis.
+// pref) lives in its own leaf module, on the shared sidebar width. Rail
+// width is shared with the right-panel rail via `RAIL_WIDTH_PX` in
+// `ui/chromeSpacing.ts` so the two collapsed surfaces stay visually paired
+// across the canvas axis.
 
 /** Fixed width for the non-resizable dock surfaces: the rail (always) and the
  *  tiled cards float (which keeps its default width). The maximized cards
  *  sidebar is the ONE resizable case and is sized by `effectiveDockWidth` in the
  *  component, not here — so a tiled float can never inherit a maximized resize. */
 function dockWidth(mode: DockMode): number {
-  return mode === "rail" ? RAIL_WIDTH_PX : CARDS_WIDTH_PX;
+  return mode === "rail" ? RAIL_WIDTH_PX : DOCK_CARDS_WIDTH.bounds.defaultPx;
 }
 
 // Holding the platform modifier (Cmd on macOS, Ctrl elsewhere) reveals
@@ -237,126 +225,66 @@ const Dock: Component<{
   // parent. `effectiveDockWidth` caps the rendered width to it so a stored-wide
   // dock can't squeeze the canvas to zero and clip its own handle off-screen
   // (the right-panel split can shrink this host well below the 560px ceiling).
-  // Resolved in `onMount`, NOT the `ref` callback: Solid runs `ref` before the
+  // Resolved in `onSettled`, NOT the `ref` callback: Solid runs `ref` before the
   // element is inserted, so `parentElement` is still null there — reading it then
   // would leave the host unmeasured and the cap silently inert.
   let asideEl!: HTMLElement;
   const [hostEl, setHostEl] = createSignal<HTMLElement | null>(null);
-  onMount(() => setHostEl(asideEl.parentElement));
-  const hostSize = createElementSize(hostEl);
+  // A block body, not an expression: an `onSettled` callback's RETURN is its
+  // cleanup, and a setter's return value is not one.
+  onSettled(() => {
+    setHostEl(asideEl.parentElement);
+  });
 
   /** The one resizable dock surface: the maximized cards sidebar. Named once so
    *  the width computation and the resize-handle gate stay provably
    *  co-extensive — a handle can't render on a dock that isn't host-capped, nor
    *  vice versa. */
   const isResizableDock = (): boolean =>
-    posture.mode() === "maximized" && dockMode() === "cards";
+    posture.layout() === "maximized" && dockMode() === "cards";
 
-  // Live drag-in-progress width — NOT persisted. Every `pointermove` during a
-  // drag would otherwise call `setDockCardsWidth`, which writes straight
-  // through to `localStorage` on each call (no debounce in `persistedPref` /
-  // `makePersisted` — see `dockCardsWidth.ts`), a synchronous disk write at
-  // 60-120×/s for the drag's duration. Mirrors `CanvasTile`'s resize gesture
-  // (`TerminalCanvas.tsx`): `onMove` only updates this local signal, and the
-  // stored preference is written exactly once, in `onEnd`.
-  const [dragWidth, setDragWidth] = createSignal<number | null>(null);
-
-  /** Rendered width for the maximized cards sidebar — the in-progress drag
-   *  width while dragging, else the stored preference; both capped to the
-   *  live host width (handle stays reachable). Other postures use the plain
-   *  `dockWidth`. */
-  const effectiveDockWidth = (): number =>
-    isResizableDock()
-      ? effectiveDockCardsWidth(
-          dragWidth() ?? dockCardsWidth(),
-          hostSize.width ?? 0,
-        )
-      : dockWidth(dockMode());
-
-  // Drag-to-resize the maximized cards dock — mirrors the right panel's
-  // handle. A fresh `AbortController` per gesture; `capturePointerGesture`
-  // (shared with tile resize / canvas pan) wires window pointermove/up+cancel
-  // and auto-unwires on release. The drag starts from the RENDERED width (not
-  // the raw stored value) so a host-capped dock doesn't jump on grab.
-  //
-  // Two drag idioms live in this dock, deliberately distinct: *geometry*
-  // (resize — continuous, frame-by-frame) goes through `capturePointerGesture`;
+  // Drag-to-resize the maximized cards dock — the shared sidebar drag
+  // (`ui/WidthResizeHandle.tsx`), capped to the host it shares with the
+  // canvas. Two drag idioms live in this dock, deliberately distinct:
+  // *geometry* (resize — continuous, frame-by-frame) goes through that drag;
   // *rearrangement* (move a section / cluster — discrete, semantically
-  // versioned) goes through solid-dnd. The two never share a gesture.
-  let abortDockResize: AbortController | null = null;
-  function startDockResize(e: PointerEvent) {
-    // Primary button only — a right/middle-button drag on the edge shouldn't
-    // resize (and would fight the context menu / pan).
-    if (e.button !== 0) return;
-    // A resize is already in flight — ignore further pointerdowns rather than
-    // abort-and-replace, so a second touch/pen (which also reports button 0)
-    // can't hijack the active gesture from the pointer that owns it.
-    if (abortDockResize) return;
-    e.preventDefault();
-    const startX = e.clientX;
-    // Delta rides the RENDERED width (so a host-capped dock doesn't jump on
-    // grab).
-    const startWidth = effectiveDockWidth();
-    // No prior gesture to abort — the `if (abortDockResize) return` guard above
-    // already established it's null.
-    abortDockResize = new AbortController();
-    capturePointerGesture(
-      {
-        onMove: (ev) =>
-          setDragWidth(clampDockCardsWidth(startWidth + (ev.clientX - startX))),
-        onEnd: () => {
-          // Commit exactly once. `dragWidth` stays null on a pointerdown with
-          // no motion (a bare click on the handle) — skip the write, same as
-          // CanvasTile's "no motion — skip commit" resize path.
-          const width = dragWidth();
-          if (width !== null) setDockCardsWidth(width);
-          setDragWidth(null);
-          abortDockResize = null;
-        },
-        onCancel: () => {
-          // The stored preference was never touched during the drag, so
-          // reverting is just dropping the local drag width — the render
-          // falls back to `dockCardsWidth()`, untouched since before the drag.
-          setDragWidth(null);
-          abortDockResize = null;
-        },
-      },
-      abortDockResize,
-      // Bind to the initiating pointer so a second touch/pen can't drive or end
-      // this resize.
-      e.pointerId,
-    );
-  }
-  // The dock is app-lifetime chrome, so this rarely fires — but a disposal
-  // mid-drag must abort the in-flight gesture rather than leak window listeners.
-  onCleanup(() => abortDockResize?.abort());
+  // versioned) goes through the dock's drag scopes (`dnd/`). The two never
+  // share a gesture.
+  const resize = createWidthDrag(DOCK_CARDS_WIDTH, hostEl);
+
+  /** Rendered width: the drag's for the maximized cards sidebar, else the
+   *  plain `dockWidth`. */
+  const effectiveDockWidth = (): number =>
+    isResizableDock() ? resize.rendered() : dockWidth(dockMode());
 
   return (
     <aside
       data-testid="dock"
       ref={asideEl}
       data-mode={dockMode()}
-      data-maximized={posture.mode() === "maximized" ? "" : undefined}
-      class="flex flex-col select-none overflow-hidden bg-surface-1"
-      classList={{
-        // Tiled: absolute float inside the canvas; positions over
-        // tiles rather than reflowing them. `top-6` keeps a small
-        // gutter below the (now borderless) chrome so the dock reads as
-        // a canvas tool without floating conspicuously low. Opaque
-        // background (see base class) so canvas tiles don't bleed
-        // through the seams between rows or behind the rounded corners.
-        "absolute z-30 top-6 left-4 rounded-2xl shadow-2xl shadow-black/40":
-          posture.mode() === "tiled",
-        "max-h-[calc(100vh-14rem)]": posture.mode() === "tiled",
-        // Maximized: real left-panel flex sibling of the canvas. The
-        // canvas takes the remaining space via `flex-1` next to us
-        // (see TerminalCanvas). Full canvas height comes from the
-        // parent flex container (`stretch` is the default
-        // `align-items`); a right-edge separator reads as a hard
-        // panel boundary rather than a floating card.
-        "relative shrink-0 h-full border-r border-edge":
-          posture.mode() === "maximized",
-      }}
+      data-maximized={posture.layout() === "maximized" ? "" : undefined}
+      class={[
+        "flex flex-col select-none overflow-hidden bg-surface-1",
+        {
+          // Tiled: absolute float inside the canvas; positions over
+          // tiles rather than reflowing them. `top-6` keeps a small
+          // gutter below the (now borderless) chrome so the dock reads as
+          // a canvas tool without floating conspicuously low. Opaque
+          // background (see base class) so canvas tiles don't bleed
+          // through the seams between rows or behind the rounded corners.
+          "absolute z-30 top-6 left-4 rounded-2xl shadow-2xl shadow-black/40":
+            posture.layout() === "tiled",
+          "max-h-[calc(100vh-14rem)]": posture.layout() === "tiled",
+          // Maximized: real left-panel flex sibling of the canvas. The
+          // canvas takes the remaining space via `flex-1` next to us
+          // (see TerminalCanvas). Full canvas height comes from the
+          // parent flex container (`stretch` is the default
+          // `align-items`); a right-edge separator reads as a hard
+          // panel boundary rather than a floating card.
+          "relative shrink-0 h-full border-r border-edge":
+            posture.layout() === "maximized",
+        },
+      ]}
       style={{ width: `${effectiveDockWidth()}px` }}
     >
       <RailOrCards
@@ -366,26 +294,12 @@ const Dock: Component<{
         onOpenWorkspaceSearch={props.onOpenWorkspaceSearch}
       />
       {/* Right-edge resize handle — only in the maximized cards sidebar,
-       *  where the dock is a real flex sibling of the canvas (the request:
-       *  resize it "just like the right panel"). Rail is a fixed chip strip
-       *  and the tiled float is a card, so neither offers the handle.
-       *  Invisible until hover; the col-resize cursor is the affordance —
-       *  a plain interactive div, matching the canvas tile resize handles
-       *  (CanvasTile) rather than a `role="separator"` widget (that path is
-       *  Corvu's, which owns its own keyboard/aria contract; a hand-rolled
-       *  separator would need a focusable aria-value range this drag has
-       *  no keyboard step for). Double-click resets to the default width.
-       *  `w-1.5` stays inside the aside's `overflow-hidden`, so no clipped
-       *  pseudo hit-area. */}
+       *  where the dock is a real flex sibling of the canvas. Rail is a fixed
+       *  chip strip and the tiled float is a card, so neither offers the
+       *  handle. `w-1.5` stays inside the aside's `overflow-hidden`, so no
+       *  clipped pseudo hit-area. */}
       <Show when={isResizableDock()}>
-        {/* biome-ignore lint/a11y/noStaticElementInteractions: pointer-only resize affordance, same as CanvasTile's edge/corner handles — the cursor is the affordance, keyboard resize isn't offered for this drag */}
-        <div
-          data-testid="dock-resize-handle"
-          class="absolute inset-y-0 right-0 z-40 w-1.5 cursor-col-resize hover:bg-accent/30 transition-colors"
-          title="Drag to resize · double-click to reset"
-          onPointerDown={startDockResize}
-          onDblClick={() => setDockCardsWidth(CARDS_WIDTH_PX)}
-        />
+        <WidthResizeHandle drag={resize} testId="dock-resize-handle" />
       </Show>
     </aside>
   );
@@ -406,50 +320,43 @@ const RailOrCards: Component<{
   // `NeedsYouStrip`), which are split-aware too.
   const dockFocus = useDockFocus();
   const store = useTerminalStore();
-  const { showTipOnce } = useTips();
+  const { announceTip } = useTips();
 
   // The first tree that could be rearranged (2+ sections, or a repo whose
   // branch clusters have split) — the tip announces the gesture there, then
-  // never again.
-  createEffect(() => {
+  // never again. "Then never again" is the tip's own due-ness, folded into
+  // the moment by `announceTip`.
+  announceTip(CONTEXTUAL_TIPS.dockRearrange, () => {
     const t = props.tree;
-    const rearrangeable =
-      t.groups.length > 1 || t.groups.some((g) => g.clusters.length > 1);
-    if (rearrangeable) showTipOnce(CONTEXTUAL_TIPS.dockRearrange);
+    return t.groups.length > 1 || t.groups.some((g) => g.clusters.length > 1);
   });
   // The first repo card holding two LIVE TOP-LEVEL rows — the first moment a
-  // row drop is even possible. Top-level, not "any two live rows": a card with
-  // one tile and its own split has no legal pair at all (child→its parent and
-  // parent→its descendant are both refusals), and a banner that teaches a
-  // gesture the card cannot perform is the same lie the hover verdict exists to
-  // avoid. Live, not merely listed: a sleeping row has no grip.
-  createEffect(() => {
-    if (
-      props.tree.groups.some(
-        (g) =>
-          g.topRows.filter(
-            (r) => activeArm(store.getMetadata(r.id)) !== undefined,
-          ).length >= 2,
-      )
-    )
-      showTipOnce(CONTEXTUAL_TIPS.dockRehome);
-  });
+  // row drop is even possible. The rule, and why liveness arrives as a folded
+  // LIST rather than a record read per row, are `rehomePairPossible`'s.
+  announceTip(CONTEXTUAL_TIPS.dockRehome, () =>
+    rehomePairPossible(props.tree, store.liveTileIds()),
+  );
+  // The dock-wide row order as ids. The tree is rebuilt for any row's change,
+  // almost always with every row where it was, so this is where that stops:
+  // the same ids in the same order are the same order.
+  const flatIds = createMemo(
+    () => props.tree.flatShortcutRows.map((r) => r.id),
+    { equals: sameMembers },
+  );
   // Pre-built `id → flat position` map. RepoSection used to compute
   // each row's flat index via `findIndex` over `flatShortcutRows`, costing
-  // O(rows²) per render. The map is rebuilt only when the tree
+  // O(rows²) per render. The map is rebuilt only when the order
   // changes (one O(n) pass) and every row reads its position in O(1).
   const flatIndexOf = createMemo(
-    () => new Map(props.tree.flatShortcutRows.map((r, i) => [r.id, i])),
+    () => new Map(flatIds().map((id, i) => [id, i])),
   );
   // Drag ends by writing the FULL effective order (`tree.order`): every
   // visible slot plus every still-pinned hidden one — the verbs in
   // `dockTree.ts` are the only mutation allowed on it, so the pinned
   // drop-site lands exactly where you let go.
-  const dropSection = ({ draggable, droppable }: DragEvent) => {
-    if (!droppable || draggable.id === droppable.id) return;
-    setDockOrder(
-      moveRepo(props.tree.order, String(draggable.id), String(droppable.id)),
-    );
+  const dropSection = ({ sourceId, targetId }: DropEvent) => {
+    if (targetId === null || sourceId === targetId) return;
+    setDockOrder(moveRepo(props.tree.order, sourceId, targetId));
   };
   return (
     <div class="flex flex-col w-full min-h-0">
@@ -474,23 +381,18 @@ const RailOrCards: Component<{
       />
       <div class="flex flex-col overflow-y-auto overflow-x-hidden scrollbar-none flex-1 min-h-0">
         <div
-          classList={{ hidden: props.mode === "rail" }}
+          class={{ hidden: props.mode === "rail" }}
           inert={props.mode === "rail"}
         >
-          {/* The dock's OWN drag context, nested inside the canvas's:
-           *  a sortable here must never surface to a canvas listener —
-           *  sortables bind their drag to the NEAREST DragDropProvider,
-           *  so the nest is the isolation. Mode-level: only the cards
-           *  list is rearrangeable — rail rows are icon swatches, not
-           *  draggable units (#2247). */}
-          <DragDropProvider
-            collisionDetector={closestCenter}
-            onDragEnd={dropSection}
-          >
-            <DragDropSensors />
+          {/* The dock's OWN drag scope, nested inside the canvas's: a
+           *  sortable here must never surface to a canvas listener —
+           *  sortables join the NEAREST drag scope, so the nest is the
+           *  isolation. Mode-level: only the cards list is rearrangeable —
+           *  rail rows are icon swatches, not draggable units (#2247). */}
+          <DragDropProvider onDragEnd={dropSection}>
             <SortableProvider ids={props.tree.groups.map((g) => g.name)}>
               <div class="flex flex-col gap-2.5 p-2">
-                <Key each={props.tree.groups} by={"name"}>
+                <For each={props.tree.groups} keyed={(group) => group.name}>
                   {(group) => (
                     <SortableSection
                       group={group()}
@@ -504,48 +406,42 @@ const RailOrCards: Component<{
                       }
                     />
                   )}
-                </Key>
+                </For>
               </div>
             </SortableProvider>
           </DragDropProvider>
         </div>
         <div
-          classList={{ hidden: props.mode !== "rail" }}
+          class={{ hidden: props.mode !== "rail" }}
           inert={props.mode !== "rail"}
         >
-          <Key each={props.tree.groups} by={"name"}>
+          <For each={props.tree.groups} keyed={(group) => group.name}>
             {(group) => (
               <>
                 <RailSectionMark color={group().color} name={group().name} />
-                <Key each={group().railEntries} by={(entry) => entry.row.id}>
-                  {(entry) => (
-                    <Show
-                      when={entry().kind === "top"}
-                      fallback={
-                        <RailSubChip
-                          row={
-                            (
-                              entry() as Extract<
-                                DockRailEntry,
-                                { kind: "split" }
-                              >
-                            ).row
-                          }
-                          repoColor={group().color}
-                        />
-                      }
-                    >
+                {/* The same two lists the cards walk — each tile, then its
+                 *  own splits — keyed by id with the row as the item. A row
+                 *  the tree handed back untouched is then the same item
+                 *  here, and its chip is left alone. */}
+                <For each={group().topRows} keyed={(row) => row.id}>
+                  {(row) => (
+                    <>
                       <RailChip
-                        id={entry().row.id}
-                        pip={entry().row.pip}
-                        flatIndex={flatIndexOf().get(entry().row.id) ?? -1}
+                        id={row().id}
+                        pip={row().pip}
+                        flatIndex={flatIndexOf().get(row().id) ?? -1}
                       />
-                    </Show>
+                      <For each={row().subRows} keyed={(sub) => sub.id}>
+                        {(sub) => (
+                          <RailSubChip row={sub()} repoColor={group().color} />
+                        )}
+                      </For>
+                    </>
                   )}
-                </Key>
+                </For>
               </>
             )}
-          </Key>
+          </For>
         </div>
       </div>
       {/* Footer carries the dock's `Filters` group (activity window + ☾
@@ -582,11 +478,13 @@ const DockHeader: Component<{
   const railLayout = () => props.mode === "rail";
   return (
     <div
-      class="flex items-center gap-1 py-1 border-b border-edge/40 shrink-0"
-      classList={{
-        "px-1 flex-col": railLayout(),
-        "pl-1 pr-3": !railLayout(),
-      }}
+      class={[
+        "flex items-center gap-1 py-1 border-b border-edge/40 shrink-0",
+        {
+          "px-1 flex-col": railLayout(),
+          "pl-1 pr-3": !railLayout(),
+        },
+      ]}
     >
       <button
         type="button"
@@ -612,17 +510,21 @@ const DockHeader: Component<{
         type="button"
         data-testid="dock-mode-toggle"
         onClick={toggleRailCards}
-        class="flex items-center justify-center w-6 h-6 rounded-md cursor-pointer text-fg-3 hover:text-fg hover:bg-surface-2/70 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
-        classList={{ "ml-auto": !railLayout() }}
+        class={[
+          "flex items-center justify-center w-6 h-6 rounded-md cursor-pointer text-fg-3 hover:text-fg hover:bg-surface-2/70 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50",
+          { "ml-auto": !railLayout() },
+        ]}
         aria-label={railLayout() ? "Expand to cards" : "Collapse to rail"}
         title={railLayout() ? "Expand to cards" : "Collapse to rail"}
       >
         <span
-          class="inline-flex"
-          classList={{
-            "rotate-90": !railLayout(),
-            "-rotate-90": railLayout(),
-          }}
+          class={[
+            "inline-flex",
+            {
+              "rotate-90": !railLayout(),
+              "-rotate-90": railLayout(),
+            },
+          ]}
         >
           <ChevronDownIcon class="w-3.5 h-3.5" />
         </span>
@@ -634,44 +536,29 @@ const DockHeader: Component<{
 /** One repo section as ONE draggable unit — the whole card is the sortable:
  *  `createSortable`'s `ref` + `style` land on the DockSection ROOT through
  *  its own sockets (the package's answer, so a second consumer never re-spells
- *  the wrapper), and its `dragActivators` land inside the consumer-filled
- *  header slot — the identity chrome, never the attention capsules. */
+ *  the wrapper), and its drag handle is the consumer-filled header slot's
+ *  identity chrome — never the attention capsules. */
 const SortableSection: Component<{
   group: DockGroup;
   flatIndexOf: ReadonlyMap<TerminalId, number>;
   onClusterDrop: (labels: readonly string[]) => void;
 }> = (props) => {
-  const sortable = createSortable(props.group.name);
+  const sortable = createSortable(() => props.group.name);
   return (
-    // Each section ships its OWN inner drag context for its clusters —
-    // giving the nest two isolated levels: a cluster physically cannot
-    // land in another repo: sortables bind their drag to the NEAREST
-    // DragDropProvider, so it's the nest, not any runtime check, that blocks
-    // the crossover.
+    // Each section ships its OWN inner drag scope for its clusters — giving
+    // the nest two isolated levels: a cluster physically cannot land in
+    // another repo: sortables join the NEAREST drag scope, so it's the nest,
+    // not any runtime check, that blocks the crossover.
     <RepoSection
       group={props.group}
       flatIndexOf={props.flatIndexOf}
       sectionRef={sortable.ref}
-      sectionStyle={maybeTransformStyle(sortable.transform)}
-      grip={sortable.dragActivators}
+      sectionStyle={transformStyle(sortable.transform())}
+      gripRef={sortable.handleRef}
       onClusterDrop={props.onClusterDrop}
     />
   );
 };
-
-/** The drop target a row drag resolved to, from the droppable id the library
- *  reports. The collision filter admits only row and header droppables to a row
- *  drag, so a third answer is a wiring bug and is said out loud rather than
- *  silently no-opping. */
-function dropTargetOf(droppableId: string): DockDropTarget {
-  if (droppableId === HEADER_DROP_ID) return { kind: "header" };
-  const rowId = rowIdOfDragId(droppableId);
-  if (rowId === null)
-    throw new Error(
-      `dock row drag resolved to an unknown droppable: ${droppableId}`,
-    );
-  return { kind: "row", id: rowId };
-}
 
 /** The repo card's header as a drop target — where a split's row goes to get
  *  its own tile back.
@@ -682,8 +569,8 @@ function dropTargetOf(droppableId: string): DockDropTarget {
  *  follow-up that would let both drop paints live in `dockrow.css`).
  *  `inset-0` therefore covers exactly the band, and the whole header is the
  *  target rather than a chip beside the grip. `pointer-events: none` because a
- *  droppable is MEASURED, never clicked — the band's identity-grip activators
- *  keep working underneath.
+ *  droppable is MEASURED, never clicked — the band's identity grip keeps
+ *  working underneath.
  *
  *  It exists for ROW drags only (the collision filter keeps cluster drags away).
  *  Its resting state is the VERB'S answer, not a guess: a drag that could not
@@ -696,8 +583,8 @@ const HeaderDropTarget: Component = () => {
   const droppable = createDroppable(HEADER_DROP_ID);
   const draggedRowId = useDraggedRowId();
   const verdict = useDockDropVerdict(
-    { kind: "header" },
-    () => droppable.isActiveDroppable,
+    () => ({ kind: "header" }),
+    droppable.isActiveDroppable,
   );
   const drop = (): "over" | "invalid" | "target" | undefined => {
     const dragged = draggedRowId();
@@ -718,13 +605,15 @@ const HeaderDropTarget: Component = () => {
       ref={droppable.ref}
       data-testid="dock-header-drop"
       data-drop={drop()}
-      class="pointer-events-none absolute inset-0 rounded-t-[var(--dock-card-radius-inner)] border-2 border-dashed transition-colors"
-      classList={{
-        "border-transparent": drop() === undefined,
-        "border-accent/40 bg-accent/5": drop() === "target",
-        "border-accent bg-accent/15": drop() === "over",
-        "border-edge bg-surface-2/50": drop() === "invalid",
-      }}
+      class={[
+        "pointer-events-none absolute inset-0 rounded-t-[var(--dock-card-radius-inner)] border-2 border-dashed transition-colors",
+        {
+          "border-transparent": drop() === undefined,
+          "border-accent/40 bg-accent/5": drop() === "target",
+          "border-accent bg-accent/15": drop() === "over",
+          "border-edge bg-surface-2/50": drop() === "invalid",
+        },
+      ]}
     />
   );
 };
@@ -733,8 +622,8 @@ const HeaderDropTarget: Component = () => {
  *  gesture's BODY. Without it the only in-flight cue was the target's ring,
  *  which says where a drop would land but never that you are carrying anything.
  *
- *  Row-shaped on purpose. The library sizes the overlay to the DRAGGABLE (the
- *  row) and centres it on the drag's own transform, so a row-shaped ghost sits
+ *  Row-shaped on purpose. The drag scope sizes the overlay to the DRAGGABLE
+ *  (the row) and centres it on the drag's own transform, so a row-shaped ghost sits
  *  exactly where the collision resolves from — what you see and where the drop
  *  would land are one place. A compact chip would have to be centred inside that
  *  box to keep them together, and would then read as trailing the cursor by half
@@ -779,15 +668,16 @@ const RepoSection: Component<{
   flatIndexOf: ReadonlyMap<TerminalId, number>;
   /** Section-level sortable wiring: `ref + style` from the consumer's
    *  `createSortable(name)`, forwarded to the DockSection root via the
-   *  package's own sockets — the package's layout, our drag. */
-  sectionRef: HTMLElement | ((el: HTMLElement) => void);
+   *  package's own sockets — the package's layout, our drag. A ref is a
+   *  FUNCTION in Solid 2 — never an element — so this socket takes only the
+   *  callback the sortable hands out. */
+  sectionRef: (el: HTMLElement) => void;
   sectionStyle: JSX.CSSProperties;
-  /** Section-level drag activators from `createSortable(name)` — landed on
-   *  the header's identity chrome (monogram, name, tally: the touches that
-   *  have no click of their own; NEVER the attention capsules: a button has
-   *  its own pointerdown story and spreading activators there would fight
-   *  it). */
-  grip: DockDragHandlers;
+  /** Section-level drag handle from `createSortable(name)` — the header's
+   *  identity chrome (monogram, name, tally: the touches that have no click
+   *  of their own; NEVER the attention capsules: a button has its own
+   *  pointerdown story and a drag starting there would fight it). */
+  gripRef: (el: HTMLElement) => void;
   onClusterDrop: (labels: readonly string[]) => void;
 }> = (props) => {
   const store = useTerminalStore();
@@ -827,11 +717,11 @@ const RepoSection: Component<{
   // full-label splice (a filter-hidden cluster keeps its pinned slot) is in
   // the VERB, `moveCluster`, inside `dockTree.ts` — not here: the component
   // is event plumbing only, exactly like `dropSection`.
-  const reorderClusters = ({ draggable, droppable }: DragEvent) => {
-    if (!droppable || draggable.id === droppable.id) return;
+  const reorderClusters = (sourceId: string, targetId: string | null) => {
+    if (targetId === null || sourceId === targetId) return;
     const visible = props.group.clusters.map((k) => k.label);
-    const from = visible.indexOf(String(draggable.id));
-    const to = visible.indexOf(String(droppable.id));
+    const from = visible.indexOf(sourceId);
+    const to = visible.indexOf(targetId);
     if (from === -1 || to === -1) return;
     props.onClusterDrop(arrayMove(visible, from, to));
   };
@@ -839,22 +729,26 @@ const RepoSection: Component<{
   /** This section's drag END, dispatched by which ID SPACE the drag lived in —
    *  the collision filter already partitions the candidates, and the event
    *  arrives with the same two ids, so the split is asked once more here. Every
-   *  draggable in this provider that is not a row is a branch-cluster sortable
-   *  (the section-level provider owns the cards). */
-  const onDragEnd = ({ draggable, droppable }: DragEvent) => {
-    const draggedId = rowIdOfDragId(draggable.id);
+   *  draggable in this scope that is not a row is a branch-cluster sortable
+   *  (the section-level scope owns the cards). */
+  const onDragEnd = ({ sourceId, targetId }: DropEvent) => {
+    const draggedId = rowIdOfDragId(sourceId);
     if (draggedId === null) {
-      reorderClusters({ draggable, droppable });
+      reorderClusters(sourceId, targetId);
       return;
     }
     // Released where no target answered: for a row drag the filter has already
     // excluded every cluster, so `null` means genuinely nothing was under it.
-    if (!droppable) return;
-    const drop = reparentDropOf(
-      dockDropContext(store),
-      draggedId,
-      dropTargetOf(String(droppable.id)),
-    );
+    if (targetId === null) return;
+    // The filter admits only row and header droppables to a row drag, so a
+    // third answer is a wiring bug and is said out loud rather than silently
+    // no-opping.
+    const target = dockTargetOf(targetId);
+    if (target === null)
+      throw new Error(
+        `dock row drag resolved to an unknown droppable: ${targetId}`,
+      );
+    const drop = reparentDropOf(dockDropContext(store), draggedId, target);
     // Refused — the row itself, one of its descendants, its current parent, a
     // sleeping target, or the header for a row that is already its own tile.
     // The hover painted exactly this verdict, so the write must not out-vote it.
@@ -862,28 +756,27 @@ const RepoSection: Component<{
     rehome(drop.id, drop.parentId);
   };
   return (
+    // The carried row rides in the scope's overlay. It is drawn for EVERY drag
+    // in this scope; a cluster drag renders nothing in it, and — because the
+    // scope has an overlay — the dragged cluster holds its preview slot rather
+    // than following the pointer.
+    //
+    // `z-40`: the overlay is portalled to `document.body`, and the dock it
+    // rides over is `z-30` — without a stacking order of its own the ghost
+    // would paint BEHIND the very panel the drag happens in. (The maximized
+    // tile is also `z-40`; the portal is appended last, so the ghost wins
+    // there, which is what a drag inside the dock wants.)
     <DragDropProvider
-      collisionDetector={dockCollisionDetector}
+      accepts={dockAccepts}
       onDragEnd={onDragEnd}
-    >
-      <DragDropSensors />
-      {/* The carried row. Rendered for EVERY drag in this provider (the library
-       *  binds the overlay at drag start, before anything knows what is being
-       *  dragged); a cluster drag gets an empty overlay, which is invisible and
-       *  resolves collisions off the same transform the cluster drag used
-       *  before.
-       *
-       *  `z-40`: the overlay is portalled to `document.body`, and the dock it
-       *  rides over is `z-30` — without a stacking order of its own the ghost
-       *  would paint BEHIND the very panel the drag happens in. (The maximized
-       *  tile is also `z-40`; the portal is appended last, so the ghost wins
-       *  there, which is what a drag inside the dock wants.) */}
-      <DragOverlay class="z-40">
-        {(draggable) => {
-          const id = draggable ? rowIdOfDragId(draggable.id) : null;
+      overlay={{
+        class: "z-40",
+        render: (activeId) => {
+          const id = rowIdOfDragId(activeId);
           return id === null ? null : <RowDragGhost id={id} />;
-        }}
-      </DragOverlay>
+        },
+      }}
+    >
       <SortableProvider ids={props.group.clusters.map((c) => c.label)}>
         <DockSection
           surface="desktop"
@@ -899,8 +792,8 @@ const RepoSection: Component<{
                *  its own tile back. Absolutely positioned so it costs the band
                *  no flex item and cannot push the monogram or the capsules
                *  around; `pointer-events: none` because a droppable is
-               *  MEASURED, never clicked, so the band's own identity-grip
-               *  activators keep working underneath it. */}
+               *  MEASURED, never clicked, so the band's own identity grip
+               *  keeps working underneath it. */}
               <HeaderDropTarget />
               {/* Sticky repo header — monogram + uppercase name + bare tally +
                *  attention triplet (styles in `@kolu/solid-dockrow/dockrow.css`). The tally
@@ -916,8 +809,8 @@ const RepoSection: Component<{
                *  and never a drag's. The card drags from its identity chrome,
                *  never its data. */}
               <span
+                ref={props.gripRef}
                 class="flex items-center gap-1.5 min-w-0 shrink cursor-grab"
-                {...props.grip}
               >
                 <RepoMonogram
                   group={props.group.name}
@@ -933,9 +826,9 @@ const RepoSection: Component<{
                 </span>
                 <span
                   class="dock-cards-section-count font-mono text-[0.6rem]"
-                  title={`${props.group.railEntries.length} terminals`}
+                  title={`${props.group.terminalCount} terminals`}
                 >
-                  {props.group.railEntries.length}
+                  {props.group.terminalCount}
                 </span>
               </span>
               <AttentionTriplet
@@ -951,14 +844,14 @@ const RepoSection: Component<{
             </>
           }
         >
-          <Key each={props.group.clusters} by={"label"}>
+          <For each={props.group.clusters} keyed={(cluster) => cluster.label}>
             {(cluster) => (
               <SortableCluster
                 cluster={cluster()}
                 flatIndexOf={props.flatIndexOf}
               />
             )}
-          </Key>
+          </For>
         </DockSection>
       </SortableProvider>
     </DragDropProvider>
@@ -971,22 +864,26 @@ const RepoSection: Component<{
  *  gesture settles on — the plain `div` the sortable registers and moves.
  *
  *  A cluster cannot be dropped in another repo: the SortableProvider is
- *  per-section (see `SortableSection`), and solid-dnd keys every sortable to
- *  its NEAREST SortableProvider — the nest is the isolation, no runtime check. */
+ *  per-section (see `SortableSection`), and every sortable joins its NEAREST
+ *  drag scope and SortableProvider — the nest is the isolation, no runtime
+ *  check. */
 const SortableCluster: Component<{
   cluster: DockBranchCluster;
   flatIndexOf: ReadonlyMap<TerminalId, number>;
 }> = (props) => {
-  const sortable = createSortable(props.cluster.label);
+  const sortable = createSortable(() => props.cluster.label);
   const focus = useDockFocus();
   return (
     <DockCluster
       label={props.cluster.label}
-      ref={sortable.ref}
-      style={maybeTransformStyle(sortable.transform)}
-      handlers={sortable.dragActivators}
+      ref={(el) => {
+        // The whole cluster is both the sortable and its drag handle.
+        sortable.ref(el);
+        sortable.handleRef(el);
+      }}
+      style={transformStyle(sortable.transform())}
     >
-      <Key each={props.cluster.rows} by={"id"}>
+      <For each={props.cluster.rows} keyed={(row) => row.id}>
         {(row) => (
           <>
             <DockRow
@@ -996,14 +893,14 @@ const SortableCluster: Component<{
               recencyAt={row().ts}
               flatIndex={props.flatIndexOf.get(row().id) ?? -1}
             />
-            <Key each={row().subRows} by={"id"}>
+            <For each={row().subRows} keyed={(sub) => sub.id}>
               {(sub) => (
                 <DockSubRow row={sub()} tileId={row().id} onSelect={focus} />
               )}
-            </Key>
+            </For>
           </>
         )}
-      </Key>
+      </For>
     </DockCluster>
   );
 };
@@ -1023,7 +920,7 @@ const DockSubRow: Component<{
   tileId: TerminalId;
   onSelect: (id: TerminalId) => void;
 }> = (props) => {
-  const drag = useDockRowDrag(props.row.id);
+  const drag = useDockRowDrag(() => props.row.id);
   return (
     <SubTerminalRow
       row={props.row}
@@ -1062,7 +959,7 @@ const DockRow: Component<{
   flatIndex: number;
 }> = (props) => {
   const tileStore = useTileStore();
-  const combined = createDockRowData(props.id);
+  const combined = createDockRowData(() => props.id);
   const modHeld = useModHeld();
   const rowBag = useDockRowBag();
   return (
@@ -1072,19 +969,16 @@ const DockRow: Component<{
         // memo, and a memo re-created on every prop read either accumulates on
         // this owner or freezes the row at first paint. See `useDockRowBag`.
         const bag = rowBag({
-          id: props.id,
+          id: () => props.id,
           combined: c,
           bucket: () => props.bucket,
           pipBucket: () => props.pip,
           recencyAt: () => props.recencyAt,
         });
         // Registered HERE, inside the `<Show>`, and not in the component body:
-        // `createDraggable`/`createDroppable` register the element they were
-        // handed at MOUNT, so a hook called before this row's element exists
-        // would register nothing and the grip would still render — a handle that
-        // silently does nothing. Bound to the Show callback, registration is
-        // tied to the element's own lifetime.
-        const drag = useDockRowDrag(props.id);
+        // the row's draggable and droppable then live exactly as long as the
+        // element they measure, and leave the drag scope with it.
+        const drag = useDockRowDrag(() => props.id);
         return (
           <DockRowView
             {...bag}
@@ -1134,7 +1028,7 @@ const RailSectionMark: Component<{ color: string; name: string }> = (props) => (
  * Exported for the shell-pip contract test (`RailSubChip.test.tsx`), which pins
  * that fold. */
 export const RailSubChip: Component<{
-  row: Extract<DockGroup["railEntries"][number], { kind: "split" }>["row"];
+  row: RankedDockRow["subRows"][number];
   repoColor: string;
 }> = (props) => {
   const store = useTerminalStore();
@@ -1214,7 +1108,7 @@ const RailChip: Component<{
 }> = (props) => {
   const store = useTerminalStore();
   const tileStore = useTileStore();
-  const combined = createDockRowData(props.id);
+  const combined = createDockRowData(() => props.id);
   // The active highlight goes through the SAME fold every other dock row uses
   // (`isActiveRow`, which reads the tile registry, so a focused sleeping tile
   // reads as the active row); unread is terminal-attention, stays on the

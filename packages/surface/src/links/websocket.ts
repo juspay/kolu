@@ -22,10 +22,12 @@
  *     depend on, the dependency arrow points the other way), and a link that
  *     guessed it would be guessing about when to stop retrying.
  *  3. **A {@link WatchableWire}** (review #4). `createLiveSignal`'s half-open
- *     watchdog needs open/close observability plus an imperative recovery
- *     action; a websocket can sit `open` at the OS level with no bytes flowing,
- *     which is why the dispatch is branded half-open at the seam and why the
- *     watchdog — not the socket — is the source of truth for liveness.
+ *     watchdog needs open/close observability, and on a missed probe a way to
+ *     tell a dead connection from a slow server: `trySecondConnection` (below)
+ *     tries another connection before the first is dropped. A websocket can sit
+ *     `open` at the OS level with no bytes flowing, which is why the dispatch is
+ *     branded half-open at the seam and why the watchdog — not the socket — is
+ *     what notices.
  *  4. **Dial history and open-edge count.** These diagnostics record failed
  *     attempts as well as successful reconnects. Effect broadcasts
  *     heartbeat failures itself, so dispatch needs no additional epoch fence.
@@ -34,21 +36,41 @@
  * schedule below.
  */
 
-import { Cause, Duration, Effect, Layer, Schedule } from "effect";
+import { Cause, Duration, Effect, Exit, Layer, Result, Schedule } from "effect";
 import type { Rpc, RpcGroup } from "effect/rpc";
 import { RpcClient } from "effect/rpc";
 import { Socket } from "effect/socket";
 import { SurfaceTransportRetired } from "../errors";
-import { rpcSerializationLayer } from "../frameLimit";
-import type { WireStatus, WireTransport } from "../link";
+import { RPC_PING_INTERVAL_MS, RPC_PING_TIMEOUT_MS } from "../keepAlive";
+import type {
+  SecondConnectionVerdict,
+  WireStatus,
+  WireTransport,
+} from "../link";
+import { reservedLivenessTag } from "../define";
 import { monotonicNow } from "../time";
-import { openWireLink, type WireLink } from "./wire";
+import {
+  type SecondConnection,
+  trySecondConnectionWith,
+} from "./secondConnection";
+import { type UndecodableFrame, undecodableAware } from "./undecodableFrames";
+import { isRpcClientError, openWireLink, type WireLink } from "./wire";
 
-/** Close code the link itself uses when {@link WatchableWire.forceReconnect}
- *  severs a wedged-but-open socket. A NORMAL closure (1000) on purpose: the
- *  watchdog is recovering the link, so the classifier must see an ordinary
+export {
+  type FrameRead,
+  PARSER_MESSAGE_MAX_CHARS,
+  type UndecodableFrame,
+} from "./undecodableFrames";
+
+/** Close code the link itself uses when it severs a socket —
+ *  {@link WatchableWire.forceReconnect}, a second connection that was answered
+ *  while this one stayed silent, its own judgment. A NORMAL closure (1000) on
+ *  purpose: the link is recovering, so the classifier must see an ordinary
  *  close and the schedule must re-dial. */
 const FORCE_RECONNECT_CLOSE_CODE = 1000;
+
+/** `WebSocket.OPEN`, spelled out because a test's socket has no statics. */
+const WS_OPEN = 1;
 
 /** Reconnect backoff, reproducing Effect's own socket default (exponential
  *  from 500ms, factor 1.5, capped at 5s) with ONE addition: the schedule HALTS
@@ -70,6 +92,20 @@ function reconnectSchedule(
   );
 }
 
+/** Why the link ended a socket ON ITS OWN JUDGMENT.
+ *  Closed, and these two are all of it: every other close the link makes was asked for by
+ *  a caller (`forceReconnect`, `dispose`), who already knows why. */
+export type SelfSever =
+  | { readonly cause: "undecodableFrame"; readonly frame: UndecodableFrame }
+  | {
+      readonly cause: "keepAliveUnanswered";
+      /** Monotonic ms from this socket's last inbound message (or from its open, if it
+       *  heard none) to this report. In a tab that kept running it lies in
+       *  (RPC_PING_TIMEOUT_MS, RPC_PING_FATAL_SILENCE_MS]. The pinger measures on the wall
+       *  clock, so a smaller value means the runtime was suspended for part of the window. */
+      readonly silentMs: number;
+    };
+
 export interface WebsocketLinkOptions {
   /** The served surface's flat `RpcGroup` (`surface.group`). */
   readonly group: RpcGroup.RpcGroup<Rpc.Any>;
@@ -82,6 +118,10 @@ export interface WebsocketLinkOptions {
    *  Promise-facing API can accept. Omitted in a browser; supplied by a test
    *  (or a Node host) that has no `globalThis.WebSocket`. */
   readonly connect?: (url: string) => WebSocket;
+  /** Told once per socket, when the link ends it on its own judgment. `socket` is the
+   *  object `connect` returned for that dial. Runs after the link has called `close()` on
+   *  it and before the link dials again. */
+  readonly onSelfSever?: (sever: SelfSever, socket: WebSocket) => void;
 }
 
 /** How many dial attempts the link remembers (kolu#2101 J1). Twenty covers a
@@ -119,11 +159,15 @@ export interface DialAttempt {
   /** When the attempt's run ended (`onDisconnect`, which fires on EVERY attempt
    *  end — including the swallowed ones). Absent ⇒ still in flight. */
   readonly endedAt?: number;
-  /** The close code, when a `close` event carried one. Absent for a dial that
-   *  failed before any socket existed (a throwing URL thunk) and for one whose
-   *  run ended without a close (a ping timeout). */
+  /** The close code this attempt's OWN socket's `close` event carried. Absent
+   *  for a dial that failed before any socket existed (a throwing URL thunk),
+   *  and until that event arrives: a socket the link ended can report its
+   *  close after the next attempt has begun, and the code still lands here. */
   readonly closeCode?: number;
   readonly classification: DialClassification;
+  /** Present when the link ended this socket on its own judgment. Absent otherwise: the
+   *  peer or the network closed it, a caller asked, or it is still in flight. */
+  readonly selfSever?: SelfSever;
 }
 
 /** What the link knows about its own dialing, for a client-side diagnostic
@@ -153,6 +197,10 @@ export interface WebsocketLink extends WireLink, WireTransport {
 export async function websocketLink(
   opts: WebsocketLinkOptions,
 ): Promise<WebsocketLink> {
+  // The one question a second connection is asked (`trySecondConnection`).
+  // Resolved here, so a group that carries no reserved liveness member is
+  // refused where the link is built rather than on the first missed probe.
+  const livenessTag = reservedLivenessTag(opts.group);
   const connect =
     opts.connect ??
     ((url: string) => {
@@ -179,27 +227,46 @@ export async function websocketLink(
   // ── The dial history (kolu#2101 J1) ─────────────────────────────────────
   // A ring buffer of the last DIAL_HISTORY_LIMIT attempts. Built mutably and
   // handed out as `readonly DialAttempt[]`, because an attempt is written in
-  // three places at three moments: the acquire (started), `onConnect` (opened),
-  // the socket's own `close` listener (the code) and `onDisconnect` (ended).
+  // several places at several moments: the acquire (started), `onConnect`
+  // (opened), the socket's own `close` listener (the code), a self-sever (why
+  // the link ended it) and `onDisconnect` (ended).
   type OpenDialAttempt = {
     -readonly [K in keyof DialAttempt]: DialAttempt[K];
   };
+  /** One dial, private to the link: its public attempt, the socket it made
+   *  (absent when the URL thunk or `connect` threw), and when the protocol
+   *  reported that socket usable, on the monotonic clock. A socket's own
+   *  listeners capture THEIR dial, so an event that arrives late — after the
+   *  next attempt has begun — still describes the socket that fired it. The
+   *  protocol hooks have no socket in hand; they reach the current dial
+   *  through `dial`. */
+  interface Dial {
+    readonly attempt: OpenDialAttempt;
+    socket?: WebSocket;
+    openedMono?: number;
+  }
   const dialHistory: OpenDialAttempt[] = [];
-  let dial: OpenDialAttempt | undefined;
-  const beginDial = (): void => {
-    dial = { startedAt: Date.now(), classification: "in-flight" };
-    dialHistory.push(dial);
+  let dial: Dial | undefined;
+  const beginDial = (): Dial => {
+    const attempt: OpenDialAttempt = {
+      startedAt: Date.now(),
+      classification: "in-flight",
+    };
+    dialHistory.push(attempt);
     if (dialHistory.length > DIAL_HISTORY_LIMIT) dialHistory.shift();
+    dial = { attempt };
+    return dial;
   };
   /** Called from `onDisconnect`, which Effect RPC runs with `Effect.ensuring`
    *  on EVERY attempt end — including the ones whose failure it then swallows,
    *  which is precisely what makes `"ended-without-open"` recordable at all. */
   const endDial = (retiredNow: boolean): void => {
     if (dial === undefined) return;
-    dial.endedAt = Date.now();
-    dial.classification = retiredNow
+    const { attempt } = dial;
+    attempt.endedAt = Date.now();
+    attempt.classification = retiredNow
       ? "terminal"
-      : dial.openedAt === undefined
+      : attempt.openedAt === undefined
         ? "ended-without-open"
         : "opened-then-closed";
     dial = undefined;
@@ -213,7 +280,6 @@ export async function websocketLink(
   // true by the time the run's failure reaches an in-flight call.
   let retired = false;
   let retiredCode: number | undefined;
-  let currentSocket: WebSocket | undefined;
   // When this transport last received an inbound frame, on the monotonic clock —
   // the "liveness is PROGRESS" reading the watchdog folds a timed-out probe
   // against (`@kolu/surface/heartbeat`'s `lastActivity`, threaded here as
@@ -248,10 +314,10 @@ export async function websocketLink(
             // BEFORE the thunk: a thunk that throws is still a dial that
             // happened, and `"ended-without-open"` is exactly the class the
             // field could not see.
-            beginDial();
+            const own = beginDial();
             setStatus("connecting");
             const ws = connect(opts.url());
-            currentSocket = ws;
+            own.socket = ws;
             // Stamp every inbound frame (see `lastInbound` above). Registered
             // alongside Effect's own reader — a plain `message` listener, so it
             // observes the same events the socket layer reads and adds nothing the
@@ -265,13 +331,16 @@ export async function websocketLink(
             // protocol reports the disconnect. It does NOT publish the status: that
             // is the protocol's job (see `connectionHooks` below). It is also the
             // only place the dial history can learn a close code, for the same
-            // reason: nothing downstream carries it.
+            // reason: nothing downstream carries it. The code is written to THIS
+            // socket's own attempt (`own`), never to whichever is current: a
+            // socket the link ended itself can fire `close` after the next dial
+            // has begun.
             ws.addEventListener(
               "close",
               (event: Event) => {
                 const code = (event as CloseEvent).code;
                 if (typeof code !== "number") return;
-                if (dial !== undefined) dial.closeCode = code;
+                own.attempt.closeCode = code;
                 if (opts.isTerminalClose(code)) {
                   retired = true;
                   retiredCode = code;
@@ -288,7 +357,8 @@ export async function websocketLink(
         }),
         (ws) =>
           Effect.sync(() => {
-            if (currentSocket === ws) currentSocket = undefined;
+            // Release runs before `onDisconnect`, so `dial` still names this
+            // socket afterwards; `readyState` is what makes a later sever a no-op.
             // 0 CONNECTING / 1 OPEN — anything else is already closing.
             if (ws.readyState <= 1) ws.close(FORCE_RECONNECT_CLOSE_CODE);
           }),
@@ -316,7 +386,7 @@ export async function websocketLink(
   // closed/retired edge stays exactly as observable as before — and it reads the
   // `retired` flag the socket's own `close` listener has already set.
   //
-  // BETA-ASSUMPTION(4.0.0): `onDisconnect` runs on EVERY attempt end, including
+  // BETA-ASSUMPTION(4.1.5): `onDisconnect` runs on EVERY attempt end, including
   // the ones whose failure `retryTransientErrors` then swallows — Effect RPC applies
   // `Effect.ensuring(hooks.onDisconnect)` to the whole attempt, OUTSIDE the `tapCause`
   // that returns early for a `SocketOpenError`. Two things below rest on it and on
@@ -330,7 +400,10 @@ export async function websocketLink(
         // Stamped BEFORE the status publish, so an epoch watcher (or a consumer
         // reading `diagnostics` off the `open` edge) never sees an open wire
         // whose current dial claims it never opened.
-        if (dial !== undefined) dial.openedAt = Date.now();
+        if (dial !== undefined) {
+          dial.attempt.openedAt = Date.now();
+          dial.openedMono = monotonicNow();
+        }
         setStatus("open");
       }),
       // `retired` is TERMINAL and is raised INSTEAD of `closed`: the schedule below
@@ -343,6 +416,70 @@ export async function websocketLink(
     }),
   );
 
+  // Sever the socket the protocol currently holds; its run fails with a close,
+  // the schedule re-dials, and the acquire re-evaluates the URL thunk. (Effect's
+  // socket layer exposes no re-dial handle, and interrupting the protocol fiber
+  // would kill the transport rather than recycle it — closing the socket IS the
+  // re-dial, review #4.) A no-op while a re-dial is already in flight: there is
+  // no socket to sever.
+  const severCurrentSocket = (): void => {
+    const ws = dial?.socket;
+    if (ws !== undefined && ws.readyState <= 1) {
+      ws.close(FORCE_RECONNECT_CLOSE_CODE);
+    }
+  };
+
+  // The link ending a socket ON ITS OWN JUDGMENT, as opposed to a caller asking
+  // (`forceReconnect`, `dispose`): record why on that socket's attempt, close
+  // it, then tell the host — act first, report second, so a reporter that
+  // throws cannot stop the redial. At most once per socket: the first judgment
+  // is the one recorded and reported. The ONE place a sever is stored and
+  // handed out, so it is frozen here: the record and the host share the value,
+  // and neither may change it for the other.
+  const severOnOwnJudgment = (
+    own: Dial,
+    ws: WebSocket,
+    judged: SelfSever,
+  ): void => {
+    if (own.attempt.selfSever !== undefined) return;
+    const sever = Object.freeze(judged);
+    own.attempt.selfSever = sever;
+    if (ws.readyState <= 1) ws.close(FORCE_RECONNECT_CLOSE_CODE);
+    if (opts.onSelfSever === undefined) return;
+    try {
+      opts.onSelfSever(sever, ws);
+    } catch (error) {
+      console.error(
+        "websocketLink: onSelfSever reporter threw; the socket was still ended and will be redialled",
+        error,
+      );
+    }
+  };
+
+  // The two protocol-side moments have no socket in hand, so they reach the
+  // current dial. Each asks only for what it uses. Both run inside a connected
+  // run on Effect 4.1.5, so a missing piece means an Effect assumption broke,
+  // and each path contains that differently:
+  //
+  //  - A bad frame needs the dial and its socket, nothing more: while the link
+  //    holds a socket, the frame cycles it. With no socket there is nothing to
+  //    cycle, and the handler throws. `undecodableAware` logs that with
+  //    `console.error`, and the parser's own error still reaches Effect.
+  //  - The keep-alive also needs when that socket connected. Missing any of
+  //    it, the hook throws. Effect contains a defect from `onPingTimeout` and
+  //    logs it through its own logger ("RpcClient onPingTimeout hook failed").
+  //    Effect has already released the socket and still fails the run, so the
+  //    redial happens; only the report and the record are lost.
+  const dialledSocket = (moment: string): { own: Dial; ws: WebSocket } => {
+    const own = dial;
+    if (own?.socket === undefined) {
+      throw new Error(
+        `websocketLink: ${moment} with no dialled socket current — Effect's socket protocol no longer runs it inside a connected run`,
+      );
+    }
+    return { own, ws: own.socket };
+  };
+
   const protocol = Layer.effect(RpcClient.Protocol)(
     RpcClient.makeProtocolSocket({
       // Suppresses the failure broadcast while a socket that never OPENED is
@@ -350,11 +487,48 @@ export async function websocketLink(
       // broadcasts, which is what the face's retry fence needs to see.
       retryTransientErrors: true,
       retryPolicy: reconnectSchedule(() => retired),
+      // The framework's own numbers, not Effect's defaults: the pinger is a
+      // BACKSTOP above the wake-aware watchdog (`createLiveSignal`), which is
+      // the authority on this leg (`../keepAlive.ts` has the account). Its
+      // death fails calls as the same retryable `RpcClientError` as any other
+      // close; what it NAMES is the socket's end, to the host, through
+      // `onPingTimeout`.
+      //
+      // BETA-ASSUMPTION(4.1.5): `onPingTimeout` runs only for a connected run, after the socket's release and before `onDisconnect`.
+      // In effect@4.1.5 `rpc/RpcClient.ts` `makeProtocolSocket` races the
+      // scoped read loop against the pinger and runs the hook only when
+      // `connected`, inside the attempt that `onDisconnect` ensures. So `dial`
+      // still names the socket that went silent, and that socket is already
+      // closed. Measured by `websocket.test.ts` ("silence past the backstop
+      // names the socket").
+      pingInterval: RPC_PING_INTERVAL_MS,
+      pingTimeout: RPC_PING_TIMEOUT_MS,
+      onPingTimeout: Effect.sync(() => {
+        const { own, ws } = dialledSocket("the keep-alive gave up");
+        if (own.openedMono === undefined) {
+          throw new Error(
+            "websocketLink: the keep-alive gave up on a dial that never connected — Effect's socket protocol no longer runs it only for a connected run",
+          );
+        }
+        severOnOwnJudgment(own, ws, {
+          cause: "keepAliveUnanswered",
+          silentMs: monotonicNow() - Math.max(own.openedMono, lastInbound),
+        });
+      }),
     }),
   ).pipe(
     Layer.provide([
       Layer.succeed(Socket.Socket)(socket),
-      rpcSerializationLayer,
+      // An undecodable frame cycles the socket: the calls it failed are
+      // `RpcClientError`s the face's fence retries, and they land on a fresh
+      // socket instead of the one whose stream can no longer be trusted
+      // (`./undecodableFrames.ts`). The duplex legs END the link for the same
+      // reason; this leg's way of ending a socket is to redial it, and it
+      // names that end to the host.
+      undecodableAware((frame) => {
+        const { own, ws } = dialledSocket("a frame failed to decode");
+        severOnOwnJudgment(own, ws, { cause: "undecodableFrame", frame });
+      }),
       connectionHooks,
     ]),
   );
@@ -380,21 +554,147 @@ export async function websocketLink(
           // the `RpcClientError` the face's per-subscription retry fence
           // (D3/#12) retries on — translating it here would silently make
           // every reconnect permanent. Its ping timeout is a RETRYABLE orphan,
-          // not a terminal fact, so it is a different fact from the duplex
-          // leg's and correctly wears a different tag.
+          // not a terminal fact, so the CALL's error stays a different fact
+          // from the duplex leg's and correctly wears a different tag; why the
+          // SOCKET ended is named separately, to the host (`onSelfSever`).
           error,
     disposedError: () =>
       new SurfaceTransportRetired({
         death: "disposed",
         reason: retired
           ? "the link was disposed after the server retired this socket"
-          : "the link was disposed; request not sent",
+          : "the link was disposed by its owner",
       }),
   });
 
+  // ── The second connection ───────────────────────────────────────────────
+  // The verdict lives in `./secondConnection.ts`. This link keeps the three
+  // abilities it is handed: the first socket and whether it is still current,
+  // the sever, and opening and asking a second link.
+  let secondAttempt: Promise<SecondConnectionVerdict> | undefined;
+  /** Ends the attempt in flight as `"ended"` — the link's own `dispose`. */
+  let endSecondAttempt: (() => void) | undefined;
+
+  const letGo = (second: WebsocketLink): void => {
+    second.dispose().catch((error: unknown) => {
+      console.error(
+        "websocketLink: the second connection did not dispose cleanly",
+        error,
+      );
+    });
+  };
+
+  /** Open a second link over the options this one was built from, and ask it
+   *  the reserved liveness question once per open. */
+  const openAndAsk = (answered: () => void): SecondConnection => {
+    let released = false;
+    let built: WebsocketLink | undefined;
+    let offStatus: (() => void) | undefined;
+    void websocketLink({
+      group: opts.group,
+      url: opts.url,
+      isTerminalClose: opts.isTerminalClose,
+      connect: opts.connect,
+    }).then(
+      (second) => {
+        built = second;
+        if (released) {
+          letGo(second);
+          return;
+        }
+        // One question per open. A transport failure is no answer: the second
+        // link redials by itself, and is asked again on its next open.
+        const ask = (): void => {
+          void Effect.runPromiseExit(
+            second.dispatch.unary(livenessTag, {}),
+          ).then((exit) => {
+            if (Exit.isFailure(exit)) {
+              const failure = Cause.findError(exit.cause);
+              if (
+                Result.isSuccess(failure) &&
+                isRpcClientError(failure.success)
+              ) {
+                return;
+              }
+            }
+            answered();
+          });
+        };
+        // A second link the server RETIRES (the stale-tab close) has been
+        // answered too: the ordinary redial then meets the same close and
+        // retires this wire.
+        offStatus = second.wire.onStatus((next) => {
+          if (next === "open") ask();
+          else if (next === "retired") answered();
+        });
+        if (second.wire.status() === "open") ask();
+        else if (second.wire.status() === "retired") answered();
+      },
+      (error: unknown) => {
+        // Building a second link over the options this one was built from
+        // cannot fail short of a broken runtime. Say so; the first socket's
+        // own keep-alive still decides.
+        console.error(
+          "websocketLink: the second connection could not be built; the first is left to its own keep-alive",
+          error,
+        );
+      },
+    );
+    return {
+      release: () => {
+        if (released) return;
+        released = true;
+        offStatus?.();
+        // A second still being built is let go the moment it exists (above).
+        if (built !== undefined) letGo(built);
+      },
+    };
+  };
+
+  const trySecondConnection = (): Promise<SecondConnectionVerdict> => {
+    if (secondAttempt !== undefined) return secondAttempt;
+    const first = dial;
+    const ws = first?.socket;
+    if (
+      first === undefined ||
+      ws === undefined ||
+      ws.readyState !== WS_OPEN ||
+      status !== "open"
+    ) {
+      // Nothing current to keep or drop: the first has already ended.
+      return Promise.resolve("ended");
+    }
+    const attempt = trySecondConnectionWith({
+      first: {
+        onClose: (fn) => {
+          ws.addEventListener("close", fn, { once: true });
+          return () => ws.removeEventListener("close", fn);
+        },
+        onMessage: (fn) => {
+          ws.addEventListener("message", fn);
+          return () => ws.removeEventListener("message", fn);
+        },
+        isCurrent: () => dial === first && ws.readyState <= WS_OPEN,
+      },
+      sever: severCurrentSocket,
+      openAndAsk,
+    });
+    secondAttempt = attempt.verdict;
+    endSecondAttempt = attempt.end;
+    void attempt.verdict.then(() => {
+      if (secondAttempt !== attempt.verdict) return;
+      secondAttempt = undefined;
+      endSecondAttempt = undefined;
+    });
+    return attempt.verdict;
+  };
+
   return {
     dispatch: link.dispatch,
-    dispose: link.dispose,
+    dispose: async () => {
+      endSecondAttempt?.();
+      await link.dispose();
+    },
     // "Liveness is PROGRESS": the watchdog voids a timed-out probe when a frame
     // has arrived since the probe launched (see `./link.ts` / `../heartbeat.ts`).
     lastInboundAt: () => lastInbound,
@@ -410,18 +710,8 @@ export async function websocketLink(
           watchers.delete(cb);
         };
       },
-      // Sever the socket the protocol currently holds; its run fails with a
-      // close, the schedule re-dials, and the acquire re-evaluates the URL
-      // thunk. (Effect's socket layer exposes no re-dial handle, and
-      // interrupting the protocol fiber would kill the transport rather than
-      // recycle it — closing the socket IS the re-dial, review #4.) A no-op
-      // while a re-dial is already in flight: there is no socket to sever.
-      forceReconnect: () => {
-        const ws = currentSocket;
-        if (ws !== undefined && ws.readyState <= 1) {
-          ws.close(FORCE_RECONNECT_CLOSE_CODE);
-        }
-      },
+      forceReconnect: severCurrentSocket,
+      trySecondConnection,
     },
   };
 }

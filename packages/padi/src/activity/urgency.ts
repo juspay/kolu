@@ -29,18 +29,21 @@ import { attentionClass } from "@kolu/terminal-vocab/agentProjection";
 import type { AttentionFrame } from "@kolu/terminal-vocab/attentionTransitions";
 import type { TerminalId } from "@kolu/terminal-vocab/schema";
 
-/** The urgency of a fleet nobody has seen yet — every list empty.
+/** The urgency of a fleet nobody has seen yet — every list empty, and
+ *  `settled: false`, because the lists are empty for want of looking.
  *
  *  Named rather than folded, because the ONE caller is the branch that has just
- *  established there is nothing to fold (`servePadi`'s pre-adopt gate). Running
- *  the fold over a map the gate proved empty, through an `isEpisodeFinished`
- *  predicate nothing can call, reads at the call site as if the branch might
- *  compute something. */
+ *  established there is nothing to fold yet (`servePadi`'s fleet gate, closed).
+ *  Running the fold over a map the gate refused, through an
+ *  `isEpisodeFinished` predicate nothing can call, reads at the call site as if
+ *  the branch might compute something. */
 export const EMPTY_URGENCY: PadiUrgency = {
   awaitingIds: [],
   finishedIds: [],
   workingIds: [],
   lingerIds: [],
+  programs: [],
+  settled: false,
 };
 
 /** Fold the composed `terminals` collection into the urgency projection — one
@@ -63,6 +66,7 @@ export function recomputeUrgency(
   const finishedIds: TerminalId[] = [];
   const workingIds: TerminalId[] = [];
   const lingerIds: TerminalId[] = [];
+  const programs: PadiUrgency["programs"][number][] = [];
   for (const [id, terminal] of terminals) {
     // Only LIVE (active) terminals can await the user. Gating on the composed
     // record's `active` discriminant is the collection-side twin of the old
@@ -82,8 +86,14 @@ export function recomputeUrgency(
     // list (or none), which is what lets a consumer add the lists without
     // de-duplicating.
     // A waiting agent splits on effective quiet + sticky-per-episode (EF2):
-    // still lingering until it closes, finished after. Asking is ungated.
-    switch (attentionClass(terminal.agent, isEpisodeFinished(id))) {
+    // still lingering until it closes, finished after. Asking is ungated. With
+    // no agent, the terminal's reporting program (if any) decides.
+    const klass = attentionClass(
+      terminal.agent,
+      isEpisodeFinished(id),
+      terminal.program,
+    );
+    switch (klass) {
       case "asking":
         awaitingIds.push(id);
         break;
@@ -99,8 +109,21 @@ export function recomputeUrgency(
       case "idle":
         break;
     }
+    // WHOSE class that was: the partition reads the program only with no
+    // agent, so a listed terminal with no agent and a program owes its class
+    // to the program — said here, in the same pass, so an alert can name it.
+    if (klass !== "idle" && !terminal.agent && terminal.program)
+      programs.push({ id, state: terminal.program.state });
   }
-  return { awaitingIds, finishedIds, workingIds, lingerIds };
+  // Every fold is of a fleet the gate admitted, so it is evidence.
+  return {
+    awaitingIds,
+    finishedIds,
+    workingIds,
+    lingerIds,
+    programs,
+    settled: true,
+  };
 }
 
 /** `PadiUrgency`'s wire dialect, read as the shared {@link AttentionFrame}.

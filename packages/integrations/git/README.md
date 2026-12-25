@@ -25,18 +25,52 @@ Functions accept `log?: Logger` (from `anyagent`). Pass a pino child logger in p
 | Module         | Exports                                                                           | Purpose                                                                  |
 | -------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | `schemas.ts`   | `GitInfoSchema`, `GitDiffOutputSchema`, etc.                                      | Effect Schema definitions (re-exported by `kolu-common`)                 |
-| `resolve.ts`   | `resolveGitInfo`, `watchGitHead`, `gitInfoEqual`, `hasGitDir`, `subscribeGitInfo` | Repo context resolution + `.git/HEAD` watching + combined subscribe loop |
-| `worktree.ts`  | `worktreeCreate`, `worktreeRemove`, `detectDefaultBranch`                         | Worktree lifecycle                                                       |
+| `resolve.ts`   | `resolveGitInfo`, `repositoryRootOf`, `watchGitHead`, `gitInfoEqual`, `hasGitDir`, `subscribeGitInfo` | Repo context resolution (`GitInfo.isBare` says the root has no working tree) + `.git/HEAD` watching + combined subscribe loop |
+| `branch-checkout.ts` | `branchCheckout`, `subscribeBranchCheckout`, `parseWorktreeList` | Where a BRANCH is checked out: the repository's root and the worktree holding it (or none), re-read when HEAD moves in any checkout listed last, a worktree is cut or removed, or the path becomes a repository; an answer that is no listing keeps every watcher, and an `unavailable` one is asked again on a spaced timer (its dedup predicate, `branchCheckoutEqual`, sits with the others in `equals.ts`) |
+| `worktree.ts`  | `worktreeCreate`, `worktreeRemove`, `worktreeCheck`, `worktreeRetire`, `detectDefaultBranch` | Worktree lifecycle, and the careful unforced removal a merged work's folder gets |
 | `review.ts`    | `getStatus`, `getDiff`, `parseNameStatus`                                         | Diff review (local + branch modes)                                       |
-| `browse.ts`    | `listAll`, `listIgnored`, `listDirectory`, `readFile`, `filePreviewTag`           | Code-tab listings + file reads (`listDirectory` opens a collapsed ignored dir) |
+| `browse.ts`    | `listAll`, `listIgnored`, `listDirectory`, `readFile`, `filePreviewTag`           | Code-tab listings + file reads (`listDirectory` opens a collapsed ignored dir, and every folder of a bare repo's folder) |
 | `safe-path.ts` | `resolveUnder`                                                                    | Path traversal guard                                                     |
 | `errors.ts`    | `GitError`, `GitResult`, `ok`, `err`                                              | Sum-type error types and constructors                                    |
+| `repo-change.ts` | `subscribeRepoChange`, `subscribeFileChange`                                    | The Code tab's composed watchers (HEAD, reflog, index, working tree, the repository's config, remote-tracking refs) |
+| `remote-refs-watcher.ts` | `watchGitRemoteRefs`, `listRemoteRefsWatcherRows`                      | A repository's remote-tracking refs, shared per common git dir: `refs/remotes/` at any depth (a `@parcel/watcher` subscription rooted at `refs/`, so it hears the subtree appear) and `packed-refs` |
+| `working-tree-watcher.ts` | `watchWorkingTree`, `listWorkingTreeWatcherRows`                       | The shared `@parcel/watcher` subscription per repo, and its diagnostic rows |
+| `parcel-subtree.ts` | none outside the package (`createSubtreeSubscription`)                          | The life of a `@parcel/watcher` subscription — attach, rebuild, retire — for the working-tree and remote-refs watchers. The only code here that calls parcel |
+
+## The careful removal
+
+`worktreeRemove` is the canvas's human verb and is forced: a person pressed
+the button. `worktreeCheck` and `worktreeRetire` are kolu's own, run when a
+merged work's folder is about to go, and neither passes `--force`.
+
+- **`worktreeCheck(repoPath, branch, pushed)`** asks git where the branch is
+  checked out NOW (never a caller's path) and answers `absent`, `kept` with a
+  reason, or `clean` with the folder and its HEAD. The reasons, in order:
+  `main-checkout`, `changes {count}` from `git status --porcelain` (ignored
+  files, `.waterfall/` included, are not changes), `unpushed {count}`. Pushed
+  means HEAD is the merged pull request's head or an ancestor of it, or
+  `git rev-list --count HEAD --not --remotes` is zero; a head sha this clone
+  does not have proves nothing.
+- **`worktreeRetire(repoPath, branch, {path, head})`** runs
+  `git worktree remove <path>` from the main root; a refusal is `kept` with
+  git's words. The branch then goes by compare-and-delete,
+  `git update-ref -d refs/heads/<branch> <head>`, so a branch that moved is
+  left alone, and a deleted branch's `branch.<name>` config section goes with
+  it.
+
+## Who asked for a watch
+
+Every watch takes a required asker: `subscribeGitInfo(cwd, asker, onChange)`, `subscribeRepoChange(repo, asker, onChange)`, `subscribeFileChange(repo, file, asker, onChange)`, `watchWorkingTree(repo, asker, onChange)` and the leaf `watchGit*` watchers. The asker is an opaque label (`kolu-io`'s `WatchAsker`); padi spells its labels in one module. A composed watcher hands its leaf watchers a live view of its own askers, so a HEAD or working-tree row names the terminal or stream at the top. In its 30 s retire grace a composed entry's view says it has no subscriber, so no row is ever left naming nobody.
+
+`listWorkingTreeWatcherRows()` reports one row per working-tree entry: its askers, its state, the number of ignored paths handed to parcel, its rebuild count and last rebuild reason, and the time of the last completed attach. The state is one of `installing`, `watching`, `no-working-tree` (a bare repo's folder, where nothing is installed) and `failed` with git's or parcel's message. A row in `no-working-tree` or `failed` has no install time and says why.
+
+`listRemoteRefsWatcherRows()` reports one row per repository whose loose remote-tracking refs are watched, with the same askers, state, rebuild count and reason, and attach time. Its `packed-refs` half is a dir+filename watch and reports through `kolu-io`'s `listDirWatcherRows()` as `git: packed-refs`.
 
 ## Server integration
 
 The server's `meta/git.ts` is a thin adapter around `subscribeGitInfo`:
 
-1. Calls `subscribeGitInfo(cwd, onChange)` — the integration owns the resolve + `.git/HEAD` watch + re-resolve loop, including dedup via `gitInfoEqual` and `git init` detection (same-cwd `setCwd` on a not-yet-a-repo checks `.git` and re-resolves if it appeared)
+1. Calls `subscribeGitInfo(cwd, asker, onChange)` — the integration owns the resolve + `.git/HEAD` watch + re-resolve loop, including dedup via `gitInfoEqual` and `git init` detection (same-cwd `setCwd` on a not-yet-a-repo checks `.git` and re-resolves if it appeared)
 2. On change, bridges results into the metadata event system (`updateServerMetadata`, `publishForTerminal("git", …)`) and tracks the repo in the recents list
 3. On terminal cwd change (via the `cwd:` channel), calls `watcher.setCwd(next)` — the integration swaps the watched directory
 

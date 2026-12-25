@@ -197,6 +197,25 @@ Feature: Canvas workspace
     And canvas tile 1 should be the active tile
     And there should be no page errors
 
+  # Tile 2 is the one just created, so the canvas is centred on it; its title
+  # bar's identity area is on screen. Tile 1 stays put, which pins that only
+  # the dragged tile moves.
+  Scenario: Dragging a tile by its title bar moves it
+    Given I create a terminal
+    When I save canvas tile 1 position
+    And I save canvas tile 2 position
+    And I drag the title bar of canvas tile 2 by x=120 y=0
+    Then canvas tile 2 position should have changed
+    And canvas tile 1 position should be unchanged
+    And there should be no page errors
+
+  Scenario: Esc while dragging a tile cancels the drag
+    Given I create a terminal
+    When I save canvas tile 2 position
+    And I drag the title bar of canvas tile 2 by x=120 y=0 and press Esc before releasing
+    Then canvas tile 2 position should be unchanged
+    And there should be no page errors
+
   # Viewport-pan assertion is flaky after the maximize signal landed
   # (sibling order in canvas-container changed; see Show wrapping the
   # Workspace switcher + minimap). The selection half of the behaviour is covered
@@ -400,6 +419,91 @@ Feature: Canvas workspace
     Then the command palette should not be visible
     And there should be no page errors
 
+  # A maximized tile with a split is the shape that caught a regression: the
+  # page itself started scrolling vertically, because a wrapper on the shared
+  # layout chain had become a scroll container. The workspace's layers all size
+  # to the viewport — only the panes inside them scroll — so the document's own
+  # height is the invariant, and it is asserted in both postures.
+  Scenario: Neither posture lets the page itself scroll
+    Given I create a terminal
+    Then the page should not scroll
+    When I split terminal 1
+    Then the page should not scroll
+    When I double-click the title bar of canvas tile 1
+    Then canvas tile 1 should be maximized
+    And the page should not scroll
+    And there should be no page errors
+
+  # A trackpad pinch reaches a page as a Ctrl+wheel event. The canvas claims
+  # that event over itself — but a pinch over the dock, the right panel or the
+  # chrome bar used to reach nobody, so Chrome magnified the whole document
+  # (#2354): the shell kept the window's width, `visualViewport.height` shrank
+  # by 1/scale, and every terminal refit into a shorter grid. Nothing in kolu
+  # should ever magnify; the canvas has its own zoom.
+  Scenario: A pinch outside the canvas never magnifies the page
+    Given I create a terminal
+    When I split terminal 1
+    And I double-click the title bar of canvas tile 1
+    Then canvas tile 1 should be maximized
+    When I pinch over the dock
+    Then the page should not be magnified
+    And the page should not scroll
+    And there should be no page errors
+
+  Scenario: A pinch over a maximized tile leaves the canvas underneath it alone
+    # The canvas still claims the gesture while a tile is maximized, and used
+    # to zoom the canvas nobody can see — the user only found out on restore,
+    # when the canvas came back at a different scale.
+    Given I create a terminal
+    When I double-click the title bar of canvas tile 1
+    Then canvas tile 1 should be maximized
+    When I record the canvas zoom level
+    And I pinch over the maximized tile
+    Then the canvas zoom level should not have changed
+    And the page should not be magnified
+    And there should be no page errors
+
+  Scenario: A pinch inside a sandboxed HTML preview never magnifies the page
+    # The preview frame is sandboxed at an opaque origin, and a wheel event
+    # inside it is dispatched to ITS document — the parent window's guard never
+    # sees it, so an unclaimed pinch there magnified the whole top-level page.
+    # The in-iframe artifact-sdk carries the same guard, the way it already
+    # carries the back/forward one.
+    When I run "rm -rf /tmp/kolu-pinch-html && git init /tmp/kolu-pinch-html && cd /tmp/kolu-pinch-html"
+    And I run "printf '<!doctype html><h1>preview</h1>\n' > page.html"
+    And I run "git add . && git commit -m init"
+    And I click the Code tab
+    And I click the Code tab mode "browse"
+    And I click the file "page.html" in the file browser
+    Then the file preview iframe should be visible
+    When I pinch over the file preview iframe
+    Then the page should not be magnified
+    And there should be no page errors
+
+  Scenario: A magnified page does not shrink the app or refit its terminals
+    # The other half of #2354: however the page got magnified, `--app-h` must
+    # stay the window's height in LAYOUT pixels. Reading `visualViewport.height`
+    # raw made a 1600×813 window into a 1600×625 shell and refit every terminal.
+    When I snapshot the terminal grid
+    And I force page magnification to 1.3
+    Then the app root should fill the window
+    And the terminal grid should match its snapshot
+    And there should be no page errors
+
+  Scenario: A small window does not make the page scroll in any posture
+    # The shape #2354 was first reported as: a window short enough that a
+    # layout minimum could exceed it. Every layer sizes to the viewport, so the
+    # document's own height stays the invariant at 853×480 too.
+    Given I create a terminal
+    When I resize the viewport to 853x480
+    Then the page should not scroll
+    When I split terminal 1
+    Then the page should not scroll
+    When I double-click the title bar of canvas tile 1
+    Then canvas tile 1 should be maximized
+    And the page should not scroll
+    And there should be no page errors
+
   Scenario: Double-clicking the title bar maximizes the tile
     Given I create a terminal
     Then there should be 2 canvas tiles
@@ -474,13 +578,49 @@ Feature: Canvas workspace
     # a covered tile that only carries inert/aria-hidden paints at its canvas
     # coords — the whole freeform canvas flashing for a frame (#989 dropped
     # the pre-#988 visibility:hidden). This asserts the intrinsic-hide
-    # invariant that prevents the flash.
+    # invariant that prevents the flash — and, since kolu#2362, that a covered
+    # tile is HELD at its own rect rather than stretched to the maximized
+    # tile's box, which is what keeps its program from being resized for a
+    # screen nobody is looking at.
     Given I create a terminal
     Then there should be 2 canvas tiles
-    When I double-click the title bar of canvas tile 1
+    When I note every canvas tile's box
+    And I double-click the title bar of canvas tile 1
     Then canvas tile 1 should be maximized
     Then every non-maximized canvas tile should be hidden
-    And every covered canvas tile should occupy the maximized tile's box
+    And every covered canvas tile should keep the box it had
+    And there should be no page errors
+
+  Scenario: A tile parked off the canvas stops taking output until you look again
+    # kolu#2362: the desktop used to hold an attach stream open for EVERY tile
+    # of the host, including the ones nobody could see. A tile off the edge of
+    # the canvas now ends its feed, and coming back repaints it from a fresh
+    # snapshot — so what it printed meanwhile is on its screen the moment you
+    # can see it again, it just wasn't carried across the wire while nobody
+    # was looking.
+    #
+    # The GRACE comes first: a detach costs you your place in the output and
+    # makes the return slow, so a tile that has just left keeps its feed for
+    # an HOUR and a trip away costs nothing at all. The page's clock is taken
+    # over to jump past that, because the scenario cannot wait an hour and
+    # shortening the grace for tests would be the knob this feature refuses
+    # to have.
+    #
+    # Tile 2 is the one just created, so it holds the active selection — and
+    # the ACTIVE tile stays attached wherever it is parked (the keyboard
+    # reaches it). Tile 1 is the unwatched one.
+    Given I create a terminal
+    Then there should be 2 canvas tiles
+    When I take over the page clock
+    And I move canvas tile 1 far out of view
+    Then the parked canvas tile should still be taking live output
+    When the grace period passes
+    Then the parked canvas tile should stop taking live output
+    When I print a marker in the parked canvas tile
+    Then the parked canvas tile should not show the marker
+    When I move the parked canvas tile back into view
+    Then the parked canvas tile should take live output again
+    And the parked canvas tile should show the marker
     And there should be no page errors
 
   @mobile

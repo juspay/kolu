@@ -75,6 +75,7 @@ export {
   type ForegroundSample,
   type ForegroundSubscription,
   type InventorySubscription,
+  type ProgramStatusSubscription,
   type PtyAttachment,
   type PtyHandle,
   type PtyHistoryChunk,
@@ -84,7 +85,6 @@ export {
   type PtyListEntry,
   type PtySpawnOpts,
   type PtySpawnResult,
-  type RetainedCommand,
   // The bounded attach-snapshot depth — paired with DEFAULT_MIRROR_SCROLLBACK in
   // the scrollback-backfill sizing invariant a consumer asserts at startup.
   SNAPSHOT_SCROLLBACK,
@@ -178,3 +178,11 @@ export { assertDaemonSpawnAllowed } from "./daemonSpawnGate.ts";
 // juspay/kolu#2101): a policy two supervisors must agree on cannot live inside
 // one of them.
 export { kavalConvergencePolicy } from "./convergencePolicy.ts";
+// The one materialiser of a spawn's wrapper rcfiles. padi runs a terminal's
+// exact spawn once more, outside kaval, to read the environment its shell ends
+// up with (`padi/src/ptyHost/shellEnv.ts`), and writes those files the same way.
+export { removeInitFiles, writeInitFiles } from "./initFiles.ts";
+// The coma deadline BOTH of kolu's liveness arms use — the link's own silence
+// bound (`RPC_PING_TIMEOUT_MS`), imported here rather than minted per arm so the
+// two can never drift, and exported so padi's probe reads the same number.
+export { KAVAL_COMA_DEADLINE_MS } from "./selfLiveness.ts";

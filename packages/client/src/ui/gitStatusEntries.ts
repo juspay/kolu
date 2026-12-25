@@ -5,6 +5,7 @@
 
 import type { GitStatusEntry } from "@kolu/solid-pierre";
 import type { GitChangeStatus } from "kolu-git/schemas";
+import { sameEach } from "../sameItems";
 
 const GIT_STATUS_WORD: Record<GitChangeStatus, GitStatusEntry["status"]> = {
   M: "modified",
@@ -48,3 +49,25 @@ export function mergeGitStatusEntries(
   }
   return [...byPath.values()];
 }
+
+/** Pairwise equality for two decoration sets, in the order
+ *  {@link mergeGitStatusEntries} produced them. A status pulse that changed
+ *  nothing re-derives an equal-but-fresh array, and Pierre itself absorbs
+ *  that: `resolveFileTreeGitStatusState` hashes the entries and returns the
+ *  PREVIOUS state on a matching signature, before any ancestor roll-up, and
+ *  `setGitStatus` then returns early on the unchanged state (`@pierre/trees`
+ *  `dist/model/gitStatus.js:20-23`, `dist/render/FileTree.js:268-275`). So
+ *  what a memo without this `equals` pays is everything on THIS side of
+ *  Pierre's cache key: the memo re-notifies, the tree wrapper's
+ *  `setGitStatus` effect runs, the array is spread again, Pierre rebuilds the
+ *  signature to discover nothing moved, and Solid raises
+ *  `UNSTABLE_MEMO_OUTPUT` on the fourth equal publish. Used as a memo
+ *  `equals`, which is why `undefined` (no status stream yet) is a value here
+ *  and only equals itself.
+ *
+ *  Order-sensitive on purpose: the producer builds both sides the same way
+ *  from the same two layers, so equal inputs give equal order, and a sort
+ *  would put O(n log n) on the per-pulse path to catch nothing. */
+export const sameGitStatusEntries = sameEach<GitStatusEntry>(
+  (one, other) => one.path === other.path && one.status === other.status,
+);

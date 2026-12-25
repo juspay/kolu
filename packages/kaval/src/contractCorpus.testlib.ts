@@ -20,19 +20,33 @@
  */
 
 import { describeDaemon } from "@kolu/daemon-test-gate";
+import { isContractVersionCompatible } from "@kolu/surface/define";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import type { PtyHostClient } from "./inProcessPtyHost.ts";
 import {
   DEFAULT_SPAWN_SHELL,
   PTY_HOST_CONTRACT_VERSION,
   type PtyHostSpawnInput,
+  ptyHostSurface,
 } from "./ptyHostSurface.ts";
 import {
   closeStream,
   openStream,
   subscribeFrames,
 } from "./streamFrame.testlib.ts";
-import { Effect, type Stream } from "effect";
+import { Effect, Schema, type Stream } from "effect";
+
+/** A `programStatus` frame as contract 9.2 declared it, before records carried
+ *  `msg` and `progress` — frozen here so the corpus drives the 9.3 bump's two
+ *  skew directions against what a live host actually serves. */
+const PROGRAM_STATUS_FRAME_9_2 = Schema.Array(
+  Schema.Struct({
+    id: Schema.NullOr(Schema.String),
+    state: Schema.Literals(["idle", "working", "done", "blocked", "error"]),
+    kind: Schema.NullOr(Schema.Literals(["permission", "question", "auth"])),
+    app: Schema.NullOr(Schema.String),
+  }),
+);
 
 /** Every contract entry the corpus exercises. Asserted against the live surface
  *  by `coverage.test.ts` — keep it in lockstep with the `it`s below AND with
@@ -58,10 +72,12 @@ export const CONTRACT_COVERAGE = {
     "cwd",
     "title",
     "commandRun",
+    "programStatus",
     "foreground",
     "exit",
     "inventory",
     "activity",
+    "programNotification",
   ],
 } as const;
 
@@ -442,21 +458,87 @@ export function runContractCorpus(opts: {
         }),
       );
       const live = await cmdP;
-      expect(live.command).toContain("corpus-command");
-      // A live mark is flagged `replayed: false` so consumers fire their
-      // live-only side effects (recent-agent recency) on it.
-      expect(live.replayed).toBe(false);
+      expect(live).toContain("corpus-command");
 
       // Snapshot-first replay (the new contract guarantee): a subscriber that
-      // joins AFTER the mark still gets the last command on its first frame,
-      // flagged `replayed: true` so it seeds detection without re-firing the
-      // live-only recency bump. Pinned HERE — not just the identity-link suite —
+      // joins AFTER the mark still gets the last command on its first frame.
+      // Pinned HERE — not just the identity-link suite —
       // so the real socket daemon path exercises it too.
       const lateStream = client().surface.commandRun.get({ id });
       const replay = await firstYield(lateStream);
-      expect(replay.command).toContain("corpus-command");
-      expect(replay.replayed).toBe(true);
+      expect(replay).toContain("corpus-command");
 
+      await Effect.runPromise(client().surface.terminal.kill({ id }));
+    });
+
+    it("streams: programStatus (OSC 7501) — the current set first, the whole set on each change", {
+      timeout: 20000,
+    }, async () => {
+      const { id } = await Effect.runPromise(
+        client().surface.terminal.spawn(spawnInput(opts.makeCwd())),
+      );
+      const frames = subscribeFrames(
+        client().surface.programStatus.get({ id }),
+      );
+      try {
+        // Nothing reported yet: the first frame is the empty set.
+        expect(await frames.next()).toEqual([]);
+        // A report, driven raw (a corpus shell has no hooks), with its line
+        // and a percentage.
+        await Effect.runPromise(
+          client().surface.terminal.write({
+            id,
+            data: "printf '\\033]7501;state=blocked:kind=permission:app=corpus:progress=60:msg=UnVuIGl0Pw\\033\\\\'\n",
+          }),
+        );
+        const blocked = [
+          {
+            id: null,
+            state: "blocked",
+            kind: "permission",
+            app: "corpus",
+            msg: "Run it?",
+            progress: 60,
+          },
+        ];
+        const served = await frames.until((f) => f.length > 0);
+        expect(served).toEqual(blocked);
+
+        // The 9.3 bump's two skew directions, on the frame this host served.
+        const live = ptyHostSurface.spec.streams.programStatus.outputSchema;
+        const wire = Schema.encodeUnknownSync(live)(served);
+        // An OLD (9.2) consumer meeting this host is admitted, and decodes the
+        // frame to exactly what it read before: the new keys are ignored.
+        expect(
+          isContractVersionCompatible(PTY_HOST_CONTRACT_VERSION, "9.2"),
+        ).toBe(true);
+        const old = Schema.decodeUnknownSync(PROGRAM_STATUS_FRAME_9_2)(wire);
+        expect(old).toEqual([
+          { id: null, state: "blocked", kind: "permission", app: "corpus" },
+        ]);
+        // A NEW consumer meeting a 9.2 survivor could not decode the same set
+        // as the survivor sends it, so the comparison refuses the survivor
+        // (it is recycled) before anything subscribes.
+        const fromSurvivor = Schema.encodeUnknownSync(PROGRAM_STATUS_FRAME_9_2)(
+          old,
+        );
+        expect(() => Schema.decodeUnknownSync(live)(fromSurvivor)).toThrow();
+        expect(
+          isContractVersionCompatible("9.2", PTY_HOST_CONTRACT_VERSION),
+        ).toBe(false);
+
+        // A late subscriber starts from the set as it stands.
+        expect(
+          await firstYield(client().surface.programStatus.get({ id })),
+        ).toEqual(blocked);
+        // A full reset (RIS) empties it.
+        await Effect.runPromise(
+          client().surface.terminal.write({ id, data: "printf '\\033c'\n" }),
+        );
+        expect(await frames.until((f) => f.length === 0)).toEqual([]);
+      } finally {
+        frames.close();
+      }
       await Effect.runPromise(client().surface.terminal.kill({ id }));
     });
 
@@ -573,6 +655,40 @@ export function runContractCorpus(opts: {
           // An edge for THIS PTY arrives (other terminals' edges are skipped).
           const edge = await frames.until((e) => e.id === id);
           expect(edge).toEqual({ id });
+          await Effect.runPromise(c.surface.terminal.kill({ id }));
+        } finally {
+          frames.close();
+        }
+      });
+    });
+
+    it("programNotification: a program's OSC 9 message yields a host-global frame for that PTY", {
+      timeout: 20000,
+    }, async () => {
+      // Purely live, like `activity`: ISOLATED, and subscribed FIRST.
+      await withIsolated(async (c) => {
+        const frames = subscribeFrames(c.surface.programNotification.get({}));
+        try {
+          const { id } = await Effect.runPromise(
+            c.surface.terminal.spawn(spawnInput(opts.makeCwd())),
+          );
+          // The typed line holds `\033` as four characters, so its echo is
+          // no sequence; only the program's own output is.
+          await Effect.runPromise(
+            c.surface.terminal.write({
+              id,
+              data: "printf '\\033]9;corpus-notify\\033\\\\'\n",
+            }),
+          );
+          const frame = await frames.until((e) => e.id === id);
+          expect(frame).toEqual({
+            id,
+            notification: {
+              type: "message",
+              title: "corpus-notify",
+              body: null,
+            },
+          });
           await Effect.runPromise(c.surface.terminal.kill({ id }));
         } finally {
           frames.close();

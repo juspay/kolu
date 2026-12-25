@@ -8,8 +8,11 @@
  * `agent-distro` picker. It bakes no delivery, so kolu-server builds no
  * profile: an empty list serves the floor, and any profile in the list leaves
  * padi with no set for that stack (`undelivered`). The suite resets Agents to
- * NEVER CHOSEN (`null`, a fresh install) before every scenario; these steps
- * switch agents and edit the list, then read the result where a user would —
+ * an explicit OFF before every scenario (the fixture harnesses would shadow the
+ * mock agent bins every other feature runs); these steps switch agents and edit
+ * the list, and `nobody has chosen coding agents` asks for the shipped default
+ * instead — never chosen (`null`), which is the agents ON with no profile.
+ * They read the result where a user would —
  * the welcome card's step, Settings' list and fleet line, a machine's host
  * details, the tile's pill and what runs in a terminal — and what padi itself
  * says it gives new terminals.
@@ -20,32 +23,43 @@
  */
 
 import assert from "node:assert";
+import fs from "node:fs";
 import os from "node:os";
-import { Then, When } from "@cucumber/cucumber";
+import path from "node:path";
+import { After, Given, Then, When } from "@cucumber/cucumber";
 import { agentBundleShortHash } from "@kolu/agent-distro/bundle";
 import type {
+  AgentDistroReceipt,
   AgentDistroSetting,
   AgentDistroStatus,
 } from "@kolu/agent-distro/schema";
 import {
   AGENTS_OFF_MEANS,
-  agentToast,
+  type AgentHostDetail,
+  agentHostDetail,
+  agentMarkOf,
   agentsChosenLabel,
   agentsResolvedLine,
   agentsStepHint,
+  agentToast,
+  agentUpdateFailedLine,
+  type HostAgentStatus,
   JUSPAY_PROFILE,
   restartedLabel,
 } from "@kolu/agent-distro/status";
+import { failedUpdateLine } from "@kolu/agent-distro/testing";
 import {
   FIXTURE_CLAUDE_SAYS,
   FIXTURE_LISTING,
   FIXTURE_MARK,
   FIXTURE_PICKER_SAYS,
+  fixtureHistoryLog,
 } from "../support/agentDistroFixture.ts";
+import { readBufferText, waitForBufferContains } from "../support/buffer.ts";
+import { resetAgentsToNeverChosen, stateHomeDir } from "../support/hooks.ts";
 import { waitForPadiCell } from "../support/padiCellWait.ts";
 import { escapeRegExp } from "../support/regexp.ts";
 import { type KoluWorld, POLL_TIMEOUT } from "../support/world.ts";
-import { readBufferText, waitForBufferContains } from "../support/buffer.ts";
 
 /** The focused tile — the one a just-created terminal lands in. */
 const FOCUSED_TILE = '[data-testid="canvas-tile"]:has([data-focused])';
@@ -105,6 +119,42 @@ async function setSwitch(world: KoluWorld, on: boolean): Promise<void> {
   if ((await switchOn(world)) !== on)
     await world.page.click(`${IN_SETTINGS} [data-testid="agents-switch"]`);
   await waitForSwitch(world, on);
+}
+
+/** AGENTS ON FOR THIS MACHINE, and PROVED on — the arrangement any scenario
+ *  needs before a harness can be chosen for a piece of work (kolu refuses to
+ *  ask which harness runs a role on a host whose agents are not ready).
+ *
+ *  The same gestures the Agents scenarios make: Settings' own switch, then
+ *  padi's own word that the floor is serving. The setting is a HOP (browser →
+ *  kolu-server's preference → padi's cell), so the switch reading `on` is not
+ *  the arrangement — `readyWithNoProfiles` is, and it is what makes a later
+ *  `agents-not-ready` refusal a real failure rather than a race. Settings is
+ *  left closed, as the scenario found it.
+ *
+ *  On a PHONE the settings button lives in the pull-down chrome sheet, so the
+ *  handle is pulled first and the sheet is gone again before this returns —
+ *  the same gestures a person makes (`enterConductor` reaches the
+ *  conversation's tab the same way). */
+export async function turnAgentsOnReady(world: KoluWorld): Promise<void> {
+  const handle = world.page.locator('[data-testid="mobile-pull-handle"]');
+  const onPhone = await handle.isVisible();
+  if (onPhone) await handle.click();
+  await world.page.click('[data-testid="settings-trigger"]');
+  await setSwitch(world, true);
+  await readyWithNoProfiles();
+  await world.page.keyboard.press("Escape");
+  await world.page
+    .locator(IN_SETTINGS)
+    .waitFor({ state: "hidden", timeout: POLL_TIMEOUT });
+  if (!onPhone) return;
+  // The one Escape above closes the popover AND the sheet it was opened
+  // from; a sheet still standing gets its own. Either way this does not
+  // return until the canvas is clear, because the scenario's next gesture is
+  // on the canvas.
+  const sheet = world.page.locator('[data-testid="mobile-chrome-sheet"]');
+  if (await sheet.isVisible()) await world.page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "hidden", timeout: POLL_TIMEOUT });
 }
 
 Then(
@@ -404,16 +454,6 @@ Then(
   },
 );
 
-Then(
-  "Agents should still be off with no profiles",
-  async function (this: KoluWorld) {
-    await storedIs(
-      (s) => !s.enabled && s.profiles.length === 0,
-      "agents off with no profiles",
-    );
-  },
-);
-
 /** padi's current value of an agent-distro cell, once `accept` holds. */
 async function padiValue<T>(
   memberVerb: string,
@@ -600,6 +640,144 @@ Then(
   },
 );
 
+// ── A failed update, said where the machine is ─────────────────────────────
+
+/** Why the seeded update failed: long, with an unbroken store path, so the
+ *  host details must wrap it rather than widen. Upstream's updater writes the
+ *  line; kolu never does (its own failures stay in padi's memory). */
+const FAILED_UPDATE_WORDS = `nix build exited 1: /nix/store/${"q".repeat(32)}-agent-distro-claude-code-2.1.319-with-plugins.drv could not be realised — no space left on device`;
+
+/** The update log this scenario seeded, removed when it ends so a later
+ *  scenario on this worker does not inherit a failed last run. */
+let seededHistoryLog: string | undefined;
+
+After(() => {
+  if (seededHistoryLog !== undefined)
+    fs.rmSync(seededHistoryLog, { force: true });
+  seededHistoryLog = undefined;
+});
+
+/** Before Agents are turned on: padi re-reads the receipt when the setting
+ *  changes. Written under this worker's own state home (`stateHomeDir`, the
+ *  `XDG_STATE_HOME` its padi runs with), never the developer's. */
+Given(
+  "this machine's agents update log records a failed update",
+  function (this: KoluWorld) {
+    const file = fixtureHistoryLog(stateHomeDir);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, failedUpdateLine(FAILED_UPDATE_WORDS));
+    seededHistoryLog = file;
+  },
+);
+
+/** This machine's agent facts, from padi's own status and receipt — once the
+ *  receipt says the last run failed. */
+async function failedUpdateHost(): Promise<HostAgentStatus> {
+  const status = await readyWithNoProfiles();
+  const receipt = await padiValue<AgentDistroReceipt>(
+    "agentDistroReceipt/get",
+    (r) => r.lastRun?.outcome === "failed",
+    "a receipt whose last run failed",
+  );
+  return {
+    label: LOCAL_NAME,
+    status,
+    checking: false,
+    receipt,
+    // The phrase is the client's clock; the fold's words around it are what a
+    // step can pin.
+    ago: () => "",
+  };
+}
+
+/** This machine's details as the fold words them. */
+async function failedUpdateDetail(): Promise<AgentHostDetail> {
+  const detail = agentHostDetail({
+    host: await failedUpdateHost(),
+    setting: { enabled: true, profiles: [] },
+  });
+  if (detail?.cause === undefined)
+    throw new Error("the fold gives this machine no cause");
+  return detail;
+}
+
+Then(
+  "the agents section should say the last update failed",
+  async function (this: KoluWorld) {
+    const { state } = await failedUpdateDetail();
+    const line = this.page.locator(AGENTS_STATE);
+    await line.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    await this.page.waitForFunction(
+      ([sel, text]) =>
+        document
+          .querySelector(sel as string)
+          ?.textContent?.startsWith(text as string),
+      [AGENTS_STATE, state.text.trimEnd()],
+      { timeout: POLL_TIMEOUT },
+    );
+    assert.strictEqual(
+      await this.page
+        .locator(`${HOST_DETAILS} [data-testid="host-agents-state"]`)
+        .getAttribute("data-tone"),
+      "warn",
+    );
+  },
+);
+
+/** The cause in full — who said it and the whole of its words, never cut —
+ *  and the details panel still does not scroll sideways around it. */
+Then(
+  "the agents section should show that failure's cause in full",
+  async function (this: KoluWorld) {
+    const { cause } = await failedUpdateDetail();
+    assert.ok(cause);
+    assert.ok(
+      cause.headline.includes(FAILED_UPDATE_WORDS),
+      `the fold's cause ${JSON.stringify(cause.headline)} is not the seeded words`,
+    );
+    const text = this.page.locator(
+      `${HOST_DETAILS} [data-testid="host-agents-cause-text"]`,
+    );
+    await text.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    assert.strictEqual(
+      await text.textContent(),
+      `${cause.by}: ${cause.headline}`,
+    );
+    const overflow = await this.page
+      .locator(HOST_DETAILS)
+      .evaluate((el) => el.scrollWidth - el.clientWidth);
+    assert.ok(
+      overflow <= 0,
+      `the host details scroll sideways by ${overflow}px`,
+    );
+  },
+);
+
+/** The mark keeps its plain colour (its agents work) and gains the warning
+ *  dot; its words add who said what. */
+Then(
+  "the host tab's agents mark should warn that its last update failed",
+  async function (this: KoluWorld) {
+    const host = await failedUpdateHost();
+    const mark = agentMarkOf(host.status, host.checking, host.receipt);
+    assert.ok(
+      mark.kind === "ready" && mark.updateFailed !== undefined,
+      "the fold gives this machine no failed update",
+    );
+    const failure = mark.updateFailed;
+    const tab = this.page.locator(
+      `${HOST_AGENTS_MARK}[data-state="ready"][data-update-failed]`,
+    );
+    await tab.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+    assert.ok(
+      (await tab.getAttribute("aria-label"))?.includes(
+        agentUpdateFailedLine(failure, LOCAL_NAME),
+      ),
+      "the mark's words do not say the update failed",
+    );
+  },
+);
+
 // ── The tile's pill, and what runs in the terminal ─────────────────────────
 
 const PILL = `${FOCUSED_TILE} [data-testid="tile-agent-chip"]`;
@@ -774,9 +952,16 @@ Then(
   },
 );
 
-// ── The first-run step: the welcome card asks until agents are on ──────────
+// ── The first-run step: the welcome card asks until the choice is recorded ──
 
-const TURN_ON = `${FIRST_RUN} [data-testid="welcome-agents-turn-on"]`;
+const ACCEPT = `${FIRST_RUN} [data-testid="welcome-agents-accept"]`;
+
+/** The shipped default — never chosen, which is the agents ON with no profile.
+ *  The suite's own reset keeps them off (see `hooks.ts`); a scenario reading the
+ *  default asks for it here, before it opens the app or creates a terminal. */
+Given("nobody has chosen coding agents", async function (this: KoluWorld) {
+  await resetAgentsToNeverChosen();
+});
 
 Then(
   "the welcome card's first row should ask which agents I want",
@@ -854,13 +1039,10 @@ Then(
   },
 );
 
-When(
-  "I turn agents on from the first-run step",
-  async function (this: KoluWorld) {
-    await this.page.click(TURN_ON);
-    await this.waitForFrame();
-  },
-);
+When("I finish the first-run step", async function (this: KoluWorld) {
+  await this.page.click(ACCEPT);
+  await this.waitForFrame();
+});
 
 When("I press Not now on the first-run step", async function (this: KoluWorld) {
   await this.page.click(`${FIRST_RUN} [data-testid="welcome-agents-not-now"]`);
@@ -868,11 +1050,11 @@ When("I press Not now on the first-run step", async function (this: KoluWorld) {
 });
 
 Then(
-  "keyboard focus should be on the first-run Turn on button",
+  "keyboard focus should be on the first-run step's button",
   async function (this: KoluWorld) {
     await this.page.waitForFunction(
       (sel) => document.activeElement === document.querySelector(sel),
-      TURN_ON,
+      ACCEPT,
       { timeout: POLL_TIMEOUT },
     );
   },

@@ -30,9 +30,10 @@ import type {
   EntryFailedCause,
   PadiEntryFailure,
 } from "kolu-common/surfacesWithPadi";
-import { createEffect, createMemo, createRoot } from "solid-js";
+import { createEffect, createMemo, createRoot, untrack } from "solid-js";
 import { toast } from "solid-sonner";
 import { createSharedRoot } from "../createSharedRoot";
+import { appCell } from "../detachedRoot";
 import { activeScope } from "../hostScope/hostScopes";
 import { persistedPref } from "../persistedPref";
 import type { LogLine } from "@kolu/solid-logtail";
@@ -43,12 +44,16 @@ import {
   type KavalPresence,
   liveDownState,
   liveWarming,
+  sameKavalPresence,
   toKavalPresence,
 } from "./daemonPresentation";
 import {
   announceAutoRecovery,
   announceLinkRestored,
   announceReattach,
+  autoRecoveryMessage,
+  KAVAL_SLOW_MESSAGE,
+  KAVAL_SLOW_TOAST_ID,
 } from "./reattachAnnounce";
 
 // Re-export the pure presentation so existing `from "./useDaemonStatus"` imports
@@ -65,19 +70,19 @@ export {
   serverDot,
 } from "./daemonPresentation";
 
-// ONE shared, app-lifetime memo of the liveness boolean. `app.health()` is a plain
-// accessor (not a memo) that re-folds the WHOLE registry — walking every enrolled
-// sub, allocating a fresh `SubHealth[]` — on each read, and reading `.live` tracks
-// every sub's `pending()`/`error()`. The ~dozen status-paint sites that floor on
-// this fact would otherwise each re-fold per render AND re-render on every enrolled
-// subscription's churn (a terminal create re-subscribing, a gitStatus blip), not
-// just on a real liveness flip. Folding once behind a `===`-diffed memo collapses
-// both: consumers track only the boolean and re-paint only when `live` actually
-// changes. The `createSharedRoot` idiom is the same app-lifetime singleton
-// `getClockNow` / the stale-ticker use (dev/skills/kolu-client/SKILL.md "memos for multi-consumer
-// derivations").
+// ONE shared, app-lifetime memo of the liveness boolean — a single `===`-diffed
+// `boolean` for the ~dozen status-paint sites that floor on this fact.
+// `app.health()` is a plain accessor over the client registry's own fold, so
+// reading it is cheap and narrow (`live` is folded in a memo of its own, over
+// the transport leg and any readiness legs, and never over an enrolled
+// subscription's `pending()`/`error()`). What this memo adds is the DIFF: it
+// hands its consumers the boolean rather than the `{ live, subs }` record, so a
+// paint site re-runs only when `live` actually flips, and each site tracks one
+// source instead of re-reading the fact per render. The `createSharedRoot`
+// idiom is the same app-lifetime singleton `getClockNow` / the stale-ticker use
+// (dev/skills/kolu-client/SKILL.md "memos for multi-consumer derivations").
 const sharedDaemonTransportLive = createSharedRoot(() =>
-  createMemo(() => app.health().live),
+  createMemo(() => app.health().live, { name: "daemonTransportLive" }),
 );
 
 /** The watchdog-backed liveness of the ws transport that delivers `daemonStatus`
@@ -238,8 +243,10 @@ export function reprojectDaemonStatus(
  *  callable accessor, so this IS `localDaemonStatus` — no pass-through wrapper. Module-
  *  lifetime root like `sharedDaemonTransportLive` above. */
 export const localDaemonStatus = createRoot(() =>
-  createMemo((): DaemonStatus | undefined =>
-    reprojectDaemonStatus(activeHost(), localDaemonEntry()?.()),
+  createMemo(
+    (): DaemonStatus | undefined =>
+      reprojectDaemonStatus(activeHost(), localDaemonEntry()?.()),
+    { name: "localDaemonStatus" },
   ),
 );
 
@@ -258,16 +265,10 @@ export const localDaemonStatus = createRoot(() =>
 // padi/server-side gap, out of this fix's file scope). See the classification table in
 // `PadiInfoDialog.tsx`.
 //
-// THE LIVE-SUBSCRIPTION FIX: a bare module-const `.use()` is the base client's
-// `createKeyedSubscriptionCache` "ownerless" path — it acquires-then-releases the shared
-// slot in the SAME tick (no ambient Solid owner to hold a listener), so the underlying
-// subscription tears down a microtask later, before the first real (network) value can
-// land. Every reader then sees a permanently-`undefined` value FOREVER — the exact "padi
-// status unknown" symptom (`PadiInfoDialog`'s status pill derives from the presence fold
-// off this `padiLink`, so a never-arriving link leaves it permanently "unknown"). Wrapped
-// in an app-lifetime `createRoot` (the `sub`/hostInventory idiom
-// above) so the subscription survives for the session.
-const padiLinkSub = createRoot(() => app.cells.padiLink.use());
+// App-lifetime (`appCell`): a bare module-const `.use()` would leave every reader on a
+// permanently-`undefined` value — the exact "padi status unknown" symptom, since
+// `PadiInfoDialog`'s status pill derives from the presence fold off this `padiLink`.
+const padiLinkSub = appCell(() => app.cells.padiLink.use());
 
 /** kolu-server's live binding-to-padi state, or `undefined` before the first server
  *  yield. DISPLAY-ONLY now (the Identity Rail's Padi chip, `padiPresentation.ts`'s
@@ -314,11 +315,16 @@ export function daemonStatusPending(): boolean {
  *  is the {@link offerRestartVerb} fold — the affordance is a total function of whichever
  *  presence each surface holds — not one memoized value; for the active host the two presences
  *  coincide (same fold, same inputs), so the Restart verb can't disagree between them.
+ *  GATED on {@link sameKavalPresence}: the fold COARSENS a churning upstream
+ *  (`localDaemonStatus` republishes a fresh object on every daemon-status tick) onto a
+ *  small sum, so without the gate a recycle window republishes four equivalent presences
+ *  and wakes every subscriber for a decision that did not move.
  *  A reactive accessor; read it inside a tracking scope. */
 export const activeKavalPresence = createRoot(() =>
   createMemo(
     (): KavalPresence =>
       toKavalPresence(localDaemonStatus(), daemonChannelLive()),
+    { name: "activeKavalPresence", equals: sameKavalPresence },
   ),
 );
 
@@ -406,47 +412,42 @@ export function daemonConnected(): boolean {
  *  `useActiveReconcile`'s promote-on-departure eviction (a departure seen while
  *  the list isn't authoritative is the server's doing, not a user close).
  *
- *  Today it IS `daemonConnected()`, but the NAME states the meaning and this
- *  docstring — not the callers — carries the ordering argument, so the honest
- *  scope of the fact lives in one place:
+ *  IT IS PADI'S OWN ANSWER NOW (`padiSurface` 7.4's `roster` cell), which is the
+ *  #1902 marker this used to approximate with `daemonConnected()` and a
+ *  paragraph of ordering argument. The host says `established` once it has
+ *  finished adopting — the kaval endpoint booted and the saved session
+ *  reconciled at boot, the captured session re-parked after a recycle — and
+ *  `settling` before and during. The windows the old approximation could not
+ *  cover close with it: a kaval that hung at a padi restart and recovered, a
+ *  mid-session link heal, out-of-band (`kaval-tui`-created) terminals arriving
+ *  through the inventory reconciler. None of those can make an unreconciled
+ *  list look like a census, because the host — not the browser — decides.
  *
- *  - The daemon reports `connected` BEFORE boot adoption/reconcile runs
- *    (`ptyHost/index.ts` maps the converge outcome to `adopted` only after the
- *    endpoint is up; `reattach.ts` — "By the time adoption runs the endpoint has
- *    already reported connected"; `daemonStatus.ts` folds the adopted count on
- *    AFTER connect). So `connected` alone does NOT prove the list reconciled.
- *  - What makes it authoritative on the MAIN paths anyway: at BOOT, padi's serve
- *    socket starts listening only after `bootLocalEndpoint` (which adopts)
- *    completes (`daemonMain.ts`), so a browser never observes a pre-adoption
- *    `connected`; and on a SUPERVISED restart, `holdRestarting` masks
- *    capture→reattach as one `restarting` (`surface-daemon-supervisor/restart.ts`),
- *    so the client sees `connected` only once reattach finished.
- *  - A THIRD path exists since juspay/kolu#2182 and neither argument above covers
- *    it: a mid-session link heal. `converge` emits `connected` from inside itself
- *    and the heal's hook runs after, with padi already listening and no
- *    `holdRestarting` in play — so the client CAN observe `connected` over a
- *    registry whose sensors have not been re-wired yet. What keeps that benign is
- *    what the heal does NOT do: it never empties or re-registers the list (it
- *    re-wires taps on entries that were there throughout), so the window is one
- *    of stale per-terminal detail, never of a list that looks authoritative while
- *    it is empty. The residual below is the one to widen if that ever changes.
- *  - RESIDUAL (not covered here — needs a padi-side registry-reconciled marker,
- *    tracked as follow-up #1902; the heal above is the first path that gives it a
- *    production trigger rather than a theoretical one): a kaval that HUNG at a
- *    padi restart so `converge`
- *    threw (its catch only logs — `ptyHost/index.ts`), then recovered, flips
- *    `connected` before the 2s inventory-reconcile loop re-adopts; and
- *    out-of-band (`kaval-tui`-created) terminals appear the same way. In those
- *    windows this fact reads `true` over a still-stale list, so an absent id reads
- *    authoritative-but-gone and the deep-link gone-verdict fires IMMEDIATELY — a
- *    false gone the 8s backstop does NOT catch (the backstop bounds only the OTHER
- *    case, where this fact stays `false` and the route waits). #1900's primary
- *    boot-gate fix already removes the dominant trigger; closing this last window
- *    honestly needs the #1902 marker.
+ *  Still CONJOINED with `daemonConnected()`: a standing that arrived over a link
+ *  that has since dropped is a remembered fact, not a current one, and a list
+ *  nobody is feeding must not be read as a census of what is running now.
+ *
+ *  AND WITH THE LIST ITSELF HAVING CAUGHT UP. The standing and the ids ride ONE
+ *  frame (7.4's `roster` carries the census), but the `terminals` collection
+ *  this browser reads is a SEPARATE member, mirrored by kolu-server per host —
+ *  and that mirror marks a host connected on its first folded CELL frame, so a
+ *  reader can hold an `established` standing beside a list that folded nothing.
+ *  Taking that pair for a census is how a redeploy's live terminals read as
+ *  gone (#2376). So the list is authoritative only while it holds every id the
+ *  host says it has; an id the census names and the list has not delivered is a
+ *  list still arriving, not a terminal that died.
+ *
+ *  THE STANDING-AND-LIST READING ITSELF lives on the host's own wire
+ *  (`HostWire.listIsCensus`), beside the two members it folds, because the
+ *  focus derivation inside that host's scope gates its auto-switch on the
+ *  same fact and must not re-spell it. This accessor is that answer for the
+ *  ACTIVE host, conjoined with the link-liveness leg above.
  *
  *  A reactive accessor; read it inside a tracking scope. */
 export function listIsAuthoritative(): boolean {
-  return daemonConnected();
+  const scope = activeScope();
+  if (scope === undefined || !daemonConnected()) return false;
+  return scope.wire.listIsCensus();
 }
 
 /** The single warming-refusal gate for terminal creation: if the daemon is
@@ -534,56 +535,110 @@ createRoot(() => {
   const [linkRestoredAnnouncedAt, setLinkRestoredAnnouncedAt] = perHostMarks(
     "kolu.kaval.linkRestoredAnnouncedAt",
   );
-  createEffect(() => {
-    // The glue (`announceReattach`) commits the proven adoptedAt as the new high-water mark
-    // BEFORE toasting, so a re-run on the same snapshot is silent — both halves are unit-tested
-    // in `reattachAnnounce.test.ts`. Scoped to the ACTIVE host's OWN mark (per-host clocks are
-    // per-host facts — see the record above), captured once per run so the read and the commit
-    // target the same host across a mid-effect switch.
-    // The record is keyed by the host's CANONICAL string (`encodeHostKey`) — a `HostKey`
-    // object can't itself be a `Record` key.
-    const host = encodeHostKey(activeHost());
-    /** Commit a proven stamp as THIS host's new high-water mark on one rail —
-     *  the write all three rails share, so the read and the commit target the
-     *  same host and the same shape. */
-    const markFor =
-      (setMarks: typeof setReattachAnnouncedAt) =>
-      (mark: number): void => {
-        setMarks((prev) => ({ ...prev, [host]: mark }));
+  /** Whether the standing "answering slowly" notice is up. A plain variable, not
+   *  a signal: only the effect's apply half writes it, its compute half never
+   *  reads it, and nothing renders from it. */
+  let slowShown = false;
+  createEffect(
+    () => {
+      // Scoped to the ACTIVE host's OWN mark (per-host clocks are per-host facts —
+      // see the record above), captured once per run so the read and the commit
+      // target the same host across a mid-run switch.
+      // The record is keyed by the host's CANONICAL string (`encodeHostKey`) — a
+      // `HostKey` object can't itself be a `Record` key.
+      const host = encodeHostKey(activeHost());
+      const status = localDaemonStatus();
+      return {
+        host,
+        // The stamps the rails read, taken as PLAIN VALUES here: the announce
+        // calls run in the effect phase, where reads are untracked.
+        status: status && {
+          state: status.state,
+          adopted: status.adopted,
+          adoptedAt: status.adoptedAt,
+          autoRecoveredAt: status.autoRecoveredAt,
+          autoRecoveredWhy: status.autoRecoveredWhy,
+          linkRestoredAt: status.linkRestoredAt,
+          slowSince:
+            status.state === "connected" ? status.slowSince : undefined,
+        },
+        // The marks are this effect's OWN bookkeeping — the only writer is the
+        // effect half below, which commits a proven stamp before it toasts — so
+        // they are read once per run, untracked. Tracked, each commit re-ran
+        // this effect on its own write (it would settle twice for one toast,
+        // EFFECT_WRITES_OWN_SOURCE); a mark is never a REASON to re-announce,
+        // only a gate on the status read above, which is the trigger.
+        reattachMark: untrack(reattachAnnouncedAt)[host] ?? 0,
+        autoRecoveryMark: untrack(autoRecoveryAnnouncedAt)[host] ?? 0,
+        linkRestoredMark: untrack(linkRestoredAnnouncedAt)[host] ?? 0,
       };
-    announceReattach(
-      localDaemonStatus(),
-      reattachAnnouncedAt()[host] ?? 0,
-      markFor(setReattachAnnouncedAt),
-      (count) =>
-        toast.info(`${count} terminal${count === 1 ? "" : "s"} reattached`),
-    );
-    // #2101 N1's one toast: padi restarted an unresponsive kaval by itself and a
-    // probe proved the replacement serves. Same rail, same dedupe law, its OWN
-    // per-host mark — an adoption and a recovery are independent facts, and one
-    // shared mark would let either suppress the other.
-    announceAutoRecovery(
-      localDaemonStatus(),
-      autoRecoveryAnnouncedAt()[host] ?? 0,
-      markFor(setAutoRecoveryAnnouncedAt),
-      () =>
-        toast.warning(
-          "kaval was unresponsive — kolu restarted it; your session is ready to restore",
-        ),
-    );
-    // #2184's one toast, and a SUCCESS rather than a warning: the connection
-    // dropped, kolu re-made it, and nothing was lost — no process was restarted
-    // and nothing needs restoring, so the recovery line above would be false in
-    // every clause. Its own per-host mark, for the reason the one above has its
-    // own.
-    announceLinkRestored(
-      localDaemonStatus(),
-      linkRestoredAnnouncedAt()[host] ?? 0,
-      markFor(setLinkRestoredAnnouncedAt),
-      () =>
-        toast.success(
-          "lost the connection to kaval — kolu reconnected; your terminals kept running",
-        ),
-    );
-  });
+    },
+    ({ host, status, reattachMark, autoRecoveryMark, linkRestoredMark }) => {
+      /** Commit a proven stamp as THIS host's new high-water mark on one rail —
+       *  the write all three rails share, so the read and the commit target the
+       *  same host and the same shape. */
+      const markFor =
+        (setMarks: typeof setReattachAnnouncedAt) =>
+        (mark: number): void => {
+          setMarks((prev) => ({ ...prev, [host]: mark }));
+        };
+      // The glue (`announceReattach`) commits the proven adoptedAt as the new
+      // high-water mark BEFORE toasting, so a re-run on the same snapshot is
+      // silent — both halves are unit-tested in `reattachAnnounce.test.ts`.
+      announceReattach(
+        status,
+        reattachMark,
+        markFor(setReattachAnnouncedAt),
+        (count) =>
+          toast.info(`${count} terminal${count === 1 ? "" : "s"} reattached`),
+      );
+      // #2101 N1's one toast: padi restarted an unresponsive kaval by itself and a
+      // probe proved the replacement serves. Same rail, same dedupe law, its OWN
+      // per-host mark — an adoption and a recovery are independent facts, and one
+      // shared mark would let either suppress the other.
+      //
+      // Persistent AND dismissible: a user who was away must still learn why their
+      // terminals ended, so it does not time out; the Dismiss action ends it for
+      // someone who is reading.
+      announceAutoRecovery(
+        status,
+        autoRecoveryMark,
+        markFor(setAutoRecoveryAnnouncedAt),
+        (why) =>
+          toast.warning(autoRecoveryMessage(why), {
+            duration: Number.POSITIVE_INFINITY,
+            action: { label: "Dismiss", onClick: () => {} },
+          }),
+      );
+      // #2184's one toast, and a SUCCESS rather than a warning: the connection
+      // dropped, kolu re-made it, and nothing was lost — no process was restarted
+      // and nothing needs restoring, so the recovery line above would be false in
+      // every clause. Its own per-host mark, for the reason the one above has its
+      // own.
+      announceLinkRestored(
+        status,
+        linkRestoredMark,
+        markFor(setLinkRestoredAnnouncedAt),
+        () =>
+          toast.success(
+            "lost the connection to kaval — kolu reconnected; your terminals kept running",
+          ),
+      );
+      // The standing "answering slowly" notice: up about five seconds into a slow
+      // spell and gone the moment the daemon answers on time, so the user sees it
+      // BEFORE anything could be restarted. One toast with a fixed id, updated in
+      // place; `slowShown` only keeps a re-run of this effect from re-issuing it.
+      const slow = status?.slowSince !== undefined;
+      if (slow && !slowShown) {
+        toast.warning(KAVAL_SLOW_MESSAGE, {
+          id: KAVAL_SLOW_TOAST_ID,
+          duration: Number.POSITIVE_INFINITY,
+          action: { label: "Dismiss", onClick: () => {} },
+        });
+      } else if (!slow && slowShown) {
+        toast.dismiss(KAVAL_SLOW_TOAST_ID);
+      }
+      slowShown = slow;
+    },
+  );
 });

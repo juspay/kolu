@@ -19,7 +19,7 @@ describe("PrInfo wire format", () => {
   const decode = Schema.decodeUnknownSync(PrInfoSchema);
   const encode = Schema.encodeSync(PrInfoSchema);
 
-  it("encodes number/title/url/state/checks/checkRuns/reviewDecision/mergeStateStatus in that key order", () => {
+  it("encodes number/title/url/state/checks/checkRuns/reviewDecision/mergeStateStatus/headSha/isDraft/closedAt in that key order", () => {
     const pr: PrInfo = {
       number: 148,
       title: "Decomplect PR resolution state",
@@ -32,6 +32,9 @@ describe("PrInfo wire format", () => {
       ],
       reviewDecision: "CHANGES_REQUESTED",
       mergeStateStatus: "BLOCKED",
+      headSha: "4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3",
+      isDraft: true,
+      closedAt: null,
     };
     expect(JSON.stringify(encode(pr))).toBe(
       '{"number":148,"title":"Decomplect PR resolution state",' +
@@ -39,7 +42,9 @@ describe("PrInfo wire format", () => {
         '"checks":"fail","checkRuns":[' +
         '{"name":"ci::biome@x86_64-linux","outcome":"fail"},' +
         '{"name":"ci::unit@x86_64-linux","outcome":"pass"}],' +
-        '"reviewDecision":"CHANGES_REQUESTED","mergeStateStatus":"BLOCKED"}',
+        '"reviewDecision":"CHANGES_REQUESTED","mergeStateStatus":"BLOCKED",' +
+        '"headSha":"4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3","isDraft":true,' +
+        '"closedAt":null}',
     );
   });
 
@@ -56,15 +61,19 @@ describe("PrInfo wire format", () => {
       checkRuns: [],
       reviewDecision: null,
       mergeStateStatus: "UNKNOWN",
+      headSha: null,
+      isDraft: false,
+      closedAt: null,
     };
     expect(JSON.stringify(encode(pr))).toBe(
       '{"number":1,"title":"t","url":"https://example.invalid/pull/1",' +
         '"state":"merged","checks":null,"checkRuns":[],' +
-        '"reviewDecision":null,"mergeStateStatus":"UNKNOWN"}',
+        '"reviewDecision":null,"mergeStateStatus":"UNKNOWN","headSha":null,' +
+        '"isDraft":false,"closedAt":null}',
     );
   });
 
-  it("decodes an OLD server payload with no checkRuns / review / merge keys (rolling deploy)", () => {
+  it("decodes an OLD server payload with no checkRuns / review / merge / head keys (rolling deploy)", () => {
     // Rolling-deploy tolerance, not a fallback: an older server emitting
     // payloads without these fields must still parse on a newer client.
     expect(
@@ -74,6 +83,7 @@ describe("PrInfo wire format", () => {
         url: "https://example.invalid/pull/7",
         state: "open",
         checks: "pending",
+        isDraft: false,
       }),
     ).toEqual({
       number: 7,
@@ -83,7 +93,11 @@ describe("PrInfo wire format", () => {
       checks: "pending",
       checkRuns: [],
       reviewDecision: null,
-      mergeStateStatus: "UNKNOWN",
+      // No merge state said — not GitHub's own UNKNOWN.
+      mergeStateStatus: null,
+      headSha: null,
+      isDraft: false,
+      closedAt: null,
     });
   });
 
@@ -94,16 +108,35 @@ describe("PrInfo wire format", () => {
       url: "https://example.invalid/pull/7",
       state: "open" as const,
       checks: "pending" as const,
+      isDraft: false,
     };
     expect(JSON.stringify(encode(decode(wire)))).toBe(
       '{"number":7,"title":"old server",' +
         '"url":"https://example.invalid/pull/7","state":"open",' +
         '"checks":"pending","checkRuns":[],' +
-        '"reviewDecision":null,"mergeStateStatus":"UNKNOWN"}',
+        '"reviewDecision":null,"mergeStateStatus":null,"headSha":null,' +
+        '"isDraft":false,"closedAt":null}',
     );
   });
 
-  it("decodes a NEW server payload with checkRuns / review / merge verbatim", () => {
+  it("refuses a payload that does not say whether the PR is a draft", () => {
+    // No decoding default, unlike the fields above: a reading that does not
+    // say is refused, never read as "ready" — a draft cannot merge whatever
+    // its merge state says, so guessing would ring for a PR nobody can merge.
+    const attempt = Schema.decodeUnknownResult(PrInfoSchema);
+    const wire = {
+      number: 7,
+      title: "t",
+      url: "https://example.invalid/pull/7",
+      state: "open",
+      checks: null,
+    };
+    expect(Result.isFailure(attempt(wire))).toBe(true);
+    expect(Result.isFailure(attempt({ ...wire, isDraft: "true" }))).toBe(true);
+    expect(Result.isFailure(attempt({ ...wire, isDraft: null }))).toBe(true);
+  });
+
+  it("decodes a NEW server payload with checkRuns / review / merge / head / draft verbatim", () => {
     const decoded = decode({
       number: 8,
       title: "new server",
@@ -113,10 +146,16 @@ describe("PrInfo wire format", () => {
       checkRuns: [{ name: "gate", outcome: "pass" }],
       reviewDecision: "APPROVED",
       mergeStateStatus: "CLEAN",
+      headSha: "4f21a9c",
+      isDraft: true,
+      closedAt: "2026-09-11T23:15:28Z",
     });
     expect(decoded.checkRuns).toEqual([{ name: "gate", outcome: "pass" }]);
     expect(decoded.reviewDecision).toBe("APPROVED");
     expect(decoded.mergeStateStatus).toBe("CLEAN");
+    expect(decoded.headSha).toBe("4f21a9c");
+    expect(decoded.isDraft).toBe(true);
+    expect(decoded.closedAt).toBe("2026-09-11T23:15:28Z");
   });
 
   it("rejects an unknown state / outcome rather than defaulting it", () => {
@@ -129,6 +168,7 @@ describe("PrInfo wire format", () => {
           url: "u",
           state: "draft",
           checks: null,
+          isDraft: false,
         }),
       ),
     ).toBe(true);
@@ -141,6 +181,7 @@ describe("PrInfo wire format", () => {
           state: "open",
           checks: null,
           checkRuns: [{ name: "gate", outcome: "skipped" }],
+          isDraft: false,
         }),
       ),
     ).toBe(true);
@@ -153,6 +194,7 @@ describe("PrInfo wire format", () => {
           state: "open",
           checks: null,
           reviewDecision: "approved",
+          isDraft: false,
         }),
       ),
     ).toBe(true);
@@ -165,6 +207,7 @@ describe("PrInfo wire format", () => {
           state: "open",
           checks: null,
           mergeStateStatus: "clean",
+          isDraft: false,
         }),
       ),
     ).toBe(true);
@@ -259,6 +302,9 @@ describe("prResultEqual", () => {
     checkRuns: [],
     reviewDecision: null,
     mergeStateStatus: "UNKNOWN",
+    headSha: "4f21a9c",
+    isDraft: true,
+    closedAt: null,
   };
   const ok: PrResult = { kind: "ok", value: pr };
 
@@ -290,6 +336,14 @@ describe("prResultEqual", () => {
     { field: "checks", value: "fail" },
     { field: "reviewDecision", value: "APPROVED" },
     { field: "mergeStateStatus", value: "CLEAN" },
+    // A PUSH: every other field can read the same and it is still new news.
+    { field: "headSha", value: "9b7e3d1" },
+    // MARKED READY: often the only thing that moves, and the news a
+    // consumer waiting for review must not lose to the dedup.
+    { field: "isDraft", value: false },
+    // WHEN IT ENDED is news of its own: a work reads it to decide whether the
+    // pull request was open during that work.
+    { field: "closedAt", value: "2026-09-11T23:15:28Z" },
   ] as const)("detects different $field", ({ field, value }) => {
     expect(
       prResultEqual(ok, { kind: "ok", value: { ...pr, [field]: value } }),

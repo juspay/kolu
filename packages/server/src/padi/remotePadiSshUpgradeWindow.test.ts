@@ -416,15 +416,14 @@ describeSsh(
       ).toBe(1);
       const takeover = tookOver[0] as string;
       // The classification the remote arm previously could not even reach: the
-      // peer accepted and then said nothing, which is what a previous-epoch daemon
-      // waiting for a greeting we no longer speak looks like.
+      // peer accepted and then said nothing for the whole silence bound, which is
+      // what a previous-epoch daemon waiting for a greeting we no longer speak
+      // looks like — or a daemon of this epoch that stopped answering.
       expect(takeover).toContain(String(oldPid));
       expect(takeover).toMatch(/SIGTERM|SIGKILL/);
       expect(
-        narration.some((l) =>
-          l.includes("speaks a protocol epoch this supervisor cannot decode"),
-        ),
-        `the front never named the epoch classification — an unspeakable peer must be classified, not merely dropped:\n${narration.join("\n")}`,
+        narration.some((l) => l.includes("cannot serve this supervisor")),
+        `the front never named the classification — an unspeakable peer must be classified, not merely dropped:\n${narration.join("\n")}`,
       ).toBe(true);
       // The takeover was GRACEFUL: the previous daemon's own shutdown ran, which
       // is what lets the replacement seed its session from disk instead of losing

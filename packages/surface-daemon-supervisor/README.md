@@ -8,7 +8,9 @@ carries the **convergence kit** — the policy-driven answer to "the running dae
 is not the one I shipped: detect it, decide, converge it." That includes the peer
 no version probe can reach: a survivor from a previous **protocol epoch** is
 classified `unspeakable-protocol` at the transport (an undecodable first frame,
-or silence from a peer waiting on a handshake nobody speaks any more) rather than
+or a peer that accepted the connection and then answered nothing for the whole
+silence bound — which is what a handshake nobody speaks any more looks like, and
+also what a stalled daemon of this epoch looks like) rather than
 guessed at as a version skew, and — only once the endpoint has corroborated that
 it owns the gate and verified the pid the gate names — taken over by signal
 instead of left standing. Depends only on `@kolu/surface-daemon` (the daemon-half

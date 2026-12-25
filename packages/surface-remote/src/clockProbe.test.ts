@@ -73,7 +73,6 @@ function fakeConnector(client: FakeClient): Connector<FakeClient, never> {
     return {
       client,
       closed,
-      isAlive: () => Promise.resolve(),
       teardown: () => resolveClosed({ kind: "exit", code: 0, signal: null }),
     };
   };
@@ -102,7 +101,6 @@ describe("makeSession clock-probe deadline + cancellation (F4)", () => {
       connectOnce: fakeConnector(client),
       initialConnection: "connecting",
       reconnectDelayMs: 1000,
-      liveness: false,
       label: "clockhost",
       log: collectLogger((l) => lines.push(l)),
     });
@@ -177,7 +175,6 @@ describe("makeSession clock-probe deadline + cancellation (F4)", () => {
       connectOnce: fakeConnector(clientNoClock),
       initialConnection: "connecting",
       reconnectDelayMs: 1000,
-      liveness: false,
       label: "oldpeer",
       // The session routes severities internally — the logger's LEVEL is the
       // severity assertion now (expected-absent → debug, never error).

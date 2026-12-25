@@ -33,7 +33,13 @@ import {
   defineSurfaceWithPolicy,
 } from "@kolu/surface/define";
 import { Effect, Schema } from "effect";
-import { createEffect, createMemo, createRoot, createSignal } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createRoot,
+  createSignal,
+  flush,
+} from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 
 const mocked = vi.hoisted(() => ({
@@ -64,6 +70,7 @@ vi.mock("@kolu/surface/heartbeat", async (importActual) => {
   };
 });
 
+import { STALE_PROCESS_CLOSE_CODE } from "../index";
 import { connectSurfaces } from "./connectSurfaces";
 import { dialRecorder } from "./dialRecorder.testlib";
 
@@ -173,6 +180,8 @@ describe("connectSurfaces — one wire, multi-surface, heartbeat by construction
       expect(conn.readout().status).toBe("live");
 
       setError(new Error("Internal server error"));
+      // Solid 2 defers a write: the fold reads the stopped sub once it flushes.
+      flush();
       expect(conn.readout()).toEqual({
         status: "degraded",
         stopped: ["b/conn"],
@@ -346,6 +355,7 @@ describe("connectSurfaces — the ROOTED bundle (an unprefixed core beside the s
       const [error, setError] = createSignal<Error | undefined>(undefined);
       conn.core.enroll("floor", { pending: () => false, error });
       setError(new Error("Internal server error"));
+      flush();
       expect(conn.readout()).toEqual({
         status: "degraded",
         stopped: ["floor/floor"],
@@ -425,11 +435,13 @@ describe("connectSurfaces — the ROOTED bundle (an unprefixed core beside the s
       await conn.dispose();
       dispose();
     });
-    vi.unstubAllGlobals();
     // …and with no browser `location` at all (a Node caller, a test, an SSR pass)
     // it throws BEFORE allocating anything, rather than dialling a fabricated
     // address that would retry forever against nothing. The thunk is deferred to
-    // connect time, so importing the module never touches `location`.
+    // connect time, so importing the module never touches `location`. This file
+    // runs in the DOM project, so that caller is spelled by stubbing happy-dom's
+    // `location` away rather than by unstubbing back to it.
+    vi.stubGlobal("location", undefined);
     const none = dialRecorder();
     await expect(
       connectSurfaces({
@@ -442,6 +454,7 @@ describe("connectSurfaces — the ROOTED bundle (an unprefixed core beside the s
       /connectSurfaces: no `url` was given and there is no browser `location`/,
     );
     expect(none.dialled).toEqual([]);
+    vi.unstubAllGlobals();
   });
   it("refuses a root whose word is already a sibling key", async () => {
     // The health fold is keyed by that word, so two clients under one name would
@@ -658,12 +671,14 @@ describe("connectSurfaces — a ROSTER CHANGE moves the WIRE, not the connection
         dispatch: conn.link.dispatch,
       };
 
-      const next = await conn.redial({ b: later });
+      // Held, not awaited: the move resolves only once its wire is OPEN.
+      const moving = conn.redial({ b: later });
       // A SECOND socket — a roster change IS a new wire at both ends, which is
       // the one thing this door cannot hide (the group is fixed at the dial).
       const secondSocket = await d.nth(2);
       expect(secondSocket).not.toBe(firstSocket);
       secondSocket.open();
+      const next = await moving;
       await settle();
 
       // ...and the superseded wire was released.
@@ -693,6 +708,38 @@ describe("connectSurfaces — a ROSTER CHANGE moves the WIRE, not the connection
     });
   });
 
+  it("a redialled wire still names the sockets its link ends itself, to the app's own reporter", async () => {
+    const d = dialRecorder();
+    const reported: { cause: string; socket: WebSocket }[] = [];
+    await createRoot(async (dispose) => {
+      const conn = await connectSurfaces({
+        surfaces: { a: surface },
+        url: "ws://test",
+        retired: () => {},
+        connect: d.connect,
+        onSelfSever: (sever, socket) => {
+          reported.push({ cause: sever.cause, socket });
+        },
+      });
+      (await d.nth(1)).open();
+      await settle();
+
+      const moving = conn.redial({ b: later });
+      const secondSocket = await d.nth(2);
+      secondSocket.open();
+      await moving;
+      await settle();
+
+      secondSocket.receive("not a protocol frame\n");
+
+      expect(reported).toEqual([
+        { cause: "undecodableFrame", socket: secondSocket },
+      ]);
+      await conn.dispose();
+      dispose();
+    });
+  });
+
   it("an arriving sibling appears on `clients`; a departing one is dropped, and ITS client refuses in words", async () => {
     const d = dialRecorder();
     await createRoot(async (dispose) => {
@@ -708,8 +755,9 @@ describe("connectSurfaces — a ROSTER CHANGE moves the WIRE, not the connection
       // What a still-mounted component would be holding across the move.
       const departing = conn.clients.a;
 
-      const next = await conn.redial({ b: later });
+      const moving = conn.redial({ b: later });
       (await d.nth(2)).open();
+      const next = await moving;
       await settle();
 
       // The map tells the truth about the roster: the arrival is on it, the
@@ -759,9 +807,10 @@ describe("connectSurfaces — a ROSTER CHANGE moves the WIRE, not the connection
         .poll(() => framesOf(firstSocket), { timeout: 3_000 })
         .toContain('"tag":"surface/a/conn/get"');
 
-      await conn.redial({ a: surface, b: later });
+      const moving = conn.redial({ a: surface, b: later });
       const secondSocket = await d.nth(2);
       secondSocket.open();
+      await moving;
 
       // Nothing in the app asked for this: the fence saw the supersession as a
       // transport failure and re-subscribed onto the generation now underneath.
@@ -795,8 +844,9 @@ describe("connectSurfaces — a ROSTER CHANGE moves the WIRE, not the connection
       expect(conn.readout().status).toBe("live");
       expect(conn.health().live).toBe(true);
 
-      await conn.redial({ b: later });
+      const moving = conn.redial({ b: later });
       (await d.nth(2)).open();
+      await moving;
       await settle();
 
       expect(conn.readout().status).toBe("live");
@@ -835,8 +885,9 @@ describe("connectSurfaces — a ROSTER CHANGE moves the WIRE, not the connection
       const before = conn.clients.a;
 
       // `later` under the SAME key `a`.
-      const next = await conn.redial({ a: later });
+      const moving = conn.redial({ a: later });
       (await d.nth(2)).open();
+      const next = await moving;
       await settle();
 
       expect(Object.keys(next.clients)).toEqual(["a"]);
@@ -871,9 +922,10 @@ describe("connectSurfaces — a ROSTER CHANGE moves the WIRE, not the connection
       expect(typeof probe).toBe("function");
 
       // `a` LEAVES; `b` is now the first sibling.
-      await conn.redial({ b: surface, c: later });
+      const moving = conn.redial({ b: surface, c: later });
       const secondSocket = await d.nth(2);
       secondSocket.open();
+      await moving;
       await settle();
       // The SAME watchdog — no second `createHeartbeat` was armed.
       expect(mocked.heartbeatProbe).toBe(probe);
@@ -906,8 +958,10 @@ describe("connectSurfaces — a ROSTER CHANGE moves the WIRE, not the connection
       });
       (await d.nth(1)).open();
       await settle();
-      await conn.redial({ a: surface, b: later });
+      const moving = conn.redial({ a: surface, b: later });
       const second = await d.nth(2);
+      second.open();
+      await moving;
       // The `url` — the residue a hand-rolled redial re-spells and gets wrong.
       expect(second.url).toContain("recorded-url");
       // ...and the fake `connect` itself, which is an option too: a redial that
@@ -947,8 +1001,9 @@ describe("connectSurfaces — a ROSTER CHANGE moves the WIRE, not the connection
       expect(firstSocket.readyState).not.toBe(3);
       expect(Object.keys(conn.clients)).toEqual(["a"]);
       expect(conn.clients.a).toBe(standing);
-      const next = await conn.redial({ a: surface, b: later });
+      const moving = conn.redial({ a: surface, b: later });
       (await d.nth(2)).open();
+      const next = await moving;
       await settle();
       expect(Object.keys(next.clients).sort()).toEqual(["a", "b"]);
       // `a` was on both rosters and its surface did not move, so its client — and
@@ -1032,6 +1087,162 @@ describe("connectSurfaces — a ROSTER CHANGE moves the WIRE, not the connection
     });
   });
 
+  it("a dispose while the replacement is still opening releases it", async () => {
+    // The window the two tests above cannot reach by schedule, made wide on
+    // purpose: the replacement has been DIALLED and has not opened, so the move
+    // is waiting on it. A dispose there gives the connection up; the wait must
+    // hear it rather than sit on a socket nobody will adopt.
+    const d = dialRecorder();
+    await createRoot(async (dispose) => {
+      const conn = await connectSurfaces({
+        surfaces: { a: surface },
+        core: { surface: core, name: "floor" },
+        url: "ws://test",
+        retired: () => {},
+        connect: d.connect,
+      });
+      (await d.nth(1)).open();
+      await settle();
+
+      const pending = conn.redial({ b: later });
+      const replacement = await d.nth(2);
+      await settle();
+      expect(replacement.readyState).toBe(0);
+      await conn.dispose();
+      await expect(pending).rejects.toThrow(
+        /disposed while `redial` was dialling/,
+      );
+      await settle();
+      for (const ws of d.dialled) expect(ws.readyState).toBe(3);
+      expect(conn.readout().status).toBe("retired");
+      dispose();
+    });
+  });
+
+  it("a roster move never takes the standing wire off `open`", async () => {
+    // The old wire is given up only once the new one is OPEN, so the page never
+    // reads a connection that is between wires: nothing is published on the
+    // standing wire, the readout stays `live`, and the old socket carries the
+    // page until the handover.
+    const d = dialRecorder();
+    await createRoot(async (dispose) => {
+      const conn = await connectSurfaces({
+        surfaces: {},
+        core: { surface: core, name: "floor" },
+        url: "ws://test",
+        retired: () => {},
+        connect: d.connect,
+      });
+      const firstSocket = await d.nth(1);
+      firstSocket.open();
+      await settle();
+      const recorded: string[] = [];
+      conn.link.wire.onStatus((status) => {
+        recorded.push(status);
+      });
+
+      const moving = conn.redial({ b: later });
+      const secondSocket = await d.nth(2);
+      await settle();
+      expect(recorded).toEqual([]);
+      expect(conn.readout().status).toBe("live");
+      expect(firstSocket.readyState).toBe(1);
+
+      secondSocket.open();
+      await settle();
+      await moving;
+      expect(recorded).toEqual([]);
+      expect(conn.readout().status).toBe("live");
+      expect(firstSocket.readyState).toBe(3);
+      expect(Object.keys(conn.clients)).toEqual(["b"]);
+
+      await conn.dispose();
+      dispose();
+    });
+  });
+
+  it("a replacement retired before it opens is released, and the connection keeps its wire and its roster", async () => {
+    const d = dialRecorder();
+    await createRoot(async (dispose) => {
+      const conn = await connectSurfaces({
+        surfaces: { a: surface },
+        core: { surface: core, name: "floor" },
+        url: "ws://test",
+        retired: () => {},
+        connect: d.connect,
+      });
+      const firstSocket = await d.nth(1);
+      firstSocket.open();
+      await settle();
+      const standing = conn.clients.a;
+
+      const moving = conn.redial({ b: later });
+      const replacement = await d.nth(2);
+      replacement.close(STALE_PROCESS_CLOSE_CODE);
+      await expect(moving).rejects.toThrow(/retired before it opened/);
+      await settle();
+
+      // The connection never moved: same socket, same roster, same clients.
+      expect(firstSocket.readyState).toBe(1);
+      expect(Object.keys(conn.clients)).toEqual(["a"]);
+      expect(conn.clients.a).toBe(standing);
+      expect(conn.readout().status).toBe("live");
+      // ...and it is still redialable.
+      const again = conn.redial({ b: later });
+      (await d.nth(3)).open();
+      await again;
+      expect(Object.keys(conn.clients)).toEqual(["b"]);
+
+      await conn.dispose();
+      dispose();
+    });
+  });
+
+  it("a replacement that drops before it opens re-dials itself and is waited for again", async () => {
+    // A drop is not a retirement: the replacement's own link dials again, and
+    // the move waits for THAT socket to open. Meanwhile the old wire carries
+    // the page and the roster stays the old one.
+    const d = dialRecorder();
+    await createRoot(async (dispose) => {
+      const conn = await connectSurfaces({
+        surfaces: { a: surface },
+        core: { surface: core, name: "floor" },
+        url: "ws://test",
+        retired: () => {},
+        connect: d.connect,
+      });
+      const firstSocket = await d.nth(1);
+      firstSocket.open();
+      await settle();
+      const recorded: string[] = [];
+      conn.link.wire.onStatus((status) => {
+        recorded.push(status);
+      });
+      let moved = false;
+
+      const moving = conn.redial({ b: later }).then(() => {
+        moved = true;
+      });
+      const replacement = await d.nth(2);
+      replacement.close(1006);
+      await settle();
+      expect(moved).toBe(false);
+      expect(firstSocket.readyState).toBe(1);
+      expect(Object.keys(conn.clients)).toEqual(["a"]);
+
+      const again = await d.nth(3);
+      again.open();
+      await moving;
+      expect(moved).toBe(true);
+      expect(recorded).toEqual([]);
+      expect(Object.keys(conn.clients)).toEqual(["b"]);
+      expect(d.dialled.length).toBe(3);
+
+      await conn.dispose();
+      dispose();
+    });
+  });
+
   it("a dispose during a FAILING dial is not erased — the connection stays gone", async () => {
     // One boolean could not carry two facts: the dial-failure path restored it
     // unconditionally, so a dispose that landed in that window was erased and the
@@ -1109,8 +1320,9 @@ describe("connectSurfaces — a ROSTER CHANGE moves the WIRE, not the connection
       expect(Object.keys(conn.clients)).toEqual(["a"]);
       expect(conn.clients.a).toBe(standing);
 
-      await conn.redial({ a: surface, b: later });
+      const moving = conn.redial({ a: surface, b: later });
       (await d.nth(2)).open();
+      await moving;
       await settle();
       expect(Object.keys(conn.clients).sort()).toEqual(["a", "b"]);
       await conn.dispose();
@@ -1172,17 +1384,27 @@ describe("connectSurfaces — a ROSTER CHANGE moves the WIRE, not the connection
       // name to lose.
       createRoot(() => conn.clients.a.cells.conn.use());
       let runs = 0;
-      const folded = createMemo(() => {
-        runs += 1;
-        return conn.health();
+      // Under a ROOT of their own: the outer root's owner is gone after the
+      // `await` above, and a memo/effect created with no owner is never disposed
+      // (NO_OWNER_EFFECT) — it would outlive this connection.
+      const { folded, dropFold } = createRoot((dropFold) => {
+        const folded = createMemo(() => {
+          runs += 1;
+          return conn.health();
+        });
+        createEffect(
+          () => folded(),
+          () => {},
+        );
+        return { folded, dropFold };
       });
-      createEffect(() => folded());
       await settle();
       const before = runs;
       expect(folded().subs.map((s) => s.name)).toContain("a/conn");
 
-      const moved = await conn.redial({ b: later });
+      const moving = conn.redial({ b: later });
       (await d.nth(2)).open();
+      const moved = await moving;
       // ...and one on the ARRIVAL, so the fold has a name to gain. Reached
       // through the redial's result, which is this same connection retyped to
       // the roster it now carries.
@@ -1194,6 +1416,60 @@ describe("connectSurfaces — a ROSTER CHANGE moves the WIRE, not the connection
       expect(names).toContain("b/queue");
       expect(names).not.toContain("a/conn");
 
+      dropFold();
+      await conn.dispose();
+      dispose();
+    });
+  });
+
+  it("starting a roster move wakes no reader of `readout` or `health`", async () => {
+    // Both folded faces ask the connection ONE thing — is it gone? — and a move
+    // starting is not an answer to that. A page holds a reader per row on
+    // either face, so a move that woke them all would run every one of them
+    // for a fact none of them asked about.
+    const d = dialRecorder();
+    await createRoot(async (dispose) => {
+      const conn = await connectSurfaces({
+        surfaces: {},
+        core: { surface: core, name: "floor" },
+        url: "ws://test",
+        retired: () => {},
+        connect: d.connect,
+      });
+      (await d.nth(1)).open();
+      await settle();
+      let readoutRuns = 0;
+      let healthRuns = 0;
+      // Under a ROOT of their own, as the re-fold test above explains.
+      const dropCounts = createRoot((drop) => {
+        const readout = createMemo(() => {
+          readoutRuns += 1;
+          return conn.readout();
+        });
+        const health = createMemo(() => {
+          healthRuns += 1;
+          return conn.health();
+        });
+        createEffect(
+          () => [readout(), health()],
+          () => {},
+        );
+        return drop;
+      });
+      await settle();
+      const before = { readout: readoutRuns, health: healthRuns };
+
+      // NOT awaited: the move has started and is waiting on its dial.
+      const moving = conn.redial({ b: later });
+      flush();
+      expect({ readout: readoutRuns, health: healthRuns }).toEqual(before);
+
+      (await d.nth(2)).open();
+      await settle();
+      await moving;
+      expect(conn.readout().status).toBe("live");
+
+      dropCounts();
       await conn.dispose();
       dispose();
     });
@@ -1233,8 +1509,9 @@ describe("connectSurfaces — a ROSTER CHANGE moves the WIRE, not the connection
       expect(conn.readout().status).toBe("live");
       // ...and the connection is still redialable: the no-op left the state
       // machine exactly where it found it.
-      await conn.redial({ a: surface });
+      const moving = conn.redial({ a: surface });
       (await d.nth(2)).open();
+      await moving;
       await settle();
       expect(Object.keys(conn.clients)).toEqual(["a"]);
 
@@ -1310,12 +1587,14 @@ describe("connectSurfaces — a ROSTER CHANGE moves the WIRE, not the connection
 
   it("keeps `gone` TERMINAL when a dispose lands inside the synchronous handover", async () => {
     // The handover is synchronous, but it is not consumer-free: `adopt` publishes
-    // a status through `conn.link.wire`'s own watchers, so a `dispose()` really
-    // can land in the middle of it. The success path used to re-arm `live`
-    // unconditionally right after — over a connection whose watchdog, clients and
-    // wire were already being released. That is the one-bit erasure the state
-    // machine exists to make unrepresentable, and the dial-failure path had
-    // guarded against it since the beginning.
+    // a status through `conn.link.wire`'s own watchers whenever the replacement
+    // differs from the standing wire, so a `dispose()` really can land in the
+    // middle of it. The replacement is OPEN by then, so the shape is a standing
+    // wire that dropped while the move waited. The success path used to re-arm
+    // `live` unconditionally right after — over a connection whose watchdog,
+    // clients and wire were already being released. That is the one-bit erasure
+    // the state machine exists to make unrepresentable, and the dial-failure
+    // path had guarded against it since the beginning.
     const d = dialRecorder();
     await createRoot(async (dispose) => {
       const conn = await connectSurfaces({
@@ -1325,17 +1604,26 @@ describe("connectSurfaces — a ROSTER CHANGE moves the WIRE, not the connection
         retired: () => {},
         connect: d.connect,
       });
-      (await d.nth(1)).open();
+      const firstSocket = await d.nth(1);
+      firstSocket.open();
       await settle();
+
+      const moving = conn.redial({ b: later });
+      const replacement = await d.nth(2);
+      // The standing wire drops while the replacement is still opening, so the
+      // handover onto an open replacement is a status change to publish.
+      firstSocket.close(1006);
+      await settle();
+      expect(conn.link.wire.status()).not.toBe("open");
 
       let gaveUp: Promise<void> | undefined;
       conn.link.wire.onStatus(() => {
         gaveUp ??= conn.dispose();
       });
 
-      await expect(conn.redial({ b: later })).rejects.toThrow(
-        /disposed while `redial` was/,
-      );
+      replacement.open();
+      await expect(moving).rejects.toThrow(/disposed while `redial` was/);
+      expect(gaveUp).toBeDefined();
       await gaveUp;
       await settle();
       // TERMINAL: the connection stayed given-up, and nothing it dialled is open.
@@ -1365,7 +1653,12 @@ describe("connectSurfaces — a ROSTER CHANGE moves the WIRE, not the connection
       });
       const seen: number[] = [];
       createRoot((stop) => {
-        createEffect(() => seen.push(conn.connectionEpoch()));
+        createEffect(
+          () => conn.connectionEpoch(),
+          (epoch) => {
+            seen.push(epoch);
+          },
+        );
         return stop;
       });
       // Nothing established before the first open.
@@ -1388,22 +1681,21 @@ describe("connectSurfaces — a ROSTER CHANGE moves the WIRE, not the connection
       // advances across a redial, and the readout says `live` on both sides of
       // it — which is exactly why the epoch has to be its own fact.
       //
-      // It does NOT pin the open → open adopt edge: with fake sockets the
-      // replacement is still `connecting` when `adopt` runs, so this is the
-      // connecting-then-open path. That edge is the one the funnel publishes
-      // nothing for, and it is pinned deterministically one layer down, in
-      // `@kolu/surface`'s `links/following.test.ts`.
+      // The replacement is OPEN when it is adopted, so this is the open → open
+      // edge the funnel publishes nothing for; the establishment count is what
+      // still says a different socket carries the calls now.
       const before = conn.readout().status;
-      await conn.redial({ a: surface, b: later });
+      const moving = conn.redial({ a: surface, b: later });
       const third = await d.nth(3);
       third.open();
+      await moving;
       await settle();
       expect(before).toBe("live");
       expect(conn.readout().status).toBe("live");
       expect(conn.connectionEpoch()).toBe(3);
 
-      // Monotonic, and every step was OBSERVED by a tracking scope — a
-      // `createResource` keyed on it re-fetches on each.
+      // Monotonic, and every step was OBSERVED by a tracking scope — an async
+      // memo keyed on it re-fetches on each.
       expect(seen).toEqual([0, 1, 2, 3]);
 
       await conn.dispose();
@@ -1457,8 +1749,8 @@ describe("connectSurfaces — a ROSTER CHANGE moves the WIRE, not the connection
       await expect(conn.redial({ c: later })).rejects.toThrow(
         /another `redial` is still in flight/,
       );
-      await first;
       (await d.nth(2)).open();
+      await first;
       await settle();
       expect(Object.keys(conn.clients)).toEqual(["b"]);
 

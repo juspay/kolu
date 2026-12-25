@@ -1,7 +1,8 @@
 /** Agent contracts shared across integration packages.
  *
  *  Owns: the `AgentAdapter` contract, terminal-state matching, the
- *  `AgentVocab`/`AgentPlugin` vocabulary contracts, agent CLI parsing, and the
+ *  `AgentVocab`/`AgentPlugin` vocabulary contracts, the stable-flag filter and
+ *  restore-target renderer, the shared Program Status reading, and the
  *  cross-integration TaskProgress schema.
  *
  *  Generic utilities (Logger, file/DB helpers, WAL subscription factory)
@@ -13,6 +14,7 @@
 
 export {
   type AgentAdapter,
+  type AgentInfoFields,
   type AgentInfoShape,
   type AgentTerminalState,
   type AgentWatcher,
@@ -21,23 +23,43 @@ export {
 } from "./agent-adapter.ts";
 export {
   type AgentCliRegistry,
-  agentKindFromCommand,
-  agentNameFromCommand,
+  agentLaunchLine,
+  agentNameHint,
   buildCliRegistry,
-  exactRestoreTarget,
-  parseAgentCommand,
   resumableCommand,
-  resumeAgentCommand,
   resumeFormFor,
+  stableFlagTokens,
+  willResume,
 } from "./agent-cli.ts";
 export { classifyByAwaiting } from "./lifecycle.ts";
 export type { AgentPlugin } from "./plugin.ts";
-export { type TaskProgress, TaskProgressSchema } from "./schemas.ts";
-export type {
-  AgentCliGrammar,
-  AgentMark,
-  AgentResumePolicy,
-  AnyAgentVocab,
-  AgentVocab,
-  FlagArity,
+export { programStatusApps, programStatusReading } from "./program-status.ts";
+export {
+  AGENT_PRESENCE_STATES,
+  type AgentPresenceState,
+  AgentPresenceStateSchema,
+  type TaskProgress,
+  TaskProgressSchema,
+} from "./schemas.ts";
+export {
+  type AgentCliGrammar,
+  type AgentMark,
+  type AgentResumePolicy,
+  type AgentSayDelivery,
+  type AgentSayRecipe,
+  type AgentSayWhileWorking,
+  type PaneReading,
+  type SteerPrompt,
+  type SteerSight,
+  LAST_PROMPT_TEXT_CHARS,
+  normalisePromptText,
+  paneHolds,
+  promptTextIs,
+  promptTextOfParts,
+  type AnyAgentVocab,
+  type AgentVocab,
+  type FlagArity,
+  NODE_CLI_SHIMS,
+  SESSION_PATH_OR_UUID_RE,
+  UUID_RE,
 } from "./vocab.ts";

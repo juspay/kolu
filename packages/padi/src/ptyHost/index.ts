@@ -16,6 +16,7 @@
  * See `docs/atlas/src/content/atlas/pty-daemon.mdx` (B2 — the door).
  */
 
+import { lstatSync } from "node:fs";
 import { encodeHostLocation, LOCAL_LOCATION } from "@kolu/padi-client/surface";
 import type { SurfaceDispatch } from "@kolu/surface/link";
 import type { DaemonHomePaths } from "@kolu/surface-daemon";
@@ -27,7 +28,16 @@ import {
   serializeRestart,
 } from "@kolu/surface-daemon-supervisor";
 import { processStateReader } from "@kolu/surface-daemon-supervisor";
-import { Cause, Context, Effect, Fiber, MutableRef, Ref } from "effect";
+import {
+  Cache,
+  Cause,
+  Context,
+  Duration,
+  Effect,
+  Fiber,
+  MutableRef,
+  Ref,
+} from "effect";
 import {
   DEFAULT_MIRROR_SCROLLBACK,
   kavalConvergencePolicy,
@@ -59,6 +69,7 @@ import {
 import { readAgentToolsLinkDirs } from "../agentToolsBake.ts";
 import type { KavalObservation } from "../kavalObservation.ts";
 import { log } from "../log.ts";
+import { padiSshAuthSockPath } from "../stateRoot.ts";
 import {
   connectKaval,
   type KavalConnectionMetadata,
@@ -75,7 +86,14 @@ import { localKavalDriver } from "./localDriver.ts";
 import {
   type ConvergeVerdict,
   convergeAndReconcile,
+  healConvergeHooks,
+  type NotAdoptedWhy,
 } from "./reconcileConverged.ts";
+import {
+  readShellEnv,
+  SHELL_ENV_TIMEOUT_MS,
+  shellEnvSpawnId,
+} from "./shellEnv.ts";
 
 type Identity = PtyHostIdentity;
 
@@ -357,12 +375,18 @@ export function ensureLocalEndpoint(opts: {
   onHealed: Effect.Effect<void, unknown>;
   /** Run on the NO-SURVIVOR boot — a fresh / recycled daemon where nothing live
    *  survives (adoption reported `false`), OR after a failed adoption forces a
-   *  recycle. PARKS the saved session (W1.R6): seeds a parked registry entry per
-   *  saved active record so the restore card shows and `session.restore` can
-   *  re-spawn them. Injected for the same reason as `onAdopted` (keep this root
-   *  free of the terminal-endpoint layer). Replaces the old no-op that left the
-   *  saved session untouched for the client to respawn. */
-  onNotAdopted?: () => void;
+   *  recycle — told WHY ({@link NotAdoptedWhy}). Where kolu replaced the kaval
+   *  the caller restores the saved session itself; where none was running it
+   *  PARKS it (W1.R6) so the restore card shows and `session.restore` can
+   *  re-spawn it. Injected for the same reason as `onAdopted` (keep this root
+   *  free of the terminal-endpoint layer). The BOOT's only: a heal never runs
+   *  it (see {@link onHealNotAdopted}). */
+  onNotAdopted?: (why: NotAdoptedWhy) => void;
+  /** The heal's counterpart to {@link onNotAdopted} — PARK the saved session
+   *  when a mid-session re-converge did not adopt, whatever the converge says
+   *  why ({@link healConvergeHooks} says why a heal never restores). REQUIRED
+   *  for the reason {@link onHealed} is: a default would be the boot's arm. */
+  onHealNotAdopted: () => void;
   /** Run after the boot try/catch settles, REGARDLESS of outcome — NOT on
    *  connection. Even when the daemon came up `dead` this fires; the name says
    *  "boot settled," not "connected," precisely because there is no connection
@@ -409,19 +433,22 @@ export function ensureLocalEndpoint(opts: {
     // name `ep` here: the re-converge is a DESCRIPTION, and nothing runs it until
     // a link dies — long after this line has bound the reference.
     const healer = startLinkLossHealer({
-      // The heal converges with the SAME endpoint and the same no-survivor park,
-      // but its adopt arm is `onHealed`, never the boot's `onAdopted`. Adoption
-      // asks "what was running before I existed?" — a question only the saved
-      // session can answer, and one a heal already knows the answer to, because
-      // its registry never emptied. Handing a heal the boot's answer is how a
-      // repair rewinds a user's chrome to the last autosave and persists it.
+      // The heal converges with the SAME endpoint but never the boot's hooks:
+      // its adopt arm is `onHealed`, and its no-survivor arm only parks.
+      // Adoption asks "what was running before I existed?" — a question only
+      // the saved session can answer, and one a heal already knows the answer
+      // to, because its registry never emptied. Handing a heal the boot's
+      // answer is how a repair rewinds a user's chrome to the last autosave and
+      // persists it, and how it would restore by itself under a sentence that
+      // offers the restore card.
       reconverge: Effect.suspend(() =>
-        convergeAndReconcile(ep, {
-          ...opts,
-          onAdopted: opts.onHealed,
-          // A heal never recycles on an unfinished re-wire — see `onAdoptFailure`.
-          onAdoptFailure: "report",
-        }),
+        convergeAndReconcile(
+          ep,
+          healConvergeHooks({
+            onHealed: opts.onHealed,
+            park: opts.onHealNotAdopted,
+          }),
+        ),
       ),
       stillServing: opts.stillServing,
       onRecovered: opts.onRecovered,
@@ -547,6 +574,11 @@ export interface TerminalEnvSpec {
   kavalSocket: string;
   /** The padi that owns it — stamped as `PADI_SOCKET` when known. */
   padiSocket?: string;
+  /** The forwarded ssh-agent socket for THIS terminal, as the stable LINK path in
+   *  the daemon's runtime home — stamped as `SSH_AUTH_SOCK`, overriding
+   *  `cleanEnv()`'s value. Absent (a local host; no bridge) leaves layer 1
+   *  untouched. See `daemonBoot/stdioBridge.ts` (#2313). */
+  sshAuthSock?: string;
   /** Tool dirs to put on `PATH`, highest priority first; `[]` when this daemon
    *  was never baked with a toolchain. Required, with `[]` as the honest empty:
    *  the only producer (`readAgentToolsLinkDirs`) cannot return `undefined`, so
@@ -594,6 +626,10 @@ export function agentSpawnEnv(
  * layered least → most authoritative —
  *   1. `cleanEnv()`        — the canonical SPAWN_ENV_ALLOWLIST composed from the
  *      parent env (a clean base, NOT a wholesale passthrough — #1872).
+ *   1a. `spec.sshAuthSock` — the forwarded ssh-agent LINK for this host, when a
+ *      `padi --stdio` bridge registered one; overrides `cleanEnv()`'s inherited
+ *      `SSH_AUTH_SOCK`. Absent → layer 1 stands untouched. See
+ *      `daemonBoot/stdioBridge.ts` (#2313).
  *   2. `koluIdentityEnv()` — kolu's identity vars (stomp parent).
  *   3. `plan.env`          — per-PTY overrides (e.g. ZDOTDIR for zsh).
  *   4. `KAVAL_TERMINAL_ID` — this terminal's own id, so a process inside can name
@@ -639,6 +675,9 @@ export function composeSpawnInput(
   spec: TerminalEnvSpec,
 ): PtyHostSpawnInput {
   const env = cleanEnv();
+  // (docblock item 1a) The link stamps over the inherited socket — see
+  // `daemonBoot/stdioBridge.ts` (#2313). Absent spec → nothing stamped.
+  if (spec.sshAuthSock !== undefined) env.SSH_AUTH_SOCK = spec.sshAuthSock;
   const shell = env.SHELL ?? info.shell;
   const home = env.HOME ?? info.home;
   const cwd = args.cwd || home || "/";
@@ -734,6 +773,19 @@ export function buildTerminalSpawnInput(args: {
     // (`setPadiServeSocketPath`) and stamped as `PADI_SOCKET`. Optional (see
     // `getPadiServeSocketPath`) — an unset value just omits the locator and padi-tui
     // autodiscovers, so no boot-order guard here (unlike the required KAVAL socket).
+    const padiSocket = getPadiServeSocketPath();
+    // The forwarded ssh-agent link beside that socket, when a `padi --stdio`
+    // bridge registered one (#2313). `lstatSync`, not `statSync`: the question is
+    // "did a bridge register a link?", not "does its target answer right now" — a
+    // dangling link is still the RIGHT path, and failing like "no agent" beats
+    // falling back to a socket sshd deleted (`daemonBoot/stdioBridge.ts`).
+    const sshAuthSockLink =
+      padiSocket === undefined ? undefined : padiSshAuthSockPath(padiSocket);
+    const sshAuthSock =
+      sshAuthSockLink !== undefined &&
+      lstatSync(sshAuthSockLink, { throwIfNoEntry: false }) !== undefined
+        ? sshAuthSockLink
+        : undefined;
     //
     // The toolchain is the daemon-owned LINK dirs, not the bake's store paths: store
     // paths are immutable, so a terminal stamped with them would run the old `kolu`
@@ -749,7 +801,8 @@ export function buildTerminalSpawnInput(args: {
       yield* endpointState.info,
       {
         kavalSocket,
-        padiSocket: getPadiServeSocketPath(),
+        padiSocket,
+        sshAuthSock,
         toolsPath: readAgentToolsLinkDirs(),
         ...(args.agents !== undefined
           ? { agents: agentSpawnEnv(args.agents) }
@@ -757,5 +810,81 @@ export function buildTerminalSpawnInput(args: {
         serverVersion: requireSpawnServerVersion(),
       },
     );
+  });
+}
+
+/** WHAT A CAPTURE'S ANSWER DEPENDS ON — the directory it runs in and the
+ *  agent layer it runs with. The cache below is keyed by this value ITSELF:
+ *  effect compares and hashes a plain struct by its fields, so two calls for
+ *  the same pair are the same key without a string to build and read back. */
+interface ShellEnvAsk {
+  readonly cwd: string;
+  readonly agents: AgentLayer;
+}
+
+type Captures = Cache.Cache<ShellEnvAsk, Record<string, string>, unknown>;
+
+const capturesCell: Ref.Ref<Captures | undefined> = Ref.makeUnsafe<
+  Captures | undefined
+>(undefined);
+
+/** ONE CAPTURE PER DIRECTORY AND LAYER, for as long as it is in flight. A
+ *  form asks for every role's harness, asks again on each change and again
+ *  when the answer is checked, and replaying a person's dotfiles for each of
+ *  those is seconds of their time per question. `Cache` shares a PENDING
+ *  lookup among its callers and, with a zero time to live, keeps nothing once
+ *  it answers: a capture is a reading of the person's dotfiles AS THEY ARE
+ *  NOW, never a remembered one. It also counts the callers, so the shell is
+ *  interrupted — and its group killed — only when the last of them is gone.
+ *
+ *  Made on the first question and held for the process, like `cachedInfo`
+ *  above: a `Cache` is made BY an Effect, and composing that Effect into the
+ *  one caller is what keeps this module off an `Effect.run*` edge (PLAN #25). */
+const captures: Effect.Effect<Captures> = Effect.gen(function* () {
+  const existing = Ref.getUnsafe(capturesCell);
+  if (existing !== undefined) return existing;
+  const made = yield* Cache.make({
+    capacity: 16,
+    timeToLive: Duration.zero,
+    lookup: captureShellEnv,
+  });
+  setRef(capturesCell, made);
+  return made;
+});
+
+/** THE ENVIRONMENT A NEW TERMINAL IN `cwd` WOULD HAVE, with `agents`, once its
+ *  shell has read the person's dotfiles: that terminal's own spawn
+ *  ({@link buildTerminalSpawnInput}), run once to the command, its wrapper
+ *  files written where a terminal's are (`./shellEnv.ts`). Fails with
+ *  {@link ShellEnvUnreadable} when the shell cannot be asked. Calls in flight
+ *  for the same directory and layer share the one shell. */
+export function terminalShellEnv(
+  args: ShellEnvAsk,
+): Effect.Effect<Record<string, string>, unknown> {
+  return Effect.flatMap(captures, (cache) => Cache.get(cache, args));
+}
+
+/** The one shell a {@link terminalShellEnv} call runs. Interrupting it aborts
+ *  the capture, which kills the shell's process group: a superseded question
+ *  (the harness changed in the form, the tab closed) leaves nothing replaying
+ *  dotfiles behind it. */
+function captureShellEnv(
+  args: ShellEnvAsk,
+): Effect.Effect<Record<string, string>, unknown> {
+  return Effect.gen(function* () {
+    const input = yield* buildTerminalSpawnInput({
+      id: shellEnvSpawnId(),
+      cwd: args.cwd,
+      agents: args.agents,
+    });
+    const { rcDir } = yield* endpointState.info;
+    return yield* Effect.tryPromise({
+      try: (signal) =>
+        readShellEnv(input, rcDir, {
+          timeoutMs: SHELL_ENV_TIMEOUT_MS,
+          signal,
+        }),
+      catch: (err: unknown) => err,
+    });
   });
 }

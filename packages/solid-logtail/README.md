@@ -38,6 +38,6 @@ consumer's own theme tokens, and `class` carries the per-surface sizing.
 
 ## Consumers
 
-- `packages/client/` — the connect overlay, the boot-stalled card, and the
+- `packages/client/` — the connect overlay, the boot-stalled card and the
   host-diagnostics popover, plus the app's other copy affordances via
   `writeTextToClipboard`.

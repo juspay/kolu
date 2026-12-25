@@ -9,26 +9,23 @@
  * Wi-Fi roam, or a NAT/proxy evicting an idle connection — fires neither `close`
  * nor `error`, so without a watchdog the link sits "open" forever and every stream
  * hangs. This is the one algorithm that detects that and hands recovery back to
- * the transport, and it lives HERE once: both legs that need it consume it instead
- * of re-deriving it.
+ * the transport, and it lives HERE once.
  *
- *   - the BROWSER leg (`@kolu/surface-app/connect`'s wire-shaped `createHeartbeat`
- *     wrapper) passes `isLive: () => wire.status() === "open"` and
- *     `onStale: () => wire.forceReconnect()` — it severs the half-open socket and
- *     the LINK's own retry schedule dials fresh;
- *   - the SSH leg (`@kolu/surface-remote`'s `makeSession`) passes
- *     `isLive: () => state.phase === "connected"` (plus a live connection handle)
- *     and an `onStale` that force-cycles the link through `session.recheck()`.
+ * Its consumers are the BROWSER seams over a tab's websocket:
+ * `@kolu/surface`'s `createLiveSignal` and `@kolu/surface-app/connect`'s
+ * wire-shaped `createHeartbeat` wrapper. Both pass `isLive: () => wire.status()
+ * === "open"` and an `onStale` that starts the wire's second-connection test
+ * (`trySecondConnection`): a missed probe drops nothing by itself. A session
+ * leg (`@kolu/surface-remote`'s `makeSession`) has no watchdog: a connected
+ * link there ends only when its `closed` resolves or a caller asks.
  *
- * The two variation points the legs differ on — the "is the link live enough to
- * probe?" GATE and the "the link is lying, recover it" ACTION — are the two
+ * The two variation points a consumer chooses — the "is the link live enough to
+ * probe?" GATE and the "the probe went unanswered" ACTION — are the two
  * injected callbacks (`isLive`, `onStale`); everything else (the race, the
  * single-settle, the skip-overlap, the late-fire-safe dispose, the
- * synchronous-throw branch) is shared.
+ * synchronous-throw branch) is here.
  *
- * Framework-free: timers only, no SolidJS, no socket library — so the ssh leg can
- * consume it without pulling in a browser transport. Lives in `@kolu/surface`
- * (which both legs already depend on) so the dependency arrow points OUT of both.
+ * Framework-free: timers only, no SolidJS, no socket library.
  */
 
 import { monotonicNow } from "./time";
@@ -36,9 +33,9 @@ import { monotonicNow } from "./time";
 /** How often the watchdog probes a live link, and how long it waits for an answer
  *  before declaring the link half-open. A healthy peer answers in milliseconds, so
  *  the 10s timeout is a confident dead-signal; the 15s interval keeps the keep-
- *  alive cheap. Worst-case auto-recovery after a link goes silently dead is one
- *  interval + one timeout (~25s). Single-sourced here so the browser leg and the
- *  ssh leg pin the SAME cadence by structure, not a convention comment. */
+ *  alive cheap. A link that goes silently dead is noticed within one interval +
+ *  one timeout (~25s). Single-sourced here so every browser seam pins the SAME
+ *  cadence by structure, not a convention comment. */
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000;
 export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 10_000;
 
@@ -195,11 +192,13 @@ function assertSaneMs(label: string, value: number, max: number): void {
 }
 
 /** Build the half-open-link watchdog. Each tick — only while `isLive()` — races
- *  `probe` against `timeoutMs`. A probe that doesn't answer in time normally means
- *  the link is half-open, so `onStale()` runs (abandon-and-recover). One miss
- *  forces the action (no multi-miss debounce that would only lengthen the freeze),
- *  and ticks never overlap: a tick is skipped while the previous probe is still
- *  outstanding.
+ *  `probe` against `timeoutMs`. A probe that doesn't answer in time may mean the
+ *  link is half-open, so `onStale()` runs. One miss runs it (no multi-miss
+ *  debounce that would only lengthen the freeze) — and the browser seams' action
+ *  drops nothing by itself: it starts the second-connection test
+ *  (`WatchableWire.trySecondConnection`), which severs the link only when another
+ *  connection is answered while this one stays silent. Ticks never overlap: a
+ *  tick is skipped while the previous probe is still outstanding.
  *
  *  A probe is only a FAIR test of the link if the runtime ran continuously for the
  *  whole `timeoutMs` window. A laptop sleep / tab freeze / app-switch occlusion
@@ -366,8 +365,8 @@ export function createHeartbeat(opts: HeartbeatOptions): {
       // LIVENESS IS PROGRESS, checked FIRST because it is verdict-free: a frame
       // arrived on this link during the probe's own window, so the link is
       // demonstrably ALIVE (slow, busy, mid-snapshot) — never half-open, whatever
-      // the probe's answer did. Void and re-probe rather than force a reconnect
-      // that would only restart the big frame. Read at the TIMEOUT and compared
+      // the probe's answer did. Void and re-probe rather than run `onStale` over
+      // a link that is plainly flowing. Read at the TIMEOUT and compared
       // against the launch's monotonic reading, so a frame that arrived before
       // the probe started does not count.
       //

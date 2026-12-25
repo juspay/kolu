@@ -1,5 +1,5 @@
 /** Single tile on the canvas — separated so createDraggable gets its own
- *  reactive owner per tile (required by solid-dnd). Shell only: positioning,
+ *  reactive owner per tile. Shell only: positioning,
  *  title bar, resize handles. Content is injected via render props — the
  *  canvas module has no knowledge of what renders inside a tile.
  *
@@ -12,18 +12,10 @@
  *    disabled. The maximize signal lives in `TerminalCanvas`, exposed here
  *    so chrome reflects state and double-click toggles it. */
 
-import { createDraggable } from "@thisbeyond/solid-dnd";
-import {
-  type Component,
-  createEffect,
-  createMemo,
-  createSignal,
-  For,
-  type JSX,
-  onMount,
-  Show,
-} from "solid-js";
+import { type Component, createMemo, createSignal, For, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { match } from "ts-pattern";
+import { createDraggable } from "../dnd";
 import { CHROME_ICON_BUTTON_CLASS } from "../ui/chromeSpacing";
 import { MaximizeIcon, RestoreIcon } from "../ui/Icons";
 import {
@@ -41,7 +33,8 @@ import {
   tileTitleBarBorder,
 } from "./tileChrome";
 import { DEFAULT_TILE_H, DEFAULT_TILE_W } from "./tilePlacement";
-import { prefersReducedMotion } from "./viewport/animatedPan";
+import { createHeldSeen, tileIsSeen } from "./tileSeen";
+import { reducedMotion } from "./viewport/reducedMotion";
 import { tileTransformCSS } from "./viewport/coordinates";
 
 export type { TileTheme };
@@ -83,7 +76,18 @@ const CanvasTile: Component<{
   /** Optional bar between the title bar and the body, full width (the tile
    *  tip). It takes its own height; the body shrinks to make room. */
   renderBar?: () => JSX.Element;
-  renderBody: () => JSX.Element;
+  /** Render the tile's body, told TWO facts, which are not the same fact:
+   *
+   *   - `seen` — can a user SEE it, which the pane turns into "attach / stop
+   *     attaching" (`tileSeen.ts`, `shownPane.ts`), held open for a while
+   *     after the tile stops being seen so a trip away and back is free;
+   *   - `boxDecided` — is its box one this canvas's layout DECIDED, which the
+   *     pane turns into "may I state a size". A covered tile is attached and
+   *     has no decided box: it sits wherever the posture left it, and nobody
+   *     is looking at it to want it any other size.
+   *
+   *  Accessors, so the body subscribes to each rather than re-rendering. */
+  renderBody: (seen: () => boolean, boxDecided: () => boolean) => JSX.Element;
   getLayout: (id: string) => TileLayout | undefined;
   startResize: (
     id: string,
@@ -97,11 +101,18 @@ const CanvasTile: Component<{
   panX: () => number;
   panY: () => number;
   zoom: () => number;
+  /** Has the camera finished a programmatic flight? A tile swept over on the
+   *  way somewhere is not a tile the user asked to see (`tileSeen.ts`). */
+  cameraSettled: () => boolean;
   /** Canvas viewport size in screen pixels. Lets the tile gate its state-aura
    *  to on-screen tiles only: a tile panned out of view (or behind a maximized
    *  tile) mounts no `.tile-aura` at all, so its border animation costs nothing
    *  — CSS animations otherwise keep running for off-screen elements. */
   viewportSize: () => { width: number; height: number } | undefined;
+  /** Is anybody looking at the CANVAS? (`tileSeen.ts`, `ui/shown.ts`.) Told
+   *  rather than taken from context, so the shell renders outside a `Shown`
+   *  host. */
+  viewShown: () => boolean;
   /** Canvas state-aura tier for this tile — drives the `data-aura` hook the
    *  border treatment reads. Optional: undefined renders nothing (treated as
    *  `"none"`). Resolved by `useTileAura`; this resolver drives only the tile
@@ -111,39 +122,44 @@ const CanvasTile: Component<{
 }> = (props) => {
   const isMaximized = () => props.mode === "maximized";
   const isCovered = () => props.mode === "covered";
-  const draggable = createDraggable(props.id);
+  // Only a TILED tile moves: maximized and covered tiles keep their title bar
+  // but start no drag from it.
+  const draggable = createDraggable(props.id, {
+    disabled: () => props.mode !== "tiled",
+  });
+  /** Where this tile is saved to be — undefined while a host switch-back's
+   *  `canvasLayout` metadata is still in flight. */
+  const placed = () => props.getLayout(props.id);
   const layout = () =>
-    props.getLayout(props.id) ?? {
+    placed() ?? {
       x: 0,
       y: 0,
       w: DEFAULT_TILE_W,
       h: DEFAULT_TILE_H,
     };
 
-  // One-shot "tile lands on the plane" — armed only once on mount when the
-  // tile is already tiled + awake + motion-ok. Any cancel path (maximize,
-  // sleep, reduced-motion, animationend/cancel) spends the cue for this
-  // shell instance (not re-armed without remount).
-  const [landing, setLanding] = createSignal(false);
-  const spendLanding = () => setLanding(false);
-  onMount(() => {
-    if (prefersReducedMotion() || props.sleeping || props.mode !== "tiled")
-      return;
-    setLanding(true);
-  });
-  createEffect(() => {
-    // Mid-entrance loss of eligibility cancels CSS without animationend —
-    // spend so a later restore/wake never re-plays.
-    if (!landing()) return;
-    if (props.sleeping || props.mode !== "tiled" || prefersReducedMotion()) {
-      spendLanding();
-    }
+  // One-shot "tile lands on the plane" — armed at creation when the tile is
+  // already tiled + awake + motion-ok, and spent by whatever ends the
+  // entrance: the animation's own end/cancel, or a loss of eligibility
+  // (maximize, sleep, reduced motion).
+  //
+  // DERIVED, not watched. The cue is a function of eligibility, so a tile
+  // that loses it mid-entrance recomputes the cue in the SAME pass as the
+  // props that cancelled it: the tile's chrome spread reads `landing()`
+  // beside `props.mode` and `props.sleeping`, and sees one consistent frame.
+  // Regaining eligibility never re-arms — the compute carries the spent
+  // `prev` forward, so the entrance plays once per shell — and the
+  // animation's own spend survives the recompute for the same reason.
+  const [landing, setLanding] = createSignal<boolean>((prev) => {
+    const eligible =
+      !props.sleeping && props.mode === "tiled" && !reducedMotion();
+    return prev === undefined ? eligible : eligible && prev;
   });
   const onLandInAnim: JSX.EventHandlerUnion<HTMLDivElement, AnimationEvent> = (
     e,
   ) => {
     if (e.target === e.currentTarget && e.animationName === "tile-place-in") {
-      spendLanding();
+      setLanding(false);
     }
   };
 
@@ -158,11 +174,17 @@ const CanvasTile: Component<{
   // ((l.x - panX) * zoom, (l.y - panY) * zoom). Drag delta is ignored — a tile
   // being dragged is on-screen by definition. The shell mounts immediately,
   // but its aura waits until the viewport has a real layout measurement.
+  //
+  // ONE geometry fact, two consumers: the aura below and the tile's `seen`
+  // (hence its pane's attach). An UNPLACED tile is not on screen — it asks
+  // `placed()`, not `layout()`, whose fallback box would put it at the canvas
+  // origin, which is wherever the camera happens to be pointing.
   const onScreen = createMemo(() => {
     const size = props.viewportSize();
     if (!size) return false;
+    const l = placed();
+    if (!l) return false;
     const { width, height } = size;
-    const l = layout();
     const z = props.zoom();
     const sx = (l.x - props.panX()) * z;
     const sy = (l.y - props.panY()) * z;
@@ -174,6 +196,33 @@ const CanvasTile: Component<{
       sy < height + m
     );
   });
+  // Can a user see this tile — the rule in `tileSeen.ts`, held open for
+  // SEEN_HOLD_MS past its last sighting so a trip away and back costs the
+  // reader nothing (a detach loses their place in the output). The hold is
+  // owned here, so it dies with the tile.
+  const seen = createMemo(() =>
+    tileIsSeen({
+      viewShown: props.viewShown(),
+      cameraSettled: props.cameraSettled(),
+      mode: props.mode,
+      active: props.active,
+      onScreen: onScreen(),
+    }),
+  );
+  const heldSeen = createHeldSeen(seen);
+  /** Is this tile's box one the canvas DECIDED, so its panes may state a size?
+   *
+   *  A different question from `heldSeen`, which says the tile is still
+   *  ATTACHED — one accessor used to stand for both, and a tile parked behind
+   *  a maximized sibling was therefore told it may state a size, measured the
+   *  full-window box it is parked in, and resized a PTY nobody was looking at
+   *  (kolu#2362).
+   *
+   *  So: a COVERED tile has no decided box. The canvas is not laying it out —
+   *  it is holding it. Its panes keep the grid they had, which is the grid
+   *  they will still have when the posture ends, so the return is free too. */
+  const boxDecided = () => !isCovered();
+
   // One decision — "is the aura showing" — so the `data-aura` host attribute
   // and the `.tile-aura` child can't drift. Only TILED tiles animate: a
   // maximized tile mutes its own aura, a covered tile (behind a maximized
@@ -183,24 +232,40 @@ const CanvasTile: Component<{
     () => aura() !== "none" && props.mode === "tiled" && onScreen(),
   );
 
-  // One-shot finished **exhale** — armed only when the tier *transitions*
-  // into finished while the motion is observable. Any cancel (off-screen
-  // Show gate, active mute, reduced motion, leave finished) spends it so
-  // a later re-show of `.tile-aura` on the same shell never re-plays.
-  // Held ring stays on `data-aura="finished"` alone.
-  const [exhale, setExhale] = createSignal(false);
-  let prevAura: TileAura = "none";
-  createEffect(() => {
-    const next = aura();
-    const enteredFinished = next === "finished" && prevAura !== "finished";
-    const eligible =
-      showAura() && props.active !== true && !prefersReducedMotion();
-    if (enteredFinished) {
-      setExhale(eligible);
-    } else if (next !== "finished" || !eligible) {
-      setExhale(false);
-    }
-    prevAura = next;
+  // The tier, whether the motion is observable, and whether this pass is the
+  // one that ENTERED finished. The entry is a transition, so the memo carries
+  // its own previous facts rather than a mutable closure variable: entering
+  // while the motion is unobservable is still an entry, and it is spent by
+  // this same pass — a later re-show of `.tile-aura` on the same shell must
+  // not find an entry waiting for it.
+  const exhaleInput = createMemo(
+    (
+      prev: { tier: TileAura; eligible: boolean; entered: boolean } | undefined,
+    ) => {
+      const tier = aura();
+      return {
+        tier,
+        eligible: showAura() && props.active !== true && !reducedMotion(),
+        entered: tier === "finished" && prev?.tier !== "finished",
+      };
+    },
+  );
+  // One-shot finished **exhale** — armed only when the tier *transitions* into
+  // finished while the motion is observable. Any cancel (off-screen Show gate,
+  // active mute, reduced motion, leave finished) spends it. Held ring stays on
+  // `data-aura="finished"` alone.
+  //
+  // DERIVED, not watched: the tile's chrome spread reads `exhale()` beside the
+  // very tier it answers, so deciding the cue in the same pass as the tier is
+  // what keeps the attribute and the tier one frame. Staying finished and
+  // observable carries `prev` forward, which is what makes it one-shot: the
+  // animation's end (`onAuraAnim`) spends it with the setter and no later
+  // recompute re-arms it.
+  const [exhale, setExhale] = createSignal<boolean>((prev) => {
+    const { tier, eligible, entered } = exhaleInput();
+    if (entered) return eligible;
+    if (tier !== "finished" || !eligible) return false;
+    return prev ?? false;
   });
   const onAuraAnim: JSX.EventHandlerUnion<HTMLDivElement, AnimationEvent> = (
     e,
@@ -254,8 +319,8 @@ const CanvasTile: Component<{
         props.panX(),
         props.panY(),
         props.zoom(),
-        draggable.transform.x,
-        draggable.transform.y,
+        draggable.transform().x,
+        draggable.transform().y,
         window.devicePixelRatio || 1,
       ),
     };
@@ -263,45 +328,44 @@ const CanvasTile: Component<{
 
   // Per-mode presentation: ONE switch on `props.mode` is the sole place that
   // decides geometry + layer + decoration + visibility, returning a complete,
-  // self-sufficient box. `maximized` and `covered` literally reuse the same
-  // `fullViewportBox` (`position: absolute; inset: 0`), so "covered shares the
-  // maximized tile's box" is one source of truth a reader verifies at a glance
-  // rather than an invariant assembled from `inset-0` (classList) agreeing with
-  // a deliberately-geometry-less `style`. The style object alone is always a
-  // legal box — no mode's geometry depends on a second structure firing in
-  // lockstep. Two invariants ride on the maximized/covered equality:
+  // self-sufficient box. The style object alone is always a legal box — no
+  // mode's geometry depends on a second structure firing in lockstep.
   //
-  //  - A covered tile hides INTRINSICALLY (`visibility: hidden`), not by relying
-  //    on the maximized tile's `z-40` cover. During the window where `activeId`
-  //    already points at a just-created tile that hasn't entered `terminalIds`
-  //    yet, no maximized tile exists — a covered tile carrying only `inert`
-  //    would paint, flashing the canvas for a frame (regressed in #989, which
-  //    dropped the pre-#988 `visibility: hidden`). Keep the subtree mounted
-  //    (`visibility`, not `display`) so xterm keeps writing its buffer and the
-  //    dock previews stay populated (#904).
-  //  - A covered tile is the SAME SIZE as the maximized tile (both are
-  //    `fullViewportBox`). Switching the active terminal in maximized posture is
-  //    then a pure visibility/z-index swap: no tile changes border-box size, so
-  //    `Terminal`'s ResizeObserver never fires `fit()` — no xterm grid reflow,
-  //    no repaint, and no server PTY resize on switch. (Were covered tiles sized
-  //    to their small canvas-layout rect — as they are when `tiled` — every
-  //    switch would resize BOTH the revealed and the hidden xterm and refit
-  //    them: the per-switch "re-render".) Tradeoff: ENTERING maximized posture
-  //    now sizes every covered tile's PTY to the viewport grid once — a one-time
-  //    SIGWINCH per tile on the posture toggle, not a per-switch cost.
+  // A COVERED TILE IS LEFT ALONE. It keeps its own tiled rect and hides
+  // INTRINSICALLY (`visibility: hidden`), rather than being stretched to the
+  // maximized tile's box:
+  //
+  //  - Intrinsically, not by relying on the maximized tile's `z-40` cover.
+  //    During the window where `activeId` already points at a just-created tile
+  //    that hasn't entered `terminalIds` yet, no maximized tile exists — a
+  //    covered tile carrying only `inert` would paint, flashing the canvas for
+  //    a frame (regressed in #989, which dropped the pre-#988
+  //    `visibility: hidden`). Keep the subtree MOUNTED (`visibility`, not
+  //    `display`): the xterm, its scrollback and the tile's whole tree survive
+  //    being covered, so the trip back is a repaint and not a rebuild — and
+  //    since #2374 its pane stays attached for `SEEN_HOLD_MS`, so the output
+  //    keeps arriving and the reader keeps their place.
+  //  - Its own rect, because a tile nobody is looking at must not be resized.
+  //    The box used to be the maximized tile's, which made switching WHICH
+  //    tile is maximized free at the cost of resizing every covered tile on
+  //    the way into the posture and back out of it — twice, for a screen
+  //    nobody saw. Its panes now measure nothing while it holds (`boxDecided`
+  //    above), so this box is simply where the tile already was: switching
+  //    tells the tile you switch TO the full-window size, once, and tells the
+  //    one you left nothing.
   const presentation = createMemo(
     (): {
       style: JSX.CSSProperties;
       classes: Record<string, boolean>;
     } => {
-      // The full canvas viewport box, shared verbatim by maximized and covered so
-      // their border-box is structurally identical. Since #988 dropped the
-      // pan/zoom wrapper div, the nearest positioned ancestor is `canvas-grid-bg`
-      // (real viewport rect, untransformed), so `inset: 0` resolves cleanly to the
-      // canvas's screen-space without any inverse-transform tricks. The dock sits
-      // outside this container as a flex sibling in maximized posture
-      // (TerminalCanvas), so the tile naturally fills the remaining viewport
-      // without needing a left-inset (#904).
+      // The full canvas viewport box — the MAXIMIZED tile's, and only its.
+      // Since #988 dropped the pan/zoom wrapper div, the nearest positioned
+      // ancestor is `canvas-grid-bg` (real viewport rect, untransformed), so
+      // `inset: 0` resolves cleanly to the canvas's screen-space without any
+      // inverse-transform tricks. The dock sits outside this container as a
+      // flex sibling in maximized posture (TerminalCanvas), so the tile
+      // naturally fills the remaining viewport without needing a left-inset
+      // (#904).
       const fullViewportBox: JSX.CSSProperties = {
         position: "absolute",
         inset: 0,
@@ -321,7 +385,7 @@ const CanvasTile: Component<{
           classes: { "border-transparent": true },
         }))
         .with("covered", () => ({
-          style: { ...fullViewportBox, visibility: "hidden" as const },
+          style: { ...tiledStyle(), visibility: "hidden" as const },
           classes: { "border-transparent": true },
         }))
         .with("tiled", () => ({
@@ -370,11 +434,14 @@ const CanvasTile: Component<{
       // Clip model is tier-independent: outer shell always overflow-visible so
       // outside-paint auras (working outer rail, future rings) are free; the
       // inner shell always clips title/body. Geometry does not branch on aura.
-      class="relative border transition-shadow duration-200 overflow-visible"
       // Geometry, layer, and visibility all live in `presentation().style` (one
-      // complete box per mode); the classList carries only non-geometric,
-      // mode-specific decoration (rounded corners vs. transparent border).
-      classList={presentation().classes}
+      // complete box per mode); the second `class` entry carries only
+      // non-geometric, mode-specific decoration (rounded corners vs.
+      // transparent border).
+      class={[
+        "relative border transition-shadow duration-200 overflow-visible",
+        presentation().classes,
+      ]}
       style={presentation().style}
       onMouseDown={(event) => {
         // A live terminal owns the more precise pane landing (main vs split).
@@ -395,9 +462,10 @@ const CanvasTile: Component<{
       {/* Clip shell — sole clip boundary for title/body (xterm, chrome). */}
       <div class="absolute inset-0 flex flex-col overflow-hidden rounded-[inherit]">
         {/* Title bar — uses tile foreground at low opacity for guaranteed
-         *  contrast against the tile background, regardless of theme. The
-         *  drag activators only attach when tiled — a maximized tile shouldn't
-         *  start a drag on grab. Double-click toggles maximize.
+         *  contrast against the tile background, regardless of theme. It is
+         *  the tile's drag handle, always bound; the draggable is disabled
+         *  unless the tile is tiled, so a maximized or covered tile starts no
+         *  drag on grab. Double-click toggles maximize.
          *
          *  Layout is a 2-column grid: `minmax(0,1fr)` for the identity block,
          *  `auto` for the action cluster. `items-start` hugs the actions to the
@@ -409,11 +477,12 @@ const CanvasTile: Component<{
          *  the span, the branch/PR row truncated early with dead space beneath
          *  a wide action cluster (agent status + theme + icons). */}
         <div
+          ref={draggable.handleRef}
           data-testid="canvas-tile-titlebar"
-          class="grid [grid-template-columns:minmax(0,1fr)_auto] items-start gap-x-2 px-3 py-1.5 shrink-0 select-none border-l-4"
-          classList={{
-            "cursor-grab active:cursor-grabbing": !isMaximized(),
-          }}
+          class={[
+            "grid [grid-template-columns:minmax(0,1fr)_auto] items-start gap-x-2 px-3 py-1.5 shrink-0 select-none border-l-4",
+            { "cursor-grab active:cursor-grabbing": !isMaximized() },
+          ]}
           style={{
             "background-color": tileTitleBarBg(props.theme),
             "border-bottom": `1px solid ${tileTitleBarBorder(props.theme)}`,
@@ -428,18 +497,21 @@ const CanvasTile: Component<{
           }}
           // Non-interactive chrome: prevent the browser's default
           // mousedown focus shift so clicks on the title bar don't blur
-          // the xterm textarea. solid-dnd's drag uses pointerdown, not
+          // the xterm textarea. The drag starts on pointerdown, not
           // mousedown, so drag is unaffected; child buttons handle their
-          // own focus via stopPropagation on pointerdown.
+          // own focus via stopPropagation on pointerdown, and stay out of the
+          // drag by carrying `data-no-drag` (see `dnd/`).
           onMouseDown={(e) => e.preventDefault()}
           onDblClick={(e) => {
             e.stopPropagation();
             props.onToggleMaximize();
           }}
-          {...(props.mode === "tiled" ? draggable.dragActivators : {})}
         >
           <div class="contents">{props.renderTitle()}</div>
-          <div class="col-start-2 row-start-1 flex items-center gap-1 shrink-0">
+          <div
+            data-no-drag
+            class="col-start-2 row-start-1 flex items-center gap-1 shrink-0"
+          >
             {props.renderTitleActions?.()}
             <button
               type="button"
@@ -481,7 +553,7 @@ const CanvasTile: Component<{
         {props.renderBar?.()}
 
         {/* Tile body — injected by caller */}
-        {props.renderBody()}
+        {props.renderBody(heldSeen, boxDecided)}
       </div>
 
       {/* Resize handles — 4 edges + 4 corners. Invisible; cursor change is the

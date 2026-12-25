@@ -38,7 +38,12 @@ import { currentPtyHostIdentity } from "./buildId.ts";
 import type { SubscriberOverflow } from "./fanOut.ts";
 import { removeInitFiles, writeInitFiles } from "./initFiles.ts";
 import type { DaemonLifetimeInfo, Logger } from "@kolu/surface-daemon";
-import { createPtyHost, type PtyId, type PtyListEntry } from "./ptyHost.ts";
+import {
+  createPtyHost,
+  type PtyDataItem,
+  type PtyId,
+  type PtyListEntry,
+} from "./ptyHost.ts";
 import {
   PTY_HOST_CONTRACT_VERSION,
   PtyNotFound,
@@ -217,7 +222,7 @@ export function servePtyHost(deps: InProcessPtyHostDeps) {
           Stream.fromEffect(
             Effect.sync(() => {
               log.error(
-                { member, id, maxQueue: err.maxQueue },
+                { member, id, reason: err.reason, limit: err.limit },
                 "pty-host: dropped a wedged metadata subscriber; its subscription ends",
               );
             }),
@@ -251,7 +256,17 @@ export function servePtyHost(deps: InProcessPtyHostDeps) {
               }).pipe(
                 Stream.concat(
                   att.deltas.pipe(
-                    Stream.map((data) => ({ kind: "delta" as const, data })),
+                    // An EXHAUSTIVE map, not a default fall-through: the data
+                    // feed carries two kinds of item in one order (bytes and
+                    // the mirror's own resizes), and each becomes its own wire
+                    // frame in that same order. A third kind added upstream
+                    // must fail the type here rather than be silently relayed
+                    // as bytes.
+                    Stream.map((item: PtyDataItem) =>
+                      item.kind === "bytes"
+                        ? { kind: "delta" as const, data: item.data }
+                        : { kind: "resized" as const, grid: item.grid },
+                    ),
                     Stream.catchTag("SubscriberOverflow", () =>
                       Stream.make({ kind: "overflow" as const }),
                     ),
@@ -266,6 +281,14 @@ export function servePtyHost(deps: InProcessPtyHostDeps) {
       // its own windows; a missed edge only delays a downstream finish).
       activity: {
         source: () => endOnOverflow("activity")(host.subscribeActivity()),
+      },
+      // Host-global program notifications (bells and OSC 9 / 99 / 777
+      // messages, admitted by each PTY's limiter). Live only, like `activity`.
+      programNotification: {
+        source: () =>
+          endOnOverflow("programNotification")(
+            host.subscribeProgramNotifications(),
+          ),
       },
       cwd: {
         source: (input) =>
@@ -288,39 +311,47 @@ export function servePtyHost(deps: InProcessPtyHostDeps) {
           }),
       },
       // Preexec command marks — snapshot-then-deltas (dev/skills/streaming/SKILL.md §2). The
-      // last command replays first (`replayed: true`) so a sensor that attaches
-      // AFTER the mark (a lazily-attaching or restarted padi) still learns it
-      // and resolves a command-only agent like codex; live marks follow with
-      // `replayed: false`. The flag is load-bearing, NOT decorative: unlike
-      // `foreground`, this stream's consumer has a LIVE-ONLY side effect
-      // (recent-agent recency stamps `Date.now()`), so a replay must be
-      // distinguishable or a reconnect/late-subscribe would re-bump an old
-      // command's recency as if the user just ran it.
+      // last command replays first so a sensor that attaches AFTER the mark (a
+      // lazily-attaching or restarted padi) still learns it and resolves a
+      // command-only agent like codex; live marks follow. There is no
+      // replay/live discriminator: no consumer branches on one.
+      //
+      // The payload is SENSOR DATA: PTY output is a sensor, and nothing that
+      // executes may read a value whose provenance is PTY bytes.
       commandRun: {
         source: (input) =>
           Stream.unwrap(
             Effect.gen(function* () {
               requirePtySync(input.id as PtyId);
               const sub = yield* host.subscribeCommandRun(input.id);
-              // The snapshot carries the RETAINED command's dialect (it may be a
-              // command-rooted seed); every LIVE mark is a raw OSC 633;E line (the
-              // seed is published synchronously at spawn, before any subscriber, so
-              // it never arrives live) — hence `shellJoin: false` on the live frames.
+              // Live marks are raw OSC 633;E lines (the command-rooted seed is
+              // published synchronously at spawn, before any subscriber, so it
+              // never arrives live).
               const live = sub.marks.pipe(
-                Stream.map((command) => ({
-                  command,
-                  replayed: false,
-                  shellJoin: false,
-                })),
                 endOnOverflow("commandRun", input.id),
               );
               return sub.retained === undefined
                 ? live
-                : Stream.make({
-                    command: sub.retained.command,
-                    replayed: true,
-                    shellJoin: sub.retained.shellJoin,
-                  }).pipe(Stream.concat(live));
+                : Stream.make(sub.retained).pipe(Stream.concat(live));
+            }),
+          ),
+      },
+      // Program Status records — the current set first (empty included, so a
+      // consumer always learns where it stands), then the whole set again on
+      // each change. A consumer that lags is never dropped for it: it gets the
+      // newest set (the fan-out keeps only that), so it ends on the last set
+      // with its subscription open. A reconnect re-reads the current set.
+      programStatus: {
+        source: (input) =>
+          Stream.unwrap(
+            Effect.gen(function* () {
+              requirePtySync(input.id as PtyId);
+              const sub = yield* host.subscribeProgramStatus(input.id);
+              return Stream.make(sub.current).pipe(
+                Stream.concat(
+                  endOnOverflow("programStatus", input.id)(sub.frames),
+                ),
+              );
             }),
           ),
       },
@@ -466,7 +497,27 @@ export function servePtyHost(deps: InProcessPtyHostDeps) {
             // killAll is the reset boundary used by test setup and operators:
             // reporting success while old PTYs still occupy inventory makes the
             // next world race residue.
-            return Effect.as(terminate(ids), { killed: ids.length });
+            //
+            // It is also the moment every terminal on this host is ended at a
+            // client's request, and it was invisible: two lines, because "when
+            // did the terminals end, and how long did it take" is what pairs
+            // with the client-side recycle that asks for it.
+            const startedAt = Date.now();
+            log.info(
+              { count: ids.length },
+              "terminal.killAll: ending every terminal at a client's request",
+            );
+            return Effect.as(
+              Effect.tap(terminate(ids), () =>
+                Effect.sync(() => {
+                  log.info(
+                    { count: ids.length, tookMs: Date.now() - startedAt },
+                    "terminal.killAll finished",
+                  );
+                }),
+              ),
+              { killed: ids.length },
+            );
           }),
         write: ({ input }) =>
           Effect.sync(() => {

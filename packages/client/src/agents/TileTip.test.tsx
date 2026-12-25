@@ -24,8 +24,9 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createSignal } from "solid-js";
-import { render } from "solid-js/web";
+import { installResizeObserver } from "@kolu/solid-test-setup/fakes";
+import { createSignal, flush, OBSERVE } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
@@ -48,25 +49,45 @@ vi.mock("../wire", () => ({
     state.setCollapsed(p.tipBarCollapsed),
 }));
 // The tooltip renders its trigger and keeps its words where a test can read
-// them.
-vi.mock("../ui/Tip", () => ({
-  default: (p: { label: string; children: unknown }) => {
-    const el = document.createElement("div");
-    el.dataset.tooltip = p.label;
-    el.append(p.children as Node);
-    return el;
-  },
-}));
+// them — through the same doors a component uses, so the prop reads are
+// tracked rather than strict reads in a component body. (`vi.mock`'s factory
+// runs BEFORE this module's imports, so solid can only be reached from inside
+// it.)
+vi.mock("../ui/Tip", async () => {
+  const { createRenderEffect } = await import("solid-js");
+  const { insert } = await import("@solidjs/web");
+  return {
+    default: (p: { label: string; children: unknown }) => {
+      const el = document.createElement("div");
+      createRenderEffect(
+        () => p.label,
+        (label) => {
+          el.dataset.tooltip = label;
+        },
+      );
+      insert(el, () => p.children);
+      return el;
+    },
+  };
+});
 
 vi.mock("../capabilities", () => ({
   showsAmbientTips: () => state.tipsOn(),
 }));
-vi.mock("../terminal/useTerminalStore", () => ({
-  useTerminalStore: () => ({
-    getMetadata: () => state.meta(),
-    activeId: () => state.activeId(),
-  }),
-}));
+// The store's selection, as the real one answers it: the per-key "is this the
+// active tile" selector over the active id. (A `vi.mock` factory is hoisted
+// above this module's imports, so the selector can only be imported from
+// inside it.)
+vi.mock("../terminal/useTerminalStore", async () => {
+  const { createKeySelector } = await import("../createKeySelector");
+  return {
+    useTerminalStore: () => ({
+      getMetadata: () => state.meta(),
+      activeId: () => state.activeId(),
+      isActiveTile: createKeySelector(() => state.activeId()),
+    }),
+  };
+});
 vi.mock("../terminal/useTerminalCrud", () => ({
   useTerminalCrud: () => ({
     handleTypeInto: (id: string, text: string, enter: boolean) => ({
@@ -106,17 +127,30 @@ vi.mock("./useAgentDistro", () => ({
   const [meta, setMeta] = createSignal<unknown>(undefined);
   const [activeId, setActiveId] = createSignal<string | null>("t-1");
   const [collapsed, setCollapsed] = createSignal(false);
+  // A write from another surface, as this terminal sees it: on the frame
+  // after, which is when Solid has it.
+  const settles =
+    <T,>(set: (v: T) => void) =>
+    (v: T) => {
+      set(v);
+      flush();
+    };
   Object.assign(state, {
     collapsed,
-    setCollapsed,
+    setCollapsed: settles(setCollapsed),
     tipsOn,
-    setTipsOn,
+    setTipsOn: settles(setTipsOn),
     meta,
-    setMeta,
+    setMeta: settles(setMeta),
     activeId,
-    setActiveId,
+    setActiveId: settles(setActiveId),
   });
 }
+
+/** The row's and the chip twins' sizes reach the tip the way a browser
+ *  delivers them: through its own `ResizeObserver`. happy-dom lays nothing
+ *  out, so the fake's layout table is where every width comes from. */
+const world = installResizeObserver();
 
 const { default: TileTip } = await import("./TileTip");
 
@@ -324,17 +358,29 @@ describe("TileTip — the chip types for you", () => {
 });
 
 describe("TileTip — rung 2's chips that do not fit go behind +N", () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    world.sizes.clear();
+  });
 
-  /** Every chip 60px wide, in a 200px row: two fit beside the `+N`. */
+  /** Every chip 60px wide, in a 200px row: two fit beside the `+N`. The sizes
+   *  arrive the way the browser delivers them — after the mount that got the
+   *  elements observed. */
   function narrow() {
-    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(60);
-    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(200);
+    for (const el of world.observed()) {
+      if (el instanceof HTMLElement && el.dataset.chipLabel !== undefined)
+        world.setSize(el, { width: 60, height: 24 });
+      else if (el.getAttribute("data-testid") === "tile-tip-chips")
+        world.setSize(el, { width: 200, height: 24 });
+      else world.setSize(el, { width: 40, height: 24 });
+    }
+    world.deliver();
+    flush();
   }
 
   it("keeps the whole chips that fit, then +N for the rest", () => {
-    narrow();
     mount();
+    narrow();
     expect(chips().map((c) => c.textContent)).toEqual(["claude", "codex"]);
     const more = document.querySelector('[data-testid="tile-tip-more"]');
     expect(more?.textContent).toBe("+3");
@@ -342,11 +388,12 @@ describe("TileTip — rung 2's chips that do not fit go behind +N", () => {
   });
 
   it("the +N menu lists the rest, and picking one launches it", () => {
-    narrow();
     mount();
+    narrow();
     document
       .querySelector<HTMLButtonElement>('[data-testid="tile-tip-more"]')
       ?.click();
+    flush();
     const menu = document.querySelector('[data-testid="tile-tip-more-menu"]');
     expect(
       Array.from(menu?.querySelectorAll("button") ?? []).map(
@@ -358,6 +405,7 @@ describe("TileTip — rung 2's chips that do not fit go behind +N", () => {
         '[data-testid="tile-tip-more-option-pi"]',
       )
       ?.click();
+    flush();
     expect(state.typed).toEqual([{ id: "t-1", text: "pi", enter: true }]);
     expect(
       document.querySelector('[data-testid="tile-tip-more-menu"]'),
@@ -548,6 +596,39 @@ describe("TileTip — where there is none", () => {
     state.setMeta({ state: "sleeping" });
     mount();
     expect(isOpen()).toBe(false);
+  });
+});
+
+describe("TileTip — a switch is the business of the two tiles it moves between", () => {
+  it("re-asks the tip of the tile left and the tile reached, and not a third", () => {
+    if (OBSERVE === undefined)
+      throw new Error("this file needs Solid's development build");
+    // Which tips' `answer` re-ran, by the engine's own node identity.
+    const asked = new Set<number>();
+    const unsubscribe = OBSERVE.records.subscribe("rerun", (event) => {
+      if (event.nodeName === "answer") asked.add(event.nodeId);
+    });
+    dispose?.();
+    host = document.createElement("div");
+    document.body.append(host);
+    dispose = render(
+      () => (
+        <>
+          <TileTip id={"t-1" as never} />
+          <TileTip id={"t-2" as never} />
+          <TileTip id={"t-3" as never} />
+        </>
+      ),
+      host,
+    );
+    flush();
+    try {
+      asked.clear();
+      state.setActiveId("t-2");
+      expect(asked.size).toBe(2);
+    } finally {
+      unsubscribe();
+    }
   });
 });
 

@@ -10,13 +10,14 @@
 # cannot honestly carry a build id without the source commit that produced it.
 { pkgs ? import ./nix/nixpkgs.nix { }
 , commitHash
-  # TEST-ONLY hook: when set (e.g. "9.0"), rewrite the daemon's
+  # TEST-ONLY hook: when set (e.g. "4242.0"), rewrite the daemon's
   # `PTY_HOST_CONTRACT_VERSION` so this build's server *and* the kaval it spawns
   # speak an incompatible wire. Used by the adoption-skew VM test to build a
   # "newer kolu" whose handshake rejects (and recycles) a surviving older daemon
   # — there is no env seam for the contract version (it's a source constant), so
   # the skew can only be produced at build time. `null` (the default) is a no-op,
-  # so the real build is untouched.
+  # so the real build is untouched. A value the source ALREADY speaks is refused
+  # (see `postPatch`): it would build a skew that is not one.
 , contractVersionOverride ? null
   # TEST-ONLY hook: when set, FORCE this build's KAVAL_BUILD_ID to the given
   # value instead of the source-closure hash. Used by the adoption build-skew VM
@@ -36,7 +37,9 @@
   # source-closure hash — baked onto BOTH the padi wrapper AND the koluBin wrapper
   # (the binder's expected == what it would spawn), so a second build reads as a
   # padi-build skew to the drain-on-build-mismatch convergence (#1670). Consumed by
-  # the `adoption-padi-upgrade` VM arm; the real build always takes the source hash.
+  # the `adoption-padi-upgrade` and `remote-deploy` VM tests and by the e2e
+  # deploy's second build (`flake.nix`, `legacyPackages.koluBin-next-padi-build`);
+  # the real build always takes the source hash.
 , padiBuildIdOverride ? null
 }:
 let
@@ -128,6 +131,9 @@ let
       ./default.nix
       ./nix
       ./npins
+      # The client dists check their Solid runtime against the manifest this
+      # script extracts, and padi-agent reaches the production dist.
+      ./scripts/solid-dev-manifest.mjs
       # padi-agent bakes kolu's agent plugin (packages/agent-distro), so the
       # tree a remote resolves padi-agent from must carry it.
       agentPluginFileset
@@ -140,6 +146,13 @@ let
     # revision has the host pull it with no trust (`provisionAgent`'s index
     # step).
     closureIndex = { repo = "juspay/kolu"; branch = "ca-index"; };
+    # HOW that cache is pushed: nix-cache.yml's `publish-closure` step runs
+    # `odu cache push --cache https://cache.kolu.dev/kolu-r2` from this repo's
+    # npins pin (the action reads the declaration's own `pusher`, never an
+    # input). Reads come from R2 — static files nothing can push to — and the
+    # cache states the origin that DOES take a push in its own nix-cache-info,
+    # so nothing is named here but the client.
+    pusher = { kind = "odu"; };
   };
   agentFlakeSrc = agentSource.flakeSrc;
   agentFlakeRefEnv =
@@ -317,11 +330,12 @@ let
         # Same argument as @kolu/xterm-kit above.
         "terminal-snapshot"
         # `@kolu/shell-quote` — the POSIX-quote source of truth. kaval seeds a
-        # command-rooted PTY's `lastCommand` with `shellJoin` (#1872), and the
-        # seed's DIALECT is carried on the `commandRun` frame's `shellJoin`
-        # field, which lives in `ptyHostSurface` (kaval) and IS hashed via
-        # PTY_HOST_CONTRACT_VERSION — so a wire-relevant quoting change rides
-        # the contract bump; a browser-irrelevant leaf change must not nudge.
+        # command-rooted PTY's `lastCommand` with `shellJoin` (#1872); the seed
+        # is sensor data on the `commandRun` frame (no dialect field any more),
+        # and anyagent renders resume/launch lines with it. A quoting change
+        # reaches kaval's hashed source closure through that import and rides
+        # PTY_HOST_CONTRACT_VERSION — a browser-irrelevant leaf change must not
+        # nudge.
         "@kolu/shell-quote"
         # `@kolu/heap-diag` — opt-in heap instrumentation, no wire/behaviour.
         "@kolu/heap-diag"
@@ -399,9 +413,33 @@ let
     pname = "kolu-typecheck";
   };
 
-  kolu = pkgs.stdenv.mkDerivation {
-    pname = "kolu";
-    inherit version src;
+  # ── node_modules, keyed on the LOCKFILE instead of the commit ──────────────
+  #
+  # `kolu` used to be the source tree with the installed dependency tree inside
+  # it: a 312 MB store path (565 MB closure) whose hash moves with every commit,
+  # so every CI push sent the whole of node_modules to the cache again. Measured
+  # on the production bucket (`kolu-r2`): 13.9 GB in the `kolu-2.2.0` group,
+  # nearly all of it the same dependencies re-stored under a new name because a
+  # `.ts` file one directory over had changed. The tree is 41 MB now.
+  #
+  # The install is a function of the MANIFESTS, not of the source, so it is its
+  # own derivation — the split odu took at juspay/odu#175 and olai at
+  # juspay/olai#693, in pnpm flavour. Its source (`workspace.depsSrc`) is
+  # exactly what `pnpm install --offline --frozen-lockfile` reads; its output is
+  # what pnpm wrote. ONE store path per lockfile, and `kolu` below is left
+  # holding only the source a commit actually changed.
+  #
+  # The node-gyp rebuild of node-pty and the trim of its build output live here
+  # for the same reason: both are decided by the lockfile, so the per-commit
+  # derivation should not pay for them.
+  #
+  # NOT pruned: `vite`, `typescript`, `tailwindcss` and the rest of the build
+  # toolchain stay, because the client bundle is built against this tree. What
+  # the app SHIPS is `koluRuntimeDeps` below.
+  koluDeps = pkgs.stdenv.mkDerivation {
+    pname = "kolu-deps";
+    inherit version pnpmDeps;
+    src = workspace.depsSrc;
 
     nativeBuildInputs = [
       pkgs.nodejs
@@ -412,66 +450,60 @@ let
       pkgs.pkg-config
     ];
 
-    inherit pnpmDeps;
-
-    # TEST-ONLY contract-version skew (see the function arg). A no-op unless
-    # `contractVersionOverride` is set; then the daemon's single source-constant
-    # version is rewritten so both the server and the kaval it spawns speak it.
-    postPatch = pkgs.lib.optionalString (contractVersionOverride != null) ''
-      sed -i 's|PTY_HOST_CONTRACT_VERSION = "[^"]*"|PTY_HOST_CONTRACT_VERSION = "${contractVersionOverride}"|' \
-        packages/kaval/src/ptyHostSurface.ts
-      grep -q 'PTY_HOST_CONTRACT_VERSION = "${contractVersionOverride}"' \
-        packages/kaval/src/ptyHostSurface.ts \
-        || { echo "contractVersionOverride: PTY_HOST_CONTRACT_VERSION constant not found — update default.nix" >&2; exit 1; }
-    '';
-
-    # The fixupPhase (strip, patchShebangs, patchELF) traverses the entire
-    # output tree (~395MB of node_modules). For a Node.js app this is pure
-    # overhead: shebangs are already patched by pnpmConfigHook, and the
-    # only native binary (node-pty .node) is correctly linked by node-gyp.
-    dontFixup = true;
-
     env = {
       npm_config_nodedir = pkgs.nodejs;
-      NIX_NODEJS_BUILDNPMPACKAGE = "1";
-      KOLU_COMMIT_HASH = koluCommitPlaceholder;
-    } // koluEnv;
+      # No `-rpath $out/lib` on what this derivation links. stdenv adds that
+      # self-rpath by default (`_addRpathPrefix`), and node-gyp's pty.node is
+      # then STAMPED with this derivation's own store path — a directory
+      # kolu-deps never creates, and, once `kolu-runtime-deps` copies the addon,
+      # a reference that drags the whole unpruned tree into the runtime closure.
+      # The prune would have saved nothing: a dead rpath entry would have made
+      # every user download `typescript` and `vite` anyway.
+      NIX_NO_SELF_RPATH = "1";
+    };
 
-    # Workspace typecheck is a REQUIRED input, not a parallel lane. Kolu runs
-    # TypeScript at runtime (tsx); Vite only transpiles. Without this, a green
-    # store path can boot-loop on a missing export (juspay/kolu#1049 class).
-    # `${typecheck}` forces the gate before any vite/node-gyp work; the empty
-    # path is the success token from pnpm-typecheck.nix.
+    # The fixupPhase (strip, patchShebangs, patchELF) would traverse the entire
+    # dependency tree. For a Node.js app that is pure overhead: pnpmConfigHook
+    # already patched the shebangs, and node-gyp links the one native addon
+    # (node-pty's pty.node) correctly.
+    dontFixup = true;
+
     buildPhase = ''
       runHook preBuild
-      test -e ${typecheck}
       pushd node_modules/.pnpm/node-pty@*/node_modules/node-pty
       node-gyp rebuild
       popd
-      ln -sfn $KOLU_FONTS_DIR packages/client/public/fonts
-      pnpm --filter kolu-client build
       runHook postBuild
     '';
 
+    # TWO DIRECTORIES, and both are install output. `$out/node_modules` is what
+    # pnpm wrote at the root — none of the manifests this derivation was handed,
+    # because they are already in the lockfile's hash.
+    #
+    # `$out/workspaces/<member path>/node_modules` is the second thing pnpm
+    # wrote: pnpm's isolated layout gives every workspace member its own farm of
+    # symlinks beside its manifest. Kept beside node_modules rather than inside
+    # it, and under the member's FULL path (`packages/integrations/anyagent`,
+    # `odu/run-client`), because that path is where the `../../../` hops inside
+    # the farm are true.
+    #
+    # The links this leaves pointing at `../../packages/<member>` are workspace
+    # links, and they dangle here on purpose: they land on real source once
+    # `kolu` replays them into the build tree.
+    #
+    # ONE difference from the install this used to do inside the source tree,
+    # and it is the only one — the two trees were compared entry by entry (443
+    # `.pnpm` instances, every member farm, identical): a workspace package
+    # that declares a `bin` gets no `.bin/<name>` shim in its dependents'
+    # farms, because pnpm writes a shim only when the target FILE is there and
+    # this install has manifests, not sources. Today that is `@kolu/padi`'s
+    # `padi`, in four farms, and nothing reads them: the daemon is spawned as
+    # `${padi}/bin/padi` through the wrapper's KOLU_PADI_BIN, and a working
+    # tree gets its shims from `just install`.
     installPhase = ''
       runHook preInstall
 
-      # Strip build-only packages and artifacts BEFORE copying to $out.
-      rm -rf packages/client/src packages/client/node_modules
       pushd node_modules/.pnpm
-      # NOTE: esbuild is kept because @kolu/artifact-sdk bundles the in-iframe
-      # SDK script at runtime.
-      rm -rf typescript@* \
-             @typescript+typescript-* \
-             lightningcss* rollup@* @rollup* rolldown@* @rolldown* \
-             vitest@* @vitest* \
-             vite@* vitefu@* vite-plugin-* @tailwindcss* tailwindcss@* \
-             @babel* babel-plugin-* \
-             concurrently@* rxjs@* happy-dom@* \
-             es-toolkit@* \
-             es-abstract@* caniuse-lite@* browserslist@* update-browserslist-db@* \
-             @types+* type-fest@* csstype@* \
-             core-js-compat@* regexpu-core@* regjsparser@* terser@*
       local pty
       pty=$(echo node-pty@*/node_modules/node-pty)
       local ptyInstance="''${pty%/node_modules/node-pty}"
@@ -504,8 +536,291 @@ let
              "$ptyInstance"/node-addon-api@* "$ptyInstance/node_modules/node-addon-api"
       popd
 
-      cp -r . $out
+      mkdir -p $out
+      cp -a node_modules $out/node_modules
+      # Every member farm, by its path in the tree. `-prune` on the root
+      # node_modules keeps the package-instance farms inside `.pnpm` out of it;
+      # a farm's own entries are symlinks, which `-type d` does not match.
+      while IFS= read -r -d "" farm; do
+        local member="''${farm#./}"
+        member="''${member%/node_modules}"
+        mkdir -p "$out/workspaces/$member"
+        cp -a "$farm" "$out/workspaces/$member/node_modules"
+      done < <(find . -path ./node_modules -prune -o -type d -name node_modules -print0 -prune)
 
+      runHook postInstall
+    '';
+  };
+
+  # WHAT THE APP SHIPS: the same tree with the build-only packages taken out.
+  #
+  # A SECOND lockfile-keyed derivation rather than a filter applied while `kolu`
+  # mirrors, because a Nix reference is a WHOLE store path: a `kolu` that linked
+  # single entries out of `koluDeps` would still carry all of `koluDeps` in its
+  # closure, handing every user the 169 MB of `typescript`, `vite`, `vitest`,
+  # `@babel` and `@types` this list removes. Pruned into its own path, the
+  # runtime closure stays what it was before the split (the measurement that
+  # made the prune worth doing is `docs/nix-build-closure-size-ralph-report.md`,
+  # cycles 4-6) — and being decided by the lockfile too, it is stored once per
+  # lockfile rather than once per commit.
+  koluRuntimeDeps = pkgs.runCommand "kolu-runtime-deps-${version}" { } ''
+    mkdir -p $out
+    # node_modules ONLY: the member farms are copied into the build tree from
+    # `koluDeps` and ride the tree into `$out`, so a second copy of them here
+    # would be a directory with no reader.
+    cp -a ${koluDeps}/node_modules $out/node_modules
+    chmod -R u+w $out
+
+    cd $out/node_modules/.pnpm
+    # NOTE: esbuild is kept because @kolu/artifact-sdk bundles the in-iframe
+    # SDK script at runtime.
+    rm -rf typescript@* \
+           @typescript+typescript-* \
+           lightningcss* rollup@* @rollup* rolldown@* @rolldown* \
+           vitest@* @vitest* \
+           vite@* vitefu@* vite-plugin-* @tailwindcss* tailwindcss@* \
+           @solidjs+vite-plugin* @solidjs+compiler* \
+           @babel* babel-plugin-* \
+           concurrently@* rxjs@* happy-dom@* \
+           es-toolkit@* \
+           es-abstract@* caniuse-lite@* browserslist@* update-browserslist-db@* \
+           @types+* type-fest@* csstype@* \
+           core-js-compat@* regexpu-core@* regjsparser@* terser@*
+  '';
+
+  # Replay a `kolu-deps` output's node_modules into a tree as LINKS, so the
+  # dependency bytes stay in the one store path that holds them. Three kinds of
+  # entry, three answers — the shape odu's `mirror()` settled on:
+  #
+  #   a symlink      — replayed VERBATIM. Every one pnpm writes is relative, and
+  #                    the tree it means is THIS one: `.pnpm/<instance>/…` lands
+  #                    on the reference this same loop makes, and a
+  #                    `workspace:` link on real source in the tree.
+  #   a scope (`@…`) — recursed into, because `@kolu` holds workspace links and
+  #                    `@effect` holds dependency links and only the entries
+  #                    themselves know which.
+  #   anything else  — linked BY REFERENCE into the store: `.pnpm` (where the
+  #                    whole dependency tree lives), `.bin`, and pnpm's own
+  #                    `.modules.yaml` state files.
+  #
+  # Node resolves a module from its REALPATH (no `--preserve-symlinks`), so a
+  # dependency reached through one of these links resolves ITS dependencies
+  # inside the deps derivation, where the rest of the instance tree is.
+  mirrorNodeModules = depsOut: dest: ''
+    shopt -s dotglob nullglob
+    mirrorNodeModulesDir() {
+      local from=$1 to=$2 path name
+      mkdir -p "$to"
+      for path in "$from"/*; do
+        name=''${path##*/}
+        if [ -L "$path" ]; then
+          cp -P "$path" "$to/$name"
+        elif [ -d "$path" ] && [ "''${name#@}" != "$name" ]; then
+          mirrorNodeModulesDir "$path" "$to/$name"
+        else
+          ln -s "$path" "$to/$name"
+        fi
+      done
+    }
+    mirrorNodeModulesDir ${depsOut}/node_modules ${dest}/node_modules
+  '';
+
+  # And each member's own farm beside its manifest, where the `../../../` hops
+  # inside it are true again. A farm is symlinks only, so this copies no
+  # dependency bytes — and it has to be a COPY rather than a link: a member's
+  # `node_modules` is where vite writes its cache, and where `kolu` deletes the
+  # client's farm on the way out. The farms are the same in both deps
+  # derivations (pnpm wrote them once), so this runs ONCE, in the build tree,
+  # and rides the copy into `$out`.
+  copyMemberFarms = depsOut: ''
+    for member in $(cd ${depsOut}/workspaces && find . -type d -name node_modules -prune | sed 's|^\./||; s|/node_modules$||'); do
+      mkdir -p "$member"
+      cp -a "${depsOut}/workspaces/$member/node_modules" "$member/node_modules"
+      chmod -R u+w "$member/node_modules"
+    done
+  '';
+
+  # THE ENVIRONMENT A CLIENT BUILD RUNS IN: every shared var except the
+  # adapter. Nothing at build time spawns the Conductor's ACP adapter — it is a
+  # runtime fact of the wrapper a person runs — and naming it here is not free:
+  # `KOLU_ACP_AGENT` resolves `pkgs.kolu-conductor-agent`, which drives
+  # agent-distro's floor `claude`, whose own `package.nix` `fetchTarball`s
+  # UPSTREAM'S locked nixpkgs at EVAL time. That turned a `nix eval` of
+  # `padi-agent` into a download, and the one machine that evaluates it with no
+  # network is the one that matters: `offline-provision`'s binder resolving a
+  # host's daemon spent its 900s retrying `github.com` and the dial never
+  # landed.
+  clientBuildEnv = builtins.removeAttrs
+    ({ KOLU_COMMIT_HASH = koluCommitPlaceholder; } // koluEnv)
+    [ "KOLU_ACP_AGENT" ];
+
+  # The client build, run inside a copy of the source tree: the dependency
+  # mirror and member farms from `koluDeps`, the fonts, then the client's
+  # `vite build` with `viteArgs` appended. ONE sequence for both client builds
+  # — `kolu` (production) and `koluClientSolidDevBuild` (Solid's dev runtime) —
+  # so the dev-mode bundle the e2e lane tests differs from the shipped one only
+  # by the Vite mode it is built in.
+  buildClient = viteArgs: ''
+    ${mirrorNodeModules koluDeps "."}
+    ${copyMemberFarms koluDeps}
+    ln -sfn $KOLU_FONTS_DIR packages/client/public/fonts
+    pnpm --filter kolu-client build ${viteArgs}
+  '';
+
+  # THE ONE SOURCE for every string the Solid-diagnostics lane keys on,
+  # extracted from the INSTALLED development runtime rather than typed anywhere:
+  # `{ marker, warnings }`, where `marker` is the console footer only the dev
+  # runtime prints (`installConsoleFooter` in `solid-js` `dist/solid.dev.js`)
+  # and `warnings` are the leading literals of `@solidjs/web`'s and
+  # `@solidjs/signals`' plain `console.warn`/`console.error` calls, which print
+  # outside the diagnostics channel and so carry no footer. The script fails the
+  # build if the footer is missing or any one of the three scanned dists
+  # contributes no prefix (scripts/solid-dev-manifest.mjs).
+  #
+  # Its own derivation, not a step inside `koluClientSolidDevBuild`: BOTH client
+  # dists are checked against the marker, and `koluClientDist` must not have to
+  # build the dev-mode client to learn a string. It needs no source tree and no
+  # vite — only the client's own dependency farm, replayed at the workspace
+  # depth its `../../../` hops are written for (`copyMemberFarms` does the same
+  # for a real build tree) — so it is a node run over three files.
+  #
+  # The dev-mode dist ships it at its root, so the server under test serves it
+  # at `/solid-dev.json` and the e2e harness turns its console check on from the
+  # very strings the bundle was built from
+  # (packages/tests/support/solidDevBuild.ts).
+  solidDevManifest = pkgs.runCommand "solid-dev-manifest.json"
+    { nativeBuildInputs = [ pkgs.nodejs ]; } ''
+    mkdir -p tree/packages/client
+    ln -s ${koluDeps}/node_modules tree/node_modules
+    cp -a ${koluDeps}/workspaces/packages/client/node_modules tree/packages/client/node_modules
+    node ${./scripts/solid-dev-manifest.mjs} tree/packages/client $out
+  '';
+
+  # THE DIAGNOSTICS-CHANNEL GLOBAL, READ OUT OF THE MODULE THAT OWNS IT so the
+  # dist checks below cannot drift from the client and the harness. Renaming or
+  # moving `SOLID_OBSERVE_GLOBAL` fails evaluation here instead of leaving a
+  # grep that can no longer match anything.
+  solidObserveGlobal =
+    let
+      source = builtins.readFile ./packages/common/src/solidDiagnostics.ts;
+      found = builtins.match ''.*SOLID_OBSERVE_GLOBAL = "([^"]+)";.*'' source;
+    in
+    if found == null then
+      throw "default.nix: no `SOLID_OBSERVE_GLOBAL = \"…\"` in packages/common/src/solidDiagnostics.ts — the client's diagnostics-channel global moved."
+    else
+      builtins.head found;
+
+  # The source tree, runnable — the fileset plus a node_modules that POINTS AT
+  # the deps derivations rather than containing them. A commit's worth of
+  # difference is now a few megabytes of source and a tree of symlinks.
+  #
+  # It builds against `koluDeps` (the toolchain is there) and SHIPS
+  # `koluRuntimeDeps` (the build-only packages are not), which is why the mirror
+  # runs twice: once into the build tree, once into `$out`.
+  kolu = pkgs.stdenv.mkDerivation {
+    pname = "kolu";
+    inherit version src;
+
+    nativeBuildInputs = [
+      pkgs.nodejs
+      pkgs.pnpm-build
+    ];
+
+    # TEST-ONLY contract-version skew (see the function arg). A no-op unless
+    # `contractVersionOverride` is set; then the daemon's single source-constant
+    # version is rewritten so both the server and the kaval it spawns speak it.
+    #
+    # The FIRST grep is the one that matters: an override equal to the version
+    # the source already carries patches nothing and builds a "skewed" kolu that
+    # is bit-identical to the real one, so `adoption-skew` would wait for a
+    # recycle that is correctly never going to happen and fail pointing at the
+    # daemon. That is not hypothetical — kolu#2378 bumped the real constant onto
+    # the literal the test had been passing since it was written.
+    postPatch = pkgs.lib.optionalString (contractVersionOverride != null) ''
+      if grep -q 'PTY_HOST_CONTRACT_VERSION = "${contractVersionOverride}"' \
+        packages/kaval/src/ptyHostSurface.ts; then
+        echo "contractVersionOverride: the source already speaks ${contractVersionOverride} — this skew is vacuous, pick a version no release will reach" >&2
+        exit 1
+      fi
+      sed -i 's|PTY_HOST_CONTRACT_VERSION = "[^"]*"|PTY_HOST_CONTRACT_VERSION = "${contractVersionOverride}"|' \
+        packages/kaval/src/ptyHostSurface.ts
+      grep -q 'PTY_HOST_CONTRACT_VERSION = "${contractVersionOverride}"' \
+        packages/kaval/src/ptyHostSurface.ts \
+        || { echo "contractVersionOverride: PTY_HOST_CONTRACT_VERSION constant not found — update default.nix" >&2; exit 1; }
+    '';
+
+    # There is no `pnpm install` here any more — the node_modules this tree runs
+    # against is mirrored in from `koluDeps` — so nothing to configure.
+    dontConfigure = true;
+
+    # The fixupPhase would traverse the whole output tree for a Node.js app that
+    # has no shebangs or native binaries of its own left to patch: the deps
+    # derivation owns both.
+    dontFixup = true;
+
+    # EVERY SHARED VAR EXCEPT THE ADAPTER — see `clientBuildEnv`.
+    env = clientBuildEnv;
+
+    # Workspace typecheck is a REQUIRED input, not a parallel lane. Kolu runs
+    # TypeScript at runtime (tsx); Vite only transpiles. Without this, a green
+    # store path can boot-loop on a missing export (juspay/kolu#1049 class).
+    # `${typecheck}` forces the gate before any vite work; the empty path is the
+    # success token from pnpm-typecheck.nix.
+    buildPhase = ''
+      runHook preBuild
+      test -e ${typecheck}
+      ${buildClient ""}
+      runHook postBuild
+    '';
+
+    installPhase = ''
+      runHook preInstall
+
+      # Strip build-only sources BEFORE copying to $out. The client's bundle is
+      # built; its sources and its own farm are not shipped.
+      rm -rf packages/client/src packages/client/node_modules
+      # The build tree's root mirror points at the FULL deps and `$out`'s must
+      # not, so it is dropped here and replayed below against the pruned tree.
+      # Both are symlink farms — this moves no dependency bytes. The member
+      # farms ride the copy: they are identical in either deps derivation, and
+      # their links into a pruned `.pnpm` entry dangle exactly as they did when
+      # the prune ran inside this derivation.
+      rm -rf node_modules
+
+      cp -r . $out
+      ${mirrorNodeModules koluRuntimeDeps "$out"}
+
+      runHook postInstall
+    '';
+  };
+
+  # THE DEV-MODE CLIENT (D10): the same client, built in the `solid-dev` Vite
+  # mode, which `packages/client/vite.config.ts` maps to `@solidjs/vite-plugin`'s
+  # `dev: true` — Solid's DEVELOPMENT runtime in a `vite build`, so every Solid
+  # dev diagnostic is live in the bundle. Built only for the e2e lane that
+  # fails on any Solid diagnostic (`ci::e2e`, through
+  # `koluBinSolidDev`); nothing ships it. Its own derivation beside `kolu`
+  # rather than a variant of it, so the production tree is untouched and this
+  # one holds only the bundle.
+  koluClientSolidDevBuild = pkgs.stdenv.mkDerivation {
+    pname = "kolu-client-solid-dev";
+    inherit version src;
+    nativeBuildInputs = [ pkgs.nodejs pkgs.pnpm-build ];
+    dontConfigure = true;
+    dontFixup = true;
+    env = clientBuildEnv;
+    buildPhase = ''
+      runHook preBuild
+      ${buildClient "--mode solid-dev"}
+      runHook postBuild
+    '';
+    installPhase = ''
+      runHook preInstall
+      cp -r packages/client/dist $out
+      # The lane's manifest at the dist ROOT, where the server serves it as
+      # `/solid-dev.json` — the one fact that tells the e2e harness it is
+      # looking at a dev-runtime server and which strings to fail on.
+      cp ${solidDevManifest} $out/solid-dev.json
       runHook postInstall
     '';
   };
@@ -524,33 +839,201 @@ let
   # index.html — assert that so a future build-graph change that moves it (back
   # into the bundle, or drops it) fails LOUD here instead of silently shipping an
   # unstamped or mis-stamped shell.
-  koluClientDist = pkgs.runCommand "kolu-client-dist" { } ''
-    # Only index.html changes with the commit. Link the content-hashed assets
-    # and other static files back to the cache-stable build instead of copying
-    # the entire runtime workspace into a second store path.
-    cp -rs ${kolu}/packages/client/dist/. "$out"
-    chmod u+w "$out"
-    rm "$out/index.html"
-    cp ${kolu}/packages/client/dist/index.html "$out/index.html"
-    chmod u+w "$out/index.html"
-    shell="$out/index.html"
-    if ! grep -q '${koluCommitPlaceholder}' "$shell"; then
-      echo "koluClientDist: '${koluCommitPlaceholder}' not found in index.html — the surfaceApp() shell injection broke (kolu#1319)." >&2
-      exit 1
-    fi
-    if assetMatches=$(grep -rl '${koluCommitPlaceholder}' "$out/assets"); then
-      echo "koluClientDist: '${koluCommitPlaceholder}' leaked into a hashed /assets/* file — identity must ride the shell, not an immutable bundle (kolu#1319)." >&2
-      echo "$assetMatches" >&2
-      exit 1
-    else
-      grepStatus=$?
-      if [ "$grepStatus" -ne 1 ]; then
-        echo "koluClientDist: failed to inspect hashed assets for '${koluCommitPlaceholder}'." >&2
-        exit "$grepStatus"
+  #
+  # The asset checks read with `grep -R`: the assets are SYMLINKS into the
+  # build, and `grep -r` skips a symlink it meets while recursing.
+  #
+  # `solidRuntime` is which Solid runtime the bundle must carry, checked against
+  # the marker read out of `solidDevManifest` — the string extracted from the
+  # installed runtime, so nothing here restates it: the production dist must not
+  # carry the development runtime, and the dev-mode dist must, and must ship the
+  # manifest itself at its root for the e2e harness to read.
+  #
+  # The SECOND tier checked the same way is the attribution engine
+  # (`@solidjs/signals/attribution`): 19 of Solid's 75 codes —
+  # EFFECT_WRITES_OWN_SOURCE, EFFECT_RELAY_TEAR, the hold and waterfall family
+  # — are raised by it alone, and it does nothing until `attribution.enable()`
+  # installs it. `vite serve` enables it through the Vite plugin's
+  # performance-tracks module, which never applies to a build, so the dev-mode
+  # client enables it itself (`packages/client/src/solidDiagnosticsExpose.ts`,
+  # behind the `solid-dev` mode literal). The dev-mode dist must therefore
+  # carry the engine — without it the e2e lane clicks through the whole app
+  # with those 19 codes unraisable, and reports no finding for having no engine
+  # — and the production dist must not.
+  #
+  # TWO STRINGS, BECAUSE THEY PROVE DIFFERENT THINGS. One of the engine's own
+  # codes proves which ENGINE DIST was bundled: the development one carries
+  # the code strings, the production twin is inert and carries none. An option
+  # name that `solidDiagnosticsExpose.ts` hands `attribution.enable()` proves
+  # the CALL survived: a bundler keeps the keys of an object literal passed to
+  # another package's function, so minification cannot rename it, and the
+  # production tier of Solid carries no such string. So the production dist is
+  # held to both — the code string, so the development engine never ships, and
+  # the option name, so the enable call never escapes its build-time branch
+  # (on the code string alone that half asserted nothing: deleting the
+  # `MODE === "solid-dev"` gate would still have passed).
+  #
+  # The other half of that pair is the window the dev lane reaches the runtime
+  # through: the global `packages/client/src/solidDiagnosticsExpose.ts` assigns
+  # `OBSERVE` to, read out of the module that owns it as `solidObserveGlobal`.
+  # The dev-mode dist must carry it — otherwise the e2e harness's init script
+  # subscribes to a global nothing ever writes, and the lane reports no
+  # diagnostics for having no channel — and the production dist must not: the
+  # handover sits behind build-time `import.meta.env` literals, so a hit there
+  # means it survived into a shipped bundle.
+  #
+  # A compressed `.gz` / `.br` sibling cannot hide a match: the compression
+  # plugin writes them beside the originals it compresses, which is what these
+  # greps read.
+  mkClientDist = { name, label, build, solidRuntime }:
+    pkgs.runCommand name { nativeBuildInputs = [ pkgs.jq ]; } (''
+      # Only index.html changes with the commit. Link the content-hashed assets
+      # and other static files back to the cache-stable build instead of copying
+      # the entire runtime workspace into a second store path.
+      cp -rs ${build}/. "$out"
+      chmod u+w "$out"
+      rm "$out/index.html"
+      cp ${build}/index.html "$out/index.html"
+      chmod u+w "$out/index.html"
+      shell="$out/index.html"
+      if ! grep -q '${koluCommitPlaceholder}' "$shell"; then
+        echo "${label}: '${koluCommitPlaceholder}' not found in index.html — the surfaceApp() shell injection broke (kolu#1319)." >&2
+        exit 1
       fi
-    fi
-    sed -i 's/${koluCommitPlaceholder}/${commitHash}/g' "$shell"
-  '';
+      if assetMatches=$(grep -Rl '${koluCommitPlaceholder}' "$out/assets"); then
+        echo "${label}: '${koluCommitPlaceholder}' leaked into a hashed /assets/* file — identity must ride the shell, not an immutable bundle (kolu#1319)." >&2
+        echo "$assetMatches" >&2
+        exit 1
+      else
+        grepStatus=$?
+        if [ "$grepStatus" -ne 1 ]; then
+          echo "${label}: failed to inspect hashed assets for '${koluCommitPlaceholder}'." >&2
+          exit "$grepStatus"
+        fi
+      fi
+      solidDevMarker=$(jq -er .marker ${solidDevManifest})
+      # THE ATTRIBUTION ENGINE'S FINGERPRINT: one of the codes only it raises.
+      # Typed once here and then CHECKED against the installed runtime, so a
+      # renamed or moved code fails the build instead of leaving a grep that
+      # can no longer match anything. Two facts are asserted: the engine's own
+      # dist carries the string, and no other file of the development runtime
+      # does — otherwise a hit in a bundle would say nothing about the engine
+      # being there.
+      attributionMarker=EFFECT_WRITES_OWN_SOURCE
+      signalsDist=$(echo ${koluDeps}/node_modules/.pnpm/@solidjs+signals@*/node_modules/@solidjs/signals/dist)
+      case "$signalsDist" in
+        *" "*)
+          echo "${label}: more than one @solidjs/signals is installed ($signalsDist) — the bundle's own engine cannot be told from another copy's." >&2
+          exit 1
+          ;;
+      esac
+      if [ ! -d "$signalsDist" ]; then
+        echo "${label}: no installed @solidjs/signals dist at $signalsDist — the dependency farm's layout moved." >&2
+        exit 1
+      fi
+      if ! grep -qF "$attributionMarker" "$signalsDist/dev.attribution.js"; then
+        echo "${label}: '$attributionMarker' is not in $signalsDist/dev.attribution.js — Solid renamed the code these checks key on." >&2
+        exit 1
+      fi
+      if grep -qF "$attributionMarker" "$signalsDist/dev.js" "$signalsDist/dev-shared.js"; then
+        echo "${label}: '$attributionMarker' is no longer unique to the attribution engine — the base development runtime carries it too, so its presence in a bundle proves nothing." >&2
+        exit 1
+      fi
+      # THE ENABLE CALL'S OWN FINGERPRINT: one option name that
+      # `solidDiagnosticsExpose.ts` passes to `attribution.enable()`
+      # (`SOLID_ATTRIBUTION_OPTIONS`, kolu-common/solidDiagnostics) — a key
+      # that set genuinely needs, so nothing is kept alive for this grep.
+      # Checked against the installed runtime the same way: the engine must
+      # still know the option, and the production tier must not carry the
+      # string, so a hit in a shipped bundle can only have come from that call.
+      attributionEnableMarker=wastedRecompute
+      if ! grep -qF "$attributionEnableMarker" "$signalsDist/dev.attribution.js"; then
+        echo "${label}: '$attributionEnableMarker' is not an option of $signalsDist/dev.attribution.js — Solid renamed the option the production check keys on." >&2
+        exit 1
+      fi
+      if grep -rqF "$attributionEnableMarker" "$signalsDist/prod"; then
+        echo "${label}: '$attributionEnableMarker' is carried by Solid's production tier too, so its presence in a shipped bundle no longer proves the solid-dev enable call escaped." >&2
+        exit 1
+      fi
+    '' + (if solidRuntime == "development" then ''
+      if ! grep -RqF "$solidDevMarker" "$out/assets"; then
+        echo "${label}: no asset carries Solid's development runtime ('$solidDevMarker') — the solid-dev build fell back to production." >&2
+        exit 1
+      fi
+      if ! grep -RqF '${solidObserveGlobal}' "$out/assets"; then
+        echo "${label}: no asset writes '${solidObserveGlobal}' — the dev lane's diagnostics channel is never handed to the page (packages/client/src/solidDiagnosticsExpose.ts)." >&2
+        exit 1
+      fi
+      if ! grep -RqF "$attributionMarker" "$out/assets"; then
+        echo "${label}: no asset carries Solid's attribution engine ('$attributionMarker') — the solid-dev build never calls attribution.enable(), so 19 of Solid's codes cannot be raised on any e2e path (packages/client/src/solidDiagnosticsExpose.ts)." >&2
+        exit 1
+      fi
+    '' else ''
+      if [ -e "$out/solid-dev.json" ]; then
+        echo "${label}: the Solid-diagnostics manifest reached the production dist — the e2e harness would turn its console check on against a production server." >&2
+        exit 1
+      fi
+      if devMatches=$(grep -RlF "$solidDevMarker" "$out/assets"); then
+        echo "${label}: Solid's development runtime ('$solidDevMarker') reached the production bundle." >&2
+        echo "$devMatches" >&2
+        exit 1
+      else
+        grepStatus=$?
+        if [ "$grepStatus" -ne 1 ]; then
+          echo "${label}: failed to inspect hashed assets for '$solidDevMarker'." >&2
+          exit "$grepStatus"
+        fi
+      fi
+      if observeMatches=$(grep -RlF '${solidObserveGlobal}' "$out/assets"); then
+        echo "${label}: '${solidObserveGlobal}' reached the production bundle — the diagnostics-channel handover must be dropped with its build-time branch." >&2
+        echo "$observeMatches" >&2
+        exit 1
+      else
+        grepStatus=$?
+        if [ "$grepStatus" -ne 1 ]; then
+          echo "${label}: failed to inspect hashed assets for '${solidObserveGlobal}'." >&2
+          exit "$grepStatus"
+        fi
+      fi
+      if attributionMatches=$(grep -RlF "$attributionMarker" "$out/assets"); then
+        echo "${label}: Solid's DEVELOPMENT attribution engine ('$attributionMarker' is one of its code strings; the production twin carries none) reached the production bundle — the shipped client must resolve solid-js/attribution to the inert tier." >&2
+        echo "$attributionMatches" >&2
+        exit 1
+      else
+        grepStatus=$?
+        if [ "$grepStatus" -ne 1 ]; then
+          echo "${label}: failed to inspect hashed assets for '$attributionMarker'." >&2
+          exit "$grepStatus"
+        fi
+      fi
+      if enableMatches=$(grep -RlF "$attributionEnableMarker" "$out/assets"); then
+        echo "${label}: solidDiagnosticsExpose.ts's attribution.enable() options ('$attributionEnableMarker') reached the production bundle — the engine would be installed in a shipped client, doing its per-write bookkeeping on every interaction and running the judged checks in real users' sessions." >&2
+        echo "$enableMatches" >&2
+        exit 1
+      else
+        grepStatus=$?
+        if [ "$grepStatus" -ne 1 ]; then
+          echo "${label}: failed to inspect hashed assets for '$attributionEnableMarker'." >&2
+          exit "$grepStatus"
+        fi
+      fi
+    '') + ''
+      sed -i 's/${koluCommitPlaceholder}/${commitHash}/g' "$shell"
+    '');
+
+  koluClientDist = mkClientDist {
+    name = "kolu-client-dist";
+    label = "koluClientDist";
+    build = "${kolu}/packages/client/dist";
+    solidRuntime = "production";
+  };
+
+  koluClientSolidDevDist = mkClientDist {
+    name = "kolu-client-solid-dev-dist";
+    label = "koluClientSolidDevDist";
+    build = koluClientSolidDevBuild;
+    solidRuntime = "development";
+  };
 
   # The opt-in heap-capture --run hook, defined ONCE for every kolu-family
   # wrapper (koluBin + kaval) — the Nix half of the same capability `@kolu/heap-
@@ -583,9 +1066,20 @@ let
       export NODE_OPTIONS="--heapsnapshot-near-heap-limit=3 --heapsnapshot-signal=SIGUSR2 ''${NODE_OPTIONS:-}"
     fi'';
 
+  # kolu's pinned `nix`, appended to PATH — never prepended. Nix's CLI computes a
+  # content-addressed rewrite's hash and the daemon it writes to re-verifies it,
+  # and Nix 2.35 changed that hash for a self-referencing path: a CLI and a
+  # daemon on opposite sides of 2.35 refuse each other (#2368). The host that
+  # provides the daemon provides the client, so the host's own `nix` comes
+  # first; this pin only fills in for a service PATH with no `nix` at all
+  # (launchd, a non-NixOS systemd unit). `deliverClosure` checks the versions
+  # that remain either way.
+  hostNixFirstArg = "--suffix PATH : ${pkgs.lib.makeBinPath [ pkgs.nix ]}";
+
   # Base wrapper: single-process Node + tsx loader, env vars, and PATH. The
   # loader form lets SIGTERM reach the server directly so its graceful shutdown
-  # exits zero; tsx's CLI parent otherwise exits 143 before the child completes.
+  # exits zero; the CLI parent of the tsx this is built from (older than tsx
+  # 4.23.4, privatenumber/tsx#827) exits 143 before the child completes.
   # Does NOT set KOLU_STATE_DIR —
   # callers must provide it (state.ts crashes with a clear error if missing).
   # Tests use this directly so a missing KOLU_STATE_DIR crashes immediately
@@ -595,7 +1089,24 @@ let
   # currency nudge; the padi pair lets the binder compare the exact daemon it
   # would spawn (#1670) while preserving readBakedIdentity's both-or-neither
   # invariant. Both equal the identities baked into their corresponding bins.
-  koluBin = pkgs.runCommand "kolu-bin"
+  #
+  # KOLU_ACP_AGENT is NOT baked here, though this is the binary that spawns the
+  # adapter — see `mkKoluWrapper`, which bakes it only on the LOCAL arm. This
+  # derivation is shared: `koluRemote` wraps it too, and `koluRemote` is a
+  # member of `padi-agent`, the closure every remote host is provisioned with.
+  # A reference here therefore shipped the Conductor's agent — the ACP adapter
+  # and agent-distro's `claude` — to every remote, and to every adoption VM,
+  # whose 1 GB guests then OOMed and whose offline provisioning timed out
+  # shipping a closure that had no business being that large. The Conductor
+  # runs in kolu-server, on the machine a person is looking at; a remote host
+  # hosts no conversation.
+  #
+  # `clientDist` is the client it serves: `koluClientDist` for `koluBin`, and
+  # the dev-mode `koluClientSolidDevDist` for `koluBinSolidDev`, the server the
+  # Solid-diagnostics e2e lane runs (`ci::e2e`). Nothing else differs
+  # — which is why `name` is an argument too: two wrappers sharing one store
+  # path name left a lane log unable to say which binary it booted.
+  mkKoluBin = { name, clientDist }: pkgs.runCommand name
     {
       nativeBuildInputs = [ pkgs.makeWrapper ];
       meta.mainProgram = "kolu";
@@ -604,8 +1115,8 @@ let
     makeWrapper ${runtimeNode}/bin/node $out/bin/kolu \
       --add-flags "--import ${runtimeTsxLoader}" \
       --add-flags "${kolu}/packages/kolu-cli/src/main.ts" \
-      --set KOLU_CLIENT_DIST "${koluClientDist}" \
-      --set KOLU_GH_BIN "${koluEnv.KOLU_GH_BIN}" \
+      --set KOLU_CLIENT_DIST "${clientDist}" \
+      --set-default KOLU_GH_BIN "${koluEnv.KOLU_GH_BIN}" \
       ${osfactsBakeArg} \
       ${snapshotFontsBakeArg} \
       --set KOLU_COMMIT_HASH "${commitHash}" \
@@ -614,9 +1125,15 @@ let
       --set KOLU_PADI_BIN "${padi}/bin/padi" \
       ${padiIdentity.bakeArgs} \
       ${agentFlakeRefBakeArg} \
-      --prefix PATH : ${pkgs.lib.makeBinPath [ runtimeNode pkgs.gitMinimal pkgs.gh pkgs.openssh pkgs.nix ]} \
+      --prefix PATH : ${pkgs.lib.makeBinPath [ runtimeNode pkgs.gitMinimal pkgs.gh pkgs.openssh ]} \
+      ${hostNixFirstArg} \
       --run ${pkgs.lib.escapeShellArg (diagRunHook "")}
   '';
+  koluBin = mkKoluBin { name = "kolu-bin"; clientDist = koluClientDist; };
+  koluBinSolidDev = mkKoluBin {
+    name = "kolu-bin-solid-dev";
+    clientDist = koluClientSolidDevDist;
+  };
 
   # One shell snippet both production wrappers use for KOLU_PADI_STATE_DIR
   # (juspay/kolu#1334): code never silently defaults the state-root; wrappers
@@ -667,9 +1184,19 @@ let
   # proof below pins both halves.
   #
   # `floor` — whether this wrapper also bakes the agents' local floor (every
-  # profile, ~2 GB) and the delivery kolu-server runs. The wrapper a user runs
-  # (`default`) does; the `kolu` CLI that rides `padi-agent` onto a REMOTE host
-  # must not — kolu-server delivers every host's agents.
+  # profile, ~2 GB), the delivery kolu-server runs, AND the Conductor's ACP
+  # adapter. The wrapper a user runs (`default`) does; the `kolu` CLI that
+  # rides `padi-agent` onto a REMOTE host must not — kolu-server delivers every
+  # host's agents, and hosts the one conversation itself.
+  #
+  # KOLU_ACP_AGENT is `--set-default`, NOT `--set`, and the difference is a
+  # test lane that silently tests nothing: the e2e harness points it at a
+  # scripted fixture adapter (`packages/tests/support/hooks.ts`) and the e2e
+  # lane runs this very wrapper (`justfile`), so a `--set` overwrote the fixture
+  # and drove the real pinned adapter against a real `claude` — green or red
+  # for reasons the fixture never stated. `--set-default` keeps the bake as the
+  # value nothing else supplies, which is every production path: nobody exports
+  # this name.
   mkKoluWrapper = { floor }: pkgs.runCommand "kolu"
     {
       nativeBuildInputs = [ pkgs.makeWrapper pkgs.jq ];
@@ -679,7 +1206,7 @@ let
       ''
         mkdir -p $out/bin
         makeWrapper ${koluBin}/bin/kolu $out/bin/kolu \
-          --set KOLU_AGENT_TOOLS_PATH "$out/bin:${koluAgentTools}/bin" \
+          --set KOLU_AGENT_TOOLS_PATH "$out/bin:${koluAgentTools}/bin" ${pkgs.lib.optionalString floor ''--set-default KOLU_ACP_AGENT "${koluEnv.KOLU_ACP_AGENT}"''} \
           ${agentDistro.bakeArgs { inherit floor; }} \
           --run 'export KOLU_STATE_DIR="''${KOLU_STATE_DIR:-''${XDG_CONFIG_HOME:-$HOME/.config}/kolu}"; ${exportPadiStateDirRun}'
 
@@ -774,11 +1301,12 @@ let
   # runnable program the daemon flip (B2) will spawn.
   #
   # Launched as `node --import <tsx loader> bin.ts`, NOT `tsx bin.ts`: tsx's CLI
-  # forks a child, and that fork does NOT relay SIGTERM to the daemon's
-  # `waitForShutdown` — the daemon gets killed (143) and LEAKS its socket + gate
-  # instead of releasing them. The single-process loader form delivers the signal
-  # to the daemon directly, so SIGTERM teardown works (proven by socketDaemon.test's
-  # "shipped tsx-CLI wrapper" guard, which spawns BOTH shapes and pins the diff).
+  # forks a child, and in the tsx this is built from (older than tsx 4.23.4,
+  # privatenumber/tsx#827) that fork does not let the daemon's `waitForShutdown`
+  # finish — the daemon gets killed (143) and LEAKS its socket + gate. The
+  # single-process loader form delivers the signal to the daemon directly, so
+  # SIGTERM teardown works whatever the CLI does (socketDaemon.test's "SIGTERM
+  # teardown exits 0" case runs this shape).
   kaval = pkgs.runCommand "kaval"
     {
       nativeBuildInputs = [ pkgs.makeWrapper ];
@@ -838,6 +1366,16 @@ let
   # KOLU_PADI_STATE_DIR: see exportPadiStateDirRun. This wrapper (the binary
   # kolu ships and remotes provision) supplies the production path so remote
   # `padi --stdio` needs no `--state-root` on the argv.
+  #
+  # NO CONDUCTOR BAKE HERE, and that absence is the change: padi no longer
+  # hosts a conversation. kolu-server does, once, for every host — so the ACP
+  # adapter (KOLU_ACP_AGENT) is baked onto `koluBin` instead, and the `kolu`
+  # whose `mcp` face a session was handed (KOLU_MCP_BIN, with its own
+  # cycle-avoiding `koluMcpBin` wrapper) is gone entirely: the fleet face is
+  # served in-process by kolu-server over loopback HTTP, so there is no second
+  # binary to name. The visible consequence is in the CLOSURE — the adapter
+  # left padi's, so a remote host `nix copy` no longer ships it. A remote padi
+  # serves its own terminals and nothing else.
   padi = pkgs.runCommand "padi"
     {
       nativeBuildInputs = [ pkgs.makeWrapper ];
@@ -850,7 +1388,7 @@ let
       ${padiIdentity.bakeArgs} \
       --set KOLU_KAVAL_BIN "${kaval}/bin/kaval" \
       ${kavalIdentity.bakeArgs} \
-      --set KOLU_GH_BIN "${koluEnv.KOLU_GH_BIN}" \
+      --set-default KOLU_GH_BIN "${koluEnv.KOLU_GH_BIN}" \
       ${osfactsBakeArg} \
       ${snapshotFontsBakeArg} \
       --prefix PATH : ${pkgs.lib.makeBinPath [ runtimeNode pkgs.gitMinimal pkgs.gh ]} \
@@ -867,8 +1405,9 @@ let
   # `SURFACE_AGENT_FLAKE_REF` inherited from the caller silently override the source
   # of truth and make the wrapper provision the WRONG agent,
   # which is exactly the override-knob the repo's fail-fast rule forbids. openssh
-  # + nix are on PATH for the provision (resolveHostNix's ssh probe +
-  # provisionAgent's Nix remote-store build / `nix-store` probe and pin).
+  # is on PATH, and a `nix` behind the host's own (`hostNixFirstArg`), for the
+  # provision (resolveHostNix's ssh probe + provisionAgent's Nix remote-store
+  # build / `nix-store` probe and pin).
   mkAgentTuiWrapper = { name, entry }:
     pkgs.runCommand name
       {
@@ -879,7 +1418,8 @@ let
       makeWrapper ${runtimeTsx}/bin/tsx $out/bin/${name} \
         --add-flags "${kolu}/${entry}" \
         ${agentFlakeRefBakeArg} \
-        --prefix PATH : ${pkgs.lib.makeBinPath [ runtimeNode pkgs.openssh pkgs.nix ]}
+        --prefix PATH : ${pkgs.lib.makeBinPath [ runtimeNode pkgs.openssh ]} \
+        ${hostNixFirstArg}
     '';
 
   # kaval-tui (R-4 Phase 1): the terminal-side CLI that dials a running kaval's
@@ -1079,6 +1619,30 @@ let
         fi
       done
 
+      # ── NO CONDUCTOR OUT HERE ─────────────────────────────────────────────
+      # The ACP adapter must not ride this closure. kolu-server hosts the one
+      # conversation, on the machine a person is looking at; a remote host
+      # hosts none, so an adapter reference here is pure freight — and it was
+      # not cheap freight. Baked on the SHARED `koluBin` (which `koluRemote`
+      # wraps), it put the adapter and agent-distro's `claude` into every
+      # closure a host is provisioned with: the adoption VMs then OOMed their
+      # 1 GB guests and `offline-provision` timed out shipping it.
+      #
+      # Asserted on the COMPOSED env — the same sourcing the proofs above use —
+      # because a bake is exactly how it got here, and on the wrapper text too,
+      # so a reference that is not an env var is caught as well.
+      if [ -n "''${KOLU_ACP_AGENT:-}" ]; then
+        echo "FAIL: padi-agent's composed env bakes KOLU_ACP_AGENT=$KOLU_ACP_AGENT" >&2
+        echo "— the Conductor's ACP adapter is being shipped to every remote host." >&2
+        echo "Bake it on the LOCAL wrapper only (mkKoluWrapper's \`floor\` arm)." >&2
+        exit 1
+      fi
+      if grep -l KOLU_ACP_AGENT $out/bin/* 2>/dev/null | grep -q .; then
+        echo "FAIL: a wrapper in padi-agent names KOLU_ACP_AGENT:" >&2
+        grep -l KOLU_ACP_AGENT $out/bin/* >&2
+        exit 1
+      fi
+
       # The agent-distro bake a remote padi resolves — and, by design, NO floor.
       ${agentDistro.proof { floor = false; }}
     '';
@@ -1094,7 +1658,56 @@ let
 in
 {
   inherit agentFlakeSrc agentFlakeEnv default koluBin kaval kaval-tui kolu-rpc padi padi-agent padi-tui koluEnv pnpmDeps typecheck osfacts;
+  # The server the Solid-diagnostics e2e lane runs: `koluBin` serving the
+  # dev-mode client. A test artifact, so `flake.nix` keeps it out of
+  # `packages` (it is `legacyPackages.koluBin-solid-dev`).
+  inherit koluBinSolidDev;
+  # The built workspace tree and the two dependency derivations it is composed
+  # out of, exposed so CI builds them and the run's push lands them in the
+  # cache. That push is the point of the split: `kolu-deps` and
+  # `kolu-runtime-deps` are keyed on the lockfile, so they are sent once and
+  # every later commit substitutes them instead of re-sending node_modules.
+  inherit kolu;
+  kolu-deps = koluDeps;
+  kolu-runtime-deps = koluRuntimeDeps;
   # The local floor of coding agents, exposed so CI builds it and nix-cache.yml
   # pushes it (a `nix run` user then substitutes it rather than compiling).
   agent-distro-bundle = agentDistro.bundle;
+  # THE SKEW FIXTURE, and what names the published package — both read by CI
+  # lanes only (`ci::agent-models`, `ci::agent-published`), which is why
+  # `flake.nix` keeps them out of `packages` rather than letting
+  # `ci/flake-build` build and push them with the rest.
+  #
+  # `agent-distro-pre-models` is upstream's package one commit BEFORE
+  # juspay/agent-distro#163 (its own npins pin), built by the same
+  # `packages/agent-distro/package.nix` the floor is — a REAL older package, so
+  # padi's "the agents here are older than this kolu needs" refusal is proven
+  # against the thing it is about rather than a script that imitates it.
+  #
+  # `agent-distro-delivery` is the index/cache/schedule kolu-server delivers
+  # from (`packages/agent-distro/default.nix`'s `delivery`, already baked onto
+  # the floor wrapper), exposed so the published-package check reads upstream's
+  # index through the same values the binder does.
+  agent-distro-pre-models = import ./packages/agent-distro/package.nix {
+    inherit pkgs;
+    src = sources.agent-distro-pre-models;
+  };
+  agent-distro-delivery = agentDistro.delivery;
+  # THE TWO KINDS OF HOST the published-package check asks as, keyed by the
+  # form each is sent (`@kolu/surface-remote`'s `closureRoute`): a Nix on the
+  # publisher's line takes the content-addressed rewrite, and a Nix past it
+  # takes the signed package. From this pin's nixpkgs, so the lane tests both
+  # forms whatever Nix the CI machine itself runs.
+  agent-published-nix = pkgs.linkFarm "agent-published-nix" [
+    { name = "content-addressed"; path = pkgs.nixVersions.nix_2_34; }
+    { name = "signed"; path = pkgs.nixVersions.nix_2_35; }
+  ];
+  # Claude Code's ACP adapter (nix/packages/acp-adapter.nix), exposed so CI
+  # builds it and the cache carries it: it is a fixed-output npm fetch plus two
+  # patches, and a host that had to realise it from scratch would need the
+  # network padi's whole arrangement exists to avoid. This is the BARE adapter,
+  # which carries no Claude Code; the pair kolu-server runs is
+  # `kolu-conductor-agent`, which the wrapper a person runs (`default`) bakes
+  # and the cache carries with it.
+  acp-adapter = pkgs.kolu-acp-adapter;
 }

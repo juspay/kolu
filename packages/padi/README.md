@@ -112,11 +112,14 @@ The package graduated to a **process**: `package = process = restart-hash`.
   `padiSurface` (sibling key `control`), so a binder reaches it even when
   `padiSurface` is version-skewed. It never versions.
 
-The **stage-1 acceptance gate** is `./dial.test.ts`: a real spawned padi at a
+The **stage-1 acceptance gate** is the dial suite, four files over one shared
+`./dial.testlib.ts`. `./dial.test.ts`: a real spawned padi at a
 private state-root, dialed over its socket, handshakes the control core and
 round-trips a terminal through its own kaval — and two padis at distinct
-state-roots stay isolated. *(kolu-server binds this process in stage 2 — the
-cutover.)*
+state-roots stay isolated. `./dial.kavalComatose.test.ts`,
+`./dial.kavalAnswersLate.test.ts` and `./dial.kavalSilent.test.ts` hold the
+same suite's four cases that wait out a real kaval deadline.
+*(kolu-server binds this process in stage 2 — the cutover.)*
 
 Padi also reads its kaval's build identity through that same frozen control
 fragment, before touching the versioned pty-host surface. A surviving kaval
@@ -131,13 +134,20 @@ peer either speaks first in a framing nothing here can decode or waits forever
 for a hello nobody sends any more. The supervisor names that third fact
 (`unspeakable-protocol`) at the transport instead of guessing a version, and acts
 on it only after corroborating that it owns the gate at this rendezvous and has
-verified the pid the gate names. The dispositions differ by daemon: a pre-epoch
+verified the pid the gate names. Silence for the whole bound is treated the same
+whichever daemon it comes from: a daemon of this epoch whose event loop has
+stalled is silent too, so the bound bounds the wait rather than proving an age.
+The dispositions differ by daemon: a pre-epoch
 **kaval** is recycled (it cannot drain), a pre-epoch **padi** is **taken over** —
 stopped by signal, the in-process shutdown a drain verb would have asked for, and
 replaced by a daemon of this epoch that seeds from the same state-root on disk. A
 socket squatter that is not provably ours still takes the untouched
 foreign/probe-failed path, so nothing here puts a signal near a process padi
-hasn't proven is its own.
+hasn't proven is its own. A squatter on kaval's socket that accepts and then
+says nothing at all is refused after three recovery passes, each ending at
+the 30 s control-core hello deadline: about 90 s. (Before kolu#2352 the link's
+5–10 s keep-alive ended each pass first, about 30 s in all. The keep-alive is
+now a 60 s backstop, so the hello deadline decides.)
 
 ## W3.1 — the remote binding: padiSurface over ssh
 
@@ -153,6 +163,12 @@ remote host — reusing the local arm's seam, not a parallel one:
   its kaval + PTYs outlive the ssh link (detach → reattach). `./dial.test.ts` gains
   a stdio-front block proving the control-core handshake + terminal round-trip over
   the byte relay, minus ssh.
+- **Forwarded ssh-agent** (juspay/kolu#2313). The front repoints
+  `<padi runtime home>/ssh-auth.sock` at its link's live agent socket before
+  converging, and the spawn path stamps that LINK into every terminal, so a
+  reconnect heals open shells too; the daemon is re-exec'd with `SSH_AUTH_SOCK`
+  **scrubbed** (`./daemonBoot/detachedDaemon.ts`, the one path both re-exec sites
+  take). See `./stdioBridge.ts`'s module header for the rationale.
 - **The binding** (`packages/server/src/padi/remotePadiBinding.ts`). The knob
   **`KOLU_PADI_HOST=<ssh host>`** — OFF by default, no UI (the picker is W3.2) —
   branches kolu-server onto a Surface Remote `makeSession` +
@@ -173,7 +189,8 @@ remote host — reusing the local arm's seam, not a parallel one:
   `publish-closures` job): the host pulls the content-addressed padi from the
   cache itself, so a Linux host on Nix 2.17–2.34 needs no `trusted-users` and no
   cache key. Any other build (a dev checkout, an unpublished rev) takes the
-  sender's own route: rewrite, ship, or build on the host. A deploy of the home-manager module carries
+  sender's own route: rewrite (only when the sender's Nix and the host's are on
+  the same side of Nix 2.35), ship, or build on the host. A deploy of the home-manager module carries
   and GC-roots that closure in the generation itself
   (**`services.kolu.agentPackages`**, required with no default — the set is read
   from `nix/agent-packages.json`, never hand-listed), so the first remote dial
@@ -251,7 +268,7 @@ handful of habits that paid for nothing; each is now a rule rather than a tuning
   the fork before it.
 - **One `/proc` read per foreground sample, and no re-parse of an unmoved file.**
   `AgentTerminalState.readProcessSnapshot()` is the host's single read, memoised
-  against the sample's identity in `AgentEngineState` and shared by all seven
+  against the sample's identity in `AgentEngineState` and shared by all eight
   adapters; claude-code's session file and omp's breadcrumb ride `kolu-io`'s
   `stampedCache`, keyed on `(mtimeMs, size)`.
 - **Focus is not a dirty source.** `setActiveTerminalId` pulses no
@@ -278,6 +295,95 @@ handful of habits that paid for nothing; each is now a rule rather than a tuning
   so the Code tab's focus-driven re-key is an attach where it used to tear down
   and rebuild four inotify watchers, 120 of each per 5 minutes.
 
+## A branch, asked of git — `branchPr.ts` and `branchCheckout.ts`
+
+Two stream members answer about a branch with no terminal in the picture,
+because a piece of work is a branch and must be read after its terminals
+close. `pullRequest` (`src/branchPr.ts`) rides the per-terminal PR sensor's
+own watcher; its input is `{ repoPath, ask }`, where `ask` is a branch —
+asked from the folder git says it is checked out in, so the forge's own tool
+maps the local branch to its remote counterpart — or one pull request by
+number, for a subscriber that already holds one. A branch checked out nowhere
+answers `pending`: there is no folder to ask from. A resolved reading says
+when the pull request closed (`closedAt`), which is what a work reads to know
+whether it was open during that work. `branchCheckout` (`src/branchCheckout.ts`)
+is kolu-git's `subscribeBranchCheckout`: the repository's root and where the
+branch is checked out, re-read when HEAD moves in any checkout, a worktree is
+cut or removed, or the path becomes a repository. An answer git could not give
+leaves every watcher in place, and git is asked again every few seconds
+until it answers. Neither keeps state of its own.
+
+## A merged work's worktree, retired carefully — `git.worktreeRetire`
+
+`git.worktreeRetire` (`{ repoPath, branch, pushed, savedFrom }` →
+`removed | kept | absent`) is the one action a work's machine learns for a
+folder that is about to go. It is **kolu's own step**, never an agent's: the
+MCP face denies it (`packages/kolu-mcp/src/expose.ts`). It composes, in this
+order:
+
+1. `kolu-git`'s `worktreeCheck` — git says where the branch is checked out
+   now, and whether that folder is the main checkout, has changes, or has
+   commits the remotes do not. Every git child has exited when it answers.
+2. The folder kolu saved the work's files from (`savedFrom`) is a GUARD: when
+   git's answer is any other folder, the answer is `kept: folder-moved` and
+   nothing is removed.
+3. The terminal records THIS host holds whose `cwd` — by real path — is the
+   folder or below it
+   — all three arms (`active`, `sleeping`, `parked`), so an asleep terminal
+   keeps the folder it will come back to.
+4. `kolu-io`'s `readProcessesInside` — one host-wide `osfacts` cwd read,
+   identical on Linux and Mac. Unknown is `kept: processes-unknown` with the
+   read's words; a program inside is `kept: processes`.
+5. `worktreeRetire` — plain `git worktree remove` (never forced) and then the
+   branch by compare-and-delete at the checked sha.
+
+Every answer is a value on the procedure's output; the only failures are
+defects (git unable to answer at all), which kolu-server records as "the
+machine did not answer" and asks about again later.
+
+## Diagnostics — `diagnostics.read`, padi says why it is slow
+
+One read-only, input-less procedure, `diagnostics.read` (#2387), answers what
+padi has been doing for the last minute. It is reachable as `kolu surface
+diagnostics_read`, as the `diagnostics_read` MCP tool on `kolu mcp`, and in the
+browser's **Debug → Diagnostic info** dialog. A procedure rather than a cell:
+it costs nothing until somebody asks. The instruments are always on, with no
+flag and no environment switch.
+
+| Section | Measured by | Lives in |
+| --- | --- | --- |
+| `children` | the child meter, wrapped around Node's `ChildProcess.prototype.spawn` (every async child, whether `child_process`, `simple-git` or `osfacts-client` started it) plus `meterSyncChild` at the three `execFileSync` sites | `kolu-io` `child-meter.ts`, installed once in `runPadiDaemon` |
+| `stalls` | one `monitorEventLoopDelay` histogram, reset every minute; the last full minute and the minute in progress, net of the sampling resolution | `src/diagnostics/stalls.ts` |
+| `watchers` | the dir+filename registry (`kolu-io`) and the working-tree registry (`kolu-git`), each row naming who asked — labels spelled once, in `src/diagnostics/askers.ts` | `src/diagnostics/index.ts` |
+| `kernelWatches` | `/proc/self/fdinfo` inotify lines, counted as a stream when asked (Linux only; unmeasured elsewhere) | `src/diagnostics/kernelWatches.ts` |
+| `memory` | `process.memoryUsage()` | `src/diagnostics/index.ts` |
+| `calls` | one wrapper over the whole procedure table, each call in a child-meter scope with its own tally | `src/diagnostics/calls.ts` |
+
+- **Always-on cost.** One spawn-seam record per child, dropped after 60 s; one
+  event-loop histogram; one sample per procedure call, dropped after 60 s. The
+  kernel count and the row assembly run only on a read.
+- **A slow call logs once.** A call slower than 500 ms writes one `warn` line,
+  `padi: slow call`, with the procedure, its total, its time in children and
+  its child count (the last two absent when its children are not attributed).
+  Faster calls are only in the table, so the 30 MB log is not flooded during
+  an incident.
+- **`handle()` captures the call scope.** Its body runs later, on the fiber, so
+  it goes through `callScoped` (`src/diagnostics/calls.ts`), which snapshots
+  the async context when the handler is built, runs the body in it, and marks
+  the Effect attributable — one act, so a mark without the capture cannot be
+  written. A body that is an Effect program (`lifecycle.recycleKaval`,
+  `agentDistro.models`, through `handleEffect`; `preview.read`) is timed, and
+  its child time is reported unmeasured with the reason, never zero.
+- **`gh` says why it ran.** anyforge's watcher names each resolve `context`,
+  `poll` or `refresh`, and `dispatchingForgeAdapter` runs it in a scope carrying
+  that cause, so the `gh pr view` row counts its causes.
+- **Nothing is zero for unknown.** Every number that cannot be measured is a
+  `{kind: "unmeasured", reason}`; the directory count of a working-tree row
+  and of a remote-refs row is one, because parcel reports none and counting
+  would walk the tree again.
+- **`buildPadiSurfaceDeps` requires the handle.** `daemonMain` starts it with the
+  surfaces and disposes it with them; there is no optional stand-in.
+
 ## The export map
 
 - **The CONTRACT is [`@kolu/padi-client`](../padi-client)** — `padiSurface`
@@ -298,8 +404,9 @@ handful of habits that paid for nothing; each is now a rule rather than a tuning
   block-on-a-terminal-condition engine every face rides. It takes the condition
   as data (`idle` · `match` · `agent`) plus two orthogonal modifiers: a
   `settledMs` **conjunct** (met only once output has also been quiet that long,
-  with a condition that stops holding re-entering the wait) and a `captureScreen`
-  **stamp** (the met carries the terminal's rendered screen, read while the
+  with a condition that stops holding re-entering the wait) and a `screenTail`
+  **stamp** (the met carries the last N lines of the terminal's screen, read
+  with `screen.text { tail }` while the
   wait's own subscriptions are live and discarded-and-retaken if the met
   CANDIDATE moved under the read — narrower than "a byte arrived", which has no
   fixed point). They live here rather than in a driving
@@ -314,7 +421,7 @@ handful of habits that paid for nothing; each is now a rule rather than a tuning
   `settledMs`/`screenTail` options are forwarded *through* those two rather than
   around them, so each wire frame keeps exactly one owner
   ([kolu#2152](https://github.com/juspay/kolu/issues/2152)) —
-  `awaitOutputSettled` deliberately takes only the capture, since a second
+  `awaitOutputSettled` deliberately takes only the stamp, since a second
   quiescence window over an `idle` condition just means quiet-for-max. The
   `match:` form has no wrapper: `kolu wait` is its only consumer and calls the
   engine directly.
@@ -378,6 +485,89 @@ handful of habits that paid for nothing; each is now a rule rather than a tuning
   it) while "am I inside a kolu terminal" is a question only something inside one
   asks.
 
+## `screen.text { tail }` — the last N lines, cut daemon-side
+
+`screen.text` answers the rendered buffer as plain text: whole, an absolute
+`startLine`/`endLine` window, or `tail: N` — never a tail beside a line bound,
+which the decode refuses rather than picking one. `tail` is defined as
+`tailLines(whole, N)` (`@kolu/padi-client/screenTail`): the trailing run of
+blank rows (the empty viewport below the cursor) dropped first, then the last N.
+Every tail reader — `kolu snapshot --tail`, the MCP `screen_text { tail }`, and
+the wait kit's `screenTail` stamp — asks for it this way, so a long scrollback
+is no longer shipped to a face only to be thrown away.
+
+The cut has to be padi's, not kaval's: kaval's own `tail` extent counts buffer
+rows, blank viewport included, so forwarding N would hand a fresh shell's caller
+N blank lines. `src/screenTextTail.ts` reads a window wider than N rather than
+the scrollback; its header has the arithmetic.
+
+## The active-terminal gate — "no such terminal" vs "it is asleep"
+
+Every per-terminal read and write narrows to the LIVE arm of the registry
+through one function, `requireActiveTerminal`
+(`src/terminal-registry.ts`) — `screen.state`/`text`/`history`/`image`,
+`scratch.write`, `transcript.exportHtml`, and a `child-of` create's parent. It
+refuses with **two** declared errors, and the difference is the whole point:
+
+- `TerminalNotFound { id }` — nothing by that name. It exited, or this padi
+  never had it. A caller drops the id.
+- `TerminalNotActive { id, state }` — the terminal EXISTS and is in the roster;
+  it just has no live PTY, because it is `sleeping` (deliberately slept) or
+  `parked` (a reboot placeholder the restore card offers). A caller wakes it,
+  or skips it and says it is asleep. The `state` rides as data, read off the
+  same registry entry the gate just looked up, so no face has to parse prose.
+
+Until `padiSurface` 7.2 both answered `TerminalNotFound`, so a screen read of a
+terminal the user can see in their dock came back "Terminal <id> not found" —
+and every face repeated it: the MCP tools, `kolu snapshot`, the wait engine. An
+agent told a terminal does not exist drops it; one told it is asleep wakes it.
+
+The two STREAM members are the stated exception. `terminalAttach` /
+`terminalExit` have no error channel to declare either error on, and the
+client's attach loop ENDS on `TerminalNotFound` as its teardown verdict (any
+other failure is retried), so `requireAttachableTerminal` keeps answering
+not-found for a dormant id — a consumer with no error channel gets the verdict
+it can act on. `requireMutableTerminal` (the chrome setters) also keeps
+`TerminalNotFound` for a PARKED record: its refusal is "this record is an
+immutable restore placeholder", not "it is dormant" — a SLEEPING record passes
+it.
+
+## `terminalAttach` — one feed, and the re-sync that rides it
+
+padi relays kaval's attach stream to whoever is watching, and owns the one
+translation on it: kaval's `overflow` control frame becomes `TERMINAL_RESET` +
+a fresh snapshot on the SAME stream (`terminalEndpoint/reattachingDeltas.ts`),
+so a consumer never has to re-dial to get current. That lane used to fire only
+when a viewer was wedged. Since [kolu#2362](https://github.com/juspay/kolu/issues/2362)
+it is the **ordinary** path for two more things, both decided in kaval:
+
+- a viewer with more queued for it than a fresh snapshot would cost — the bound
+  is bytes, derived from the snapshot, so catching up never costs more than
+  starting over;
+- a **real resize** whose repaint turns out to cost more than a snapshot —
+  kaval withholds the redraw a size change provokes and then decides, so a
+  shell's hundred-byte repaint is simply delivered and an agent's
+  multi-megabyte reprint becomes one re-sync instead.
+
+Those two lanes changed no wire shape: no new frame kind, no contract bump, and
+an older peer on either side behaves exactly as it did. What changed is how
+often this lane fires and why — which matters here because padi is where the
+reset and the snapshot are spliced onto one stream, and a consumer that
+mishandled a mid-stream snapshot would now meet one far more often.
+
+A third frame rides the same feed, and padi's whole job with it is **order**.
+kaval publishes `resized` at the point in the byte stream where its mirror
+changed size (kaval contract 9.0), and a viewer resizes its own terminal AT that
+frame — so a frame that overtakes the bytes around it, or arrives late, lays the
+wrong output out at the wrong size, which is the defect the frame exists to
+remove. padi therefore relays it in order on EVERY path a delta can take: the
+plain relay, and the overflow re-attach, where it follows the reset and its
+fresh snapshot rather than racing them. `padiSurface` carries it from 7.5 —
+additive, a MINOR, because padi drains rather than killing its PTYs, so a
+widened emitted union costs a surviving daemon nothing but a drain. A snapshot's
+`grid` is required there too, so a consumer adopts the size a screen was laid
+out at before it paints it.
+
 ## `screen.image` — padi is where the picture gets made
 
 Beside `screen.text` (characters) padi serves `screen.image`: the terminal
@@ -403,6 +593,87 @@ the same picture by construction. The fonts come from the Nix closure
 (`KOLU_SNAPSHOT_FONTS_DIR`) and are **required**: a missing font dir fails the
 call, because a screenshot in a substitute font would look plausible and be
 wrong. CJK and emoji are outside that font set and render as tofu.
+
+## Agent presence — an agent is here before it has a session
+
+padi owns the fact that an agent is IN a terminal, and it is a process fact: a
+foreground program the agent registry's own `cli` match recognises gives the
+record an `agent` from that moment, for every kind (`terminalWorkspace/sensors.ts`,
+`publishPresence`). Until that agent's transcript can be read — most agents write
+none before their first prompt, omp none until its first reply is done — the
+value is a PRESENCE (`kolu-agents/vocab`'s `AgentPresenceSchema`), in one of
+three states, each something padi itself SAW of the current foreground process:
+`starting` while its screen is drawn, `fresh` once it has settled, `prompted`
+once a write padi forwarded to it SUBMITTED (one of the registry's submit keys —
+`kolu-agents`' `AGENT_SUBMIT_KEYS`, the last key of each agent's own say recipe —
+typed outside a paste, read by `@kolu/terminal-protocol`'s `createSubmitScanner`
+on every write the terminal's `PtyHostTerminalProxy` delivers). `prompted`
+buckets as `working`.
+Neither the settle nor the submit is a sensor of its own: the effective-finish
+quiet window (`activity/finishQuiet.ts`) keeps a second kind of episode for a
+`starting` or `prompted` agent on the same kaval output edges, and its
+quiet-crossing is routed back into that terminal's detector
+(`TerminalEndpoint.noteScreenSettled`), which publishes `fresh` — so a submit
+that started no turn (a slash command) settles back to `fresh`. The session's
+watcher refines the presence with its first real value; an agent that names its
+session before writing it (`AgentAdapter.presenceSessionId` — omp's breadcrumb,
+Claude's session file) carries that id meanwhile. A presence never replaces the
+same agent's own session-backed value (W12's keep-last), its restore target is
+`none` (nothing to resume), and the folds keep `starting`/`fresh` out of every
+attention list.
+
+## Program notifications — a bell from a terminal with no agent
+
+`activity/programNotifications.ts` holds a daemon-lifetime subscription to
+kaval's `programNotification` stream and keeps, per terminal, the latest bell or
+OSC 9 / 99 / 777 message in the `programNotifications` cell (`{ id, at,
+notification }[]`). Two decisions are made AT ARRIVAL and never again: a
+terminal whose record carries an agent is skipped (its agent's state already
+rings), and the kept record is stamped `at` with padi's clock, strictly
+increasing per terminal. Never derive "has no agent" over the kept records: an
+agent that exits later would surface an old record as new. A record is deleted
+the moment its terminal leaves the registry's active arm (closed, exited,
+killed, slept, parked, or given another PTY), which the registry's own doors
+announce (`onActiveTerminalLeft`), so a woken terminal starts empty. The client
+rings for an `at` it has not seen.
+The fleet gate below does not apply: the cell starts empty and only ever holds
+what arrived after padi started, so its serve-time frame says nothing false.
+
+## The fleet gate — attention only from what padi has looked at
+
+Every attention consumer (the `urgency` cell, `finishQuiet`, the settle events
+and the state watch below) is fed through one gate, `attention/fleetGate.ts`.
+The attention feed opens when **the boot has said adoption is finished and
+every survivor it announced has been read once**. A frame never opens it.
+
+- **The boot says adoption is finished.** `markRosterEstablished` runs once
+  the endpoint boot has adopted kaval's survivors and reconciled the saved
+  session (`daemonBoot/daemonMain.ts`), and again at the end of a kaval
+  recycle's restore (`ptyHost/restartLocal.ts`). Before that, and through a
+  recycle's drain, the registry is empty or half-built for padi's own reasons.
+- **Every announced survivor has been read once.** A redeploy adopts kaval's
+  terminals with no agent on them, and the sensors read each agent a moment
+  later. The adopt path names each survivor to the gate before registering
+  it; the terminal's sensor set reports when every agent detector has made
+  its first pass over a real foreground sample (an agent, a shell, or "cannot
+  tell" — a dead foreground tap counts as that). An agent whose question lives
+  only on its screen (a permission prompt over a `tool_use` transcript) is not
+  read until its first screen read has resolved, so it is asking from padi's
+  first settled frame. A survivor that goes away while awaited stops being
+  awaited.
+
+While the feed waits, the `urgency` cell carries `settled: false`. The
+roster's census ("who is here") waits for neither: it opens on the first
+non-empty frame, because the Conductor's watch reads "not listed" as "gone".
+
+Why no frame may open the feed: the boot registers the saved session in its
+saved order, and only a survivor is announced before it is registered. When
+the first saved terminal is asleep, its registration is a non-empty frame with
+nothing announced yet. Had that frame opened the feed, every survivor after it
+would count as a mid-session adoption and go unread — and `finishQuiet`'s
+"already idle when padi first looked is not news" would be spent on a frame
+with no agent in it, so every idle agent would arrive as a brand-new finish,
+ringing and marking unread on every page.
 
 ## Settle events — the standing subscriptions
 
@@ -442,6 +713,138 @@ A terminal LEAVING is an event too (`kind: "gone"`): a supervisor waiting on a
 worker that no longer exists must be told, not left waiting. A kaval recycle
 retires every active terminal id, so this is the signal that a lane's id is stale
 rather than merely quiet.
+
+## Restore — rendered from facts, never from PTY bytes
+
+**PTY output is a sensor. Nothing that executes may read a value whose
+provenance is PTY bytes.**
+
+That sentence is the load-bearing rule of the whole restore path. A shell's
+`OSC 633;E` command mark is attacker-controlled: anyone whose text the user
+displays (`cat` a file, curl, an ssh banner) can print it while the shell is
+idle. It used to be persisted as the terminal's launch line and typed into a
+fresh shell on wake, so `LD_PRELOAD=/x claude --settings '{…}'` in a log file
+became a command kolu executed. It never does now — the mark only re-samples the
+foreground and names a shim for the adapters.
+
+A program's **Program Status** report (OSC 7501) is PTY output too. kaval keeps
+each terminal's records and padi carries them on the `programStatus` sensor
+channel. Two readers, both pure and neither able to make kolu run anything:
+
+- the agent detectors — an adapter's `programStatus.apply` changes the state a
+  tile shows (the agent shown is `apply(latest watcher info, latest records)`,
+  re-derived when either changes — no clock). Six agents declare `anyagent`'s
+  shared `programStatusReading`; Antigravity keeps its own narrower rule;
+- the program sensor (`terminalWorkspace/programSensor.ts`) — the main record
+  of a program that is not an agent (its `app` is none of the names the agents
+  declare, `AGENT_STATUS_APPS`) becomes the record's `program`. The fold shows
+  it only while no agent is detected. Each entry into needs-you or finished
+  spends a token from the terminal's own bucket, on the notification limit's
+  rule (three back to back, one per ten seconds); over the limit the record
+  keeps the program as last admitted and the newest report goes through when
+  a token is earned. The
+  `recomputeUrgency` pass folds it into the lists and names those ids in the
+  urgency cell's `programs` (ids and states, never the words).
+
+What wake replays is the fold-derived **`restoreTarget`**, a structured value:
+
+```ts
+{ kind: "exact", agent: { kind, sessionId, resumeRef }, argv: string[] }
+  | { kind: "none" }
+```
+
+- `agent` is the OS-derived session identity the detection adapter matched
+  (session file + process, or the agent's per-tty breadcrumb).
+- `argv` is the live agent process's own arguments, read from the OS
+  (`readProcessSnapshot` — `/proc` on Linux, the baked `osfacts` binary's
+  `--argv` on macOS, which keeps tokens exact) and filtered through the agent
+  package's `stableFlags` allowlist. A path, a prompt, a loader, or a resume
+  marker is dropped; a `--model sonnet` survives. The filter runs again at
+  RENDER (`resumeFormFor` / `agentLaunchLine`), so a target written by an older
+  build with a wider allowlist cannot bypass today's. An UNREAD process (a
+  transient `/proc` error, a blind osfacts spawn) is not "no flags": the producer
+  carries the last observed flags forward for the same identity, so a read blip
+  cannot overwrite a good target with `argv: []`.
+- `none` is a bare shell: no live agent at sleep, or a terminal that quit one.
+
+`restoreTargetFor` builds that target from ONE agent observation (info + argv),
+the fold stores it on `TerminalState`, and `resumeFormFor` renders the line from
+it plus the agent's own registry entry (binary name and how it spells resume),
+gating the session ref against the agent's `idPattern`. The SAME renderer feeds the wake path, the session
+restore path, the restore card, and the recent-agents palette — so a displayed
+line and a typed line cannot drift, and neither can read captured text.
+
+Two consequences the docs state rather than hide: a shell-typed env prefix
+(`FOO=1 claude`) is no longer replayed (it is not in the process's arguments;
+kolu-authored `AI_PROFILE` still is), and a target saved before 1.3.0 resumes
+its conversation without its old flags once.
+
+An IMPORTED blob (`session.import`, a restored padi state backup) is foreign
+input: `stripImportedTargetArgv` keeps each target's identity and drops its
+argv. Those flags were never observed here, and a flag list is enough to inject
+behaviour even through the allowlist.
+
+padi restores BY ITSELF when it replaced the kaval the terminals were in:
+`restoreAfterOwnRestart` parks the saved actives and restores them, the
+restore a person would press on the card — in the same tick when what a new
+terminal gets here is already known (`newTerminalLayerSettled`: always on a
+padi built without the agent package, whose new terminals get no agents
+whatever the setting says; otherwise once kolu-server has pushed the Agents
+setting into this process and the host reads `off` or `ready` for it).
+Otherwise the restore is OWED and runs once, the moment that holds
+(`whenNewTerminalLayerSettles`): a boot runs before any push, and a terminal
+spawned then would get no agents while its agent's resume command is typed
+into it. A delivery that fails leaves the rows parked for the card, and so
+does a padi with the agent package that no kolu-server ever connects to: its
+terminals stay parked until someone restores them. A restore, import or
+forfeit drops the owed one. Three paths run it —
+every mid-session restart (`restartLocalDaemon`: the **Restart kaval** button
+and the supervision repair) and a boot whose converge replaced a running kaval
+(a skew it could not adopt, or the fail-closed recycle; `reconcileConverged`'s
+`NotAdoptedWhy`). A boot that found none running (a machine restart) parks for
+the restore card instead, and so does a link heal that ends on a fresh daemon —
+even one whose converge replaced the kaval: the heal has its own hooks
+(`healConvergeHooks`), whose not-adopted arm only parks, because its notice
+offers the restore card. After a restore the terminals stand in saved order,
+each split beside its parent.
+It never throws into its caller: a spawn that fails stays parked under its id,
+is logged at `error`, and the browser's notice offers **Restore** for it. There
+is no setting and no automatic retry.
+
+A restore flips each PARKED row to active IN PLACE: the fresh spawn overwrites
+the parked entry on its own registry slot, and a failed spawn puts the parked
+entry back the same way a failed wake puts back a sleeping one. So a restored
+terminal's id is on every roster padi publishes, and the `terminals` collection
+never hears it removed — a reader of the roster never sees it go.
+
+The import is also a WHOLESALE REPLACEMENT of the saved session, so it discards
+every parked restore row the blob does not name — the same order
+`forfeitSession` uses. A parked row whose blob is gone can never be restored,
+and a lingering one pins the autosave at `suppressed-parked`; the gate states
+that contradiction as a `log.error` naming the orphan ids rather than
+suppressing quietly. A parked row the blob DOES name keeps its slot: active in
+the blob, it flips in place; sleeping in the blob, the dormant seed replaces it
+in place (the one entry `seedSleepingTerminal` overwrites).
+
+The recent-agents MRU rides the same facts: a row is `{ kind, argv }`, recorded
+when an agent is **detected live**, and the palette renders it through the
+registry. Detect-only binaries (no session adapter, no resume policy) are not
+candidates. `trackRecentAgent` has exactly one production caller — the
+endpoint's live-agent arm — and `terminal-vocab`'s `restoreFence.test.ts` is the
+grep law that keeps it that way.
+
+The state migration (`1.3.0`) is the one place an old restore target is met: an on-disk
+`exact { command, agent }` becomes `exact { agent, argv: [] }`, `legacyMostRecent`
+becomes `none`, and the remembered `lastAgentCommand` plus the old MRU rows are
+dropped. The old `command` is **deleted, never parsed** — re-parsing it is the
+hole this closes.
+
+A saved terminal's last-known pull request meets its old shape at `1.6.0`: a
+resolved PR saved before the forge said whether it is a draft (`isDraft`)
+becomes `pending`, never a guessed `false`, and the PR sensor reads it again
+once the terminal runs. The same `backfillSavedSession` runs on every way a
+saved session comes in — the ladder, `session.import`, a backup restore, the
+legacy import and the browser's **Import session**.
 
 ## The agent-state watch — the other source
 
@@ -506,19 +909,27 @@ Agents setting's profiles, built, in its `AI_PROFILE`
 binding kolu-server reads the host's build of the package off agent-distro's
 published index (content-addressed for Linux, signed for a Mac) and has this
 host pull it from agent-distro's cache over ssh (`@kolu/surface-remote`'s
-`pullClosure`), locks and BUILDS each profile itself (agent-distro's
-`lib.mkProfile`, at the package's revision, for this host's system) and ships it
-here (`deliverClosure`), rooted — `packages/server/src/agentDelivery/` — and
-tells padi each step; padi records the set that landed. For its agents a host
-needs only the ssh login, `nix` on that login's PATH and outbound HTTPS to the
-cache — no flakes and no GitHub egress, for the agents or the profiles; a Linux
-host on Nix 2.17–2.34 needs no Nix settings (its paths are content-addressed);
-a Mac, or a Linux host on Nix 2.35+, must trust the login or the cache's key
-(`closureRoute`, for the package). A profile kolu built is staged by the host's
-system alone (`deliverClosure`): content-addressed to a Linux host, and to a
-Mac as built here — signed by no one, so a Mac takes it only when its Nix
-trusts the login. Two cells, one procedure (`padiSurface` 7.0) and one spawn
-layer carry it; the module is `src/agentDistro/`.
+`pullClosure`), locks each profile and has it BUILT for this host's system
+(agent-distro's `lib.mkProfile`, at the package's revision) — on the machine
+running kolu when that is a machine of this system, and by THIS host when it is
+another, since the commands a profile puts on PATH are built where they run —
+then roots it here (`deliverClosure`, which only pins a profile this host built
+itself) — `packages/server/src/agentDelivery/` — and tells padi each step; padi
+records the set that landed. For its agents a host needs only the ssh login,
+`nix` on that login's PATH and outbound HTTPS to the cache — no flakes and no
+GitHub egress, for the agents or the profiles. A host that BUILDS its own
+profile also realises its derivations — a plugin reader and its Node, two npm
+sources, and each listed command's `bin/` — from its own Nix's substituters,
+building what none of them serves. A Linux host on Nix 2.17–2.34 needs no Nix
+settings (its paths are content-addressed); a Mac, or a Linux host on Nix 2.35+,
+must trust the login or the cache's key (`closureRoute`, for the package). A profile built on the machine running kolu
+is staged by the host's system and the Nix versions involved
+(`deliverClosure`): content-addressed to a Linux host when kolu-server's `nix`,
+its store's Nix and the host's all handle the same form (the same side of Nix
+2.35), else as built here — signed by no one, so the host takes it only when
+its Nix trusts the login; to a Mac always as built. Two cells, two procedures
+(`padiSurface` 7.0, `models` since 7.6) and one spawn layer carry it; the module
+is `src/agentDistro/`.
 
 - **`agentDistro` (memory-only, `get`/`set`)** — the Agents setting
   (`{ enabled, profiles }`: the harnesses on or off, and the stack of profile
@@ -536,8 +947,9 @@ layer carry it; the module is `src/agentDistro/`.
   kolu-server has reported it is delivering it), `undelivered` (nothing serves
   and kolu-server has not said it is delivering — never read as a delivery
   under way), `error` (the delivery failed and nothing serves: its cause in
-  kolu-server's words, with Nix's own line; or a landed record this host cannot
-  hold, in padi's), `off`, or `unavailable` (an unbaked, from-source padi).
+  kolu-server's words on the first line, Nix's own output on the lines after
+  it — `@kolu/agent-distro/failure`; or a landed record this host cannot hold,
+  in padi's), `off`, or `unavailable` (an unbaked, from-source padi).
   Every other arm about a stack names it (`profiles`), so a reader drops one
   padi has not caught up from. A changed list therefore waits for its own set: no
   terminal starts without a profile the setting names.
@@ -550,6 +962,9 @@ layer carry it; the module is `src/agentDistro/`.
   upstream's own parser). Published at boot, at every delivery report, and when
   the setting changes; readable with agents off. A later delivery that fails
   shows here and in the logs, never as an `error` status while a set serves.
+  A failure's words (the last run's, or `error`'s when the files would not
+  read) are one string, stored and republished verbatim: its first line the
+  cause, any lines after it the evidence (`@kolu/agent-distro/failure`).
 - **`agentDistro.report` (procedure)** — the binding kolu-server's word on a
   delivery to THIS host (`AgentDistroDeliveryReport`, each naming the stack):
   `delivering`, `landed` (the package and the built profiles), or `failed`
@@ -569,6 +984,76 @@ layer carry it; the module is `src/agentDistro/`.
   never retries and never runs Nix for agents — kolu-server delivers again on
   upstream's schedule, on every bind, and on the user's check. Binder-only; not
   on the MCP face.
+- **`agentDistro.models` (procedure, `padiSurface` 7.6)** — which models a
+  harness offers on THIS host, for kolu's setup form and its answer check
+  (`src/agentDistro/models.ts`). padi runs the serving package's
+  `bin/agent-distro --models <harness>` (`@kolu/agent-distro/models`) in the
+  `cwd` it is given — the work's repository, whose own `plugin.json` composes
+  over the profiles — in THE ENVIRONMENT A NEW TERMINAL THERE ENDS UP WITH:
+  that terminal's own spawn (`composeSpawnInput`: the plugin dir,
+  `AI_PROFILE`, the toolchain), run once as `<shell> -i -c` so the person's
+  dotfiles are read the way a terminal reads them
+  (`src/ptyHost/shellEnv.ts`, its wrapper files written by kaval's
+  `writeInitFiles`). A key only `~/.bashrc` exports reaches the list, as it
+  reaches a launch.
+
+  THE CAPTURE'S OWN RULES, since asking a shell is not spawning one. Only a
+  shell kolu wraps can be asked (`kolu-pty`'s `isShellKoluWraps`, read off the
+  planner's own selector) — any other is named as such before anything is
+  spawned. It runs in its own session, so an rc file's `/dev/tty` prompt
+  cannot hang it and what
+  it started dies with it: a capture that does not answer in time, or whose
+  caller withdrew the question, ends by SIGTERM→SIGKILL on the whole group
+  and settles either way. What is printed on fd 3 is DECODED, never cast, and
+  neither it nor the shell's stderr is kept past its cap. The answer is what
+  the person's shell contributed: this spawn's own plumbing (`ZDOTDIR` naming
+  a wrapper directory already removed, `KAVAL_TERMINAL_ID`) is dropped, so
+  nothing started from it is told it lives in a terminal that never existed.
+  Calls in flight for the same directory and layer share ONE capture (an
+  Effect `Cache` that keeps nothing once it answers), so a two-role form
+  replays the dotfiles once rather than per question.
+
+  THE LIST RUN'S OWN LIFETIME. The run's `bin/agent-distro --models` is in
+  its own session too, and a caller that withdraws the question — the setup
+  form moved to another harness, or closed — ends it and what it started
+  (the harness's own list command) by the same SIGTERM→SIGKILL ladder on the
+  whole group (`src/processGroup.ts`). A withdrawn run is not a failure:
+  nothing is logged and no `AgentModelsUnavailable` is built.
+
+  THE LIST IS REMEMBERED, AND A STREAM CHECKS IT. The last list a question
+  READ is kept in padi's memory, keyed by harness, folder and the agent layer
+  padi serves there (`src/agentDistro/modelList.ts`). The form's
+  `agentDistroModelList` stream (7.18) opens on it, marked as being checked,
+  and starts a check that every asker of that key joins — one read in flight
+  per question, ended when the last asker leaves. A failed check keeps the
+  last good list for the next open; a successful one remembers what it read.
+  The procedure above still reads NOW and never answers the remembered list;
+  what it reads is what the form is shown next time. A new padi starts with
+  nothing, and the memory is bounded (sixteen questions, the shell capture's
+  own capacity).
+
+  It answers upstream's word unchanged: the ids the harness
+  listed or `unlisted`. A host whose agents are not ready, a serving package
+  OLDER than kolu's calls (read off its own `share/agent-distro/answers`, so
+  its picker is never run for it) or one whose answers file is there and
+  names nothing (BROKEN, not old: `AgentPackageUnreadable`, which also turns
+  the host's status to `error`), a shell that cannot be asked (named, never
+  a quiet fall back to padi's own environment), a list command that fails, or
+  output kolu cannot read is the declared `AgentModelsUnavailable` with the
+  words (`@kolu/agent-distro/status`'s `agentsNotReadyWords` /
+  `agentsTooOldWords`, the failure's own stderr, capped) — never an empty
+  list. The
+  `agentDistroStatus` `ready` arm carries the serving package's `answers`, so
+  kolu-server refuses a harness question for such a host before any form
+  exists. Read-only; denied on the MCP face, because the harness and model
+  are kolu's to offer.
+- **`agentDistro.launch` (procedure, `padiSurface` 7.7)** — how a harness's
+  launch takes a model on THIS host: the serving package's `agent-distro
+  --launch <harness>`, which reads the harness's adapter and runs nothing, so
+  it answers whether or not the list works today. It is what the fleet face
+  starts a planner or implementor with. A host whose agents are not ready, or
+  a package older than `--launch`, is the declared `AgentLaunchUnavailable`.
+  Read-only; denied on the MCP face.
 - **Keeping it current** — kolu-server's job, not padi's: it delivers on
   upstream's schedule (02/08/14/20 UTC, retries on a failed run), whenever this
   padi binds or takes a changed setting, and when the user asks — re-reading the
@@ -586,7 +1071,11 @@ layer carry it; the module is `src/agentDistro/`.
 - **The spawn layer** — at each spawn (fresh, wake or restart) padi asks the SAME
   question the status answers (`newTerminalLayer`, over `assessAgentDistro`):
   only a host reading `ready` gives a layer, so a host `downloading` or in
-  `error` spawns terminals with no agents. The ready set is the one kolu-server
+  `error` spawns terminals with no agents — and so does any host before
+  kolu-server's first push, since the setting starts OFF in each process. The
+  one spawn that waits instead is the restore padi starts by itself
+  (`restoreAfterOwnRestart`, above): on a padi with the agent package it holds
+  until the setting is pushed and the host reads `off` or `ready`. The ready set is the one kolu-server
   last landed here, else the FLOOR's package with no profile (local machine
   only). Its exact paths are stamped on the terminal record (its one `agents`
   struct — the tile pill): the package's `bin/` joins the terminal's toolchain
@@ -714,6 +1203,38 @@ contract a function of the host it happened to reach. The schemas are odu's own
 (`@odu/service-client`, grafted from the npins `odu` pin — see
 [`@kolu/padi-client`](../padi-client)'s README for the graft).
 
+## Tests — which lane a file runs in
+
+`vitest.config.ts` sorts every `src/**/*.test.ts` file into exactly one of
+three vitest projects:
+
+| Project | Which files | How they run |
+| --- | --- | --- |
+| `serial` | every file neither list below names | one at a time, in the service lane (`ci::daemon`) |
+| `side-by-side` | `PADI_SIDE_BY_SIDE_TESTS`, in [`@kolu/daemon-test-gate`](../daemon-test-gate)'s `src/shardSequencer.ts` — the dial suite's three kaval-deadline files | at the same time as each other and nothing else, in the service lane |
+| `on-request` | `ON_REQUEST_TESTS`, in `vitest.config.ts` | only when a recipe names the file by path: `ci::upgrade-window` and `ci::agent-models` |
+
+**A new test file needs nothing:** it lands in `serial` and runs one at a time
+in the service lane. Name a file in one of the two lists only to take it out
+of that.
+
+What a maintainer must not break:
+
+- **One file, one project.** A file in two projects runs twice; a file in none
+  runs nowhere and CI stays green. `serial` excludes exactly what the other
+  two include, from the same two lists.
+- **The lane is said in the config, not on a command line.** The service lane
+  is `test:daemon`, `vitest run --project=!on-request`. A `--exclude` flag
+  reaches no project once a config declares any, so it would leave the file
+  in the lane.
+- **`side-by-side` is for files that hold nothing machine-wide** and mostly
+  wait. Its files overlap on one machine, under whatever else that machine is
+  running.
+
+`src/testLanes.watchdog.test.ts` holds all of this on the value the config
+exports: the three project names, both lists, and `serial`'s exclusion of
+exactly those. A fourth project or an extra `exclude` turns it red.
+
 ## What padi knows nothing about
 
 Location is structure, so the boundary is defined as much by what padi refuses to
@@ -723,6 +1244,15 @@ reach for as by what it owns:
   points strictly OUT. The few facts the server knows about itself are INJECTED at
   boot (`setKoluServerProcessId` · `setSpawnServerVersion`), never imported, so no
   edge ever points back in.
+- **The conductor.** The ACP conversation kolu drives its terminals from is
+  kolu-server's, not padi's: ONE conversation for the whole fleet, whose hands
+  are the kolu MCP tool list lifted over kolu-server's host map, reaching each
+  host through the padi client it already holds. padi therefore spawns no child
+  but its kaval, bakes no adapter or MCP binary into its wrapper, and carries
+  no transcript — the record lives in kolu-server's state store. A padi that
+  kept writing one would be a second, divergent copy of a conversation it does
+  not host. What padi owes the fleet face is exactly `padiSurface`, which it
+  already serves to every other client.
 - **The app logger.** padi has its OWN identity-free pino logger (`./log.ts`): it
   mirrors kolu-server's level/format but does not import the server's
   `hostname.ts` identity base, so the arrow is `@kolu/padi → pino`, never back into

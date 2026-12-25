@@ -4,8 +4,9 @@
 **This is the FALLBACK path** — reach for it only when the kolu MCP tools
 (SKILL.md's primary path) are unavailable: no `kolu mcp` configured on this
 host, an older kolu without the MCP face, or a non-MCP agent runtime. The
-discipline is identical to the MCP path (three-step submit, observe-then-act,
-timeouts on every wait) — only the spelling changes.
+discipline is identical to the MCP path (say it with `agent_say`, or the
+three-step submit at a plain shell; observe-then-act, timeouts on every wait) —
+only the spelling changes.
 
 **`kolu` is the ONE terminal CLI.** One command carries the whole toolkit —
 **ls** (the roster) · **create** (spawn) · **send** (write text, OR a `--key`) ·
@@ -23,21 +24,23 @@ against `kolu`.)
 
 ```sh
 id=$(kolu create --toplevel --intent "parser refactor" -- claude)   # spawn the inner agent (prints the id)
-kolu send  "$id" "refactor the parser to use a lexer"     # 1. the text (no Enter)
-kolu wait  "$id" --until idle:300 --timeout 15000         # 2. observe the TUI settle
-kolu send  "$id" --key Enter                              # 3. submit (its own command)
-kolu debrief "$id" --timeout 600000                       # 4. turn over AND quiet → its screen
+kolu surface agent_say "$id" --text "refactor the parser to use a lexer"
+                                                          # say it — kolu presses the keys
+kolu debrief "$id" --timeout 600000                       # turn over AND quiet → its screen
 ```
 
-Step 4 is **one** call on purpose. It used to be three — wait for the turn, wait
-for quiet, read the screen — and each gap between them is a race the CLI cannot
-close from out here. `kolu debrief` is exactly
+The second step is **one** command because kolu knows which agent is in that
+terminal: `agent_say` types the words, waits for the TUI to settle and presses
+**that agent's own submit keys**, then reports whether the agent began working.
+It is the way to speak to a detected agent on this face as much as on the MCP
+one; the three-step `send` below is what you drive by hand at a plain **shell**,
+a menu, or a TUI kolu does not detect.
+
+The last step is one call on purpose too. It used to be three — wait for the
+turn, wait for quiet, read the screen — and each gap between them is a race the
+CLI cannot close from out here. `kolu debrief` is exactly
 `kolu wait "$id" --until awaiting,waiting --settled 15000 --snapshot 40`; the
 done-signal section below is when to reach for something else.
-
-Submitting a prompt is its **own** `send --key Enter`, sent *after* you observe
-the TUI settle — never folded into the text send. Why: a same-breath Enter races
-the TUI's paste debounce and is silently dropped. See the next section.
 
 **stdout is data, stderr is prose.** `create` prints the new id on stdout and
 its human trailer on stderr, so `id=$(kolu create … )` captures exactly the id
@@ -60,10 +63,15 @@ rather than picking one.
 > viewport extent. Older output than the screen is `kolu history "$id"
 > [--lines N]`.
 
-## `kolu send` — the canonical three-step submit
+## `kolu send` — the canonical three-step submit (a shell, or a TUI kolu does not know)
 
-Submitting a **normal-size** prompt to a TUI agent is **three commands**, because
-`send` bakes in no timing magic — it writes exactly what you pass and nothing more:
+For a terminal whose agent kolu detects, `kolu surface agent_say "$id" --text
+'…'` does all of this with that agent's own keys and tells you whether it took;
+reach for the three commands below when there is nothing detected in there.
+
+Submitting a **normal-size** prompt to a TUI agent by hand is **three commands**,
+because `send` bakes in no timing magic — it writes exactly what you pass and
+nothing more:
 
 ```sh
 kolu send "$id" "fix the failing test in parser.ts"   # 1. the text (no Enter)
@@ -466,14 +474,17 @@ offset as a neighbour's `snapshot` and a fixed-width `cut` still lines up. In
 `--json` it is `{"kind":"heartbeat","at":<epoch ms>}`. Skip it before you read
 the id.
 
-> **A terminal id is not stable across a daemon restart.** kaval re-keys every
-> terminal when it restarts (crash-restore, a "Restart kaval", a redeploy), so an
-> id you were *handed* — a coordinator's terminal from your brief, an id you cached
-> turns ago — can go stale mid-run; a `send`/`snapshot` to it then fails with **"no
-> terminal matching"**. Don't re-assume the id: run `kolu ls --json` and re-find
-> the terminal by its stable **`intent` label** (which is exactly what you set it
-> at create for), then use its current id. For any long-lived reference, remember
-> the intent, not the id.
+> **A terminal id is stable across a daemon restart — its STATE is what moves.** A
+> kaval restart (crash-restore, a "Restart kaval", a redeploy) kills the shells and
+> leaves the terminals: each one stays in `kolu ls` under the SAME id, `parked`
+> while kaval is down and live again once the session is restored, with a fresh
+> shell behind the same id. A padi or kolu-server restart keeps the shells
+> themselves (padi re-adopts kaval's PTYs), so nothing moves at all. So a cached
+> id does not go stale on a restart — but it can name a terminal that is PARKED,
+> and `send`/`snapshot` to a parked terminal is not a live shell. Re-read `kolu ls
+> --json` and check the state before you drive an id you cached turns ago. Keep
+> setting a stable **`intent` label** at create: it is how you (and a human) tell
+> the terminals apart in that listing.
 
 > **Socket paths must stay under 108 bytes (the `AF_UNIX` limit).** If you spin
 > up your *own* padi at a private state-root to verify, keep the path short —
@@ -486,11 +497,13 @@ the id.
 
 Before calling a driven turn done:
 
-- You **submitted with a separate `send --key Enter`**, sent *after* you observed
-  the TUI settle (`wait --until idle`) — never `send "text" --key Enter` in one
-  call (it's a hard error), whose Enter races the paste debounce. A prompt left
-  staged on the `❯` line is the #1 failure here; the observe-then-submit split is
-  what removes the race.
+- You said it to the agent with **`kolu surface agent_say "$id" --text …`** —
+  or, at a plain shell, **submitted with a separate `send --key Enter`** sent
+  *after* you observed the TUI settle (`wait --until idle`), never `send "text"
+  --key Enter` in one call (it's a hard error), whose Enter races the paste
+  debounce. A prompt left staged on the `❯` line is the #1 failure here; the
+  observe-then-submit split — which `agent_say` performs for you — is what
+  removes the race.
 - The inner agent's **reply is actually in the `snapshot`** — not an empty box or
   a half-rendered stream. `wait --until idle` means "output stopped", not "the
   answer is right"; verify the content.

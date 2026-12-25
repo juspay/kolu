@@ -7,6 +7,10 @@
   "sideEffects": false,
   "exports": {
     "./surface": "./src/surface.ts",
+    "./conductor": "./src/conductorSchema.ts",
+    "./conductorMemory": "./src/conductorMemory.ts",
+    "./conductorErrors": "./src/conductorErrors.ts",
+    "./works": "./src/worksSchema.ts",
     "./surfacesWithPadi": "./src/surfacesWithPadi.ts",
     "./hostKey": "./src/hostKey.ts",
     "./hostHue": "./src/hostHue.ts",
@@ -14,7 +18,9 @@
     "./config": "./src/config.ts",
     "./defaultPort": "./src/defaultPort.ts",
     "./test-hooks": "./src/test-hooks.ts",
-    "./preview": "./src/preview.ts"
+    "./preview": "./src/preview.ts",
+    "./workFiles": "./src/workFiles.ts",
+    "./solidDiagnostics": "./src/solidDiagnostics.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -23,9 +29,10 @@
   "devDependencies": {
     "@types/node": "^22.0.0",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.3"
+    "vitest": "^5.1.1"
   },
   "dependencies": {
+    "@kolu/acp": "workspace:*",
     "@kolu/agent-distro": "workspace:*",
     "@kolu/byte-units": "workspace:*",
     "@kolu/padi-client": "workspace:*",
@@ -40,6 +47,7 @@
     "effect": "catalog:",
     "kolu-git": "workspace:*",
     "kolu-github": "workspace:*",
+    "kolu-work": "workspace:*",
     "ts-pattern": "^5.9.0"
   }
 }

@@ -980,6 +980,38 @@ Feature: Code tab (review + browse)
     And the markdown preview should render a "input[type=checkbox][disabled]" element
     And the markdown preview should not render a "input[data-md-task]" element
 
+  # ── Rendered Markdown: mermaid diagrams ──
+  # A finished ```mermaid fence is drawn in a sandboxed frame and shown as an
+  # image — never as SVG markup in the page. The painted-image step is the one
+  # check jsdom cannot make: that the browser decoded the drawing.
+
+  Scenario: Markdown preview draws a mermaid block as a diagram
+    When I run "rm -rf /tmp/kolu-md-mermaid && git init /tmp/kolu-md-mermaid && cd /tmp/kolu-md-mermaid"
+    And I run "printf '# Diagram Doc\n\n```mermaid\nflowchart TD\n  A[Start] --> B[Finish]\n```\n' > README.md"
+    And I run "git add . && git commit -m init"
+    And I click the Code tab
+    And I click the Code tab mode "browse"
+    When I click the file "README.md" in the file browser
+    Then the markdown preview should be visible
+    And the markdown preview should contain "Diagram Doc"
+    And the markdown preview should show a painted diagram
+    And the page should hold no diagram renderer frame
+    And the markdown preview should not contain "flowchart TD"
+    And the markdown preview should not render a "svg" element
+    And there should be no page errors
+
+  Scenario: A mermaid block that cannot be drawn says why and keeps its source
+    When I run "rm -rf /tmp/kolu-md-mermaid-bad && git init /tmp/kolu-md-mermaid-bad && cd /tmp/kolu-md-mermaid-bad"
+    And I run "printf '# Broken Diagram\n\n```mermaid\nflowchart TD\n  A[unclosed --> B\n```\n' > README.md"
+    And I run "git add . && git commit -m init"
+    And I click the Code tab
+    And I click the Code tab mode "browse"
+    When I click the file "README.md" in the file browser
+    Then the markdown preview should be visible
+    And the markdown preview should contain "Parse error"
+    And the markdown preview should contain "A[unclosed --> B"
+    And the markdown preview should not render a "figure[data-md-diagram]" element
+
   Scenario: Markdown source toggle reveals the raw markdown
     When I run "rm -rf /tmp/kolu-md-src && git init /tmp/kolu-md-src && cd /tmp/kolu-md-src"
     And I run "printf '# Heading One\n\nbody text\n' > notes.md"
@@ -1346,6 +1378,41 @@ Feature: Code tab (review + browse)
     Then the file browser should show a directory "lib"
     When I click the directory "lib" in the file browser
     Then the file browser should show a file "lib/util.ts"
+
+  # Regression: a gitignored folder snapped shut the moment you opened a file
+  # inside it. The host hands the tree one props object that it rebuilds on
+  # every tick, so a selection re-notified `lazyEpoch` — the "forget which lazy
+  # directories are open" signal — with the same epoch. The already-open folder
+  # then read as a FRESH expansion on the next store tick and its level was
+  # re-read; that read superseded (aborted, hence rejected) the one before it,
+  # and the rejection collapsed the row. The user saw their file load and the
+  # folder fold away under it.
+  #
+  # `.git/info/exclude` rather than `.gitignore`, because that is where the
+  # report came from — and an excluded path is invisible to `git ls-files`
+  # exactly like a `.gitignore`d one, so it needs the eye toggle to appear.
+  # The tree learns of the exclude edit one watcher pulse later, so the
+  # scenario waits for the folder to leave the list before it acts on it.
+  Scenario: A gitignored folder stays open when you open a file inside it
+    When I run "rm -rf /tmp/kolu-ignored-stay && git init /tmp/kolu-ignored-stay && cd /tmp/kolu-ignored-stay"
+    And I run "mkdir -p .waterfall && printf 'brief-marker\n' > .waterfall/brief.txt && printf 'notes\n' > .waterfall/notes.txt"
+    And I run "printf 'tracked\n' > kept.md && git add kept.md && git commit -m init"
+    And I run "printf '.waterfall/\n' >> .git/info/exclude"
+    And I click the Code tab
+    And I click the Code tab mode "browse"
+    Then the file browser should show a file "kept.md"
+    And the file browser should not show a directory ".waterfall"
+    When I click the show-gitignored toggle
+    Then the file browser should show a directory ".waterfall"
+    When I click the directory ".waterfall" in the file browser
+    Then the file browser should show a file ".waterfall/brief.txt"
+    When I click the file ".waterfall/brief.txt" in the file browser
+    Then the file content should contain "brief-marker"
+    And the directory ".waterfall" should stay expanded in the file browser
+    And the file browser should show a file ".waterfall/notes.txt"
+    And the file ".waterfall/brief.txt" should be selected in the file browser
+    And the file content should contain "brief-marker"
+    And there should be no page errors
 
   # Regression: expanding several directories and then clicking a file to
   # preview it used to collapse every directory that wasn't an ancestor of
@@ -2118,4 +2185,84 @@ Feature: Code tab (review + browse)
     And I run "echo saved-source-marker > file.txt"
     Then the file content should contain "saved-source-marker"
     And the Pierre source renderer should be the kept-alive element
+    And there should be no page errors
+
+  # ── A folder git cannot list ──
+
+  # The issue's layout: `proj/.git` is a bare repository and its worktrees sit
+  # beside it under `proj/.worktrees/`. There is no working tree at `proj`, so
+  # git cannot list it; the Code tab reads the folder from disk instead, one
+  # folder per click, and never fires the git calls that fail there ("must be
+  # run in a work tree").
+  Scenario: A bare repository's folder is browsed from disk
+    When I start recording error toasts
+    And I run "rm -rf /tmp/kolu-bare-seed /tmp/kolu-bare && git init -q /tmp/kolu-bare-seed && printf 'readme-marker\n' > /tmp/kolu-bare-seed/README.md && git -C /tmp/kolu-bare-seed add . && git -C /tmp/kolu-bare-seed commit -qm init"
+    And I run "mkdir -p /tmp/kolu-bare && git clone -q --bare /tmp/kolu-bare-seed /tmp/kolu-bare/.git && git -C /tmp/kolu-bare/.git worktree add -q /tmp/kolu-bare/.worktrees/feat"
+    And I run "mkdir -p /tmp/kolu-bare/.claude && printf 'notes-marker\n' > /tmp/kolu-bare/notes.md && printf '<!doctype html><h1>bare-page-marker</h1>\n' > /tmp/kolu-bare/page.html && cd /tmp/kolu-bare"
+    And I click the Code tab
+    Then the Code tab should read the folder from disk
+    And the file browser should show a directory ".git"
+    And the file browser should show a directory ".worktrees"
+    And the file browser should show a file "notes.md"
+    When I click the directory ".worktrees" in the file browser
+    Then the file browser should show a directory ".worktrees/feat"
+    When I click the directory ".worktrees/feat" in the file browser
+    Then the file browser should show a file ".worktrees/feat/README.md"
+    When I click the file "notes.md" in the file browser
+    Then the markdown preview should contain "notes-marker"
+    When I click the file "page.html" in the file browser
+    Then the file preview iframe should contain "bare-page-marker"
+    And the Code tab should show no error
+    And no "work tree" error toast should have been shown
+    And no "Failed to encode" error toast should have been shown
+    And there should be no page errors
+
+  # A repo with an `origin` whose default branch was never fetched has nothing
+  # to compare against. The Branch view says so, with the command that fixes
+  # it; the read behind the Branch badge stays quiet in every other view.
+  Scenario: Branch view names the missing base branch and how to fetch it
+    When I start recording error toasts
+    And I run "rm -rf /tmp/kolu-nobase && git init /tmp/kolu-nobase && cd /tmp/kolu-nobase"
+    And I run "printf 'kept\n' > kept.md && git add . && git commit -m init"
+    And I run "git remote add origin https://example.invalid/kolu-nobase.git"
+    And I click the Code tab
+    And I click the Code tab mode "browse"
+    Then the file browser should show a file "kept.md"
+    And the Code tab should show no error
+    When I click the Code tab mode "branch"
+    Then the Code tab error should say "No base branch found"
+    And the Code tab error should say "git fetch origin"
+    And no "No base branch found" error toast should have been shown
+    And no "Failed to encode" error toast should have been shown
+    And there should be no page errors
+
+  # What a person sees when they do what the error says: `git fetch origin` in
+  # the terminal, and the error gives way to the comparison with no click.
+  # The fetch moves nothing but the remote-tracking refs: `refs/remotes/` does
+  # not exist before it and holds the base after it.
+  #
+  # Each write is typed alone and its effect is on screen before the next: a
+  # write is read one pulse after it lands, and a read still on its way when
+  # the fetch runs would show the fetched base whether or not the fetch was
+  # heard. (Typed as one line, the scenario passed on a build with no watcher
+  # for these refs: the pulse for that line's own writes fired as the fetch
+  # ran.) That the fetch itself pulses is pinned where the pulse can be
+  # counted, in `repo-change.delivery.test.ts`.
+  Scenario: Fetching the missing base branch clears the Branch view's error
+    When I run "rm -rf /tmp/kolu-fetchbase /tmp/kolu-fetchbase-origin.git && git init -q --bare /tmp/kolu-fetchbase-origin.git && git init -q /tmp/kolu-fetchbase && cd /tmp/kolu-fetchbase"
+    And I run "printf 'kept\n' > kept.md && git add . && git commit -qm init && git push -q /tmp/kolu-fetchbase-origin.git HEAD"
+    And I click the Code tab
+    And I click the Code tab mode "browse"
+    Then the file browser should show a file "kept.md"
+    When I click the Code tab mode "local"
+    And I run "printf 'mine\n' > mine.md"
+    Then the Code tab should list a changed file "mine.md"
+    When I run "git add . && git commit -qm mine"
+    Then the Code tab should not list a changed file "mine.md"
+    When I click the Code tab mode "branch"
+    And I run "git remote add origin /tmp/kolu-fetchbase-origin.git"
+    Then the Code tab error should say "No base branch found"
+    When I run "git fetch origin"
+    Then the Code tab should list a changed file "mine.md"
+    And the Code tab should show no error
     And there should be no page errors

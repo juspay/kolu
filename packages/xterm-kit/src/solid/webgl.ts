@@ -16,7 +16,7 @@
  *  true, unload when false. Call synchronously within a reactive owner (the
  *  effect + cleanup register on it). */
 
-import { createEffect, createSignal, on, onCleanup } from "solid-js";
+import { createEffect, createSignal, onCleanup } from "solid-js";
 import { WebglAddon } from "@xterm/addon-webgl";
 import type { Terminal as XTerm } from "@xterm/xterm";
 
@@ -48,7 +48,13 @@ export function attachWebGL(
 ): WebglHandle {
   let webgl: WebglAddon | null = null;
   let webglCanvas: HTMLCanvasElement | null = null;
-  const [hasWebgl, setHasWebgl] = createSignal(false);
+  // `ownedWrite`: an internal signal whose writers are imperative by
+  // construction — the initial `load()` the caller drives at the bottom of this
+  // factory, which runs inside the caller's own owner (`<Xterm>`'s ready
+  // callback, re-entered with `runWithOwner`), plus the gate's effect and
+  // xterm's context-loss listener. The in-scope seed is the point: the handle
+  // this factory returns must already report the context it just took.
+  const [hasWebgl, setHasWebgl] = createSignal(false, { ownedWrite: true });
 
   function load() {
     if (webgl) return;
@@ -77,14 +83,23 @@ export function attachWebGL(
     }
   }
 
+  /** Unload while the terminal lives on: the gate closed, or the context was
+   *  lost. Reports it through `hasWebgl`, then frees. */
   function unload() {
+    if (!webgl) return;
+    setHasWebgl(false);
+    release();
+  }
+
+  /** Free the context, writing no reactive state — what the disposal teardown
+   *  runs, since `hasWebgl` dies with the same owner. */
+  function release() {
     const w = webgl;
     if (!w) return;
     // Null out first: `loseContext()` below fires `webglcontextlost`
-    // synchronously, re-entering this via the addon's `onContextLoss` listener;
-    // the guard above short-circuits the reentry.
+    // synchronously, re-entering `unload` via the addon's `onContextLoss`
+    // listener; its guard short-circuits the reentry.
     webgl = null;
-    setHasWebgl(false);
     // Explicitly release the GPU context (see the module note). Fire the
     // consumer's pre-release hook first, matching the old inline ordering.
     hooks.onBeforeRelease?.();
@@ -101,18 +116,20 @@ export function attachWebGL(
   // unload when it leaves. `defer: true` — the caller drives the initial load
   // once (below), since the effect can't run before the terminal is open.
   createEffect(
-    on(
-      should,
-      (want) => {
-        if (want) load();
-        else unload();
-      },
-      { defer: true },
-    ),
+    should,
+    (want) => {
+      if (want) load();
+      else unload();
+    },
+    { defer: true },
   );
   // Initial load, now that the terminal is open.
   if (should()) load();
-  onCleanup(unload);
+  // `onCleanup`, not `onSettled`: this runs from the lifecycle's `onReady`, after
+  // the font await, where a dispose can land before the next settle — a GPU
+  // context whose release was still queued would outlive the terminal. It only
+  // frees: `hasWebgl` dies with this owner, so it is not written here.
+  onCleanup(release);
 
   return {
     hasWebgl,

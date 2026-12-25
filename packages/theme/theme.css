@@ -46,12 +46,34 @@
   /* Machine in flight — thinking / tools / live shell output. Not teal accent. */
   --color-busy: #d97757;
 
+  /* THE CONDUCTOR — the one conversation that reaches every host, and the one
+   * tab in the chrome bar that is not a machine. Its own token because it is
+   * an IDENTITY, not a state: the tab wears it at rest and when current, so
+   * the special tab reads as the special one without borrowing `--color-accent`
+   * (chrome selection / links), `--color-busy` (a machine in flight) or
+   * `--color-alert` (an agent blocked on you) — each of which already means
+   * something else on the same row. Azure: the one hue family the palette had
+   * not spent, so it cannot be mistaken for any of the three. */
+  --color-conductor: #6fb4ff;
+
   /* The sleeping/dormant accent — the `StatePip` ☾, shared with the client's
    * dormant tile + minimap (`MOONLIT.accent`, same literal `#8895ad`, pinned
    * equal by `packages/client/src/terminal/moonlit.test.ts`). Deliberately
    * FIXED: it has no `:root:not(.dark)` override, so a sleeping surface reads
    * "asleep" identically in light and dark. */
   --color-moonlit: #8895ad;
+
+  /* THE SIX STAGES OF A WORK — one hue each, so a stage reads the same on a
+   * work's stage map and its trail, and a run of Review and Build visits is
+   * told apart at a glance. A stage's NAME, not a state: who the work waits
+   * on keeps its own inks (`accent`, `alert`, `attention`), and every stage
+   * is also named in words wherever its colour is drawn. */
+  --color-stage-plan: #9aa4b2;
+  --color-stage-approve: #e879b9;
+  --color-stage-build: #2dd4bf;
+  --color-stage-review: #60a5fa;
+  --color-stage-checks: #fbbf24;
+  --color-stage-merge: #86efac;
 
   /* StatePip + rail chip activity motion — one source so spin/glow cadences
    * cannot drift between packages (statepip.css ↔ client index.css). */
@@ -82,4 +104,13 @@
   --color-danger: #dc2626;
   --color-merged: #9333ea;
   --color-busy: #c4623e;
+  /* Darker over white: the azure above is tuned for near-black and reads as a
+   * pale wash on paper, where a tab label has to carry text contrast. */
+  --color-conductor: #1d6fd6;
+  --color-stage-plan: #6e7781;
+  --color-stage-approve: #bf3989;
+  --color-stage-build: #0f766e;
+  --color-stage-review: #1d4ed8;
+  --color-stage-checks: #a16207;
+  --color-stage-merge: #15803d;
 }

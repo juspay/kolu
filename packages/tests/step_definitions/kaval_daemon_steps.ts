@@ -89,16 +89,16 @@ Then(
 
 // Symptom 2 (the split comes back HIDDEN after a recycle+restore). STRONGER than
 // "the sub-panel should be visible": that step only waits for the tab bar, which
-// renders on `isExpanded()` = `hasSubs() && !collapsed`. A restored parent gets a
-// FRESH id whose CLIENT sub-panel state (`useSubPanel`, keyed by parent id) was
-// never seeded, so it defaults to `collapsed:false` → the tab bar shows even while
-// the split content stays hidden. The sub PANE is `visible` only when
-// `activeSubTab === subId` (TerminalContent.tsx), and the one place that seeds the
-// restored parent's active sub-tab — `hydrateFromTerminals` in useSessionRestore —
-// is short-circuited by the `viewSeeded` latch (set true on the first live load,
-// never reset; `useTerminals` is instantiated once, App.tsx). So `activeSubTab`
-// stays null and NO `[data-sub-terminal][data-visible]` element exists. Wait for the
-// sub-terminal CONTENT to actually be visible, not merely the surrounding chrome.
+// renders on `isExpanded()` = `hasSubs() && !collapsed`, and `collapsed` defaults
+// to false — so the tab bar shows even while the split content stays hidden. The
+// sub PANE is `visible` only when `activeSubTab === subId`
+// (TerminalContent.tsx), and the one place that seeds a restored parent's active
+// sub-tab — `hydrateFromTerminals` in useSessionRestore — is short-circuited by
+// the view-seed latch (set true on the first live load) unless the restore
+// re-arms it. The restore keeps each terminal's OWN id, so this is not about an
+// id changing: it is about whether the client's view state was seeded from the
+// restored tree at all. Wait for the sub-terminal CONTENT to actually be
+// visible, not merely the surrounding chrome.
 Then(
   "the restored split sub-terminal should be visible",
   async function (this: KoluWorld) {
@@ -106,6 +106,73 @@ Then(
       .locator("[data-sub-terminal][data-visible]")
       .first()
       .waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+  },
+);
+
+// The slow-daemon notice: SIGSTOP the worker's kaval so every supervision probe
+// goes unanswered, then SIGCONT from a timer so the scenario can watch the
+// notice appear and go away while it is stopped (the notice shows about five
+// seconds in, and nothing is restarted). The step must NOT block for the pause —
+// the assertions run while the daemon is still stopped.
+When(
+  "I pause the kaval daemon for {int} seconds",
+  async function (this: KoluWorld, seconds: number) {
+    const pid = readKavalGatePid();
+    if (pid === undefined) {
+      throw new Error(
+        "no kaval daemon to pause — the server should have spawned one at boot",
+      );
+    }
+    this.capturedKavalPid = pid;
+    process.kill(pid, "SIGSTOP");
+    setTimeout(() => {
+      // Best-effort: a scenario that tore the world down first must not fail
+      // here — the assertion below reports the outcome.
+      try {
+        process.kill(pid, "SIGCONT");
+      } catch {
+        // Already gone.
+      }
+    }, seconds * 1_000).unref();
+  },
+);
+
+const SLOW_NOTICE = "The terminal daemon is answering slowly";
+
+Then(
+  "the slow-daemon notice should be visible",
+  async function (this: KoluWorld) {
+    await this.page
+      .locator("[data-sonner-toaster] li")
+      .filter({ hasText: SLOW_NOTICE })
+      .first()
+      .waitFor({ state: "visible", timeout: 25_000 });
+  },
+);
+
+Then("the slow-daemon notice should go away", async function (this: KoluWorld) {
+  // It goes when the daemon answers on time again — after the SIGCONT timer,
+  // plus one probe. Nothing dismissed it: the notice has no timeout.
+  await this.page
+    .locator("[data-sonner-toaster] li")
+    .filter({ hasText: SLOW_NOTICE })
+    .first()
+    .waitFor({ state: "detached", timeout: 30_000 });
+});
+
+Then(
+  "the kaval daemon still has the same pid",
+  async function (this: KoluWorld) {
+    if (this.capturedKavalPid === undefined) {
+      throw new Error(
+        "no captured kaval pid — run 'I pause the kaval daemon for …' first",
+      );
+    }
+    assert.strictEqual(
+      readKavalGatePid(),
+      this.capturedKavalPid,
+      "a slow daemon must not be replaced — the gate pid changed",
+    );
   },
 );
 

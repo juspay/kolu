@@ -12,7 +12,7 @@ import {
 import type { TerminalDisplayInfo } from "../../terminal/terminalDisplay";
 import type { AgentInfo } from "kolu-common/surface";
 import type { TerminalId } from "kolu-common/surface";
-import { render } from "solid-js/web";
+import { render } from "@solidjs/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const PARENT = "parent-tile" as TerminalId;
@@ -75,6 +75,7 @@ function splitMeta(agent: AgentInfo | null = null): TerminalMetadata {
     agent,
     foreground: null,
     ports: { status: "unknown" },
+    program: null,
     lastActivityAt: 1,
     promptedAt: null,
     parentId: PARENT,

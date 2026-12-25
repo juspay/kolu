@@ -55,6 +55,7 @@ import type {
   TerminalSnapshot,
 } from "@kolu/terminal-vocab/schema";
 import { Schema } from "effect";
+import { markCensusMoved } from "../attention/fleetGate.ts";
 import { log } from "../log.ts";
 import { padiSurfaceCtx } from "../padiSurfaceCtx.ts";
 import { notifyDirty } from "../publisher.ts";
@@ -117,9 +118,15 @@ function publishComposedTerminal(terminalId: string): void {
  *  registered), so this reads the live entry rather than taking the snapshot as an
  *  argument. Called by the endpoint AFTER `registerTerminal` on spawn / adopt /
  *  orphan / wake / cold-restore; the caller's `publishTerminalState` re-publishes
- *  the same composed record, so the tile has its metadata either way. */
+ *  the same composed record, so the tile has its metadata either way.
+ *
+ *  This is one of the two MEMBERSHIP moves, so it also re-states padi's census
+ *  on the `roster` cell ({@link markCensusMoved}) — the answer to "is that id
+ *  here?" travels as one frame, never as a standing on one member and a list on
+ *  another (#2376; `attention/fleetGate.ts`). */
 export function installSnapshot(terminalId: string): void {
   publishComposedTerminal(terminalId);
+  markCensusMoved();
 }
 
 /** Fan a terminal's REMOVAL out onto the `terminals` collection. The entry was
@@ -128,9 +135,11 @@ export function installSnapshot(terminalId: string): void {
  *  `.remove` tells subscribers it is gone — and the same `.remove` recomputes the
  *  derived `urgency` cell (the removal changes what `$.terminals()` folds), so no
  *  urgency rider is needed here either. Called by the endpoint's `finalizeRemoval`
- *  (and `killTerminal` / `killAllTerminals`) on exit / kill / discard. */
+ *  (and `killTerminal` / `killAllTerminals`) on exit / kill / discard. The other
+ *  membership move, so the census is re-stated here too. */
 export function dropSnapshot(terminalId: string): void {
   padiSurfaceCtx.collections.terminals.remove(terminalId);
+  markCensusMoved();
 }
 
 /** Commit a folded `TerminalSnapshot` — REPLACE `entry.snapshot` wholesale (the fold
@@ -177,7 +186,7 @@ export function commitSnapshot(
 }
 
 /** Write the fold's restore-relevant AUTHORED facts — the remembered
- *  `AgentMemory` fields (`lastActivityAt`, `promptedAt`, `lastAgentCommand`) and the fold-derived
+ *  `AgentMemory` fields (`lastActivityAt`, `promptedAt`) and the fold-derived
  *  `restoreTarget` — onto `entry.meta`, then publish the composed record. The ONE
  *  writer of these (the fold's), so no other code path can spell them — the typed
  *  mirror of `updateClientMetadata`. Does NOT arm the autosave (no {@link notifyDirty}):
@@ -205,19 +214,10 @@ export function updateMemory(
   // a lost publish self-heals on the next authored-fact change.
   entry.meta.lastActivityAt = memory.lastActivityAt;
   entry.meta.promptedAt = memory.promptedAt;
-  // `lastAgentCommand` is an OPTIONAL KEY (`Schema.optionalKey`) on the authored
-  // record: ABSENT means "this terminal never ran a known agent". A plain
-  // assignment of an absent memory field would write the key PRESENT with the
-  // value `undefined` — a shape the schema rejects ("Expected string, got
-  // undefined"), and `snapshotSession`'s `decodeUnknownSync(SavedTerminalSchema)`
-  // throws SYNCHRONOUSLY out of the autosave, killing padi. (That is exactly what
-  // happened once an agent was detected in a terminal with no remembered launch
-  // line: the first agent observation stamps `lastActivityAt`, this write lands the
-  // present-`undefined` key, and the next autosave takes the daemon down — the
-  // agent indicator then froze or vanished in the browser.) So DELETE on absence:
-  // "absent" is spelled as an absent key, the only spelling the schema accepts.
-  if (memory.lastAgentCommand === undefined) delete entry.meta.lastAgentCommand;
-  else entry.meta.lastAgentCommand = memory.lastAgentCommand;
+  // The restore target is the WHOLE resume fact — identity plus allowlisted flags.
+  // It is a structured value, so an absent target is its own `none` arm rather than
+  // an absent key: assign it unconditionally (never spell `undefined`, which the
+  // schema rejects and an autosave's synchronous decode would throw on).
   entry.meta.restoreTarget = restoreTarget;
   // The composed publish recomputes the derived urgency cell uniformly; the memory
   // facts written above are none of `recomputeUrgency`'s inputs, so the recompute

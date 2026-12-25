@@ -9,8 +9,8 @@
   # without one. Examples ride Kolu's own cache — they are built from this
   # repo's workspace.
   nixConfig = {
-    extra-substituters = "https://cache.nixos.asia/oss";
-    extra-trusted-public-keys = "oss:KO872wNJkCDgmGN3xy9dT89WAhvv13EiKncTtHDItVU=";
+    extra-substituters = "https://cache.kolu.dev/kolu-r2";
+    extra-trusted-public-keys = "kolu-r2-1:7KmFrK05rVrnxkyZi9hJGnJJmRCpg87u6MUQIk7nokQ=";
   };
 
   outputs = { self, ... }:

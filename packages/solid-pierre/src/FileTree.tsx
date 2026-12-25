@@ -5,7 +5,7 @@
  *  inside reactive effects, and call `cleanUp()` on disposal.
  *  Construction throws are routed to the `onError` prop so consumers can
  *  show a fallback panel instead of letting the exception escape Solid's
- *  `<ErrorBoundary>` (which only catches errors during *Solid* render). */
+ *  `<Errored>` boundary (which only catches errors during *Solid* render). */
 
 import {
   FileTree as FileTreeClass,
@@ -13,16 +13,15 @@ import {
   type FileTreeInitialExpansion,
   type GitStatusEntry,
 } from "@pierre/trees";
-import { createEventListener } from "@solid-primitives/event-listener";
 import {
   type Component,
   createEffect,
   createMemo,
-  type JSX,
-  on,
   onCleanup,
-  onMount,
+  onSettled,
+  untrack,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { safeApply } from "./safeApply";
 import { toError } from "./toError";
 import {
@@ -110,17 +109,26 @@ export type FileTreeProps = {
    *  directory, whose children `paths` already carries.
    *
    *  Return the load's promise to tell the wrapper the OUTCOME: on rejection it
-   *  forgets the expansion, so the next probe reports afresh and a retry costs
-   *  one re-expand. Without that a transient read failure wedges the folder
-   *  open-and-empty for the rest of the mount, indistinguishable on screen from
-   *  a genuinely empty directory. */
+   *  forgets the expansion AND collapses the row, so the next probe reports
+   *  afresh and a retry costs one re-expand. Without that a transient read
+   *  failure wedges the folder open-and-empty for the rest of the mount,
+   *  indistinguishable on screen from a genuinely empty directory.
+   *
+   *  Only the NEWEST call for a directory owns that outcome. Start a second
+   *  load for the same path and the first owns nothing — its rejection neither
+   *  forgets nor collapses — so a host that aborts a superseded read (as the
+   *  Code tab does) does not shut a folder whose contents are still coming. */
   onExpandLazyDirectory?: (path: string) => void | Promise<void>;
   /** Bump to declare every previously-reported expansion void — the host's
    *  loaded levels no longer describe this tree (a repo / host switch). The
    *  wrapper's record of which lazy directories are open is keyed by
    *  repo-relative path, and those collide across repos (`node_modules/`,
    *  `dist/`), so without this a switch leaves a key recorded, re-opened, and
-   *  never re-reported — an open, empty folder with no fetch behind it. */
+   *  never re-reported — an open, empty folder with no fetch behind it.
+   *
+   *  A **changed value** is the signal, compared by `===` like every other
+   *  reactive prop here — handing the same epoch again, however many times the
+   *  host rebuilds the object carrying it, declares nothing. */
   lazyEpoch?: unknown;
   /** Initial folder expansion — captured at construction and **not
    *  reactive**. Pierre takes this once in its constructor; later prop
@@ -235,15 +243,10 @@ export const FileTree: Component<FileTreeProps> = (props) => {
   // of the host paths, after a successful apply or recover). Seeded at mount
   // and updated only when Pierre is left matching this list — so the next path
   // change can be applied as an in-place delta against a known-good prev.
-  // Tracked here rather than via `on`'s `prevInput` because that arg is
-  // `undefined` on the first post-`defer` run — which would drop the very
+  // Tracked here rather than via the effect compute's `prev` because that arg
+  // is `undefined` on the first post-`defer` run — which would drop the very
   // first delta's removals.
   let appliedPaths: readonly string[] = [];
-  // The host's `paths` and `expandPaths` arrays the tree last answered, by
-  // identity. Seeded at mount like `appliedPaths`, for the same reason.
-  let answered:
-    | { paths: string[]; expandPaths: readonly string[] | undefined }
-    | undefined;
 
   // Provenance gate for `onSelectionChange` (juspay/kolu#1841). Pierre is a
   // CONTROLLED component: the host drives its selection via `props.selectedPath`
@@ -276,7 +279,7 @@ export const FileTree: Component<FileTreeProps> = (props) => {
   // below before the fileSet filter runs, so it can't leak into a later echo.
   // Single-use consumption bounds the leak to a single self-correcting jump —
   // never a loop. Adjacency is chosen over the causal alternative (suppress
-  // echoes around the wrapper's OWN `batch()`/`select()`/`deselect()` writes)
+  // echoes around the wrapper's OWN `t.batch()`/`select()`/`deselect()` writes)
   // deliberately, NOT for lack of a second consumer: the causal flag would be an
   // in-place change here, but it must survive Pierre's deferred-microtask emit
   // the same way this gesture window does AND would misclassify the hard case a
@@ -298,14 +301,76 @@ export const FileTree: Component<FileTreeProps> = (props) => {
   // `markDirectoryUnloaded` / `beginChildLoad` / `applyChildPatch` /
   // `completeChildLoad`, and `dist/model/mutationEvents.d.ts` even PUBLISHES
   // the matching `'begin-child-load' | 'apply-child-patch' | …` event names.
-  // But at `@pierre/trees@1.0.0-beta.6` the methods that drive them appear in
-  // no `.d.ts` and on no public class (the render `FileTree` exposes only
-  // `subscribe`), so the vocabulary is public while the driver is not. Reaching
-  // into `path-store/src/store.js` to get at it would bind us to unversioned
-  // internals. Re-check on the next Pierre bump: if those methods graduate to
-  // the public surface, this Set, `reportLazyExpansions`, and the two props
-  // below all delete in favour of the native API.
+  // Re-checked at `@pierre/trees@1.0.0` (the stable release): the methods that
+  // drive them still appear in no `.d.ts` and on no public class — the render
+  // `FileTree` gained `setLabels` and nothing else that touches child loading,
+  // and `beginChildLoad` and friends live only in `path-store/src/store.js`.
+  // So the vocabulary is public while the driver is not, and reaching into
+  // that file would bind us to unversioned internals. Re-check on the next
+  // Pierre bump: if those methods graduate to the public surface, this Set,
+  // `reportLazyExpansions`, and the two props below all delete in favour of
+  // the native API.
   const openLazyDirs = new Set<string>();
+
+  // The newest read in flight per lazy directory, as an identity token. A
+  // directory can be read twice — a rapid expand → collapse → expand, or a
+  // re-report — and the host (`CodeTab.loadLazyDirectory`) ABORTS the earlier
+  // read when the later one starts, which REJECTS its promise. That rejection
+  // is not a failed load: the directory has an answer coming. Only the newest
+  // token owns the outcome below, so a superseded read can neither retire the
+  // key nor shut the row under contents that are still on their way.
+  const newestLoad = new Map<string, object>();
+
+  // ── A prop's VALUE, never a bare notification ───────────────────────────
+  //
+  // An effect whose compute reads `props.X` re-runs whenever a source
+  // NOTIFIES, and a prop read notifies whenever anything it reads changes —
+  // not when its own value does.
+  // A host that hands every prop through ONE object it rebuilds per tick (the
+  // Code tab's per-mode `frame` memo, read through `<Show>`) therefore notifies
+  // every read here on any tick — a selection, a git-status pulse, a loaded
+  // level — carrying the very same values. Effects that did work on that are
+  // how an open gitignored folder snapped shut when a file inside it was
+  // picked: `lazyEpoch` re-notified with an unchanged epoch, the record of
+  // which lazy directories are open was wiped, and the still-open folder read
+  // as a fresh expansion on the next store tick.
+  //
+  // ONE mechanism for all of them, rather than a hand-written "did this
+  // change?" guard per effect: a memo per prop. A memo re-notifies only when
+  // its value changes, by `===` — which is exactly these props' own identity
+  // contract (a changed inventory is a NEW `paths` array; a repeat reveal is a
+  // fresh `revealRequest` object), so nothing that means "again" is swallowed.
+  // Every effect below takes its dependencies from here; a new reactive prop
+  // gets an entry here, and the next reader cannot reintroduce the hazard by
+  // reading `props` directly inside an effect's compute.
+  const propValue = {
+    paths: createMemo(() => props.paths, { name: "fileTree.paths" }),
+    expandPaths: createMemo(() => props.expandPaths, {
+      name: "fileTree.expandPaths",
+    }),
+    gitStatus: createMemo(() => props.gitStatus, {
+      name: "fileTree.gitStatus",
+    }),
+    selectedPath: createMemo(() => props.selectedPath ?? null, {
+      name: "fileTree.selectedPath",
+    }),
+    revealRequest: createMemo(() => props.revealRequest, {
+      name: "fileTree.revealRequest",
+    }),
+    lazyDirectories: createMemo(() => props.lazyDirectories, {
+      name: "fileTree.lazyDirectories",
+    }),
+    shadowCss: createMemo(() => props.shadowCss, {
+      name: "fileTree.shadowCss",
+    }),
+    lazyEpoch: createMemo(() => props.lazyEpoch, {
+      name: "fileTree.lazyEpoch",
+    }),
+    onExpandLazyDirectory: createMemo(() => props.onExpandLazyDirectory, {
+      name: "fileTree.onExpandLazyDirectory",
+    }),
+    onError: createMemo(() => props.onError, { name: "fileTree.onError" }),
+  };
 
   // Pierre fires `onSelectionChange` for directory clicks too, which would
   // produce an EISDIR if the consumer reads the path as a file. Directories
@@ -314,14 +379,50 @@ export const FileTree: Component<FileTreeProps> = (props) => {
   // tab's collapsed gitignored dirs, `node_modules/`), and Pierre reports a
   // click on such a row with the slash intact. Exclude them so membership
   // stays a reliable file-vs-folder discriminator.
-  // Built in one pass, no intermediate array: this recomputes on every `paths`
-  // change (each search keystroke, each file add/remove) but is read only
-  // inside `onSelectionChange`, i.e. on a click.
+  // Built in one pass, no intermediate array: this recomputes on each genuine
+  // `paths` change (each search keystroke, each file add/remove) but is read
+  // only inside `onSelectionChange`, i.e. on a click.
   const fileSet = createMemo(() => {
     const files = new Set<string>();
-    for (const p of props.paths) if (!isDirectoryPath(p)) files.add(p);
+    for (const p of propValue.paths()) if (!isDirectoryPath(p)) files.add(p);
     return files;
   });
+
+  /** True while the wrapper is itself rewriting Pierre's paths (the rebuild
+   *  below). Pierre ticks its store for OUR writes exactly as it does for the
+   *  user's, and a rebuild passes through intermediate states on the way to
+   *  the one it intends: a load REPLACES the collapsed directory key with its
+   *  children, which destroys the node carrying the expansion, so the folder
+   *  is briefly CLOSED before `expandDirs` re-opens it. Read as user
+   *  gestures, those two ticks are a close followed by an open — the record
+   *  retired, then the same folder reported as a fresh expansion, re-reading
+   *  the level the host just delivered. They are neither; they are the middle
+   *  of one write, so the probe stays out until it ends and then runs once
+   *  against the settled tree. */
+  let rebuilding = false;
+
+  // The probe's reactive inputs, MIRRORED into plain fields by the effect
+  // below — the one place they are read. Pierre ticks its store for OUR
+  // writes exactly as for the user's, so the probe runs from inside effect
+  // callbacks (a strict-read window, where a reactive read is a defect) as
+  // well as from `onSettled` and from real clicks; reading nothing reactive
+  // is what makes it legal everywhere. The mirror effect is created before
+  // every other effect here, so it has already run when they fire.
+  let lazyKeys: readonly string[] = [];
+  let onExpandLazy: ((path: string) => void | Promise<void>) | undefined;
+  let reportError!: (err: Error) => void;
+  createEffect(
+    () => ({
+      keys: propValue.lazyDirectories() ?? [],
+      onExpand: propValue.onExpandLazyDirectory(),
+      onError: propValue.onError(),
+    }),
+    ({ keys, onExpand, onError }) => {
+      lazyKeys = keys;
+      onExpandLazy = onExpand;
+      reportError = onError;
+    },
+  );
 
   /** Probe the host's watched directories and report any that just opened.
    *
@@ -331,21 +432,25 @@ export const FileTree: Component<FileTreeProps> = (props) => {
    *  every path mutation. Scanning `getVisibleRows` here would put a
    *  whole-tree walk on that path for a fact about a few rows.
    *
-   *  Reporting is edge-triggered against `openLazyDirs`, so the host's own
-   *  answer — folding the fetched level into `paths`, which ticks the store
-   *  again — cannot re-enter: the directory is still open and still recorded,
-   *  so the next probe stays silent. */
+   *  Reporting is edge-triggered against `openLazyDirs`, which alone is not
+   *  enough to keep the host's own answer from re-entering: folding the
+   *  fetched level into `paths` REPLACES the collapsed key, and the rebuild
+   *  passes through a closed folder (retiring the record) before re-opening
+   *  it. Those ticks are sat out — see `rebuilding` — and one probe runs
+   *  afterwards on the settled tree, where the directory is open and still
+   *  recorded, so it stays silent. */
   const reportLazyExpansions = (): void => {
     const t = tree;
-    if (!t) return;
-    for (const key of props.lazyDirectories ?? []) {
+    if (!t || rebuilding) return;
+    for (const key of lazyKeys) {
       const item = t.getItem(key);
       // No row for this key right now — a search projection hid it (the host
       // filters `paths` but not `lazyDirectories`), or it has yet to render.
-      // A row that does not exist holds no expansion state to read, and that is
-      // NOT the user closing the folder: the recorded intent survives, and only
-      // an EXISTING, collapsed row retires it. Erasing it here made a single
-      // filter keystroke wipe the user's expansion for the rest of the mount.
+      // A row that does not exist holds no expansion state to read, and that
+      // is NOT the user closing the folder: the recorded intent survives, and
+      // only an EXISTING, collapsed row retires it. Erasing it here made a
+      // single filter keystroke wipe the user's expansion for the rest of the
+      // mount.
       if (!item || !("isExpanded" in item)) continue;
       if (!item.isExpanded()) {
         openLazyDirs.delete(key);
@@ -363,13 +468,26 @@ export const FileTree: Component<FileTreeProps> = (props) => {
       // `collapse()` closes the row so its visible state agrees with the
       // bookkeeping — the user sees the folder shut instead of a silent retry
       // storm, and a deliberate re-open is what re-arms the probe.
-      void Promise.resolve(props.onExpandLazyDirectory?.(key)).catch(() => {
-        openLazyDirs.delete(key);
-        safeApply(() => {
-          const row = t.getItem(key);
-          if (row && "collapse" in row) row.collapse();
-        }, props.onError);
-      });
+      //
+      // That outcome belongs to the NEWEST read alone (see `newestLoad`): a
+      // read the host has since replaced reports nothing, because the folder
+      // it would shut is already being filled by its successor.
+      const token = {};
+      newestLoad.set(key, token);
+      void Promise.resolve(onExpandLazy?.(key)).then(
+        () => {
+          if (newestLoad.get(key) === token) newestLoad.delete(key);
+        },
+        () => {
+          if (newestLoad.get(key) !== token) return;
+          newestLoad.delete(key);
+          openLazyDirs.delete(key);
+          safeApply(() => {
+            const row = t.getItem(key);
+            if (row && "collapse" in row) row.collapse();
+          }, reportError);
+        },
+      );
     }
   };
 
@@ -378,8 +496,9 @@ export const FileTree: Component<FileTreeProps> = (props) => {
    *  the lazy directories the user opened by hand. Spelled ONCE so the
    *  constructor and the post-mount rebuild cannot disagree about the set;
    *  whoever adds a fifth source adds it here and both sites get it. Read
-   *  untracked at both call sites (inside `onMount`, and inside an `on`
-   *  callback, which Solid untracks). */
+   *  WITHOUT subscribing at both call sites — inside `onSettled` (untracked by
+   *  construction) and inside the rebuild effect's compute, wrapped in
+   *  `untrack` so the rebuild keeps its {paths, expandPaths} dependency set. */
   const desiredExpandedPaths = (): string[] => [
     ...(props.expandPaths ?? []),
     ...(props.selectedPath ? ancestorDirectoryPaths(props.selectedPath) : []),
@@ -394,13 +513,54 @@ export const FileTree: Component<FileTreeProps> = (props) => {
     // directory node — the one carrying the expansion — so the node rebuilt
     // from the children arrives closed. Without this the folder would snap shut
     // at the exact moment its contents arrived, which reads as the click having
-    // done nothing. Re-expanding is also what keeps the reporting
-    // edge-triggered: the directory stays open and stays recorded, so the load
-    // cannot re-enter as a fresh expansion.
+    // done nothing. Re-expanding restores the folder, but it does NOT by itself
+    // keep the load from re-entering as a fresh expansion: the folder is closed
+    // for the span between the remove and this re-open, and a probe that read
+    // the tree there retired the record. `rebuilding` is what covers that span.
     ...openLazyDirs,
   ];
 
-  onMount(() => {
+  /** Make Pierre's selection `path` (null clears it), opening its ancestors
+   *  and scrolling it into view. Idempotent; a no-op for a path the tree does
+   *  not hold yet. Called by the selection effect AND after every paths write:
+   *  Solid runs one update's effects in the order their inputs changed, so
+   *  when the selection and the row it names arrive together the selection
+   *  effect may run first, find no row, and leave the paths write to apply it. */
+  const applySelection = (path: string | null): void => {
+    const t = tree;
+    if (!t) return;
+    const current = t.getSelectedPaths()[0] ?? null;
+    if (current === path) return;
+    // Drop every selected row except `path`. Pierre's `select()` is additive —
+    // it never clears the prior pick — so a switch must deselect the old row
+    // first or the tree holds both, fires `onSelectionChange` with the stale
+    // path at `paths[0]`, and the host reads that back as a selection revert
+    // (the "first click after a file is already open does nothing, second
+    // click works" bug).
+    for (const p of t.getSelectedPaths()) {
+      if (p !== path) t.getItem(p)?.deselect();
+    }
+    if (path === null) return;
+    // Open the picked file's ancestors so the row is visible — an external
+    // caller can drive selection into a collapsed subtree (e.g. a terminal
+    // `path:line` click resolving into a nested file). Expanding each
+    // directory handle in place preserves every other open folder; routing
+    // this through `resetPaths` would rebuild the tree and collapse the
+    // user's hand-expanded siblings.
+    expandDirs(t, ancestorDirectoryPaths(path));
+    t.getItem(path)?.select();
+    // `select()` marks aria-selected but doesn't move the virtualizer; deep
+    // paths in large worktrees would stay off-screen until the user scrolled.
+    // `scrollToPath` reveals the row.
+    t.scrollToPath(path);
+  };
+
+  onSettled(() => {
+    // Everything this block registers is torn down by the cleanup it RETURNS
+    // (onSettled forbids `onCleanup` in its callback), so the gesture
+    // listeners and the Pierre store subscription die with the owner.
+    const disposers: (() => void)[] = [];
+
     // Arm the provenance gate on real user input. Capture phase so it is set
     // before Pierre's own row `click`/`keydown` handler runs; the events are
     // `composed`, so they cross Pierre's shadow root to this host container.
@@ -422,16 +582,18 @@ export const FileTree: Component<FileTreeProps> = (props) => {
     // survives only the synchronous case. Single-use consumption in
     // `onSelectionChange` still kills the echo loop after one forward, so the
     // wider window costs nothing beyond the documented one-adjacent-echo leak.
-    // `createEventListener` disposes both listeners on this owner's cleanup.
     const armGesture = () => {
       userGesture = true;
       requestAnimationFrame(() => {
         userGesture = false;
       });
     };
-    createEventListener(container, ["click", "keydown"], armGesture, {
-      capture: true,
-    });
+    for (const type of ["click", "keydown"] as const) {
+      container.addEventListener(type, armGesture, { capture: true });
+      disposers.push(() =>
+        container.removeEventListener(type, armGesture, { capture: true }),
+      );
+    }
 
     // A directory reveal can be standing when this tree mounts — both for a
     // folder clicked from a diff view (mounts us with the request already set)
@@ -489,12 +651,11 @@ export const FileTree: Component<FileTreeProps> = (props) => {
       // scroll). The folder is already expanded via `initialExpandedPaths`.
       if (reveal) tree.scrollToPath(reveal.path, { offset: "center" });
       appliedPaths = dropRedundantDirKeys(props.paths);
-      answered = { paths: props.paths, expandPaths: props.expandPaths };
-      // Adopted empty; the (non-deferred) shadow-CSS effect below runs right
-      // after this one in creation order and is what writes the content — one
-      // call site for the rule, so the mount case can't drift from the change
-      // case.
+      // Adopted and seeded with the host's CSS right here, because the
+      // shadow-CSS effect below is deferred: its first run is this one, and
+      // every later change goes through that effect.
       hostSheet = adoptShadowSheet(container);
+      hostSheet?.replaceSync(props.shadowCss ?? "");
       // Watch for lazy-directory expansions, then probe once by hand.
       // Pierre's `subscribe` does NOT replay at registration (measured), so a
       // row that mounts ALREADY open — `initialExpansion: "open"`, or an
@@ -505,16 +666,20 @@ export const FileTree: Component<FileTreeProps> = (props) => {
       // Guarded like every other entry into wrapper code: a throw here — from
       // `getItem`, or from the host's `onExpandLazyDirectory` — would otherwise
       // escape into Pierre's own emit loop, taking every other subscriber of
-      // that store tick with it and never reaching `props.onError`.
-      onCleanup(
-        tree.subscribe(() => safeApply(reportLazyExpansions, props.onError)),
+      // that store tick with it and never reaching `reportError`, the mirrored
+      // error channel this file reports through (see below).
+      disposers.push(
+        tree.subscribe(() => safeApply(reportLazyExpansions, reportError)),
       );
       reportLazyExpansions();
-    }, props.onError);
+    }, reportError);
     // Deliberately do NOT clear the request here: it stays standing so this
     // exact application repeats on every remount (the host clears it on a real
     // navigation). That re-application is what keeps the reveal alive across an
     // fsListAll-driven unmount/remount under load.
+    return () => {
+      for (const dispose of disposers) dispose();
+    };
   });
 
   // Push path-inventory changes into Pierre as in-place mutations, not a
@@ -541,94 +706,105 @@ export const FileTree: Component<FileTreeProps> = (props) => {
   // not toast "render failed"); the original throw is logged for visibility.
   //
   // `selectedPath` is deliberately *not* a dependency — routing selection
-  // through here would re-run on every file click. The selection effect
-  // below reveals the picked row imperatively instead; we read `selectedPath`
-  // untracked only so a genuine paths/expandPaths change reveals the current
-  // selection.
+  // through here would re-run on every file click. Each write still ends with
+  // `applySelection` (see there for why).
   createEffect(
-    on(
-      [() => props.paths, () => props.expandPaths],
-      ([paths, expandPaths]) => {
-        // `on` re-runs whenever a source notifies, not when a value changes. A
-        // host that hands every prop through ONE changing object (the Code
-        // tab's per-mode frame) notifies both reads on any tick — a git-status
-        // frame included — with the very same arrays. Answering that would
-        // re-open `expandPaths` over a folder the user just collapsed.
-        if (answered?.paths === paths && answered.expandPaths === expandPaths)
-          return;
-        answered = { paths, expandPaths };
-        // Capture once so closures (pathOps filter) keep a narrowed FileTree
-        // handle — mutable `let tree` does not flow into arrow callbacks.
-        const t = tree;
-        if (!t) return;
-        const toOpen = desiredExpandedPaths();
-        // Normalize both sides so a collapsed dir key never coexists with
-        // inventory children — pathDiff can then always recursive-remove
-        // orphaned directory keys without a skip branch. Shared by the happy
-        // path and the recovery rebuild so mixed keys never re-enter Pierre.
-        const prev = dropRedundantDirKeys(appliedPaths);
-        const next = dropRedundantDirKeys(paths);
-        try {
-          const pathOps = pathDiffOperations(prev, next).filter((op) => {
-            // Pierre promotes an emptied directory to an explicit empty-folder
-            // node on file remove — so files→collapsed-dir can try to `add` a
-            // dir key that already exists. Skip those adds (mirrors getItem
-            // guard on dirOps).
-            if (
-              op.type === "add" &&
-              isDirectoryPath(op.path) &&
-              t.getItem(op.path)
-            ) {
-              return false;
-            }
-            return true;
-          });
-          if (pathOps.length > 0) t.batch(pathOps);
-          // Pierre's `remove` promotes an emptied directory to an explicit
-          // empty folder instead of deleting it (see `directoryRemovalOps`),
-          // so the file removals above would otherwise strand a filter's
-          // emptied directories as hollow rows. Prune them in one batch,
-          // mirroring the file pass: the ops are disjoint maximal subtrees,
-          // each removed recursively. The `getItem` guard is defensive — every
-          // root still resolves after the file batch — and pruning never
-          // touches a surviving directory's expansion, so a hand-collapsed
-          // match folder stays collapsed.
-          const dirOps: FileTreeRemoveOperation[] = [];
-          for (const op of directoryRemovalOps(prev, next)) {
-            if (t.getItem(op.path)) dirOps.push(op);
+    // `expandPaths` is a DEPENDENCY, not an argument: a change to it re-runs
+    // this rebuild, which reads it (with the other expansion sources)
+    // through `desiredExpandedPaths`. The effect phase is a strict-read
+    // window, so the expansion set and the current selection are gathered
+    // HERE — both `untrack`ed, because neither may re-run the rebuild (a
+    // selection change must not rebuild Pierre's store).
+    () => {
+      const paths = propValue.paths();
+      propValue.expandPaths();
+      return untrack(() => ({
+        paths,
+        toOpen: desiredExpandedPaths(),
+        selected: propValue.selectedPath(),
+      }));
+    },
+    ({ paths, toOpen, selected }) => {
+      // Capture once so closures (pathOps filter) keep a narrowed FileTree
+      // handle — mutable `let tree` does not flow into arrow callbacks.
+      const t = tree;
+      if (!t) return;
+      // Normalize both sides so a collapsed dir key never coexists with
+      // inventory children — pathDiff can then always recursive-remove
+      // orphaned directory keys without a skip branch. Shared by the happy
+      // path and the recovery rebuild so mixed keys never re-enter Pierre.
+      const prev = dropRedundantDirKeys(appliedPaths);
+      const next = dropRedundantDirKeys(paths);
+      // Everything below writes to Pierre, so the store ticks it emits are
+      // the middle of this one rewrite: the probe sits them out
+      // (`rebuilding`, documented above) and the `finally` runs it once on
+      // the settled tree — which still reports a directory the projection
+      // genuinely opened here, such as a filter match inside a watched one.
+      rebuilding = true;
+      try {
+        const pathOps = pathDiffOperations(prev, next).filter((op) => {
+          // Pierre promotes an emptied directory to an explicit empty-folder
+          // node on file remove — so files→collapsed-dir can try to `add` a
+          // dir key that already exists. Skip those adds (mirrors getItem
+          // guard on dirOps).
+          if (
+            op.type === "add" &&
+            isDirectoryPath(op.path) &&
+            t.getItem(op.path)
+          ) {
+            return false;
           }
-          if (dirOps.length > 0) t.batch(dirOps);
+          return true;
+        });
+        if (pathOps.length > 0) t.batch(pathOps);
+        // Pierre's `remove` promotes an emptied directory to an explicit
+        // empty folder instead of deleting it (see `directoryRemovalOps`),
+        // so the file removals above would otherwise strand a filter's
+        // emptied directories as hollow rows. Prune them in one batch,
+        // mirroring the file pass: the ops are disjoint maximal subtrees,
+        // each removed recursively. The `getItem` guard is defensive — every
+        // root still resolves after the file batch — and pruning never
+        // touches a surviving directory's expansion, so a hand-collapsed
+        // match folder stays collapsed.
+        const dirOps: FileTreeRemoveOperation[] = [];
+        for (const op of directoryRemovalOps(prev, next)) {
+          if (t.getItem(op.path)) dirOps.push(op);
+        }
+        if (dirOps.length > 0) t.batch(dirOps);
+        appliedPaths = next;
+        expandDirs(t, toOpen);
+      } catch (err) {
+        try {
+          t.resetPaths(next, { initialExpandedPaths: toOpen });
           appliedPaths = next;
           expandDirs(t, toOpen);
-        } catch (err) {
-          try {
-            t.resetPaths(next, { initialExpandedPaths: toOpen });
-            appliedPaths = next;
-            expandDirs(t, toOpen);
-            // Recovered — tree matches desired inventory. Log the original
-            // throw so recurrence is visible; do not toast as render failure.
-            console.error(
-              "FileTree paths batch failed; recovered via resetPaths:",
-              err,
-            );
-            return;
-          } catch (recoverErr) {
-            // Recovery failed — bookkeeping may still be desynced; surface
-            // loudly and leave appliedPaths so a later inventory can retry.
-            // Only a LATER (new) inventory: `answered` already names these
-            // arrays, so the same arrays handed again do not retry.
-            const recovered = toError(recoverErr);
-            props.onError(
-              recovered.cause == null
-                ? new Error(recovered.message, { cause: err })
-                : recovered,
-            );
-            return;
-          }
+          // Recovered — tree matches desired inventory. Log the original
+          // throw so recurrence is visible; do not toast as render failure.
+          console.error(
+            "FileTree paths batch failed; recovered via resetPaths:",
+            err,
+          );
+          return;
+        } catch (recoverErr) {
+          // Recovery failed — bookkeeping may still be desynced; surface
+          // loudly and leave appliedPaths so a later inventory can retry.
+          // Only a LATER (new) inventory: the dependency memos hold these
+          // arrays, so the same arrays handed again do not retry.
+          const recovered = toError(recoverErr);
+          reportError(
+            recovered.cause == null
+              ? new Error(recovered.message, { cause: err })
+              : recovered,
+          );
+          return;
         }
-      },
-      { defer: true },
-    ),
+      } finally {
+        rebuilding = false;
+        safeApply(() => applySelection(selected), reportError);
+        safeApply(reportLazyExpansions, reportError);
+      }
+    },
+    { defer: true },
   );
 
   // A directory can become watchable AFTER the row is already on screen and
@@ -637,24 +813,24 @@ export const FileTree: Component<FileTreeProps> = (props) => {
   // Pierre's store does not tick for a change to a host prop, so the
   // subscription alone would never probe those keys; re-probe when the watched
   // set itself changes.
+  // The error channel is the MIRRORED `reportError` (see above), never a
+  // `props.onError` read: an effect callback is a strict-read window.
   createEffect(
-    on(
-      () => props.lazyDirectories,
-      (lazy) => {
-        // A key the host no longer calls lazy — the overlay toggled off, the
-        // directory left the listing — is no longer ours to hold open or to
-        // dedupe against. Retiring it is what makes its next appearance report
-        // AFRESH: without this an eye-toggle round trip showed an arbitrarily
-        // old cached level with the documented collapse-and-reopen refresh
-        // unavailable, because the probe saw the key already recorded.
-        const declared = new Set(lazy ?? []);
-        for (const key of openLazyDirs) {
-          if (!declared.has(key)) openLazyDirs.delete(key);
-        }
-        safeApply(reportLazyExpansions, props.onError);
-      },
-      { defer: true },
-    ),
+    propValue.lazyDirectories,
+    (lazy) => {
+      // A key the host no longer calls lazy — the overlay toggled off, the
+      // directory left the listing — is no longer ours to hold open or to
+      // dedupe against. Retiring it is what makes its next appearance report
+      // AFRESH: without this an eye-toggle round trip showed an arbitrarily
+      // old cached level with the documented collapse-and-reopen refresh
+      // unavailable, because the probe saw the key already recorded.
+      const declared = new Set(lazy ?? []);
+      for (const key of openLazyDirs) {
+        if (!declared.has(key)) openLazyDirs.delete(key);
+      }
+      safeApply(reportLazyExpansions, reportError);
+    },
+    { defer: true },
   );
 
   // The host's loaded levels no longer describe this tree (a repo / host
@@ -664,38 +840,33 @@ export const FileTree: Component<FileTreeProps> = (props) => {
   // the #2091 symptom returning. This is the wrapper's half of the same
   // invalidation the host performs on its children cache.
   createEffect(
-    on(
-      () => props.lazyEpoch,
-      () => {
-        openLazyDirs.clear();
-      },
-      { defer: true },
-    ),
+    propValue.lazyEpoch,
+    () => {
+      openLazyDirs.clear();
+    },
+    { defer: true },
   );
 
   createEffect(
-    on(
-      () => props.gitStatus,
-      (g) => {
-        safeApply(() => tree?.setGitStatus(g), props.onError);
-      },
-      { defer: true },
-    ),
+    propValue.gitStatus,
+    (gitStatus) => {
+      safeApply(() => tree?.setGitStatus(gitStatus), reportError);
+    },
+    { defer: true },
   );
 
   // The host's CSS is pure styling — rewriting the one adopted sheet touches no
   // Pierre state, so a change never disturbs expansion, scroll, or the
-  // git-change roll-up. NOT deferred: this effect is created after `onMount`
-  // above, so Solid runs it later in the same flush, with the sheet already
-  // adopted — its first run IS the mount-time application, and there is no
-  // second call site to keep in sync.
+  // git-change roll-up. DEFERRED: the sheet is adopted in the `onSettled`
+  // block above, which runs after this effect's first pass would, so the
+  // mount-time application lives there and this effect owns every later
+  // change.
   createEffect(
-    on(
-      () => props.shadowCss,
-      (css) => {
-        safeApply(() => hostSheet?.replaceSync(css ?? ""), props.onError);
-      },
-    ),
+    propValue.shadowCss,
+    (css) => {
+      safeApply(() => hostSheet?.replaceSync(css ?? ""), reportError);
+    },
+    { defer: true },
   );
 
   // Push post-mount `props.selectedPath` changes into Pierre's
@@ -706,73 +877,36 @@ export const FileTree: Component<FileTreeProps> = (props) => {
   // through a reactive accessor (e.g. CodeTab's per-(repoRoot,view)
   // slot map) leaves the tree out of sync whenever selection arrives
   // after FileTree mount — the `Open path:N` flow from a diff is the
-  // canonical case. Paths are also a dependency: the selected file can arrive
-  // after its selection, or disappear and return during a mode transition.
+  // canonical case.
   // `onSelectionChange` re-fires when we call `select()`,
   // but the provenance gate drops that emit (no user gesture is armed), so
   // it never reaches the host — the programmatic echo stops here rather than
   // round-tripping through `onSelect`.
   createEffect(
-    on(
-      [() => props.selectedPath ?? null, () => props.paths],
-      ([path]) => {
-        safeApply(() => {
-          const current = tree?.getSelectedPaths()[0] ?? null;
-          if (current === path) return;
-          // Drop every selected row except `keep` (pass null to clear
-          // all). Pierre's `select()` is additive — it never clears the
-          // prior pick — so a switch must deselect the old row first or
-          // the tree holds both, fires `onSelectionChange` with the stale
-          // path at `paths[0]`, and the host reads that back as a
-          // selection revert (the "first click after a file is already
-          // open does nothing, second click works" bug).
-          const deselectOthers = (keep: string | null) => {
-            for (const p of tree?.getSelectedPaths() ?? []) {
-              if (p !== keep) tree?.getItem(p)?.deselect();
-            }
-          };
-          deselectOthers(path);
-          if (path !== null) {
-            // Open the picked file's ancestors so the row is visible —
-            // an external caller can drive selection into a collapsed
-            // subtree (e.g. a terminal `path:line` click resolving into a
-            // nested file). Expanding each directory handle in place
-            // preserves every other open folder; routing this through
-            // `resetPaths` would rebuild the tree and collapse the user's
-            // hand-expanded siblings.
-            if (tree) expandDirs(tree, ancestorDirectoryPaths(path));
-            tree?.getItem(path)?.select();
-            // `select()` marks aria-selected but doesn't move the
-            // virtualizer; deep paths in large worktrees would stay
-            // off-screen until the user scrolled. `scrollToPath`
-            // reveals the row.
-            tree?.scrollToPath(path);
-          }
-        }, props.onError);
-      },
-      { defer: true },
-    ),
+    propValue.selectedPath,
+    (path) => {
+      safeApply(() => applySelection(path), reportError);
+    },
+    { defer: true },
   );
 
   // Apply a directory reveal that *changes* after mount (the folder-link front
   // door clicked while already in this view, or a fresh request for the same
-  // folder). Deferred — the at-mount and remount cases are handled by `onMount`
-  // re-applying the standing request; here the tree is live, so
-  // `getItem().expand()` + `scrollToPath` is safe, the same mechanism the
+  // folder). Deferred — the at-mount and remount cases are handled by the
+  // `onSettled` block re-applying the standing request; here the tree is live,
+  // so `getItem().expand()` + `scrollToPath` is safe, the same mechanism the
   // post-mount selection effect uses. The request is left standing (not
-  // consumed) so `onMount` can replay it across an fsListAll-driven remount.
+  // consumed) so `onSettled` can replay it across an fsListAll-driven remount.
   createEffect(
-    on(
-      () => props.revealRequest,
-      (req) => {
-        if (!req) return;
-        safeApply(() => {
-          if (!tree) return;
-          revealDirectory(tree, req.path);
-        }, props.onError);
-      },
-      { defer: true },
-    ),
+    propValue.revealRequest,
+    (req) => {
+      if (!req) return;
+      safeApply(() => {
+        if (!tree) return;
+        revealDirectory(tree, req.path);
+      }, reportError);
+    },
+    { defer: true },
   );
 
   onCleanup(() => tree?.cleanUp());

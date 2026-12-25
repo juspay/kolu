@@ -26,7 +26,7 @@ import type { TerminalId } from "kolu-common/surface";
 import { resumableCommand } from "kolu-common/surface";
 import { type Component, Show } from "solid-js";
 import { GitBranchIcon } from "../ui/Icons";
-import { ChecksIndicator, PrStateIcon } from "@kolu/solid-dockrow";
+import { PrMarks } from "@kolu/solid-dockrow";
 import { MOONLIT } from "./moonlit";
 import { prTooltip } from "@kolu/solid-dockrow/rowValues";
 import { formatTimeAgo } from "./staleness";
@@ -49,10 +49,11 @@ const DormantTileBody: Component<{
     return a ? formatTimeAgo(a.sleptAt) : "";
   };
   // The agent line wake will RESUME — read off the fold-derived `restoreTarget`
-  // (it rides the authored sleeping arm), so it shows the command ONLY when wake
-  // will actually relaunch an agent: `exact` (the exact conversation) or
-  // `legacyMostRecent`. Null for `none`/absent — a quit-to-shell or never-launched
-  // terminal whose wake brings back a bare shell, so the line stays honest.
+  // (it rides the authored sleeping arm), so it shows the launch line ONLY when
+  // wake will actually relaunch an agent (`exact`). Null for `none`/absent — a
+  // quit-to-shell or never-launched terminal whose wake brings back a bare shell,
+  // so the line stays honest. The line is RENDERED from the target's facts
+  // (registry basename + the live process's allowlisted flags).
   const resumableAgent = () => resumableCommand(arm()?.restoreTarget);
   // Last-known metadata, frozen at sleep. `cwd`, `git.branch`, and `pr` ALL ride the
   // persisted restore-relevant base (the `PersistedSnapshot`) — there is no
@@ -73,11 +74,13 @@ const DormantTileBody: Component<{
 
   return (
     <div
-      class="flex h-full min-h-0 flex-1 select-none flex-col items-center justify-center bg-[var(--moonlit-bg)] text-center text-[var(--moonlit-accent)]"
-      classList={{
-        "gap-3 px-4": !compact(),
-        "gap-1.5 px-2": compact(),
-      }}
+      class={[
+        "flex h-full min-h-0 flex-1 select-none flex-col items-center justify-center bg-[var(--moonlit-bg)] text-center text-[var(--moonlit-accent)]",
+        {
+          "gap-3 px-4": !compact(),
+          "gap-1.5 px-2": compact(),
+        },
+      ]}
       // Moonlit palette flows from the single MOONLIT source as CSS custom
       // properties so the arbitrary-value classes (which can't read a JS const)
       // and the hover state stay in sync with the minimap + Dock row ☾.
@@ -96,7 +99,7 @@ const DormantTileBody: Component<{
       data-testid="dormant-tile-body"
     >
       <div
-        classList={{
+        class={{
           "text-4xl leading-none opacity-80": !compact(),
           "text-lg leading-none opacity-80": compact(),
         }}
@@ -105,7 +108,7 @@ const DormantTileBody: Component<{
         ☾
       </div>
       <div
-        classList={{
+        class={{
           "text-sm font-semibold": !compact(),
           "text-xs": compact(),
         }}
@@ -153,10 +156,7 @@ const DormantTileBody: Component<{
                 data-testid="dormant-pr"
                 title={prTooltip(info())}
               >
-                <PrStateIcon state={info().state} class="h-3 w-3 shrink-0" />
-                <Show when={info().checks}>
-                  {(checks) => <ChecksIndicator status={checks()} />}
-                </Show>
+                <PrMarks pr={info()} iconClass="h-3 w-3 shrink-0" />
                 <a
                   href={info().url}
                   target="_blank"
@@ -178,7 +178,7 @@ const DormantTileBody: Component<{
       </Show>
       <button
         type="button"
-        classList={{
+        class={{
           "mt-1 rounded-md bg-[var(--moonlit-accent)] px-3 py-1 text-xs font-semibold text-[var(--moonlit-ink)] transition-colors hover:bg-[var(--moonlit-accent-hover)]":
             !compact(),
           "rounded bg-[var(--moonlit-accent)] px-2 py-0.5 text-[0.65rem] font-semibold text-[var(--moonlit-ink)] transition-colors hover:bg-[var(--moonlit-accent-hover)]":

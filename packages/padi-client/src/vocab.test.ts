@@ -26,6 +26,7 @@ import {
   encodeHostLocation,
   HostLocationSchema,
   LOCAL_LOCATION,
+  PersistedSnapshotSchema,
 } from "./vocab.ts";
 
 /** zod's `.safeParse(x).success`, in Effect terms. */
@@ -57,6 +58,7 @@ const snapshot = (over: Partial<TerminalSnapshot> = {}): TerminalSnapshot => ({
   agent: claude("ses-A"),
   foreground: { name: "vim", title: null, shell: false },
   ports: { status: "unknown" },
+  program: null,
   ...over,
 });
 
@@ -82,11 +84,10 @@ describe("composeTerminalMetadata — the sleeping arm is the restore-relevant p
       location: LOCAL_LOCATION,
       lastActivityAt: 7,
       promptedAt: null,
-      lastAgentCommand: "claude",
       restoreTarget: {
         kind: "exact",
-        command: "claude",
         agent: { kind: "claude-code", sessionId: "ses-A", resumeRef: "ses-A" },
+        argv: ["--model", "sonnet"],
       },
       state: "sleeping",
       sleptAt: 123,
@@ -101,9 +102,34 @@ describe("composeTerminalMetadata — the sleeping arm is the restore-relevant p
     expect(wire.lastActivityAt).toBe(7);
     expect(wire.restoreTarget).toEqual({
       kind: "exact",
-      command: "claude",
       agent: { kind: "claude-code", sessionId: "ses-A", resumeRef: "ses-A" },
+      argv: ["--model", "sonnet"],
     });
+  });
+
+  it("saves no program: a sleeping terminal has none, and the persisted projection drops it", () => {
+    const program = {
+      state: "blocked" as const,
+      kind: "permission" as const,
+      name: "deploy",
+      msg: "Apply 3 to add?",
+      progress: 60,
+    };
+    const wire = composeTerminalMetadata(
+      {
+        location: LOCAL_LOCATION,
+        lastActivityAt: 7,
+        promptedAt: null,
+        state: "sleeping",
+        sleptAt: 123,
+      },
+      snapshot({ program }),
+    );
+    expect("program" in wire).toBe(false);
+    const persisted = Schema.decodeUnknownSync(PersistedSnapshotSchema)(
+      snapshot({ program }),
+    );
+    expect("program" in persisted).toBe(false);
   });
 
   it("a quit-to-shell sleeping record carries a `none` restore target (bare shell)", () => {
@@ -111,7 +137,6 @@ describe("composeTerminalMetadata — the sleeping arm is the restore-relevant p
       location: LOCAL_LOCATION,
       lastActivityAt: 7,
       promptedAt: null,
-      lastAgentCommand: "claude",
       restoreTarget: { kind: "none" },
       state: "sleeping",
       sleptAt: 123,

@@ -14,6 +14,7 @@ import {
   PadiPreviewReadInputSchema,
   PadiPreviewReadOutputSchema,
   PadiStatusSchema,
+  PadiScreenTextInputSchema,
   PadiTerminalSchema,
   PadiUrgencySchema,
   PadiVersionSchema,
@@ -32,10 +33,13 @@ import {
   padiSurfaceSibling,
   PreviewTooLarge,
   ScratchWriteRejected,
+  TerminalNotActive,
   TerminalNotFound,
   TerminalParentCycle,
   TranscriptNoAgent,
   TranscriptNotFound,
+  WorktreeBaseBranchMissing,
+  urgencyEqual,
 } from "./surface.ts";
 
 /** zod's `.safeParse(x).success`, in Effect terms. */
@@ -63,7 +67,7 @@ describe("padiSurface contract", () => {
     expect(padiSurface.tagPrefix).toBe("surface/");
   });
 
-  it("is version 7.0 — the current major — DEFAULT_PADI_VERSION carries + validates it", () => {
+  it("declares its surface contract version — DEFAULT_PADI_VERSION carries + validates it", () => {
     // 1.1–1.3 were additive minors over 1.0 (recycleKaval, hostInventory, identity).
     // 2.0 was the first MAJOR: (a) it ADDED the per-terminal right-panel `collapsed`
     // field (the panel follows the terminal, #959) — a major because an older client's
@@ -147,7 +151,60 @@ describe("padiSurface contract", () => {
     // package and the built profiles, and the `agentDistroResolved` cell is
     // GONE (kolu-server resolves a profile when it builds it). A member was
     // removed and no arm decodes across the change, so it is a major.
-    expect(PADI_SURFACE_VERSION).toBe("7.0");
+    // 7.1 added `screen.text { tail }`. 7.2 widens the ACTIVE-TERMINAL gate's
+    // error channel: `TerminalNotActive { id, state }` joins `TerminalNotFound`
+    // on every member behind it, so a sleeping terminal stops answering "not
+    // found" — a widened output a 7.1 decoder would refuse, which is the 5.3
+    // case and therefore a minor. 7.3 lets the record's `agent` be a PRESENCE —
+    // an agent seen in the foreground with no session yet (`starting` /
+    // `fresh`) — and adds those two buckets to the wait/watch vocabulary: a
+    // widened emitted union a 7.2 decoder refuses, the same 5.3 minor.
+    // 7.4 ADDS the `roster` cell — whether padi has finished adopting, so a
+    // reader may tell an empty roster apart from one that has not been
+    // established. A new member an older consumer never asks for: a minor.
+    // 7.5 puts the pty's RESIZES on the attach stream: a new `resized` frame
+    // naming the grid the mirror moved to, at its own point between two bytes,
+    // and the snapshot frame's `grid` becomes REQUIRED so a consumer sizes
+    // itself to the bytes before painting them. A widened emitted union plus a
+    // field made required — a 7.4 decoder refuses the new frame and a 7.4 padi
+    // omits a grid a 7.5 consumer demands — which is the 5.3/7.3 case again,
+    // and therefore a minor.
+    // 7.6 ADDS the `agentDistro.models` procedure — which models a harness
+    // offers on this host. Another member added: a minor.
+    // 7.7 ADDS `agentDistro.launch` — how a harness's launch takes a model,
+    // which runs no harness. Another member added: a minor.
+    // 7.8 ADDS `lastPromptText` to the omp and pi agent arms — a required
+    // field on an emitted arm, the 5.3/7.3 case: a minor.
+    // 7.9 ADDS the `diagnostics` procedure namespace (`diagnostics.read`): a
+    // member an older consumer never asks for, so a minor.
+    // 7.10 ADDS `isBare` to the record's `GitInfo` and widens `git.getStatus` /
+    // `git.getDiff`'s declared error with `WorktreeBaseBranchMissing` — a
+    // required field on an emitted value and a widened emitted union, the
+    // 5.3/7.3 case again: a minor.
+    // 7.11 ADDS `isDraft` to the forge's `PrInfo` — a required field on an
+    // emitted value: a minor.
+    // 7.12 ADDS `settled` to the `urgency` value, decoding to `true` when an
+    // older padi omits it — a field on an emitted value: a minor.
+    // 7.13 ADDS the `branchCheckout` stream — where a branch is checked out,
+    // asked by repository and branch: a member added, a minor.
+    // 7.14 ADDS `awaiting_user` to the pi agent arm's `state` — pi reports
+    // its own dialogs — a value added to an emitted union: a minor.
+    // 7.15 ADDS `slowSince` and `autoRecoveredWhy` to the `connected` daemon
+    // status — two optional keys on one arm: a minor.
+    // 7.16 ADDS `closedAt` to the forge's `PrInfo`, decoding to `null` when an
+    // older padi omits it — a field on an emitted value: a minor.
+    // 7.17 ADDS the `programNotifications` cell — a program's latest bell or
+    // notify message per terminal: a member added, a minor.
+    // 7.18 ADDS the `agentDistroModelList` stream — the setup form's
+    // remembered list, shown at once and checked again on every open: a
+    // member added, the `pullRequest` class: a minor.
+    // 7.19 ADDS `replaced-at-start` to `autoRecoveredWhy` — a value added to
+    // an emitted union: a minor.
+    // 7.20 ADDS `git.worktreeRetire` — a member added, the `pullRequest`
+    // class: a minor.
+    // 7.21 ADDS `program` to the active arm, decoding to `null` when an
+    // older padi omits it — a field on an emitted value: a minor.
+    expect(PADI_SURFACE_VERSION).toBe("7.21");
     expect(DEFAULT_PADI_VERSION.contractVersion).toBe(PADI_SURFACE_VERSION);
     expect(
       Schema.decodeUnknownSync(PadiVersionSchema)(DEFAULT_PADI_VERSION),
@@ -188,6 +245,10 @@ describe("padiSurface contract", () => {
     // Two-digit minors compare as numbers, not strings: 5.10 is after 5.9.
     expect(isContractVersionCompatible("5.9", "5.10")).toBe(false);
     expect(isContractVersionCompatible("5.10", "5.9")).toBe(true);
+    // 7.1 gives `screen.text` a `tail`. A 7.0 decoder would strip it and serve
+    // the whole scrollback as the tail, so a 7.1 face refuses a 7.0 padi.
+    expect(isContractVersionCompatible("7.0", "7.1")).toBe(false);
+    expect(isContractVersionCompatible("7.1", "7.0")).toBe(true);
     // A major bump is mutually incompatible in both directions.
     expect(isContractVersionCompatible("6.0", "5.0")).toBe(false);
     expect(isContractVersionCompatible("5.0", "6.0")).toBe(false);
@@ -198,7 +259,9 @@ describe("padiSurface contract", () => {
     expect(Object.keys(spec.cells ?? {})).toEqual([
       "version",
       "identity",
+      "roster",
       "urgency",
+      "programNotifications",
       "status",
       "newTerminalPolicy",
       "agentDistro",
@@ -220,6 +283,12 @@ describe("padiSurface contract", () => {
       "watchPulse",
       "subscribeRepoChange",
       "subscribeFileChange",
+      // 7.4: the pull request of a BRANCH, for the work that is that branch.
+      "pullRequest",
+      // 7.13: where a BRANCH is checked out, for the work that is that branch.
+      "branchCheckout",
+      // 7.18: the setup form's remembered model list, checked on every open.
+      "agentDistroModelList",
       "terminalAttach",
     ]);
     expect(Object.keys(spec.events ?? {})).toEqual(["terminalExit"]);
@@ -236,6 +305,7 @@ describe("padiSurface contract", () => {
       "agentDistro",
       "session",
       "backups",
+      "diagnostics",
     ]);
   });
 
@@ -280,6 +350,7 @@ describe("padiSurface contract", () => {
       "getDiff",
       "worktreeCreate",
       "worktreeRemove",
+      "worktreeRetire",
     ]);
     expect(Object.keys(procs.scratch ?? {})).toEqual(["write"]);
     expect(Object.keys(procs.preview ?? {})).toEqual([
@@ -387,13 +458,18 @@ describe("padiSurface contract", () => {
     expect(tags).toContain("surface/padi/terminals/keys");
   });
 
-  it("value = hold-open vs delta = fail-through — the three streams whose first frame is a fresh snapshot", () => {
+  it("value = hold-open vs delta = fail-through — the streams whose first frame is a fresh snapshot", () => {
     const delta = Object.entries(PADI_FORWARDING_POLICY)
       .filter(([, policy]) => policy === "delta")
       .map(([key]) => key)
       .sort();
-    expect(delta).toEqual(["activity", "terminalAttach", "watchStates"]);
-    // The delta members are exactly the three the note names; everything else
+    expect(delta).toEqual([
+      "activity",
+      "agentDistroModelList",
+      "terminalAttach",
+      "watchStates",
+    ]);
+    // The delta members are exactly the four the note names; everything else
     // (cells, collections, pulses, procedures, the terminalExit event) is value.
     expect(PADI_FORWARDING_POLICY.activity).toBe("delta");
     expect(PADI_FORWARDING_POLICY.terminalAttach).toBe("delta");
@@ -416,6 +492,21 @@ describe("padiSurface contract", () => {
     // The 5.7 host-listeners cell is value for the same reason: a rebind replays
     // the current reading, and each reading stands alone.
     expect(PADI_FORWARDING_POLICY.hostListeners).toBe("value");
+    // The 7.4 roster cell is value: a binder that rebinds mid-settle must be
+    // replayed the CURRENT standing — a hold-open that handed it nothing would
+    // leave it on the `settling` default while padi had long since adopted, or
+    // (worse) on a stale `established` through a recycle.
+    expect(PADI_FORWARDING_POLICY.roster).toBe("value");
+    // The 7.4 `pullRequest` stream is value for the same reason as the roster:
+    // every frame is the WHOLE current reading of one branch's pull request, so
+    // a rebind that replays the last one is telling the truth.
+    expect(PADI_FORWARDING_POLICY.pullRequest).toBe("value");
+    // The 7.13 `branchCheckout` stream is value for the same reason.
+    expect(PADI_FORWARDING_POLICY.branchCheckout).toBe("value");
+    // The 7.18 `agentDistroModelList` stream is DELTA: its first frame is the
+    // state of the key THIS subscription asked about, so a rebind re-runs and
+    // snapshots rather than replaying another key's late frame.
+    expect(PADI_FORWARDING_POLICY.agentDistroModelList).toBe("delta");
   });
 
   it("the terminals value carries the active | sleeping | parked union", () => {
@@ -594,6 +685,7 @@ describe("padiDaemonContract — the composed tag set (D1 / #16)", () => {
       "surface/padi/agentDistroStatus/get",
       "surface/padi/agentDistroReceipt/get",
       "surface/padi/agentDistro/report",
+      "surface/padi/diagnostics/read",
       "surface/control/core/hello",
       "surface/control/core/drain",
       "surface/control/core/clockNow",
@@ -646,6 +738,12 @@ describe("the declared error vocabulary (PLAN D4)", () => {
     // `preview.repoRootForTerminal`, `session.*`) cannot quietly lose one.
     expect(declared.sort()).toEqual(
       [
+        // `agentDistro.launch` refuses for a host whose agents are not ready
+        // or whose package is older than `--launch`.
+        "agentDistro.launch",
+        // `agentDistro.models` refuses with the host's own words: agents not
+        // ready here, or the harness's list command failed.
+        "agentDistro.models",
         "chrome.setCanvasLayout",
         "chrome.setIntent",
         "chrome.setParent",
@@ -691,6 +789,8 @@ describe("the declared error vocabulary (PLAN D4)", () => {
     // consumer narrows the REHYDRATED value.
     const cases = [
       new TerminalNotFound({ id: "t-1" }),
+      new TerminalNotActive({ id: "t-2", state: "sleeping" }),
+      new TerminalNotActive({ id: "t-3", state: "parked" }),
       new TerminalParentCycle({
         childId: "a",
         parentId: "b",
@@ -736,6 +836,23 @@ describe("the declared error vocabulary (PLAN D4)", () => {
     expect(err.message).toContain("6.0");
     expect(err.message).toContain("7.0");
   });
+
+  it("a missing base branch crosses git.getStatus and git.getDiff with its sentence", () => {
+    // The handler raises this for a Branch comparison whose `origin` default
+    // was never fetched. Undeclared, it failed the response encode and the
+    // Branch view showed "Failed to encode response" instead of the fix.
+    const sentence =
+      "No base branch found — origin/master doesn't exist. Run: git fetch origin && git remote set-head origin --auto";
+    const original = new WorktreeBaseBranchMissing({ detail: sentence });
+    const git = padiSurface.spec.procedures.git;
+    for (const error of [git.getStatus.error, git.getDiff.error]) {
+      const schema = error as Schema.Codec<unknown, unknown>;
+      const bytes = JSON.stringify(Schema.encodeUnknownSync(schema)(original));
+      const back = Schema.decodeUnknownSync(schema)(JSON.parse(bytes));
+      expect(back).toBeInstanceOf(WorktreeBaseBranchMissing);
+      expect((back as WorktreeBaseBranchMissing).message).toBe(sentence);
+    }
+  });
 });
 
 // ── #17: byte fixtures for the rolling-deploy defaults ────────────────────
@@ -754,14 +871,34 @@ describe("PadiUrgency — the rolling-deploy defaults, in BYTES", () => {
       finishedIds: [],
       workingIds: [],
       lingerIds: [],
+      settled: true,
+      programs: [],
     });
   });
 
-  it("EMIT-KEY: a frame this build serves carries all four keys, in declaration order", () => {
+  it("a 7.20 padi's frame, which never says `programs`, reads as agents only", () => {
+    // An older padi lists agents alone, so "no program among these ids" is
+    // exactly what its frame meant.
+    const older = JSON.parse(
+      `{"awaitingIds":["${ID}"],"finishedIds":[],"workingIds":[],"lingerIds":[],"settled":true}`,
+    );
+    expect(decode(older).programs).toEqual([]);
+  });
+
+  it("a frame from a 7.11 padi, which never says `settled`, reads as settled — what it always meant", () => {
+    // An older padi published a frame only once it had looked, as far as any
+    // reader could tell; reading its frames as unsettled would freeze every
+    // mark on that host until it was upgraded.
+    expect(
+      decode({ awaitingIds: [], finishedIds: [ID], workingIds: [] }).settled,
+    ).toBe(true);
+  });
+
+  it("EMIT-KEY: a frame this build serves carries every key, in declaration order", () => {
     // The half decode-equality cannot see — and the half that makes the encoded
     // bytes identical to what zod's `.default([])` produced.
     expect(JSON.stringify(encode(decode({ awaitingIds: [] })))).toBe(
-      '{"awaitingIds":[],"finishedIds":[],"workingIds":[],"lingerIds":[]}',
+      '{"awaitingIds":[],"finishedIds":[],"workingIds":[],"lingerIds":[],"settled":true,"programs":[]}',
     );
     expect(
       JSON.stringify(
@@ -771,11 +908,13 @@ describe("PadiUrgency — the rolling-deploy defaults, in BYTES", () => {
             finishedIds: [ID],
             workingIds: [],
             lingerIds: [ID],
+            settled: false,
+            programs: [{ id: ID, state: "error" }],
           }),
         ),
       ),
     ).toBe(
-      `{"awaitingIds":["${ID}"],"finishedIds":["${ID}"],"workingIds":[],"lingerIds":["${ID}"]}`,
+      `{"awaitingIds":["${ID}"],"finishedIds":["${ID}"],"workingIds":[],"lingerIds":["${ID}"],"settled":false,"programs":[{"id":"${ID}","state":"error"}]}`,
     );
   });
 
@@ -792,6 +931,41 @@ describe("PadiUrgency — the rolling-deploy defaults, in BYTES", () => {
     const a = decode({ awaitingIds: [] });
     const b = decode({ awaitingIds: [] });
     expect(a.finishedIds).not.toBe(b.finishedIds);
+  });
+});
+
+describe("urgencyEqual — the one wire dedup point", () => {
+  const empty = {
+    awaitingIds: [],
+    finishedIds: [],
+    workingIds: [],
+    lingerIds: [],
+    programs: [],
+  };
+
+  it("tells a frame nobody has looked at from an empty fleet that was looked at", () => {
+    // Both carry four empty lists. If the dedup reads them as one frame, a
+    // quiet host's padi finishes looking and never says so: every reader stays
+    // on the unsettled value it was handed first.
+    expect(
+      urgencyEqual({ ...empty, settled: false }, { ...empty, settled: true }),
+    ).toBe(false);
+    expect(
+      urgencyEqual({ ...empty, settled: true }, { ...empty, settled: true }),
+    ).toBe(true);
+  });
+
+  it("tells a blocked program from a failed one in the same list", () => {
+    // Blocked to failed keeps the id in the asking list; the alert's words
+    // change, so the frame must still publish.
+    const id = "123e4567-e89b-12d3-a456-426614174000";
+    const asking = { ...empty, awaitingIds: [id], settled: true };
+    expect(
+      urgencyEqual(
+        { ...asking, programs: [{ id, state: "blocked" }] },
+        { ...asking, programs: [{ id, state: "error" }] },
+      ),
+    ).toBe(false);
   });
 });
 
@@ -833,6 +1007,11 @@ describe("the two optional-key spellings on this wire, in BYTES (#17 audit)", ()
     // the emitted bytes key-omitted.
     const frame = padiSurface.spec.streams.terminalAttach.outputSchema;
     const encode = Schema.encodeUnknownSync(frame);
+    /** The grid every snapshot fixture below rides with — REQUIRED since 7.5,
+     *  so there is no longer a snapshot frame to spell without one. */
+    const GRID = { cols: 80, rows: 24 } as const;
+    const SNAPSHOT_BYTES =
+      '{"kind":"snapshot","data":"hi","topLine":0,"grid":{"cols":80,"rows":24}}';
 
     it("ACCEPTS a present-but-undefined reflowEpoch, and OMITS it from the bytes", () => {
       expect(
@@ -842,23 +1021,34 @@ describe("the two optional-key spellings on this wire, in BYTES (#17 audit)", ()
             data: "hi",
             topLine: 0,
             reflowEpoch: undefined,
+            grid: GRID,
           }),
         ),
-      ).toBe('{"kind":"snapshot","data":"hi","topLine":0}');
+      ).toBe(SNAPSHOT_BYTES);
     });
 
     it("an ABSENT key emits the same bytes — `optional` never nulls", () => {
       expect(
-        JSON.stringify(encode({ kind: "snapshot", data: "hi", topLine: 0 })),
-      ).toBe('{"kind":"snapshot","data":"hi","topLine":0}');
+        JSON.stringify(
+          encode({ kind: "snapshot", data: "hi", topLine: 0, grid: GRID }),
+        ),
+      ).toBe(SNAPSHOT_BYTES);
     });
 
     it("still emits a real epoch, and still REJECTS a non-integer one", () => {
       expect(
         JSON.stringify(
-          encode({ kind: "snapshot", data: "", topLine: 3, reflowEpoch: 7 }),
+          encode({
+            kind: "snapshot",
+            data: "",
+            topLine: 3,
+            reflowEpoch: 7,
+            grid: GRID,
+          }),
         ),
-      ).toBe('{"kind":"snapshot","data":"","topLine":3,"reflowEpoch":7}');
+      ).toBe(
+        '{"kind":"snapshot","data":"","topLine":3,"reflowEpoch":7,"grid":{"cols":80,"rows":24}}',
+      );
       expect(
         accepts(frame, {
           kind: "snapshot",
@@ -869,24 +1059,25 @@ describe("the two optional-key spellings on this wire, in BYTES (#17 audit)", ()
       ).toBe(false);
     });
 
-    // `grid` (5.5) rides the SAME five hops and therefore needs the SAME
-    // spelling. It shipped as `optionalKey` for one round, which would have
-    // failed the ENCODE — taking the whole attach stream down — on both of its
-    // reachable no-grid producers: a kaval predating the field (the mixed-version
-    // path the no-major bump exists to keep alive) and `local.ts`'s
-    // abort-before-snapshot return, which omits it even on a current kaval. An
-    // encode throw is the opposite of "absence degrades to today's reading".
-    it("ACCEPTS a present-but-undefined grid, and OMITS it from the bytes", () => {
+    // `grid` (5.5) rode the SAME five hops and shipped as `optional` for the
+    // same reason. At 7.5 it is REQUIRED — a consumer sizes its terminal to it
+    // before painting, so "absent" has no honest reading left — and the two
+    // producers that used to omit it are gone with it: kaval's 9.0 major
+    // refuses a daemon that predates the field rather than adopting it, and
+    // `local.ts`'s abort-before-snapshot return now says `grid: null`, which
+    // `servePadi` answers by emitting NO snapshot frame at all.
+    it("REFUSES a snapshot that states no grid — there is no sizing it", () => {
+      expect(accepts(frame, { kind: "snapshot", data: "hi", topLine: 0 })).toBe(
+        false,
+      );
       expect(
-        JSON.stringify(
-          encode({
-            kind: "snapshot",
-            data: "hi",
-            topLine: 0,
-            grid: undefined,
-          }),
-        ),
-      ).toBe('{"kind":"snapshot","data":"hi","topLine":0}');
+        accepts(frame, {
+          kind: "snapshot",
+          data: "hi",
+          topLine: 0,
+          grid: undefined,
+        }),
+      ).toBe(false);
     });
 
     it("emits a real grid, and REJECTS a malformed one", () => {
@@ -927,5 +1118,45 @@ describe("the two optional-key spellings on this wire, in BYTES (#17 audit)", ()
         `{"kind":"delta","data":"${ID}"}`,
       );
     });
+
+    it("a resized frame carries nothing but the grid", () => {
+      // A control frame: no `data`, no `topLine`. What it means is its POSITION
+      // in the stream, which no byte fixture can hold — what IS pinned here is
+      // that it cannot smuggle bytes past a consumer's frame handler.
+      expect(
+        JSON.stringify(
+          encode({ kind: "resized", grid: { cols: 80, rows: 24 } }),
+        ),
+      ).toBe('{"kind":"resized","grid":{"cols":80,"rows":24}}');
+      expect(accepts(frame, { kind: "resized" })).toBe(false);
+      expect(
+        accepts(frame, { kind: "resized", grid: { cols: 0, rows: 24 } }),
+      ).toBe(false);
+    });
+  });
+});
+
+describe("PadiScreenTextInputSchema — one bound, never two", () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+
+  it("refuses `tail` beside either line bound — no precedence picks one", () => {
+    expect(
+      accepts(PadiScreenTextInputSchema, { id, tail: 5, startLine: 0 }),
+    ).toBe(false);
+    expect(
+      accepts(PadiScreenTextInputSchema, { id, tail: 5, endLine: 9 }),
+    ).toBe(false);
+  });
+
+  it("refuses a tail of zero lines", () => {
+    expect(accepts(PadiScreenTextInputSchema, { id, tail: 0 })).toBe(false);
+  });
+
+  it("decodes a tail alone, a range alone, and no bound at all", () => {
+    expect(accepts(PadiScreenTextInputSchema, { id, tail: 1 })).toBe(true);
+    expect(
+      accepts(PadiScreenTextInputSchema, { id, startLine: 2, endLine: 9 }),
+    ).toBe(true);
+    expect(accepts(PadiScreenTextInputSchema, { id })).toBe(true);
   });
 });

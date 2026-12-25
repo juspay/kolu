@@ -51,8 +51,7 @@
 import { parseLoopbackUrl, WEB_URL_PATTERN } from "@kolu/url-shape";
 import { snapToWrapHead } from "@kolu/xterm-kit";
 import type { TerminalId } from "kolu-common/surface";
-import { createRoot } from "solid-js";
-import { createStore, produce } from "solid-js/store";
+import { createRoot, createStore, getOwner, onSettled } from "solid-js";
 
 /** Rows read per turn before yielding. */
 export const SCAN_CHUNK_LINES = 2_000;
@@ -99,7 +98,10 @@ export function portsInText(text: string): number[] {
 }
 
 const [printed, setPrinted] = createRoot(() =>
-  createStore<Record<TerminalId, readonly number[]>>({}),
+  // The row is a MUTABLE array on purpose: a pass writes it leaf by leaf (see
+  // {@link record}), and the reader's `readonly` view is the one
+  // `printedPortsOf` publishes.
+  createStore<Record<TerminalId, number[]>>({}, { name: "printedPorts" }),
 );
 
 /** Distinct ports tracked per terminal, capped so a session that keeps a
@@ -132,7 +134,24 @@ function record(id: TerminalId, found: ReadonlySet<number>): void {
     merged.length > MAX_TRACKED_PORTS
       ? merged.slice(merged.length - MAX_TRACKED_PORTS)
       : merged;
-  setPrinted(id, capped);
+  setPrinted((index) => {
+    const row = index[id];
+    // The first reading of a terminal has no row to write into.
+    if (row === undefined) {
+      index[id] = capped;
+      return;
+    }
+    // IN PLACE, index by index, never a fresh array over the row: the store
+    // already tracks each entry, so assigning a copy would wake every reader
+    // of this terminal's ports for the one port that moved (and Solid's
+    // development build judges exactly that, `IMMUTABLE_UPDATE_IN_STORE`).
+    // The common pass appends ONE port and touches ONE index.
+    for (const [at, port] of capped.entries()) {
+      if (row[at] !== port) row[at] = port;
+    }
+    // Shorter only when the cap evicted from the front.
+    if (row.length > capped.length) row.splice(capped.length);
+  });
 }
 
 /** What a tracked terminal's owner can tell the index. */
@@ -140,20 +159,29 @@ export interface PrintedPortsTracker {
   /** Rows were spliced in above everything — a scrollback backfill. A splice
    *  fires no write, so the backfill controller says so (`onPrepended`). */
   notePrepended(): void;
-  /** Stop, and forget this terminal's index. */
+  /** Stop and forget: free the write listener, the pending scan and the
+   *  markers, and drop this terminal's index. The drop is a store write, so
+   *  this runs from the cleanup a settled step returns (or a test), never
+   *  from an `onCleanup`. */
   dispose(): void;
 }
 
-/** Index what `term` prints, until `dispose`. Disposing forgets the terminal's
+/** How a scan asks to run later: `run` after `ms`, answering its cancel. */
+export type ScanSchedule = (run: () => void, ms: number) => () => void;
+
+const afterTimeout: ScanSchedule = (run, ms) => {
+  const t = setTimeout(run, ms);
+  return () => clearTimeout(t);
+};
+
+/** Index what `term` prints, until `dispose`, which also drops the terminal's
  *  index; a remount re-reads whatever its buffer holds by then (see "What it
- *  cannot see" above). */
+ *  cannot see" above). It writes the index from its first scan on, so its
+ *  caller is a settled step (see {@link indexPrintedPorts}) or a test. */
 export function trackPrintedPorts(
   term: ScannableTerminal,
   id: TerminalId,
-  schedule: (run: () => void, ms: number) => () => void = (run, ms) => {
-    const t = setTimeout(run, ms);
-    return () => clearTimeout(t);
-  },
+  schedule: ScanSchedule = afterTimeout,
 ): PrintedPortsTracker {
   type Marker = NonNullable<ReturnType<ScannableTerminal["registerMarker"]>>;
   /** Where the next pass resumes: the viewport top at the last completed pass. */
@@ -271,11 +299,39 @@ export function trackPrintedPorts(
       cancelPending = undefined;
       resume?.dispose();
       cont?.dispose();
-      setPrinted(
-        produce((index) => {
-          delete index[id];
-        }),
-      );
+      setPrinted((index) => {
+        delete index[id];
+      });
     },
+  };
+}
+
+/** Index what `term` prints for as long as the calling owner lives, from the
+ *  moment it settles. An owner that never settled indexed nothing. */
+export function indexPrintedPorts(
+  term: ScannableTerminal,
+  id: TerminalId,
+  schedule?: ScanSchedule,
+): { notePrepended(): void } {
+  if (!getOwner()) {
+    throw new Error(
+      `printedPorts: indexPrintedPorts(${id}) must run inside the pane's ` +
+        "reactive owner — the index rides it (it starts when the pane " +
+        "settles and is dropped when the pane is disposed).",
+    );
+  }
+  let tracker: PrintedPortsTracker | undefined;
+  onSettled(() => {
+    const started = trackPrintedPorts(term, id, schedule);
+    tracker = started;
+    return () => {
+      tracker = undefined;
+      started.dispose();
+    };
+  });
+  return {
+    // A prepend reported before the owner settled is not lost: the tracker's
+    // first scan starts at row 0 and reads everything above.
+    notePrepended: () => tracker?.notePrepended(),
   };
 }

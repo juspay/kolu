@@ -26,11 +26,8 @@
  * link-transport package.
  */
 import { armBindPidWatchdog } from "./bindPidWatchdog.ts";
-import {
-  type DaemonExit,
-  daemonExitCode,
-  daemonLifetimeFromEnv,
-} from "./daemonMain.ts";
+import { type DaemonExit, daemonExitCode } from "./daemonMain.ts";
+import { runTiePid } from "./runTie.ts";
 
 /** The crash arm every bin used to hand-roll, made swallow-proof: the message
  *  is derived totally (a non-`Error` rejection has no `.message` to assume),
@@ -86,13 +83,14 @@ export function daemonProcessMain(opts: {
   // It does not SIGTERM — that handler is already gone on the clean
   // `pid-gone` path, and TERM is a no-op on a wedged loop. Armed only
   // here — the real-process entry — never from in-process `daemonMain` tests.
+  // It watches the NUMBER: it is the backstop for a loop that cannot run at
+  // all, while the daemon's own poll is what reads the run by identity, and a
+  // daemon that sees its run gone exits and disarms this sibling on the way.
   // A malformed bind var is the same crash the bins already take inside `run`.
   let watchdog: { disarm: () => void } | undefined;
   try {
-    const lifetime = daemonLifetimeFromEnv({ kind: "forever" });
-    if (lifetime.kind === "boundToPid") {
-      watchdog = armBindPidWatchdog({ bindPid: lifetime.pid });
-    }
+    const bindPid = runTiePid();
+    if (bindPid !== undefined) watchdog = armBindPidWatchdog({ bindPid });
   } catch (err) {
     crash(opts.name, err);
     return;

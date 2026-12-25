@@ -65,6 +65,7 @@ const activeSnapshot: TerminalSnapshot = {
   agent: null,
   foreground: null,
   ports: { status: "unknown" },
+  program: null,
 };
 
 /** M distinct valid v4-shaped terminal ids. */

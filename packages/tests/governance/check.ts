@@ -17,8 +17,21 @@ import {
   collectEffectVersionRefs,
   validateBetaAssumptions,
 } from "./betaAssumptions";
+import { findCaseCollisions, validateCaseCollisions } from "./caseCollisions";
 import { checkClosureWalksAgree } from "./closureWalk";
+import {
+  collectDeferredApplyHits,
+  validateDeferredApplyHits,
+} from "./deferredApply";
+import {
+  collectEffectCleanupHits,
+  validateEffectCleanupHits,
+} from "./effectCleanup";
 import { collectEffectPins, validateEffectPins } from "./effectPin";
+import {
+  collectElementTargetHits,
+  validateElementTargetHits,
+} from "./elementTargets";
 import {
   assertAppendOnly,
   census,
@@ -35,6 +48,18 @@ import {
   OPTIONAL_TOLERANCE_ALLOWLIST,
   validateOptionalTolerance,
 } from "./optionalTolerance";
+import {
+  collectPackageReadmes,
+  validatePackageReadmes,
+} from "./packageReadmes";
+import {
+  collectPrimitiveNameHits,
+  validatePrimitiveNameHits,
+} from "./primitiveNames";
+import {
+  collectRetainedHidingHits,
+  validateRetainedHidingHits,
+} from "./retainedHiding";
 import {
   collectRunEdges,
   RUN_EDGE_ALLOWLIST,
@@ -197,6 +222,46 @@ const runEdgeSites = [...runEdges.values()].reduce((sum, n) => sum + n, 0);
 // dispatches. Neither tsc nor biome can see it.
 validateAwaitedFaceCalls(collectAwaitedFaceCalls(repoRoot));
 
+// The expression-bodied effect-apply ban — the same family again, and the one
+// Solid 2 made necessary. An apply arm's value IS its cleanup, so a concise
+// arrow over a setter hands the scheduler a `false`, which halts reactivity in
+// prod and throws in dev. TypeScript types such a call `void`; biome is not
+// type-aware. Two of these shipped here.
+validateEffectCleanupHits(collectEffectCleanupHits(repoRoot));
+
+// The unnamed-primitive ban — the naming half of the same Solid 2 story. A
+// `createSignal`/`createMemo`/`createStore` with no declarator has no name to
+// take, so Solid's dev diagnostics address it as the bare kind and every such
+// primitive under one owner folds into a single nameless bucket. The dev lane
+// found 5 549 events in one such row.
+validatePrimitiveNameHits(collectPrimitiveNameHits(repoRoot));
+
+// The deferred-apply ban — the repair half of the same Solid 2 story. An
+// `onSettled`, a microtask or a timer inside an effect's apply arm moves the
+// write past the frame the diagnostic named, which empties the drain and
+// leaves the graph as torn as it was; `runWithOwner(null, …)` around a write
+// buys the unowned scope the write guard cannot fire in. Sixteen deferred
+// writes and nine scheduled callbacks shipped here before this scan. A wait on
+// something outside the graph — a duration, a frame — is named in the scan's
+// own ledger instead.
+validateDeferredApplyHits(collectDeferredApplyHits(repoRoot));
+
+// The element-target ban — the bug the owner hit. `createResizeObserver`,
+// `createElementSize` and `createEventListener` read their target in an
+// effect's compute at creation, which in Solid 2 runs before the returned JSX
+// assigns any `ref`, so an arrow over a plain `let` reads `undefined` once and
+// never looks again: nothing observed, nothing attached, nothing thrown. The
+// target is a signal, a store read or an `Accessor`.
+validateElementTargetHits(collectElementTargetHits(repoRoot));
+
+// The retained-hiding law. A view kept while hidden is drawn in
+// `RetainedHost` (`@kolu/solid-retained`), the only writer of
+// `content-visibility`. A copy written by hand may hide without `inert`, or
+// with the `aria-hidden` the browser refuses over the focused element; it
+// type-checks, lints clean and looks right on screen, so only a scan of the
+// source stops it.
+validateRetainedHidingHits(collectRetainedHidingHits(repoRoot));
+
 // The `Schema.optional` tolerance allowlist (B3) — the third scan of the same
 // family. `optionalKey` is the migration's law; the four fields that break it
 // sit on forwarding paths where absence cannot be produced at the source. With
@@ -210,6 +275,22 @@ const optionalShimSites = [...optionalShims.values()].reduce(
   (sum, n) => sum + n,
   0,
 );
+
+// No two source modules whose import paths differ only by case (#2364). The
+// fourth whole-repo scan, and the one no Linux lane can catch any other way: a
+// case-insensitive disk folds the pair into one file, so the macOS build picks
+// the wrong module while every Linux build, test and typecheck stays green.
+// The file list is `git ls-files` — what is committed, as `.gitignore` scopes it.
+const trackedFiles = git("ls-files", "-z").split("\0").filter(Boolean);
+validateCaseCollisions(findCaseCollisions(trackedFiles));
+
+// Every workspace package has its own README (AGENTS.md, Documentation). The
+// fifth whole-tree scan, over the same committed file list: the package set is
+// the workspace's own globs resolved against it, so a package joins the rule by
+// existing and there is no allowlist to fall out of date. See
+// `packageReadmes.ts`.
+const packageReadmes = collectPackageReadmes(repoRoot, trackedFiles);
+validatePackageReadmes(packageReadmes.missing);
 
 // The manifest-closure walk exists in TS and in Nix, and neither can run the
 // other. This makes them answer the same question over the same entries, so a
@@ -260,5 +341,5 @@ validateBetaAssumptions(
 );
 
 console.log(
-  `e2e governance: ${counts.featureFiles} features, ${counts.declarations} declarations, ${counts.executions} executions (${counts.linuxDefault} Linux default, ${counts.darwinDefault} Darwin default), ${inventory.records.length} immutable revisions, ${runEdgeSites} allowlisted Effect.run* edges in ${runEdges.size} files, ${optionalShimSites} allowlisted Schema.optional shims in ${optionalShims.size} files, effect@${effectVersion} agreed across ${effectPins.length} pin sites, ${betaAssumptions.length} beta-behavior assumptions stamped (${effectVersionRefs.length} evidence citations agreed), ${closureMembers} vendored + daemon-identity closure members walked identically by nix and TS, ${consumerClosureMembers} consumer-closure members emitted fresh, README consumer recipe evaluates to ${consumerRecipeMembers} members`,
+  `e2e governance: ${counts.featureFiles} features, ${counts.declarations} declarations, ${counts.executions} executions (${counts.linuxDefault} Linux default, ${counts.darwinDefault} Darwin default), ${inventory.records.length} immutable revisions, ${runEdgeSites} allowlisted Effect.run* edges in ${runEdges.size} files, ${optionalShimSites} allowlisted Schema.optional shims in ${optionalShims.size} files, ${trackedFiles.length} tracked files with no case-only module collision, ${packageReadmes.packages.length} workspace packages each with a README, effect@${effectVersion} agreed across ${effectPins.length} pin sites, ${betaAssumptions.length} beta-behavior assumptions stamped (${effectVersionRefs.length} evidence citations agreed), ${closureMembers} vendored + daemon-identity closure members walked identically by nix and TS, ${consumerClosureMembers} consumer-closure members emitted fresh, README consumer recipe evaluates to ${consumerRecipeMembers} members`,
 );

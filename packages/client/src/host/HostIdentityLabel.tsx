@@ -30,7 +30,7 @@ export const HostIdentityLabel: Component<{
       fallback={<span class={props.labelClass}>{hostLabel(props.host)}</span>}
     >
       <HomeIcon
-        class={`${props.glyphClass ?? "h-3.5 w-3.5"} shrink-0 opacity-80`}
+        class={[props.glyphClass ?? "h-3.5 w-3.5", "shrink-0 opacity-80"]}
       />
       <span class={props.labelClass}>{localName()}</span>
     </Show>

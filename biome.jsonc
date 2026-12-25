@@ -40,6 +40,13 @@
       "!**/*.astro",
       // One-off heap-snapshot analyzers; not part of the product surface.
       "!docs/perf-investigations/scripts",
+      // The patch GENERATOR vendored from olai beside the adapter it patches:
+      // `facts.js` is spliced verbatim into a COMPILED bundle, so it is plain
+      // dependency-free JS and has to stay byte-identical to the text the
+      // patch was computed from — not kolu's to lint or to format. Its rules
+      // are proven by `packages/acp-claude/src/facts.test.ts` (26 cases),
+      // which imports this file where it ships.
+      "!packages/acp-claude/adapter/session-list-info",
       // Top-level HTML files are design / plan artifacts, not shipping code.
       "!*.html"
     ]
@@ -167,6 +174,63 @@
     }
   },
   "overrides": [
+    {
+      // THE WALL INSIDE `kolu-work`: the record's MECHANISM may not read the
+      // waterfall's VOCABULARY. `schema.ts` declares the words, `record.ts`
+      // appends, `folds.ts` folds a timeline and `readings.ts` reads a
+      // decision — none of them branches on `full` vs `trivial` or on
+      // `merge` vs `hand-over`, and `waterfall.ts` (every rule that DOES)
+      // reads all four. That direction is the whole claim the split makes, so
+      // it is a lint rule rather than a sentence in a doc comment: an import
+      // added the wrong way round fails `just check` in the PR that writes it.
+      "includes": [
+        "packages/work/src/schema.ts",
+        "packages/work/src/record.ts",
+        "packages/work/src/folds.ts",
+        "packages/work/src/readings.ts"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "./waterfall.ts": "kolu-work's mechanism must not read the waterfall's vocabulary — the rules that need a mode, a role or an on-green live in waterfall.ts, which reads this file (never the other way round). Take the derived fact as an argument instead (folds take a `Policy`)."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      // A WORK'S READINGS READ THE WORK. `prReadings.ts` and `workReadings.ts`
+      // turn a work's own record (and its own `workPrs` entry) into what a
+      // card says; a terminal's record is a member's, and a card that read
+      // one drew another branch's pull request. The terminal records reach
+      // these two files through neither the fleet's terminal list nor padi's
+      // surface types — a per-terminal face reads them, outside this wall.
+      "includes": [
+        "packages/client/src/conductor/prReadings.ts",
+        "packages/client/src/conductor/workReadings.ts"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "../palette/fleetTerminals": "A work's readings read the work, never a terminal's record — a member terminal's PR or folder is not the work's. Take the fact from the work (or its `workPrs` entry through `./workPr.ts`).",
+                  "@kolu/padi-client/surface": "A work's readings read the work, never a terminal's record — a member terminal's PR or folder is not the work's. Take the fact from the work (or its `workPrs` entry through `./workPr.ts`)."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     {
       // `defineSurface`'s generic machinery is a library over *heterogeneous*
       // descriptor maps: `Record<string, CellSpec<any, any, TPolicy>>` and the

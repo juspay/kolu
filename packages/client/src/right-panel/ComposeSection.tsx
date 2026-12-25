@@ -15,23 +15,26 @@
  *    MetadataInspector), so a fresh instance mounts per terminal and its
  *    persisted signal binds to that terminal's key — no shared-store bookkeeping.
  *
- *  Target: `props.terminalId` is the FOCUSED PANE — the tile's main terminal, or
- *  whichever split has focus — so a draft typed while a split is focused lands in
- *  that split's PTY (the same pane the Inspector's Work chips describe). The
- *  Attach section keeps the explicit picker for any other pane. The parent gates
- *  this on the ACTIVE arm, so the target is always a live PTY — `sendInput` would
- *  otherwise quiet-drop. */
+ *  Target: `props.terminalId` on `props.host` — the Right panel's FOCUSED PANE
+ *  on the shown host (the tile's main terminal, or whichever split has focus),
+ *  or a work's member terminal on its own host in the Conductor. The write goes
+ *  to that host, and the lock is asked by that terminal's fleet ref, as a
+ *  live pane's typing is. The parent gates this on the ACTIVE arm, so the
+ *  target is always a live PTY — `sendInput` would otherwise quiet-drop. */
 
-import { activeArm } from "@kolu/padi-client/surface";
 import { toError } from "@kolu/surface/run-stream";
 import { Effect } from "effect";
+import { encodeHostKey, type HostKey } from "kolu-common/hostKey";
 import type { TerminalId } from "kolu-common/surface";
-import { type Component, createSignal, Show } from "solid-js";
+import { fleetTerminalRef } from "kolu-mcp/fleetRef";
+import { type Component, createSignal, Show, untrack } from "solid-js";
 import { toast } from "solid-sonner";
 import { persistedPref } from "../persistedPref";
+import { personInputAt } from "../conductor/personInput";
+import { liveArm } from "../conductor/terminalStatus";
+import { fleetTerminalStanding } from "../palette/fleetTerminals";
 import { runAction, type UiAction } from "../runAction";
-import { useTerminalStore } from "../terminal/useTerminalStore";
-import { activePadiRpc } from "../wire";
+import { padiRpcOf } from "../wire";
 import { planComposeSend } from "./composeSend";
 
 /** `localStorage` key prefix for the per-terminal draft — same
@@ -47,24 +50,33 @@ import { planComposeSend } from "./composeSend";
 const DRAFT_STORAGE_PREFIX = "kolu:compose-draft-by-terminal:";
 
 const ComposeSection: Component<{
+  host: HostKey;
   terminalId: TerminalId;
 }> = (props) => {
-  const store = useTerminalStore();
-  // Is the SEND TARGET (`props.terminalId`) still an active, PTY-holding
-  // terminal? Resolved from the store BY THAT id — exactly as `Terminal.tsx`
-  // gates `deliverScratchPaste` (`activeArm(terminalStore.getMetadata(props
-  // .terminalId))`) — so an in-flight send re-checks the terminal it wrote to,
-  // NOT whichever tile the inspector happens to show when the RPC resolves. A
-  // parent closure over the inspector's current `meta()` would read the wrong
-  // terminal the moment the user switches tiles mid-send.
+  const ref = () =>
+    fleetTerminalRef(encodeHostKey(props.host), props.terminalId);
+  // Is the SEND TARGET still an active, PTY-holding terminal? Resolved BY THAT
+  // host and id — so an in-flight send re-checks the terminal it wrote to, NOT
+  // whichever terminal the face happens to show when the RPC resolves. A
+  // parent closure over the face's current record would read the wrong
+  // terminal the moment the person switches mid-send.
   const isActive = () =>
-    activeArm(store.getMetadata(props.terminalId)) !== undefined;
+    liveArm(
+      fleetTerminalStanding(encodeHostKey(props.host), props.terminalId),
+    ) !== undefined;
   // The draft IS a raw string, so `parse`/`serialize` are identity — there is
   // no shape to validate and an empty string is the natural never-drafted
   // fallback. `persistedPref`'s `parse` can never throw here, so the fallback
   // is reached only on a genuinely empty store, not on corruption.
+  //
+  // The key is read ONCE, at mount, and deliberately does not follow the prop:
+  // `makePersisted` binds its storage name at creation, and this component is
+  // mounted PER TERMINAL by both of its parents (the Inspector's `<Show …
+  // keyed>` on the id, the Conductor's per-member row), so the id it is handed
+  // is fixed for the instance's lifetime. `untrack` states that contract
+  // instead of leaving a component-body read of a reactive prop.
   const [draft, setDraft] = persistedPref<string>({
-    name: `${DRAFT_STORAGE_PREFIX}${props.terminalId}`,
+    name: `${DRAFT_STORAGE_PREFIX}${untrack(() => props.terminalId)}`,
     fallback: "",
     parse: (raw) => raw,
   });
@@ -86,6 +98,10 @@ const ComposeSection: Component<{
       // pending (the disabled BUTTON blocks the click path, not the key path),
       // so without this a fast double-chord would dispatch two writes.
       if (sending()) return Effect.void;
+      // THE LOCK — the Compose box is a person writing into an existing
+      // terminal, so it is gated like a keystroke. The draft is KEPT: the
+      // words are still theirs to send once they have taken the terminal over.
+      if (!personInputAt(ref())) return Effect.void;
       const data = planComposeSend(draft());
       if (data === null) return Effect.void;
       // Capture the exact text being sent, so the success path clears ONLY this
@@ -93,8 +109,8 @@ const ComposeSection: Component<{
       // text must survive rather than be wiped by a stale send's completion.
       const sent = draft();
       setSending(true);
-      return activePadiRpc.lifecycle
-        .sendInput({ id: props.terminalId, data })
+      return padiRpcOf(props.host)
+        .lifecycle.sendInput({ id: props.terminalId, data })
         .pipe(
           Effect.andThen(() =>
             Effect.suspend(() => {
@@ -148,8 +164,10 @@ const ComposeSection: Component<{
         }}
         rows={expanded() ? 4 : 1}
         placeholder="Draft a prompt for the agent… ⌘⏎ to send"
-        class="w-full rounded-md border border-edge bg-surface-1/30 px-2 py-1.5 text-[11px] font-mono text-fg leading-relaxed placeholder:text-fg-3/40 focus:outline-none focus:border-accent/60"
-        classList={{ "resize-y": expanded(), "resize-none": !expanded() }}
+        class={[
+          "w-full rounded-md border border-edge bg-surface-1/30 px-2 py-1.5 text-[11px] font-mono text-fg leading-relaxed placeholder:text-fg-3/40 focus:outline-none focus:border-accent/60",
+          { "resize-y": expanded(), "resize-none": !expanded() },
+        ]}
       />
       <Show when={expanded()}>
         <div class="flex items-center justify-between gap-2">

@@ -12,10 +12,17 @@ import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
+import { setTimeout as breathe } from "node:timers/promises";
 import { defineSurface } from "@kolu/surface/define";
-import { Schema } from "effect";
-import { afterEach, describe, expect, it } from "vitest";
 import {
+  RPC_PING_FATAL_SILENCE_MS,
+  RPC_PING_TIMEOUT_MS,
+} from "@kolu/surface/keepAlive";
+import { SurfaceStdioTransportClosed } from "@kolu/surface/errors";
+import { Effect, Schema } from "effect";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  type ClosedInfo,
   ConnectError,
   type ConnectContext,
   EndpointAbsentError,
@@ -141,5 +148,151 @@ describe("unixSocketConnector", () => {
     connection.teardown();
     connection.teardown();
     expect(accepted?.destroyed).toBe(true);
+  });
+
+  /** A daemon that accepts and then never writes, dialled through the
+   *  connector on a virtual clock (real bytes, real socket events; the steps
+   *  breathe so they run between ticks). With `park`, one call is left waiting
+   *  on the link. Walks until the connection has closed, the parked call (if
+   *  any) has been failed and the far end has seen its socket go. */
+  async function muteDaemon(opts: { park: boolean }) {
+    vi.useFakeTimers({
+      toFake: [
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        "Date",
+        "performance",
+      ],
+    });
+    const accepted: Socket[] = [];
+    try {
+      const socketPath = join(tempDir(), "mute.sock");
+      const server = createServer((sock) => {
+        accepted.push(sock);
+        // Read and dropped, never answered: draining is what lets the far
+        // end's EOF (and so this socket's `close`) be seen at all.
+        sock.resume();
+      });
+      servers.push(server);
+      server.listen(socketPath);
+      await once(server, "listening");
+
+      const connection = await connectorFor(socketPath)(fakeCtx());
+      const silentFrom = Date.now();
+      let closedWith: ClosedInfo | undefined;
+      let closedAt: number | undefined;
+      void connection.closed.then((info) => {
+        closedWith = info;
+        closedAt = Date.now();
+      });
+      let parkedFailure: unknown;
+      let parkedSettled = !opts.park;
+      if (opts.park) {
+        void Effect.runPromise(
+          Effect.flip(
+            connection.dispatch?.unary("surface/system/live", {}) ??
+              Effect.die("no dispatch"),
+          ),
+        ).then((failure) => {
+          parkedFailure = failure;
+          parkedSettled = true;
+        });
+      }
+      await breathe(20);
+      expect(accepted).toHaveLength(1);
+      let peerClosed = false;
+      (accepted[0] as Socket).once("close", () => {
+        peerClosed = true;
+      });
+
+      // Effect's own scheduling rides the faked timers, so the clock keeps
+      // moving while anything is pending.
+      for (
+        let walked = 0;
+        (closedWith === undefined || !parkedSettled || !peerClosed) &&
+        walked <= 2 * RPC_PING_FATAL_SILENCE_MS;
+        walked += 1_000
+      ) {
+        await vi.advanceTimersByTimeAsync(1_000);
+        await breathe(2);
+      }
+      connection.teardown();
+      return {
+        closedWith,
+        silence: (closedAt ?? Number.NaN) - silentFrom,
+        parkedSettled,
+        parkedFailure,
+        peerClosed,
+      };
+    } finally {
+      vi.useRealTimers();
+      // The server's `close` waits on every accepted socket.
+      for (const sock of accepted) sock.destroy();
+    }
+  }
+
+  it("a daemon that accepts and then never writes is ended by the link's keep-alive with no call parked: closed resolves link-ended in 60–65s and the socket is gone", async () => {
+    // The bound on a peer that is really gone must not rest on anyone sending
+    // a request: the link's keep-alive runs from the moment the link is built.
+    const r = await muteDaemon({ park: false });
+    expect(r.closedWith).toEqual({
+      kind: "link-ended",
+      death: "keepAliveUnanswered",
+    });
+    expect(r.silence).toBeGreaterThan(RPC_PING_TIMEOUT_MS);
+    expect(r.silence).toBeLessThanOrEqual(RPC_PING_FATAL_SILENCE_MS + 1_000);
+    // The far end sees the socket go: the connector did not leave it open
+    // beside a dead link.
+    expect(r.peerClosed).toBe(true);
+  });
+
+  it("a call parked on that link is told the keep-alive's death, not the teardown's", async () => {
+    // The connector tears the link down when it ends itself. A call cut by
+    // that teardown must still read why the link ended — `keepAliveUnanswered`
+    // — not "disposed by its owner", which a consumer reads as its own doing.
+    const r = await muteDaemon({ park: true });
+    expect(r.closedWith).toEqual({
+      kind: "link-ended",
+      death: "keepAliveUnanswered",
+    });
+    expect(r.parkedSettled).toBe(true);
+    expect(r.parkedFailure).toBeInstanceOf(SurfaceStdioTransportClosed);
+    expect((r.parkedFailure as SurfaceStdioTransportClosed).death).toBe(
+      "keepAliveUnanswered",
+    );
+  });
+
+  it("a daemon whose first line is not a frame is closed as link-ended / undecodableFrame, with nothing logged", async () => {
+    // The line can land before the connector has finished building its link:
+    // the end must still close the connection and release the link.
+    const socketPath = join(tempDir(), "garbled.sock");
+    const accepted: Socket[] = [];
+    const server = createServer((sock) => {
+      accepted.push(sock);
+      sock.resume();
+      sock.write("not a protocol frame\n");
+    });
+    servers.push(server);
+    server.listen(socketPath);
+    await once(server, "listening");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const firstPeer = once(server, "connection");
+      const connection = await connectorFor(socketPath)(fakeCtx());
+      const [peer] = (await firstPeer) as [Socket];
+      const peerClosed = peer.closed ? Promise.resolve() : once(peer, "close");
+      expect(await connection.closed).toEqual({
+        kind: "link-ended",
+        death: "undecodableFrame",
+      });
+      await peerClosed;
+      expect(logged).not.toHaveBeenCalled();
+      connection.teardown();
+    } finally {
+      logged.mockRestore();
+      for (const sock of accepted) sock.destroy();
+    }
   });
 });

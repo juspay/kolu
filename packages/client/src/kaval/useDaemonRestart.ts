@@ -76,12 +76,9 @@ export function restartDaemon(): UiAction {
     return activePadiRpc.lifecycle.recycleKaval().pipe(
       Effect.tap(() =>
         Effect.sync(() => {
-          toast.success(
-            "kaval restarted — your session is offered for restore",
-            {
-              id,
-            },
-          );
+          toast.success("kaval restarted — your terminals are coming back", {
+            id,
+          });
         }),
       ),
       Effect.catchTag("KavalContractSkew", (skew) =>

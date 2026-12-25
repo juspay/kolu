@@ -66,7 +66,6 @@ function liveConnector(client: FakeClient): Connector<FakeClient, never> {
     return {
       client,
       closed,
-      isAlive: () => Promise.resolve(),
       teardown: () => resolveClosed({ kind: "exit", code: 0, signal: null }),
     };
   };
@@ -89,7 +88,6 @@ const mk = (connectOnce: Connector<FakeClient, never>) =>
     connectOnce,
     initialConnection: "connecting",
     reconnectDelayMs: 1000,
-    liveness: false,
     label: "h",
     log: silentLogger,
   });

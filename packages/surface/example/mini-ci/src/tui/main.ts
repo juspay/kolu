@@ -68,8 +68,8 @@ function parseArgs(argv: string[]): Args {
 /** Follow the `nodes` cell until the pipeline settles, calling `onState` for
  *  every frame. `takeUntil` ends the stream on the settling frame — which
  *  finalizes the subscription, so there is nothing left to unsubscribe. Flips
- *  the session to `connected` on the first frame (the session watchdog reaps the
- *  link otherwise). */
+ *  the session to `connected` on the first frame (the session's connect watchdog
+ *  reaps the link otherwise). */
 async function pumpUntilDone(
   conn: Connection,
   onState: (state: NodesSnapshot) => void,

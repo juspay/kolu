@@ -14,7 +14,7 @@
  *   1. ENCODED BYTES — `JSON.stringify(encodeSync(...))` character for character.
  *   2. LEGACY DECODE — a record written before `lastActivityAt` existed decodes
  *      to the honest `null` (the documented backfill e2e steps rely on), and a
- *      record without `lastAgentCommand` decodes without the key.
+ *      record written before the launch line was retired decodes without it.
  *   3. DISCRIMINANTS — every arm of the five unions keeps its field name and its
  *      literal values.
  */
@@ -59,10 +59,19 @@ describe("AgentMemory — the flat on-disk memory pair", () => {
       encodeJson(AgentMemorySchema)({
         lastActivityAt: 1_712_345_678_901,
         promptedAt: 1_712_345_600_000,
-        lastAgentCommand: "claude --model sonnet",
       }),
-    ).toBe(
-      '{"lastActivityAt":1712345678901,"promptedAt":1712345600000,"lastAgentCommand":"claude --model sonnet"}',
+    ).toBe('{"lastActivityAt":1712345678901,"promptedAt":1712345600000}');
+  });
+
+  it("has NO remembered launch line — a captured command is not memory", () => {
+    // The forgery fence, expressed as a byte: there is no `lastAgentCommand`
+    // key left to persist, so no PTY mark can become one.
+    const decoded = Schema.decodeUnknownSync(AgentMemorySchema)({
+      lastActivityAt: 1,
+      lastAgentCommand: "LD_PRELOAD=/x claude --settings '{}'",
+    });
+    expect(encodeJson(AgentMemorySchema)(decoded)).toBe(
+      '{"lastActivityAt":1,"promptedAt":null}',
     );
   });
 
@@ -74,30 +83,11 @@ describe("AgentMemory — the flat on-disk memory pair", () => {
       lastActivityAt: null,
       promptedAt: null,
     });
-    expect(
-      Schema.decodeUnknownSync(AgentMemorySchema)({
-        lastAgentCommand: "codex",
-      }),
-    ).toEqual({
-      lastActivityAt: null,
-      promptedAt: null,
-      lastAgentCommand: "codex",
-    });
-  });
-
-  it("leaves lastAgentCommand ABSENT rather than undefined when unset", () => {
-    const decoded = Schema.decodeUnknownSync(AgentMemorySchema)({
-      lastActivityAt: 5,
-    });
-    expect("lastAgentCommand" in decoded).toBe(false);
-    expect(JSON.stringify(decoded)).toBe(
-      '{"lastActivityAt":5,"promptedAt":null}',
-    );
   });
 
   it("round-trips a stored record byte-for-byte", () => {
     const stored =
-      '{"lastActivityAt":1712345678901,"promptedAt":1712345600000,"lastAgentCommand":"grok"}';
+      '{"lastActivityAt":1712345678901,"promptedAt":1712345600000}';
     const decoded = Schema.decodeUnknownSync(AgentMemorySchema)(
       JSON.parse(stored),
     );
@@ -118,7 +108,7 @@ describe("TerminalSnapshot — the persisted + served producer emission", () => 
       encodeJson(TerminalSnapshotSchema)(seedSnapshot("/home/u/code")),
     ).toBe(
       '{"cwd":"/home/u/code","git":{"kind":"unresolved"},"pr":{"kind":"pending"},"agent":null,' +
-        '"foreground":null,"ports":{"status":"unknown"}}',
+        '"foreground":null,"ports":{"status":"unknown"},"program":null}',
     );
   });
 
@@ -135,6 +125,7 @@ describe("TerminalSnapshot — the persisted + served producer emission", () => 
           isWorktree: false,
           mainRepoRoot: "/home/u/code/kolu",
           remoteUrl: "https://github.com/juspay/kolu",
+          isBare: false,
         },
       },
       pr: {
@@ -148,6 +139,9 @@ describe("TerminalSnapshot — the persisted + served producer emission", () => 
           checkRuns: [{ name: "unit", outcome: "pass" }],
           reviewDecision: "APPROVED",
           mergeStateStatus: "CLEAN",
+          headSha: "4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3",
+          isDraft: false,
+          closedAt: null,
         },
       },
       agent: {
@@ -174,41 +168,58 @@ describe("TerminalSnapshot — the persisted + served producer emission", () => 
           },
         ],
       },
+      program: null,
     } as const satisfies typeof TerminalSnapshotSchema.Type;
 
     expect(encodeJson(TerminalSnapshotSchema)(full)).toBe(
       '{"cwd":"/home/u/code/kolu",' +
         '"git":{"kind":"repo","info":{"repoRoot":"/home/u/code/kolu","repoName":"kolu","worktreePath":"/home/u/code/kolu",' +
         '"branch":"effect","isWorktree":false,"mainRepoRoot":"/home/u/code/kolu",' +
-        '"remoteUrl":"https://github.com/juspay/kolu"}},' +
+        '"remoteUrl":"https://github.com/juspay/kolu","isBare":false}},' +
         '"pr":{"kind":"ok","value":{"number":2100,"title":"Wave 3",' +
         '"url":"https://github.com/juspay/kolu/pull/2100","state":"open","checks":"pass",' +
         '"checkRuns":[{"name":"unit","outcome":"pass"}],' +
-        '"reviewDecision":"APPROVED","mergeStateStatus":"CLEAN"}},' +
+        '"reviewDecision":"APPROVED","mergeStateStatus":"CLEAN",' +
+        '"headSha":"4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3","isDraft":false,' +
+        '"closedAt":null}},' +
         '"agent":{"kind":"claude-code","state":"thinking",' +
         '"sessionId":"f47ac10b-58cc-4372-a567-0e02b2c3d479","model":"claude-opus-5",' +
         '"summary":null,"taskProgress":null,"workflow":null,"contextTokens":47000,' +
         '"startedAt":1712345678901},' +
         '"foreground":{"name":"claude","title":"user@host: ~/code","shell":false},' +
-        '"ports":{"status":"known","list":[{"port":5173,"name":"node","command":"node vite","scope":"loopback","family":"v4"}]}}',
+        '"ports":{"status":"known","list":[{"port":5173,"name":"node","command":"node vite","scope":"loopback","family":"v4"}]},' +
+        '"program":null}',
     );
   });
 
-  it("decodes an OLDER producer's payload whose PR carries no checkRuns / review / merge keys", () => {
+  it("decodes a payload whose PR carries no checkRuns / review / merge / head keys, and refuses one with no isDraft", () => {
     // Rolling deploy: the anyforge leaf's field backfills have to survive
-    // being composed into this snapshot, not just decoded standalone.
+    // being composed into this snapshot, not just decoded standalone. Its
+    // required `isDraft` has no backfill: the 7.11 minor drains a sender that
+    // cannot say it, and a payload without it is refused here too.
+    const minimal = {
+      number: 1,
+      title: "t",
+      url: "u",
+      state: "open",
+      checks: null,
+    };
+    expect(() =>
+      Schema.decodeUnknownSync(TerminalSnapshotSchema)({
+        cwd: "/w",
+        git: { kind: "none" },
+        pr: { kind: "ok", value: minimal },
+        agent: null,
+        foreground: null,
+        ports: { status: "unknown" },
+      }),
+    ).toThrow();
     const decoded = Schema.decodeUnknownSync(TerminalSnapshotSchema)({
       cwd: "/w",
       git: { kind: "none" },
       pr: {
         kind: "ok",
-        value: {
-          number: 1,
-          title: "t",
-          url: "u",
-          state: "open",
-          checks: null,
-        },
+        value: { ...minimal, isDraft: false },
       },
       agent: null,
       foreground: null,
@@ -224,9 +235,41 @@ describe("TerminalSnapshot — the persisted + served producer emission", () => 
         checks: null,
         checkRuns: [],
         reviewDecision: null,
-        mergeStateStatus: "UNKNOWN",
+        // No merge state said — not GitHub's own UNKNOWN (anyforge's
+        // `PrInfoSchema` backfills `null` for a sender older than the field).
+        mergeStateStatus: null,
+        headSha: null,
+        isDraft: false,
+        closedAt: null,
       },
     });
+  });
+
+  it("carries a program whole, and reads a record without one as none", () => {
+    // A program's record, after `ports`: what a viewer's row and the
+    // partition read.
+    expect(
+      encodeJson(TerminalSnapshotSchema)({
+        ...seedSnapshot("/w"),
+        program: {
+          state: "blocked",
+          kind: "permission",
+          name: "deploy",
+          msg: "Apply 3 to add?",
+          progress: 40,
+        },
+      }),
+    ).toBe(
+      '{"cwd":"/w","git":{"kind":"unresolved"},"pr":{"kind":"pending"},"agent":null,' +
+        '"foreground":null,"ports":{"status":"unknown"},' +
+        '"program":{"state":"blocked","kind":"permission","name":"deploy","msg":"Apply 3 to add?","progress":40}}',
+    );
+    // Rolling deploy: a padi that predates the field omits the key, and its
+    // record reads as "no program" rather than failing the whole frame.
+    const { program: _, ...older } = seedSnapshot("/w");
+    expect(
+      Schema.decodeUnknownSync(TerminalSnapshotSchema)(older).program,
+    ).toBeNull();
   });
 
   it("omits an ABSENT grid and appends a PRESENT one, key last", () => {
@@ -235,7 +278,8 @@ describe("TerminalSnapshot — the persisted + served producer emission", () => 
     // deploy. ABSENT is the older padi and the terminal nobody has resized yet;
     // it must stay off the bytes entirely (the seed fixture above pins that),
     // never a null a consumer would read as a fact. PRESENT appends after
-    // `ports`, so an older consumer's decode is unchanged.
+    // `program`, the last required key, so an older consumer's decode is
+    // unchanged.
     expect(
       encodeJson(TerminalSnapshotSchema)({
         ...seedSnapshot("/w"),
@@ -243,7 +287,7 @@ describe("TerminalSnapshot — the persisted + served producer emission", () => 
       }),
     ).toBe(
       '{"cwd":"/w","git":{"kind":"unresolved"},"pr":{"kind":"pending"},"agent":null,' +
-        '"foreground":null,"ports":{"status":"unknown"},' +
+        '"foreground":null,"ports":{"status":"unknown"},"program":null,' +
         '"grid":{"cols":120,"rows":40}}',
     );
   });
@@ -275,6 +319,7 @@ describe("TerminalSnapshot — the persisted + served producer emission", () => 
       "agent",
       "foreground",
       "ports",
+      "program",
     ]);
   });
 });

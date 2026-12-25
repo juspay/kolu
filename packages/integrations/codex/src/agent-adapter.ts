@@ -16,18 +16,28 @@
  */
 
 import fs from "node:fs";
-import { type AgentAdapter, matchesAgent } from "anyagent";
+import {
+  type AgentAdapter,
+  matchesAgent,
+  programStatusReading,
+} from "anyagent";
 import { CODEX_DIR } from "./config.ts";
 import { type CodexSession, findSessionsByDirectory } from "./core.ts";
-import type { CodexInfo } from "./schemas.ts";
+import { type CodexInfo, codexVocab } from "./schemas.ts";
 import { createCodexWatcher } from "./session-watcher.ts";
 import { subscribeCodexDb } from "./wal-watcher.ts";
+
+/** The `app` Codex puts on its Program Status reports (OSC 7501, since
+ *  rust-v0.163.0): `"\x1b]7501;state={}:app=codex"` in
+ *  `codex-rs/tui/src/terminal_program_status.rs`. Codex sends them on any tty
+ *  without waiting for kolu's answer. */
+const CODEX_STATUS_APP = "codex";
 
 export const codexAdapter: AgentAdapter<CodexSession, CodexInfo> = {
   kind: "codex",
 
   resolveSessions(state, log) {
-    if (!matchesAgent(state, "codex")) return [];
+    if (!matchesAgent(state, codexVocab.cli)) return [];
     return findSessionsByDirectory(state.cwd, log);
   },
 
@@ -45,10 +55,14 @@ export const codexAdapter: AgentAdapter<CodexSession, CodexInfo> = {
 
   externalChanges: {
     isPresent(state) {
-      return matchesAgent(state, "codex") || fs.existsSync(CODEX_DIR);
+      return matchesAgent(state, codexVocab.cli) || fs.existsSync(CODEX_DIR);
     },
     install(onChange, onError, log) {
       subscribeCodexDb(onChange, onError, log);
     },
   },
+
+  // Codex's transcript sees a request tool's open call, not a command
+  // approval or a sign-in; Codex reports every prompt it blocks on.
+  programStatus: programStatusReading(CODEX_STATUS_APP),
 };

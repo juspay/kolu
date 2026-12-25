@@ -16,43 +16,55 @@
  *  covering the whole frame. These tests are what should stop that. */
 
 import type { TerminalId } from "kolu-common/surface";
-import { createComputed, createRoot, createSignal } from "solid-js";
+import { createEffect, createRoot, createSignal, flush } from "solid-js";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  forgetHostIndex,
-  registerHostFacts,
+  dropHostLease,
+  leaseHost,
   liveAskingTotal,
   type HostMarks,
   hostFrame,
   terminalClass,
-  writeHostMarks,
+  setHostMarked,
 } from "./attentionMarks";
 
 const HOST = "local";
 const A = "t-a" as TerminalId;
 
 beforeEach(() => {
-  writeHostMarks(HOST, undefined);
-  forgetHostIndex(HOST);
+  setHostMarked(HOST, false);
+  dropHostLease(HOST, "facts", "index");
 });
 
 /** Count how many times a reactive read of `fn` re-runs, driving `steps`
- *  between counts. Returns the count after each step. */
+ *  between counts. Returns the count after each step.
+ *
+ *  The owner holds the reader and nothing else: the steps run outside it, as
+ *  the app's writes do (a write inside an owned scope is a Solid 2 error). */
 function countReruns(fn: () => unknown, steps: readonly (() => void)[]) {
-  return createRoot((dispose) => {
-    let runs = 0;
-    createComputed(() => {
-      fn();
-      runs += 1;
-    });
-    const after: number[] = [];
-    for (const step of steps) {
-      step();
-      after.push(runs);
-    }
-    dispose();
-    return after;
+  let runs = 0;
+  const dispose = createRoot((disposeRoot) => {
+    createEffect(
+      () => {
+        fn();
+        runs += 1;
+      },
+      () => {},
+    );
+    return disposeRoot;
   });
+  // An effect runs in the flush AFTER it is created, and a step's writes are
+  // staged until the next one, so each count is taken on the flush that the
+  // step's frame would have.
+  flush();
+  const after: number[] = [];
+  for (const step of steps) {
+    step();
+    flush();
+    after.push(runs);
+  }
+  dispose();
+  return after;
 }
 
 function fixture(initial: Partial<Omit<HostMarks, "unseenFinished">> = {}) {
@@ -66,21 +78,27 @@ function fixture(initial: Partial<Omit<HostMarks, "unseenFinished">> = {}) {
   // Separate source signals, like the urgency and activity subscriptions.
   const [byClass, setByClass] = createSignal(frame().byClass);
   const [liveIds, setLiveIds] = createSignal(frame().liveIds);
-  registerHostFacts(HOST, () => ({
-    get byClass() {
-      return byClass();
-    },
-    get liveIds() {
-      return liveIds();
-    },
-    get live() {
-      return frame().live;
-    },
-    get reported() {
-      return frame().reported;
-    },
-  }));
-  writeHostMarks(HOST, {});
+  leaseHost(HOST, {
+    facts: () => ({
+      get byClass() {
+        return byClass();
+      },
+      get liveIds() {
+        return liveIds();
+      },
+      get live() {
+        return frame().live;
+      },
+      get reported() {
+        return frame().reported;
+      },
+    }),
+  });
+  setHostMarked(HOST, true);
+  // Registration and the first marks write are staged; flush them so a reader
+  // built next starts from a settled frame rather than counting the setup's
+  // own commit as a wake.
+  flush();
   return (next: Partial<Omit<HostMarks, "unseenFinished">>) => {
     if (next.byClass) setByClass(next.byClass);
     if (next.liveIds) setLiveIds(next.liveIds);
@@ -120,34 +138,40 @@ describe("a class read does not wake on the live set", () => {
   it("still reports the right class either way", () => {
     // The separation is about WAKING, not about answers — pin the answers too,
     // so a future fix for one can't quietly break the other.
+    // Every write below is staged, so each reading is taken after a flush —
+    // the frame a consumer would read it on.
     const update = fixture({
       reported: true,
       byClass: { asking: [], working: [A], linger: [], finished: [] },
       liveIds: [],
     });
+    flush();
     expect(terminalClass(HOST, A)).toBe("working");
 
     update({ liveIds: [A] });
+    flush();
     expect(terminalClass(HOST, A)).toBe("working");
 
     update({
       byClass: { asking: [A], working: [], linger: [], finished: [] },
     });
+    flush();
     expect(terminalClass(HOST, A)).toBe("asking");
   });
 
   it("leaves the untouched legs referentially identical, which is what carries it", () => {
-    // The mechanism underneath: Solid's store writes per-property, so a
-    // `liveIds`-only merge never replaces the `byClass` node. If a future
-    // `writeHostMarks` rebuilt the record wholesale, every test above would
-    // still pass on values and the waking would regress — this is the guard
-    // for that.
+    // The mechanism underneath: the per-host facts are memos, so a
+    // `liveIds`-only change never rebuilds the `byClass` node. If a future
+    // reading rebuilt the frame wholesale, every test above would still pass
+    // on values and the waking would regress — this is the guard for that.
     const update = fixture({
       reported: true,
       byClass: { asking: [], working: [A], linger: [], finished: [] },
     });
+    flush();
     const before = hostFrame(HOST).byClass;
     update({ liveIds: [A] });
+    flush();
     expect(hostFrame(HOST).byClass).toBe(before);
   });
 });
@@ -156,12 +180,15 @@ it("badge counts registered live host facts and follows liveness", () => {
   const update = fixture({
     byClass: { asking: [A], working: [], linger: [], finished: [] },
   });
+  flush();
   expect(liveAskingTotal()).toBe(1);
   update({ live: false });
+  flush();
   expect(liveAskingTotal()).toBe(0);
   update({
     live: true,
     byClass: { asking: [], working: [], linger: [], finished: [] },
   });
+  flush();
   expect(liveAskingTotal()).toBe(0);
 });

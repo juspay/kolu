@@ -15,8 +15,8 @@
  *      — alignment wrappers (`<p align>`), `<details>`/`<summary>`, `<kbd>`,
  *      `<sub>`/`<sup>`, task-list `<input>`s, images;
  *    - the *intent* surfaces (compact / inline chat slots) get a stricter scope
- *      with no raw block HTML and no images, since those are clickable UI rows,
- *      not documents.
+ *      with no raw block HTML and no authored images, since those are
+ *      clickable UI rows, not documents.
  *
  *  Sanitizing to a detached DOM (rather than a string) lets us run a few small
  *  passes on the *result*, where markdown-rendered and inline HTML have
@@ -26,9 +26,17 @@
  *      href for in-app interception, else force an external link to
  *      `target="_blank" rel="noopener noreferrer"`;
  *    - swap any image whose src can't load here (a repo-relative README image)
- *      for a labelled fallback chip instead of a broken-image icon. */
+ *      for a labelled fallback chip instead of a broken-image icon;
+ *    - swap a drawn ` ```mermaid ` block for its diagram (both scopes). The
+ *      `<figure>` and its two `<img>`s are minted here, after DOMPurify, like
+ *      the copy button — so the intent scope still admits no image an author
+ *      wrote. The diagram's SVG reaches the DOM only as a `data:` image URL,
+ *      never as markup: browsers run no script and apply no style from an
+ *      `<img>`. */
 
 import DOMPurify from "dompurify";
+import type { Diagram } from "./diagram";
+import { DIAGRAM_LANG } from "./render";
 import { hasOwnScheme, isLoadableImage, safeHref } from "./url-policy";
 
 /** Per-slot policy for the sanitize pass — mirrors the renderer's
@@ -51,72 +59,15 @@ export type SanitizeOptions = {
    *  output of escaped code text) or `undefined` to leave the block plain.
    *  Wired only for the document preview, once the highlighter is warm. */
   highlightCode?: (code: string, lang: string) => string | undefined;
+  /** The drawn diagram for a ` ```mermaid ` block's source text, or
+   *  `undefined` while it has none (unfinished, not asked yet, still drawing),
+   *  in which case the block renders exactly as any code block. Honoured in
+   *  both scopes. */
+  diagram?: (source: string) => Diagram | undefined;
 };
 
-// The README inline-HTML subset, plus the tags `marked` emits for GFM. No
-// `style`/`script`/`iframe`/`form`/`object`/`embed`/SVG/MathML, no media or
-// arbitrary interactive controls — only the disabled task-list checkbox.
-const DOCUMENT_TAGS = [
-  // Block structure marked emits.
-  "p",
-  "br",
-  "hr",
-  "blockquote",
-  "pre",
-  "div",
-  "span",
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "ul",
-  "ol",
-  "li",
-  "table",
-  "thead",
-  "tbody",
-  "tr",
-  "th",
-  "td",
-  // Inline text.
-  "a",
-  "img",
-  "code",
-  "em",
-  "strong",
-  "del",
-  "s",
-  "ins",
-  "mark",
-  "sub",
-  "sup",
-  "kbd",
-  "abbr",
-  "small",
-  "b",
-  "i",
-  "u",
-  // README-flavoured containers.
-  "details",
-  "summary",
-  "input",
-  // Definition lists, figures, table caption/colgroup (raw-HTML in READMEs),
-  // and the footnotes/alert containers the marked extensions emit.
-  "dl",
-  "dt",
-  "dd",
-  "figure",
-  "figcaption",
-  "caption",
-  "colgroup",
-  "col",
-  "section",
-];
-
-// Intent slots: just the inline text marks markdown produces — no images, no
-// block HTML containers, no inputs.
+// Intent slots: the text marks and blocks markdown produces, GFM tables
+// included — no images, no raw-HTML containers, no inputs.
 const INTENT_TAGS = [
   "p",
   "br",
@@ -148,17 +99,55 @@ const INTENT_TAGS = [
   "h4",
   "h5",
   "h6",
+  "table",
+  "thead",
+  "tbody",
+  "tr",
+  "th",
+  "td",
+];
+
+// The document admits everything an intent slot does, plus the README
+// inline-HTML subset and the rest of what the marked extensions emit. No
+// `style`/`script`/`iframe`/`form`/`object`/`embed`/SVG/MathML, no media or
+// arbitrary interactive controls — only the disabled task-list checkbox.
+const DOCUMENT_TAGS = [
+  ...INTENT_TAGS,
+  "hr",
+  "div",
+  "img",
+  // README-flavoured containers.
+  "details",
+  "summary",
+  "input",
+  // Definition lists, figures, table caption/colgroup (raw-HTML in READMEs),
+  // and the footnotes/alert containers the marked extensions emit.
+  "dl",
+  "dt",
+  "dd",
+  "figure",
+  "figcaption",
+  "caption",
+  "colgroup",
+  "col",
+  "section",
 ];
 
 // Exactly the attributes the allowed tags need — `style`/`class`/`id` are
 // deliberately *absent* so a previewed document can't restyle or anchor itself
 // into the app. `href` is re-validated below; `target`/`rel` are re-stamped.
+//
+// `data-lang` is the fence language the renderer stamps on `<code>` (`class`
+// is forbidden, so this carries it): how a mermaid block is recognised, and
+// what the document's code-block pass highlights by. `align` is a table
+// column's alignment. Safe in the intent scope: it escapes raw HTML at parse
+// time, so only the parser's own renderers — the fence and the table cell —
+// can produce either attribute there.
+const INTENT_ATTR = ["href", "title", "data-lang", "align"];
 const DOCUMENT_ATTR = [
-  "href",
-  "title",
+  ...INTENT_ATTR,
   "alt",
   "src",
-  "align",
   "type",
   "checked",
   // Inert structural/state attributes (no script surface): list numbering,
@@ -185,9 +174,6 @@ const DOCUMENT_ATTR = [
   // stylesheet can give it its own muted, borderless treatment (`class` is
   // forbidden, so this data attribute carries the hook).
   "data-md-frontmatter",
-  // The fence language the renderer stamps on `<code>` so the code-block pass
-  // can syntax-highlight it (`class` is forbidden, so this carries it).
-  "data-lang",
   // The wikilink marker the renderer stamps on a `[[Note]]` anchor. Unlike
   // `data-md-rel` (derived post-sanitize by the link policy below), this one
   // must come from the parser — only the parser can tell a `[[…]]` reference
@@ -206,7 +192,6 @@ const DOCUMENT_ATTR = [
   "data-md-footnote",
   "data-md-footnote-backref",
 ];
-const INTENT_ATTR = ["href", "title"];
 
 function configFor(opts: SanitizeOptions) {
   // An explicit `ALLOWED_TAGS`/`ALLOWED_ATTR` *array* replaces DOMPurify's
@@ -353,6 +338,31 @@ function enhanceCodeBlock(
   wrapWithCopyButton(highlightInto(pre, highlight));
 }
 
+/** The drawn diagram, as the sanitizer's own elements: a `<figure>` holding
+ *  the light and the dark image (the stylesheet shows one by the app's
+ *  `.dark` class). Each image states its size so a re-render of the
+ *  surrounding text — a chat message rewrites its DOM on every piece — never
+ *  collapses the row, and decodes synchronously so the re-created image
+ *  paints in the same frame. */
+function diagramFigure(diagram: Extract<Diagram, { ok: true }>): Element {
+  const figure = document.createElement("figure");
+  figure.setAttribute("data-md-diagram", "");
+  for (const [scheme, image] of [
+    ["light", diagram.light],
+    ["dark", diagram.dark],
+  ] as const) {
+    const img = document.createElement("img");
+    img.setAttribute("data-md-scheme", scheme);
+    img.setAttribute("src", image.src);
+    img.setAttribute("width", String(image.width));
+    img.setAttribute("height", String(image.height));
+    img.setAttribute("alt", "Mermaid diagram");
+    img.setAttribute("decoding", "sync");
+    figure.appendChild(img);
+  }
+  return figure;
+}
+
 /** Sanitize `marked`-produced HTML into DOM-safe markup under the given
  *  per-slot policy. Returns an empty string when there is no DOM (SSR / Node),
  *  since there is nothing to render into anyway. */
@@ -382,12 +392,29 @@ export function sanitizeHtml(rawHtml: string, opts: SanitizeOptions): string {
     }
   }
 
-  // Code blocks: syntax-highlight (when a highlighter is supplied) and wrap
-  // each in a copy-button affordance. Only for the document scope.
-  if (opts.richHtml) {
-    for (const pre of Array.from(root.querySelectorAll("pre"))) {
-      enhanceCodeBlock(pre, opts.highlightCode);
+  // Code blocks. A drawn mermaid block becomes its diagram; an undrawable one
+  // keeps its source and gains the reason below it (both scopes). Otherwise,
+  // in the document scope only, syntax-highlight (when a highlighter is
+  // supplied) and wrap each in a copy-button affordance.
+  for (const pre of Array.from(root.querySelectorAll("pre"))) {
+    const code = pre.querySelector(":scope > code");
+    const diagram =
+      code?.getAttribute("data-lang") === DIAGRAM_LANG
+        ? opts.diagram?.(code.textContent ?? "")
+        : undefined;
+    if (diagram?.ok) {
+      pre.replaceWith(diagramFigure(diagram));
+      continue;
     }
+    if (diagram) {
+      // Placed while the `<pre>` still stands where it was: the decoration
+      // below replaces it in place, so the note ends up after the wrapper.
+      const error = document.createElement("p");
+      error.setAttribute("data-md-diagram-error", "");
+      error.textContent = diagram.message;
+      pre.after(error);
+    }
+    if (opts.richHtml) enhanceCodeBlock(pre, opts.highlightCode);
   }
 
   // Resolve images (markdown- or inline-HTML-sourced alike): absolute http(s)/

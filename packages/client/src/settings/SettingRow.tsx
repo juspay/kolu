@@ -5,7 +5,8 @@
  *  place. Default tone is "muted". Optional `details` render under the hint,
  *  and optional `doc` a trailing docs link below them. */
 
-import { type Component, type JSX, Show } from "solid-js";
+import { type Component, Show } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import DocLink, { type DocSlug } from "../ui/DocLink";
 
 /** Per tone: its colour and its glyph. */
@@ -27,7 +28,11 @@ const SettingHint: Component<{
     // `whitespace-pre-line`: a hint may carry several lines (the Agents
     // row's, while agents are off); a one-line hint renders as before.
     <p
-      class={`text-xs whitespace-pre-line leading-relaxed ${cfg().colorClass} ${props.class ?? ""}`}
+      class={[
+        "text-xs whitespace-pre-line leading-relaxed",
+        cfg().colorClass,
+        props.class,
+      ]}
     >
       <Show when={cfg().glyph}>
         <span aria-hidden="true">{cfg().glyph}</span>

@@ -9,7 +9,13 @@
  *  and filesystem access — Effect Schema and `anyagent`'s schema re-exports
  *  only. */
 
-import { type AgentVocab, type FlagArity, TaskProgressSchema } from "anyagent";
+import {
+  type AgentVocab,
+  type FlagArity,
+  NODE_CLI_SHIMS,
+  TaskProgressSchema,
+  UUID_RE,
+} from "anyagent";
 import { Schema } from "effect";
 
 export type { TaskProgress } from "anyagent";
@@ -34,7 +40,7 @@ export type ClaudeWorkflow = typeof ClaudeWorkflowSchema.Type;
 export const ClaudeCodeInfoSchema = Schema.Struct({
   kind: Schema.Literal("claude-code"),
   /** Current state derived from session JSONL — except `awaiting_user`, which
-   *  can also arrive from a screen scrape (see below).
+   *  can also arrive from Claude Code's own report (see below).
    *  - `awaiting_user`: agent stopped to ask the human. Two on-disk shapes hide
    *    this from the JSONL classifier (`deriveState`'s `toolUseOrAwaitingUser`):
    *    for `AskUserQuestion` / `ExitPlanMode` the Claude Agent SDK buffers the
@@ -42,16 +48,10 @@ export const ClaudeCodeInfoSchema = Schema.Struct({
    *    block isn't on disk and the tail reads the prior entry (often `thinking`,
    *    sometimes `waiting`); for a tool-permission gate the tool call IS on disk
    *    (so the tail reads `tool_use`) but the approval decision lives only in the
-   *    on-screen dialog. #905 recovers the missing signal by recognizing the
-   *    prompt on the *rendered screen* (`screen.ts`): the server's screen-scrape
-   *    poll promotes whichever pollable state is active (`thinking` / `tool_use`
-   *    / `waiting`) to `awaiting_user` while the dialog is visible, and the JSONL
-   *    watcher lowers it again once the user answers and the transcript catches
-   *    up. Recognized prompts: `AskUserQuestion` (its `… to navigate` footer) and
-   *    the tool-permission gates (Write/Edit/Bash/WebFetch approval);
-   *    `ExitPlanMode`'s on-screen prompt has no equivalent marker and is a
-   *    deliberate follow-up. So this state fires from the screen source even
-   *    though it stays absent from the transcript tail.
+   *    on-screen dialog (#905). Claude Code reports every open dialog itself
+   *    (OSC 7501, a `blocked` record), and the adapter's `programStatus`
+   *    reading lifts whatever state the transcript reads to this while the
+   *    report stands.
    *  - `running_background`: the agent ended its turn (`end_turn`) while an
    *    outstanding background run it launched is still live — either a dynamic
    *    `Workflow` with an observable run journal
@@ -123,6 +123,7 @@ export const claudeCodeVocab: AgentVocab<ClaudeCodeInfo> = {
   mark: CLAUDE_MARK,
   cli: {
     basename: "claude",
+    shims: NODE_CLI_SHIMS,
     stableFlags: new Map<string, FlagArity>([
       ["--model", "value"],
       ["--dangerously-skip-permissions", "boolean"],
@@ -137,16 +138,22 @@ export const claudeCodeVocab: AgentVocab<ClaudeCodeInfo> = {
       ["--settings", "value"],
       ["--bare", "boolean"],
     ]),
-    extraExitFlags: new Set<string>(),
-    nonSessionFlags: new Set<string>(),
-    nonSessionSubcommands: new Set<string>(),
   },
   resume: {
-    last: "-c",
     byId: (id) => `--resume ${id}`,
-    idPattern:
-      /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/,
+    idPattern: UUID_RE,
     ref: (info) => info.sessionId,
+  },
+  // Measured here, not guessed: `claude` 2.1.322 in a kolu terminal on
+  // 2026-11-13. Idle, a pasted line plus one Enter submits it. WHILE WORKING,
+  // the same keys are accepted and the composer clears — but the transcript
+  // then shows the running turn's own footer ("Cooked for 16s · done") BEFORE
+  // the message's row, i.e. Claude Code holds it and starts a FRESH turn with
+  // it when the current one ends. Nothing is lost, and nothing is steered.
+  say: {
+    idle: ["Enter"],
+    working: { keys: ["Enter"], delivery: "queue" },
+    verified: "ran claude 2.1.322 in a kolu terminal, 2026-11-13",
   },
   infoSchema: ClaudeCodeInfoSchema,
 };

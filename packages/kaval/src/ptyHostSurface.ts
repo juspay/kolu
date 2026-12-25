@@ -89,7 +89,8 @@ const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
  *  surface kaval's memory on the rail — a 3.1 survivor (lacking the verb) is
  *  recycled on adoption rather than silently reporting no daemon memory.
  *  Bumped to 3.3 (additive · minor): the `commandRun` stream gained a required
- *  `replayed` field on each frame (snapshot-replay vs. live mark) — a 3.2
+ *  `replayed` field on each frame (snapshot-replay vs. live mark; REMOVED again at
+ *  7.1 — see [#2326] below) — a 3.2
  *  survivor would serve bare `{ command }` frames the new schema rejects, so it
  *  is recycled on adoption rather than feeding the server unparseable marks.
  *  Bumped to 4.0 (breaking · major): `getScreenText`'s input was *reshaped*, not
@@ -192,7 +193,23 @@ const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
  *  #1872 also adds an OPTIONAL `shellJoin` to the `commandRun` frame (the retained
  *  command's quoting dialect, so a replayed seed vs a raw 633 line is reparsed with
  *  the right tokenizer) — same additive-optional call, NO bump: a survivor that
- *  omits it degrades to the raw (`string-argv`) reading, the pre-fix behavior. */
+ *  omits it degrades to the raw (`string-argv`) reading, the pre-fix behavior.
+ *  [#2326] That `shellJoin` field is REMOVED again (the sensor no longer reparses
+ *  the mark at all — see below), and — being `optionalKey` — its removal needs NO
+ *  bump: a survivor that still emits it is stripped by this schema, and a consumer
+ *  of a survivor that omits it reads the same `command`. Nothing branches on the
+ *  value any more, so there is no behaviour to mis-parse.
+ *  The `command` mark itself is declared a SENSOR: no consumer may replay it.
+ *
+ *  [#2326] The `replayed` flag is REMOVED too, and THIS one forces the "8.0" bump
+ *  below. It was a REQUIRED field (3.3), so it is not the `shellJoin` case: a 7.1
+ *  consumer meeting a newer daemon that omits it rejects the whole frame. And a
+ *  rejected frame here is not cosmetic — `commandRun` is a pure-enrichment tap
+ *  with no `onError`/retry, so it dies at the first mark for that terminal's
+ *  life: every shim hint and the launch-window `unknown` fence, on every
+ *  terminal of a rolled-back install. The honest answer is the 3.3 reasoning
+ *  again — an incompatible shape change RECYCLES the survivor (its session parks
+ *  and restores) rather than serving frames the peer cannot read. */
 /*  Bumped to 5.3 (MINOR): the host-global `activity` stream (meaningful-output
  *  edges). This is a NEW EMITTED STREAM MEMBER, not an optional field — a survivor
  *  5.2 daemon does not serve it at all, so a 5.3 consumer subscribing would hit a
@@ -248,8 +265,116 @@ const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
  *  explain, while a missing procedure surfaces as an unspeakable-member error at
  *  the wire — the class of failure this constant exists to convert into an honest,
  *  managed recycle. The park/restore cost is bounded and already the routine price
- *  of every other additive member. */
-export const PTY_HOST_CONTRACT_VERSION = "7.1";
+ *  of every other additive member.
+ *
+ *  Bumped to 8.0 (BREAKING · major): `commandRun` loses its REQUIRED `replayed`
+ *  field (see [#2326] above). A required-field REMOVAL is the 3.3 shape inverted
+ *  — a survivor that still sends it is fine (stripped), but an OLD consumer
+ *  meeting this daemon rejects every frame, and the tap has no retry, so that
+ *  terminal keeps no marks for the life of the process. A MINOR is not enough:
+ *  `isContractVersionCompatible` is `major equal && reported.minor >= expected`,
+ *  so a 7.2 daemon reads as compatible to a 7.1 consumer and the skew is waved
+ *  through. The file's own precedent for OLD-consumer/new-daemon is the major at
+ *  the `overflow` variant (`:111-118`): only a major rejects BOTH directions, so
+ *  rollback never waves a shape the peer cannot decode through. The recycle is
+ *  honest (session parks and restores).
+ *
+ *  **kolu#2362 rides at 8.0 with NO bump — a BEHAVIOUR change, not a shape
+ *  change.** Nothing on this wire moved: no new frame kind, no new field, no new
+ *  member. Two things the host DOES moved, and both are expressed entirely in
+ *  frames 5.0 already defined.
+ *
+ *  (1) A data subscriber is now dropped on a BYTE budget — "more queued for you
+ *  than a fresh bounded snapshot would cost" — instead of only at 10,000 queued
+ *  chunks. (2) A REAL resize opens a WINDOW (a flat 600 ms from the latest
+ *  resize) during which
+ *  parsed output is WITHHELD rather than published. At close, output that fits
+ *  the budget is simply delivered — nothing visible happens to the consumer at
+ *  all, which is the common case for a plain shell — and output larger than the
+ *  budget is discarded in favour of dropping the subscribers, who then see the
+ *  SAME `overflow` frame they have handled since 5.0 and the same fresh
+ *  snapshot.
+ *
+ *  So there are exactly two consumer-visible differences, both TIMING: deltas
+ *  may arrive up to the window late after a resize, and an attach that lands
+ *  inside a window already open may wait for it (an attach whose OWN `resizeTo`
+ *  opens the window is not delayed).
+ *
+ *  Why that is safe in both skew directions. An OLD consumer against a NEW
+ *  daemon already handles `overflow` (it is 5.0's whole reason for the major) and
+ *  already has no deadline on the first frame — an attach has always waited on a
+ *  remote host over ssh, and the cap is an order of magnitude under the
+ *  supervisor's adoption timeouts. A NEW consumer against an OLD daemon sees
+ *  exactly today's behaviour: fewer overflow frames and no window, which is the
+ *  status quo, not a lie. A version bump would therefore buy nothing and cost a
+ *  forced recycle — killing live PTYs — which is the one price this file keeps
+ *  refusing to pay for something that degrades gracefully.
+ *
+ *  Bumped to 9.0 (BREAKING · major): the attach stream gained a `resized`
+ *  frame, and its `snapshot` frame's `grid` became REQUIRED.
+ *
+ *  The frame says WHERE IN THE BYTE STREAM the mirror changed size. Until now a
+ *  consumer could only learn a resize had happened out of band — it published a
+ *  grid and the host acted on it some time later — so a viewer's own terminal
+ *  and this host's mirror changed size at two different points in one stream of
+ *  bytes. Everything written in that gap was laid out for one grid and parsed at
+ *  the other, and the two screens diverged: a cursor row apart, different lines
+ *  pulled out of scrollback, and a full-screen program's relative repaint
+ *  ("up N, erase below, redraw") then erasing the wrong rows on the viewer's
+ *  side only. With the frame, a viewer resizes AT the frame and the two screens
+ *  cannot disagree about a resize at all (kolu#2362, kolu#2372).
+ *
+ *  A TYPED frame, never an escape sequence inside `delta` bytes: program output
+ *  is untrusted and would be able to forge an in-band marker (`scrollbackBack-
+ *  fill.ts` already has to defend its own seed seam with a per-frame token).
+ *
+ *  Both halves are the `overflow` class at 5.0, which is the file's precedent
+ *  for a MAJOR: a NEW EMITTED VARIANT is the one direction
+ *  `isContractVersionCompatible` waves through (`major equal && reported.minor
+ *  >= expected`), so an 8.x consumer would accept this daemon and then meet a
+ *  frame its schema cannot discriminate. The required `grid` is the same shape
+ *  inverted — an 8.x DAEMON omitting it fails a 9.0 consumer's decode on every
+ *  attach. Only a major rejects both directions. The producer has supplied a
+ *  real grid on every snapshot since 5.4, so nothing here is newly knowable;
+ *  what changes is that a consumer may now RELY on it, which is what lets it
+ *  size its renderer to the bytes instead of guessing.
+ *
+ *  The price is the one this file keeps refusing elsewhere, and it is paid
+ *  deliberately: every surviving kaval is recycled on deploy, so every host's
+ *  terminals park and restore. A cosmetic readout must never cost a terminal —
+ *  but this is not a readout. Without it a pane silently paints a screen the
+ *  program never drew, which is the defect, and no optional field can fix it:
+ *  absence would mean "resize whenever you like", exactly today's behaviour.
+ *
+ *  Bumped to 9.1 (MINOR · additive): the `programStatus` stream — each
+ *  terminal's Program Status Protocol records (OSC 7501), the whole set per
+ *  frame, the current set first. The 3.1 `inventory` / 5.3 `activity`
+ *  precedent: a new stream is a member an older daemon lacks, so a 9.0
+ *  survivor reports a lower minor and is recycled before anything subscribes to
+ *  it; nothing an existing member emits changes.
+ *
+ *  Bumped to 9.2 (MINOR · additive): the host-global `programNotification`
+ *  stream — a program's bell or OSC 9 / 99 / 777 message, cleaned and capped
+ *  per PTY, live only, in the shape of `activity`. The same 3.1 / 5.3 / 9.1
+ *  precedent: a 9.1 survivor lacks the member, reports a lower minor, and is
+ *  recycled before anything subscribes to it; nothing an existing member emits
+ *  changes.
+ *
+ *  Bumped to 9.3 (MINOR · additive): each `programStatus` record gains two
+ *  REQUIRED fields, `msg` (the program's one line, already cleaned and cut by
+ *  `@kolu/terminal-protocol`, or `null`) and `progress` (0 to 100 beside
+ *  `working` / `blocked`, or `null`). Required, not optional, because a
+ *  record has no "unknown" reading: a program either said a line or did not.
+ *
+ *  The two skew directions, as the contract corpus drives them:
+ *  - an OLD (9.2) consumer meeting this daemon decodes every frame — a struct
+ *    ignores keys it does not declare — and reads what it read before. The
+ *    comparison admits it (`9.3 >= 9.2`), and nothing it shows changes.
+ *  - a NEW (9.3) consumer meeting a 9.2 survivor would reject every frame
+ *    (the two keys are missing), and the status tap has no retry. The lower
+ *    minor recycles that survivor before anything subscribes — the 9.1 / 9.2
+ *    route, paid once per deploy. */
+export const PTY_HOST_CONTRACT_VERSION = "9.3";
 
 /** PTY ids are opaque strings on the wire — the host neither mints nor
  *  interprets them. kolu validates against its own `TerminalIdSchema` at its
@@ -669,31 +794,26 @@ const TerminalDataMsgSchema = Schema.Union([
     // 5.1 daemon that omits it leaves the client fail-open (no epoch → no gate,
     // the historical single-width behavior), no skew refusal.
     reflowEpoch: Schema.optionalKey(NonNegativeInt),
-    // `grid` (contract 5.4 · additive · optional) — the cols×rows this snapshot
-    // was SERIALIZED at. The same kind of fact as `topLine` and `reflowEpoch`,
-    // riding on the same frame as the bytes it describes so it can never drift
-    // from the snapshot a client actually received.
+    // `grid` (contract 5.4 · additive · optional; REQUIRED at 9.0) — the
+    // cols×rows this snapshot was SERIALIZED at. The same kind of fact as
+    // `topLine` and `reflowEpoch`, riding on the same frame as the bytes it
+    // describes so it can never drift from the snapshot a client actually
+    // received.
     //
-    // It exists for the OBSERVE-ONLY consumer: a client that attaches WITHOUT a
-    // `resizeTo` (a monitor, a read-only pane, a CLI dumping the screen) never
-    // asserts a size and so has no idea what size it just received. Without
-    // this it must size its renderer by guess, and a mismatched box wraps the
-    // bytes into garbage. With it, the frame is self-describing.
+    // REQUIRED, because a consumer now SIZES ITSELF TO IT. A snapshot is bytes
+    // already laid out for one cols×rows; a client that paints them into a
+    // terminal of any other size is painting a screen the program never drew.
+    // With the grid on the frame it sets its terminal to this grid and then
+    // paints, so the question "do these bytes fit?" has no second answer — and
+    // an optional field cannot carry that, because absence would mean "size
+    // however you like", which is the defect. The producer has supplied a real
+    // grid here since 5.4; 9.0 only makes consumers entitled to it.
     //
-    // It is also the first honest answer to "is another viewer holding this
-    // terminal at a different size" — comparing it with the grid you ASKED at
-    // detects a foreign last-attach-wins resize, which nothing on this wire
-    // could express before (padi's `surface.ts` names the gap and says no code
-    // should pretend otherwise).
-    //
-    // OPTIONAL and NO BUMP, for the reason this file already gives for
-    // `resizeTo` and the lifetime field: absence degrades to exactly today's
-    // reading in both skew directions (an older daemon omits it and a consumer
-    // sizes as it always did; a newer daemon under an older padi has it
-    // stripped). Bumping would force-recycle a surviving kaval — killing the
-    // user's live PTYs — to buy a graceful improvement, and "a cosmetic readout
-    // must never cost a terminal".
-    grid: Schema.optionalKey(PtyGridSchema),
+    // It is also what an OBSERVE-ONLY consumer has instead of an assertion: one
+    // that attaches WITHOUT a `resizeTo` (a monitor, a read-only pane, a CLI
+    // dumping the screen) names no size, so the frame has to be self-describing
+    // or its bytes wrap into garbage.
+    grid: PtyGridSchema,
   }),
   Schema.Struct({ kind: Schema.Literal("delta"), data: Schema.String }),
   // The host dropped THIS attach subscriber for exceeding its buffered-chunk
@@ -705,6 +825,18 @@ const TerminalDataMsgSchema = Schema.Union([
   // union variant an older client can't discriminate, so a 3.x peer is a clean
   // skew rather than a silent mis-parse — see PTY_HOST_CONTRACT_VERSION.
   Schema.Struct({ kind: Schema.Literal("overflow") }),
+  // The MIRROR JUST CHANGED SIZE, here, at this point in the stream (contract
+  // 9.0 — see PTY_HOST_CONTRACT_VERSION for why this frame exists and why it is
+  // typed rather than an escape inside a `delta`). Published from `resize()`
+  // through the same ordered channel the bytes use, so a subscriber sees: the
+  // bytes parsed before the resize, then this frame, then the bytes parsed
+  // after. That POSITION is the whole of its content.
+  //
+  // A CONTROL frame, like `overflow`: it carries no bytes, it is never withheld
+  // by the resize window (a viewer must learn the new size even while the
+  // repaint is being held), and it costs nothing against the per-subscriber
+  // byte budget. A same-size `resize()` is a no-op and emits nothing.
+  Schema.Struct({ kind: Schema.Literal("resized"), grid: PtyGridSchema }),
 ]);
 
 /** A membership change in the host's live-PTY set — the host-global inventory
@@ -730,6 +862,23 @@ const InventoryEventSchema = Schema.Union([
  *  meaningful (non-resize) output. See the stream member below. */
 const ActivityEdgeSchema = Schema.Struct({ id: PtyIdSchema });
 
+/** One frame of the host-global `programNotification` stream — a PTY and what
+ *  its program asked for (`@kolu/terminal-protocol` programNotification). The
+ *  shape is written HERE, not derived from the protocol module, so a change
+ *  there stops the producer compiling against this schema — where the version
+ *  decision gets made. */
+const ProgramNotificationEdgeSchema = Schema.Struct({
+  id: PtyIdSchema,
+  notification: Schema.Union([
+    Schema.Struct({ type: Schema.Literal("bell") }),
+    Schema.Struct({
+      type: Schema.Literal("message"),
+      title: Schema.String,
+      body: Schema.NullOr(Schema.String),
+    }),
+  ]),
+});
+
 /** Raw foreground sample (`tcgetpgrp(3)` pid + node-pty process name) — the
  *  one live PTY read agent detection needs that can't cross a wire as a
  *  synchronous getter, so the pty-host pushes it as a tap. */
@@ -754,6 +903,29 @@ const ForegroundMsgSchema = Schema.Struct({
    *  unchanged (the key is omitted, never nulled) and a non-integer pid is still
    *  rejected. Pinned by a byte fixture in `ptyHostSurface.test.ts`. */
   foregroundPid: Schema.optional(Schema.Int),
+});
+
+/** One Program Status record (`@kolu/terminal-protocol` programStatus) as the
+ *  `programStatus` stream carries it: `id` `null` for the root record, `kind`
+ *  only beside `blocked`, `app` already inherited from the nearest ancestor,
+ *  `progress` only beside `working` / `blocked`, and `msg` the program's one
+ *  line as the parser CLEANED and cut it — untrusted words, shown as plain
+ *  text by a reader that names whose they are, never written back. The
+ *  report's `title` is checked and dropped at the parser and never crosses
+ *  this wire.
+ *
+ *  The states and kinds are written HERE, not read from the protocol module's
+ *  lists: they move on the protocol's revisions, this contract on its own
+ *  version. A state added there stops the producer compiling against this
+ *  schema, which is where the version decision gets made — a new emitted value
+ *  is a MAJOR (see the 9.0 note). */
+const ProgramStatusRecordSchema = Schema.Struct({
+  id: Schema.NullOr(Schema.String),
+  state: Schema.Literals(["idle", "working", "done", "blocked", "error"]),
+  kind: Schema.NullOr(Schema.Literals(["permission", "question", "auth"])),
+  app: Schema.NullOr(Schema.String),
+  msg: Schema.NullOr(Schema.String),
+  progress: Schema.NullOr(Schema.Int),
 });
 
 /** The running pty-host's self-declared build identity, surfaced on
@@ -891,23 +1063,17 @@ export const ptyHostSurface = defineSurface({
       outputSchema: Schema.Struct({ title: Schema.String }),
     },
     /** OSC 633;E preexec command lines. Snapshot-then-deltas: the first frame
-     *  replays the last command seen before subscribe (`replayed: true`) so a
-     *  late/restarted sensor still learns it; subsequent frames are live marks
-     *  (`replayed: false`). The flag lets consumers seed detection from the
-     *  replay WITHOUT re-firing live-only side effects (recent-agent recency). */
+     *  replays the last command seen before subscribe, so a late/restarted sensor
+     *  still learns it; subsequent frames are live marks. There is no `replayed`
+     *  discriminator — no consumer branches on one.
+     *
+     *  SENSOR DATA. PTY output is a sensor: nothing that executes may read a
+     *  value whose provenance is PTY bytes, so no consumer may turn `command`
+     *  into a command kolu types. Its only sanctioned reads are the head
+     *  basename (a shim hint) and a foreground re-sample trigger. */
     commandRun: {
       inputSchema: TerminalIdInputSchema,
-      outputSchema: Schema.Struct({
-        command: Schema.String,
-        replayed: Schema.Boolean,
-        // #1872 (additive · optional, NO contract bump — see the version note):
-        // the command's quoting dialect. `true` = the command-rooted `shellJoin`
-        // seed (reparse with `shellSplit`); absent/`false` = a raw OSC 633;E line
-        // (reparse with `string-argv`). Carried per frame so the snapshot replay of
-        // a retained seed is reparsed correctly regardless of delivery timing; a
-        // survivor that omits it degrades to the raw reading (today's behavior).
-        shellJoin: Schema.optionalKey(Schema.Boolean),
-      }),
+      outputSchema: Schema.String,
     },
     /** Foreground process name + pid, sampled at the tty (deduped). */
     foreground: {
@@ -918,6 +1084,16 @@ export const ptyHostSurface = defineSurface({
     exit: {
       inputSchema: TerminalIdInputSchema,
       outputSchema: Schema.Struct({ exitCode: Schema.Int }),
+    },
+    /** Program Status records (OSC 7501, contract 9.1; `msg` and `progress` since 9.3) — the WHOLE set per
+     *  frame, the current set first (empty when the terminal holds none), then
+     *  a frame each time the set changes. Kept by kaval per the protocol's
+     *  rules: a report replaces its record, `clear` removes, a new prompt
+     *  (OSC 133 `A`) drops `working`/`blocked`/`error`, a full reset empties it.
+     *  SENSOR DATA: what an agent's state means is its adapter's call. */
+    programStatus: {
+      inputSchema: TerminalIdInputSchema,
+      outputSchema: Schema.Array(ProgramStatusRecordSchema),
     },
     /** Host-global membership feed (contract 3.1) — a snapshot of every live PTY,
      *  then created/exited deltas. Takes no id (it spans the whole host), so a
@@ -937,6 +1113,17 @@ export const ptyHostSurface = defineSurface({
     activity: {
       inputSchema: Schema.Struct({}),
       outputSchema: ActivityEdgeSchema,
+    },
+    /** Host-global program notifications (contract 9.2) — each frame is a PTY
+     *  whose program rang the bell or sent an OSC 9 / 99 / 777 message: the
+     *  words already cleaned (no control or direction-flipping characters,
+     *  cut short) and past that PTY's limiter. Purely live (no snapshot
+     *  frame), like `activity`: a notification that lands while nobody is
+     *  subscribed is gone, never replayed. SENSOR DATA: the words are a
+     *  program's, never kolu's. */
+    programNotification: {
+      inputSchema: Schema.Struct({}),
+      outputSchema: ProgramNotificationEdgeSchema,
     },
   },
   procedures: {

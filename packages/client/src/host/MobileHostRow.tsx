@@ -12,8 +12,9 @@
  *  amber pulse / red), Home glyph for local or hostname for remote, `hostHue`
  *  for the per-host identity accent, and the shared `AttentionTriplet`
  *  (working · needs-you violet · unseen amber) — so a signal means
- *  the same thing on a phone as on a laptop. A tap calls `setActiveHost` (the
- *  identical write the desktop strip makes; W9 makes the switch instant).
+ *  the same thing on a phone as on a laptop. A tap goes through `selectHostTab`
+ *  (the identical write the desktop strip makes, which also leaves the
+ *  conductor if that is what was on screen; W9 makes the switch instant).
  *  Adding a host reuses the shared `addHost` mechanism; only the CONTAINER
  *  differs from desktop — a full-width in-sheet section rather than an
  *  anchored popover (the popover clips at phone width).
@@ -29,20 +30,21 @@ import {
   createMemo,
   createSignal,
   For,
-  onMount,
+  onSettled,
   Show,
 } from "solid-js";
 import { AttentionTriplet } from "@kolu/solid-statepip";
 import { hostMarks } from "../attention/attentionMarks";
 import DocLink from "../ui/DocLink";
-import { padiMap, setActiveHost } from "../wire";
+import { hostKeys, padiMap } from "../wire";
+import { conductorMode } from "../conductor/useConductorMode";
+import { selectHostTab } from "./selectHostTab";
 import { runAction } from "../runAction";
 import { addHost } from "./addHost";
 import { focusOnMount } from "./focusOnMount";
 import { HostIdentityLabel } from "./HostIdentityLabel";
 import { chipStatusDot, hostGlance, hostHue, hostLabel } from "./hostChipTone";
 import { useHostKavalChain } from "./useHostKaval";
-import { useHostMembers } from "./useHostMembers";
 
 /** One touch chip for a host — a ≥44px hit target; tap switches the canvas. */
 const MobileHostChip: Component<{ host: HostKey; onSwitch: () => void }> = (
@@ -51,7 +53,7 @@ const MobileHostChip: Component<{ host: HostKey; onSwitch: () => void }> = (
   // The host is fixed for this chip's lifetime (the `<For>` gives each chip its
   // own reactive owner, disposed when the host leaves the pool). Both derivations
   // are memoized because each is read from several tracked positions in the JSX
-  // (`isActive` from aria-current + data-active + two classList keys; `state`
+  // (`isActive` from aria-current + data-active + two class keys; `state`
   // from the title + the exception-dot class), and each read otherwise re-runs the
   // encode/membership-scan on every `activeHost`/entry change.
   const state = createMemo(() => padiMap.entry(props.host).state());
@@ -61,7 +63,7 @@ const MobileHostChip: Component<{ host: HostKey; onSwitch: () => void }> = (
   const selectedHost = useActiveHostSelector();
   const isActive = () => selectedHost(encodeHostKey(props.host));
   // #2101 N4: the presented state composes the daemon chain (padi AND kaval).
-  const kaval = useHostKavalChain(props.host);
+  const kaval = useHostKavalChain(() => props.host);
   const glance = createMemo(() => hostGlance(state(), kaval()));
   const down = createMemo(() => glance().down);
   // Always-on connection status (green / amber / red).
@@ -92,31 +94,36 @@ const MobileHostChip: Component<{ host: HostKey; onSwitch: () => void }> = (
       // chip's border + tinted belly, quiet at rest — the same "host is a
       // place, not a label" treatment the desktop tab wears. Down hosts
       // desaturate + strike the label (exception-based, matching desktop).
-      class="flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-sm transition-colors"
-      classList={{
-        // Active hue fill is kept even when down so the selected failed host
-        // still reads as the one that owns the canvas.
-        "border-[var(--host-hue)] bg-[color-mix(in_srgb,var(--host-hue)_18%,var(--color-surface-1))] text-fg":
-          isActive() && !down(),
-        "border-[var(--host-hue)] bg-[color-mix(in_srgb,var(--host-hue)_12%,var(--color-surface-1))] text-fg-3 opacity-80":
-          isActive() && down(),
-        "border-edge bg-surface-2 text-fg-2 active:bg-surface-3":
-          !isActive() && !down(),
-        "border-danger/40 bg-surface-2 text-fg-3 opacity-70":
-          !isActive() && down(),
-      }}
+      class={[
+        "flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-sm transition-colors",
+        {
+          // Active hue fill is kept even when down so the selected failed host
+          // still reads as the one that owns the canvas.
+          "border-[var(--host-hue)] bg-[color-mix(in_srgb,var(--host-hue)_18%,var(--color-surface-1))] text-fg":
+            isActive() && !down(),
+          "border-[var(--host-hue)] bg-[color-mix(in_srgb,var(--host-hue)_12%,var(--color-surface-1))] text-fg-3 opacity-80":
+            isActive() && down(),
+          "border-edge bg-surface-2 text-fg-2 active:bg-surface-3":
+            !isActive() && !down(),
+          "border-danger/40 bg-surface-2 text-fg-3 opacity-70":
+            !isActive() && down(),
+        },
+      ]}
       style={{ "--host-hue": hostHue(props.host) }}
       title={`${hostLabel(props.host)} — ${glance().title}`}
       // A no-op tap on the already-active chip must not re-write `activeHost`
       // with a new-reference-but-equal key (it would re-notify every
-      // `useEntry(activeHost)` consumer for nothing) — guard on `isActive()`,
-      // the same canonical-string comparison the desktop strip uses. The guard
-      // also covers `onSwitch`: closing the sheet is the "after a switch"
-      // gesture, so a no-op tap on the current host leaves the sheet OPEN (it
-      // isn't a switch) rather than dismissing it out from under the user.
+      // `useEntry(activeHost)` consumer for nothing) — `selectHostTab` owns
+      // that guard. The tap is only a no-op HERE when the chip is already the
+      // selected entry in the row: tapping the active host while the
+      // conductor is on screen is how a person asks to go back to it, so
+      // that tap must still run (and still close the sheet).
       onClick={() => {
-        if (isActive()) return;
-        setActiveHost(props.host);
+        if (isActive() && !conductorMode()) return;
+        // The switch and the sheet closing that follows it are two writes
+        // with no read of the new host between them, so they stay staged and
+        // land in the one update: no `flush` (`host/selectHostTab.ts`).
+        selectHostTab(props.host);
         props.onSwitch();
       }}
     >
@@ -154,9 +161,11 @@ const MobileAddSection: Component<{ onClose: () => void }> = (props) => {
   const [draft, setDraft] = createSignal("");
   let inputEl: HTMLInputElement | undefined;
 
-  // Focus the input on mount (the section mounts fresh via `<Show>`, so a plain
-  // `onMount` fires exactly once) — shared timing with the desktop popover.
-  onMount(() => focusOnMount(inputEl));
+  // Focus the input once the section has settled (it mounts fresh via `<Show>`,
+  // so this fires exactly once) — shared timing with the desktop popover.
+  onSettled(() => {
+    focusOnMount(inputEl);
+  });
 
   const submit = (): void => {
     runAction("add host", addHost(draft(), props.onClose));
@@ -218,7 +227,6 @@ const MobileAddSection: Component<{ onClose: () => void }> = (props) => {
  *  add trigger, and (when open) the in-sheet add section. `onSwitch` closes the
  *  sheet after a switch so the canvas is visible immediately. */
 const MobileHostRow: Component<{ onSwitch: () => void }> = (props) => {
-  const hosts = useHostMembers();
   const [addOpen, setAddOpen] = createSignal(false);
 
   return (
@@ -243,7 +251,7 @@ const MobileHostRow: Component<{ onSwitch: () => void }> = (props) => {
           class="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pb-1"
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <For each={hosts()}>
+          <For each={hostKeys()}>
             {(host) => <MobileHostChip host={host} onSwitch={props.onSwitch} />}
           </For>
         </div>
@@ -252,7 +260,7 @@ const MobileHostRow: Component<{ onSwitch: () => void }> = (props) => {
           data-testid="mobile-host-add-open"
           class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-dashed border-edge text-lg text-fg-3 active:bg-surface-2"
           aria-label="Add a host"
-          aria-expanded={addOpen()}
+          aria-expanded={addOpen() ? "true" : "false"}
           // Sits OUTSIDE the chip scroller (so it stays reachable on overflow),
           // so it needs its OWN drag opt-out: stop the pointerdown before the
           // Corvu drawer reads a jittered tap as a drag-to-dismiss.

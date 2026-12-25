@@ -7,13 +7,19 @@
  *  mobile-Safari tab eviction). Imports the pure module only — no daemonStatus
  *  subscription, no DOM. See juspay/kolu#1365. */
 
-import type { DaemonState, DaemonStatus } from "@kolu/padi-client/surface";
+import type {
+  AutoRecoveredWhy,
+  DaemonState,
+  DaemonStatus,
+} from "@kolu/padi-client/surface";
+import { flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { persistedPref } from "../persistedPref";
 import {
   announceAutoRecovery,
   announceLinkRestored,
   announceReattach,
+  autoRecoveryMessage,
   reattachToAnnounce,
 } from "./reattachAnnounce";
 
@@ -171,6 +177,9 @@ describe("announceReattach — the persisted high-water mark", () => {
     announceReattach(adoptedStatus(1000), m0, set0, notify);
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith(3);
+    // The mark's write is staged: it is the flush after the announce that
+    // publishes it (and writes it through to storage).
+    flush();
     expect(mark().local).toBe(1000);
     // Written THROUGH to storage under the app's key, HOST-KEYED — a mis-key fails here.
     expect(storage.getItem("kolu.kaval.reattachAnnouncedAt")).toBe(
@@ -191,12 +200,14 @@ describe("announceReattach — the persisted high-water mark", () => {
       const [mark, setMark] = persistedMark(storage);
       const [m, s] = markFor(mark, setMark, "local");
       announceReattach(adoptedStatus(1000), m, s, vi.fn());
+      flush();
     }
 
     // The reload: a BRAND-NEW signal reads the surviving mark from storage, and the
     // server replays the SAME sticky snapshot. The old module boolean reset here and
     // re-fired (juspay/kolu#1365); the persisted per-host mark keeps it silent.
     const [mark, setMark] = persistedMark(storage);
+    flush();
     expect(mark().local).toBe(1000);
     const notify = vi.fn();
     const [m, s] = markFor(mark, setMark, "local");
@@ -207,6 +218,7 @@ describe("announceReattach — the persisted high-water mark", () => {
     const [m2, s2] = markFor(mark, setMark, "local");
     announceReattach(adoptedStatus(2000), m2, s2, notify);
     expect(notify).toHaveBeenCalledTimes(1);
+    flush();
     expect(mark().local).toBe(2000);
   });
 
@@ -223,6 +235,7 @@ describe("announceReattach — the persisted high-water mark", () => {
     const [mz, sz] = markFor(mark, setMark, "srid@zest");
     announceReattach(adoptedStatus(10_000), mz, sz, notify);
     expect(notify).toHaveBeenCalledTimes(1);
+    flush();
     expect(mark()).toEqual({ "srid@zest": 10_000 });
 
     // Switch back to local; local re-adopts at 5_000 (< zest's 10_000, but its OWN clock) →
@@ -230,6 +243,7 @@ describe("announceReattach — the persisted high-water mark", () => {
     const [ml, sl] = markFor(mark, setMark, "local");
     announceReattach(adoptedStatus(5_000), ml, sl, notify);
     expect(notify).toHaveBeenCalledTimes(2);
+    flush();
     expect(mark()).toEqual({ "srid@zest": 10_000, local: 5_000 });
 
     // Re-run local on the same snapshot → silent (5_000 not > local's OWN 5_000).
@@ -275,6 +289,34 @@ describe("announceAutoRecovery — one toast per PROVEN automatic repair (#2101 
       notify,
     );
     expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("hands the stamped reason to the notice", () => {
+    const notify = vi.fn();
+    announceAutoRecovery(
+      {
+        state: "connected",
+        autoRecoveredAt: 1_700,
+        autoRecoveredWhy: "no-answer",
+      },
+      0,
+      vi.fn(),
+      notify,
+    );
+    expect(notify).toHaveBeenCalledWith("no-answer");
+  });
+
+  it("announces a stamp with NO reason — an older padi on a remote host", () => {
+    // The dedupe law and the toast must not depend on the new field: a host
+    // running an older padi replaced its daemon just as much.
+    const notify = vi.fn();
+    announceAutoRecovery(
+      { state: "connected", autoRecoveredAt: 1_700 },
+      0,
+      vi.fn(),
+      notify,
+    );
+    expect(notify).toHaveBeenCalledWith(undefined);
   });
 });
 
@@ -413,5 +455,54 @@ describe("the three announcements are independent (#2184)", () => {
     );
     expect(linkNotify).toHaveBeenCalledTimes(1);
     expect(recoveryNotify).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** Stage 5's sentences. padi now parks AND restores the saved session in the
+ *  same tick after a kaval kolu itself replaced, so for those reasons there is
+ *  no restore card to press and the notice must not promise one. The two that
+ *  still PARK keep the ready-to-restore wording. */
+describe("autoRecoveryMessage — what the reason says", () => {
+  const RESTORING =
+    "The programs in your terminals ended; kolu is bringing the terminals back.";
+
+  it("the replacements kolu makes end in 'bringing the terminals back'", () => {
+    expect(autoRecoveryMessage("no-answer")).toBe(
+      `The terminal daemon stopped answering, so kolu restarted it. ${RESTORING}`,
+    );
+    expect(autoRecoveryMessage("not-listening")).toBe(
+      `The terminal daemon had stopped, so kolu started a fresh one. ${RESTORING}`,
+    );
+    // `replaced-at-start` is BOTH boot arms — the converge that could not
+    // adopt what it found, and the fail-closed recycle of a daemon it did
+    // adopt — so the sentence names neither an update nor a failure, only
+    // what both did.
+    expect(autoRecoveryMessage("replaced-at-start")).toBe(
+      `kolu started up and replaced the terminal daemon that was running on this host. ${RESTORING}`,
+    );
+  });
+
+  it("the arms that still park keep 'ready to restore'", () => {
+    expect(autoRecoveryMessage("lost-on-reconnect")).toBe(
+      "kolu lost its connection to the terminal daemon and had to start a fresh one. The terminals it was running ended; your session is ready to restore.",
+    );
+    // An older padi sends no reason at all; its sentence is untouched.
+    expect(autoRecoveryMessage(undefined)).toBe(
+      "kaval was unresponsive — kolu restarted it; your session is ready to restore",
+    );
+  });
+
+  it("every reason is worded — the switch stays exhaustive", () => {
+    // A `Record` keyed by the union: a reason added to the vocab without a
+    // sentence fails to compile HERE, not at runtime in front of a user.
+    const everyReason: Record<AutoRecoveredWhy, true> = {
+      "no-answer": true,
+      "not-listening": true,
+      "lost-on-reconnect": true,
+      "replaced-at-start": true,
+    };
+    for (const why of Object.keys(everyReason) as AutoRecoveredWhy[]) {
+      expect(autoRecoveryMessage(why).length).toBeGreaterThan(0);
+    }
   });
 });

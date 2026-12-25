@@ -42,6 +42,7 @@ function meta(overrides: Partial<ActiveTerminal> = {}): TerminalMetadata {
     agent: null,
     foreground: null,
     ports: { status: "unknown" },
+    program: null,
     lastActivityAt: 1,
     promptedAt: null,
     ...overrides,

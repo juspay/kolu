@@ -9,21 +9,14 @@
 import { runAction, type UiAction } from "../runAction";
 import { toError } from "@kolu/surface/run-stream";
 import { Effect } from "effect";
-import Dialog from "@corvu/dialog";
-import {
-  type Component,
-  createEffect,
-  createSignal,
-  For,
-  on,
-  Show,
-} from "solid-js";
+import Dialog from "@corvu-next/dialog";
+import { type Component, createSignal, For, Show } from "solid-js";
 import { toast } from "solid-sonner";
 import { writeTextToClipboard } from "@kolu/solid-logtail";
 import { CloseIcon, CopyIcon } from "../ui/Icons";
+import MarkdownField from "../ui/MarkdownField";
 import ModalDialog from "../ui/ModalDialog";
 import { surface } from "../ui/Surface";
-import { IntentMarkdownBlock } from "./IntentMarkdown";
 
 /** Curated emoji quick-row. Pairs glyph with a short label that
  *  doubles as the title-tooltip and as the search target for fuzzy
@@ -54,19 +47,16 @@ const IntentEditorDialog: Component<{
   onClear?: () => void;
 }> = (props) => {
   const [textareaRef, setTextareaRef] = createSignal<HTMLTextAreaElement>();
-  const [draft, setDraft] = createSignal("");
+  /** THE DRAFT, DERIVED FROM THE OPENING. While the box is closed it IS the
+   *  intent as it stands; the moment it opens, that reading becomes the
+   *  person's to edit — and the stored intent moving under them no longer
+   *  touches it, because the open run reads `open` and nothing else, so
+   *  nothing but a close can wake this compute again. */
+  const [draft, setDraft] = createSignal<string>((prev) =>
+    props.open ? (prev ?? props.value) : props.value,
+  );
   const trimmed = () => draft().trim();
   const canSave = () => trimmed().length > 0;
-
-  createEffect(
-    on(
-      () => props.open,
-      (open) => {
-        if (!open) return;
-        setDraft(props.value);
-      },
-    ),
-  );
 
   /** Insert `text` at the textarea's current cursor position; if there's
    *  a selection, replace it. Preserves the rest of the value and moves
@@ -162,34 +152,15 @@ const IntentEditorDialog: Component<{
             )}
           </For>
         </div>
-        <textarea
+        <MarkdownField
           ref={setTextareaRef}
-          data-testid="intent-editor-textarea"
           value={draft()}
-          onInput={(e) => setDraft(e.currentTarget.value)}
-          class="w-full min-h-32 resize-y rounded-md border border-edge bg-surface-0 px-3 py-2 font-mono text-[0.78rem] leading-relaxed text-fg outline-none placeholder:text-fg-3/60 focus:border-accent/70 focus:ring-2 focus:ring-accent/25"
+          onInput={setDraft}
+          onSubmit={save}
           placeholder={"🏠 main\n\nWhat are you doing in this terminal?"}
-          spellcheck={false}
-          onKeyDown={(e) => {
-            // Cmd/Ctrl+Enter saves. The `data-kolu-modal="true"` on
-            // Dialog.Content makes `useShortcuts.ts` bail before
-            // dispatching the global "New terminal" altKeybind for
-            // events that originate inside the editor; the inner
-            // stopPropagation is belt-and-braces for any other
-            // bubble-phase handler that might still react.
-            if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-              e.preventDefault();
-              e.stopPropagation();
-              save();
-            }
-          }}
+          textareaTestId="intent-editor-textarea"
+          previewTestId="intent-editor-preview"
         />
-        <div
-          class="mt-2 min-h-14 max-h-32 overflow-y-auto rounded-md border border-edge/70 bg-surface-0/60 px-3 py-2 text-[0.72rem] leading-snug text-fg-2"
-          data-testid="intent-editor-preview"
-        >
-          <IntentMarkdownBlock markdown={draft()} />
-        </div>
         <div class="mt-3 flex items-center justify-between gap-2">
           <div class="flex items-center gap-2">
             <button

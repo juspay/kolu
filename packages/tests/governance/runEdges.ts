@@ -66,9 +66,19 @@ export interface RunEdge {
 /** The sanctioned run edges. Sorted by path; keep it that way. */
 export const RUN_EDGE_ALLOWLIST: readonly RunEdge[] = [
   {
+    path: "packages/acp-client/src/agent.ts",
+    sites: 3,
+    why: "the ACP client's callback edges, where an SDK or subprocess callback with no fiber has to reach Effect: the log emitter captured from the fiber that built the agent (so a stderr line or a protocol callback logs under that fiber's level and annotations), and the two places a Promise-shaped stop — a sign-in attempt's `stop` and the stop that joins every request still alongside the process — interrupts a fiber it holds. Each caller is a Promise contract the client does not own, so there is no Effect caller above it to compose into",
+  },
+  {
+    path: "packages/acp-harness/src/conversation.ts",
+    sites: 1,
+    why: "the conductor conversation's ONE boundary onto `@kolu/acp-client`: that package's verbs are Effects and this one's door is promises (kolu-server holds the harness from a Promise-shaped procedure), so every verb crosses through one helper that provides the logger layer forwarding to the caller's own log and turns the client's typed failure into this package's refusal. A run per verb would be a dozen places that layer could be forgotten",
+  },
+  {
     path: "packages/client/src/runAction.ts",
     sites: 2,
-    why: "THE SolidJS client's Effect→UI edge, named once so the ~100 DOM handlers above it read as `runAction(label, program)` instead of ~100 forks biome's Promise rules cannot see: a `runFork` for an event handler / owner-scoped launch, and a `runPromise` for the three seams whose Promise contract is not this package's (Solid's `createResource` fetcher, xterm-kit's backfill `fetch`, and `pollOnChange`'s signal-carrying read — the last driving interruption from the caller's AbortSignal)",
+    why: "THE SolidJS client's Effect→UI edge, named once so the ~100 DOM handlers above it read as `runAction(label, program)` instead of ~100 forks biome's Promise rules cannot see: a `runFork` for an event handler / owner-scoped launch, and a `runPromise` for the three seams whose Promise contract is not this package's (a Solid async memo's compute, xterm-kit's backfill `fetch`, and `pollOnChange`'s signal-carrying read — the last driving interruption from the caller's AbortSignal)",
   },
   {
     path: "packages/kaval-tui/src/main.ts",
@@ -77,7 +87,7 @@ export const RUN_EDGE_ALLOWLIST: readonly RunEdge[] = [
   },
   {
     path: "packages/kaval/src/contractCorpus.testlib.ts",
-    sites: 38,
+    sites: 45,
     why: "the pty-host contract corpus — one run per procedure and stream it asserts on, each inside a vitest `it` body, which IS the harness's Promise boundary; a `.testlib.ts` rather than a `.test.ts` only because vitest's `include` and default.nix's staleKey filter both key on the suffix, so it is scanned like the production tree it sits in and the count moves only when `CONTRACT_COVERAGE` does",
   },
   {
@@ -141,6 +151,11 @@ export const RUN_EDGE_ALLOWLIST: readonly RunEdge[] = [
     why: "the `padi --stdio` front's converge-before-relay pre-step (juspay/kolu#2101) — the twin of kaval's row, for the same reason: a CLI entry whose caller is `bin.ts`'s Promise `.catch`, whose continuation `frontDaemonOverStdio` is Promise-shaped by contract, and which must run the full convergence BEFORE the relay engages (that ordering is the whole fix, so it cannot move inward)",
   },
   {
+    path: "packages/padi/src/dial.testlib.ts",
+    sites: 2,
+    why: "the dial suite's two daemon reads, shared by its four test files: `waitForPadi` poll-dials a REAL padi until its control-core `hello` answers, and `kavalTerminalCount` is one read of the probe the supervisor itself uses. Both are Promise+timeout shaped because what they wait on is a process coming up or a daemon listing a PTY, not a value arriving, and every caller is a vitest `it` body or a helper one awaits — the harness's own Promise boundary, with no Effect caller to compose into. A `.testlib.ts` and not a `.test.ts` because the suite's long kaval-deadline tests sit in files of their own so the daemon lane can deal them out; the alternative is not fewer runs but the SAME two probes copied into each of those files",
+  },
+  {
     path: "packages/padi/src/kavalSupervision.ts",
     sites: 2,
     why: "steady-state kaval supervision's raw-timer edge (juspay/kolu#2101 N1): the tick rides a chained unref'd `setTimeout` for the same written reasons as kaval's self-liveness row, so the probe read and the observe/repair step each cross at the tick boundary — two runs, one cadence, no Effect caller above the timer to compose into",
@@ -179,6 +194,26 @@ export const RUN_EDGE_ALLOWLIST: readonly RunEdge[] = [
     path: "packages/server/src/agentDelivery/install.ts",
     sites: 1,
     why: "agent delivery's report to a host's padi: `agentDistro.report` is an Effect, but the delivery it serves is driven by Nix child processes and upstream's clock (`./delivery.ts`, `./schedule.ts` — Promise-shaped all the way down, off a timer and the pusher's `onPushed` callback), so `DeliveryHost.report` is the one seam where the padi call is run; it awaits the run, so a padi that refuses the report fails that host's delivery instead of being dropped",
+  },
+  {
+    path: "packages/server/src/conductor/koluOffer.ts",
+    sites: 1,
+    why: "kolu-conductor's `KoluOffer` port is Promise-shaped and `kolu-conductor` knows nothing of Effect, so this adapter is the boundary where a host's padi reads are run — its `agentDistro.models` answer and its `agentDistroStatus` frame, both through the one `settled` helper that turns a failure into its own words; the same edge, and the same reason, as `workFiles.ts`'s row",
+  },
+  {
+    path: "packages/server/src/conductor/retire.ts",
+    sites: 1,
+    why: "the same edge as `workFiles.ts`, for the other port a merged work's ending reaches: kolu-conductor's `WorktreeRetire` is Promise-shaped, and padi's `git.worktreeRetire` is an Effect-typed client call. Composing it into the caller would push Effect into kolu-conductor, and the conductor is the one package that must not know it",
+  },
+  {
+    path: "packages/server/src/conductor/watcher.ts",
+    sites: 2,
+    why: "the Conductor's watcher: the whole watch — every connected host's standing subscription, each watched terminal's record lineage, and the host-map and watch-list triggers that re-scope them — is ONE long-lived stream, forked once when kolu-server boots (`startConductorWatcher` is called from synchronous wiring that hands down no Effect), and interrupted once by `dispose`, which the shutdown awaits as a Promise",
+  },
+  {
+    path: "packages/server/src/conductor/workFiles.ts",
+    sites: 2,
+    why: "kolu-conductor's `WorkFiles` port is Promise-shaped and `kolu-conductor` knows nothing of Effect, so this adapter is the boundary where padi's Effect-typed reads are run — one per port verb (`fs.listDirectory` for the `.waterfall/` listing, the remote preview assembly for the copy a finished work keeps); composing them into the caller would push Effect into kolu-conductor",
   },
   {
     path: "packages/server/src/index.ts",
@@ -356,9 +391,14 @@ export const RUN_EDGE_ALLOWLIST: readonly RunEdge[] = [
     why: "the zero-transport test dispatcher: a unary call to a Promise, a fork for a stream subscription, that fiber's interrupt-on-stop, and a first-frame read — the Effect plumbing every handler unit test would otherwise repeat, held once and NOT exported from the package",
   },
   {
+    path: "packages/surface/src/links/servedSocket.testlib.ts",
+    sites: 2,
+    why: "the served-socket harness: build each dialled socket's server-side `RpcServer` into its own `Scope`, and close those scopes at `dispose()` — every caller is a vitest `it` body, the harness's own Promise boundary. A `.testlib.ts` and not a `.test.ts` because two suites need it (`socketRedialLaws.test.ts` and the tab's second-connection tests in `solid/secondConnection.test.ts`); the alternative is the same harness copied into both, where this scan cannot see it",
+  },
+  {
     path: "packages/surface/src/links/websocket.ts",
-    sites: 1,
-    why: "constructing the browser leg's reconnecting WebSocket — the link factory is a Promise-returning constructor its non-Effect callers await",
+    sites: 2,
+    why: "constructing the browser leg's reconnecting WebSocket — the link factory is a Promise-returning constructor its non-Effect callers await — and asking a SECOND connection its one liveness question (`trySecondConnection`): the verdict is a Promise by the `WatchableWire` contract, whose watchdog callers are timer-shaped, so the answer is read at that edge",
   },
   {
     path: "packages/surface/src/links/wire.ts",
@@ -394,6 +434,11 @@ export const RUN_EDGE_ALLOWLIST: readonly RunEdge[] = [
     path: "packages/surface/src/unix-socket.ts",
     sites: 2,
     why: "the unix listener's per-peer boundary: serve each accepted connection in its own scope, release that scope on the socket's `close`/`error` — node `net` callbacks either side",
+  },
+  {
+    path: "packages/tests/step_definitions/conductor_details_steps.ts",
+    sites: 1,
+    why: "one cucumber step ends a member terminal where it lives — a scoped dial of the kaval daemon and the kill, as one Effect; a step body is a Promise the runner awaits, so there is no Effect above it to compose into",
   },
   {
     path: "packages/tests/step_definitions/spawn_detection_steps.ts",
@@ -492,6 +537,14 @@ function scan(source: string, keepStrings: boolean): string {
 /** Comments and string literals blanked — what a `run*` CALL must survive. */
 export function blankNonCode(source: string): string {
   return scan(source, false);
+}
+
+/** Comments blanked, STRING LITERALS KEPT — for a check that must read a module
+ *  specifier, which is the one question about a source that a string literal is
+ *  the answer to rather than a hiding place. Offsets are preserved, so a
+ *  position found here lines up with `blankNonCode`'s view and the original. */
+export function blankComments(source: string): string {
+  return scan(source, true);
 }
 
 /** How many run calls `source` really makes. */

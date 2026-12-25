@@ -20,9 +20,12 @@
  */
 
 import { NetAddress } from "effect/net";
+import { checkCloseFrame } from "./closeFrame";
 import { resolve } from "node:path";
 import { rpcSerializationLayer } from "@kolu/surface/frame-limit";
 import { surfaceProcessId } from "@kolu/surface/identity";
+import { RPC_PING_FATAL_SILENCE_MS } from "@kolu/surface/keepAlive";
+import { monotonicNow } from "@kolu/surface/time";
 import {
   type CellConnector,
   type SurfaceHandlers,
@@ -117,11 +120,23 @@ const pathnameOf = (url: string): string => {
  *  worker `/sw.js` serves (default `"retire"`, the self-destructing one).
  *
  *  The bytes come from `HttpStaticServer` (Effect's own file engine: MIME table,
- *  byte ranges, directory→index, root containment) so this module owns ONLY the
- *  freshness policy — the part that is surface-app's, and the part four
- *  stale-client regressions were fought over. The platform services it needs
- *  (`FileSystem`, `Path`, `HttpPlatform`) are the consumer's to provide —
- *  `NodeHttpServer.layerHttpServices` on Node. */
+ *  byte ranges, root containment) so this module owns ONLY the freshness policy
+ *  — the part that is surface-app's, and the part four stale-client regressions
+ *  were fought over. The platform services it needs (`FileSystem`, `Path`,
+ *  `HttpPlatform`) are the consumer's to provide —
+ *  `NodeHttpServer.layerHttpServices` on Node.
+ *
+ *  THE ENGINE HAS NO DIRECTORY INDEX, and the shell is served by NAME. Effect
+ *  4.1's file engine answers a request for a DIRECTORY at an address with no
+ *  trailing slash with a `301` to the same address plus `/` — judged by
+ *  `originalUrl`, the address the browser asked for. Serving the shell as the
+ *  directory `/` therefore redirected EVERY deep link (`/notes/today` →
+ *  `/notes/today/`), and a client handed that address draws nothing: kolu's own
+ *  tests missed it because their requests were built at `/` and re-pointed, so
+ *  `originalUrl` always ended in a slash. So `index: undefined` means the engine
+ *  never answers for a directory at all, and the shell is the one file it is,
+ *  served at its own address. A deep link is answered with the shell AT THE
+ *  ADDRESS ASKED, never a redirect. */
 export function freshStaticLayer(
   opts: { root: string; serviceWorker?: ServiceWorkerMode } & FreshnessPaths,
 ): Layer.Layer<
@@ -133,6 +148,9 @@ export function freshStaticLayer(
   | HttpPlatform.HttpPlatform
 > {
   const root = resolve(opts.root);
+  /** THE PAGE SHELL, by the one name it has. Never a directory: the file engine
+   *  answers for files, and a directory is what a `301` is about. */
+  const SHELL_FILE = "/index.html";
   const swSource = SW_SOURCE_FOR[opts.serviceWorker ?? "retire"];
   // Precompressed siblings (`.br`/`.zst`/`.gz`) are negotiated ONLY under the
   // immutable hashed-asset prefix, never the shell. Even if a consumer's build
@@ -173,7 +191,9 @@ export function freshStaticLayer(
       // `orDie`: a file engine that cannot even be constructed for this root is a
       // misconfiguration, and a boot that limps on without static serving is the
       // silent degradation this package exists to refuse.
-      const files = yield* Effect.orDie(HttpStaticServer.make({ root }));
+      const files = yield* Effect.orDie(
+        HttpStaticServer.make({ root, index: undefined }),
+      );
 
       /** Serve one target under `root`, or `undefined` when there is no such
        *  file. Anything that is NOT a plain miss (a permission error, an unreadable
@@ -279,7 +299,7 @@ export function freshStaticLayer(
           // like a file (`/favicon.png`). The directive is spelled explicitly
           // because `cacheControlFor` has no opinion about e.g. `/t/abc`, and the
           // shell must never go out cacheable.
-          const shell = yield* serveAt(plain, "/");
+          const shell = yield* serveAt(plain, SHELL_FILE);
           return HttpServerResponse.setHeader(
             shell ?? HttpServerResponse.text("not found", { status: 404 }),
             "cache-control",
@@ -667,45 +687,105 @@ export function gateStaleSocket(
   return false;
 }
 
-/** Default server heartbeat sweep cadence. A missed pong across one 30s window
- *  is a confident dead-signal for an idle streaming socket without being chatty.
- *  Must comfortably exceed the client's worst-case recovery (createHeartbeat's
- *  intervalMs + timeoutMs, ~25s) so the client's reconnect wins the race and this
- *  reaper never terminates a socket the client is about to revive. */
-export const DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS = 30_000;
+/** The server heartbeat sweep cadence. Every sweep pings every open socket: a
+ *  hidden tab's own timers are throttled by its browser, and the pong — which
+ *  the browser itself sends — is how a quiet tab proves itself.
+ *  {@link SERVER_TAB_SILENCE_LIMIT_MS} decides whether a tab is let go; this
+ *  cadence decides when (the first sweep past the limit), and keeps a silent tab
+ *  asked at least twice inside it. So it is fixed, not a setting. */
+export const SERVER_HEARTBEAT_INTERVAL_MS = 30_000;
+
+/** How long an open socket may go with NOTHING received from it — no pong, no
+ *  message — before the sweep lets it go. The tab's own last resort (its link's
+ *  keep-alive, 60–65 s) must have had its say first, because a tab can try a
+ *  second connection and the server cannot. So this is derived, not picked, and
+ *  no option changes it. A silent tab is let go at the first sweep past it: 65 to
+ *  95 s. */
+export const SERVER_TAB_SILENCE_LIMIT_MS = RPC_PING_FATAL_SILENCE_MS;
 
 /** A server-side WebSocket the liveness heartbeat acts on — the structural subset
  *  of the `ws` package's socket the reaper pings and reaps. Structural for the
- *  reason spelled out on {@link GateableSocket}, its twin. `pong` is the one
- *  inbound event; `ping`/`terminate` are the outbound actions; `readyState`/`OPEN`
- *  gate the non-OPEN skip. */
+ *  reason spelled out on {@link GateableSocket}, its twin. `pong` and `message` are
+ *  the inbound events (anything received is evidence of life); `ping`/`terminate`
+ *  are the outbound actions; `readyState`/`OPEN` gate the non-OPEN skip. */
 export interface HeartbeatableSocket {
   readyState: number;
   readonly OPEN: number;
   ping(): void;
   terminate(): void;
-  on(event: "pong", listener: () => void): unknown;
+  on(event: "pong" | "message", listener: () => void): unknown;
 }
 
-/** One heartbeat sweep over the accepted clients: `terminate()` any that didn't
- *  pong since the previous sweep (absent from `alive`), then `ping()` the rest
- *  and clear their flag so the NEXT sweep can detect a miss. Sockets that aren't
- *  `OPEN` are skipped — a stale tab the gate closed (before the oRPC upgrade) is
- *  mid-close and is neither pinged nor terminated here. Pure over its injected
- *  deps (no timers, no server), so it's unit-testable without a real server. */
-export function heartbeatSweep(
-  clients: Iterable<HeartbeatableSocket>,
-  alive: WeakSet<HeartbeatableSocket>,
+/** The sweep's two seams, injected the way `@kolu/surface/heartbeat` injects its
+ *  clocks, so a unit test needs no real loop: the monotonic clock silence is read
+ *  on, and the turn that runs once the reads already waiting have run. */
+export interface HeartbeatSweepDeps {
+  readonly mono: () => number;
+  readonly afterPendingReads: (fn: () => void) => void;
+}
+
+const defaultSweepDeps: HeartbeatSweepDeps = {
+  mono: monotonicNow,
+  // `setImmediate` runs after the event loop's poll phase, so every socket read
+  // already waiting has been handled — and its `pong`/`message` recorded — by the
+  // time the verdict is taken.
+  afterPendingReads: (fn) => {
+    setImmediate(fn);
+  },
+};
+
+/** One heartbeat sweep over the accepted clients. `lastHeard` is when each
+ *  enrolled socket was last heard from (enrol, any `pong`, any `message`), on the
+ *  monotonic clock.
+ *
+ *  Every enrolled `OPEN` socket is pinged. An `OPEN` socket not heard from for
+ *  longer than {@link SERVER_TAB_SILENCE_LIMIT_MS}, or never enrolled at all, is a
+ *  SUSPECT, and is judged after the reads already waiting have run — not in the timer's own turn,
+ *  where its answer may be sitting unread. A suspect is terminated only if it is
+ *  still `OPEN` and still unheard then. Sockets that aren't `OPEN` are skipped —
+ *  a stale tab the gate closed is mid-close.
+ *
+ *  `onReaped` is told each socket the sweep terminated, AFTER its `terminate()` —
+ *  act first, report second: a reporter that throws is logged and the sweep goes
+ *  on to the next socket. The socket handed back is one from `clients`, typed as
+ *  the caller typed it. */
+export function heartbeatSweep<S extends HeartbeatableSocket>(
+  clients: Iterable<S>,
+  lastHeard: WeakMap<HeartbeatableSocket, number>,
+  opts: { onReaped?: (ws: S) => void; deps?: HeartbeatSweepDeps } = {},
 ): void {
+  const deps = opts.deps ?? defaultSweepDeps;
+  const now = deps.mono();
+  const suspects: { ws: S; heard: number | undefined }[] = [];
   for (const ws of clients) {
     if (ws.readyState !== ws.OPEN) continue;
-    if (!alive.has(ws)) {
-      ws.terminate();
+    const heard = lastHeard.get(ws);
+    // Never enrolled: nobody is serving it (a stale tab mid-close), so it is
+    // let go at the sweep, unasked.
+    if (heard === undefined) {
+      suspects.push({ ws, heard });
       continue;
     }
-    alive.delete(ws);
+    if (now - heard > SERVER_TAB_SILENCE_LIMIT_MS) suspects.push({ ws, heard });
     ws.ping();
   }
+  if (suspects.length === 0) return;
+  deps.afterPendingReads(() => {
+    for (const { ws, heard } of suspects) {
+      if (ws.readyState !== ws.OPEN) continue;
+      if (lastHeard.get(ws) !== heard) continue;
+      ws.terminate();
+      if (opts.onReaped === undefined) continue;
+      try {
+        opts.onReaped(ws);
+      } catch (err) {
+        console.error(
+          "heartbeatSweep: onReaped reporter threw; the socket was still terminated",
+          err,
+        );
+      }
+    }
+  });
 }
 
 /**
@@ -718,39 +798,55 @@ export function heartbeatSweep(
  * slept, Wi-Fi roamed, or a NAT/proxy evicted the idle connection) — never fires
  * `close` on the server either. The dead socket lingers in `clients` holding its
  * per-terminal stream subscriptions open forever. This is the server half of the
- * half-open fix; the client half (`createHeartbeat`) is what un-freezes a stuck
- * tab. Here we ping accepted clients on an interval and `terminate()` any that
- * didn't pong since the last sweep, reaping the server-side zombie.
+ * half-open fix. Here we ping accepted clients on an interval and let go of one
+ * we have heard NOTHING from — no pong, no message — for longer than
+ * {@link SERVER_TAB_SILENCE_LIMIT_MS}. One missed pong is not a verdict: the
+ * answer may be here and unread (a stalled server's sweep runs before its socket
+ * reads), or the network may stall for a while.
  *
  * `register(ws)` is called once per accepted connection (AFTER `gateStaleSocket`)
- * — it marks the socket alive and wires its `pong` to re-mark it. Liveness lives
- * in a `WeakSet` the caller re-adds to on every `pong`, NOT monkey-patched onto
- * the socket. The stale-tab gate runs AFTER the ws upgrade accepted the socket
- * but BEFORE the oRPC upgrade and this registration, so a rejected stale tab never
- * enrols here (it is closing) and kolu#1231's protection is untouched — the
- * non-OPEN skip in `heartbeatSweep` covers the brief window it lingers in
- * `clients` while that close settles.
+ * — it stamps the socket heard-from and wires its `pong` and `message` to stamp it
+ * again. The record lives in a `WeakMap`, NOT monkey-patched onto the socket. The
+ * stale-tab gate runs AFTER the ws upgrade accepted the socket but BEFORE the
+ * serve and this registration, so a rejected stale tab never enrols here (it is
+ * closing) and kolu#1231's protection is untouched — the non-OPEN skip in
+ * `heartbeatSweep` covers the brief window it lingers in `clients` while that
+ * close settles.
  *
  * Pass the server's accepted-socket population as `{ clients }` (a `ws`
  * `WebSocketServer` IS one structurally) so surface-app keeps its no-`ws`-dependency
- * stance. The interval is `unref`'d so the heartbeat never keeps the process alive
- * on its own. Returns `stop()` to clear the interval.
+ * stance. The sweep runs every {@link SERVER_HEARTBEAT_INTERVAL_MS}, not a
+ * setting: the cadence decides when a silent tab is let go, and a tab must be
+ * asked at least twice inside the limit. The interval is `unref`'d so the
+ * heartbeat never keeps the process alive on its own. Returns `stop()` to clear
+ * the interval. `onReaped` and `deps` are {@link heartbeatSweep}'s, passed to
+ * every sweep; `register` stamps on the same `deps.mono`, so the record's writer
+ * and its reader read one clock.
  */
-export function startWsHeartbeat(
-  server: { clients: Iterable<HeartbeatableSocket> },
-  opts: { intervalMs?: number } = {},
-): { register: (ws: HeartbeatableSocket) => void; stop: () => void } {
-  const alive = new WeakSet<HeartbeatableSocket>();
-  /** Call exactly once per accepted socket — it attaches a `pong` listener with
-   *  no removal path (the listener dies with the socket); a second call would
-   *  attach a duplicate handler. */
-  const register = (ws: HeartbeatableSocket): void => {
-    alive.add(ws);
-    ws.on("pong", () => alive.add(ws));
+export function startWsHeartbeat<S extends HeartbeatableSocket>(
+  server: { clients: Iterable<S> },
+  opts: { onReaped?: (ws: S) => void; deps?: HeartbeatSweepDeps } = {},
+): { register: (ws: S) => void; stop: () => void } {
+  const deps = opts.deps ?? defaultSweepDeps;
+  const lastHeard = new WeakMap<HeartbeatableSocket, number>();
+  /** Call exactly once per accepted socket — it attaches `pong` and `message`
+   *  listeners with no removal path (they die with the socket); a second call
+   *  would attach duplicates. */
+  const register = (ws: S): void => {
+    const heard = (): void => {
+      lastHeard.set(ws, deps.mono());
+    };
+    heard();
+    ws.on("pong", heard);
+    ws.on("message", heard);
   };
   const handle = setInterval(
-    () => heartbeatSweep(server.clients, alive),
-    opts.intervalMs ?? DEFAULT_SERVER_HEARTBEAT_INTERVAL_MS,
+    () =>
+      heartbeatSweep(server.clients, lastHeard, {
+        onReaped: opts.onReaped,
+        deps,
+      }),
+    SERVER_HEARTBEAT_INTERVAL_MS,
   );
   handle.unref?.();
   return { register, stop: () => clearInterval(handle) };
@@ -759,17 +855,15 @@ export function startWsHeartbeat(
 /** The single seam an accepted WS passes through: stale-tab gate → enrol in the
  *  liveness reaper → dispatch — in the one correct order, sequenced so an app
  *  CANNOT do any one without the others. `acceptSurfaceSocket` returns this. */
-export interface SurfaceSocketAcceptor {
+export interface SurfaceSocketAcceptor<
+  S extends HeartbeatableSocket = HeartbeatableSocket,
+> {
   /** Gate (stale-tab), then enrol the socket in the liveness reaper, then run
    *  `onAccepted` (the app's dispatch — `handler.upgrade(ws)`, possibly per-host).
    *  A stale tab is closed and `onAccepted` NEVER runs (a closing socket is never
    *  enrolled or dispatched). Call exactly once per socket the WS server accepts,
    *  inside the `handleUpgrade` callback. */
-  accept(
-    ws: GateableSocket & HeartbeatableSocket,
-    requestUrl: URL,
-    onAccepted: () => void,
-  ): void;
+  accept(ws: S & GateableSocket, requestUrl: URL, onAccepted: () => void): void;
   /** Stop the liveness heartbeat — call on server shutdown. */
   stop(): void;
 }
@@ -799,12 +893,11 @@ export interface SurfaceSocketAcceptor {
  * — supplied as the `onAccepted` closure. The stale-tab gate needs no id from the
  * caller: it compares against this process's own `surfaceProcessId()`.
  */
-export function acceptSurfaceSocket(opts: {
+export function acceptSurfaceSocket<S extends HeartbeatableSocket>(opts: {
   /** The WS server whose accepted-socket population the reaper sweeps (a `ws`
-   *  `WebSocketServer` IS this structurally). */
-  server: { clients: Iterable<HeartbeatableSocket> };
-  /** Heartbeat sweep cadence (defaults to `startWsHeartbeat`'s 30s). */
-  intervalMs?: number;
+   *  `WebSocketServer` IS this structurally). Its socket type is the one
+   *  `accept` takes and `onReaped` hands back. */
+  server: { clients: Iterable<S> };
   /** Standing transport-error handler installed on every accepted socket by the
    *  stale gate (defaults to a loud `console.error`, like `gateStaleSocket`). The
    *  socket's upgrade `requestUrl` is passed alongside the error so a multi-host
@@ -814,9 +907,25 @@ export function acceptSurfaceSocket(opts: {
   /** Report a rejected stale tab (the claimed `pid` no longer matches). The
    *  upgrade `requestUrl` is passed alongside for the same per-host log context. */
   onReject?: (claimedPid: string, requestUrl: URL) => void;
-}): SurfaceSocketAcceptor {
+  /** The reaper terminated this socket: nothing was received from it — no pong,
+   *  no message — for longer than {@link SERVER_TAB_SILENCE_LIMIT_MS}, still so
+   *  once the reads already waiting had run. Told for every socket this acceptor
+   *  enrolled, in the same turn as its `terminate()`; a `ws` socket emits its own
+   *  `close` on a later tick. A socket in `clients` that never went through
+   *  `accept` is terminated too, but was never enrolled, so it is not reported. */
+  onReaped?: (ws: S, requestUrl: URL) => void;
+}): SurfaceSocketAcceptor<S> {
+  const { onReaped } = opts;
+  // The upgrade URL of each socket this acceptor enrolled, so a reap reports
+  // the same per-host context `onError` and `onReject` carry.
+  const enrolledAt = new WeakMap<S, URL>();
   const heartbeat = startWsHeartbeat(opts.server, {
-    intervalMs: opts.intervalMs,
+    onReaped:
+      onReaped &&
+      ((ws) => {
+        const requestUrl = enrolledAt.get(ws);
+        if (requestUrl !== undefined) onReaped(ws, requestUrl);
+      }),
   });
   return {
     accept(ws, requestUrl, onAccepted) {
@@ -837,6 +946,7 @@ export function acceptSurfaceSocket(opts: {
       // `serveSurfaceSocket(...)` (below) in the app's closure: the seam keeps the
       // order, the app keeps the routing (`?host=`, an `__admin__` sentinel) and
       // the per-connection services.
+      if (onReaped !== undefined) enrolledAt.set(ws, requestUrl);
       heartbeat.register(ws);
       onAccepted();
     },
@@ -860,6 +970,11 @@ export interface ServableSocket {
   removeEventListener(type: string, listener: (event: Event) => void): void;
   send(data: string | Uint8Array): void;
   close(code?: number, reason?: string): void;
+  /** Drop the socket without a handshake — what `ws` calls `terminate`. Used
+   *  when the transport REFUSES a close frame, the one case where `close` had
+   *  nothing to send; optional because the browser `WebSocket` has no such
+   *  method, and this seam only ever hands a server socket to it. */
+  terminate?(): void;
 }
 
 /** The address a `SocketServer` must declare. Nothing in Effect's socket-server
@@ -955,7 +1070,10 @@ function oneConnectionSocketServer(
           Effect.succeed(socket as unknown as WebSocket),
           (ws) =>
             Effect.sync(() => {
-              // 0 CONNECTING / 1 OPEN — anything else is already closing.
+              // The acquire's own contract, not the wire's close frame: the
+              // serving's teardown already sent it (with the app's code, when the
+              // app ended the connection), so this only covers a socket still
+              // open — 0 CONNECTING / 1 OPEN; anything else is already closing.
               if (ws.readyState <= 1) ws.close();
             }),
         ),
@@ -983,12 +1101,33 @@ function oneConnectionSocketServer(
   );
 }
 
+/** Why a serving is ending — three sources, three arms, never two at once. The
+ *  close frame belongs to the arm that asks for one; a peer that hung up has
+ *  already sent its own, and a serving whose build failed never had one to send. */
+type Ending =
+  | { readonly why: "hangup" }
+  | {
+      readonly why: "close";
+      readonly code?: number;
+      readonly reason?: string;
+    }
+  | { readonly why: "fault"; readonly cause: unknown };
+
 /** A socket being served: the teardown handle and the fault channel. */
 export interface SurfaceSocketServing {
-  /** Stop serving this socket and release everything the serve owns (the RPC
-   *  server's fibers, every in-flight subscription, the buffered-view listener)
-   *  and close the socket. Idempotent. */
-  close(): void;
+  /** Stop serving this socket, release everything the serve owns (the RPC
+   *  server's fibers, every in-flight subscription, the buffered-view listener),
+   *  and close the socket with `code`/`reason` — the ONE way a serving is ended,
+   *  whether the listener's drain called it or the app did.
+   *
+   *  The frame is validated by {@link checkCloseFrame} BEFORE anything is torn
+   *  down: an invalid one throws and leaves the serving — and the socket —
+   *  untouched. With no frame the socket is closed with none, which is what
+   *  shutdown wants.
+   *
+   *  Idempotent: the first call (or the peer hanging up) owns the close, and
+   *  every later one is a no-op, frame included. */
+  close(code?: number, reason?: string): void;
   /** Rejects if the serving stack itself failed; resolves when serving ended
    *  cleanly (the peer closed, or `close()` was called). A serving site MUST
    *  observe it — same contract as `SurfaceRuntime.done`: an ignored rejection is
@@ -1040,34 +1179,67 @@ export function serveSurfaceSocket<Svc = never>(opts: {
       ? base
       : base.pipe(Layer.provide(opts.services));
 
-  let settle!: (err?: unknown) => void;
+  let settle!: (failure?: unknown) => void;
   const done = new Promise<void>((resolvePromise, rejectPromise) => {
-    settle = (err) => {
-      if (err === undefined) resolvePromise();
-      else rejectPromise(err);
+    settle = (failure) => {
+      if (failure === undefined) resolvePromise();
+      else rejectPromise(failure);
     };
   });
 
   const scope = Scope.makeUnsafe();
   let ended = false;
-  const teardown = (err?: unknown): void => {
+  const end = (ending: Ending): void => {
     if (ended) return;
     ended = true;
     buffered.detach();
-    // Releasing the scope interrupts the RPC server's fibers, which finalizes
-    // every in-flight subscription this connection opened — the server-side
-    // zombie the reaper's `terminate()` exists to prevent, closed from the other
-    // end. The socket's own release (the acquire above) closes it.
-    void Effect.runPromise(Scope.close(scope, Exit.void)).then(
-      () => settle(err),
-      // A teardown fault must not replace the reason we are tearing down.
-      (closeErr) => settle(err ?? closeErr),
-    );
+    // The socket is closed HERE, and only here — but only the close arm has a
+    // FRAME to give it. The drain's `close()` (no code) and the app's
+    // `close(code, reason)` are this same path, so the socket's own release below
+    // no longer decides what goes on the wire. The other two arms still close it
+    // with no frame: a peer that hung up is already closed (a no-op), and a
+    // serving whose build failed may never have acquired the socket for its
+    // release to close.
+    const frame = ending.why === "close" ? ending : undefined;
+    let refusedFrame: unknown;
+    try {
+      opts.socket.close(frame?.code, frame?.reason);
+    } catch (cause) {
+      // The transport refused the frame. `checkCloseFrame` already said it is one
+      // this seam sends, so this is the transport's own state (ws throws only
+      // after marking the socket CLOSING). Dropping the socket the other way is
+      // all that is left; the failure itself rides to `done`.
+      refusedFrame = cause;
+      try {
+        opts.socket.terminate?.();
+      } catch (terminateFailure) {
+        // The fallback can throw too (a transport already gone). The FIRST
+        // failure is the one worth reporting; the release below is what `done`
+        // and the listener's drain hang on, so neither throw may reach it.
+        refusedFrame ??= terminateFailure;
+      }
+    } finally {
+      // The release runs whatever happened above — `done` and the listener's
+      // drain both hang on it. Releasing the scope interrupts the RPC server's
+      // fibers, which finalizes every in-flight subscription this connection
+      // opened — the server-side zombie the reaper's `terminate()` exists to
+      // prevent, closed from the other end. The socket's own release (the
+      // acquire above) closes it.
+      const failure = ending.why === "fault" ? ending.cause : refusedFrame;
+      void Effect.runPromise(Scope.close(scope, Exit.void)).then(
+        () => settle(failure),
+        // A release failure must not replace an earlier reason we are ending; the
+        // order is "why the serve ended" first, then what broke on the way out.
+        (releaseFailure) => settle(failure ?? releaseFailure),
+      );
+    }
   };
   // The peer hanging up ends the serve. Registered on the REAL socket (not the
   // buffered view, whose `message` channel is the RPC server's) so it fires
   // whether the close came from the client, the reaper's `terminate()`, or us.
-  opts.socket.addEventListener("close", () => teardown(), { once: true });
+  opts.socket.addEventListener("close", () => end({ why: "hangup" }), {
+    once: true,
+  });
   Effect.runPromise(Scope.provide(Layer.build(serving), scope)).then(
     // The build resolves once the serving stack is up; the connection then lives
     // in the scope until a close. Nothing to do here — `done` settles at
@@ -1075,7 +1247,15 @@ export function serveSurfaceSocket<Svc = never>(opts: {
     () => {},
     // A per-connection build failure kills THIS connection and reaches the
     // caller through `done`; it never touches another peer or the listener.
-    (err) => teardown(err),
+    (cause) => end({ why: "fault", cause }),
   );
-  return { close: () => teardown(), done };
+  return {
+    close: (code?: number, reason?: string) => {
+      // Precondition first: a frame this seam cannot send must leave the serving
+      // live (and the caller holding a connection it can still end correctly).
+      checkCloseFrame(code, reason);
+      end({ why: "close", code, reason });
+    },
+    done,
+  };
 }

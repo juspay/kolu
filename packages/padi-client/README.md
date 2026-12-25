@@ -157,9 +157,9 @@ resolvability rather than to a manifest declaration it does not own.
 
 | entry | what it is | browser-safe |
 | --- | --- | --- |
-| `./surface` | `padiSurface` — the Effect Schema contract, the per-member forwarding policy (`value` = hold-open vs `delta` = fail-through), the frozen control-core sibling, and the whole terminal vocabulary it speaks (records, errors, chrome, policy and transcript-export schemas), re-exported from this one entry. It also declares the **odu sibling** padi re-serves at `surface/odu/*` — `oduCarriedSurface` (odu's own two member declarations, never a narrowed copy), its own `ODU_FORWARDING_POLICY`, and the composed `padiServedSurfaces` — see the graft note above | ✅ |
-| `./attention` | the ATTENTION FOLD over two of that contract's members — the `urgency` cell's class lists and the `activity` stream's live set, folded into `TerminalAttention { klass, live }` and its per-host / per-scope siblings (`frameByClass`, `frameClassOf`, `hostActiveIds`, `scopeAttention`). Pure: what padi's partition MEANS, shipped with the feeds so a consumer reads them rather than reinventing the reading | ✅ |
-| `./attach` | the `terminalAttach` CONSUMER CONTRACT — `snapshotAnswersGrid` (a snapshot is only valid at the grid it was asked for), `snapshotGridMoved` / `snapshotGrid` (the SERVED grid, contract 5.5) and `isSnapshotFrame`, plus the four rules the schemas do not state: what stales a grid (including another client attaching at its own size, last-attach-wins on a shared pty — and rule 2c, that a foreign resize AFTER your snapshot sends no frame at all, so the pty's live grid is watched on the RECORD instead), that a clean end is not an exit, and that silence needs a deadline. The frames themselves are `TerminalAttachFrame`, on `./surface` | ✅ |
+| `./surface` | `padiSurface` — the Effect Schema contract, the per-member forwarding policy (`value` = hold-open vs `delta` = fail-through), the frozen control-core sibling, and the whole terminal vocabulary it speaks (records, errors, chrome, policy and transcript-export schemas, and `diagnostics.read`'s answer from `diagnostics.ts`), re-exported from this one entry. It also declares the **odu sibling** padi re-serves at `surface/odu/*` — `oduCarriedSurface` (odu's own two member declarations, never a narrowed copy), its own `ODU_FORWARDING_POLICY`, and the composed `padiServedSurfaces` — see the graft note above | ✅ |
+| `./attention` | the ATTENTION FOLD over two of that contract's members — the `urgency` cell's class lists and the `activity` stream's live set, folded into `TerminalAttention { klass, live }` and its per-host / per-scope siblings (`urgencyListOf` — the ONE wire→class rename, one list at a time, for a reactive mirror that copies with `mapArray` rather than subscribing to every id; `frameByClass`, its copying whole-map reading; `programStatesOf`, the cell's `programs` as a map of which listed terminals a program put there; `frameClassOf`, `hostActiveIds`, `scopeAttention`). Pure: what padi's partition MEANS, shipped with the feeds so a consumer reads them rather than reinventing the reading | ✅ |
+| `./attach` | the `terminalAttach` CONSUMER CONTRACT — `frameGrid` (the ONE reading of a frame's size: a `snapshot` is bytes laid out at its own `grid`, a `resized` is the pty's mirror moving at that point between two bytes, a `delta` states nothing), plus `isSnapshotFrame` / `isResizedFrame` and the rules the schemas do not state: that the STREAM owns the consumer's terminal size and those two frames are the only things that may change it; that a `resized` frame's whole content is its POSITION, so a consumer that buffers bytes must buffer the resize in line with them; that you still ASK with `resizeTo` and may not get it (last-attach-wins on a shared pty), which is a size disagreement to re-assert on the RECORD rather than a frame to refuse; that a clean end is not an exit; and that silence needs a deadline. The frames themselves are `TerminalAttachFrame`, on `./surface` | ✅ |
 | `./dial` | `connectPadi` — dial a socket, handshake the frozen control core, gate the surface version (`assertPadiSurfaceCompatible`), and hand back both typed faces over one dispatch (`padiClientOver`, `scopePadiSurface`). `dialPadiHello` is the ungated half, for a caller that wants to read `hello` and judge for itself | ❌ `node:net` |
 | `./rendezvous` | the path *formula* — state-root → digest → `$XDG_RUNTIME_DIR/padi-<digest>/padi.sock`, plus `productionPadiStateRoot` / `resolvePadiStateRoot` / `padiDigest` / `padiGatePath`. Pure: no probing, no kaval. Construction-side; see **Finding the socket** before dialing with it | ❌ `node:` paths |
 | `./watch` | the terminal watch kit — `watchTerminals`, the one `awaitTerminalCondition` engine and its two named waits (`awaitAgentState`, `awaitOutputSettled`), and `awaitWatchEvents` | ❌ mirror |
@@ -167,8 +167,17 @@ resolvability rather than to a manifest declaration it does not own.
 | `./watchDuration` | how a watch face spells an interval and its cap as ONE argument — `parseDuration`, `parseNag` (the `--nag 30m/3` slash), one refusal grammar read by both faces | ✅ |
 | `./terminalVocab` | the pure folds over a terminal record — `activeAgent`, `isWaitState`, `WAIT_STATES` | ✅ |
 | `./terminalId` | how a user NAMES a terminal — `resolveTerminalId` (any unique prefix, case-folded, exact-wins, an empty query refused) and its `ResolveResult`. Generic over the caller's own id type, and the file imports NOTHING — not even `import type` — because the consumer that asked for it resolves prefixes inside the package its browser bundles | ✅ |
-| `./screenTail` | `tailLines` — the last N lines of a rendered screen, trailing blank viewport dropped first. The fold over `screen.text`'s REPLY, so it lives beside that reply's schema. Also import-free | ✅ |
+| `./screenTail` | `tailLines` — the DEFINITION of what `screen.text { tail: N }` answers: the last N lines of the rendered screen, trailing blank viewport dropped first. padi applies it before replying, so kolu's faces receive the tail instead of slicing a scrollback; it stays a published entry because it is that reply's contract and is read outside this repo (olai imports it). Also import-free | ✅ |
 | `./upload` | what may be dropped onto a terminal and how big it may be — `MAX_UPLOAD_BYTES`, the extension allowlist, `rejectionFor`. The gate a sender applies before encoding is the gate padi applies before writing, so the two cannot drift | ✅ |
+
+**The conductor's wire vocabulary is no longer here.** It used to be an entry of
+its own, back when padi hosted the ACP conversation. kolu-server hosts it now —
+ONE conversation covering every host, rather than one per daemon — so the
+schemas moved with it, into `@kolu/common` beside `koluSurface`, and
+`padiSurface` lost the conversation's cell, its transcript stream and its
+procedures. The contract olai and drishti vendor is smaller for it: a padi
+contract declaring members about an agent padi does not run would be teaching
+its consumers something false about the daemon they dialled.
 
 ## What stayed in `@kolu/padi`
 
@@ -198,13 +207,15 @@ yet:
 
   One asked, so two of `render`'s folds came across: the id-prefix resolution and
   the screen tail, now `./terminalId` and `./screenTail` above. Neither is
-  formatting — one is padi's ADDRESSING and the other folds its `screen.text`
-  REPLY — and both were being written out again downstream, with the downstream
+  formatting — one is padi's ADDRESSING and the other defines its `screen.text`
+  tail — and both were being written out again downstream, with the downstream
   header naming this manifest as the reason. What stayed behind is the part that
   genuinely is a formatter: the roster table, the columns, `columnify` — and it
   is true rather than aspirational, because `render` does not re-export the two
-  that left. Every face imports them from here. The rest of `render` moves the
-  day someone asks, on the same terms.
+  that left. Faces import `./terminalId` from here; inside this repo
+  `./screenTail`'s caller is now the daemon, which cuts the tail before it
+  crosses the wire — olai still imports it to cut its own. The
+  rest of `render` moves the day someone asks, on the same terms.
 - **`@kolu/padi/containingTerminal`** — "am I running inside a kolu terminal",
   which is a question only something inside one asks. Free to move (it reads one
   env name from `kolu-pty`, already in the closure); it has simply never been
@@ -212,6 +223,61 @@ yet:
   later.
 - **`@kolu/padi/watchSpec`** — the argv grammar for `kolu watch`'s knobs: a CLI
   concern, not a wire one.
+
+## When an `urgency` frame is evidence
+
+The `urgency` cell carries four id lists (asking · working · linger ·
+finished) and one flag, `settled`. While `settled` is `false`, padi has not
+finished looking: it has not adopted kaval's terminals yet, it is still reading
+an adopted terminal's agent for the first time, or a kaval recycle is
+draining. The lists of such a frame are empty for want of looking.
+
+A reader must keep what it last knew across an unsettled frame, never treat its
+empty lists as "nobody needs you". `urgencyEqual` compares `settled`, so a quiet
+host still publishes the moment it has looked. A frame without the key (a 7.11
+padi) decodes as settled.
+
+Beside the lists, `programs` (since 7.21) names which of their ids a program
+that is not an agent put there, with the state it reported — ids and states
+only, never the program's words. An alert for a host that is not on screen
+reads it to say what the program did. A 7.20 padi's frame decodes to `[]`: its
+lists hold agents only. The active terminal record carries the same program
+in full, as `program`.
+
+## A program's notifications — `programNotifications` (since 7.17)
+
+The `programNotifications` cell is the latest bell or OSC 9 / 99 / 777
+message of each terminal that ran no agent when it arrived:
+`{ id, at, notification }[]`, the whole list per frame. `notification` is a
+`bell`, or a `message` whose `title` and `body` are the PROGRAM's words, already
+cleaned and cut short by kaval; never present them as kolu's. `at` is padi's
+wall clock when it arrived, strictly increasing per terminal, and it stands for
+the notification: `programNotificationsEqual` compares ids and `at`s.
+
+The reader's rule: the cell's FIRST frame is the baseline, remembered and never
+rung (a notification sent while nobody was listening is gone). After that, an
+entry whose `at` differs from the one remembered for its terminal is new and
+rings once; the same list sent again (a reconnect's replay) rings nothing; an
+entry that left the list is forgotten, because its terminal's PTY ended.
+
+## A branch's two streams — `pullRequest` and `branchCheckout`
+
+Two stream members are about a BRANCH, not a terminal: they need no terminal
+to exist, which is how kolu's Conductor reads a piece of work's facts from
+the work's own key.
+
+- `pullRequest` — the pull request of `ask`: a branch
+  (`{ kind: "of-branch", branch }`), asked from the folder that branch is
+  checked out in so the forge's own tool maps it to its remote counterpart,
+  or one pull request by number (`{ kind: "number", number }`). Snapshot then
+  changes. A branch checked out nowhere answers `pending`, and a resolved
+  reading says when the pull request closed (`closedAt`).
+- `branchCheckout` (since 7.13) — `{ repoPath, branch }`, what git on the
+  host says about the branch: `repository` with the repository's `root` and
+  where the branch is checked out (`at` a folder, or `none`),
+  `not-a-repository`, or `unavailable` with git's reason. The last two
+  conclude nothing about the branch. A worktree cut or removed, or a branch
+  switched in one, is a new frame.
 
 ## Docs
 

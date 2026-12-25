@@ -4,7 +4,7 @@
  *  the schema without pulling the package root, which imports `node:fs`.
  *  Mirrors the `kolu-grok/schemas` precedent. */
 
-import { type AgentVocab, TaskProgressSchema } from "anyagent";
+import { type AgentVocab, TaskProgressSchema, UUID_RE } from "anyagent";
 import { Schema } from "effect";
 
 export type { TaskProgress } from "anyagent";
@@ -40,12 +40,6 @@ export const XyneInfoSchema = Schema.Struct({
 
 export type XyneInfo = typeof XyneInfoSchema.Type;
 
-/** Canonical UUID shape — xyne's session ids (and claude's / codex's) are
- *  plain UUIDs; the shell-inert gate a ref must pass before `--session`
- *  splices it (fail-closed, see `AgentResumePolicy.idPattern`). */
-const UUID_RE =
-  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
-
 /** Xyne "X" monogram — xyne-cli ships no brand mark in simple-icons, so a
  *  bold geometric X stands in; weight matched to the other filled marks.
  *  ONE mark for both the tile-chrome icon and the dock pip. */
@@ -65,21 +59,33 @@ export const xyneVocab: AgentVocab<XyneInfo> = {
   mark: XYNE_MARK,
   cli: {
     basename: "xyne",
+    shims: new Set(["python", "python3", "uv", "uvx"]),
     stableFlags: new Map([
       ["--debug", "boolean"],
       ["--port", "value"],
     ]),
-    extraExitFlags: new Set(),
-    nonSessionFlags: new Set(),
-    nonSessionSubcommands: new Set(),
   },
   resume: {
-    // Xyne: `--continue` for most-recent in cwd; `--session <uuid>` for exact
-    // (both forms accepted upstream — cli-parser takes space-separated too).
-    last: "--continue",
+    // The exact form: `--session <uuid>` (cli-parser takes space-separated too).
+    // kolu never renders the most-recent `--continue` form — a target names the
+    // conversation it observed, never "whatever is newest in this directory".
     byId: (id) => `--session ${id}`,
     idPattern: UUID_RE,
     ref: (info) => info.sessionId,
+  },
+  // Measured: `xyne` 0.4.8-dev in a kolu terminal on 2026-11-13. Idle, text
+  // plus one Enter submits (the prompt leaves the composer and opens a
+  // session). WHILE WORKING, the same keys show xyne's "Steering: …" line
+  // under the running turn — the pi-derived steering pane, delivered at the
+  // turn's next step. Observed with the provider request held open by a
+  // never-answering proxy, for the reason pi's note gives. kolu reads xyne as
+  // permanently `waiting` (its transcript has no live phase), so this working
+  // arm is reached only by a just-prompted presence, which has no transcript
+  // to see a steer land in: the sight is unmeasured.
+  say: {
+    idle: ["Enter"],
+    working: { keys: ["Enter"], delivery: "steer", sight: "unmeasured" },
+    verified: "ran xyne-cli 0.4.8-dev in a kolu terminal, 2026-11-13",
   },
   infoSchema: XyneInfoSchema,
 };

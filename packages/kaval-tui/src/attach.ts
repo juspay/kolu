@@ -84,12 +84,12 @@ export function helpText(escapeChar: string): string {
 function describeError(err: unknown): string {
   const message = err instanceof Error ? err.message : String(err);
   // A dead transport does NOT mean a dead daemon, and this is the one place
-  // kaval-tui says which it was. `death === "keepAliveUnanswered"` is a peer
-  // that stopped answering the link's keep-alive inside its deadline — it may
-  // be alive and merely too busy — so telling the operator it "went away" is
+  // kaval-tui says which it was. `death === "keepAliveUnanswered"` is a link
+  // that read nothing at all from the daemon for over a minute — it may be
+  // alive and merely too busy — so telling the operator it "went away" is
   // precisely the misdiagnosis the framework's field exists to end. Branch on
   // the field, never on the sentence. The framework's own sentence already says
-  // the keep-alive went unanswered, so this arm adds only what kaval-tui knows
+  // what was (not) read, so this arm adds only what kaval-tui knows
   // that the framework does not — what it means for the operator — in the same
   // `<claim> (<message>) — <what to do>` shape as the arm below.
   if (isSurfaceStdioTransportClosed(err) && err.death === "keepAliveUnanswered")
@@ -387,6 +387,15 @@ export function runAttach(
                 if (msg.kind === "overflow") {
                   return yield* Effect.fail(new DroppedForLagging({ id }));
                 }
+                // A `resized` frame (contract 9.0) is IGNORED, deliberately: it
+                // tells a consumer to resize its own terminal at this point in
+                // the stream, and this consumer's terminal is the USER'S real
+                // tty — which it cannot resize and must not try to. The passthrough
+                // already asserts its own size on every attach (`resizeTo:
+                // tty.size()` above) and re-attaches when the tty changes, so the
+                // only `resized` it can meet names a size another viewer took,
+                // which is last-attach-wins working as documented.
+                if (msg.kind === "resized") return;
                 // Backpressure-aware: `tty.write` completes on drain, so a slow
                 // local terminal slows this consumer rather than ballooning memory.
                 // (The server side bounds its queue regardless; if we lag past it,

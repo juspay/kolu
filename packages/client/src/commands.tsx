@@ -1,20 +1,21 @@
 /** Command palette registry — declarative list of all app-level actions. */
 
+import AgentDistroLogo from "@kolu/agent-distro/solid";
+import { AGENTS_CHECK_NOW } from "@kolu/agent-distro/status";
 import {
   activeArm,
   type RecentAgent,
   sleepingArm,
 } from "@kolu/padi-client/surface";
+import { agentLaunchLine } from "kolu-agents/vocab";
 import type { HostKey } from "kolu-common/hostKey";
 import { isValidWorktreeName, WORKTREE_NAME_MESSAGE } from "kolu-git/schemas";
 import { randomName } from "memorable-names";
 import type { Accessor, Component } from "solid-js";
 import { createMemo } from "solid-js";
 import { availableThemes } from "terminal-themes";
-import AgentDistroLogo from "@kolu/agent-distro/solid";
-import { AGENTS_CHECK_NOW } from "@kolu/agent-distro/status";
-import { agentDistroListing, checkAgentsNow } from "./agents/useAgentDistro";
 import { aboutDialog } from "./AboutDialog";
+import { agentDistroListing, checkAgentsNow } from "./agents/useAgentDistro";
 import type {
   PaletteAction,
   PaletteCommand,
@@ -44,20 +45,25 @@ import { offerRestartVerb } from "./kaval/daemonPresentation";
 import { restartDaemon } from "./kaval/useDaemonRestart";
 import { activeKavalPresence } from "./kaval/useDaemonStatus";
 import {
-  hostRootActions,
-  terminalHostGroups,
-  terminalSwitchActions,
-} from "./palette/fleetActions";
+  conductorMode,
+  enterConductorMode,
+} from "./conductor/useConductorMode";
+import { memorySheet, useMemoryNeed } from "./conductor/memory/useMemory";
+import { useNeedsYou, useWorks } from "./conductor/useWorks";
+import { showWork } from "./conductor/workListing";
+import { terminalPalette } from "./palette/fleetActions";
 import { useFleetTerminalIndex } from "./palette/fleetTerminals";
+import { hostRootActions } from "./palette/hostActions";
 import { HOSTS_GROUP_NAME } from "./palette/hostsGroup";
 import { NEW_TERMINAL_GROUP } from "./palette/newTerminalGroup";
 import { TERMINALS_GROUP_NAME } from "./palette/terminalsGroup";
+import { workPaletteRows } from "./palette/workActions";
 import { runAction } from "./runAction";
 import { stateBackupsDialog } from "./StateBackupsDialog";
 import { useTerminalCrud } from "./terminal/useTerminalCrud";
 import { themePaletteGroup } from "./themePalette";
 import { useTileStore } from "./tile/useTileStore";
-import { iconForCommand } from "./ui/agentDisplay";
+import { iconForKind } from "./ui/agentDisplay";
 import { TerminalIcon } from "./ui/Icons";
 import { welcomeDialog } from "./WelcomeDialog";
 import { padiMap, preferences, updatePreferences } from "./wire";
@@ -85,7 +91,26 @@ function validateWorktreeName(name: string): string | null {
   return isValidWorktreeName(trimmed) ? null : WORKTREE_NAME_MESSAGE;
 }
 
-/** PaletteItems listing each recent agent command — used by the
+/** One recent agent as the palette presents it: the launch line RENDERED from
+ *  its structured fact (`kind` + the live process's allowlisted argv) by the
+ *  agent registry. A row whose kind this build no longer knows renders nothing —
+ *  no guess, and no stored string to fall back to. The same string is what the
+ *  palette types into a terminal, so display and execution cannot diverge. */
+interface RecentAgentRow {
+  readonly kind: string;
+  readonly command: string;
+}
+
+function recentAgentRows(agents: readonly RecentAgent[]): RecentAgentRow[] {
+  const rows: RecentAgentRow[] = [];
+  for (const a of agents) {
+    const command = agentLaunchLine(a.kind, a.argv);
+    if (command !== null) rows.push({ kind: a.kind, command });
+  }
+  return rows;
+}
+
+/** PaletteItems listing each recent agent — used by the
  *  "Recent agents" drill-in group under Active Terminal. Icons mirror the
  *  worktree-naming leaf so agents render with the same visual treatment
  *  in both palettes. */
@@ -93,20 +118,20 @@ function agentItems(
   agents: readonly RecentAgent[],
   onPick: (command: string) => void,
 ): PaletteItem[] {
-  return agents.map(
+  return recentAgentRows(agents).map(
     (a): PaletteAction => ({
       kind: "action",
       name: a.command,
       onSelect: () => onPick(a.command),
-      icon: iconForCommand(a.command),
+      icon: iconForKind(a.kind),
     }),
   );
 }
 
 /** Children of the worktree-naming leaf. Each row's `data` is the agent
- *  CLI string to launch (or `undefined` for plain shell). They render as
- *  passive labels — Enter/click routes through the value group's
- *  `onSubmit`, not these rows' own (absent) handler. */
+ *  launch line to type (or `undefined` for plain shell), rendered from the
+ *  row's structured fact. They render as passive labels — Enter/click routes
+ *  through the value group's `onSubmit`, not these rows' own (absent) handler. */
 function worktreeAgentOptions(
   agents: readonly RecentAgent[],
 ): (PaletteLabel | PaletteHint)[] {
@@ -117,12 +142,12 @@ function worktreeAgentOptions(
       data: undefined,
       icon: TerminalIcon,
     },
-    ...agents.map(
+    ...recentAgentRows(agents).map(
       (a): PaletteLabel => ({
         kind: "label",
         name: a.command,
         data: a.command,
-        icon: iconForCommand(a.command),
+        icon: iconForKind(a.kind),
       }),
     ),
   ];
@@ -185,21 +210,18 @@ export function createCommands(deps: CommandDeps): Accessor<PaletteCommand[]> {
   // recency. Active-host-only dock order is not enough for multi-host jump.
   // Split children are excluded at the source (same rule as Dock terminalIds).
   const fleet = useFleetTerminalIndex();
-  const terminalRows = () =>
-    terminalSwitchActions(
-      fleet(),
-      deps.activeHost(),
-      deps.switchHost,
-      deps.activate,
-    );
-  const hostScopedTerminalGroups = () =>
-    terminalHostGroups(
-      fleet(),
-      deps.hostKeys(),
-      deps.activeHost(),
-      deps.switchHost,
-      deps.activate,
-    );
+  // ONE COMPUTATION PER TERMINAL (see `fleetActions.ts`): the rows and the
+  // host groups are accessors over that fold, not projections of the whole
+  // fleet read here.
+  const paletteTerminals = terminalPalette(
+    fleet,
+    deps.hostKeys,
+    deps.activeHost,
+    deps.switchHost,
+    deps.activate,
+  );
+  const terminalRows = paletteTerminals.rows;
+  const hostScopedTerminalGroups = paletteTerminals.groups;
   /** Terminals scope is available once any pool host is connected (even if
    *  the fleet index is still empty — headers paint with 0 counts). */
   const terminalsScopeOpen = () =>
@@ -207,17 +229,87 @@ export function createCommands(deps: CommandDeps): Accessor<PaletteCommand[]> {
       .hostKeys()
       .some((h) => padiMap.entry(h).state().kind === "connected") ||
     fleet().length > 0;
+  /** The one needs-you reading and the works, for the palette's two work
+   *  sections — each row takes the one route to a work. */
+  const needs = useNeedsYou();
+  const memory = useMemoryNeed();
+  /** The works section, built PER WORK (`workPaletteRows`): each row's reads
+   *  of its own record live in that row's memo, so the command list below
+   *  tracks N rows rather than every leaf of every work. */
+  const workRows = workPaletteRows(useWorks());
 
-  return createMemo((): PaletteCommand[] => [
+  // THE LIST IS BUILT FROM SECTIONS, each its own memo. The palette's list is
+  // long, and a section that reads the fleet or the works directly would make
+  // the ONE list memo subscribe to every row's fields: a session with a few
+  // works and agents crosses the reactivity diagnostics' wide-scope threshold
+  // and the list re-runs on any terminal's change. A section memo keeps those
+  // reads where they belong — a fleet change re-runs the fleet section, then
+  // the list once.
+  const hostSection = createMemo(
+    () =>
+      deps.hostKeys().length > 1
+        ? hostRootActions(deps.hostKeys(), deps.activeHost(), deps.switchHost)
+        : [],
+    { name: "commands.hosts" },
+  );
+  const needsSection = createMemo(
+    () =>
+      needs().map(
+        (item): PaletteAction => ({
+          kind: "action",
+          name: item.wanted,
+          description: item.title,
+          section: "needs-you",
+          onSelect: () =>
+            showWork(
+              item.work,
+              item.why.why === "question" ? item.why.ask : null,
+            ),
+        }),
+      ),
+    { name: "commands.needs" },
+  );
+  const memorySection = createMemo(
+    (): PaletteAction[] => {
+      const need = memory();
+      if (need === null || need === undefined) return [];
+      return [
+        {
+          kind: "action",
+          name:
+            need.title ??
+            `${need.count} things the Conductor would like to remember`,
+          description: "Memory · waiting for you",
+          section: "needs-you",
+          onSelect: () => {
+            enterConductorMode();
+            memorySheet.openDialog();
+          },
+        },
+      ];
+    },
+    { name: "commands.memory" },
+  );
+  const worksSection = createMemo(() => workRows(), {
+    name: "commands.works",
+  });
+
+  const commands = createMemo((): PaletteCommand[] => [
     // --- Root index: terminals (all hosts) + hosts ---
     // Empty root caps terminals to Recent (~3); a query surfaces all matches
     // flat across hosts (host chip on each row). ⌘⇧K opens Terminals as a
     // flat multi-host list under host headers; dock search deep-links
     // Terminals › $activeHost.
     ...terminalRows(),
-    ...(deps.hostKeys().length > 1
-      ? hostRootActions(deps.hostKeys(), deps.activeHost(), deps.switchHost)
-      : []),
+    ...hostSection(),
+
+    // --- What needs you, then every work — while there are any. A row is
+    // what is wanted, then the work's title; a work row is its title and
+    // where it is. Both land on the card through the one route to a work.
+    ...needsSection(),
+    // Memory: ONE row however many proposals wait, onto the Memory sheet.
+    ...memorySection(),
+    ...worksSection(),
 
     // --- Terminals section: fleet list + new terminal ---
     ...(terminalsScopeOpen()
@@ -229,7 +321,7 @@ export function createCommands(deps: CommandDeps): Accessor<PaletteCommand[]> {
             section: "terminals" as const,
             keybind: ACTIONS.openWorkspaceSwitcher.keybind,
             row: { kind: "command" as const },
-            children: (): PaletteItem[] => hostScopedTerminalGroups(),
+            children: (): PaletteItem[] => [...hostScopedTerminalGroups()],
           },
         ]
       : []),
@@ -423,10 +515,10 @@ export function createCommands(deps: CommandDeps): Accessor<PaletteCommand[]> {
                 actionPaletteCommand("screenshotTerminal", deps, {
                   section: "active-terminal",
                 }),
-                // "Recent agents" — surfaces agent CLIs the user has previously
-                // run in any kolu terminal, auto-detected via the preexec OSC
-                // 633;E command mark. Prefills into the active PTY, so it needs a
-                // live terminal as well as a seen agent.
+                // "Recent agents" — agents kolu has detected LIVE in any
+                // terminal, as `{ kind, argv }` facts. The launch line is rendered
+                // through the registry and prefilled into the active PTY, so it
+                // needs a live terminal as well as a seen agent.
                 ...(recentAgents().length > 0
                   ? [
                       {
@@ -487,7 +579,7 @@ export function createCommands(deps: CommandDeps): Accessor<PaletteCommand[]> {
             ? [
                 actionPaletteCommand("toggleCanvasPosture", deps, {
                   section: "canvas",
-                  name: posturedActionLabel(posture.mode()),
+                  name: posturedActionLabel(posture.layout()),
                 }),
               ]
             : []),
@@ -527,6 +619,16 @@ export function createCommands(deps: CommandDeps): Accessor<PaletteCommand[]> {
       ? [actionPaletteCommand("toggleRightPanel", deps, { section: "ui" })]
       : []),
     actionPaletteCommand("toggleDock", deps, { section: "ui" }),
+    // The conductor, through the SAME registry entry the chord and the
+    // chrome-bar entry read, so the palette's shortcut chip has one source.
+    // Ungated: the conversation is reachable on an empty workspace and before
+    // it has started — the panel says which of those it is, and a command
+    // that hides itself is a feature nobody discovers.
+    actionPaletteCommand("toggleConductor", deps, {
+      section: "ui",
+      name: conductorMode() ? "Leave the conductor" : "Conductor",
+      description: "One conversation that drives the terminals on every host",
+    }),
     // The tile tip shows only where ambient tips do (desktop), so the size
     // switch is offered only there.
     ...(showsAmbientTips()
@@ -598,7 +700,7 @@ export function createCommands(deps: CommandDeps): Accessor<PaletteCommand[]> {
         {
           kind: "action",
           name: "Diagnostic info",
-          description: "Runtime state — renderer, WS, terminals",
+          description: "Runtime state — renderer, WS, terminals, padi",
           onSelect: () => diagnosticDialog.openDialog(),
         },
         // The state-backup rings (#1658) — the palette flattens leaves, so
@@ -675,4 +777,5 @@ export function createCommands(deps: CommandDeps): Accessor<PaletteCommand[]> {
       ],
     },
   ]);
+  return commands;
 }

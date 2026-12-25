@@ -1,29 +1,45 @@
 /** The per-terminal awareness PRODUCER — memoryless and effectful. It owns
  *  transient DERIVATION working state (the agent watchers, the last-emitted agent
- *  mirror, the recognized-agent basename, the git→PR wire, the screen-scrape poll,
+ *  mirror, the recognized-agent basename, the git→PR wire,
  *  the adapter registry — all re-seeded empty each start) and EMITS per-field
  *  `TerminalEvent`s through `emit`. It takes NO seed and touches no host
  *  store: it cannot CONSTRUCT the memory facts (`lastActivityAt` /
- *  `promptedAt` / `lastAgentCommand`), so however buggy / restarted / hostile its stream, it
+ *  `promptedAt`), so however buggy / restarted / hostile its stream, it
  *  cannot overwrite a remembered fact — the fence is the EMIT TYPE (`TerminalSnapshot`),
  *  not a runtime mutator split. padi folds the stream into a `TerminalState`
  *  (`./fold.ts`, with memory on the host clock); a memoryless dashboard consumer
  *  folds the snapshot half only.
+ *
+ *  ## The invariant
+ *
+ *  **PTY output is a sensor. Nothing that executes may read a value whose
+ *  provenance is PTY bytes.** The `commandRun` tap therefore emits NOTHING: it
+ *  re-samples the foreground (an agent forks a beat after the mark) and its head
+ *  basename feeds the adapters' shim hint. What a wake replays is the live agent
+ *  process's allowlisted argv, read from the OS (`readProcessSnapshot`), which
+ *  rides the `agent` event.
  *
  *  Producer:
  *
  *    cwd:<id>          ─►  git watcher           ─►  PR watcher        emit pr
  *                          emit git
  *    title:<id>        ─►  process observer                           emit foreground
- *    title/cwd/cmd     ─►  agent detector ×3                          emit agent (Known<>)
- *    commandRun:<id>   ─►  agent-command tracker                      emit commandRun
+ *    title/cwd/cmd     ─►  agent detector ×8                          emit agent (Known<>, argv)
+ *                          (presence from the foreground alone; the
+ *                          session's watcher refines it)
+ *    screenSettled:<id> ─► agent detector (starting/prompted → fresh)
+ *    submitted:<id>    ─►  agent detector (starting/fresh → prompted)
+ *    commandRun:<id>   ─►  agent-command tracker (sensor only: hint + re-sample)
+ *    programStatus:<id> ─► agent detector, for an adapter that reads it
+ *                          (shown = apply(latest watcher info, latest records))
+ *                      ─►  program sensor (not an agent's name; gated)  emit program
  *    ports:<id>        ─►  port sensor (dedup)                        emit ports
  *                          (fed host-wide by padi's port sampler, not by a pty tap)
  *
  *  Note on the git→PR pipe: the PR sensor chains off the `GitInfo` the git sensor
  *  emits. That channel is an internal sensor-to-sensor wire, NOT a host input —
  *  `startSensors` constructs it itself and hands it to just those two
- *  sensors, so hosts plug in only the channels they actually drive (the four pty-host taps plus the host-wide `ports` feed).
+ *  sensors, so hosts plug in only the channels they actually drive (the five pty-host taps plus the host-wide `ports` feed).
  *
  *  ## Host contract
  *
@@ -32,39 +48,64 @@
  *  every cwd change to that channel. Any host that satisfies the
  *  `SensorSignals` shape and publishes cwd will get correct agent / git
  *  resolution. The MRUs (recent repos / recent agents) and recency are kolu's
- *  fold-side concern now — the producer emits the raw `git` / `commandRun`
- *  observations and kolu decides what to remember.
+ *  fold-side concern now — the producer emits the raw `git` observation and the
+ *  structured `agent` observation, and kolu decides what to remember.
  */
 
 import path from "node:path";
-import { isDeepStrictEqual } from "node:util";
 import type {
   AgentInfoShape,
   AgentAdapter,
   AgentTerminalState,
   AgentWatcher,
 } from "anyagent";
-import { agentInfoEqual, agentNameFromCommand } from "anyagent";
+import { agentNameHint, matchesAgent, stableFlagTokens } from "anyagent";
 import type { ForgeAdapter, PrResult } from "anyforge";
 import { parseRemoteHost, subscribePr } from "anyforge";
-import { AGENT_PLUGINS, parseAgentCommand } from "kolu-agents";
-import { type ProcessSnapshot, readProcessSnapshot } from "kolu-io";
+import { AGENT_PLUGINS, AGENT_STATUS_APPS } from "kolu-agents";
+import {
+  type AgentKind,
+  agentCliGrammar,
+  agentPresence,
+  isAgentBinaryName,
+  isAgentKind,
+  isAgentPresence,
+} from "kolu-agents/vocab";
+import {
+  type ProcessSnapshot,
+  readProcessSnapshot,
+  runInChildScope,
+} from "kolu-io";
 import { subscribeGitInfo } from "kolu-git";
 import type { GitInfo } from "kolu-git/schemas";
 import { githubForgeAdapter } from "kolu-github";
 import type { ForegroundSample } from "kaval";
+import {
+  NO_PROGRAM_STATUS,
+  type ProgramStatusRecord,
+} from "@kolu/terminal-protocol";
 import { type Channel, inMemoryChannel } from "@kolu/surface/server";
 import type { Logger } from "pino";
 import type {
   AgentInfo,
+  AgentObservation,
   TerminalEvent,
   PrUnavailableSource,
   TerminalGrid,
   TerminalId,
   TerminalPorts,
 } from "@kolu/terminal-vocab/schema";
-import { gitFactOf, gridsEqual, portsEqual } from "@kolu/terminal-vocab/schema";
+import {
+  AgentInfoSchema,
+  gitFactOf,
+  gridsEqual,
+  portsEqual,
+} from "@kolu/terminal-vocab/schema";
+import { Schema } from "effect";
+import { agentIdentityChanged, sameArgv } from "./fold.ts";
+import { askerLabel } from "../diagnostics/askers.ts";
 import { claimSession, releaseTerminal } from "./sessionOwnership.ts";
+import { startProgramSensor } from "./programSensor.ts";
 
 /** The engine's transient agent working state — the last-emitted agent value (the
  *  mirror that replaces the old `record.meta.agent` read-back) and the recognized
@@ -72,12 +113,16 @@ import { claimSession, releaseTerminal } from "./sessionOwnership.ts";
  *  producer is memoryless); shared across the three adapter detectors + the
  *  agent-command tracker so they coordinate one agent field without a host store. */
 interface AgentEngineState {
-  /** The last agent value the engine EMITTED — the publish-if-changed baseline and
+  /** The last agent OBSERVATION the engine emitted — info + the live process's
+   *  allowlisted argv, as ONE value. It is both the publish-if-changed baseline
+   *  (so a same-identity sample that finally reads flags is a NEW observation) and
    *  the cross-adapter ownership narrow (which adapter, if any, owns the tile). */
-  mirror: AgentInfo | null;
-  /** Basename of the recognized agent binary at the foreground (e.g. "claude"),
-   *  set by the agent-command tracker, read by the detectors. Null when no
-   *  recognized agent command is in flight (shell idle / non-agent command). */
+  mirror: AgentObservation | null;
+  /** Basename of the agent-binary head token the last PTY command mark named
+   *  (e.g. "claude"), set by the agent-command tracker and read by the
+   *  detectors' `matchesAgent` shim gate. It is a HINT read off PTY bytes: it can
+   *  only ever be compared against a known agent name, never executed. Null when
+   *  no mark has been seen (shell idle / a line with no head token). */
   currentAgent: string | null;
   /** When the terminal's CURRENT agent run began — the fact the session-ownership
    *  arbiter anchors stickiness to (`sessionOwnership.ts`). One per TERMINAL, not
@@ -90,8 +135,8 @@ interface AgentEngineState {
    *  SAMPLE and shared by every one of this terminal's detectors.
    *
    *  Keyed on the sample's object identity rather than a tick counter because
-   *  one `ForegroundSample` is published to all seven adapters' channels: the
-   *  first reconcile to ask pays the `/proc` read and the other six read the
+   *  one `ForegroundSample` is published to every registered adapter's channel:
+   *  the first reconcile to ask pays the `/proc` read and the others read the
    *  answer. A sample lasts until the foreground process or pid CHANGES, which
    *  is usually the whole agent run — and that is sound precisely because argv
    *  and environ are fixed at exec, so the sample is what names the pid in the
@@ -111,6 +156,26 @@ interface AgentEngineState {
     sample: ForegroundSample;
     value: ProcessSnapshot;
   } | null;
+  /** The last thing padi SAW happen to the current foreground process's
+   *  screen and input — the facts that separate the three presence states: no
+   *  step for this pid is an agent `starting` (its screen still being drawn),
+   *  `settled` is one that is `fresh` (up, nothing submitted since), and
+   *  `submitted` is one that is `prompted` (handed something, no transcript
+   *  yet). Written when the host reports a settle (`SensorSignals
+   *  .screenSettled`) or a submit (`SensorSignals.submitted`), and compared
+   *  with the CURRENT foreground pid, so a new agent process in the same
+   *  terminal starts over without anything having to clear it. The latest
+   *  wins: a submit after a settle is a prompt, a settle after a submit is a
+   *  screen that went quiet again with nothing to show for it. Per TERMINAL,
+   *  like `episode`: one foreground, one screen, one input. */
+  presenceStep:
+    | { readonly pid: number; readonly saw: "settled" | "submitted" }
+    | undefined;
+  /** Each agent detector's "the step moved — republish your presence if it is
+   *  yours", registered while the detector runs. The step is ONE terminal-level
+   *  fact recorded by ONE writer ({@link startPresenceStepSensor}); the
+   *  detectors own only the mirror, so this is how the writer reaches them. */
+  presenceListeners: Set<() => void>;
 }
 
 /** The terminal's current agent run, as the ownership arbiter needs to see it. */
@@ -139,22 +204,9 @@ export function freshAgentEngineState(): AgentEngineState {
     currentAgent: null,
     episode: { since: null, pid: undefined, watchedShellIdle: false },
     procSnapshot: null,
+    presenceStep: undefined,
+    presenceListeners: new Set(),
   };
-}
-
-/** A preexec command mark off the `commandRun` tap. `replayed` is true for the
- *  snapshot-first frame the pty-host emits on subscribe (the last command seen
- *  before the subscriber joined), false for a live mark. */
-export interface CommandRunSample {
-  command: string;
-  replayed: boolean;
-  /** The command's quoting dialect: `true` = the command-rooted `shellJoin` seed
-   *  (reparse with `shellSplit`), `false` = a raw OSC 633;E line (reparse with
-   *  `string-argv`). REQUIRED — a host hands the producer a definite dialect (the
-   *  optional-on-the-wire skew default is resolved once at the pty-host bridge),
-   *  so the tokenizer is never guessed from the string, the terminal, or a
-   *  fallback in the parsing path. */
-  shellJoin: boolean;
 }
 
 /** Per-terminal signals the sensors subscribe to. The host (`padi`, serving
@@ -164,13 +216,18 @@ export interface CommandRunSample {
 export interface SensorSignals {
   cwd: Channel<string>;
   title: Channel<string>;
-  /** Preexec command marks. `replayed` distinguishes the snapshot-first frame
-   *  (the last command seen before subscribe, replayed so a late/restarted
-   *  sensor still learns it) from a live mark. The agent-command tracker seeds
-   *  detection from BOTH, but fires the live-only recent-agent recency bump
-   *  ONLY on a live mark — a replay must not reorder the MRU as if the user
-   *  just ran the command. */
-  commandRun: Channel<CommandRunSample>;
+  /** Preexec command marks — RAW PTY BYTES, the host replaying the last one on
+   *  subscribe so a late/restarted sensor still learns it. The mark is a SENSOR:
+   *  the agent-command tracker takes its head basename as a shim hint and
+   *  re-samples the foreground; nothing here can become a command. */
+  commandRun: Channel<string>;
+  /** This terminal's Program Status records (OSC 7501), the WHOLE set per
+   *  event — the host replays the current set on subscribe. RAW PTY BYTES'
+   *  conclusions: an adapter's `programStatus.apply` may change the state a
+   *  tile shows from them, and the program sensor publishes the main record
+   *  of a program that is not an agent. Nothing else reads them, and nothing
+   *  that executes. */
+  programStatus: Channel<readonly ProgramStatusRecord[]>;
   /** Foreground samples (`{process, foregroundPid}`) from pty-host's
    *  foreground tap — the channel form of the old synchronous
    *  `ptyHandle.process` / `.foregroundPid` reads, so the sensor set works across a
@@ -191,23 +248,22 @@ export interface SensorSignals {
    *  from the child, because padi performs every resize and is therefore the
    *  only thing that knows one happened. */
   grid: Channel<TerminalGrid>;
+  /** The host saying this terminal's agent, while `starting` or `prompted`,
+   *  has gone quiet — its screen has settled. Fed by padi's effective-finish
+   *  quiet machinery (`activity/finishQuiet.ts` — the same kaval output-edge
+   *  window that tells a just-stopped agent from a finished one), not by a
+   *  pty-host tap and not by a timer of the producer's own: the producer has no
+   *  byte-motion feed, and a second quiet clock would be a second answer to
+   *  "has it gone quiet?". The agent detectors read it to move the presence to
+   *  `fresh`. */
+  screenSettled: Channel<void>;
+  /** The host saying a write it delivered to this terminal SUBMITTED (one of
+   *  the registry's submit keys, typed outside a paste — `@kolu/terminal-protocol`'s
+   *  `createSubmitScanner`). Fed by padi's own input seam, which every
+   *  keystroke crosses; the producer sees no input. Recorded once per terminal
+   *  ({@link startPresenceStepSensor}) to move a presence to `prompted`. */
+  submitted: Channel<void>;
 }
-
-/** Read the terminal's current rendered screen as VT-resolved plain text — the
- *  one optional host input the producer takes (besides the taps). Provided by
- *  padi wherever it can reach the PTY screen buffer (local or remote host,
- *  via pty-host's `getScreenText`). Async + host-supplied, so the producer keeps
- *  its zero *synchronous* dependency on the PTY host. Drives
- *  `AgentAdapter.screenScrape` promotion (Claude's `AskUserQuestion` /
- *  `ExitPlanMode` — #905); without it, screen scrape is simply inactive.
- *
- *  `tailLines` reads only the last N rendered lines: the screen-scrape detector
- *  inspects just the screen bottom, so the poll asks for exactly its tail rather
- *  than the whole (up to 50k-line) buffer. Required, not optional, on the type:
- *  the only caller always passes its detector's `tailLines` (a `number`); leaving
- *  it optional would let a host map an omitted count to a `tail`-with-no-`lines`
- *  request the pty-host wire schema rejects. */
-type ReadScreenText = (tailLines: number) => Promise<string>;
 
 // ── Foreground process observer ──────────────────────────────────────
 
@@ -380,6 +436,7 @@ function startGitSensor(
   plog.debug({ cwd }, "started");
   const watcher = subscribeGitInfo(
     cwd,
+    askerLabel.terminal(terminalId),
     (git) => {
       // Emit the `git` observation — its first answer, `none` included, moves
       // the snapshot off `unresolved`; kolu's fold owns the recent-repo MRU
@@ -471,8 +528,12 @@ export function detectForge(remoteUrl: string | null): ForgeKind {
  *  adapter on the next poll, no rebuild. */
 export const dispatchingForgeAdapter: ForgeAdapter<PrUnavailableSource> = {
   kind: "forge-dispatch",
-  resolve: (git, log) =>
-    FORGE_ADAPTERS[detectForge(git.remoteUrl)].resolve(git, log),
+  // The resolve runs inside a child-meter scope carrying its cause, so the
+  // `gh` it starts is counted in `diagnostics.read` under why it ran.
+  resolve: (git, cause, log) =>
+    runInChildScope({ cause }, () =>
+      FORGE_ADAPTERS[detectForge(git.remoteUrl)].resolve(git, cause, log),
+    ),
 };
 
 function startPrSensor(
@@ -509,7 +570,7 @@ function startPrSensor(
         git
           ? {
               repoRoot: git.repoRoot,
-              branch: git.branch,
+              ask: { kind: "checked-out", branch: git.branch },
               remoteUrl: git.remoteUrl,
             }
           : null,
@@ -525,7 +586,12 @@ function startPrSensor(
 
 // ── Agent-command tracker ─────────────────────────────────────────────
 
-function startAgentCommandSensor(
+/**
+ * @internal Producer door opened for the sensor-level tests (the forged-mark
+ * fence is about what this sensor does NOT emit, cheapest to observe with the
+ * sensor alone); not module API.
+ */
+export function startAgentCommandSensor(
   agentState: AgentEngineState,
   terminalId: TerminalId,
   signals: SensorSignals,
@@ -533,27 +599,24 @@ function startAgentCommandSensor(
   log: Logger,
 ): () => void {
   return signals.commandRun.consume({
-    onEvent: ({ command: raw, replayed, shellJoin }) => {
-      // The pty-host tags each command's dialect: a command-rooted `shellJoin`
-      // seed (`shellJoin: true` → reparse with `shellSplit`) vs a raw OSC 633;E
-      // line (reparse with `string-argv`). Tokenize by that fact — no fallback in
-      // the parsing path; `shellJoin` is a required field on the sample.
-      const normalized = parseAgentCommand(raw, shellJoin);
-      agentState.currentAgent = normalized
-        ? agentNameFromCommand(normalized)
-        : null;
-      if (normalized) {
-        // Emit the recognized, normalized command mark. kolu's fold owns the
-        // dedup (`lastAgentCommand === command`) and the recent-agent MRU
-        // (live-only, on `!replayed`) — a memoryless producer can't dedup
-        // against a value it doesn't keep.
-        emit({ kind: "commandRun", command: normalized, replayed });
+    onEvent: (raw) => {
+      // This mark is a SENSOR, never a command. It answers exactly one question —
+      // which process name the shell says it just started, so an interpreter shim
+      // (`node` running an npm-installed CLI) still matches its adapter. Only the
+      // basename of the head token is kept, and only when it names one of kolu's
+      // agent binaries; there is no normalization, no flag capture, and nothing
+      // emitted to the fold.
+      const hint = agentNameHint(raw);
+      agentState.currentAgent =
+        hint !== null && isAgentBinaryName(hint) ? hint : null;
+      // The agent process forks AFTER this mark — re-sample the foreground (the
+      // existing settle-window schedule in the detector) so detection sees the
+      // real foreground and can read ITS argv from the OS.
+      if (agentState.mirror === null && agentState.currentAgent !== null) {
         // An agent is LAUNCHING from a clean state (no agent owns the tile yet):
         // emit `unknown` so the session file landing a beat later is read as
-        // "still resolving" (kolu KEEPS its value), never an ambiguous null. Once
-        // an adapter resolves it, the authoritative `{ value }` supersedes this.
-        if (agentState.mirror === null)
-          emit({ kind: "agent", agent: "unknown" });
+        // "still resolving" (kolu KEEPS its value), never an ambiguous null.
+        emit({ kind: "agent", agent: "unknown" });
       }
     },
     onError: (err) =>
@@ -606,25 +669,34 @@ function snapshotSignals(
       lastAgentCommandName: shellIdle ? null : agentState.currentAgent,
       // At most one read per SAMPLE, shared across every adapter — see
       // `AgentEngineState.procSnapshot`.
-      readProcessSnapshot: () => {
-        if (foregroundPid === undefined) return null;
-        const held = agentState.procSnapshot;
-        if (held !== null && held.sample === foreground) return held.value;
-        const value = readProcessSnapshot(foregroundPid, log);
-        // A FAILED read is never cached. `readProcessSnapshot` folds every
-        // failure to `null` — an exited pid, a `hidepid` host, a transient
-        // EACCES/EMFILE — and a sample spans a whole agent run (kaval publishes
-        // one only when the foreground process or pid changes), so caching the
-        // null would blind omp's agent-dir chain and pi's store resolution for
-        // the rest of that run. Re-reading on the next reconcile costs two
-        // `/proc` reads in the one case that is already broken.
-        if (value !== null)
-          agentState.procSnapshot = { sample: foreground, value };
-        return value;
-      },
+      readProcessSnapshot: () =>
+        readForegroundSnapshot(agentState, foreground, log),
     },
     shellIdle,
   };
+}
+
+/** The foreground pid's argv + env, read at most once per foreground SAMPLE and
+ *  shared by every adapter of one terminal (see `AgentEngineState.procSnapshot`).
+ *
+ *  A FAILED read is never cached. `readProcessSnapshot` folds every failure to
+ *  `null` — an exited pid, a `hidepid` host, a transient EACCES/EMFILE — and a
+ *  sample spans a whole agent run (kaval publishes one only when the foreground
+ *  process or pid changes), so caching the null would blind omp's agent-dir chain
+ *  and pi's store resolution for the rest of that run. Re-reading on the next
+ *  reconcile costs two `/proc` reads in the one case that is already broken. */
+function readForegroundSnapshot(
+  agentState: AgentEngineState,
+  foreground: ForegroundSample,
+  log: Logger,
+): ProcessSnapshot | null {
+  const foregroundPid = foreground.foregroundPid;
+  if (foregroundPid === undefined) return null;
+  const held = agentState.procSnapshot;
+  if (held !== null && held.sample === foreground) return held.value;
+  const value = readProcessSnapshot(foregroundPid, log);
+  if (value !== null) agentState.procSnapshot = { sample: foreground, value };
+  return value;
 }
 
 interface ExternalChangesActivation {
@@ -664,42 +736,79 @@ function getActivation(kind: string): ExternalChangesActivation {
  *  own settle window — these delays only re-check the agent-state files. */
 const COMMAND_RUN_RECONCILE_DELAYS_MS = [0, 75, 300, 1000] as const;
 
-/** Cadence of the screen-scrape poll (`AgentAdapter.screenScrape`). The prompt
- *  appears asynchronously after the JSONL settles to `waiting` and produces no
- *  fs event, so the scrape needs its own ~1 s clock to catch it. Runs ONLY
- *  while the agent is in a pollable (idle) state, so it's off the hot path. */
-const SCREEN_SCRAPE_POLL_MS = 1000;
-
-/** True for the pty-host's "no PTY with id" ORPCError — the benign teardown
- *  race where the terminal vanished between a poll being scheduled and its
- *  screen read landing. Read `.code` structurally rather than via `instanceof`
- *  so it still classifies a deserialized error from a remote pty-host (the
- *  error crosses a socket in R-2 and is no longer the same class). */
-function isNotFoundError(err: unknown): boolean {
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    "code" in err &&
-    (err as { code: unknown }).code === "NOT_FOUND"
-  );
+/** One sample as an OBSERVATION: the resolved info plus its allowlisted argv.
+ *  `argv: null` means the OS could not be READ this time — a different fact from
+ *  "the process has no allowlisted flags". For the SAME identity the mirror's
+ *  flags are carried forward, so a transient EACCES/EMFILE/osfacts-spawn blip
+ *  cannot overwrite a good target with `argv: []` (and stick there if the
+ *  terminal sleeps inside the window). A NEW identity with an unread argv records
+ *  `[]` — the identity is authoritative, the flags arrive on a later sample (the
+ *  dedup key is the whole observation, so they do).
+ *
+ *  @internal Producer door opened for the sensor-level test; the sensor is the
+ *  only caller. */
+export function observationFromSample(
+  next: { info: AgentInfo; argv: readonly string[] | null } | null,
+  mirror: AgentObservation | null,
+): AgentObservation | null {
+  if (next === null) return null;
+  // The SAME identity — not the same whole Info. `state`/`model`/`summary`/
+  // `contextTokens` move on the firehose, so gating on `agentInfoEqual` would
+  // carry the flags forward only when the observation would have deduped anyway;
+  // a read failure on a thinking→waiting tick would still overwrite the target
+  // with `argv: []`.
+  const argv =
+    next.argv ??
+    (mirror !== null && !agentIdentityChanged(mirror.info, next.info)
+      ? mirror.argv
+      : []);
+  return { info: next.info, argv };
 }
 
-/** Emit an authoritative agent value `{ value: nextAgent }` (incl. an
- *  authoritative null = session ended), with the publish-if-changed dedup against
- *  the engine's last-emitted MIRROR — the one gate for "did kolu already reflect
- *  this?", so every publisher (watcher + screen-scrape poll + the session-ended
- *  branch) funnels through one equality check. The mirror REPLACES the old
- *  `record.meta.agent` read-back; recency (kolu's fold — an identity change
+/** Emit an authoritative agent OBSERVATION (info + allowlisted argv; a null
+ *  observation = session ended), with the publish-if-changed dedup against the
+ *  engine's last-emitted MIRROR — the one gate for "did kolu already reflect
+ *  this?", so every publisher (watcher + records change + the session-ended
+ *  branch) funnels through one equality check.
+ *
+ *  The dedup key is the WHOLE observation: comparing the info alone would throw
+ *  away a same-identity sample that finally read the process's flags, leaving the
+ *  persisted `argv` empty for the life of that session. The mirror REPLACES the
+ *  old `record.meta.agent` read-back; recency (kolu's fold — an identity change
  *  always, a same-identity output tick throttled) and the agent-session ref
- *  (collapsed into the frozen agent) are no longer the producer's concern. */
+ *  (collapsed into the frozen agent) are no longer the producer's concern.
+ *
+ *  The argv is a STRUCTURED fact (the process's own tokens, filtered by the
+ *  agent's stable-flag allowlist) — never PTY text. */
 function emitAgentValue(
   agentState: AgentEngineState,
   emit: (o: TerminalEvent) => void,
-  nextAgent: AgentInfo | null,
+  next: { info: AgentInfo; argv: readonly string[] | null } | null,
 ): void {
-  if (agentInfoEqual(agentState.mirror, nextAgent)) return;
-  agentState.mirror = nextAgent;
-  emit({ kind: "agent", agent: { value: nextAgent } });
+  const resolved = observationFromSample(next, agentState.mirror);
+  if (agentObservationEqual(agentState.mirror, resolved)) return;
+  agentState.mirror = resolved;
+  emit({ kind: "agent", agent: { value: resolved } });
+}
+
+/** Equality over EVERY field of every agent's info, derived from the wire
+ *  schema. The shared `agentInfoEqual` compares only the fields every agent
+ *  has, and a field one agent adds (omp's and pi's `lastPromptId`, Claude's
+ *  `workflow`) is a change this gate must publish — `agent_say` reads a steer
+ *  landing off `lastPromptId` while `state` stays `thinking`. */
+const sameAgentInfo = Schema.toEquivalence(AgentInfoSchema);
+
+/** The mirror's equality: same info AND the same allowlisted argv.
+ *  @internal Producer door opened for the sensor-level test (the "unread argv is
+ *  not a change" pin). */
+export function agentObservationEqual(
+  a: AgentObservation | null,
+  b: AgentObservation | null,
+): boolean {
+  if (a === b) return true;
+  if (a === null || b === null) return false;
+  if (!sameAgentInfo(a.info, b.info)) return false;
+  return sameArgv(a.argv, b.argv);
 }
 
 // Exported for the producer-level regression test (`sensors.observability.test.ts`),
@@ -713,16 +822,21 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
   spawnCwd: string,
   terminalId: TerminalId,
   signals: SensorSignals,
-  readScreenText: ReadScreenText | undefined,
   emit: (o: TerminalEvent) => void,
   log: Logger,
   commandRooted: boolean,
+  /** Called ONCE, after this detector's first reconcile against a REAL
+   *  foreground sample — whatever it concluded: its agent found, a plain
+   *  shell, or that it cannot tell. Not the install-time reconcile below,
+   *  which runs against the seeded "nothing observed yet" foreground. A shell
+   *  with no agent emits nothing, so this is the only way a host learns the
+   *  detector has looked. */
+  onFirstPass: () => void,
 ): () => void {
   const plog = log.child({ provider: adapter.kind, terminal: terminalId });
   let current: {
     watcher: AgentWatcher;
     key: string;
-    stopPoll: () => void;
   } | null = null;
   // When resolution is ABSENT (no session), its FLAVOR: was the foreground SHELL-IDLE
   // (the shell/no process → authoritative end) or a defined NON-SHELL process (an
@@ -734,21 +848,18 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
   // the dead agent resurrectable. `null` while a session is MATCHED (reset on match) so
   // the next absence always emits.
   let lastAbsenceShellIdle: boolean | null = null;
-  // The most recent watcher-derived info for the matched session — the screen
-  // scrape merges against this (not the published metadata, which it may itself
-  // have promoted). Null between sessions; reset in `destroyCurrent`.
+  // The absence's OTHER flavor: was THIS adapter's agent binary the foreground?
+  // Part of the same dedup for the same reason — an absence that flips from "some
+  // other program" to "our agent" (or back) is a new answer even when neither the
+  // session key nor the shell-idle flavor moved, and swallowing it would leave the
+  // terminal without the presence its foreground plainly shows. `null` while a
+  // session is matched, reset with `lastAbsenceShellIdle`.
+  let lastAbsenceAgentInFront: boolean | null = null;
+  // The most recent watcher-derived info for the matched session — what a
+  // records change re-derives the shown agent from (not the published value,
+  // which the reading may itself have lifted). Null between sessions; reset in
+  // `destroyCurrent`.
   let latestInfo: Info | null = null;
-  // The last-emitted agent, but only when it's this adapter's own — i.e. the
-  // `mirror?.kind === adapter.kind` narrowing, defined once and shared by both
-  // writers that ask "has the emitted state diverged from this candidate?": the
-  // watcher callback (to *skip* the raw emit the poll owns) and the poll tick (to
-  // *do* the re-emit). Returns null when nothing is emitted yet, or when a
-  // different adapter owns the tile, so a caller reads the divergence test
-  // declaratively off the result. Reads the ENGINE MIRROR (not a host store).
-  const publishedAgent = (): AgentInfo | null => {
-    const published = agentState.mirror;
-    return published?.kind === adapter.kind ? published : null;
-  };
   let registeredForExternal = false;
   let stopped = false;
   let commandRunTimers: ReturnType<typeof setTimeout>[] = [];
@@ -764,7 +875,99 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
     process: "",
     foregroundPid: undefined,
   };
+  // The agent's stable-flag allowlist, resolved ONCE: every argv sample this
+  // adapter takes is filtered through it. `agentCliGrammar` throws for a kind the
+  // registry does not know — an adapter that is not in the registry is a
+  // programming error, and failing at install is louder than a silently empty
+  // restore target. The same fence narrows the kind a PRESENCE is minted for.
+  const grammar = agentCliGrammar(adapter.kind);
+  if (!isAgentKind(adapter.kind))
+    throw new Error(`unknown agent kind: ${adapter.kind}`);
+  const kind: AgentKind = adapter.kind;
+  // The adapter's reading of the terminal's Program Status records, and the
+  // latest set. The agent shown is `apply(latest watcher info, latest records)`
+  // — derived from two latest values, so no clock and no settle rule.
+  const status = adapter.programStatus;
+  let latestRecords: readonly ProgramStatusRecord[] = NO_PROGRAM_STATUS;
+  /** Publish the agent this adapter shows for `info`: the watcher's info,
+   *  through the adapter's reading of the latest records when it declares one.
+   *  The one publish of a watcher value, called on either change;
+   *  `emitAgentValue`'s own equality drops a value that changes nothing. */
+  function publishShown(info: Info): void {
+    emitAgentValue(agentState, emit, {
+      info: (status
+        ? status.apply(info, latestRecords)
+        : info) as unknown as AgentInfo,
+      argv: liveArgv(),
+    });
+  }
+  // The live foreground process's allowlisted flag tokens — the ONLY thing a
+  // restore replays. `null` = the OS could not be read this time, which is NOT
+  // "no flags": `observationFromSample` carries the mirror's flags forward for
+  // the same identity, so a transient read failure cannot erase a good target.
+  // Read through the host's memoised snapshot, so the several emits per
+  // reconcile share one read.
+  const liveArgv = (): readonly string[] | null => {
+    const snapshot = readForegroundSnapshot(
+      agentState,
+      currentForeground,
+      plog,
+    );
+    return snapshot === null ? null : stableFlagTokens(grammar, snapshot.argv);
+  };
   plog.debug("started");
+
+  /** May this adapter publish a PRESENCE over whatever is published now? Yes,
+   *  unless what is published is THIS agent's own session-backed value: an agent
+   *  whose session went unreadable while its binary is still in front is W12's
+   *  can't-tell-ended-from-lost-observer case, and a presence there would clobber
+   *  the very restore target `unknown` exists to keep. Anything else — nothing,
+   *  our own presence, or ANOTHER agent's value (its binary is no longer in
+   *  front; ours is) — gives way to the process fact. */
+  const presenceMayPublish = (): boolean => {
+    const published = agentState.mirror;
+    return (
+      published === null ||
+      published.info.kind !== kind ||
+      isAgentPresence(published.info)
+    );
+  };
+
+  /** Publish this agent's PRESENCE: it is here, and no transcript of it has been
+   *  read. Which of the three states is what padi last SAW of the CURRENT
+   *  foreground process (`AgentEngineState.presenceStep`): nothing yet is
+   *  `starting`, a settled screen `fresh`, a submit `prompted`. `sessionId` is
+   *  the matched session's id when the agent already names one before writing
+   *  its transcript (`AgentAdapter.presenceSessionId`), else `null`. Through
+   *  `emitAgentValue`, so a republish that changes nothing is deduped like
+   *  every other emit. */
+  function publishPresence(sessionId: string | null): void {
+    const fg = currentForeground.foregroundPid;
+    const step = agentState.presenceStep;
+    const state =
+      fg === undefined || step?.pid !== fg
+        ? "starting"
+        : step.saw === "settled"
+          ? "fresh"
+          : "prompted";
+    emitAgentValue(agentState, emit, {
+      info: agentPresence(kind, state, sessionId),
+      argv: liveArgv(),
+    });
+  }
+
+  /** Republish THIS adapter's presence after the terminal's presence step
+   *  moved ({@link startPresenceStepSensor} records it, once per terminal).
+   *  Only the detector that owns a published presence moves it; a
+   *  session-backed value is never touched — once a transcript speaks, it is
+   *  the transcript's word that stands. */
+  const republishPresence = (): void => {
+    if (stopped) return;
+    const published = agentState.mirror?.info;
+    if (published?.kind === kind && isAgentPresence(published))
+      publishPresence(published.sessionId);
+  };
+  agentState.presenceListeners.add(republishPresence);
 
   // `reconcile` must never throw. It is called bare from four channel
   // `onEvent` callbacks — and a throw inside `onEvent` breaks out of
@@ -857,7 +1060,7 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
     // repository, so which one is THIS terminal's is decided by the ownership
     // arbiter — a session belongs to at most one terminal (juspay/kolu#2057).
     const offered = adapter.resolveSessions(state, plog);
-    if (offered === null) {
+    if (offered === null && current !== null) {
       // The adapter could not READ its session store — ignorance, not an
       // answer. Leave the row, the watcher and the ownership claim exactly as
       // they are and wait for the next reconcile; treating this as "offers
@@ -866,10 +1069,17 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
       plog.debug("session store unreadable — holding the previous match");
       return;
     }
+    // With NO session held there is nothing a read fault could hand away, and
+    // what is left to decide — is this agent's binary in front, is the shell
+    // idle — is the PROCESS's answer, which the store has no say in. An agent
+    // whose store does not exist yet (Codex and OpenCode keep SQLite databases
+    // a brand-new install has not created) is still an agent in front of you.
+    if (offered === null)
+      plog.debug("session store unreadable — reading the process alone");
     const next = claimSession(
       adapter.kind,
       terminalId,
-      offered.map((session) => ({
+      (offered ?? []).map((session) => ({
         key: adapter.sessionKey(session),
         // With no episode clock the arbiter cannot judge a date, so do not pay
         // for one — this is per candidate, per terminal, per WAL write.
@@ -882,8 +1092,13 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
       agentState.episode.since,
     );
     const nextKey = next === null ? null : adapter.sessionKey(next);
+    // THE PROCESS FACT: is this agent's own binary the foreground? The registry's
+    // `cli` match (`matchesAgent` — the kernel's basename, or the shell's hint
+    // behind one of this agent's declared shims), never a second list of names.
+    const agentInFront = matchesAgent(state, grammar);
     // The absence FLAVOR is part of the resolution, so dedup on the COMPLETE state
-    // (session key + the foreground's shell-idle flavor), not the key alone. A matched
+    // (session key + the foreground's shell-idle flavor + whether our binary is in
+    // front), not the key alone. A matched
     // resolution dedups on the key as before; an ABSENT one must ALSO re-emit when the
     // flavor flips — a defined-non-shell `unknown` giving way to a shell-idle `null` —
     // so a genuine quit after an ambiguous window still clears even though `current` is
@@ -893,7 +1108,9 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
     // flip where `foreground === root` is BUSY, never an idle-shell authoritative null.
     if (
       (current?.key ?? null) === nextKey &&
-      (nextKey !== null || lastAbsenceShellIdle === shellIdle)
+      (nextKey !== null ||
+        (lastAbsenceShellIdle === shellIdle &&
+          lastAbsenceAgentInFront === agentInFront))
     )
       return;
     const hadCurrent = current !== null;
@@ -923,16 +1140,27 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
       // tap's onError does NOT reset the last foreground sample (local.ts), so a dead
       // observer always shows the stale DEFINED agent pid here, never a false shell-idle.
       lastAbsenceShellIdle = shellIdle;
+      lastAbsenceAgentInFront = agentInFront;
       if (hadCurrent)
         plog.debug(
           shellIdle
             ? "agent session ended (shell idle)"
             : "agent foreground unresolvable but defined — keeping last (unknown)",
         );
+      // AN AGENT IS HERE, and nothing of its has been read: presence is a PROCESS
+      // fact, so its binary in front is enough. Most agents write no transcript
+      // until their first prompt, and waiting for one made a freshly launched
+      // agent invisible to everything that waits for an agent before speaking to
+      // it. The one thing a presence never replaces is this agent's OWN
+      // session-backed value (`presenceMayPublish` — the W12 keep-last below).
+      if (agentInFront && presenceMayPublish()) {
+        publishPresence(null);
+        return;
+      }
       // ONLY when THIS adapter owns the emitted tile (the mirror narrow). When no
       // adapter owns it (a launch mid-resolution), nothing is emitted, so kolu keeps
       // its value rather than seeing an ambiguous null.
-      if (agentState.mirror?.kind === adapter.kind) {
+      if (agentState.mirror?.info.kind === adapter.kind) {
         if (shellIdle) emitAgentValue(agentState, emit, null);
         else emit({ kind: "agent", agent: "unknown" });
       }
@@ -941,6 +1169,7 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
     // A matched resolution resets the absence flavor: the NEXT absence — whatever its
     // shell-idle-ness — is a fresh transition that must emit rather than dedup.
     lastAbsenceShellIdle = null;
+    lastAbsenceAgentInFront = null;
     plog.debug({ session: nextKey }, "agent session matched");
     current = {
       key: nextKey,
@@ -948,134 +1177,38 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
         next,
         (info) => {
           // The watcher's data-source-derived info is the source of truth; the
-          // screen scrape only promotes off it. Always stash it so the poll
-          // merges against the latest.
+          // adapter's reading only ever moves its state. Stash it so a records
+          // change re-derives from the latest.
           latestInfo = info;
-          // The screen-scrape poll is the single writer for the promote/demote
-          // state edge: it lifts a pollable working state (thinking / tool_use /
-          // waiting — a pending prompt leaves the JSONL on whichever of these
-          // preceded the buffered reply) to `awaiting_user`, and is the only path
-          // that settles it back (the watcher's change gate silently drops a
-          // structurally-equal re-publish of the underlying state). So while that
-          // promotion is live — the published agent sits at `awaiting_user` over
-          // this still-pollable watcher info — publishing this info raw would
-          // demote it (e.g. a late `refreshSummary` resolving mid-prompt),
-          // flickering the dock and double-bumping recency. Skip that one raw
-          // publish and let the poll own the edge: it re-confirms the promotion
-          // while the marker is on screen and self-demotes (republishing the raw
-          // info) within a tick once the prompt clears, and it republishes on any
-          // *structural* divergence, so a held prompt's summary update still lands
-          // on the next tick rather than waiting for it to clear.
-          const published = publishedAgent();
-          const scrape = adapter.screenScrape;
-          // Suppress only when a live promotion sits over a still-pollable state
-          // AND this host can run the poll that settles it back (`readScreenText`
-          // is optional; a screen-less host gets a no-op poll, so it must always
-          // publish raw or the tile would freeze at `awaiting_user` forever). When
-          // nothing is promoted (`published` isn't `awaiting_user`), every real
-          // state transition publishes immediately.
-          if (
-            scrape &&
-            readScreenText &&
-            scrape.isPollable(info) &&
-            published?.state === "awaiting_user"
-          ) {
-            return;
-          }
-          emitAgentValue(agentState, emit, info as unknown as AgentInfo);
+          publishShown(info);
         },
         plog,
       ),
-      stopPoll: startScreenScrapePoll(),
     };
+    // A MATCHED SESSION WITH NOTHING TO READ YET — its transcript has not landed
+    // (omp's lazy session, Claude's session file ahead of its JSONL). The agent is
+    // still here: publish its presence, carrying the session id when the agent
+    // names one before writing it. The watcher's first real value replaces it.
+    //
+    // Unlike the no-session branch, this one may replace THIS agent's own
+    // session-backed value: a NEW session was matched, which is positive
+    // evidence, not W12's lost observer. The case is real — a new omp on a
+    // reused tty first matches the crumb an earlier omp left there (an old,
+    // finished conversation), until it writes its own `fresh` crumb a beat
+    // later; keeping the old value would show the new agent as that stranger's
+    // finished turn until somebody prompted it. Every watcher reads its source
+    // SYNCHRONOUSLY on creation, so "no info yet" here means "nothing to read",
+    // not "not read yet".
+    if (latestInfo === null)
+      publishPresence(adapter.presenceSessionId?.(next) ?? null);
   }
 
-  /** Tear down the matched session's watcher + screen-scrape poll and forget its
-   *  derived info, so a stale read can't leak across a session change. */
+  /** Tear down the matched session's watcher and forget its derived info, so a
+   *  stale read can't leak across a session change. */
   function destroyCurrent() {
     current?.watcher.destroy();
-    current?.stopPoll();
     current = null;
     latestInfo = null;
-  }
-
-  /** Arm the idle-gated screen-scrape poll, or a no-op when this adapter
-   *  doesn't scrape or the host can't read the screen. While `isPollable` holds
-   *  for the latest watcher info, read the rendered screen each tick and, if the
-   *  scrape promotes it (e.g. `waiting → awaiting_user`), republish the promoted
-   *  info. Idempotent: it republishes only when the resolved info differs
-   *  structurally from the published agent, so a held prompt with no field
-   *  change doesn't churn metadata, while a non-state update (e.g. a summary
-   *  refreshing mid-prompt) still lands. It also self-demotes: if the screen
-   *  no longer prompts but the published state is still a stale scrape-
-   *  promotion, it republishes the raw watcher info, since the watcher's
-   *  change gate can silently drop the settling write that would otherwise
-   *  demote. Recursive
-   *  `setTimeout` (not `setInterval`) so a slow screen read can't overlap. */
-  function startScreenScrapePoll(): () => void {
-    const scrape = adapter.screenScrape;
-    const readScreen = readScreenText;
-    if (!scrape || !readScreen) return () => {};
-    let pollStopped = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const tick = async () => {
-      try {
-        const info = latestInfo;
-        if (!info || !scrape.isPollable(info)) return;
-        const text = await readScreen(scrape.tailLines);
-        if (pollStopped || latestInfo !== info) return;
-
-        // The desired info is whatever the scrape resolves to: an
-        // `awaiting_user`-promotion when the screen prompts, or the raw
-        // watcher `info` when it doesn't. Republish on any *structural*
-        // divergence from the published agent — not just a state edge. This
-        // subsumes the promote (don't churn a held prompt), the self-demote
-        // (the watcher's change gate can silently drop the JSONL write that
-        // settles a stale promotion back to a structurally-equal `waiting`,
-        // so it never demotes on its own), AND non-state updates the watcher
-        // carried while the onChange skip path was deferring to this poll:
-        // a `refreshSummary`/token update that resolves mid-prompt keeps the
-        // held `awaiting_user` state, so a state-only gate would drop it for
-        // the whole prompt window — comparing all fields republishes it here.
-        const desired = scrape.promote(info, text);
-        const published = publishedAgent();
-        if (published && !isDeepStrictEqual(published, desired)) {
-          emitAgentValue(agentState, emit, desired as unknown as AgentInfo);
-        }
-      } catch (err) {
-        // A NOT_FOUND is the benign teardown race — the PTY vanished between
-        // this tick being scheduled and the screen read landing (the local
-        // handle / a remote pty-host throws "no PTY with id"). Keep that at
-        // debug; anything else is an unexpected failure in the scrape path
-        // (a broken read leaves the prompt silently un-promoted), so surface
-        // it at error per the project's logging rule.
-        if (isNotFoundError(err)) {
-          plog.debug({ err }, "screen-scrape poll tick raced teardown");
-        } else {
-          plog.error({ err }, "screen-scrape poll tick failed");
-        }
-      } finally {
-        // Re-arm from `finally` so the guard-clause early returns above still
-        // reschedule the poll.
-        if (!pollStopped) timer = setTimeout(tick, SCREEN_SCRAPE_POLL_MS);
-      }
-    };
-    timer = setTimeout(tick, SCREEN_SCRAPE_POLL_MS);
-    plog.info(
-      { terminal: terminalId },
-      "claude-code: screen-scrape poll installed",
-    );
-    return () => {
-      pollStopped = true;
-      if (timer) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      plog.info(
-        { terminal: terminalId },
-        "claude-code: screen-scrape poll retired",
-      );
-    };
   }
 
   function clearCommandRunTimers() {
@@ -1103,11 +1236,30 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
     onEvent: () => reconcile(),
     onError: (err) => plog.error({ err }, "publisher subscription failed"),
   });
+  // THE FIRST PASS: this detector has read the terminal once it has reconciled
+  // over a real foreground sample AND, when its adapter reads the records,
+  // holds the first records frame. Either can arrive first — they are two
+  // streams — and an agent already blocked on you (a survivor adopted after a
+  // redeploy) must read as blocked BEFORE the first pass is said, or the
+  // attention fold takes the report it already knew as news. kaval sends a
+  // frame on subscribe, the empty set included, so the wait always ends.
+  let foregroundRead = false;
+  let recordsRead = status === undefined;
+  let firstPassReported = false;
+  const reportFirstPass = (): void => {
+    if (firstPassReported || stopped || !foregroundRead || !recordsRead) return;
+    firstPassReported = true;
+    // `reconcile` and `publishShown` are synchronous and every emit they make
+    // has reached the host's fold by now.
+    onFirstPass();
+  };
   const cleanupForeground = signals.foreground.consume({
     onEvent: (fg) => {
       noteEpisode(fg);
       currentForeground = fg;
       reconcile();
+      foregroundRead = true;
+      reportFirstPass();
     },
     onError: (err) => plog.error({ err }, "foreground subscription failed"),
   });
@@ -1122,6 +1274,31 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
     onEvent: () => scheduleCommandRunReconciles(),
     onError: (err) => plog.error({ err }, "publisher subscription failed"),
   });
+  // A records change re-derives the shown agent from the latest watcher info.
+  // The set is kept even before a conversation is matched: `agy` reports
+  // `idle` before its first prompt, and the first frame (kaval's held set,
+  // after a padi restart) can land before or after the watcher's first value.
+  // Subscribed only by an adapter that reads the records. A failed
+  // subscription is loud and counts as read — "cannot tell" — so it cannot
+  // hold the terminal unread for good.
+  const cleanupProgramStatus = status
+    ? signals.programStatus.consume({
+        onEvent: (records) => {
+          latestRecords = records;
+          if (latestInfo !== null) publishShown(latestInfo);
+          recordsRead = true;
+          reportFirstPass();
+        },
+        onError: (err) => {
+          plog.error({ err }, "program status subscription failed");
+          recordsRead = true;
+          reportFirstPass();
+        },
+      })
+    : () => {};
+  // THE PRESENCE STEP is recorded once per terminal, not here
+  // (`startPresenceStepSensor`); this detector only republishes its own
+  // presence when told the step moved (`republishPresence`, registered above).
   reconcile();
 
   return () => {
@@ -1131,6 +1308,8 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
     cleanupForeground();
     cleanupCwd();
     cleanupCommandRun();
+    cleanupProgramStatus();
+    agentState.presenceListeners.delete(republishPresence);
     if (registeredForExternal) {
       activations.get(adapter.kind)?.reconcilers.delete(reconcile);
     }
@@ -1142,10 +1321,53 @@ export function startAgentSensor<Session, Info extends AgentInfoShape>(
   };
 }
 
+/** THE PRESENCE STEP — what padi last SAW of the terminal's current foreground
+ *  process: its screen settling (`screenSettled`, from the host's quiet
+ *  machinery) or a write that submitted (`submitted`, from the host's input
+ *  seam). One terminal-level fact, so ONE consumer records it against the
+ *  foreground pid of the moment, and then tells every agent detector
+ *  (`AgentEngineState.presenceListeners`) — the one owning a published
+ *  presence republishes it in its new state. Nothing here decides quiet or what
+ *  a submit is. */
+export function startPresenceStepSensor(
+  agentState: AgentEngineState,
+  terminalId: TerminalId,
+  signals: Pick<SensorSignals, "foreground" | "screenSettled" | "submitted">,
+  log: Logger,
+): () => void {
+  const plog = log.child({ provider: "presence", terminal: terminalId });
+  let foregroundPid: number | undefined;
+  const note = (saw: "settled" | "submitted"): void => {
+    if (foregroundPid === undefined) return;
+    agentState.presenceStep = { pid: foregroundPid, saw };
+    for (const republish of agentState.presenceListeners) republish();
+  };
+  const stops = [
+    signals.foreground.consume({
+      onEvent: (fg) => {
+        foregroundPid = fg.foregroundPid;
+      },
+      onError: (err) => plog.error({ err }, "foreground subscription failed"),
+    }),
+    signals.screenSettled.consume({
+      onEvent: () => note("settled"),
+      onError: (err) =>
+        plog.error({ err }, "screen-settled subscription failed"),
+    }),
+    signals.submitted.consume({
+      onEvent: () => note("submitted"),
+      onError: (err) => plog.error({ err }, "submitted subscription failed"),
+    }),
+  ];
+  return () => {
+    for (const stop of stops) stop();
+  };
+}
+
 /** The host inputs the memoryless producer needs — the spawn-time identity (pid +
- *  cwd), the signal channels, the optional screen reader (#905), and a logger (the lone
- *  coupling injected, not imported, so this package names no host). NO seed, no
- *  store: the producer cannot remember, so a host hands it only what it observes. */
+ *  cwd), the signal channels, and a logger (the lone coupling injected, not
+ *  imported, so this package names no host). NO seed, no store: the producer
+ *  cannot remember, so a host hands it only what it observes. */
 export interface SensorInputs {
   /** OS pid of the PTY's ROOT process — constant for the terminal's life, known at
    *  spawn (the shell for a shell-rooted PTY, the command for a command-rooted one).
@@ -1163,8 +1385,13 @@ export interface SensorInputs {
    *  reaches here. */
   commandRooted: boolean;
   signals: SensorSignals;
-  readScreenText?: ReadScreenText;
   log: Logger;
+  /** Called ONCE, when EVERY agent detector has made its first pass over a
+   *  real foreground sample (`startAgentSensor`'s `onFirstPass`) — the moment
+   *  this terminal's agent, or the absence of one, is what padi holds. padi
+   *  waits on it after adopting a survivor before it reports attention
+   *  (`attention/fleetGate.ts`). */
+  onAgentsRead: () => void;
 }
 
 /** Start the memoryless per-terminal awareness PRODUCER. It emits per-field
@@ -1177,11 +1404,27 @@ export interface SensorInputs {
 export function startSensors(
   terminalId: TerminalId,
   inputs: SensorInputs,
-  emit: (o: TerminalEvent) => void,
+  emitEvent: (o: TerminalEvent) => void,
 ): () => void {
-  const { pid, cwd, commandRooted, signals, readScreenText, log } = inputs;
+  const { pid, cwd, commandRooted, signals, log, onAgentsRead } = inputs;
   // Transient working state — re-seeded empty each start (a producer is memoryless).
   const agentState: AgentEngineState = freshAgentEngineState();
+  // A program that is not an agent (`./programSensor.ts`). It writes straight
+  // to the host; every other sensor writes through `emit`, which re-offers the
+  // program when an agent leaves — the fold took it out while the agent was
+  // there, and the records it was read from may still stand.
+  const program = startProgramSensor(
+    terminalId,
+    signals,
+    AGENT_STATUS_APPS,
+    emitEvent,
+    log,
+  );
+  const emit = (o: TerminalEvent): void => {
+    emitEvent(o);
+    if (o.kind === "agent" && o.agent !== "unknown" && o.agent.value === null)
+      program.reoffer();
+  };
 
   // `emit` is the host's contract and must be INFALLIBLE. The producer (and the
   // upstream git/pr/agent watchers) advance their own dedup baselines BEFORE calling
@@ -1226,6 +1469,23 @@ export function startSensors(
     log,
   );
   const stopPr = startPrSensor(terminalId, gitChannel, emit, log);
+  // THE FIRST PASS, over every detector. There is one detector per agent kind,
+  // each on its own subscription to the foreground, so the terminal has been
+  // read once only when the LAST of them has reported. Counted here, where
+  // the list of detectors is.
+  const plugins = Object.values(AGENT_PLUGINS);
+  let unreadDetectors = plugins.length;
+  const detectorRead = (): void => {
+    unreadDetectors -= 1;
+    if (unreadDetectors !== 0) return;
+    // A throw here would escape into the last detector's `consume` loop and
+    // silence it for the terminal's life, so it is caught and said.
+    try {
+      onAgentsRead();
+    } catch (err) {
+      log.error({ err, terminal: terminalId }, "agents-read report failed");
+    }
+  };
   // Every registered agent's detector — the list is the registry, not a
   // hand-maintained set of imports. A new agent joins by adding its plugin to
   // `kolu-agents`, with no edit here. `Info` is erased to `AgentInfoShape` at
@@ -1239,14 +1499,12 @@ export function startSensors(
       cwd,
       terminalId,
       signals,
-      readScreenText,
       emit,
       log,
       commandRooted,
+      detectorRead,
     );
-  const stopAgents = Object.values(AGENT_PLUGINS).map((plugin) =>
-    startAgent(plugin.adapter),
-  );
+  const stopAgents = plugins.map((plugin) => startAgent(plugin.adapter));
   const stopProcess = startForegroundSensor(
     terminalId,
     signals,
@@ -1257,11 +1515,19 @@ export function startSensors(
   );
   const stopPorts = startPortSensor(terminalId, signals, emit, log);
   const stopGrid = startGridSensor(terminalId, signals, emit, log);
+  const stopPresenceStep = startPresenceStepSensor(
+    agentState,
+    terminalId,
+    signals,
+    log,
+  );
   return () => {
     stopCwd();
+    program.stop();
     stopAgentCommand();
     stopGit();
     stopPr();
+    stopPresenceStep();
     for (const stop of stopAgents) stop();
     stopProcess();
     stopPorts();

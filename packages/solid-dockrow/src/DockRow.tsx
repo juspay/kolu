@@ -39,23 +39,23 @@ import {
   SLEEPING_RECEDE_CLASS,
 } from "@kolu/solid-statepip/pipVariant";
 import type { TerminalId } from "@kolu/terminal-vocab/schema";
+import type { JSX } from "@solidjs/web";
 import type { PrInfo } from "anyforge/schemas";
-import { type Component, type JSX, Show } from "solid-js";
-import type { DockDragHandlers } from "./DockSection.tsx";
+import { type Component, Show } from "solid-js";
 import {
   DOCK_CARDS_SUBGRID_LEFT_RESTORE,
   DOCK_ROW_BRANCH_COL,
   DOCK_ROW_GAP,
   DOCK_ROW_GRID,
-  DOCK_ROW_SURFACE,
   DOCK_ROW_STRIPE_CLASS,
+  DOCK_ROW_SURFACE,
   type DockRowSurface,
 } from "./geometry.ts";
-import type { DockRowBucket, StatePipBind } from "./pipBind.ts";
 import { PrPip } from "./PrPip.tsx";
+import type { DockRowBucket, StatePipBind } from "./pipBind.ts";
 import { RecencyCell, type RowRecency } from "./RecencyCell.tsx";
-import { dockRowAttrs } from "./rowAttrs.ts";
 import { RowLabel } from "./RowLabel.tsx";
+import { dockRowAttrs } from "./rowAttrs.ts";
 import type { RowSubline } from "./rowSubline.ts";
 
 /** The DOM handles a consuming surface stamps on its rows, so its own e2e suite
@@ -131,16 +131,19 @@ export type DockRowProps = {
   /** A pointer-down trap. kolu's touch drawer stops propagation here so Corvu's
    *  drag-to-dismiss cannot claim the tap. */
   onPointerDown?: (event: PointerEvent) => void;
-  /** The row ROOT as a node for the consumer's drag library — solid-dnd's
-   *  `setNodeRef` (droppable target), same socket shape `DockSection` and
-   *  `DockCluster` carry. Solid calls a `ref` function with the element. */
+  /** The row ROOT as a node for the consumer's drag library — what it
+   *  measures as the draggable and the droppable, the same socket shape
+   *  `DockSection` and `DockCluster` carry. Solid calls a `ref` function with
+   *  the element. */
   ref?: (el: HTMLElement) => void;
-  /** The consumer's drag ACTIVATORS for the row's own grip (solid-dnd's
-   *  `dragActivators`, or any pointer-sensor's dict). Supplying it makes the
-   *  PACKAGE render the grip; omitting it renders no grip at all — a touch row
-   *  has no mouse drag, and a row whose terminal is not live has nothing to
-   *  re-home. */
-  handle?: DockDragHandlers;
+  /** A ref for the row's own drag GRIP, which the consumer's drag library binds
+   *  as the row's drag handle. Supplying it makes the PACKAGE render the grip;
+   *  omitting it renders no grip at all — a touch row has no mouse drag, and a
+   *  row whose terminal is not live has nothing to re-home. The grip sits
+   *  inside the cluster's draggable, so the library must let the innermost
+   *  handle claim the press (dnd-kit's sensors do: the first one to see the
+   *  pointerdown marks it, and outer draggables leave it alone). */
+  handle?: (el: HTMLElement) => void;
   /** The drop verdict the consumer's drag library is currently holding over
    *  this row: `over` (a valid re-home target) or `invalid` (drop would be
    *  refused). Stamps `data-drop`, which `dockrow.css` paints. */
@@ -153,28 +156,14 @@ function treeIndent(depth: number): string {
   return `${1.25 + (depth - 1) * 0.75}rem`;
 }
 
-/** The grip's listeners: every consumer handler FIRST stops the event from
- *  reaching the cluster's own activator on the wrapper around the row (a grip
- *  drag must never lift the whole branch cluster), then runs. */
-function gripHandlers(handle: DockDragHandlers): DockDragHandlers {
-  return Object.fromEntries(
-    Object.entries(handle).map(([key, fn]) => [
-      key,
-      (event: Event) => {
-        event.stopPropagation();
-        fn(event);
-      },
-    ]),
-  );
-}
-
 export const DockRow: Component<DockRowProps> = (props) => {
   const s = () => DOCK_ROW_SURFACE[props.surface];
   return (
     // biome-ignore lint/a11y/useSemanticElements: native button would nest invalid interactive HTML — see the module header
+    // biome-ignore lint/a11y/useFocusableInteractive: the row IS focusable — Solid 2's JSX types spell the attribute `tabindex` (lowercase, see `tabindex={0}` below), which this rule only recognises as React's `tabIndex`. Delete this line once the rule follows the JSX framework in use: biomejs/biome#13421.
     <div
       role="button"
-      tabIndex={0}
+      tabindex={0}
       ref={props.ref}
       data-testid={props.testIds?.row}
       // The shared row contract (`dockRowAttrs`) — wash hook, bucket, agent
@@ -204,11 +193,13 @@ export const DockRow: Component<DockRowProps> = (props) => {
           props.onSelect();
         }
       }}
-      class={`relative grid col-span-full items-center ${s().rowPad} ${DOCK_CARDS_SUBGRID_LEFT_RESTORE} ${s().rowGutter} ${DOCK_ROW_STRIPE_CLASS} text-left cursor-pointer transition-colors duration-150 ${s().rowFocus} ${s().rowPress} ${
+      class={[
+        `relative grid col-span-full items-center ${s().rowPad} ${DOCK_CARDS_SUBGRID_LEFT_RESTORE} ${s().rowGutter} ${DOCK_ROW_STRIPE_CLASS} text-left cursor-pointer transition-colors duration-150 ${s().rowFocus} ${s().rowPress}`,
         props.depth === undefined
           ? "w-full grid-cols-subgrid"
-          : `${DOCK_ROW_GRID} ${DOCK_ROW_GAP}`
-      }`}
+          : `${DOCK_ROW_GRID} ${DOCK_ROW_GAP}`,
+        { [SLEEPING_RECEDE_CLASS]: props.pip.sleeping },
+      ]}
       // A nested row indents by insetting its own tracks, and it CANNOT do that
       // as a subgrid item: a subgrid shares the parent's lines, so padding the
       // row slides only its first cell out from under the rest (measured —
@@ -230,7 +221,6 @@ export const DockRow: Component<DockRowProps> = (props) => {
           ? undefined
           : { "padding-left": `calc(0.75rem + ${treeIndent(props.depth)})` }
       }
-      classList={{ [SLEEPING_RECEDE_CLASS]: props.pip.sleeping }}
       title={props.title}
     >
       {/* The tree marker — a split's row sits directly under its parent in a
@@ -250,32 +240,37 @@ export const DockRow: Component<DockRowProps> = (props) => {
         )}
       </Show>
       {/* The drag grip — the package's own, rendered ONLY when the consumer
-       *  hands us activators. Absolutely positioned and (crucially) NOT a grid
+       *  hands us a handle ref. Absolutely positioned and (crucially) NOT a grid
        *  item: the row is `grid-cols-subgrid`, so an in-flow child would eat a
        *  track and shift the pip / label / recency columns. `<Show>` means
        *  there is no grip in the DOM at all without a handle — touch rows and
        *  rows whose terminal is not live have nothing to re-home. */}
       <Show when={props.handle}>
-        {(h) => (
-          // A native button, not a `role="button"` span: the grip IS clickable
-          // (a tap on it must not fall through to the row's own activation), and
-          // a real button is the element that can carry a click AND a label
-          // without the row root's div+role dance. `tabIndex={-1}` keeps it out
-          // of the tab order — a drag is a pointer gesture, and a focusable
-          // handle no keyboard can operate is worse than an honest mouse-only
-          // one. Nested in the row's `role="button"` div (never in a real
-          // button), so the HTML stays valid.
-          <button
-            type="button"
-            data-testid="dock-row-grip"
-            tabIndex={-1}
-            aria-label="Drag to nest this terminal"
-            class="dock-row-grip"
-            {...gripHandlers(h())}
-            // A grip tap is not a row activation — the click must not select.
-            onClick={(e) => e.stopPropagation()}
-          />
-        )}
+        {/* A native button, not a `role="button"` span: the grip IS clickable (a
+         *  tap on it must not fall through to the row's own activation), and a
+         *  real button is the element that can carry a click AND a label without
+         *  the row root's div+role dance. `tabindex={-1}` keeps it out of the tab
+         *  order — a drag is a pointer gesture, and a focusable handle no
+         *  keyboard can operate is worse than an honest mouse-only one. Nested in
+         *  the row's `role="button"` div (never in a real button), so the HTML
+         *  stays valid.
+         *
+         *  Plain children, not a `(handle) => …` narrowing callback: that body is
+         *  untracked (`untrack(…, "<Show>")`), so calling the accessor there to
+         *  hand the ref over is a strict read that never updates. These children
+         *  are evaluated inside `<Show>`'s own tracked memo, so the prop is read
+         *  THERE — handed to `ref` as the function it is, rather than read again
+         *  from inside a ref callback, which is not a tracking scope. */}
+        <button
+          type="button"
+          data-testid="dock-row-grip"
+          tabindex={-1}
+          aria-label="Drag to nest this terminal"
+          class="dock-row-grip"
+          ref={props.handle}
+          // A grip tap is not a row activation — the click must not select.
+          onClick={(e) => e.stopPropagation()}
+        />
       </Show>
       {/* Identity status indicator — one binder shared with title/list. */}
       <span class="row-span-2 flex self-center">
@@ -288,7 +283,11 @@ export const DockRow: Component<DockRowProps> = (props) => {
         // label is a directory, not a branch) — which is the dock's quiet
         // secondary ink, NOT an inherited default. Inheriting gave the nested
         // row the app's heaviest text and made it shout over its parent.
-        class={`col-start-2 ${s().textLabel} ${props.labelColor === undefined ? "text-fg-2" : ""}`}
+        class={[
+          "col-start-2",
+          s().textLabel,
+          { "text-fg-2": props.labelColor === undefined },
+        ]}
         color={props.labelColor}
       />
       {/* Recency — hidden while active; width reserved. On a blocked row it
@@ -318,16 +317,17 @@ export const DockRow: Component<DockRowProps> = (props) => {
           {(line) => (
             <span
               data-testid={
-                props.subline.fromAgent
+                props.subline.reported
                   ? props.testIds?.agentSubline
                   : props.testIds?.quietSubline
               }
               // The shared subline hook every row surface carries, so the
               // blocked-row colour rule is ONE selector instead of an
               // enumeration of test ids per surface — the same enumeration that
-              // silently left a row type out of the wash. Set only on the AGENT
-              // subline: a quiet foreground line does not speak needs-you.
-              data-dock-subline={props.subline.fromAgent ? "" : undefined}
+              // silently left a row type out of the wash. Set only on REPORTED
+              // words — an agent's or a program's line about itself: a quiet
+              // foreground line does not speak needs-you.
+              data-dock-subline={props.subline.reported ? "" : undefined}
               class={`font-mono ${s().textSubline} leading-snug text-fg-3 truncate min-w-0`}
               title={line()}
             >

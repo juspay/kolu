@@ -29,6 +29,11 @@ import type {
   TerminalInfo,
 } from "@kolu/padi-client/surface";
 import {
+  createSubmitScanner,
+  type ProgramStatusRecord,
+  type SubmitScanner,
+} from "@kolu/terminal-protocol";
+import {
   AuthoredActiveSchema,
   AuthoredParkedSchema,
   AuthoredSleepingSchema,
@@ -49,12 +54,20 @@ import type {
   TerminalState,
 } from "@kolu/terminal-vocab/schema";
 import { seedSnapshot, TerminalIdSchema } from "@kolu/terminal-vocab/schema";
-import { resumeFormFor } from "kolu-agents/vocab";
+import {
+  AGENT_SUBMIT_KEYS,
+  resumeFormFor,
+  willResume,
+} from "kolu-agents/vocab";
 import { Effect, Result, Schema, Stream } from "effect";
 import type { ForegroundSample, PtyHostClient, PtyHostListEntry } from "kaval";
 import type { SnapshotGrid } from "terminal-snapshot";
 import { abortableDelay } from "../abortableDelay.ts";
 import { trackRecentAgent, trackRecentRepo } from "../activity/activity.ts";
+import {
+  markAwaitingFirstRead,
+  markFirstRead,
+} from "../attention/fleetGate.ts";
 import type {
   EndpointGrid,
   PtySpawnOpts,
@@ -78,8 +91,8 @@ import {
 import { probeProfileInEffect } from "../agentDistro/inEffect.ts";
 import { agentLayerOfRecord, withAgentLayer } from "../agentDistro/layer.ts";
 import { buildTerminalSpawnInput, ptyHostClient } from "../ptyHost/index.ts";
+import type { Logger } from "pino";
 import { notifyDirty } from "../publisher.ts";
-import { unresumableAgentWatch } from "./unresumableAgent.ts";
 import {
   type ActiveTerminalProcess,
   claimActiveTerminal,
@@ -92,7 +105,6 @@ import {
   registerTerminal,
   type SleepingTerminalProcess,
   type TerminalProcess,
-  terminalNotFound,
   unregisterTerminal,
 } from "../terminal-registry.ts";
 import {
@@ -105,12 +117,10 @@ import {
   type FoldCtx,
   fold,
   restoreTargetEqual,
-  restoreTargetOf,
   seedRecencyBaseline,
   stepRecencyBaseline,
 } from "../terminalWorkspace/fold.ts";
 import {
-  type CommandRunSample,
   type SensorSignals,
   startSensors,
 } from "../terminalWorkspace/sensors.ts";
@@ -127,6 +137,54 @@ import {
   reattachingDeltas,
   releaseOnAbort,
 } from "./reattachingDeltas.ts";
+
+/** The loud half of a terminal that will not resume across a restart: a terminal
+ *  can hold a LIVE agent identity while kolu cannot render a resume form for it —
+ *  the agent's kind is not one this build knows, or its ref no longer passes the
+ *  agent's own shape gate — and its wake lands on a bare shell. Warns once per
+ *  agent episode; the raw mark is kept only as LOG CONTEXT (never parsed).
+ *
+ *  @internal Exported for the endpoint-level test (the emit loop is otherwise
+ *  private); the endpoint is the only production caller.
+ */
+export function unresumableAgentWatch(
+  id: TerminalId,
+  log: Pick<Logger, "warn">,
+): {
+  /** Remember the latest raw command line for the warning's context only. */
+  noteRawCommand(raw: string): void;
+  /** Check a freshly folded state; warns at most once per agent episode. */
+  check(state: TerminalState): void;
+} {
+  let lastRawCommand: string | undefined;
+  let warned = false;
+  return {
+    noteRawCommand(raw) {
+      lastRawCommand = raw;
+    },
+    check(state) {
+      if (state.snapshot.agent === null) {
+        warned = false;
+        return;
+      }
+      // `kind !== "exact"` first: a bare-shell target never pays for a render.
+      if (state.restoreTarget.kind !== "exact" || warned) return;
+      if (willResume(state.restoreTarget)) return;
+      warned = true;
+      log.warn(
+        {
+          terminal: id,
+          agent: state.snapshot.agent.kind,
+          reason: "no-resume-form",
+          // Why it refused: an unknown kind, or a ref that failed its shape gate.
+          resumeRef: state.snapshot.agent.sessionId,
+          lastRawCommand,
+        },
+        "agent detected but kolu cannot render a resume form for it — this terminal will not resume across restart",
+      );
+    },
+  };
+}
 
 // ── Decoders ────────────────────────────────────────────────────────────
 // `Schema.decodeUnknownSync` is the successor of zod's `.parse` — same fail-fast
@@ -215,10 +273,21 @@ export class PtyHostTerminalProxy implements TerminalHandle {
    *  facade from `../ptyHost/index.ts` (`makeForwardingClient`), which resolves
    *  the endpoint's live connection on every call. So a daemon recycle (B3) is
    *  invisible here without re-pointing anything, and the proxy never needs to
-   *  re-resolve per verb. */
+   *  re-resolve per verb.
+   *
+   *  `input` reads the ONE stream all input to the terminal passes (a browser's
+   *  keystrokes, `sendInput` from a CLI or an MCP driver, a wake's resume line)
+   *  for a SUBMIT: `submits` is fed every write, in order, as it is queued — the
+   *  stream it follows has no gaps, so a paste is never half-seen — and
+   *  `onSubmit` hears a submitting write once the pty-host has ACCEPTED it, so
+   *  a write that failed on the way never claims an agent was prompted. */
   constructor(
     private readonly id: TerminalId,
     private readonly client: PtyHostClient,
+    private readonly input: {
+      readonly submits: SubmitScanner;
+      readonly onSubmit: () => void;
+    },
   ) {
     this.ready = new Promise<void>((resolve, reject) => {
       this.resolveReady = resolve;
@@ -241,12 +310,16 @@ export class PtyHostTerminalProxy implements TerminalHandle {
   }
 
   write(data: string): void {
+    const submits = this.input.submits(data);
     void this.ready
       .then(() =>
         runEndpointEdge(
           this.client.surface.terminal.write({ id: this.id, data }),
         ),
       )
+      .then(() => {
+        if (submits) this.input.onSubmit();
+      })
       .catch((err) => log.error({ terminal: this.id, err }, "pty-host write"));
   }
 
@@ -293,7 +366,7 @@ export class PtyHostTerminalProxy implements TerminalHandle {
   async getScreenText(
     startLine?: number,
     endLine?: number,
-    tailLines?: number,
+    tailRows?: number,
   ): Promise<string> {
     await this.ready;
     // Translate the positional `TerminalHandle` contract into the wire's single
@@ -310,8 +383,8 @@ export class PtyHostTerminalProxy implements TerminalHandle {
     // the caller sent one bound, so spelling the missing half out would throw
     // before the call ever left padi.
     const extent =
-      tailLines !== undefined
-        ? ({ kind: "tail", lines: tailLines } as const)
+      tailRows !== undefined
+        ? ({ kind: "tail", lines: tailRows } as const)
         : startLine === undefined && endLine === undefined
           ? ({ kind: "full" } as const)
           : ({
@@ -388,9 +461,14 @@ export class PtyHostTerminalProxy implements TerminalHandle {
  *
  *  `foreground` is passed in — the handler HAS the capability to publish — precisely so
  *  the invariant is TESTABLE: a regression that "clears stale foreground on disconnect"
- *  would light up the pin in `bridgeStream.test.ts`. It is deliberately unused here. */
+ *  would light up the pin in `bridgeStream.test.ts`. It is deliberately unused here.
+ *
+ *  The tap is opened once and never re-opened, so the terminal's agent detectors
+ *  will get no sample from it: their first pass is "cannot tell", and it is said
+ *  here, so a redeploy's attention fold is not held closed by a terminal padi
+ *  cannot see (`fleetGate.ts`). A no-op for a terminal nobody waits on. */
 export function onForegroundTapError(
-  id: string,
+  id: TerminalId,
   foreground: Pick<SensorSignals["foreground"], "publish">,
   err: unknown,
 ): void {
@@ -399,6 +477,21 @@ export function onForegroundTapError(
     { err, terminal: id },
     "pty-host foreground tap failed — keeping last foreground sample (blind)",
   );
+  markFirstRead(id);
+}
+
+/** The PROGRAM STATUS tap's `onError` — a NON-abort failure means kaval's
+ *  records for this terminal no longer reach padi. The tap is opened once and
+ *  never re-opened, so the agent detectors keep the last records they had, and
+ *  one still waiting for its first frame would never say its first pass. That
+ *  is said here instead, loudly, so a redeploy's attention fold is not held
+ *  closed by a terminal whose reports padi cannot see (`fleetGate.ts`). */
+export function onProgramStatusTapError(id: TerminalId, err: unknown): void {
+  log.error(
+    { err, terminal: id },
+    "pty-host program status tap failed — agents keep the last records they had (blind)",
+  );
+  markFirstRead(id);
 }
 
 /**
@@ -522,26 +615,10 @@ export async function resubscribeStream<T>(opts: {
   }
 }
 
-/** The producer's optional screen reader (Claude's AskUserQuestion / ExitPlanMode
- *  screen-scrape promotion, #905) — reads the rendered screen tail through the
- *  pty-host handle. `getScreenText` waits on `ready`, so it's safe even if a poll
- *  tick races spawn. The handle is read off the live active entry (the producer
- *  runs only while active). Looks the entry up explicitly rather than asserting:
- *  a poll tick can race teardown/sleep, and a bare TypeError would be misread by
- *  the producer's `isNotFoundError` gate as an UNEXPECTED scrape failure — so throw
- *  the structured `terminalNotFound` to keep the race classified as benign. */
-function readScreenTextFor(id: TerminalId, tailLines: number): Promise<string> {
-  const entry = getActiveTerminal(id);
-  if (!entry) throw terminalNotFound(id);
-  return entry.handle.getScreenText(undefined, undefined, tailLines);
-}
-
 /** Did any AUTHORED fact the fold writes change — the memory fields the
- *  authored record stores (`lastActivityAt`, `promptedAt`, `lastAgentCommand`) plus the
- *  fold-derived `restoreTarget`? Compares the restore target BY VALUE
- *  (`restoreTargetEqual` over `restoreTargetOf`) rather than re-deriving the move
- *  from the target's raw inputs, so this fence can never desync from the projection
- *  it gates on — fold another input into `restoreTargetOf` and this stays correct.
+ *  authored record stores (`lastActivityAt`, `promptedAt`) plus the fold-derived
+ *  `restoreTarget`? The fold stores the target itself, so this compares it BY
+ *  VALUE and there is nothing to re-derive: one owner, one fence.
  *  The AUTHORED-publish fence: a pure agent-detail / foreground tick leaves all of
  *  these equal, so the `kolu.authored` collection is NOT re-published on the ~150 ms
  *  observation firehose — only `commitSnapshot` (the snapshots collection) sees
@@ -550,8 +627,7 @@ function authoredFactsEqual(a: TerminalState, b: TerminalState): boolean {
   return (
     a.memory.lastActivityAt === b.memory.lastActivityAt &&
     a.memory.promptedAt === b.memory.promptedAt &&
-    a.memory.lastAgentCommand === b.memory.lastAgentCommand &&
-    restoreTargetEqual(restoreTargetOf(a), restoreTargetOf(b))
+    restoreTargetEqual(a.restoreTarget, b.restoreTarget)
   );
 }
 
@@ -603,6 +679,16 @@ interface TerminalLifecycle {
    *  publish the PTY's current grid — the record's route, exactly as `ports`
    *  is the port sampler's. */
   grid: Channel<TerminalGrid>;
+  /** Where {@link LocalTerminalEndpoint.noteScreenSettled} reports that the
+   *  agent padi is waiting on in this terminal (`starting` / `prompted`) has
+   *  gone quiet — the host's quiet machinery's route into the agent detectors,
+   *  as `grid` is the resize path's. */
+  screenSettled: Channel<void>;
+  /** Where this terminal's proxy reports a write that SUBMITTED
+   *  ({@link LocalTerminalEndpoint.newProxy}) — the input-side twin of
+   *  `screenSettled`: padi carries every keystroke, so padi is what knows an
+   *  agent was handed a prompt. */
+  submitted: Channel<void>;
 }
 
 /** Best-effort `foreground` seed from a live `list` entry's `foregroundProcess`
@@ -759,11 +845,11 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
     // Likewise a resumed agent's first live turn, so its first-prompt tip stays gone.
     if (opts.initialMetadata?.promptedAt !== undefined)
       meta.promptedAt = opts.initialMetadata.promptedAt;
-    // Session restore threads the saved agent-resume facts through so the restore-time
-    // re-persist can't write `none` over a resuming agent before the fold re-derives
-    // them (the fold's `updateMemory` rewrites both live once the agent is re-observed).
-    if (opts.initialMetadata?.lastAgentCommand !== undefined)
-      meta.lastAgentCommand = opts.initialMetadata.lastAgentCommand;
+    // Session restore threads the saved agent-resume target through so the
+    // restore-time re-persist can't write `none` over a resuming agent before the
+    // fold re-derives it (the fold's `updateMemory` rewrites it live once the agent
+    // is re-observed). It carries the identity AND the flags — the whole thing a
+    // resume needs, all of it structured.
     if (opts.initialMetadata?.restoreTarget !== undefined)
       meta.restoreTarget = opts.initialMetadata.restoreTarget;
     if (opts.parentId) meta.parentId = opts.parentId;
@@ -785,12 +871,13 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
    *  the freshly-spawned PTY.
    *
    *  Captures the entry this active shadow OVERWRITES (`prior`) and threads it
-   *  into the spawn tail so a wake whose spawn/wiring fails can RESTORE the
-   *  sleeping record rather than drop it (F2): `wake` overwrites a sleeping
-   *  entry, and unconditionally unregistering on failure would erase the dormant
-   *  record the user can still wake (and the next autosave would persist that
-   *  loss). A fresh `spawnPty` overwrites nothing, so `prior` is undefined and
-   *  the unwind is a plain unregister as before. */
+   *  into the spawn tail so a spawn/wiring failure can RESTORE the dormant record
+   *  rather than drop it (F2): `wake` overwrites a sleeping entry and a session
+   *  restore overwrites a parked one, and unconditionally unregistering on failure
+   *  would erase the record the user can still wake or restore (and the next
+   *  autosave would persist that loss). Overwriting on the same slot is also what
+   *  keeps the id in padi's census through the flip. A fresh `spawnPty` overwrites
+   *  nothing, so `prior` is undefined and the unwind is a plain unregister. */
   private registerActiveAndSpawn(
     id: TerminalId,
     meta: AuthoredActiveTerminal,
@@ -799,7 +886,7 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
   ): { info: TerminalInfo; wired: Promise<boolean> } {
     const tlog = log.child({ terminal: id });
     const prior = getTerminal(id);
-    const proxy = new PtyHostTerminalProxy(id, ptyHostClient);
+    const proxy = this.newProxy(id);
     // The agent layer is decided HERE, once, for every spawn (fresh or wake), and
     // stamped on the record the spawn below reads its PATH from — so the tile's
     // chip and the terminal's PATH are one value. A woken terminal gets the
@@ -931,7 +1018,7 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
     liveEntry: PtyHostListEntry,
   ): void {
     const tlog = log.child({ terminal: id });
-    const proxy = new PtyHostTerminalProxy(id, ptyHostClient);
+    const proxy = this.newProxy(id);
     // Both halves ride ONE entry — snapshot is a required field
     // (`installSnapshotSensors` reads `getTerminal(id)!.snapshot` as `record.meta`).
     const entry: ActiveTerminalProcess = {
@@ -940,6 +1027,11 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
       snapshot,
       handle: proxy,
     };
+    // The survivor arrives with no agent on it (the sensors re-read it), so
+    // padi's attention fold must not take the frame this registration makes
+    // as a reading of it. Said BEFORE registering, which is what runs that
+    // fold; a no-op for a mid-session adoption (`fleetGate.ts`).
+    markAwaitingFirstRead(id);
     registerAndInstall(id, entry);
     // The PTY already exists on the survivor — release the handle's queued /
     // awaited verbs at the live pid with no spawn RPC (the sole structural
@@ -1061,7 +1153,7 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
 
   /** Async tail of `spawnPty`/`wake`: confirm the PTY spawned, then start the
    *  sensor set against its taps. On failure unwinds the shadow, restoring a
-   *  `prior` sleeping entry on a wake (F2). */
+   *  `prior` sleeping or parked entry (F2). */
   private async spawnAndWire(
     id: TerminalId,
     opts: PtySpawnOpts,
@@ -1118,7 +1210,7 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
     // the command-run tap catches the resumed invocation and the agent indicator
     // re-lights. The PTY buffers the bytes until the shell reaches its prompt
     // (the same type-ahead a fast typist relies on), so there's no readiness
-    // race — only set on wake (`resumeAgentCommand` output), never an ordinary spawn.
+    // race — only set on wake (`resumeFormFor` output), never an ordinary spawn.
     if (opts.resumeCommand) proxy.write(`${opts.resumeCommand}\r`);
     this.recordProfileInEffect(id, entry, res);
     tlog.info({ pid: res.pid, total: listTerminals().length }, "created");
@@ -1131,22 +1223,23 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
    *  `beginSleep` / re-spawn that raced in mid-spawn replaced it with a different
    *  entry under the same id, and that newer entry is authoritative — clobbering
    *  it here would re-introduce the F1/F2 loss (drop the sleeping flip, or evict
-   *  a fresh re-spawn). When we DO still own the slot, RESTORE a `prior` sleeping
-   *  record (F2: a failed WAKE must leave the dormant terminal the user can still
-   *  wake, not erase it); otherwise (a fresh `spawnPty`, `prior` undefined or
-   *  active) drop the shadow. Idempotent. */
+   *  a fresh re-spawn). When we DO still own the slot, RESTORE a `prior` dormant
+   *  record — sleeping (F2: a failed WAKE must leave the dormant terminal the user
+   *  can still wake, not erase it) or parked (a failed RESTORE must leave the
+   *  restore offered, under an id that never left the census); otherwise (a fresh
+   *  `spawnPty`, `prior` undefined or active) drop the shadow. Idempotent. */
   private unwindSpawnShadow(
     id: TerminalId,
     entry: ActiveTerminalProcess,
     prior: TerminalProcess | undefined,
   ): void {
     if (getTerminal(id) !== entry) return;
-    if (prior?.meta.state === "sleeping") {
-      // Restoring a sleeping record: re-register `prior` WHOLE via
+    if (prior?.meta.state === "sleeping" || prior?.meta.state === "parked") {
+      // Restoring a dormant record: re-register `prior` WHOLE via
       // `registerAndInstall` — its snapshot rides as a field on the entry, so the
       // dormant value comes back with it (the tile recomposes cwd/branch off the
-      // persisted half; the live half is dead data while sleeping) and is re-fanned
-      // to the collection so subscribers see the restored dormant value (the wake
+      // persisted half; the live half is dead data while dormant) and is re-fanned
+      // to the collection so subscribers see the restored dormant value (the spawn
       // had fanned out the active one). Do NOT drop it.
       registerAndInstall(id, prior);
       publishTerminalState(id);
@@ -1160,8 +1253,8 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
   /** Recover from "the PTY exists on the daemon but sensor wiring failed":
    *  log the wiring error under `reason`, tear down any partial sensors, kill
    *  the orphaned PTY (a kill failure is logged, not thrown — there's nothing
-   *  left to do), and unwind the sync shadow (restoring a `prior` sleeping
-   *  record on a failed wake — F2). Extracted as the one reap policy so B3.3's
+   *  left to do), and unwind the sync shadow (restoring a `prior` sleeping or
+   *  parked record — F2). Extracted as the one reap policy so B3.3's
    *  survivor-adoption path can share it — one place to change how a half-wired
    *  PTY is reaped; `reason` distinguishes the call site. */
   private killHalfWiredPty(
@@ -1191,8 +1284,9 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
    *  observation + memory and folds each emitted observation: the five snapshot
    *  fields are last-write-wins; `lastActivityAt` is stamped from a LIVE agent
    *  observation with kolu's clock — an identity change always, a same-identity
-   *  output tick throttled; `lastAgentCommand` + the derived `restoreTarget`
-   *  are kolu's to remember. It commits the snapshot half to the `snapshot`
+   *  output tick throttled; the live agent's allowlisted argv (persisted as the
+   *  derived `restoreTarget`) is kolu's to remember. It commits the snapshot half
+   *  to the `snapshot`
    *  collection, the memory half + the `restoreTarget` to `kolu.authored`, and arms
    *  the session autosave — each effect arm gated by ITS OWN delta so the ~150 ms
    *  agent-detail / foreground firehose reaches NONE of disk, the authored
@@ -1222,7 +1316,8 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
     const signals: SensorSignals = {
       cwd: inMemoryChannel<string>(),
       title: inMemoryChannel<string>(),
-      commandRun: inMemoryChannel<CommandRunSample>(),
+      commandRun: inMemoryChannel<string>(),
+      programStatus: inMemoryChannel<readonly ProgramStatusRecord[]>(),
       foreground: inMemoryChannel<ForegroundSample>(),
       // Fed by the host-wide port sampler (below), not by a pty-host tap.
       ports: inMemoryChannel<TerminalPorts>(),
@@ -1230,6 +1325,12 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
       // not by a pty-host tap — padi performs every resize, so padi is the only
       // thing that knows one happened.
       grid: inMemoryChannel<TerminalGrid>(),
+      // Fed by padi's effective-finish quiet machinery (`noteScreenSettled`),
+      // which owns the kaval output-edge window — the producer has no byte feed.
+      screenSettled: inMemoryChannel<void>(),
+      // Fed by the terminal's own proxy (`newProxy`): the producer sees no
+      // input, and padi forwards all of it.
+      submitted: inMemoryChannel<void>(),
     };
     // Arm the host-wide port sampler (once per process). Its first pass can only
     // run after this synchronous function returns — by then the lifecycle
@@ -1245,8 +1346,10 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
       memory: {
         lastActivityAt: seedEntry.meta.lastActivityAt,
         promptedAt: seedEntry.meta.promptedAt,
-        lastAgentCommand: seedEntry.meta.lastAgentCommand,
       },
+      // The durable target seeds the fold so an authored-fact change before the
+      // agent is re-observed cannot transiently rewrite the persisted target.
+      restoreTarget: seedEntry.meta.restoreTarget ?? { kind: "none" },
     };
 
     // Recency frame phase, decided BY VALUE against the agent identity the producer
@@ -1277,15 +1380,38 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
       const ctx: FoldCtx = { live: step.live, at: Date.now(), runStartedAt };
       current = fold(current, o, ctx);
       // Cross-terminal MRUs (kolu's, fold-side) track the OBSERVATION itself — a git
-      // context seen, a (non-replayed) agent command run — NOT the fold delta, so they
-      // run BEFORE the no-op early-return below. Re-launching the SAME agent command
-      // dedups in the fold (`lastAgentCommand` is unchanged → `current === before`) but
-      // is still a fresh launch that must refresh the recent-agents MRU `lastSeen`;
-      // gating it on the fold delta would drop that bump — the old command sensor fired
-      // `trackRecentAgent` on every non-replayed mark, independent of the memory write.
+      // context seen, a live agent detected — NOT the fold delta, so they run BEFORE
+      // the no-op early-return below. The recent-agents row is recorded from
+      // STRUCTURED facts: the agent kind plus the live process's allowlisted argv.
+      // The gate is the DERIVED TARGET moving — identity OR flags — not the
+      // identity edge alone: a first observation whose argv could not be read
+      // writes a flagless row, and the corrected flags must reach the MRU too or
+      // the palette types a flagless line. State/summary ticks leave the target
+      // equal, so they still never reorder the list.
       if (o.kind === "git" && o.git.kind === "repo")
         trackRecentRepo(o.git.info.mainRepoRoot, o.git.info.repoName);
-      if (o.kind === "commandRun" && !o.replayed) trackRecentAgent(o.command);
+      if (
+        o.kind === "agent" &&
+        o.agent !== "unknown" &&
+        o.agent.value !== null &&
+        !restoreTargetEqual(before.restoreTarget, current.restoreTarget)
+      ) {
+        const prev = before.restoreTarget;
+        const next = current.restoreTarget;
+        // This launch wrote a flagless placeholder iff the target was `exact`,
+        // still names the SAME conversation, and its flags were empty. Only then
+        // may the richer row supersede that placeholder — a bare `claude` the
+        // user ran deliberately is a different launch and stays.
+        const replacePlaceholder =
+          prev.kind === "exact" &&
+          next.kind === "exact" &&
+          prev.agent.sessionId === next.agent.sessionId &&
+          prev.argv.length === 0 &&
+          next.argv.length > 0;
+        trackRecentAgent(o.agent.value.info.kind, o.agent.value.argv, {
+          replacePlaceholder,
+        });
+      }
       if (current === before) return; // `unknown`/dedup no-op — nothing else to commit
       unresumable.check(current);
       // Three effect arms, each gated by ITS OWN delta — no firehose on any:
@@ -1298,11 +1424,11 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
       if (current.snapshot !== before.snapshot)
         commitSnapshot(id, current.snapshot);
       // Evaluate the authored-fact delta ONCE and feed it to the disk fence (a strict
-      // superset), so the firehose path doesn't recompute `authoredFactsEqual` —
-      // and its `restoreTargetOf` allocations — a second time inside it.
+      // superset), so the firehose path doesn't recompute `authoredFactsEqual` a
+      // second time inside it.
       const authoredEqual = authoredFactsEqual(before, current);
       if (!authoredEqual)
-        updateMemory(id, current.memory, restoreTargetOf(current));
+        updateMemory(id, current.memory, current.restoreTarget);
       if (!restoreRelevantEqual(before, current, authoredEqual)) notifyDirty();
     };
 
@@ -1319,21 +1445,25 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
       ptyHostClient.surface.commandRun.get({ id }),
       signal,
       (msg) => {
-        // The OSC 633 command mark: a command that just started is the one most
-        // likely to bind a port. The 5 s baseline is what reports it.
-        unresumable.noteRawCommand(msg.command);
-        signals.commandRun.publish({
-          command: msg.command,
-          replayed: msg.replayed,
-          // The wire field is OPTIONAL for forward-compat (an additive frame field,
-          // no contract bump). A survivor kaval predating it emits no `shellJoin`
-          // AND no command-rooted seed (lock 1 ships with the field), so its
-          // commands are all raw — `false` is correct, never a revived defect. The
-          // skew default lives ONLY here at the wire boundary; the internal sample
-          // carries a definite dialect from this point on.
-          shellJoin: msg.shellJoin ?? false,
-        });
+        // The OSC 633 command mark is a SENSOR only: it re-samples the foreground
+        // and feeds the shim hint (`agentNameHint`). Its text is logged as context
+        // for an unresumable agent and never becomes a command.
+        unresumable.noteRawCommand(msg);
+        signals.commandRun.publish(msg);
       },
+    );
+    // The terminal's Program Status records (OSC 7501), the whole set per
+    // frame. A SENSOR: an adapter's pure `programStatus.apply` reads it, to
+    // change the state a tile shows, and the program sensor reads it for a
+    // program that is not an agent. A detector whose adapter reads it says
+    // its first pass only once it holds the first frame, so a tap that fails is
+    // said loudly here and the terminal is marked read, as the foreground
+    // tap's failure does: never held unread for good.
+    void bridgeStream(
+      ptyHostClient.surface.programStatus.get({ id }),
+      signal,
+      (records) => signals.programStatus.publish(records),
+      (err) => onProgramStatusTapError(id, err),
     );
     void bridgeStream(
       ptyHostClient.surface.foreground.get({ id }),
@@ -1352,8 +1482,8 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
         cwd,
         commandRooted,
         signals,
-        readScreenText: (tailLines) => readScreenTextFor(id, tailLines),
         log,
+        onAgentsRead: () => markFirstRead(id),
       },
       emit,
     );
@@ -1391,6 +1521,8 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
       rootPid: pid,
       ports: signals.ports,
       grid: signals.grid,
+      screenSettled: signals.screenSettled,
+      submitted: signals.submitted,
     });
   }
 
@@ -1598,10 +1730,9 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
     | undefined {
     const entry = getTerminal(id);
     if (!entry || entry.meta.state !== "sleeping") return undefined;
-    // The resume FORM switches on the authored `restoreTarget`: `exact` resumes the
-    // EXACT conversation that was live at sleep by id (juspay/kolu#1495);
-    // `legacyMostRecent` (migrated pre-1.29 records) the most-recent marker (claude
-    // `-c`, codex `resume --last`, opencode `--continue`); `none` / absent / a
+    // The resume FORM is rendered from the authored `restoreTarget`: an `exact`
+    // target resumes the EXACT conversation that was live (session identity +
+    // the process's allowlisted flags, juspay/kolu#1495); `none` / absent / a
     // non-resumable agent → null, a bare shell (juspay/kolu#1492).
     const resumeCommand = opts.resume
       ? resumeFormFor(entry.meta.restoreTarget)
@@ -1690,7 +1821,7 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
       return now?.meta.state === "active"
         ? {
             info: now.info,
-            resumed: resumeFormFor(slept.meta.restoreTarget) !== null,
+            resumed: willResume(slept.meta.restoreTarget),
           }
         : undefined;
     // The ONE decision of whether the conversation comes back: while agents
@@ -1732,23 +1863,21 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
   }
 
   /** Discard a PARKED terminal: drop the parked record + its snapshot. The PTY
-   *  died with the host at reboot, so there is nothing to kill. The consume half of
-   *  the parked→active flip: `restoreSession` re-spawns a FRESH active terminal
-   *  (new id) and drops the old parked record here, so a concurrent restore finds
-   *  no parked entry and no-ops (the idempotency token). Returns false when `id`
-   *  is not parked. */
+   *  died with the host at reboot, so there is nothing to kill. Only for a parked
+   *  row nothing will restore — an import that does not name it, or a forfeit.
+   *  A restore never comes here: it flips the parked entry to active in place,
+   *  so the id stays in the census. Returns false when `id` is not parked. */
   discardParked(id: TerminalId): boolean {
     return this.discardHandleless(id, "parked");
   }
 
-  /** FORFEIT every remaining parked record — the "create instead of restore" path.
-   *  padi's boot reconcile parks each reboot-killed active terminal so the restore
-   *  card can bring it back; if the user creates a FRESH terminal instead, the
-   *  restore is forfeited, so those parked entries must be dropped rather than left
-   *  lingering invisibly forever (they never render as tiles, so nothing else would
-   *  ever reap them). Distinct from `session.restore`, which CONSUMES each parked
-   *  entry via the parked→active flip (`discardParked` per record) — this is the
-   *  all-at-once forfeit a plain `lifecycle.create` triggers. */
+  /** FORFEIT every remaining parked record — the "start fresh instead of restore"
+   *  path. padi's boot reconcile parks each reboot-killed active terminal so the
+   *  restore card can bring it back; if the user forfeits the restore instead,
+   *  those parked entries must be dropped rather than left lingering invisibly
+   *  forever (they never render as tiles, so nothing else would ever reap them).
+   *  Distinct from `session.restore`, which flips each parked entry to active in
+   *  place. */
   discardAllParked(): void {
     for (const id of parkedTerminalIds()) this.discardParked(id);
   }
@@ -1823,6 +1952,30 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
     this.lifecycles.get(id)?.grid.publish(grid);
   }
 
+  /** See {@link TerminalEndpoint.noteScreenSettled}. Straight into the
+   *  terminal's own `screenSettled` channel, so the move to `fresh` reaches the
+   *  record through the agent detector's own emit — the producer owns the
+   *  agent mirror, and a second writer would desync its dedup. */
+  noteScreenSettled(id: TerminalId): void {
+    this.lifecycles.get(id)?.screenSettled.publish();
+  }
+
+  /** The terminal's input proxy, reading its own write stream for a SUBMIT
+   *  with the registry's submit keys (`AGENT_SUBMIT_KEYS` — each agent's own
+   *  say recipe, so an agent whose submit key changes moves this reading with
+   *  it). A delivered submit goes to the terminal's `submitted` channel, so a
+   *  present agent moves to `prompted` through the agent detectors' own emit,
+   *  the road the settle takes. A submit delivered before the sensors are
+   *  installed (a spawn's resume line) has no lifecycle to tell and no presence
+   *  it could move — but the scanner has still read it, so the stream it
+   *  follows has no gap. */
+  private newProxy(id: TerminalId): PtyHostTerminalProxy {
+    return new PtyHostTerminalProxy(id, ptyHostClient, {
+      submits: createSubmitScanner(AGENT_SUBMIT_KEYS),
+      onSubmit: () => this.lifecycles.get(id)?.submitted.publish(),
+    });
+  }
+
   async attach(
     id: TerminalId,
     signal: AbortSignal | undefined,
@@ -1883,7 +2036,12 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
         // OMIT `reflowEpoch` rather than spelling `undefined`: "this attachment
         // reports no reflow generation" is an ABSENT key, and an explicit
         // `undefined` is the one spelling nothing downstream can honestly carry.
-        if (signal?.aborted) return { snapshot: "", topLine: 0, iter };
+        // `grid: null` is the stronger statement the same path has to make now:
+        // this attachment describes NO SCREEN, so no snapshot frame may be built
+        // from it (`TerminalAttachment.grid`). A grid invented here would tell a
+        // consumer to resize to a size nothing was ever serialized at.
+        if (signal?.aborted)
+          return { snapshot: "", topLine: 0, grid: null, iter };
         throw new Error(
           `attach(${id}): stream ended before its mandatory snapshot frame`,
         );
@@ -1897,10 +2055,10 @@ class LocalTerminalEndpoint implements TerminalEndpoint {
       // current grid (last-attach-wins), and kaval answers with the grid it
       // actually serialized at. Publish it here rather than at the call site so
       // EVERY open is covered — the initial attach and each overflow re-attach
-      // — and so the other attached clients, who cannot see this resize in
-      // their byte stream, observe it on the record. Absent from an older
-      // kaval, and absent is honest: nothing here can invent the grid.
-      if (first.value.grid) this.noteGrid(id, first.value.grid);
+      // — and so the other attached clients, who cannot see this resize on
+      // their OWN record, observe it there. Required since kaval contract 9.0,
+      // so there is no absent case left to be honest about.
+      this.noteGrid(id, first.value.grid);
       return {
         snapshot: first.value.data,
         topLine: first.value.topLine,
@@ -2041,15 +2199,15 @@ export function discardLocalSleeping(id: TerminalId): DiscardOutcome {
   return "discarded";
 }
 
-/** Discard a parked terminal's record — the consume half of the parked→active
- *  flip (`restoreSession`). No PTY to kill (it died at reboot). */
+/** Discard one parked terminal's record — a parked row an imported session does
+ *  not name (`importSession`). No PTY to kill (it died at reboot). */
 export function discardLocalParked(id: TerminalId): boolean {
   return localEndpointImpl.discardParked(id);
 }
 
-/** Forfeit EVERY remaining parked record — the "create a fresh terminal instead
- *  of restoring" path (`lifecycle.create`). Drops the lingering restore-card rows
- *  padi's boot reconcile parked; a no-op when none are parked. */
+/** Forfeit EVERY remaining parked record — the "start fresh instead of restoring"
+ *  path (`session.forfeit`). Drops the lingering restore-card rows padi's boot
+ *  reconcile parked; a no-op when none are parked. */
 export function discardAllLocalParked(): void {
   localEndpointImpl.discardAllParked();
 }
@@ -2065,7 +2223,9 @@ export function discardAllLocalParked(): void {
  *  corrupt entry — a base truncated by a crash mid-write, hand-edited, or left by an
  *  older build — can't break the load for every other terminal (the
  *  `persisted-schema-stays-tolerant` policy). Idempotent: re-seeding a present id is
- *  a no-op.
+ *  a no-op — except that a PARKED entry is replaced in place by a seed of the other
+ *  arm (an imported session naming a parked id as sleeping), keeping its registry
+ *  slot and so its place in padi's census.
  *
  *  Publishes ONLY the wire (via `registerAndInstall` → padi's `terminals`
  *  collection, whose keys stream is the client's list), NEVER the autosave dirty:
@@ -2075,21 +2235,21 @@ export function discardAllLocalParked(): void {
  *  them). Persistence is the caller's job.
  *
  *  The arms differ only in the schema they validate against and the authored entry
- *  they build (passed as `recordSchema` / `toEntry`); `label` names the arm in the
- *  drop warning. */
+ *  they build (passed as `recordSchema` / `toEntry`); `arm` names the arm being
+ *  seeded, in the drop warning and the parked-replacement rule. */
 function seedHandlelessTerminal<Saved extends { id: string }>(
   record: Saved,
   {
     recordSchema,
     toEntry,
-    label,
+    arm,
   }: {
     recordSchema: WireSchema<Saved>;
     toEntry: (
       parsed: Saved,
       base: { info: TerminalInfo; snapshot: TerminalSnapshot },
     ) => TerminalProcess;
-    label: string;
+    arm: "sleeping" | "parked";
   },
 ): boolean {
   // The tolerant read boundary: `decodeUnknownResult` is the Effect successor of
@@ -2101,12 +2261,14 @@ function seedHandlelessTerminal<Saved extends { id: string }>(
   if (Result.isFailure(idParsed) || Result.isFailure(recordParsed)) {
     log.warn(
       { id: record.id },
-      `dropping malformed record while seeding ${label} terminal`,
+      `dropping malformed record while seeding ${arm} terminal`,
     );
     return false;
   }
   const id = idParsed.success;
-  if (getTerminal(id)) return false;
+  const present = getTerminal(id);
+  if (present && (present.meta.state !== "parked" || arm === "parked"))
+    return false;
   const parsed = recordParsed.success;
   // Seed the OBSERVATION from the saved restore-relevant projection (cwd / git / pr),
   // live agent + foreground reset — the client's join recomposes the dormant tile's
@@ -2140,7 +2302,7 @@ export function seedSleepingTerminal(record: SavedSleepingTerminal): boolean {
       ...base,
       meta: decodeAuthoredSleeping(parsed),
     }),
-    label: "sleeping",
+    arm: "sleeping",
   });
 }
 
@@ -2167,7 +2329,7 @@ export function seedParkedTerminal(record: SavedActiveTerminal): boolean {
         parkedAt: Date.now(),
       }),
     }),
-    label: "parked",
+    arm: "parked",
   });
 }
 

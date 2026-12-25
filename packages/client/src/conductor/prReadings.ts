@@ -1,0 +1,152 @@
+/** WHAT A CARD SAYS ABOUT A WORK'S PULL REQUEST — its checks (the live count
+ *  while the work's own PR reading carries one, else the last result the
+ *  timeline kept), whether GitHub would merge it and why not, and the Pull
+ *  request section those make. One thing, apart from the rest of the card's
+ *  words: it moves when the forge's vocabulary does (a new merge state, a new
+ *  check outcome), not when the card's layout does. */
+
+import { Option } from "effect";
+import {
+  type CheckKind,
+  type MergeBlock,
+  type MergeState,
+  isOpenDraft,
+  prOf,
+  type Work,
+} from "kolu-work";
+import type { WorkPr } from "./workPr";
+
+/** A PR's checks, counted — the one LIVE fact the column mixes into a stored
+ *  record. It arrives from the work's own PR reading (`./workPr.ts`), never
+ *  from the timeline: the timeline says checks are running, and how many of
+ *  them have landed is only true for the instant it is read. */
+export interface ChecksTally {
+  readonly pass: number;
+  readonly pending: number;
+  readonly fail: number;
+  readonly total: number;
+}
+
+export function checksTally(
+  pr: Option.Option<WorkPr>,
+): Option.Option<ChecksTally> {
+  return Option.flatMap(pr, (one) => {
+    if (one.checkRuns.length === 0) return Option.none<ChecksTally>();
+    const tally = { pass: 0, pending: 0, fail: 0 };
+    for (const run of one.checkRuns) tally[run.outcome] += 1;
+    return Option.some({ ...tally, total: one.checkRuns.length });
+  });
+}
+
+/** WHY GITHUB WILL NOT MERGE A PR, said plainly. */
+const BLOCK_WORDS: Record<MergeBlock, string> = {
+  blocked: "the branch's rules still want something, such as a required check",
+  review: "a review is required",
+  behind: "the branch is behind its base",
+  conflicts: "it conflicts with its base",
+  draft: "it is a draft",
+};
+
+/** A merge answer, or none recorded for the PR's current commit. */
+type MergeKnown = MergeState | { readonly kind: "unknown" };
+
+/** WHETHER GITHUB WOULD MERGE IT, in one phrase — a timeline row, and the
+ *  Pull request section's last line. */
+export function mergeWords(merge: MergeKnown): string {
+  switch (merge.kind) {
+    case "can":
+      return "GitHub can merge it";
+    case "cannot":
+      return `GitHub cannot merge it yet · ${BLOCK_WORDS[merge.why]}`;
+    case "unsettled":
+      return "GitHub is still working out whether it can merge it";
+    case "unknown":
+      return "GitHub has not said whether it can merge it";
+    default:
+      return merge satisfies never;
+  }
+}
+
+/** THE SAME ANSWER AS ONE WORD — `can`, a reason it cannot (`review`,
+ *  `behind`, …), `unsettled` or `unknown` — what a face carries as data, so
+ *  nothing reading it has to parse the sentence. */
+export const mergeReason = (merge: MergeKnown): string =>
+  merge.kind === "cannot" ? merge.why : merge.kind;
+
+/** THE PULL REQUEST SECTION of a card: the PR and how it stands, the last
+ *  check result the timeline recorded, and — while it is open — whether GitHub
+ *  would merge it.
+ *
+ *  The LIVE tally is not here: while the work's own PR reading carries one,
+ *  the Work section above says it (with odu's lanes beside it). The recorded
+ *  result, with the gates that were red, is said only while there is no live
+ *  one — it is all a finished work, or one with nothing running, still knows.
+ */
+export interface PrSection {
+  readonly number: number;
+  readonly state: "open" | "merged" | "closed";
+  /** Whether it is open and a draft — still being built, not up for review.
+   *  False for a PR whose word kolu never recorded: it claims nothing. */
+  readonly draft: boolean;
+  /** The last recorded check result, or none while the live tally speaks. */
+  readonly checks: Option.Option<string>;
+  /** The gates the last recorded check reading named red — none while the
+   *  live tally speaks, or when nothing failed. Drawn as {@link failingLine}
+   *  until the whole list is asked for. */
+  readonly failing: ReadonlyArray<string>;
+  readonly merge: Option.Option<{
+    readonly words: string;
+    readonly reason: string;
+  }>;
+}
+
+const RECORDED_CHECKS: Record<CheckKind, string> = {
+  "checks-running": "CI running when last read",
+  "checks-passed": "Checks passed",
+  "checks-failed": "Checks failed",
+};
+
+/** How many red gates the one line names before it counts the rest. */
+const FAILING_NAMED = 2;
+
+/** THE RED GATES IN ONE LINE: how many, the first few by name, and a count
+ *  of the rest — `7 failing: ci::nix, ci::unit, +5`. */
+export const failingLine = (names: ReadonlyArray<string>): string => {
+  const rest = names.length - FAILING_NAMED;
+  return `${names.length} failing: ${names.slice(0, FAILING_NAMED).join(", ")}${
+    rest > 0 ? `, +${rest}` : ""
+  }`;
+};
+
+export function prSection(
+  work: Work,
+  live: Option.Option<ChecksTally>,
+): Option.Option<PrSection> {
+  return Option.map(prOf(work), (pr) => {
+    const last = Option.isSome(live) ? Option.none() : pr.lastCheck;
+    return {
+      number: pr.number,
+      state: pr.state,
+      draft: isOpenDraft(pr),
+      checks: Option.isSome(live)
+        ? Option.none()
+        : Option.some(
+            Option.match(last, {
+              onNone: () => "No checks reported",
+              onSome: (one) => RECORDED_CHECKS[one.kind],
+            }),
+          ),
+      failing: Option.match(last, {
+        onNone: () => [],
+        onSome: (one) => one.failing,
+      }),
+      merge:
+        pr.state !== "open"
+          ? Option.none()
+          : Option.some({
+              words: mergeWords(pr.merge),
+              reason: mergeReason(pr.merge),
+            }),
+    };
+  });
+}
