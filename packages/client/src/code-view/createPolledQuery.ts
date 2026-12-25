@@ -134,12 +134,16 @@ export interface PolledQueryConfig<Input, PulseInput, Pulse, Result> {
   query: (input: Input) => Effect.Effect<Result, unknown>;
   /** Surface query (and pulse) failures — matches `.use(..., { onError })`. */
   onError?: (err: Error) => void;
-  /** Classify an error as a BENIGN TRANSIENT to swallow (no `error()`, no
-   *  `onError`, value left as-is), like the reconnect-window swallow. The old
-   *  koluSurface value stream simply stopped yielding when the viewed file was
-   *  deleted mid-poll — it never surfaced an error; `BrowseFileDispatcher` passes
-   *  a file-gone predicate here so a delete-while-viewing keeps the last content
-   *  until the selection changes, instead of flashing an ENOENT panel. */
+  /** Classify an error as a BENIGN TRANSIENT to swallow while a value answers
+   *  the key the read was issued under (no `error()`, no `onError`, value left
+   *  as-is), like the reconnect-window swallow. With no value to keep, the
+   *  error surfaces like any other: swallowed, it would leave the key `pending`
+   *  forever — the endless "Loading…" of a file gone before its first read
+   *  (#1668). The old koluSurface value stream simply stopped yielding when the
+   *  viewed file was deleted mid-poll — it never surfaced an error;
+   *  `codeQueries`' browse file-content read passes a file-gone predicate here
+   *  so a delete-while-viewing keeps the last content until the selection
+   *  changes, instead of flashing an ENOENT panel. */
   swallowError?: (err: Error) => boolean;
   /** Whether this query is the SHOWN one — its polling gate. Defaults to always-on
    *  (`() => true`), the standalone behavior. While `false` the query PAUSES: the pulse
@@ -251,8 +255,11 @@ export function createPolledQuery<Input, PulseInput, Pulse, Result>(
     // pulse re-fires `{seq:0}`, so a genuine persistent failure re-surfaces on
     // the next LIVE read — swallow here to keep a spurious flash off reconnect.
     if (!live()) return;
-    // Caller-classified benign transient (e.g. the viewed file was deleted).
-    if (swallowError?.(err)) return;
+    // Caller-classified benign transient (e.g. the viewed file was deleted) —
+    // benign only while a value answers this key, so there is something to
+    // keep. Before the key's first landing a swallow would answer nothing and
+    // leave it `pending` for good.
+    if (answer()?.key === key && swallowError?.(err)) return;
     setErrored({ key, error: err });
     setSettledKey(key);
   }
