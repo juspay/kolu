@@ -132,7 +132,7 @@ import ChangeHighlights from "../../components/ChangeHighlights.astro";
 
 ### [The Code Tab](/code-tab)
 
-- <Change kind="fixed" title="A file that's already gone shows why, not 'Loading…' forever" pr={2319}>Opening a file in the [Code tab](/code-tab) that was deleted before its contents arrived left the viewer on **Loading…** for good. It now shows the error, the same as any other file that can't be read. A file deleted while you're already viewing it still keeps its last contents on screen.</Change>
+- <Change kind="fixed" title="A file that's already gone shows why, not 'Loading…' forever" pr={2319}>Opening a file in the [Code tab](/code-tab) that was already gone from disk, such as a tracked file you deleted but have not committed (the tree still lists it), left the viewer on **Loading…** for good. It now shows the error, the same as any other file that can't be read. A file deleted while you're already viewing it still keeps its last contents on screen.</Change>
 
 - <Change kind="changed" title="A file that is not text says so instead of showing garbage" pr={2401}>A font, an archive or any other file the [Code tab](/code-tab#markdown-and-artifacts) has no viewer for used to open as code: its bytes decoded as text, a screen of replacement characters. A file whose content holds a NUL byte (git's own test for "binary") now shows **No preview available for this file type**, the line the viewer already showed for other binaries. The same viewer reads a work's files in the Conductor's reader, so a font inside a planner's mockup says it too.</Change>
 
