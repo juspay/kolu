@@ -4,8 +4,9 @@
  *  the worst place to read it is a box in the corner of a card. So a file row
  *  opens HERE: about two thirds of the Conductor's screen, with the
  *  conversation beside it (`ConductorPane.tsx` owns that frame), the questions
- *  about the work pinned above the document, and the chrome its owner gives
- *  it ("← Work", fill, pop out) in the header.
+ *  about the work pinned above the document — never more than half the
+ *  reader's height, so the document always has room to be read — and the
+ *  chrome its owner gives it ("← Work", fill, pop out) in the header.
  *
  *  ONE VIEWER, NOT A SECOND ONE. The document is drawn by
  *  `BrowseFileDispatcher` — kolu's markdown, its images, its HTML sandbox and
@@ -300,28 +301,37 @@ const WorkReader: Component<{
         {/* THE QUESTIONS, PINNED ABOVE THE DOCUMENT — their buttons, and the
         count of comments that will go with the answer. The same asks as on
         the card and in the chat: this is where they are answered by whoever
-        is reading the thing they are about. */}
+        is reading the thing they are about.
+
+        AT MOST HALF THE READER, with their own scroll past that. The document
+        below takes what is left, so a form taller than the whole reader still
+        leaves the file it asks about half the height to be read in. */}
         <Show when={record()}>
           {(one) => (
-            <For each={asks()}>
-              {(id) => (
-                <div
-                  data-testid="reader-question"
-                  class="shrink-0 border-b border-alert/40 bg-alert/10 px-4 py-2"
-                >
-                  <WorkQuestion
-                    work={one()}
-                    id={props.target.work}
-                    ask={id}
-                    from={props.from}
-                    attach={{
-                      count: comments().length,
-                      text: () => formatMarkdown(comments()),
-                    }}
-                  />
-                </div>
-              )}
-            </For>
+            <div
+              data-testid="reader-questions"
+              class="max-h-[50%] shrink-0 overflow-y-auto"
+            >
+              <For each={asks()}>
+                {(id) => (
+                  <div
+                    data-testid="reader-question"
+                    class="border-b border-alert/40 bg-alert/10 px-4 py-2"
+                  >
+                    <WorkQuestion
+                      work={one()}
+                      id={props.target.work}
+                      ask={id}
+                      from={props.from}
+                      attach={{
+                        count: comments().length,
+                        text: () => formatMarkdown(comments()),
+                      }}
+                    />
+                  </div>
+                )}
+              </For>
+            </div>
           )}
         </Show>
 

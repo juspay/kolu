@@ -72,6 +72,23 @@ Feature: A plan is read, not glimpsed
     Then the work's decisions should include "approve" answered from the reader
     And there should be no page errors
 
+  Scenario: A form taller than the reader still leaves the plan readable
+    # SIX QUESTIONS ABOUT ONE PLAN, each with its options and its own-words
+    # box, are taller than the reader they are pinned in. The form may scroll;
+    # the plan they are about must still be there to read beside it.
+    Given a repo for the work
+    When I ask the conductor to open the work "six questions on the plan"
+    And I answer the work's question with "hand-over" in the chat
+    And I ask the conductor to run the implementor in the work's repo
+    And the implementor writes a plan with a table into the work's repo
+    And I ask the conductor to put six questions about the plan
+    And I open the work's file ".waterfall/plan.md"
+    Then the reader should be open on ".waterfall/plan.md"
+    And the 6 questions in the reader should be taller than the reader
+    # The plan's last words: the far end of the document from the form.
+    And the plan's words "one job each" should be readable in the reader
+    And there should be no page errors
+
   Scenario: Filling the screen with the plan, and taking the conversation back
     # THE FIRST OF THE TWO WAYS TO GIVE IT MORE ROOM. The conversation is one
     # press away the whole time — it is never unmounted, only given no width —

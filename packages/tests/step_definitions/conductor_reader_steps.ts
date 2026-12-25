@@ -488,6 +488,79 @@ When("I approve the plan in the reader", async function (this: KoluWorld) {
   await question.locator(SUBMIT).click();
 });
 
+/** SIX QUESTIONS IN ONE FORM, each naming the plan — a real `work_ask`. */
+When(
+  "I ask the conductor to put six questions about the plan",
+  async function (this: KoluWorld) {
+    await enterConductor(this);
+    await sendPrompt(this, "ask six questions about the plan");
+  },
+);
+
+/** THE FORM IS TALLER THAN THE READER, measured: the questions' own drawn
+ *  height against the reader's, once every one of them is drawn (one
+ *  own-words box each). What makes the next step mean anything. */
+Then(
+  "the {int} questions in the reader should be taller than the reader",
+  async function (this: KoluWorld, many: number) {
+    await pollFor({
+      observe: () =>
+        this.page.locator(READER).evaluate((reader) => {
+          const forms = [
+            ...reader.querySelectorAll('[data-testid="reader-question"]'),
+          ];
+          const boxes = reader.querySelectorAll(
+            '[data-testid="reader-question"] [data-testid="conductor-ask-other"]',
+          ).length;
+          const tall = forms.reduce(
+            (sum, one) => sum + (one as HTMLElement).offsetHeight,
+            0,
+          );
+          return { boxes, tall, reader: reader.clientHeight };
+        }),
+      isDone: (seen) => seen.boxes === many && seen.tall > seen.reader,
+      timeoutMs: POLL_TIMEOUT,
+      onTimeout: (last, ms) =>
+        new Error(
+          `the reader never drew ${many} questions taller than itself after ${ms}ms: ${JSON.stringify(last)}`,
+        ),
+    });
+  },
+);
+
+/** THE PLAN IS STILL READABLE: the paragraph holding these words, scrolled
+ *  to, is on screen inside the reader and is what a person would be pointing
+ *  at there — not clipped to nothing, and not under the form. */
+Then(
+  "the plan's words {string} should be readable in the reader",
+  async function (this: KoluWorld, words: string) {
+    await pollFor({
+      observe: () =>
+        this.page.locator(READER).evaluate((reader, words) => {
+          const line = [
+            ...reader.querySelectorAll('[data-testid="reader-doc"] .kolu-md p'),
+          ].find((one) => (one.textContent ?? "").includes(words));
+          if (line === undefined) return `no paragraph holds "${words}"`;
+          line.scrollIntoView({ block: "center" });
+          const box = line.getBoundingClientRect();
+          const edge = reader.getBoundingClientRect();
+          const x = box.left + Math.min(box.width / 2, 40);
+          const y = box.top + box.height / 2;
+          if (y < edge.top || y > edge.bottom)
+            return `the line sits at ${Math.round(y)}px, the reader spans ${Math.round(edge.top)}–${Math.round(edge.bottom)}px`;
+          const hit = document.elementFromPoint(x, y);
+          return hit !== null && line.contains(hit)
+            ? "readable"
+            : `the point over the line shows ${hit?.outerHTML.slice(0, 80) ?? "nothing"}`;
+        }, words),
+      isDone: (seen) => seen === "readable",
+      timeoutMs: POLL_TIMEOUT,
+      onTimeout: (last, ms) =>
+        new Error(`the plan is not readable after ${ms}ms: ${last}`),
+    });
+  },
+);
+
 Then(
   "the reader should say how many comments go with the answer",
   async function (this: KoluWorld) {
