@@ -13,6 +13,8 @@
 
 import { type Accessor, createSignal } from "solid-js";
 
+// HOST-SCOPING: host-INDEPENDENT by design — the browser window's pixel ratio,
+// the same whichever host the canvas shows.
 const [ratio, setRatio] = createSignal(window.devicePixelRatio);
 
 function watch(): void {
