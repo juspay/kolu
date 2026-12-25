@@ -5,6 +5,8 @@
 
 // Name generation
 export { randomName } from "memorable-names";
+// Where a branch is checked out — asked once, or followed
+export { branchCheckout, subscribeBranchCheckout } from "./branch-checkout.ts";
 // File tree browsing
 export {
   listAll,
@@ -15,6 +17,7 @@ export {
 } from "./browse.ts";
 // Equality predicates for streamed snapshot dedup
 export {
+  branchCheckoutEqual,
   fsListAllOutputEqual,
   fsReadFileOutputEqual,
   gitDiffOutputEqual,
@@ -36,12 +39,18 @@ export { watchGitHead } from "./head-watcher.ts";
 export { watchGitIndex } from "./index-watcher.ts";
 // Reflog watcher (refcounted shared singleton, axis 2)
 export { watchGitReflog } from "./reflog-watcher.ts";
+// Remote-tracking refs watcher (refcounted shared singleton, axis 6)
+export {
+  listRemoteRefsWatcherRows,
+  watchGitRemoteRefs,
+} from "./remote-refs-watcher.ts";
 // Composed primitives for the live Code-view streaming endpoints.
 export { subscribeFileChange, subscribeRepoChange } from "./repo-change.ts";
 // Repository resolution
 export {
   gitInfoEqual,
   hasGitDir,
+  repositoryRootOf,
   resolveGitInfo,
   subscribeGitInfo,
 } from "./resolve.ts";
@@ -59,6 +68,8 @@ export {
 // git operation). The `FsReadFileOutput` schema it feeds stays below.
 // Schemas
 export {
+  type BranchCheckout,
+  BranchCheckoutSchema,
   FsListAllInputSchema,
   type FsListAllOutput,
   FsListAllOutputSchema,
@@ -94,13 +105,27 @@ export {
   WorktreeCreateInputSchema,
   WorktreeCreateOutputSchema,
   WorktreeNameSchema,
+  WorktreePushedSchema,
   WorktreeRemoveInputSchema,
+  WorktreeRetireInputSchema,
+  WorktreeRetireOutputSchema,
+  WorktreeRetireWhySchema,
 } from "./schemas.ts";
 // Working-tree watcher (axis 4, parcel-watcher backed)
-export { watchWorkingTree } from "./working-tree-watcher.ts";
+export {
+  listWorkingTreeWatcherRows,
+  watchWorkingTree,
+  type WorkingTreeWatcherRow,
+  type WorkingTreeWatcherState,
+} from "./working-tree-watcher.ts";
 // Worktree operations
 export {
   detectDefaultBranch,
+  type WorktreeCheck,
+  type WorktreeCheckWhy,
+  worktreeCheck,
   worktreeCreate,
+  type WorktreeRetire,
   worktreeRemove,
+  worktreeRetire,
 } from "./worktree.ts";

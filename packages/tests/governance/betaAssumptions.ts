@@ -29,8 +29,9 @@
  * documentation is a scanner people delete.
  */
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
+import { walkSources } from "./scanText";
 
 /** One marker occurrence. */
 export interface BetaAssumption {
@@ -114,13 +115,22 @@ export const BETA_ASSUMPTION_SITES: readonly string[] = [
   "packages/padi-client/src/vocab.ts",
   "packages/surface-daemon-supervisor/src/probeDaemonIdentity.ts",
   "packages/surface/src/frameLimit.ts",
+  // The keep-alive backstop's numbers are OURS, but the fatal-silence bound
+  // derived from them rests on how Effect's pinger counts liveness (any decoded
+  // frame) and when it fires; stdioPingStall.test.ts measures the death.
+  "packages/surface/src/keepAlive.ts",
+  // An undecodable frame ENDS the link because Effect fails every call in
+  // flight but keeps the socket run; stdio.test.ts and websocket.test.ts
+  // measure it.
+  "packages/surface/src/links/undecodableFrames.ts",
   // The websocket dial history and open-edge count require onDisconnect on
   // every attempt, including swallowed pre-open failures. The old dispatch
   // epoch fence is gone: stable Effect broadcasts heartbeat failures itself.
   "packages/surface/src/links/websocket.ts",
-  // The duplex keep-alive classification depends on SocketReadError's
-  // upstream "ping timeout" cause; stdioPingStall.test.ts measures it and
-  // distinguishes an ordinary read failure.
+  // A stalled stream consumer holds up only its own stream because Effect
+  // RPC's client delivers a chunk off the socket reader on a protocol with
+  // acks; openWireLink refuses a protocol without them.
+  // streamConsumerStall.test.ts measures both.
   "packages/surface/src/links/wire.ts",
   "packages/surface/src/mirrorRemoteSurface.ts",
   // The reactor's ENGINE seam (juspay/kolu#2101 G6). Three assumptions live here,
@@ -135,31 +145,24 @@ export const BETA_ASSUMPTION_SITES: readonly string[] = [
   "packages/surface/src/reactor.ts",
 ];
 
-const SKIPPED = new Set(["node_modules", "dist", ".astro"]);
-
 /** Named in prose and in fixtures — see the doorstep note. */
 const SKIPPED_TREE = "packages/tests/governance";
 
-function walk(dir: string, out: string[]): void {
-  for (const entry of readdirSync(dir)) {
-    if (SKIPPED.has(entry)) continue;
-    const full = path.join(dir, entry);
-    if (statSync(full).isDirectory()) walk(full, out);
-    else if (/\.(ts|tsx)$/.test(entry)) out.push(full);
-  }
+/** Every walked file under `packages/`, repo-relative, minus the tree whose
+ *  fixtures carry markers of their own. */
+function scanned(repoRoot: string): string[] {
+  return walkSources(repoRoot, { roots: ["packages"] })
+    .map((full) => path.relative(repoRoot, full).split(path.sep).join("/"))
+    .filter((file) => !file.startsWith(`${SKIPPED_TREE}/`));
 }
 
 /** Every marker under `packages/` — production, tests and examples alike. */
 export function collectBetaAssumptions(repoRoot: string): BetaAssumption[] {
-  const files: string[] = [];
-  walk(path.join(repoRoot, "packages"), files);
   const out: BetaAssumption[] = [];
-  for (const full of files.sort()) {
-    const file = path.relative(repoRoot, full).split(path.sep).join("/");
-    if (file.startsWith(`${SKIPPED_TREE}/`)) continue;
-    for (const hit of findBetaAssumptions(readFileSync(full, "utf8"))) {
+  for (const file of scanned(repoRoot)) {
+    const source = readFileSync(path.join(repoRoot, file), "utf8");
+    for (const hit of findBetaAssumptions(source))
       out.push({ ...hit, path: file });
-    }
   }
   return out;
 }
@@ -167,15 +170,11 @@ export function collectBetaAssumptions(repoRoot: string): BetaAssumption[] {
 /** Every `effect@<version>` written in prose under `packages/` — the evidence
  *  beneath the markers, gated the same way the markers are. */
 export function collectEffectVersionRefs(repoRoot: string): EffectVersionRef[] {
-  const files: string[] = [];
-  walk(path.join(repoRoot, "packages"), files);
   const out: EffectVersionRef[] = [];
-  for (const full of files.sort()) {
-    const file = path.relative(repoRoot, full).split(path.sep).join("/");
-    if (file.startsWith(`${SKIPPED_TREE}/`)) continue;
-    for (const hit of findEffectVersionRefs(readFileSync(full, "utf8"))) {
+  for (const file of scanned(repoRoot)) {
+    const source = readFileSync(path.join(repoRoot, file), "utf8");
+    for (const hit of findEffectVersionRefs(source))
       out.push({ ...hit, path: file });
-    }
   }
   return out;
 }

@@ -24,7 +24,7 @@ import {
   type TerminalMetadata,
 } from "@kolu/padi-client/surface";
 import type { TerminalId } from "kolu-common/surface";
-import { render } from "solid-js/web";
+import { render } from "@solidjs/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const PARENT = "parent-tile" as TerminalId;
@@ -109,7 +109,7 @@ function blockedSplitRow() {
   return {
     id: SPLIT,
     parentId: PARENT,
-    kind: "agent" as const,
+    kind: "reporting" as const,
     bucket: "awaiting" as const,
     pip: "awaiting" as const,
     asking: true,

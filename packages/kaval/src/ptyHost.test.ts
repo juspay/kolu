@@ -2,7 +2,9 @@ import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import {
   ANSWERED_DEVICE_QUERIES,
+  HOST_ANSWERED_DEVICE_QUERIES,
   isTerminalQueryResponse,
+  type ProgramStatusRecord,
   SILENT_DEVICE_QUERIES,
 } from "@kolu/terminal-protocol";
 import { describeDaemon } from "@kolu/daemon-test-gate";
@@ -15,6 +17,7 @@ import {
   HEADLESS_TERM_ID,
   isDynamicLoader,
   type PtyHost,
+  type PtyId,
   readProcCmdline,
   resolveScreenExtent,
 } from "./ptyHost.ts";
@@ -297,12 +300,29 @@ const shellEnv = {
   TERM: "xterm-256color",
 };
 
-async function waitFor(fn: () => boolean, ms = 3000): Promise<void> {
+async function waitFor(
+  fn: () => boolean | Promise<boolean>,
+  ms = 3000,
+): Promise<void> {
   const start = Date.now();
-  while (!fn()) {
+  while (!(await fn())) {
     if (Date.now() - start > ms) throw new Error("waitFor timed out");
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
+}
+
+/** The command `subscribeCommandRun` replays on attach — the ONE public reader
+ *  of the retained mark (the sensor's snapshot-first source). There is no
+ *  synchronous getter: a second read path would be a second contract. */
+async function retainedCommand(
+  host: PtyHost,
+  id: PtyId,
+): Promise<string | undefined> {
+  return Effect.runPromise(
+    Effect.scoped(
+      Effect.map(host.subscribeCommandRun(id), (sub) => sub.retained),
+    ),
+  );
 }
 
 /** First frame of a tap, with the subscription ESTABLISHED before this returns
@@ -384,9 +404,13 @@ describeDaemon("createPtyHost", () => {
           const { deltas } = yield* host.attach(id);
           const frames = subscribeFrames(deltas);
           let seen = "";
-          // Drain chunks until the marker appears (or the stream stalls).
-          while (!seen.includes("live delta"))
-            seen += yield* Effect.promise(() => frames.next(2000));
+          // Drain chunks until the marker appears (or the stream stalls). The
+          // feed carries two kinds of item in one order; only the BYTES are
+          // output, and nothing here resizes, so nothing else can arrive.
+          while (!seen.includes("live delta")) {
+            const item = yield* Effect.promise(() => frames.next(2000));
+            if (item.kind === "bytes") seen += item.data;
+          }
           frames.close();
           expect(seen).toContain("live delta");
         }),
@@ -552,9 +576,9 @@ describeDaemon("createPtyHost", () => {
     );
   });
 
-  it("retains the last command line so a late reader catches up (getLastCommand)", async () => {
+  it("retains the last command line so a late reader catches up", async () => {
     // The retention `commandRun`'s snapshot-first source replays on subscribe:
-    // a sensor attaching AFTER the OSC 633;E mark (e.g. a late/restarted pulam)
+    // a sensor attaching AFTER the OSC 633;E mark (e.g. a late/restarted padi)
     // must still learn the command, so the agent isn't shown as a non-agent
     // `node`. A long-lived shell keeps the entry alive past the mark.
     host = createPtyHost({ log: silentLog });
@@ -564,19 +588,19 @@ describeDaemon("createPtyHost", () => {
       env: shellEnv,
       cwd: "/tmp",
     });
-    await waitFor(() => host.getLastCommand(id) === "codex");
-    expect(host.getLastCommand(id)).toBe("codex");
+    await waitFor(async () => (await retainedCommand(host, id)) === "codex");
+    expect(await retainedCommand(host, id)).toBe("codex");
     host.kill(id);
     await Effect.runPromise(host.exit(id));
   });
 
   // ── R2: command-rooted PTYs (#1872 lock 1 — the argv is not discarded) ──
 
-  it("seeds lastCommand from the argv for a command-rooted PTY", async () => {
+  it("seeds the retained command from the argv for a command-rooted PTY", async () => {
     // A `kaval-tui create -- claude …` PTY has the agent as argv[0] and no
-    // shell, so it never emits the OSC 633;E mark that is lastCommand's only
-    // writer today. The daemon received the command line at spawn — it must not
-    // discard it. RED before lock 1 (getLastCommand stays undefined).
+    // shell, so it never emits the OSC 633;E mark that is otherwise the
+    // retained command's only writer. The daemon received the command line at
+    // spawn — it must not discard it.
     host = createPtyHost({ log: silentLog });
     const { id } = host.spawn({
       shell: "/bin/sh",
@@ -585,20 +609,20 @@ describeDaemon("createPtyHost", () => {
       env: shellEnv,
       cwd: "/tmp",
     });
-    await waitFor(() => host.getLastCommand(id) === "/bin/sh -c 'sleep 5'");
-    expect(host.getLastCommand(id)).toBe("/bin/sh -c 'sleep 5'");
-    // The seed is shellJoin-format, so the commandRun snapshot reparses it with
-    // shellSplit — tagged so a reconnect never guesses the dialect.
-    expect(host.getLastCommandShellJoin(id)).toBe(true);
+    await waitFor(
+      async () => (await retainedCommand(host, id)) === "/bin/sh -c 'sleep 5'",
+    );
+    expect(await retainedCommand(host, id)).toBe("/bin/sh -c 'sleep 5'");
     host.kill(id);
     await Effect.runPromise(host.exit(id));
   });
 
   it("does not seed a title (the title tap is live-only, no snapshot replay)", async () => {
-    // The seed is `lastCommand` ONLY: the commandRun source replays snapshot-first
-    // (so a late padi sensor learns the command), but the title tap is live-only —
-    // a seeded title would be erased by the foreground sensor's first sample, so we
-    // deliberately don't seed one. The tile carries the foreground process name.
+    // The seed is the retained command ONLY: the commandRun source replays
+    // snapshot-first (so a late padi sensor learns the command), but the title
+    // tap is live-only — a seeded title would be erased by the foreground
+    // sensor's first sample, so we deliberately don't seed one. The tile carries
+    // the foreground process name.
     host = createPtyHost({ log: silentLog });
     // Use `/bin/sh` as argv[0] (a guaranteed-present binary, not a real agent
     // executable that CI may lack / a dev machine would actually launch) — the
@@ -610,8 +634,10 @@ describeDaemon("createPtyHost", () => {
       env: shellEnv,
       cwd: "/tmp",
     });
-    // lastCommand is seeded; title is not.
-    await waitFor(() => host.getLastCommand(id) === "/bin/sh -c 'sleep 5'");
+    // The command is seeded; the title is not.
+    await waitFor(
+      async () => (await retainedCommand(host, id)) === "/bin/sh -c 'sleep 5'",
+    );
     expect(host.getTitle(id)).toBe("");
     host.kill(id);
     await Effect.runPromise(host.exit(id));
@@ -619,7 +645,6 @@ describeDaemon("createPtyHost", () => {
 
   it("a live 633;E mark overrides the command-rooted seed (precedence)", async () => {
     // Seed writes first; a real shell command mark is the live last-writer.
-    // (A pin, green today: the 633;E handler already wins whatever was there.)
     host = createPtyHost({ log: silentLog });
     const { id } = host.spawn({
       shell: "/bin/sh",
@@ -628,17 +653,16 @@ describeDaemon("createPtyHost", () => {
       env: shellEnv,
       cwd: "/tmp",
     });
-    await waitFor(() => host.getLastCommand(id) === "git status");
-    expect(host.getLastCommand(id)).toBe("git status");
-    // The 633 mark is a RAW shell line, so the dialect flips off the shellJoin
-    // seed — the snapshot reparses this with string-argv, not shellSplit, even
-    // though the terminal is command-rooted.
-    expect(host.getLastCommandShellJoin(id)).toBe(false);
+    await waitFor(
+      async () => (await retainedCommand(host, id)) === "git status",
+    );
+    expect(await retainedCommand(host, id)).toBe("git status");
   });
 
-  it("does NOT seed lastCommand for a shell-rooted PTY (regression guard)", async () => {
-    // The default (shell) path is unchanged: lastCommand stays undefined until a
-    // real 633;E mark — seeding every spawn would mislabel every shell terminal.
+  it("does NOT seed a command for a shell-rooted PTY (regression guard)", async () => {
+    // The default (shell) path is unchanged: the retained command stays
+    // undefined until a real 633;E mark — seeding every spawn would mislabel
+    // every shell terminal.
     host = createPtyHost({ log: silentLog });
     const { id } = host.spawn({
       shell: "/bin/sh",
@@ -648,7 +672,7 @@ describeDaemon("createPtyHost", () => {
     });
     // A beat for any (erroneous) seed to land; the shell emits no 633;E here.
     await new Promise((r) => setTimeout(r, 200));
-    expect(host.getLastCommand(id)).toBeUndefined();
+    expect(await retainedCommand(host, id)).toBeUndefined();
   });
 
   it("publishes title changes on OSC 0/2", async () => {
@@ -721,10 +745,10 @@ describeDaemon("createPtyHost", () => {
     expect(text.split("\n").length).toBeLessThan(120);
   });
 
-  it("still serves the live jobs at a small mirror (metadata, scrape tail, cold-attach repaint)", async () => {
+  it("still serves the live jobs at a small mirror (metadata, screen-text tail, cold-attach repaint)", async () => {
     // Shrinking the mirror must NOT starve the jobs that read it: the OSC
     // metadata taps are parse-time callbacks (depth-independent), and the
-    // scrape tail + cold-attach snapshot only need the visible screen — all
+    // screen-text tail + cold-attach snapshot only need the visible screen — all
     // still work when output far exceeds the tiny scrollback.
     host = createPtyHost({ log: silentLog });
     const { id } = host.spawn({
@@ -741,7 +765,7 @@ describeDaemon("createPtyHost", () => {
     // (a) metadata: OSC 7 cwd is parsed regardless of mirror depth.
     await waitFor(() => host.getCwd(id) === "/tmp/deep");
     expect(host.getCwd(id)).toBe("/tmp/deep");
-    // (b) screen-scrape tail still reads the recent screen.
+    // (b) a screen-text tail read still sees the recent screen.
     await waitFor(() => host.getScreenText(id).includes("TAILMARK"));
     expect(host.getScreenText(id, { kind: "tail", lines: 24 })).toContain(
       "TAILMARK",
@@ -780,6 +804,330 @@ describeDaemon("createPtyHost", () => {
     });
     await waitFor(() => host.getScreenText(id).includes("SENTINEL_DONE"));
     expect(host.getScreenText(id)).not.toContain(HEADLESS_TERM_ID);
+  });
+
+  // The host-answered arm of the device-query table, executed: a real program
+  // in raw mode sends the query and compares, byte for byte, what it reads
+  // back with the table's `reply` — so the program hears exactly those bytes,
+  // once, and nothing else.
+  for (const { name, query, reply } of HOST_ANSWERED_DEVICE_QUERIES) {
+    it(`answers ${name} with exactly the table's reply`, async () => {
+      host = createPtyHost({ log: silentLog });
+      const script = [
+        "const [want, query] = process.argv.slice(1).map((a) => Buffer.from(a, 'base64').toString('latin1'));",
+        "process.stdin.setRawMode(true);",
+        "let got = '';",
+        "const done = (s) => { clearTimeout(t); process.stdin.pause(); process.stdout.write('\\r\\n' + s + '\\r\\n'); setTimeout(() => process.exit(0), 2000); };",
+        "const t = setTimeout(() => done(got === want ? 'REPLY-OK' : 'REPLY-BAD'), 1500);",
+        "process.stdin.on('data', (b) => { got += b.toString('latin1'); if (got.length > want.length) done('REPLY-BAD'); });",
+        "process.stdout.write(query);",
+      ].join("\n");
+      const b64 = (s: string) => Buffer.from(s, "latin1").toString("base64");
+      const { id } = host.spawn({
+        shell: process.execPath,
+        args: ["-e", script, b64(reply), b64(query)],
+        env: shellEnv,
+        cwd: "/tmp",
+      });
+      await waitFor(() => /REPLY-(OK|BAD)/.test(host.getScreenText(id)));
+      expect(host.getScreenText(id)).toContain("REPLY-OK");
+    });
+  }
+
+  /** A stand-in program for the status tests: `/bin/sh` running `steps`, with
+   *  a `read` between them so each step waits for one line on its input — the
+   *  test advances it by writing `\n`, never by a clock. */
+  const steppedProgram = (steps: string[]): string =>
+    ["read _", ...steps.flatMap((s) => [s, "read _"])].join("; ");
+  const b64 = (text: string): string =>
+    Buffer.from(text, "utf8").toString("base64");
+
+  it("keeps a program's status records: reports, a new prompt, and cleaned words", async () => {
+    host = createPtyHost({ log: silentLog });
+    // The root goes `working` with a line and a percentage, a child reports
+    // `done` — twice, the second changing nothing — then a new shell prompt
+    // (OSC 133 A) ends the `working` record and keeps the `done` one. Each
+    // `msg` carries a character the cleaner removes.
+    const pushing = b64("Pushing\u200B image");
+    const finished = b64("All\u202E done");
+    const { id } = host.spawn({
+      shell: "/bin/sh",
+      args: [
+        "-c",
+        steppedProgram([
+          `printf '\\033]7501;state=working:app=prog:progress=40:msg=${pushing}\\033\\\\'`,
+          `printf '\\033]7501;state=done:id=sub:msg=${finished}\\007'; printf '\\033]7501;state=done:id=sub:msg=${finished}\\007'`,
+          "printf '\\033]133;A\\007'",
+        ]),
+      ],
+      env: shellEnv,
+      cwd: "/tmp",
+    });
+    const working = {
+      id: null,
+      state: "working",
+      kind: null,
+      app: "prog",
+      msg: "Pushing image",
+      progress: 40,
+    };
+    const sub = {
+      id: "sub",
+      state: "done",
+      kind: null,
+      msg: "All done",
+      progress: null,
+    };
+    const both = [working, { ...sub, app: "prog" }];
+    const last = [{ ...sub, app: null }];
+    const seen: (readonly ProgramStatusRecord[])[] = [];
+    let lateWhileRootStood: readonly ProgramStatusRecord[] | undefined;
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const subscription = yield* host.subscribeProgramStatus(id);
+          seen.push(subscription.current);
+          const frames = subscribeFrames(subscription.frames);
+          host.write(id, "\n");
+          yield* Effect.promise(() =>
+            frames.until((f) => {
+              seen.push(f);
+              // A late subscriber, while the child takes the root's `app`:
+              // it must start from the view the frames carry, not the raw
+              // records (where the child's `app` is still null).
+              if (f.length === 2)
+                lateWhileRootStood = runScopedSync(
+                  host.subscribeProgramStatus(id),
+                ).current;
+              if (f.length === 1 && f[0]?.state === "done") return true;
+              host.write(id, "\n");
+              return false;
+            }),
+          );
+          frames.close();
+        }),
+      ),
+    );
+    // One frame per change, from the empty set: the repeated `done` report
+    // changed nothing and sent nothing. While the root stood, the child took
+    // its `app`; with the root gone, it has no ancestor left to take one from.
+    expect(seen).toEqual([[], [working], both, last]);
+    expect(lateWhileRootStood).toEqual(both);
+    // The words reach the frames cleaned; what the program wrote does not.
+    for (const frame of seen) {
+      expect(JSON.stringify(frame)).not.toContain(pushing);
+      expect(JSON.stringify(frame)).not.toContain(finished);
+    }
+    // A late subscriber starts from the set as it stands.
+    expect(runScopedSync(host.subscribeProgramStatus(id)).current).toEqual(
+      last,
+    );
+  });
+
+  it("a prompt mark ends a failed report and keeps a done one", async () => {
+    host = createPtyHost({ log: silentLog });
+    // The program fails, the shell's prompt mark follows: nothing is left.
+    // Then it reports done and the same mark follows: done stays. The last
+    // step's working child shows the second mark was read (parse order) and
+    // changed nothing.
+    const { id } = host.spawn({
+      shell: "/bin/sh",
+      args: [
+        "-c",
+        steppedProgram([
+          "printf '\\033]7501;state=error:app=prog\\007'",
+          "printf '\\033]133;A\\007'",
+          "printf '\\033]7501;state=done:app=prog\\007'",
+          "printf '\\033]133;A\\007'; printf '\\033]7501;state=working:id=next\\007'",
+        ]),
+      ],
+      env: shellEnv,
+      cwd: "/tmp",
+    });
+    const root = (state: "error" | "done") => ({
+      id: null,
+      state,
+      kind: null,
+      app: "prog",
+      msg: null,
+      progress: null,
+    });
+    const next = {
+      id: "next",
+      state: "working",
+      kind: null,
+      app: "prog",
+      msg: null,
+      progress: null,
+    };
+    const seen: (readonly ProgramStatusRecord[])[] = [];
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const subscription = yield* host.subscribeProgramStatus(id);
+          seen.push(subscription.current);
+          const frames = subscribeFrames(subscription.frames);
+          host.write(id, "\n");
+          yield* Effect.promise(() =>
+            frames.until((f) => {
+              seen.push(f);
+              if (f.length === 2) return true;
+              host.write(id, "\n");
+              return false;
+            }),
+          );
+          frames.close();
+        }),
+      ),
+    );
+    expect(seen).toEqual([
+      [],
+      [root("error")],
+      [],
+      [root("done")],
+      [root("done"), next],
+    ]);
+  });
+
+  it("a reader that pulls nothing through a burst of reports ends on the last set, still subscribed", async () => {
+    host = createPtyHost({ log: silentLog });
+    // More changes than a queued feed holds (10,000) land before the reader
+    // pulls once. Each report changes the set (the percentage moves), so each
+    // is published.
+    const burst = 10_050;
+    const { id } = host.spawn({
+      shell: "/bin/sh",
+      args: [
+        "-c",
+        steppedProgram([
+          `i=0; while [ $i -lt ${burst} ]; do printf '\\033]7501;state=working:progress=%d\\007' $((i % 101)); i=$((i+1)); done; printf '\\033]7501;state=blocked:app=burst\\007'`,
+          "printf '\\033]7501;state=done:app=burst\\007'",
+        ]),
+      ],
+      env: shellEnv,
+      cwd: "/tmp",
+    });
+    const record = (state: "blocked" | "done") => [
+      { id: null, state, kind: null, app: "burst", msg: null, progress: null },
+    ];
+    const [first, second] = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          // The idle reader: subscribed before the burst, pulled only after.
+          const idle = yield* host.subscribeProgramStatus(id);
+          // A reader that keeps up tells us when the burst has landed.
+          const watcher = subscribeFrames(
+            (yield* host.subscribeProgramStatus(id)).frames,
+          );
+          host.write(id, "\n");
+          yield* Effect.promise(() =>
+            watcher.until((f) => f[0]?.state === "blocked"),
+          );
+          watcher.close();
+          const frames = subscribeFrames(idle.frames);
+          const first = yield* Effect.promise(() => frames.next());
+          // Still subscribed: the program's next report reaches it.
+          host.write(id, "\n");
+          const second = yield* Effect.promise(() => frames.next());
+          frames.close();
+          return [first, second] as const;
+        }),
+      ),
+    );
+    // Its first pull is the last set, not the first of 10,051 changes, and the
+    // next is the next change: nothing in between was queued for it.
+    expect(first).toEqual(record("blocked"));
+    expect(second).toEqual(record("done"));
+  });
+
+  /** Run `script` in a fresh PTY and return exactly the program notifications
+   *  it sends: the first `count`, then proof that nothing more arrives within
+   *  `quietMs`. Subscribed before the spawn, since the feed is live only. */
+  async function programNotificationsOf(
+    script: string[],
+    count: number,
+    quietMs = 1500,
+  ): Promise<unknown[]> {
+    host = createPtyHost({ log: silentLog });
+    const frames = subscribeFrames(host.subscribeProgramNotifications());
+    try {
+      const { id } = host.spawn({
+        shell: "/bin/sh",
+        args: ["-c", [...script, "sleep 5"].join("; ")],
+        env: shellEnv,
+        cwd: "/tmp",
+      });
+      const seen: unknown[] = [];
+      for (let i = 0; i < count; i++) {
+        const frame = await frames.next(5000);
+        expect(frame.id).toBe(id);
+        seen.push(frame.notification);
+      }
+      await expect(frames.next(quietMs)).rejects.toThrow("timed out");
+      return seen;
+    } finally {
+      frames.close();
+    }
+  }
+
+  it("rings for a lone BEL, never for the BEL that ends an OSC, and a progress report is silent", async () => {
+    // A title and a ConEmu progress report, each ended by BEL, then a message
+    // (ended by ST) — the first frame. Past the bell's quiet second after it,
+    // a lone BEL rings. Had either OSC-ending BEL rung, it would come first.
+    const seen = await programNotificationsOf(
+      [
+        "printf '\\033]0;a title\\007'",
+        "printf '\\033]9;4;1;50\\007'",
+        "printf '\\033]9;4\\007'",
+        "printf '\\033]9;after\\033\\\\'",
+        "sleep 1.3",
+        "printf '\\007'",
+      ],
+      2,
+    );
+    expect(seen).toEqual([
+      { type: "message", title: "after", body: null },
+      { type: "bell" },
+    ]);
+  });
+
+  it("decodes OSC 9, OSC 777 and chunked OSC 99, cleaned", async () => {
+    const seen = await programNotificationsOf(
+      [
+        "printf '\\033]9;build \\342\\200\\256done\\033\\\\'",
+        "printf '\\033]777;notify;Tests;3 passed; 0 failed\\007'",
+        "printf '\\033]99;i=job:d=0;Deploy\\033\\\\'",
+        "printf '\\033]99;i=job:p=body:e=1;ZmluaXNoZWQ=\\033\\\\'",
+      ],
+      3,
+    );
+    expect(seen).toEqual([
+      { type: "message", title: "build done", body: null },
+      { type: "message", title: "Tests", body: "3 passed; 0 failed" },
+      { type: "message", title: "Deploy", body: "finished" },
+    ]);
+  });
+
+  it("caps a flood at the burst, and writes nothing back to the program", async () => {
+    // Twelve messages after an OSC 99 query: three get through. A reply to
+    // the query, written to the PTY's input, would be echoed by the tty onto
+    // the screen.
+    const seen = await programNotificationsOf(
+      [
+        "printf '\\033]99;i=q:p=?;\\033\\\\'",
+        "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do printf '\\033]9;flood %s\\033\\\\' $i; done",
+      ],
+      3,
+    );
+    expect(seen).toEqual(
+      [1, 2, 3].map((n) => ({
+        type: "message",
+        title: `flood ${n}`,
+        body: null,
+      })),
+    );
+    const [pty] = host.list();
+    expect(pty && host.getScreenText(pty.id)).not.toContain("99");
   });
 
   it("routes write() to the child and lists live PTYs", async () => {
@@ -1031,8 +1379,10 @@ describeDaemon("device-query contract — suppressed ⇄ answered pairing", () =
           const { deltas } = yield* host.attach(id);
           const frames = subscribeFrames(deltas);
           let raw = "";
-          while (!raw.includes("OSC_SENTINEL"))
-            raw += yield* Effect.promise(() => frames.next(2500));
+          while (!raw.includes("OSC_SENTINEL")) {
+            const item = yield* Effect.promise(() => frames.next(2500));
+            if (item.kind === "bytes") raw += item.data;
+          }
           frames.close();
           expect(raw).toContain("OSC_SENTINEL");
           expect(raw).not.toContain("rgb:");
@@ -1198,7 +1548,13 @@ describeDaemon("attach() reconnect-storm defenses", () => {
     // invalidation the next same-epoch attach hands back the stale 80-col snap.
     serializeSpy.mockClear();
     host.resize(id, 120, 24);
-    const second = runScopedSync(host.attach(id)).snapshot;
+    // ASYNC, unlike every other attach in this file: the resize above opened a
+    // resize window (kolu#2362), and an attach arriving into one ALREADY open
+    // parks until it closes before taking its fused subscribe+serialize
+    // reading. The fusion itself is unchanged — still one synchronous step —
+    // but it now happens after a wait, which `runScopedSync` cannot express.
+    const second = (await Effect.runPromise(Effect.scoped(host.attach(id))))
+      .snapshot;
 
     expect(serializeSpy).toHaveBeenCalledTimes(1); // re-serialized, not reused
     expect(second).not.toBe(first); // reflects the new 120-col layout

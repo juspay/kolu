@@ -56,11 +56,13 @@
  *
  * The loop is a poll, not a retry: fixed cadence, identical bounded work, no
  * accumulation outside the ledger. The dial and the read are both bounded by
- * {@link SELF_PROBE_DEADLINE_MS}, and the number of failures is bounded by the
+ * {@link KAVAL_COMA_DEADLINE_MS}, and the number of failures is bounded by the
  * ledger's ceiling, past which the daemon EXITS rather than keeps trying.
  */
 
+import { RPC_PING_TIMEOUT_MS } from "@kolu/surface/keepAlive";
 import type { Logger } from "@kolu/surface-daemon";
+import { isNoListenerError } from "@kolu/surface-daemon-supervisor";
 import { makeFailureLedger } from "@kolu/surface/failure-ledger";
 import { unixSocketLink } from "@kolu/surface/links/unix-socket";
 import { Effect } from "effect";
@@ -73,12 +75,20 @@ import { ptyHostClientOver } from "./ptyHostClient.ts";
  *  that a wedge is a sub-minute fact rather than a next-morning one. */
 export const SELF_PROBE_INTERVAL_MS = 10_000;
 
-/** How long one self-probe may take. Half the cadence, on the SAME derivation
- *  padi's `PROBE_TIMEOUT_MS` carries: a budget past half the interval would let
- *  one tick still be running when the next is due, and a daemon that cannot
- *  answer its own cheapest read-only verb through its own listener in five
- *  seconds is not busy — the work is a constant lookup, not a scan. */
-export const SELF_PROBE_DEADLINE_MS = SELF_PROBE_INTERVAL_MS / 2;
+/** How long one self-probe waits for an ANSWER before the silence counts toward
+ *  ending this daemon. DERIVED, not picked: it is the framework's own bound on
+ *  how long a supervisor's link to its daemon may be silent
+ *  (`RPC_PING_TIMEOUT_MS`), so supervision is never stricter than the link it
+ *  rides. A serving kaval has been measured answering in 13.7 s, and a probe
+ *  may outlive the 10 s cadence safely because the loop is a chained timer —
+ *  the next tick is scheduled from this one's completion, so no two probes
+ *  overlap and one slow answer is one slow probe, not three. */
+export const KAVAL_COMA_DEADLINE_MS = RPC_PING_TIMEOUT_MS;
+
+/** An answered self-probe slower than this is worth a warning. It ends nothing:
+ *  `SELF_PROBE_CEILING` counts unanswered probes only, so a slow daemon is
+ *  reported and left serving. */
+export const SELF_PROBE_SLOW_MS = SELF_PROBE_INTERVAL_MS / 2;
 
 /** A tick this much past its due time means the WALL CLOCK jumped — the process
  *  was suspended — not that the event loop was busy. Two whole cadences: a
@@ -111,12 +121,13 @@ export function isResumeAfterSuspension(
  * are not a place to re-derive a number.
  *
  * **K = 3.** One failed self-probe is not evidence — a probe crossing its own
- * listener during a `killAll` storm or a GC pause can lose a 5 s race honestly.
- * Three CONSECUTIVE failures is ≥30 s in which the daemon could not answer its
- * own cheapest verb through its own socket, three times, with a fresh dial each
- * time. Nothing recoverable looks like that. It is also the same 3 padi's
- * supervision uses for the same fact observed from outside, so the two never
- * disagree about how much silence is a coma; the difference is only who acts.
+ * listener during a `killAll` storm or a GC pause can lose one race honestly.
+ * Three CONSECUTIVE probes, each unanswered for the whole coma deadline, is
+ * ≥3 minutes in which the daemon could not answer its own cheapest verb through
+ * its own socket, three times, with a fresh dial each time. Nothing recoverable
+ * looks like that. It is also the same 3 padi's supervision uses for the same
+ * fact observed from outside, so the two never disagree about how much silence
+ * is a coma; the difference is only who acts.
  */
 export const SELF_PROBE_CEILING = 3;
 
@@ -125,16 +136,17 @@ export const SELF_PROBE_CEILING = 3;
  *  the RPC dispatch and one handler. Bounded end to end; the link is disposed on
  *  every path (its `dispose()` is the only thing that frees the protocol fibers,
  *  so a leaked one per tick would be its own slow death). */
-function selfProbe(socketPath: string): Effect.Effect<void, unknown> {
+function selfProbe(
+  socketPath: string,
+  deadlineMs: number,
+): Effect.Effect<void, unknown> {
   const bounded = <A, E>(
     read: Effect.Effect<A, E>,
   ): Effect.Effect<A, E | Error> =>
     Effect.timeoutOrElse(read, {
-      duration: SELF_PROBE_DEADLINE_MS,
+      duration: deadlineMs,
       orElse: () =>
-        Effect.fail(
-          new Error(`self-probe timed out after ${SELF_PROBE_DEADLINE_MS}ms`),
-        ),
+        Effect.fail(new Error(`self-probe timed out after ${deadlineMs}ms`)),
     });
   return Effect.scoped(
     Effect.flatMap(
@@ -154,6 +166,23 @@ function selfProbe(socketPath: string): Effect.Effect<void, unknown> {
   );
 }
 
+/** The ONE shape of a self-probe line — the vocabulary every probe in the
+ *  workspace shares, plus whatever the particular line adds. */
+function probeLine(
+  outcome: "answered" | "answered-slow" | "unanswered" | "not-listening",
+  tookMs: number,
+  deadlineMs: number,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    probe: "self",
+    outcome,
+    tookMs,
+    deadlineMs,
+    ...extra,
+  };
+}
+
 export interface KavalSelfLivenessOptions {
   /** The socket this daemon is serving — the address it dials itself at. */
   readonly socketPath: string;
@@ -165,6 +194,9 @@ export interface KavalSelfLivenessOptions {
   /** Poll cadence override, in ms — a TEST seam (like `daemonMain`'s
    *  `anchorPollMs`); production omits it. */
   readonly pollMs?: number;
+  /** Per-probe deadline override, in ms — a TEST seam; production omits it and
+   *  uses {@link KAVAL_COMA_DEADLINE_MS}. */
+  readonly deadlineMs?: number;
 }
 
 /** Start the self-liveness loop. Returns a stop function (idempotent) — the
@@ -177,7 +209,13 @@ export function startKavalSelfLiveness(
     selfProbe: { ceiling: SELF_PROBE_CEILING },
   });
   const everyMs = opts.pollMs ?? SELF_PROBE_INTERVAL_MS;
+  const deadlineMs = opts.deadlineMs ?? KAVAL_COMA_DEADLINE_MS;
+  const abort = new AbortController();
   let stopped = false;
+  /** The current failing STREAK, cleared by an answer — what the journal's
+   *  "streak cleared" line reports. Named a streak, not a count: it resets. The
+   *  ledger keeps the authoritative run. */
+  let failedStreak = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let dueAt = Date.now() + everyMs;
 
@@ -198,29 +236,64 @@ export function startKavalSelfLiveness(
         "kaval self-liveness: the clock jumped (the process was suspended) — self-probe budget reset",
       );
     }
+    const probeStartedAt = Date.now();
     const failure = await Effect.runPromise(
-      Effect.match(selfProbe(opts.socketPath), {
+      Effect.match(selfProbe(opts.socketPath, deadlineMs), {
         onSuccess: () => undefined,
         onFailure: (err: unknown) => err ?? new Error("self-probe failed"),
       }),
+      { signal: abort.signal },
       // The dial rides `Effect.promise`, so a connect rejection is a DEFECT and
       // never reaches `onFailure`. A daemon that cannot dial its own listening
       // socket is exactly the fact this probe exists to find, so both channels
       // land on the same value.
     ).catch((err: unknown) => err ?? new Error("self-probe defect"));
+    const tookMs = Date.now() - probeStartedAt;
 
     if (stopped) return;
     if (failure === undefined) {
+      // An answer is an answer: say when it was slow (worth an operator's
+      // attention) and say when a streak just ended, quietly otherwise.
+      if (failedStreak > 0) {
+        opts.log.info(
+          probeLine("answered", tookMs, deadlineMs, {
+            clearedAfterRuns: failedStreak,
+          }),
+          "kaval self-liveness: answered — streak cleared",
+        );
+      } else if (tookMs > SELF_PROBE_SLOW_MS) {
+        opts.log.warn(
+          probeLine("answered-slow", tookMs, deadlineMs, {
+            slowAfterMs: SELF_PROBE_SLOW_MS,
+          }),
+          "kaval self-liveness: answered slowly — alive, not exiting",
+        );
+      } else {
+        opts.log.debug(
+          probeLine("answered", tookMs, deadlineMs),
+          "kaval self-liveness: probe answered",
+        );
+      }
+      failedStreak = 0;
       ledger.success();
       schedule();
       return;
     }
+    failedStreak += 1;
+    // A refused dial is not the same fact as an accepted one that stayed mute:
+    // "nothing is listening" says the listener is gone, "unanswered" says it is
+    // there and serving nothing. Same predicate the probe itself uses.
+    const outcome = isNoListenerError(failure) ? "not-listening" : "unanswered";
     const verdict = ledger.record("selfProbe");
     if (!verdict.exhausted) {
-      // Per-tick silence, K3's idiom: one lost race is not news, and a line per
-      // tick would bury the one that is.
-      opts.log.debug(
-        { err: failure, run: verdict.run, ceiling: verdict.ceiling },
+      // One line per failed probe with its run: a streak building is the fact
+      // an operator needs before the exit, not after it.
+      opts.log.warn(
+        probeLine(outcome, tookMs, deadlineMs, {
+          err: failure,
+          run: verdict.run,
+          ceiling: verdict.ceiling,
+        }),
         "kaval self-liveness: self-probe failed",
       );
       schedule();
@@ -228,7 +301,11 @@ export function startKavalSelfLiveness(
     }
     stopped = true;
     opts.log.error(
-      { err: failure, run: verdict.run, ceiling: verdict.ceiling },
+      probeLine(outcome, tookMs, deadlineMs, {
+        err: failure,
+        run: verdict.run,
+        ceiling: verdict.ceiling,
+      }),
       `FATAL: kaval self-liveness — ${verdict.run} consecutive self-probes failed (ceiling ${verdict.ceiling}). This daemon accepts connections and cannot serve them; exiting non-zero so its padi respawns it, rather than staying comatose.`,
     );
     opts.onExhausted();
@@ -237,6 +314,9 @@ export function startKavalSelfLiveness(
   schedule();
   return () => {
     stopped = true;
-    if (timer !== undefined) clearTimeout(timer);
+    clearTimeout(timer);
+    // End an in-flight probe: a disarmed loop must never be held open for the
+    // coma deadline by its own timer.
+    abort.abort();
   };
 }

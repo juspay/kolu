@@ -9,8 +9,8 @@
  *
  * The transport is a **connector**: a `connectOnce` plug the loop calls per (re)dial.
  * It owns everything transport-specific — provisioning, spawning, the byte channel,
- * the per-attempt liveness probe — and hands back one {@link Connection} (a live
- * `client`, a `closed` signal, an `isAlive` probe). The ssh transport is
+ * the link's own end — and hands back one {@link Connection} (a live `client`, a
+ * `closed` signal, a `teardown`). The ssh transport is
  * {@link sshConnector}; kolu-server's local padi arm supplies an endpoint connector.
  * Two transports, one loop; `reServeSurface` can't tell them apart.
  *
@@ -23,9 +23,16 @@
  *     <open>       ──connectOnce reject──▶ disconnected (backoff, then retry)
  *     connecting   ──markConnected ──────▶ connected
  *     connecting   ──watchdog timeout ───▶ disconnected (tear down, then retry)
- *     connected    ──link died ──────────▶ disconnected ──reconnect──▶ <open>
+ *     connected    ──`closed` resolved ──▶ disconnected ──reconnect──▶ <open>
  *     disconnected ──gave up (N *remote* fails, OR a budget-exhausted silent step)──▶ failed
  *                                                          (terminal; `reconnect()` re-arms)
+ *
+ * A CONNECTED link is never judged by a question. It ends when, and only when,
+ * its `closed` resolves — the child exits, the socket closes, ssh's own
+ * dead-peer check gives up, or the link ends itself at its keep-alive backstop
+ * (`ClosedInfo`'s `link-ended`) — or a caller asks (`recheck`, `reconnect`,
+ * `renew`, `destroy`, release). A peer that is alive but slow to answer keeps
+ * its link: one unanswered question is not evidence the far end is gone.
  *
  * The give-up budget is a CLASSIFIED ledger (`@kolu/surface`'s `makeFailureLedger`),
  * one run per failure class, so no class can spend another's budget:
@@ -54,27 +61,23 @@
  */
 
 import type { Logger } from "@kolu/log";
-import { Effect } from "effect";
 import {
   ClockNowUnavailableError,
   measureSurfaceClockOffset,
 } from "@kolu/surface/clock-now";
-import { isDeadTransportError } from "@kolu/surface/errors";
 import { makeFailureLedger } from "@kolu/surface/failure-ledger";
-import {
-  createHeartbeat,
-  DEFAULT_HEARTBEAT_INTERVAL_MS,
-  DEFAULT_HEARTBEAT_TIMEOUT_MS,
-} from "@kolu/surface/heartbeat";
 import {
   probeSurfaceIdentity,
   type ServedIdentity,
   type SurfaceIdentity,
 } from "@kolu/surface/identity";
+import { RPC_PING_TIMEOUT_MS } from "@kolu/surface/keepAlive";
 import type { SurfaceDispatch } from "@kolu/surface/link";
+import type { SelfEnd } from "@kolu/surface/links/wire";
 import { probeSurfaceLive } from "@kolu/surface/liveness";
 import type { SurfaceClientLike } from "@kolu/surface/project";
 import { inMemoryCell } from "@kolu/surface/server";
+import { Effect } from "effect";
 import type { LogEntry } from "./connection";
 
 /** One framework policy for diagnostic progress retained in memory on a session's
@@ -86,15 +89,14 @@ const MAX_PROGRESS_LINES = 20;
  * THE session's probe edge — the ONE place a framework-reserved probe becomes a
  * Promise.
  *
- * The three reserved round-trips this module fires (`system.identity`,
+ * The reserved round-trips this package fires (`system.identity`,
  * `system.clockNow`, `system.live`) are Effects, because a member call is one.
  * Everything that consumes them here is not: the session's dial/reconnect
  * machinery is Promise- and timer-shaped BY CONTRACT — `Connector` hands back a
- * `Promise<Connection>`, `Connection.isAlive()` is a `() => Promise<void>` the
- * heartbeat races against a timer, and the clock probe is a deadline armed with
- * `setTimeout`. That layer is this campaign's recorded residual and is
- * deliberately not converted here, so this is the one seam where the two meet,
- * named once instead of three times.
+ * `Promise<Connection>`, {@link surfaceLiveProbe} is a `() => Promise<void>`, and
+ * the clock probe is a deadline armed with `setTimeout`. That layer is this
+ * campaign's recorded residual and is deliberately not converted here, so this
+ * is the one seam where the two meet, named once instead of three times.
  *
  * `signal`, when given, is the probe's own `AbortController`: `Effect.runPromise`
  * turns an abort into fiber INTERRUPTION, which tears the in-flight request down
@@ -427,12 +429,19 @@ export interface Session<
  *                           so "endpoint down" is not the both-null `exit`
  *                           inhabitant (which described an exit that never happened).
  *   - `spawn-error`      — the transport couldn't even START (a local/config fault);
- *                           always terminal-ish `"remote"`. */
+ *                           always terminal-ish `"remote"`.
+ *   - `link-ended`       — the LINK ended itself (`onSelfEnd` from
+ *                           `@kolu/surface/links/stdio`): nothing was read for its
+ *                           keep-alive window, or the peer wrote a line that is not
+ *                           a frame. The process or socket under it may still be
+ *                           up, so the connector reports this and then tears its
+ *                           transport down. */
 export type ClosedInfo =
   | { kind: "exit"; code: number | null; signal: NodeJS.Signals | null }
   | { kind: "transport-failed" }
   | { kind: "endpoint-down" }
-  | { kind: "spawn-error"; message: string };
+  | { kind: "spawn-error"; message: string }
+  | { kind: "link-ended"; death: SelfEnd["death"] };
 
 /**
  * Classify a link death into the loop's `(reason, cause)` — the SINGLE authority
@@ -480,6 +489,18 @@ export function classifyClosed(
         reason: "endpoint link down (no process exit)",
         cause: wasConnected ? "network" : "remote",
       };
+    case "link-ended":
+      // The link ended itself. Same rule as `endpoint-down`: a live link that
+      // went silent or garbled is the wire — retry forever; one that never
+      // connected is the far end not coming up — bounded. The sentence is built
+      // here from `death`, so none crosses as data.
+      return {
+        reason:
+          info.death === "keepAliveUnanswered"
+            ? `link ended: nothing was read from the peer for over ${RPC_PING_TIMEOUT_MS / 1_000}s, not even a reply to the keep-alive ping`
+            : "link ended: the peer wrote a line that is not a protocol frame",
+        cause: wasConnected ? "network" : "remote",
+      };
     case "exit":
       // A live link that dropped is transport — retry forever. An exit BEFORE we
       // ever connected means the transport ran the agent and IT exited (bad path,
@@ -512,25 +533,12 @@ export interface Connection<Client> {
    *  in-process endpoint connector (padi's local arm) has a client with no wire
    *  behind it at all, and must stay a valid `Connection`. */
   dispatch?: SurfaceDispatch;
-  /** Resolves when THIS attempt's link dies. The loop awaits it to reconnect. */
+  /** Resolves when THIS attempt's link dies — and is the ONLY way a connected
+   *  link ends without a caller asking. A connector resolves it from every party
+   *  that knows: the child's exit, the socket's close, ssh's own dead-peer
+   *  check, and the link ending itself (`link-ended`). The loop awaits it to
+   *  reconnect. */
   closed: Promise<ClosedInfo>;
-  /** Probe THIS connection's liveness — the watchdog's per-transport probe. A
-   *  rejection still counts as alive (the round-trip completed); only a true
-   *  non-answer (timeout) is stale. Defaults to `system.live` for a plain client. */
-  isAlive(): Promise<void>;
-  /** OPTIONAL same-box life-oracle — the arm-structural distinction a LOCAL
-   *  (stdio/endpoint) arm has that a REMOTE (ssh) arm cannot (P5: the guarantee
-   *  belongs at the knowing endpoint). When the watchdog's {@link isAlive} round-trip
-   *  goes SILENT, a remote arm has no recourse but to read silence as death — the
-   *  network can die silently. A local arm can do better: it reads the same-box
-   *  process table directly. So the LOCAL endpoint connector supplies this synchronous
-   *  predicate (the padi process is alive) BY CONSTRUCTION; the ssh connector OMITS it
-   *  (absent ≡ "no oracle better than the heartbeat" — today's semantics, exactly). On
-   *  a heartbeat timeout the watchdog consults it: alive → the link is merely SLOW
-   *  under load, not dead, so it keeps probing instead of force-cycling; dead →
-   *  force-cycle at once. This is arm STRUCTURE, never a tuning knob — the distinction
-   *  rides which connector built the connection, not a mode flag. */
-  processAlive?: () => boolean;
   /** Force-tear-down THIS connection (recheck / connect-timeout / destroy). Routes
    *  through `closed` — so the loop's reconnect/give-up machinery runs once. */
   teardown(): void;
@@ -723,12 +731,6 @@ export interface MakeSessionOptions<Client, Prov extends string = never> {
    *  treating `connecting` as wedged and tearing the connection down (routes
    *  through the normal reconnect path). Default 30s. */
   connectTimeoutMs?: number;
-  /** Disable the periodic liveness watchdog (default ON). While `connected`, the
-   *  watchdog races the connection's `isAlive` probe against a timeout; a true
-   *  non-answer force-cycles the link (a silently half-open socket). An object
-   *  tunes the cadence — so the illegal "tune a disabled watchdog" state is
-   *  unrepresentable. */
-  liveness?: false | { intervalMs?: number; timeoutMs?: number };
   /** Where the session's diagnostic lines go — default `process.stderr` (raw
    *  lines, the plain-CLI case). An alt-screen or daemon consumer passes its
    *  structured logger so lines never corrupt the render; the session calls
@@ -755,9 +757,9 @@ export interface MakeSessionOptions<Client, Prov extends string = never> {
 
 /**
  * Build a reconnect-mirror session over a transport connector. Owns the whole
- * durable lifecycle: pin/ref-count, backoff + give-up, the connect watchdog, the
- * liveness watchdog, `recheck`/`reconnect`, the state cell, and the `system.identity`
- * poll. Returns the {@link Session} role — a plain object (closures), so a daemon
+ * durable lifecycle: pin/ref-count, backoff + give-up, the connect watchdog,
+ * `recheck`/`reconnect`, the state cell, and the `system.identity` poll. Returns
+ * the {@link Session} role — a plain object (closures), so a daemon
  * flavor is derived by spreading supervision members onto it (no wrapper class).
  */
 export function makeSession<
@@ -841,7 +843,7 @@ export function makeSession<
    *  backoff timer firing). Each dial reassigns it, so the pump's cursor advances on
    *  identity. */
   let clientPromise: Promise<Client> | null = null;
-  /** The live connection handle for the current spawn (its `teardown` + `isAlive`),
+  /** The live connection handle for the current spawn (its `closed` + `teardown`),
    *  or `null` when no link is up. */
   let current: Connection<Client> | null = null;
   /** Set by `recheck()` before it tears down a live connection, so the closed
@@ -891,19 +893,6 @@ export function makeSession<
    *  coming up, reset on every progress line / phase advance, cleared on `connected` /
    *  down / destroy. `null` when not armed. */
   let preConnectedTimer: ReturnType<typeof setTimeout> | null = null;
-  /** The periodic liveness watchdog handle (ONE `@kolu/surface/heartbeat`), or
-   *  `null` until first connect / after teardown. */
-  let liveness: { dispose: () => void } | null = null;
-  /** The CURRENT connection's liveness EPISODE, born and retired WITH `current`
-   *  (created by {@link setCurrent}, nulled wherever `current` is nulled). Its
-   *  `inFlight` member caps concurrency to ONE probe per connection: while a local padi
-   *  is slow, the heartbeat timer re-fires, but a fresh `hello()` would pile onto the
-   *  already-struggling process. Reusing the pending probe avoids that feedback loop.
-   *  Keeping the record connection-bound also prevents a never-settling probe from a
-   *  dead link leaking onto its replacement. */
-  let episode: {
-    inFlight: Promise<void> | null;
-  } | null = null;
   /** The bound server's served identity off its `system.identity`, or `null` before
    *  the first successful poll / after a link death (re-polled on the next connect,
    *  so a respawned server's fresh identity lands). `null` here is the INTERNAL
@@ -933,13 +922,15 @@ export function makeSession<
     campaignEpoch += 1;
   };
 
-  /** Adopt `conn` as the live connection and open a FRESH liveness episode for it.
-   *  `current` and its `episode` share ONE lifetime, so every adopt site goes through
-   *  here — no episode is ever left over from the prior link, and the three set-sites
-   *  don't triplicate the init. */
-  const setCurrent = (conn: Connection<Client>): void => {
-    current = conn;
-    episode = { inFlight: null };
+  /** Close `conn` because the SESSION decided to: a recheck cycle, a superseded
+   *  or drained dial, the connect watchdog, the release grace, `destroy()`. The
+   *  ONE teardown path. A null `conn` is no live link, which is nothing to
+   *  close. */
+  const closeConnection = (
+    conn: Connection<Client> | null | undefined,
+  ): void => {
+    if (conn === null || conn === undefined) return;
+    conn.teardown();
   };
 
   // The opening frame is ALWAYS an up arm (`initialConnection`'s type now
@@ -1033,9 +1024,10 @@ export function makeSession<
     preConnectedTimer = armInternalTimer(preConnectedLivenessMs, () => {
       preConnectedTimer = null;
       if (destroyed || backstopInert()) return;
-      forceCycle(
+      localProgress(
         `no provisioning progress for ${preConnectedLivenessMs}ms — cycling the attempt (pre-connected backstop)`,
       );
+      session.recheck();
     });
   };
 
@@ -1100,13 +1092,11 @@ export function makeSession<
     // would ever let it go again.
     dialEpoch += 1;
     dialAbort?.abort();
-    stopLiveness();
     clearPreConnected();
     const live = current;
     current = null;
-    episode = null;
     clientPromise = null;
-    live?.teardown();
+    closeConnection(live);
   };
 
   /** Bound the `admit` handshake by the SAME `connectTimeoutMs` the non-admit path's
@@ -1292,120 +1282,6 @@ export function makeSession<
     armPreConnected();
   };
 
-  /** The watchdog's force-cycle action — the ONE "give up on this link" step:
-   *  announce `reason` on the local log, then `recheck()` (tear the link down and
-   *  redial). The three `onStale` cycling branches differ only in their reason
-   *  string, so log-then-recheck lives here once. Touches NO episode state — the
-   *  connection-boundary reset in `handleClosed` owns that. */
-  const forceCycle = (reason: string): void => {
-    localProgress(reason);
-    session.recheck();
-  };
-
-  const startLiveness = (): void => {
-    if (opts.liveness === false || liveness !== null) return;
-    const tuning = typeof opts.liveness === "object" ? opts.liveness : {};
-    liveness = createHeartbeat({
-      intervalMs: tuning.intervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS,
-      timeoutMs: tuning.timeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS,
-      isLive: () =>
-        !destroyed &&
-        stateCell.current().phase === "connected" &&
-        current !== null,
-      probe: () => {
-        const conn = current;
-        // `conn` and `episode` share one lifetime (both set by `setCurrent`, both
-        // nulled together), so a non-null `conn` implies a non-null `episode`; the
-        // combined guard narrows the type without inventing an impossible branch.
-        if (conn === null || episode === null)
-          return Promise.reject(new Error("no connection"));
-        const ep = episode;
-        // Cap concurrency to ONE outstanding round-trip: while a probe is still in
-        // flight (a genuinely slow padi, mid hold-off), the heartbeat re-fires its timer
-        // each cycle — reuse the pending probe rather than piling a fresh `hello()` onto
-        // the already-struggling process every ~25s. The reused promise still times out
-        // against the heartbeat each cycle so the process oracle is re-checked.
-        if (ep.inFlight !== null) return ep.inFlight;
-        const probe: Promise<void> = conn
-          .isAlive()
-          .catch((err: unknown) => {
-            // A rejection normally counts as ALIVE — the round-trip completed and the
-            // far end answered, even if it answered "no". A DEAD-TRANSPORT rejection is
-            // the one rejection that is not an answer at all: the link itself reported
-            // that it is gone. Effect RPC's protocol carries a ping/pong keepalive, so a
-            // silently wedged peer (process alive, app hung — no stdio EOF, ssh
-            // keepalive ~30s away) now fails the LINK within ~10s and every later call
-            // rejects with `SurfaceStdioTransportClosed`. Reading that as "alive" would
-            // park the session `connected` over a corpse forever, since a stdio leg never
-            // reconnects itself and no `closed` fires while the wedged child lives — the
-            // green-dot-over-a-dead-link lie, one hop out.
-            //
-            // So force-cycle NOW instead of waiting out a timeout the link can no longer
-            // meet. This is the SAME verdict `onStale` reaches for a wedged remote, taken
-            // one signal earlier and on harder evidence — and it needs no process oracle:
-            // a dead transport cannot be reused whether or not the far process is alive.
-            if (!isDeadTransportError(err)) return;
-            // Supersession guard, the same one the `finally` below carries: a reject that
-            // lands after this connection was replaced must not cycle its successor.
-            if (destroyed || current !== conn) return;
-            // Carry the leg's OWN words through. This is the one path written to
-            // recognise this class of death, and it is the path a starved-but-alive
-            // remote takes — so swallowing `err` here is exactly where the link's
-            // "it stopped answering, it did not necessarily exit" would stop
-            // reaching the operator who needs it. `err` is already narrowed to the
-            // two dead-transport tags and both declare `reason`, so this needs no
-            // `instanceof` ladder and skips the `message` getter's prefix; WHICH
-            // death it was rides `death` for anything that has to branch.
-            forceCycle(
-              `liveness probe hit a dead transport (${err.reason}) — force-cycling the link`,
-            );
-          })
-          .finally(() => {
-            // Clear only if still OURS — a stale settle must not null out a newer probe's
-            // in-flight tracking. `ep` is this connection's episode record; once the
-            // connection is retired the record is detached, so writing it is inert.
-            if (ep.inFlight === probe) ep.inFlight = null;
-          });
-        ep.inFlight = probe;
-        return probe;
-      },
-      onStale: () => {
-        if (destroyed) return;
-        const oracle = current?.processAlive;
-        // REMOTE arm (no same-box oracle): a silent heartbeat is its ONLY life-signal,
-        // and the network can die silently — so silence means death: force-cycle.
-        // Today's semantics, provably untouched.
-        if (oracle === undefined) {
-          forceCycle(
-            "liveness probe timed out — remote wedged, force-cycling the link",
-          );
-          return;
-        }
-        // Consult the same-box process table — the superior oracle (P5).
-        if (!oracle()) {
-          // The padi process is genuinely gone → force-cycle now; reconnect heals.
-          forceCycle(
-            "liveness probe timed out and the local padi process has exited — force-cycling the link",
-          );
-          return;
-        }
-        // Alive but heartbeat-silent means SLOW under load, not dead. Keep probing.
-        // Link teardown cannot restart this same-box process, so force-cycling here
-        // would discard a usable transport without healing a genuinely hung daemon.
-        localProgress(
-          "liveness probe slow but the local padi process is alive — not cycling (load, not death)",
-        );
-      },
-    });
-  };
-
-  const stopLiveness = (): void => {
-    if (liveness !== null) {
-      liveness.dispose();
-      liveness = null;
-    }
-  };
-
   const scheduleReconnect = (
     cause: "network" | "remote",
     reason: string,
@@ -1487,15 +1363,7 @@ export function makeSession<
   const handleClosed = (conn: Connection<Client>, info: ClosedInfo): void => {
     // Stale close from a connection we already replaced/tore down — ignore.
     if (conn !== current) return;
-    // Retire this connection's liveness EPISODE with the connection itself. The
-    // heartbeat is session-scoped (born once at the first connect, disposed only at
-    // `destroy`), so the per-connection concurrency-capped `inFlight` probe MUST go
-    // down with the connection. Otherwise a probe that never settled on the dead link
-    // would be handed to the fresh connection instead of calling its own `isAlive()`,
-    // force-cycling a healthy successor. A late settle from the retired probe is inert
-    // because its captured episode record is detached.
     current = null;
-    episode = null;
     const wasConnected = stateCell.current().phase === "connected";
     // A CONNECTED link dropping begins a fresh reconnect CAMPAIGN (#1908 R7) — stamp a
     // new episode so the clock/log start clean. Skip when `recheck()` drove this teardown
@@ -1621,7 +1489,7 @@ export function makeSession<
     // shared by both async resumption points below.
     const bailIfSuperseded = (): void => {
       if (isCurrent()) return;
-      conn.teardown();
+      closeConnection(conn);
       throw new ConnectError(
         "dial superseded (aborted/destroyed while resolving)",
         "network",
@@ -1650,7 +1518,7 @@ export function makeSession<
         // wedged daemon — see `withHandshakeTimeout`). Treat as a link failure and
         // reconnect (`network` — recovery, never a give-up spiral).
         const reason = err instanceof Error ? err.message : String(err);
-        conn.teardown();
+        closeConnection(conn);
         // A superseded dial (aborted mid-admit) must not `setDown`/backoff over the fresh
         // dial — the connection is already torn down; just return inert.
         if (isCurrent()) {
@@ -1688,7 +1556,7 @@ export function makeSession<
         // no spawn is coming to fix. So the refusal is ALSO stated as its own fact
         // (`refusal()`), which is what every per-subscriber relay reads before it
         // decides to hold.
-        setCurrent(conn);
+        current = conn;
         wireClosed();
         failures.success();
         standingRefusal = verdict.state.error;
@@ -1702,7 +1570,7 @@ export function makeSession<
         // a bounded drain→respawn treadmill (fenced by the arm) must not grow the
         // backoff toward give-up, matching the pre-S9 markConnected-before-drain.
         failures.success();
-        conn.teardown();
+        closeConnection(conn);
         setDown("disconnected", verdict.reason, "network");
         scheduleReconnect("network", verdict.reason, { selfInitiated: true });
         throw new Error(verdict.reason);
@@ -1715,7 +1583,7 @@ export function makeSession<
       // to signal `connecting`; a breach is surfaced loudly here, but the transition
       // still completes (the admit hello proved the link, so `connected` is correct).
       // A later consumer `markConnected` is a harmless no-op (state is `connected`).
-      setCurrent(conn);
+      current = conn;
       wireClosed();
       if (stateCell.current().phase !== "connecting") {
         emit(
@@ -1728,7 +1596,7 @@ export function makeSession<
       return conn.client;
     }
 
-    setCurrent(conn);
+    current = conn;
     // Defer `connected` until the first RPC roundtrips — the consumer signals that
     // via `markConnected()`; the connector's client has no synchronous "open".
     wireClosed();
@@ -1738,7 +1606,7 @@ export function makeSession<
     armTimer(connectTimeoutMs, () => {
       if (stateCell.current().phase !== "connecting") return;
       connectTimedOut = true;
-      current?.teardown();
+      closeConnection(current);
     });
     return conn.client;
   };
@@ -1958,16 +1826,13 @@ export function makeSession<
    *  share ONE definition. The adopt path calls this DIRECTLY: routing it through
    *  `markConnected`'s `connecting`-only guard would SILENTLY no-op — and strand a
    *  proven-live link in its pre-connecting state forever — whenever a connector
-   *  skipped `ctx.connecting()`. Idempotent across reconnects (`setUp`/`startLiveness`
-   *  both are). */
+   *  skipped `ctx.connecting()`. Idempotent across reconnects (`setUp` is). */
   const enterConnected = (): void => {
     // THE success event: a connect clears every class's run and the attempt count.
     failures.success();
     setUp("connected");
-    // Birth the liveness watchdog at the FIRST successful connect (so it can never
-    // probe before the first RPC), and poll the server's identity off the fresh
-    // client. Both idempotent across later reconnects.
-    startLiveness();
+    // Poll the server's identity off the fresh client — idempotent across later
+    // reconnects.
     const p = clientPromise;
     if (p !== null) {
       // Clear a stale identity so a respawned server's fresh one lands (never a
@@ -2045,10 +1910,8 @@ export function makeSession<
       // Abort any in-flight dial so its provisioning children are group-killed on
       // teardown (no leaked ssh/nix child outliving the session).
       dialAbort?.abort();
-      stopLiveness();
-      current?.teardown();
+      closeConnection(current);
       current = null;
-      episode = null;
       clientPromise = null;
       cachedIdentity = null;
       // Re-publish (no field change) purely to wake `onState` listeners so a cursor
@@ -2081,7 +1944,7 @@ export function makeSession<
         // skip a second campaign stamp (we already stamped above).
         clearTimer();
         cyclingForRecheck = true;
-        current.teardown();
+        closeConnection(current);
         return;
       }
       if (pendingTimer !== null) {
@@ -2145,9 +2008,10 @@ export function makeSession<
   return session;
 }
 
-/** The default `isAlive` probe for a plain surface client — the reserved
- *  `system.live` round-trip. A connector that yields a raw surface client uses this;
- *  a transport with its own liveness (an endpoint) supplies its own. */
+/** One `system.live` round-trip over a plain surface client, as a Promise — for a
+ *  caller that wants to ask a peer one question of its own (`hostFanout`'s
+ *  per-host probe). The session itself never asks it: a connected link is ended
+ *  by its `closed`, not by an unanswered question. */
 export function surfaceLiveProbe(client: unknown): () => Promise<void> {
   return () => runProbe(probeSurfaceLive(client)).then(() => undefined);
 }

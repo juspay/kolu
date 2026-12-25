@@ -2,18 +2,24 @@
  *  with the shared append-robust subscription (`subscribeFileAppends`, which
  *  tolerates absence, fires on the absent→present transition, and keys on
  *  `size:mtime:ino` so a rewrite also re-fires) plus the shared coalesce
- *  schedule, and emits `OmpInfo` on change, gated by `agentInfoEqual`.
+ *  schedule, and emits `OmpInfo` on change, gated by the schema's own
+ *  equivalence — every field, so a new prompt id (a steer that landed while the
+ *  state stayed `thinking`) is a change. The
+ *  todo list's progress rides the same tick: `createTodoProgressReader` reads
+ *  only the bytes appended since the last tick (see `todo.ts`).
  *
  *  Pure observer: never creates paths under the agent dir. A session whose
- *  JSONL has not materialized yet (omp's `fresh` crumb) simply emits nothing
- *  until the file lands — the absent→present floor is what lights the tile
- *  then, with no nudge.
+ *  JSONL has not materialized yet (omp's `fresh` crumb) emits nothing until the
+ *  file lands — the absent→present floor is what lights the session-backed
+ *  state then, with no nudge. Until it does, padi shows the agent from its
+ *  foreground alone (`starting` → `fresh`), carrying the session id this
+ *  adapter names through `presenceSessionId`.
  *
  *  Debounce rationale mirrors pi's: during an active turn omp appends per tool
  *  call, so a pure trailing-edge debounce would starve; `createCoalesceSchedule`
  *  with maxWait caps the freeze while quiet turns still settle fast. */
 
-import { agentInfoEqual } from "anyagent";
+import { Schema } from "effect";
 import {
   COALESCE_DEBOUNCE_MS,
   COALESCE_MAX_WAIT_MS,
@@ -24,7 +30,12 @@ import {
 import type { Logger } from "kolu-shared";
 import type { OmpSession } from "./breadcrumb.ts";
 import { deriveOmpInfo } from "./core.ts";
-import type { OmpInfo } from "./schemas.ts";
+import { type OmpInfo, OmpInfoSchema } from "./schemas.ts";
+import { createTodoProgressReader } from "./todo.ts";
+
+/** Equality over EVERY field of `OmpInfo`, derived from its schema — the
+ *  shared `agentInfoEqual` compares only the fields every agent has. */
+const sameOmpInfo = Schema.toEquivalence(OmpInfoSchema);
 
 export interface OmpWatcher {
   readonly session: OmpSession;
@@ -38,6 +49,7 @@ export function createOmpWatcher(
 ): OmpWatcher {
   let destroyed = false;
   let lastInfo: OmpInfo | null = null;
+  const todo = createTodoProgressReader(session.transcriptPath, log);
 
   function emitIfChanged(): void {
     if (destroyed) return;
@@ -50,11 +62,13 @@ export function createOmpWatcher(
       sessionPath: session.transcriptPath,
       model: derived.model,
       summary: derived.summary,
-      taskProgress: null,
+      taskProgress: todo.read(),
       contextTokens: derived.contextTokens,
       startedAt: session.startedAt,
+      lastPromptId: derived.lastPromptId,
+      lastPromptText: derived.lastPromptText,
     };
-    if (agentInfoEqual(info, lastInfo)) return;
+    if (lastInfo !== null && sameOmpInfo(info, lastInfo)) return;
     lastInfo = info;
     log?.debug(
       {
@@ -62,6 +76,7 @@ export function createOmpWatcher(
         model: info.model,
         session: info.sessionId,
         tokens: info.contextTokens,
+        tasks: info.taskProgress,
       },
       "omp state updated",
     );

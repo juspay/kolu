@@ -23,7 +23,9 @@
  */
 
 import type { Logger } from "@kolu/log";
+import type { ProgramStatusRecord } from "@kolu/terminal-protocol/programStatus";
 import type { ProcessSnapshot } from "kolu-io/types";
+import type { AgentCliGrammar } from "./vocab.ts";
 import type { TaskProgress } from "./schemas.ts";
 
 /** Snapshot of a terminal's observable state, passed to `resolveSessions`.
@@ -45,9 +47,13 @@ export interface AgentTerminalState {
    *  "codex", "opencode"), or null. Populated by the shell's preexec hook
    *  before the command runs, so it reflects the user's typed command even
    *  when the kernel-level process is an interpreter shim (npm-installed
-   *  `codex` shows up as `node` to the kernel). Only set while a command
-   *  is actively running — clears to null once the shell is idle at the
-   *  prompt again, so stale hints don't outlive the process they name. */
+   *  `codex` shows up as `node` to the kernel). Cleared once the shell is
+   *  idle at the prompt again, so stale hints don't outlive the process they
+   *  name.
+   *
+   *  This value comes from PTY bytes, so `matchesAgent` consults it ONLY when
+   *  the kernel's foreground is an interpreter shim — never as a general
+   *  override. */
   lastAgentCommandName: string | null;
   /** The FOREGROUND process's argv + environment — where a launched agent's
    *  flags and config redirects actually live (`omp --profile`, pi's
@@ -80,14 +86,15 @@ export interface AgentWatcher {
   destroy(): void;
 }
 
-/** Minimal shape every concrete AgentInfo variant satisfies. Used only to
- *  constrain `agentInfoEqual` — NOT to be extended by integrations directly.
- *  Each integration defines its own full schema (ClaudeCodeInfo, OpenCodeInfo)
- *  which happens to match this shape. */
-export interface AgentInfoShape {
+/** The fields EVERY published agent value carries — a watcher's session-backed
+ *  `Info` and the daemon's pre-session presence alike — which is the set
+ *  `agentInfoEqual` compares. `sessionId` is `null` only on a presence value
+ *  whose agent names no session yet (see `AGENT_PRESENCE_STATES`); a watcher
+ *  never publishes one, which is what {@link AgentInfoShape} pins. */
+export interface AgentInfoFields {
   kind: string;
   state: string;
-  sessionId: string;
+  sessionId: string | null;
   /** The model the SESSION is running — one shared meaning across
    *  integrations: derived from the newest message that NAMES one
    *  (session-scoped), never from the newest event of any kind, which blanks
@@ -115,6 +122,15 @@ export interface AgentInfoShape {
    *  `agentInfoEqual` so its first resolution dispatches even if nothing else
    *  changed. */
   startedAt: number | null;
+}
+
+/** Minimal shape every concrete AgentInfo variant a WATCHER yields satisfies —
+ *  {@link AgentInfoFields} with the session named, because a watcher exists
+ *  only for a session it matched. NOT to be extended by integrations directly:
+ *  each integration defines its own full schema (ClaudeCodeInfo, OpenCodeInfo)
+ *  which happens to match this shape. */
+export interface AgentInfoShape extends AgentInfoFields {
+  sessionId: string;
 }
 
 /** Agent-detection contract. Type parameters: `Session` is the adapter's
@@ -161,6 +177,16 @@ export interface AgentAdapter<Session, Info extends AgentInfoShape> {
    *  agent-specific (two sessions from different agents don't need to differ —
    *  the kind field already distinguishes adapters). */
   sessionKey(session: Session): string;
+
+  /** Optional: the id of a matched session whose transcript has NOT landed yet —
+   *  "where an integration knows more, it says more". Before an agent is first
+   *  prompted, padi publishes it from its foreground alone (`starting`, then
+   *  `fresh`), with no session; an agent that writes an on-disk anchor naming
+   *  its session before the transcript (omp's `fresh` breadcrumb) declares this
+   *  so the presence carries that id instead of `null`. Consulted only while
+   *  the session's watcher has published nothing. Agents with no such anchor
+   *  omit it. */
+  presenceSessionId?(session: Session): string;
 
   /** Epoch-ms the session came into being, or null when the adapter cannot say.
    *  Same meaning as the `startedAt` on `AgentInfoShape` — the age of the
@@ -223,65 +249,61 @@ export interface AgentAdapter<Session, Info extends AgentInfoShape> {
     ): void;
   };
 
-  /** Optional screen-scrape promotion. Some agents render an awaiting-user
-   *  prompt on the terminal that their watcher's data source can't see during
-   *  the wait — Claude Code buffers the `AskUserQuestion` / `ExitPlanMode`
-   *  `tool_use` message in memory and flushes the transcript JSONL only after
-   *  the user answers, so `createWatcher` reports `waiting` throughout the
-   *  prompt (#905). When this field is declared AND the host can read the
-   *  terminal's rendered screen (`readScreenText`, a host capability the
-   *  orchestrator passes in), the orchestrator polls the screen on its own
-   *  clock while `isPollable(info)` holds and republishes `promote(info,
-   *  screenText)`.
+  /** Optional reading of the terminal's Program Status records (OSC 7501 —
+   *  `@kolu/terminal-protocol` programStatus; kaval keeps them, padi carries
+   *  them). For an agent that REPORTS its own state into the terminal: it says
+   *  it is blocked on the user there, and nowhere its watcher can read.
+   *  Most declare the shared `programStatusReading`; Antigravity keeps its own.
    *
-   *  Pure: `promote` only ever lifts a state (`waiting → awaiting_user`), never
-   *  lowers it. But the watcher can't be relied on to settle it back: when the
-   *  prompt clears, the JSONL the watcher derives from is structurally identical
-   *  to the `waiting` it already reported, so the watcher's change gate drops
-   *  the write and never demotes. The orchestrator therefore self-demotes — when
-   *  `promote` returns `info` unchanged (no prompt on screen) but the published
-   *  state is still a stale promotion, it republishes the raw watcher `info`. The
-   *  JSONL fs.watch is also silent during the wait, which is why the scrape needs
-   *  its own clock. Agents whose data source already sees the prompt omit this
-   *  field and pay no poll cost. Independent of `createWatcher` so no screen
-   *  handle threads through that contract — keeps the screen capability out of
-   *  agents that don't need it. */
-  screenScrape?: {
-    /** How many lines of the screen tail the detector inspects. The orchestrator
-     *  asks the host for only this many trailing lines (`readScreenText(tailLines)`)
-     *  so a long scrollback (the configured 50k lines) isn't allocated, joined,
-     *  shipped, and discarded every poll just to read the screen bottom. */
-    readonly tailLines: number;
-    /** Whether `info` is in a state the screen scrape could promote — gates the
-     *  poll clock so the screen read only runs during the (idle) wait window. */
-    isPollable(info: Info): boolean;
-    /** Pure merge of the watcher-derived `info` with a rendered-screen snapshot.
-     *  Returns the same `info` reference when nothing on screen warrants a
-     *  promotion, or a new promoted `Info` when it does. */
-    promote(info: Info, screenText: string): Info;
+   *  The shown agent is `apply(latest watcher info, latest records)`, worked
+   *  out again whenever either changes and published when the result differs
+   *  from what is shown. No clock: a report is an event.
+   *
+   *  Pure, and returns the same `info` when the records change nothing. The
+   *  records are terminal output, so anything that prints in the terminal can
+   *  forge one: an adapter reads only a record that names its own program, and
+   *  only ever changes the state the tile shows — never what kolu runs.
+   *
+   *  `app` is that name — the `app` its reports carry. It is declared, not
+   *  buried in `apply`, because padi reads the set of them from the registry:
+   *  a record under one of these names is an agent's, never a program's to
+   *  show, even after the agent has quit. */
+  programStatus?: {
+    readonly app: string;
+    apply(info: Info, records: readonly ProgramStatusRecord[]): Info;
   };
 }
 
-/** True if the preexec hint or the kernel basename names `agentName`.
- *  Preexec hint comes first so interpreter-shim matches skip the darwin
- *  sysctl inside `readForegroundBasename`. */
+/** True if the KERNEL names this agent's binary, or the shell's preexec hint
+ *  names it while the foreground is one of the shims THIS agent's own package
+ *  declares (`cli.shims` — the packaging-owned window; see its docblock for the
+ *  residual it deliberately does not close).
+ *
+ *  Narrow on purpose. A hint is read off PTY bytes, which anything the user
+ *  displays can print, so accepting it against an ARBITRARY foreground would let
+ *  a printed mark make an adapter claim a terminal that runs no agent (an `exact`
+ *  resume target and an MRU row for a conversation never started there). */
 export function matchesAgent(
   state: AgentTerminalState,
-  agentName: string,
+  cli: Pick<AgentCliGrammar, "basename" | "shims">,
 ): boolean {
+  const foreground = state.readForegroundBasename();
+  if (foreground === cli.basename) return true;
   return (
-    state.lastAgentCommandName === agentName ||
-    state.readForegroundBasename() === agentName
+    state.lastAgentCommandName === cli.basename &&
+    foreground !== null &&
+    cli.shims.has(foreground)
   );
 }
 
-/** Structural equality over every field of the shared `AgentInfoShape` (see
+/** Structural equality over every field of the shared `AgentInfoFields` (see
  *  its definition for the canonical field set; `taskProgress` compared
- *  deep, the rest by identity). One implementation serves every adapter — if
+ *  deep, the rest by identity). One implementation serves every adapter and
+ *  the daemon's presence values alike — if
  *  a new integration wants a different equality contract, its Info shape is
  *  out of bounds anyway and needs to be addressed schema-side, not by forking
  *  the comparator. */
-export function agentInfoEqual<A extends AgentInfoShape>(
+export function agentInfoEqual<A extends AgentInfoFields>(
   a: A | null,
   b: A | null,
 ): boolean {

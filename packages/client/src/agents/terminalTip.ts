@@ -97,9 +97,13 @@ export function tileTipSentence(tip: Tip): string {
 /** How a harness runs one of kolu's plugin skills, by its command name (as
  *  the agent-distro listing names it): the words on the chip, which it
  *  inserts into the agent's input (the user finishes it). Every harness
- *  agent-distro ships takes a slash command — confirmed for claude, omp and
- *  pi; assumed for codex and opencode. Exhaustive over the names the listing
- *  produces: a new harness name throws until it is decided here
+ *  agent-distro ships takes a slash command: confirmed live for claude, omp
+ *  and pi, assumed for codex and opencode, and documented but not yet seen
+ *  for agy — Google says it turns every skill into `/<skill-name>`
+ *  (antigravity.google/docs/skills) while agent-distro's own notes still list
+ *  "that a session offers a linked plugin's skills" as unproven
+ *  (`harnesses/agy/README.md`, "Unproven still"). Exhaustive over the names
+ *  the listing produces: a new harness name throws until it is decided here
  *  (`skillInvocation.test.ts` walks the pinned agent-distro's harnesses). */
 export function skillInvocation(harness: string, name: string): string {
   switch (harness) {
@@ -109,6 +113,7 @@ export function skillInvocation(harness: string, name: string): string {
     // Not yet confirmed live:
     case "codex":
     case "opencode":
+    case "agy":
       return `/${name}`;
     default:
       throw new Error(
@@ -188,6 +193,17 @@ function skillTip(facts: TerminalTipFacts, harness: string): TerminalTip {
         return quiet(`${harness} is asking you something`);
       case "other":
         return quiet(`${harness} is in an unknown state`);
+      // STILL COMING UP: the chip types into the agent's input, and an agent
+      // whose screen is still being drawn has no input to type into — the
+      // keystrokes would land in a box that is about to be repainted. The tip
+      // is a moment away, so it waits rather than misfiring.
+      case "starting":
+        return quiet(`${harness} is still starting`);
+      // UP, SETTLED, NEVER PROMPTED — the exact moment this tip is FOR: an
+      // empty input waiting for a first message, which is what the chip
+      // inserts. Same arm as `waiting` (a detected agent between turns that
+      // nobody has spoken to yet).
+      case "fresh":
       case "waiting":
         break;
       default:

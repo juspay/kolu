@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from urllib.parse import quote
 
 SCRIPT = Path(__file__).resolve().parent / "publish-closure.py"
 REV = "c891495" + "0" * 33
@@ -16,11 +17,15 @@ OTHER_IA = "/nix/store/" + "c" * 32 + "-mac"
 SOURCE = "/nix/store/" + "s" * 32 + "-agent-flake-source"
 CONTENT_ADDRESSED = "fixed:r:sha256:abc"
 DECLARATION = {
-    "substituters": ["https://cache.nixos.asia/oss"],
+    "substituters": ["https://cache.example.invalid/oss"],
     "trustedPublicKeys": ["oss:KEY="],
     "index": {"repo": "juspay/kolu", "branch": "ca-index",
               "rawBase": "https://raw.githubusercontent.com/juspay/kolu/ca-index"},
 }
+# The same declaration pointing at an odu cache bucket: the substituter is the
+# whole address, and the `pusher` says only that odu is the client.
+ODU_DECLARATION = dict(DECLARATION, substituters=["https://odu.example.invalid"],
+                       pusher={"kind": "odu"})
 
 STUB = '''#!/usr/bin/env python3
 """A nix answering the calls publish-closure.py makes, from canned JSON."""
@@ -61,6 +66,40 @@ def bundle(installable=f"{SOURCE}#padi", ia=IA, ca=CA, info=None) -> dict:
 def run(root: Path, env: dict, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=root, env=env,
                           capture_output=True, text=True)
+
+
+PUSH_STUB = '''#!/usr/bin/env python3
+"""A nix/attic that records what it was asked and acts on nothing."""
+import os, sys
+name = os.path.basename(sys.argv[0])
+root = os.environ["PC_PUSH"]
+with open(os.path.join(root, "calls"), "a") as calls:
+    calls.write(name + " " + " ".join(sys.argv[1:]) + "\\n")
+data = sys.stdin.read()
+if data:
+    with open(os.path.join(root, name + ".stdin"), "a") as stdin:
+        stdin.write(data)
+outcome = os.environ.get(name.upper() + "_EXIT")
+if outcome:
+    sys.exit(int(outcome))
+'''
+
+
+def push_stub(root: Path) -> dict:
+    """A PATH with both clients on it, recording into `root`."""
+    tools = root / "bin"
+    tools.mkdir(exist_ok=True)
+    for name in ("nix", "attic"):
+        (tools / name).write_text(PUSH_STUB)
+        (tools / name).chmod(0o755)
+    return dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}", PC_PUSH=str(root))
+
+
+def write_entries(root: Path, system="x86_64-linux", attr="padi",
+                  entry=None) -> None:
+    path = root / "idx" / KEY / system / f"{attr}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(entry if entry is not None else {"rev": REV, "ia": IA, "ca": CA}))
 
 
 def index_args(root: Path, system="x86_64-linux", key=KEY):
@@ -139,7 +178,7 @@ class Resolve(unittest.TestCase):
             self.assertNotEqual(r.returncode, 0)
             self.assertIn(f"{SOURCE}/commit-hash", r.stderr)
 
-    def test_sidecar_mode_names_the_cache_attic_target_and_branch(self):
+    def test_sidecar_mode_names_the_cache_pusher_and_branch(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             r = run(root, stub(root, {}), "resolve", "--rev", REV, "--repository", "juspay/kolu", "--sidecar", json.dumps(DECLARATION),
@@ -148,11 +187,22 @@ class Resolve(unittest.TestCase):
             out = dict(line.split("=", 1) for line in r.stdout.splitlines())
             self.assertEqual(out["installables"], ".#padi .#kaval")
             self.assertEqual(out["rev-key"], KEY)
-            self.assertEqual(out["cache"], "https://cache.nixos.asia/oss")
-            self.assertEqual(out["attic-server"], "https://cache.nixos.asia")
-            self.assertEqual(out["attic-cache"], "oss")
+            self.assertEqual(out["cache"], "https://cache.example.invalid/oss")
+            # No `pusher` field: the default, and the only shape every
+            # declaration written before the field existed has.
+            self.assertEqual(out["pusher"], "attic")
             self.assertEqual(out["index-branch"], "ca-index")
-            self.assertNotIn("extra-trusted-public-keys", out)
+            # The declaration, on one line: `verify` reads the keys out of it.
+            self.assertEqual(json.loads(out["declaration"]), DECLARATION)
+
+    def test_a_declaration_with_no_keys_is_refused_before_anything_is_built(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            declaration = dict(DECLARATION, trustedPublicKeys=[])
+            r = run(root, stub(root, {}), "resolve", "--rev", REV, "--repository", "juspay/kolu",
+                    "--sidecar", json.dumps(declaration), "--rev-key", KEY, ".#padi")
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("names no trustedPublicKeys", r.stderr)
 
     def test_a_declaration_for_another_repository_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
@@ -187,6 +237,162 @@ class Resolve(unittest.TestCase):
                     "--sidecar", json.dumps(DECLARATION), "padi")
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("pass neither", r.stderr)
+
+
+class Pusher(unittest.TestCase):
+    """HOW the first substituter is pushed is the declaration's own `pusher`:
+    attic (absent, or explicit) or odu. No action input decides it, and an odu
+    pusher carries no address of its own — the cache states that itself."""
+
+    def resolve(self, root, declaration):
+        return run(root, stub(root, {}), "resolve", "--rev", REV, "--repository", "juspay/kolu",
+                   "--sidecar", json.dumps(declaration), "--rev-key", KEY, ".#padi")
+
+    def outputs(self, root, declaration):
+        r = self.resolve(root, declaration)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return dict(line.split("=", 1) for line in r.stdout.splitlines())
+
+    def test_an_explicit_attic_pusher_is_the_default_spelled_out(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = self.outputs(Path(d), dict(DECLARATION, pusher={"kind": "attic"}))
+            self.assertEqual(out["pusher"], "attic")
+            self.assertEqual(out["cache"], "https://cache.example.invalid/oss")
+
+    def test_an_odu_pusher_is_its_kind_and_the_substituter(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = self.outputs(Path(d), ODU_DECLARATION)
+            self.assertEqual(out["pusher"], "odu")
+            self.assertEqual(out["cache"], "https://odu.example.invalid")
+            self.assertEqual(sorted(out), ["cache", "declaration", "index-branch", "installables", "pusher",
+                                           "rev-key"])
+
+    def test_any_substituter_shape_is_accepted_for_odu(self):
+        """The read address is no longer judged here: an R2 domain that answers
+        GET and takes no push is a perfectly good `cache:` — it names the
+        origin pushes go to in its own `nix-cache-info`."""
+        with tempfile.TemporaryDirectory() as d:
+            declaration = dict(ODU_DECLARATION, substituters=["https://cache.kolu.dev/kolu-r2"])
+            out = self.outputs(Path(d), declaration)
+            self.assertEqual(out["pusher"], "odu")
+            self.assertEqual(out["cache"], "https://cache.kolu.dev/kolu-r2")
+
+    def test_a_pusher_kind_this_publisher_does_not_know_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = self.resolve(Path(d), dict(ODU_DECLARATION, pusher={"kind": "s3"}))
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("not one this publisher knows", r.stderr)
+
+    def test_any_key_beside_kind_is_refused_rather_than_dropped(self):
+        """One rule — a pusher is its kind — and it is what retires `bucket`
+        and `origin`: a stale declaration fails loudly here instead of having
+        the address it names silently ignored."""
+        for pusher in ({"kind": "odu", "region": "us-east-1"},
+                       {"kind": "odu", "bucket": "kolu"},
+                       {"kind": "odu", "origin": "https://odu.example.invalid"}):
+            with tempfile.TemporaryDirectory() as d:
+                r = self.resolve(Path(d), dict(ODU_DECLARATION, pusher=pusher))
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("does not take", r.stderr)
+
+    def test_a_pusher_that_is_not_an_object_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = self.resolve(Path(d), dict(ODU_DECLARATION, pusher="odu"))
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("must be an object", r.stderr)
+
+    def test_a_plaintext_substituter_is_refused_for_odu(self):
+        """The bucket token rides to `<substituter>/nix-cache-info` as a Bearer
+        header, so an `http://` cache would put the credential on the wire."""
+        with tempfile.TemporaryDirectory() as d:
+            declaration = dict(ODU_DECLARATION, substituters=["http://odu.example.invalid"])
+            r = self.resolve(Path(d), declaration)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("is not an https substituter", r.stderr)
+
+
+class Push(unittest.TestCase):
+    """The step that hands the entries' paths to a client — driven here, not by
+    hand: both pushers, the exact argv, and that a failing client fails the
+    publication."""
+
+    PIN = json.loads((Path(__file__).resolve().parents[3] / "npins/sources.json").read_text())["pins"]["odu"]
+
+    def push(self, root, *extra, env=None):
+        return run(root, env if env is not None else push_stub(root),
+                   "push", "--rev-key", KEY, "--system", "x86_64-linux",
+                   "--directory", str(root / "idx"), *extra)
+
+    def calls(self, root):
+        return (root / "calls").read_text().splitlines()
+
+    def test_an_odu_pusher_runs_the_pinned_odu_against_the_substituter_whole(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write_entries(root)
+            r = self.push(root, "--cache", "https://odu.example.invalid", "--pusher", "odu")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            ref = f"{self.PIN['url']}?narHash={quote(self.PIN['hash'])}"
+            # `--whole`: the consumer reads this cache alone, so the nixpkgs
+            # paths a bucket skips by default must be stored too.
+            self.assertEqual(self.calls(root), [
+                f"nix run --accept-flake-config {ref}#odu -- "
+                f"cache push --whole --cache https://odu.example.invalid {IA} {CA}",
+            ])
+
+    def test_the_read_url_is_handed_over_verbatim(self):
+        """A bucket READ at `<store>/<bucket>` — static R2 files, unpushable —
+        is still the one address given: `odu cache push --cache` reads that
+        cache's `nix-cache-info` for the origin that does take a push."""
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write_entries(root)
+            r = self.push(root, "--cache", "https://cache.kolu.dev/kolu-r2", "--pusher", "odu")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("cache push --whole --cache https://cache.kolu.dev/kolu-r2 ", self.calls(root)[0])
+
+    def test_an_attic_pusher_runs_the_same_three_calls_over_the_same_paths(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write_entries(root)
+            env = dict(push_stub(root), ATTIC_TOKEN="t")
+            r = self.push(root, "--cache", "https://cache.example.invalid/oss", "--pusher", "attic",
+                         "--attic-nixpkgs", "https://example/nixpkgs.tar.gz", env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(self.calls(root), [
+                "nix profile add https://example/nixpkgs.tar.gz#attic-client",
+                "attic login --set-default publish https://cache.example.invalid t",
+                "attic push --stdin publish:oss",
+            ])
+            self.assertEqual((root / "attic.stdin").read_text(), f"{IA}\n{CA}\n")
+
+    def test_a_failing_client_fails_the_publication(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write_entries(root)
+            env = dict(push_stub(root), NIX_EXIT="1")
+            r = self.push(root, "--cache", "https://odu.example.invalid", "--pusher", "odu", env=env)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("exited 1", r.stderr)
+
+    def test_an_attic_pusher_without_its_token_is_refused_not_skipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write_entries(root)
+            env = dict(push_stub(root), ATTIC_TOKEN="")
+            r = self.push(root, "--cache", "https://cache.example.invalid/oss", "--pusher", "attic",
+                         "--attic-nixpkgs", "x", env=env)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("no ATTIC_TOKEN", r.stderr)
+
+    def test_an_attic_pusher_needs_the_callers_pinned_nixpkgs(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write_entries(root)
+            env = dict(push_stub(root), ATTIC_TOKEN="t")
+            r = self.push(root, "--cache", "https://cache.example.invalid/oss", "--pusher", "attic", env=env)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("needs --attic-nixpkgs", r.stderr)
 
 
 class Smoke(unittest.TestCase):
@@ -258,51 +464,69 @@ class Smoke(unittest.TestCase):
             self.assertNotIn("other", r.stdout)
 
 
-class Paths(unittest.TestCase):
-    def test_names_every_signed_and_content_addressed_path_of_the_entries(self):
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            for attr, entry in [("padi", {"rev": REV, "ia": IA, "ca": CA}), ("mac", {"rev": REV, "ia": OTHER_IA})]:
-                path = root / "idx" / KEY / "x86_64-linux" / f"{attr}.json"
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(json.dumps(entry))
-            r = run(root, stub(root, {}), "paths", "--rev-key", KEY, "--system", "x86_64-linux",
-                    "--directory", str(root / "idx"))
-            self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual(sorted(r.stdout.split()), sorted([IA, CA, OTHER_IA]))
-
-
 class Verify(unittest.TestCase):
-    def test_imports_each_content_addressed_path_into_a_throwaway_store(self):
+    """The consumer's command, done before any index is written: every path the
+    entries name, from the cache alone, each into an empty store of its own."""
+
+    KEYS = "oss:KEY= other:KEY2="
+    DECLARED = json.dumps(dict(DECLARATION, trustedPublicKeys=KEYS.split()))
+
+    def answers(self, root: Path, attr: str, form: str, path: str, copy=""):
+        store = f"local?root={root}/v/{attr}-{form}/store"
+        trust = f"--extra-trusted-public-keys {self.KEYS} " if form == "ia" else ""
+        return {
+            f"--extra-experimental-features nix-command copy {trust}--from https://c/oss --to {store} {path}": copy,
+            f"--extra-experimental-features nix-command store verify {trust}--store {store} --recursive {path}": "",
+            f"--extra-experimental-features nix-command path-info --store {store} --recursive {path}":
+                f"{path}\n/nix/store/{'d' * 32}-dep\n",
+        }
+
+    def verify(self, root: Path, env: dict, system="x86_64-linux"):
+        return run(root, env, "verify", "--rev-key", KEY, "--system", system,
+                   "--directory", str(root / "idx"), "--cache", "https://c/oss",
+                   "--store-root", f"{root}/v", "--declaration", self.DECLARED)
+
+    def test_imports_the_signed_and_the_content_addressed_path_each_into_its_own_store(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
-            for attr, entry in [("padi", {"rev": REV, "ia": IA, "ca": CA}), ("other", {"rev": REV, "ia": IA})]:
-                path = root / "idx" / KEY / "x86_64-linux" / f"{attr}.json"
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(json.dumps(entry))
-            store = f"local?root={root}/v"
-            env = stub(root, {
-                f"--extra-experimental-features nix-command copy --from https://c/oss --to {store} {CA}": "",
-                f"--extra-experimental-features nix-command store verify --store {store} --recursive {CA}": "",
-            })
-            r = run(root, env, "verify", "--rev-key", KEY, "--system", "x86_64-linux",
-                    "--directory", str(root / "idx"), "--cache", "https://c/oss", "--store-root", f"{root}/v")
+            write_entries(root)
+            env = stub(root, {**self.answers(root, "padi", "ia", IA), **self.answers(root, "padi", "ca", CA)})
+            r = self.verify(root, env)
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertEqual(len((root / "calls").read_text().splitlines()), 2)
+            # Three calls per path, the signed one trusting the declaration's
+            # keys, the content-addressed one trusting nothing.
+            self.assertEqual(len((root / "calls").read_text().splitlines()), 6)
+            self.assertIn("padi: ia imported and verified, 2 paths", r.stdout)
+            self.assertIn("padi: ca imported and verified, 2 paths", r.stdout)
+
+    def test_a_darwin_entry_verifies_its_signed_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write_entries(root, system="aarch64-darwin", entry={"rev": REV, "ia": OTHER_IA})
+            env = stub(root, self.answers(root, "padi", "ia", OTHER_IA))
+            r = self.verify(root, env, system="aarch64-darwin")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("padi: ia imported and verified", r.stdout)
+
+    def test_a_signed_path_the_cache_does_not_hold_whole_fails_the_publication(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            write_entries(root)
+            missing = {"exit": 1, "stderr": f"error: path '/nix/store/{'e' * 32}-bash' is not valid\n"}
+            env = stub(root, self.answers(root, "padi", "ia", IA, copy=missing))
+            r = self.verify(root, env)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("is not valid", r.stderr)
+            self.assertNotIn("every published path", r.stdout)
 
     def test_a_hash_mismatch_fails_the_publication(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
-            path = root / "idx" / KEY / "x86_64-linux" / "padi.json"
-            path.parent.mkdir(parents=True)
-            path.write_text(json.dumps({"rev": REV, "ia": IA, "ca": CA}))
-            store = f"local?root={root}/v"
-            env = stub(root, {
-                f"--extra-experimental-features nix-command copy --from https://c/oss --to {store} {CA}":
-                    {"exit": 1, "stderr": "error: ca hash mismatch importing path\n"},
-            })
-            r = run(root, env, "verify", "--rev-key", KEY, "--system", "x86_64-linux",
-                    "--directory", str(root / "idx"), "--cache", "https://c/oss", "--store-root", f"{root}/v")
+            write_entries(root)
+            mismatch = {"exit": 1, "stderr": "error: ca hash mismatch importing path\n"}
+            env = stub(root, {**self.answers(root, "padi", "ia", IA),
+                              **self.answers(root, "padi", "ca", CA, copy=mismatch)})
+            r = self.verify(root, env)
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("ca hash mismatch", r.stderr)
 

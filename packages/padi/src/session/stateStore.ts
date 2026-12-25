@@ -29,7 +29,7 @@ import {
 import { log } from "../log.ts";
 import type { PairedDaemon } from "./pairedDaemon.ts";
 
-/** padi's on-disk shape — the three keys padi owns under its state-root, plus the
+/** padi's on-disk shape — the keys padi owns under its state-root, plus the
  *  one-shot import marker. */
 interface PadiPersistedState {
   session: SavedSession | null;
@@ -41,7 +41,27 @@ interface PadiPersistedState {
 }
 
 /** padi's state schema version — the last step of {@link PADI_STATE_MIGRATIONS}. */
-export const PADI_STATE_SCHEMA_VERSION = "1.2.0";
+export const PADI_STATE_SCHEMA_VERSION = "1.6.0";
+
+/** Delete a key that is no longer in {@link PadiPersistedState} off the raw
+ *  store. Conf's typed `delete` rejects a key outside the current shape — which
+ *  is exactly the key a rung needs to remove — hence the double-cast. Harmless
+ *  when the key is already absent. */
+const deleteRetiredKey = (store: Conf<PadiPersistedState>, key: string): void =>
+  (store as unknown as { delete: (key: string) => void }).delete(key);
+
+/** The SESSION half of the ladder — ONE function behind every session-shape
+ *  rung (1.1.0, 1.2.0, 1.3.0 and 1.6.0). Every schema-era bump since 1.1.0 is
+ *  expressed by the idempotent, presence-keyed
+ *  `backfillSavedSession`, so the rungs share it instead of pretending each has
+ *  its own session arm. Recorded decision (review round 3, R9): only the
+ *  ACTIVITY-FEED era is rung-local, because its old rows carried captured text
+ *  that must never be re-parsed. */
+const backfillSavedSessionIn = (store: Conf<PadiPersistedState>): void => {
+  const session = store.get("session");
+  if (session !== null)
+    store.set("session", backfillSavedSession(session) as SavedSession);
+};
 
 /** padi's migration ladder, keyed by the version each step brings the file to.
  *
@@ -55,21 +75,67 @@ export const PADI_STATE_SCHEMA_VERSION = "1.2.0";
  *    package and the built profiles it exported (`{ bundle, profiles }`); a
  *    stamp from before (`{ profile, bundle }`) is dropped by the same backfill
  *    (`backfillAgentsStamp`) — the spawn that brings the terminal back stamps
- *    it afresh. */
+ *    it afresh.
+ *  - `1.3.0`: restore is rendered from structured facts, never from captured PTY
+ *    text. A saved `restoreTarget` of `{ kind: "exact", command, agent }` becomes
+ *    `{ kind: "exact", agent, argv: [] }`, and `legacyMostRecent` becomes `none`
+ *    (`backfillRestoreTargetArgv`) — the old `command` is DELETED, never parsed:
+ *    re-parsing it is the forgery hole this closes. The remembered
+ *    `lastAgentCommand` key is dropped by the same rung, and the recent-agents MRU
+ *    is cleared: its old rows carried a captured `command` and cannot be
+ *    converted, so it starts empty and refills from live detection. `recentRepos`
+ *    is untouched by this rung.
+ *  - `1.4.0`: the ORCHESTRATOR arrived — one ACP conversation per state-root.
+ *    A no-op rung: `Conf`'s `defaults` already answered the absent key with the
+ *    empty record, and the rung existed only so the ladder, not a silent
+ *    addition, was what advanced `PADI_STATE_SCHEMA_VERSION`.
+ *  - `1.5.0`: the orchestrator LEAVES. The conversation is hosted by
+ *    kolu-server now — one conversation over every host, not one per padi — so
+ *    padi no longer owns a `orchestrator` key and the rung DELETES it. The key
+ *    is dropped rather than left to rot because a padi that kept writing it
+ *    would be a second, divergent transcript of a conversation it does not
+ *    host, and the next reader could not tell which of the two was the one a
+ *    person had been having.
+ *
+ *    NOTHING IS CARRIED ACROSS. kolu-server seeds its own key empty (its
+ *    `1.43.0` rung); the rows under this one are not copied there. 1.4.0 never
+ *    shipped in a release, so the only transcripts this deletes are ones a
+ *    development build wrote — and a migration that moved a session id into a
+ *    DIFFERENT process's store would be claiming kolu-server can resume a
+ *    conversation whose `cwd` and MCP server were another daemon's.
+ *  - `1.6.0`: a saved terminal's resolved PR says whether it is a DRAFT
+ *    (`PrInfo.isDraft`, required, #2410). A saved `ok` PR from before the field
+ *    cannot say, so the same backfill (`backfillPrDraft`) turns it into
+ *    `{ kind: "pending" }` — not known right now — and the live PR sensor reads
+ *    it afresh when the terminal runs. Every other `pr` is left as found.
+ *
+ *  The SESSION half of the session-shape rungs is one function
+ *  (`backfillSavedSessionIn`), by the recorded decision above; only 1.3.0's own
+ *  era is spelled here. */
 const PADI_STATE_MIGRATIONS: Record<
   string,
   (store: Conf<PadiPersistedState>) => void
 > = {
-  "1.1.0": (store) => {
-    const session = store.get("session");
-    if (session === null) return;
-    store.set("session", backfillSavedSession(session) as SavedSession);
+  "1.1.0": backfillSavedSessionIn,
+  "1.2.0": backfillSavedSessionIn,
+  "1.3.0": (store) => {
+    backfillSavedSessionIn(store);
+    // This rung spells ITS OWN era — it must not delegate to
+    // `backfillActivityFeed`, whose clock is the CURRENT row shapes (a later row
+    // change would retroactively change what 1.3.0 does to a 1.2.x file, the
+    // exact drift the rung split exists to prevent). Its era only has to clear
+    // agent rows that carried a captured `command`; `recentRepos` is left
+    // byte-for-byte as found, presence-keyed so an already-clean feed is not
+    // rewritten on every upgrade.
+    const feed = store.get("activityFeed");
+    if (feed.recentAgents.length > 0)
+      store.set("activityFeed", { ...feed, recentAgents: [] });
   },
-  "1.2.0": (store) => {
-    const session = store.get("session");
-    if (session === null) return;
-    store.set("session", backfillSavedSession(session) as SavedSession);
+  "1.4.0": () => {},
+  "1.5.0": (store) => {
+    deleteRetiredKey(store, "orchestrator");
   },
+  "1.6.0": backfillSavedSessionIn,
 };
 
 /** The three `CellStore`s padi injects at boot, plus the underlying `Conf` (which

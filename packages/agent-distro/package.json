@@ -8,6 +8,7 @@
   "exports": {
     "./listing": "./src/listing.ts",
     "./inEffect": "./src/inEffect.ts",
+    "./models": "./src/models.ts",
     "./landing": "./src/landing.ts",
     "./receipt": "./src/receipt.ts",
     "./bundle": "./src/bundle.ts",
@@ -15,6 +16,7 @@
     "./bake": "./src/bake.ts",
     "./manifest": "./src/manifest.ts",
     "./profileFile": "./src/profileFile.ts",
+    "./failure": "./src/failure.ts",
     "./schema": "./src/schema.ts",
     "./status": "./src/status.ts",
     "./testing": "./src/testing.ts",
@@ -26,12 +28,13 @@
   },
   "dependencies": {
     "@juspay/agent-distro": "workspace:*",
-    "effect": "4.0.0",
-    "solid-js": "^1.9.0"
+    "@solidjs/web": "^2.0.6",
+    "effect": "4.1.5",
+    "solid-js": "^2.0.6"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.3"
+    "vitest": "^5.1.1"
   }
 }

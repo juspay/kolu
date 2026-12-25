@@ -62,8 +62,6 @@ import {
 import {
   anchorGone,
   DAEMON_BIND_PID_ENV,
-  gatePid,
-  isHolderLive,
   readBakedIdentity,
 } from "@kolu/surface-daemon";
 import {
@@ -106,6 +104,7 @@ import { log } from "../log.ts";
 import {
   drainViaControlCore,
   PADI_DRAIN_TEARDOWN_CEILING_MS,
+  PADI_SOCKET_READY_MS,
   padiConvergencePolicy,
 } from "./padiConvergence.ts";
 import { asPadiSession, type PadiSession } from "./padiSession.ts";
@@ -161,13 +160,15 @@ export function daemonEnv(
   env.KOLU_PADI_STATE_DIR = resolvedStateRoot;
   if (process.env.KOLU_KAVAL_SPAWN)
     env.KOLU_KAVAL_SPAWN = process.env.KOLU_KAVAL_SPAWN;
-  // Forward the run-bind pid so a harness/smoke-spawned padi binds its lifetime to
-  // the run (dies with it, never outlives it) — and padi's OWN kaval driver forwards
-  // it one hop further. UNSET in production → padi stays `forever`. Forward every
-  // DEFINED value (including an empty one from a broken expansion) so it propagates
-  // to padi and crashes there via `daemonLifetimeFromEnv`'s fail-fast, never silently
-  // dropped mid-hop back to `forever`. The exact twin of the KOLU_KAVAL_SPAWN forward
-  // above, not a new knob class.
+  // Forward the run tie so a harness/smoke-spawned padi binds its lifetime to the
+  // run (dies with it, never outlives it) — and padi's OWN kaval driver forwards it
+  // one hop further. The server's boot has PINNED it (`<pid>:<startUnixUs>`, see
+  // `bootKoluWeb`), so a padi spawned or respawned at any later moment names the run
+  // exactly, never a bare pid the kernel may have reused. UNSET in production → padi
+  // stays `forever`. Forward every DEFINED value (including an empty one from a
+  // broken expansion) so it propagates to padi and crashes there, never silently
+  // dropped mid-hop back to `forever`. The exact twin of the KOLU_KAVAL_SPAWN
+  // forward above, not a new knob class.
   if (process.env[DAEMON_BIND_PID_ENV] !== undefined)
     env[DAEMON_BIND_PID_ENV] = process.env[DAEMON_BIND_PID_ENV];
   // Carry the effective log level to padi's pino domain logger across the unit's env
@@ -178,6 +179,13 @@ export function daemonEnv(
   const nodeOptions = scrubDaemonNodeOptions(process.env.NODE_OPTIONS);
   if (nodeOptions !== undefined) env.NODE_OPTIONS = nodeOptions;
   if (process.env.KOLU_DIAG_DIR) env.KOLU_DIAG_DIR = process.env.KOLU_DIAG_DIR;
+  // The `gh` padi's PR sensor runs. Both wrappers bake it with `--set-default`
+  // (`default.nix`), so in production the value forwarded here IS padi's own
+  // bake; the e2e lane runs the nix-built `kolu` and points this at its scripted
+  // `gh` (`packages/tests/support/fake-gh.ts`) — the KOLU_ACP_AGENT precedent:
+  // a `--set` here would overwrite the fixture and drive the real `gh` against
+  // the suite's repositories, green or red for reasons no scenario stated.
+  if (process.env.KOLU_GH_BIN) env.KOLU_GH_BIN = process.env.KOLU_GH_BIN;
   // The client toolchain a terminal must be able to run (`kaval-tui`, `padi-tui`,
   // `kolu mcp`), baked onto the `kolu` wrapper by nix. A REMOTE padi gets this
   // from its own provisioned closure's wrapper — there is no env channel across
@@ -690,6 +698,9 @@ export function ensurePadiBindingWith(
     // Policy stated once — baked identity + Cap-gated budget. The only boot verb is
     // `converge(ep)`; boot methods are internal.
     policy: deps.policy,
+    // padi converges its kaval BEFORE it binds, so its socket can be up to one
+    // silence bound and one kill later than a plain daemon's. Derived in padi.
+    socketReadyMs: PADI_SOCKET_READY_MS,
     probe: (socketPath) => deps.probe(socketPath),
     driver,
     // the framework hands you the path
@@ -765,7 +776,7 @@ export function ensurePadiBindingWith(
       // no matter which dial discovers it. Same ENOENT-only proof as the daemon
       // side (`anchorGone`, single-sourced in `@kolu/surface-daemon`). A deletion
       // landing in the check→spawn window is a DOCUMENTED RESIDUAL, not
-      // engineered around (the `boundToPid` pid-reuse stance): the spawned padi
+      // engineered around: the spawned padi
       // recreates the dir, its own anchor poll reaps it within two ticks, and the
       // reconnect dial that follows lands back here — one bounded extra cycle,
       // never a leaked class.
@@ -848,35 +859,6 @@ export function ensurePadiBindingWith(
         // host and dark on this one.
         dispatch: conn.client.dispatch,
         closed,
-        // The FROZEN control-core hello round-trip — the liveness probe the watchdog
-        // uses. `isAlive` is `@kolu/surface-remote`'s Promise-shaped plug (the session
-        // layer this campaign records as its residual), and the hello is an Effect, so
-        // the crossing rides the SAME sanctioned run edge as the connector itself —
-        // `runAtSessionPlug` below, not a second one.
-        isAlive: () =>
-          runAtSessionPlug(
-            Effect.asVoid(conn.client.control.surface.core.hello()),
-          ),
-        // The LOCAL arm's same-box life-oracle (#1776): read padi's OWN pid gate and
-        // consult the process table directly (`gatePid` + `isHolderLive` = `kill(pid,0)`,
-        // the canonical helpers). This is the superior authority a same-box arm has that
-        // the ssh arm cannot: when the `isAlive` hello goes SILENT under CPU load, the
-        // watchdog asks "is the padi process actually gone, or just slow?" — alive → don't
-        // force-cycle a merely-slow link (the wedge #1776 fixes); gone → force-cycle now.
-        // The ssh connector supplies no such oracle (its heartbeat stays its only signal).
-        //
-        // SYNC read on the serving loop is deliberate and safe here
-        // (`no-sync-blocking-on-the-serving-loop` carve-out): `gatePid` reads a bytes-long
-        // pid file on the local runtime tmpfs (`XDG_RUNTIME_DIR`) — a microsecond read — and
-        // this oracle fires ONLY from the watchdog's `onStale`, i.e. on a heartbeat TIMEOUT
-        // (a rare event: a healthy probe answers and `onStale` never runs; even a wedged
-        // link only re-fires it ~once per 25s cycle), never per request. It stays
-        // SYNCHRONOUS by design — the ruling's synchronous predicate — rather than promoting
-        // the whole oracle path to `Promise<boolean>` for a fast local tmpfs read.
-        processAlive: () => {
-          const pid = gatePid(home.gatePath);
-          return pid !== undefined && isHolderLive(pid);
-        },
         teardown: () => conn.dispose(),
       };
     });
@@ -891,8 +873,7 @@ export function ensurePadiBindingWith(
    * is Promise-shaped by public contract and is this campaign's recorded residual, so
    * the crossing cannot be composed away from this side: kolu-server's convergence is
    * Effect-native all the way down to `converge(ep)`, and this is where it meets a
-   * seam it does not own. The `isAlive` plug above rides the same function for the
-   * same reason, so the boundary stays ONE site rather than two.
+   * seam it does not own.
    */
   const runAtSessionPlug = <A>(
     program: Effect.Effect<A, unknown>,

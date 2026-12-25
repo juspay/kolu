@@ -96,11 +96,48 @@ export const PrInfoSchema = Schema.Struct({
   reviewDecision: Schema.NullOr(ReviewDecisionSchema).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(null)),
   ),
-  /** Merge state as gh reports it. Decoding default `UNKNOWN` is gh's own
-   *  "cannot currently be determined" — the honest reading of a payload
-   *  that never asked for the field. Encoding never omits. */
-  mergeStateStatus: MergeStateStatusSchema.pipe(
-    Schema.withDecodingDefaultKey(Effect.succeed("UNKNOWN" as const)),
+  /** Merge state as gh reports it — or `null`, "this reading carries no
+   *  merge state": a payload from a sender older than the field, the
+   *  rolling-deploy tolerance `headSha` spells below. Kept apart from gh's
+   *  own `UNKNOWN` ("not worked out yet"), which is an answer a consumer
+   *  waits out, while `null` is a sender that will never say. Encoding never
+   *  omits. */
+  mergeStateStatus: Schema.NullOr(MergeStateStatusSchema).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
+  /** THE COMMIT THE REST OF THIS VALUE IS ABOUT — the PR's head oid, as the
+   *  forge spells it. The one field that makes a check reading comparable
+   *  with another: `checks` alone says "pending" for two different pushes,
+   *  and a consumer that keeps a history of check states cannot otherwise
+   *  tell a re-read of the old commit from the new one's first run
+   *  (juspay/kolu#2376 — two terminals in one worktree wrote 430 events
+   *  ping-ponging between their two readings of ONE pull request).
+   *
+   *  It belongs in the VALUE rather than beside it as a fetch time because
+   *  it only moves on a push: `prResultEqual` compares it, so it rides the
+   *  existing dedup instead of republishing every terminal's PR metadata on
+   *  every poll, which is what a stamp of when the answer was read would do.
+   *
+   *  `null` is "this reading carries no head" — a payload from a daemon
+   *  older than this field, which is the same rolling-deploy tolerance
+   *  `checkRuns` and `reviewDecision` spell above. Never a guess. */
+  headSha: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
+  /** Whether the PR is a DRAFT, as the forge says it. Required, with no
+   *  decoding default: a draft is a fact a consumer acts on (a draft cannot
+   *  merge, whatever `mergeStateStatus` says — GitHub retired its `DRAFT`
+   *  merge state in favour of this field and now works the merge state out
+   *  as if the PR were ready), so a reading that does not say is refused,
+   *  never guessed. */
+  isDraft: Schema.Boolean,
+  /** WHEN THE PR STOPPED BEING OPEN — merged or closed — as the forge spells
+   *  the instant (ISO 8601). `null` while it is open, and for a reading from
+   *  a sender older than the field: the rolling-deploy tolerance `headSha`
+   *  spells above. A merged or closed reading without it says nothing about
+   *  when. Encoding never omits. */
+  closedAt: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
   ),
 });
 export type PrInfo = typeof PrInfoSchema.Type;
@@ -217,7 +254,18 @@ export function prResultEqual<S extends PrUnavailableSourceBase>(
           a.value.checks === bv.checks &&
           checkRunsEqual(a.value.checkRuns, bv.checkRuns) &&
           a.value.reviewDecision === bv.reviewDecision &&
-          a.value.mergeStateStatus === bv.mergeStateStatus
+          a.value.mergeStateStatus === bv.mergeStateStatus &&
+          // A PUSH IS A CHANGE even when every other field reads the same:
+          // the new commit's checks start out `pending` exactly as the old
+          // one's did, and a consumer keeping a history of check states has
+          // only this to tell the two apart.
+          a.value.headSha === bv.headSha &&
+          // MARKING A PR READY often moves nothing else: without this, the
+          // dedup gate swallows the one change a consumer waits for.
+          a.value.isDraft === bv.isDraft &&
+          // WHEN IT ENDED is part of the reading: a merged PR's closing time
+          // is what tells a work whether it was open during that work.
+          a.value.closedAt === bv.closedAt
         );
       })
       .with({ kind: "unavailable" }, (a) => {

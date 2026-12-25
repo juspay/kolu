@@ -3,7 +3,8 @@
  *  elapsed readout pairs with its dominant one. */
 
 import { describe, expect, it } from "vitest";
-import { formatElapsedShort } from "./duration";
+import { DASH } from "kolu-common/surface";
+import { formatElapsedShort, remainingUntil } from "./duration";
 
 const SEC = 1000;
 const MIN = 60 * SEC;
@@ -33,5 +34,22 @@ describe("formatElapsedShort", () => {
 
   it("renders the dash for a delta it cannot trust", () => {
     expect(formatElapsedShort(-5 * SEC)).toBe("—");
+  });
+});
+
+describe("remainingUntil", () => {
+  const NOW = Date.UTC(2026, 10, 20, 23, 0, 0);
+  const stamp = (ms: number): string => new Date(NOW + ms).toISOString();
+
+  it("reads the time left to an instant the server stamped", () => {
+    expect(remainingUntil(stamp(7 * HOUR + 42 * MIN), NOW)).toBe("7h 42m");
+    expect(remainingUntil(stamp(45 * SEC), NOW)).toBe("45s");
+  });
+
+  it("draws the ladder's dash for an end already past, and for a stamp it cannot read", () => {
+    // Unclamped on purpose: a browser clock past the end is skew worth seeing,
+    // and the server's own frame ends the Away a moment later.
+    expect(remainingUntil(stamp(-MIN), NOW)).toBe(DASH);
+    expect(remainingUntil("not a time", NOW)).toBe(DASH);
   });
 });

@@ -180,9 +180,8 @@ export interface PumpRemoteSurfaceOptions<S extends SurfaceSpec> {
 type EndedLinkVerdict = "answers" | "silent";
 
 /** Ask the far end whether the link whose mirror JUST ended is still there, over
- *  the framework-reserved `system.live` round-trip — the SAME probe the session's
- *  own liveness watchdog runs (`surfaceLiveProbe`), read by the SAME three-way
- *  rule it applies:
+ *  the framework-reserved `system.live` round-trip (`surfaceLiveProbe`), read by
+ *  a three-way rule:
  *
  *   - RESOLVES, or rejects with anything that is not a dead transport → the far
  *     end ANSWERED. The link is live and its mirror is over, so no further frame
@@ -191,10 +190,11 @@ type EndedLinkVerdict = "answers" | "silent";
  *     is already redialing, so the pump must keep waiting: `"silent"`.
  *   - a probe that THROWS SYNCHRONOUSLY made no round-trip at all (a miswired
  *     client) — no liveness signal either way, so `"silent"`.
- *   - a probe that NEVER settles is a silently half-open link, which is the
- *     session liveness watchdog's job (it force-cycles within one probe cycle),
- *     not this loop's — the promise simply never settles, so the next-spawn wait
- *     it races against wins when that recovery lands.
+ *   - a probe that NEVER settles is a peer that has gone silent. Ending that
+ *     link is not this loop's job: the link's own keep-alive ends it, the
+ *     connector resolves `closed` with that end (`link-ended`), and the session
+ *     redials — the promise simply never settles, so the next-spawn wait it
+ *     races against wins when that recovery lands.
  *
  *  Asking the far end is what makes the verdict race-free: the session's own
  *  `phase` is NOT a usable substitute, because the RPC layer can fail every call

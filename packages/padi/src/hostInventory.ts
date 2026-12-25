@@ -46,7 +46,7 @@ import {
   isNoListenerError,
   readControlCoreHello,
 } from "@kolu/surface-daemon-supervisor";
-import { Effect } from "effect";
+import { Cause, Effect } from "effect";
 import {
   discoverKavalDaemons,
   type KavalDaemon,
@@ -54,6 +54,7 @@ import {
   kavalDaemonGroup,
   ptyHostClientOver,
 } from "kaval";
+import { log } from "./log.ts";
 import {
   getPadiServeSocketPath,
   readDaemonStatus,
@@ -157,19 +158,20 @@ export const HOST_INVENTORY_SAMPLE_INTERVAL_MS = 10_000;
  *  next fires — the poll's non-overlap guard would coalesce them, but a cell that
  *  spends its life in the coalescing path is one that never samples on time.
  *
- *  Sitting AT the ceiling rather than under it is the deliberate half: the load
- *  this probe is measured against is the one that broke it. `terminal.list` scales
- *  with the live terminal count, the fused edge fires at kaval-connect — which IS
- *  peak, a post-takeover restore stampede — and the old 1500ms was a foreseeable
- *  casualty of exactly that (juspay/kolu#2101 G4: 24 terminals restoring, several
- *  agents resuming, one probe over 1500ms). A kaval that cannot answer three
- *  read-only verbs within HALF ITS POLL INTERVAL is not busy, it is wedged — and a
- *  wedged kaval SHOULD fail the scan loudly rather than be waited on forever.
+ *  This is a SAMPLING deadline, and only that: a miss costs one stale reading
+ *  and proves nothing about whether the daemon is alive. Sitting AT the ceiling
+ *  rather than under it is the deliberate half — the load this probe is measured
+ *  against is the one that broke it. `terminal.list` scales with the live
+ *  terminal count, the fused edge fires at kaval-connect — which IS peak, a
+ *  post-takeover restore stampede — and the old 1500ms was a foreseeable casualty
+ *  of exactly that (juspay/kolu#2101 G4: 24 terminals restoring, several agents
+ *  resuming, one probe over 1500ms).
  *
- *  What a timeout costs is now bounded by design: since #2101 G1 a failed poll read
+ *  What a timeout costs is bounded by design: since #2101 G1 a failed poll read
  *  — the T+0 seed included — is cell-local (logged, cadence held, retried next
  *  tick), so the worst case is one stale inventory tick, not a dead cell and a
- *  half-dead daemon. */
+ *  half-dead daemon. The liveness decisions (self-liveness, supervision) do not
+ *  ride this number; they wait for an answer up to their own coma deadline. */
 export const PROBE_TIMEOUT_MS = HOST_INVENTORY_SAMPLE_INTERVAL_MS / 2;
 
 /**
@@ -288,12 +290,41 @@ export interface HostDaemonScanDeps {
 export function enumerateHostDaemons(
   deps: HostDaemonScanDeps,
 ): Effect.Effect<PadiHostInventory, unknown> {
+  /** One kaval probe, timed, with its failure said out loud through padi's own
+   *  logger — the scan REJECTS as a whole on any failure, and until now that
+   *  rejection reached the journal only as the reactor's untimestamped
+   *  `console.error`. Rethrows the same cause, so what the scan returns and
+   *  throws is unchanged. */
+  const probeTimed = (socket: string): Effect.Effect<KavalProbe, unknown> =>
+    Effect.suspend(() => {
+      const startedAt = Date.now();
+      return deps.probe(socket).pipe(
+        Effect.onError((cause) => {
+          // A read that was INTERRUPTED (the poll cell closing) was never waited
+          // for; logging it would report a failure nobody observed.
+          if (Cause.hasInterruptsOnly(cause)) return Effect.void;
+          return Effect.sync(() => {
+            log.warn(
+              {
+                probe: "inventory",
+                socket,
+                tookMs: Date.now() - startedAt,
+                deadlineMs: PROBE_TIMEOUT_MS,
+                err: Cause.squash(cause),
+              },
+              "host inventory: kaval probe failed — holding the last reading",
+            );
+          });
+        }),
+      );
+    });
+
   return Effect.gen(function* () {
     const kavalDaemons = deps.discoverKavals();
     const padiDaemons = deps.discoverPadis();
     const probeEntries = yield* Effect.all(
       kavalDaemons.map((d) =>
-        Effect.map(deps.probe(d.socket), (probe) => [d.socket, probe] as const),
+        Effect.map(probeTimed(d.socket), (probe) => [d.socket, probe] as const),
       ),
       { concurrency: "unbounded" },
     );

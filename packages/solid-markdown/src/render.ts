@@ -4,10 +4,12 @@
  *  inline HTML through verbatim, so `<details>`, `<kbd>`, `<img>`, alignment
  *  wrappers and friends survive to the sanitizer.
  *
- *  What this renderer does NOT support — math/LaTeX, mermaid, emoji
- *  shortcodes, @mentions, #issue/SHA autolinks, and the non-GitHub ecosystem
- *  syntaxes — is catalogued in ../LIMITATIONS.md. Keep it in sync when adding
- *  or dropping a feature here.
+ *  What this renderer does NOT support — math/LaTeX, emoji shortcodes,
+ *  @mentions, #issue/SHA autolinks, and the non-GitHub ecosystem syntaxes — is
+ *  catalogued in ../LIMITATIONS.md. Keep it in sync when adding or dropping a
+ *  feature here. A ` ```mermaid ` fence still renders here as a plain code
+ *  block; `mermaidSources` lists the finished ones so the component can have
+ *  them drawn (./diagram) and the sanitizer can swap the drawing in.
  *
  *  Link *and* image policy are deliberately *not* applied here. This layer is
  *  purely structural: it emits the default `<a href=…>` / `<img src=…>` tags,
@@ -24,7 +26,7 @@
  *  absent. */
 
 import { escapeHtml } from "@kolu/html-escape";
-import { Marked } from "marked";
+import { Marked, type Token, type Tokens, type TokensList } from "marked";
 import markedAlert from "marked-alert";
 import markedFootnote from "marked-footnote";
 import { gfmHeadingId } from "marked-gfm-heading-id";
@@ -55,13 +57,26 @@ export type RenderOptions = {
    *  tags live only in the document allowlist — same coupling as rawHtml.
    *  Defaults on. */
   frontMatter?: boolean;
+  /** The text is still arriving — a chat answer mid-stream. A table that has
+   *  begun but whose delimiter row is not complete is held back until it is
+   *  (`withholdUnfinishedTable`), so it appears as a table rather than
+   *  flashing through raw pipes or a heading first. Inert for the inline
+   *  parse. Defaults off. */
+  streaming?: boolean;
 };
 
 // The fixed GFM extension stack — constant across every instance. These are
 // GitHub-Flavored extensions the base parser dropped: stable heading ids (so
 // in-page anchors + footnote back-refs have landing targets), footnotes, and
-// `> [!NOTE]`-style alerts. The plugins reset their slug/counter state per
-// parse, so the cached instance is safe to reuse across documents.
+// `> [!NOTE]`-style alerts.
+//
+// WHAT THEY KEEP BETWEEN CALLS. The heading plugin starts its slugs again at
+// every parse. The footnote plugin starts a document's notes again at every
+// lex, but it COUNTS REFERENCES ON THE PARSER and returns to zero only when a
+// reference is rendered: a call that lexes a reference and renders none
+// leaves the count up for the next call on that parser. So a parser that
+// renders is only ever asked to render (`instance`), and a pass that renders
+// nothing has a parser of its own (`lexBlocks`).
 function useGfmExtensions(inst: Marked): void {
   inst.use(gfmHeadingId());
   inst.use(markedFootnote());
@@ -138,9 +153,21 @@ function useWikilinkExtension(inst: Marked): void {
   });
 }
 
+/** The fence language a code block is labelled with: the first word of its
+ *  info string, or "" when unlabelled. Shared by the renderer (which stamps it
+ *  on `data-lang`) and `mermaidSources`, so both agree on what a mermaid block
+ *  is. */
+function fenceLang(token: Tokens.Code): string {
+  return (token.lang ?? "").trim().split(/\s+/)[0] ?? "";
+}
+
+/** The fence language that draws as a diagram. */
+export const DIAGRAM_LANG = "mermaid";
+
 // The per-slot renderer override — the only thing the parser config varies on.
 // Just the code fence today: carry the fence language on `data-lang` so the
-// sanitize pass can find + syntax-highlight the block (see ./highlight).
+// sanitize pass can find + syntax-highlight the block (see ./highlight), or
+// swap a drawn diagram in for it (see ./diagram).
 function useCodeFenceRenderer(inst: Marked): void {
   inst.use({
     renderer: {
@@ -148,7 +175,7 @@ function useCodeFenceRenderer(inst: Marked): void {
         // The sanitizer allowlists `data-lang` but strips `class`, so this is
         // what survives to drive highlighting. The body is escaped here;
         // highlighting replaces it with trusted markup downstream.
-        const lang = (token.lang ?? "").trim().split(/\s+/)[0] ?? "";
+        const lang = fenceLang(token);
         const attr = lang ? ` data-lang="${escapeHtml(lang)}"` : "";
         return `<pre><code${attr}>${escapeHtml(token.text)}</code></pre>\n`;
       },
@@ -352,10 +379,12 @@ function rewriteFootnotes(html: string): string {
   );
 }
 
-// The soft-break setting and the raw-HTML toggle are the axes that vary the
-// parser, so cache one configured instance per (breaks, rawHtml). Rendering is
-// synchronous, so a shared instance is safe; the cache just avoids rebuilding
-// the renderer on every call.
+// THE PARSERS THAT RENDER. The soft-break setting and the raw-HTML toggle are
+// the axes that vary the parser, so one configured instance is kept per
+// (breaks, rawHtml) rather than rebuilt on every call; rendering is
+// synchronous, so sharing one is safe. Every call on one of these is a whole
+// parse, lex through render — never a lex alone (`useGfmExtensions` says
+// why; `lexBlocks` has its own).
 const INSTANCES = new Map<string, Marked>();
 function instance(breaks: boolean, rawHtml: boolean): Marked {
   const key = `${breaks}:${rawHtml}`;
@@ -367,7 +396,58 @@ function instance(breaks: boolean, rawHtml: boolean): Marked {
   return inst;
 }
 
-/** Parse Markdown to raw (untrusted) HTML. Sanitize before inserting. */
+// A line that can only be a delimiter row still arriving: pipes, dashes,
+// colons and blanks, nothing else. The empty line just after a header row's
+// newline is one — its delimiter row has not begun.
+const DELIMITER_PREFIX_RE = /^ {0,3}[|:\- \t]*$/;
+// A row that opens with a pipe: how an agent writes a table's header.
+const PIPE_ROW_RE = /^ {0,3}\|/;
+
+/** The text to show of a document still arriving, holding back a table that
+ *  has begun but is not yet a table.
+ *
+ *  marked makes a table only once its header row and a complete delimiter row
+ *  (one `---` cell per header cell) are both in. Before that it reads the
+ *  lines as something else: `| Name | Size |` and the `| :-` under it as a
+ *  paragraph of raw pipes, and `Name | Size` over a lone `-` as a setext
+ *  heading. Streamed piece by piece, a table would flash through those before
+ *  it snapped into place. So when the document's last block is a paragraph or
+ *  heading that ends in such lines, they are withheld: the delimiter row in
+ *  progress (with the empty line it starts on), and the header row above it
+ *  when that opens with a pipe. A header with no outer pipes stays on show —
+ *  it is indistinguishable from prose that mentions a pipe, and withholding
+ *  it would stall that prose too.
+ *
+ *  Once the delimiter row completes the last block is a table, nothing is
+ *  withheld, and its rows grow in place. A finished document is never passed
+ *  here (`RenderOptions.streaming`), so nothing is withheld for good. */
+function withholdUnfinishedTable(markdown: string): string {
+  const lines = markdown.split("\n");
+  const last = lines[lines.length - 1] ?? "";
+  const above = lines[lines.length - 2];
+  const drop =
+    above?.includes("|") && DELIMITER_PREFIX_RE.test(last)
+      ? PIPE_ROW_RE.test(above)
+        ? 2
+        : 1
+      : PIPE_ROW_RE.test(last)
+        ? 1
+        : 0;
+  if (drop === 0) return markdown;
+  // Only lines marked has not already made a table — or put in a list, a
+  // quote, a code block — are a table still arriving.
+  const block = lexBlocks(markdown).findLast((token) => token.type !== "space");
+  if (block?.type !== "paragraph" && block?.type !== "heading") return markdown;
+  return lines.slice(0, -drop).join("\n");
+}
+
+/** Parse Markdown to raw (untrusted) HTML, the whole text as one string.
+ *
+ *  THE REFERENCE, NOT THE PATH THE COMPONENT DRAWS BY. `<Markdown>` draws
+ *  from {@link renderMarkdownUnits}; nothing in the product calls this. It
+ *  stays because it is the plain statement of what a text renders to, and the
+ *  units are held against it for every text the tests render
+ *  (`units.testlib.ts`). Sanitize before inserting, as with the units. */
 export function renderMarkdownToRawHtml(
   markdown: string,
   opts: RenderOptions,
@@ -386,5 +466,203 @@ export function renderMarkdownToRawHtml(
   const { yaml, body } = splitFrontMatter(markdown);
   const meta =
     (opts.frontMatter ?? true) && yaml !== null ? renderFrontMatter(yaml) : "";
-  return meta + rewriteFootnotes(rewriteAlerts(inst.parse(body) as string));
+  const shown = opts.streaming ? withholdUnfinishedTable(body) : body;
+  return meta + rewriteFootnotes(rewriteAlerts(inst.parse(shown) as string));
+}
+
+/** A block parse's raw HTML, cut where the parser joins its top-level tokens.
+ *
+ *  THIS IS `Marked.parse` TAKEN APART AT ITS LAST STEP, and nothing else about
+ *  it is different. `parse` runs, in this order: the `preprocess` hook (where
+ *  `marked-gfm-heading-id` starts its slug count again), the lexer, the
+ *  `processAllTokens` hook, the extensions' token walk (where
+ *  `marked-footnote` moves its list to the end and `marked-alert` turns a
+ *  quote into an alert), the parser, and the `postprocess` hook. The parser
+ *  is a loop that renders each top-level token and appends the result
+ *  (`Parser.parse`), and holds nothing from one token to the next: what a
+ *  document keeps across its tokens — the heading slugs, the footnote
+ *  numbers — lives in the extensions, and advances as each token is rendered.
+ *  So the same steps are run once, on the same instance, and the parser is
+ *  handed the tokens a group at a time in document order: every counter
+ *  advances exactly as it does in one whole parse, and the pieces joined are
+ *  the whole parse's output.
+ *
+ *  HOW THE TOKENS GROUP INTO UNITS:
+ *   - a `space` token (blank lines; it renders nothing) joins the unit before
+ *     it, or the first unit when it leads the document;
+ *   - consecutive top-level `text` tokens are one unit: they are one run of
+ *     text with no element between them;
+ *   - every other token is its own unit;
+ *   - a unit that renders nothing (a link definition, a footnote's own
+ *     definition) is not listed.
+ *
+ *  RAW HTML MAKES THE BODY ONE UNIT, where raw HTML is admitted
+ *  (`rawHtml`). That is a fact about the text, not about the renderer: a tag
+ *  can open in one block and close in another (`<details>`, a blank line, a
+ *  paragraph, a blank line, `</details>`), so no cut between blocks is known
+ *  to fall between elements. One `html` token at any depth — block or inline
+ *  — is enough. Where raw HTML is escaped to text it opens nothing, and the
+ *  document is cut as any other.
+ *
+ *  NO TOKEN OUTLIVES THIS CALL. The footnote plugin's notes token is one
+ *  object per parser, emptied at the next lex, so a token kept would change
+ *  under its holder: what a caller keeps of a unit is its HTML string. */
+function renderBlockUnits(
+  inst: Marked,
+  markdown: string,
+  rawHtml: boolean,
+): string[] {
+  const options = { ...inst.defaults };
+  const hooks = options.hooks;
+  if (hooks) {
+    hooks.options = options;
+    hooks.block = true;
+  }
+  const source = hooks ? (hooks.preprocess(markdown) as string) : markdown;
+  const lex = hooks ? hooks.provideLexer(true) : inst.Lexer.lex;
+  const lexed = lex(source, options);
+  const tokens = hooks ? hooks.processAllTokens(lexed) : lexed;
+  if (options.walkTokens) inst.walkTokens(tokens, options.walkTokens);
+  const parse = hooks ? hooks.provideParser(true) : inst.Parser.parse;
+  const render = (group: Token[]): string => {
+    const html = parse(group, options) as string;
+    return hooks ? (hooks.postprocess(html) as string) : html;
+  };
+
+  if (rawHtml) {
+    let holdsRawHtml = false;
+    inst.walkTokens(tokens, (token) => {
+      if (token.type === "html") holdsRawHtml = true;
+    });
+    if (holdsRawHtml) return [render(tokens)];
+  }
+
+  const groups: Token[][] = [];
+  // `space` tokens ahead of the first unit: they join it.
+  let leading: Token[] = [];
+  for (const token of tokens) {
+    const last = groups[groups.length - 1];
+    if (token.type === "space") {
+      if (last) last.push(token);
+      else leading.push(token);
+    } else if (
+      token.type === "text" &&
+      last?.[last.length - 1]?.type === "text"
+    ) {
+      last.push(token);
+    } else {
+      groups.push([...leading, token]);
+      leading = [];
+    }
+  }
+  return groups.map(render).filter((html) => html !== "");
+}
+
+/** Parse Markdown to raw (untrusted) HTML, as the UNITS the document is drawn
+ *  by: `renderMarkdownUnits(markdown, opts).join("")` is
+ *  `renderMarkdownToRawHtml(markdown, opts)` for every input, and each unit is
+ *  whole markup on its own, so a unit that did not change need not be
+ *  sanitized or drawn again. Sanitize each before inserting it.
+ *
+ *  A block parse's units are its top-level blocks ({@link renderBlockUnits}
+ *  says how they group, and when a body is one unit). The front-matter
+ *  table, when shown, is always a unit of its own and the first: it is this
+ *  module's own closed markup with every value escaped, so nothing in the
+ *  body — raw HTML included — can reach into it. An inline parse is one
+ *  unit. */
+export function renderMarkdownUnits(
+  markdown: string,
+  opts: RenderOptions,
+): readonly string[] {
+  const rawHtml = opts.rawHtml ?? true;
+  const inst = instance(opts.breaks ?? true, rawHtml);
+  if (opts.inline) return [inst.parseInline(markdown) as string];
+  const { yaml, body } = splitFrontMatter(markdown);
+  const meta =
+    (opts.frontMatter ?? true) && yaml !== null ? renderFrontMatter(yaml) : "";
+  const shown = opts.streaming ? withholdUnfinishedTable(body) : body;
+  const units = renderBlockUnits(inst, shown, rawHtml).map((html) =>
+    rewriteFootnotes(rewriteAlerts(html)),
+  );
+  return meta === "" ? units : [meta, ...units];
+}
+
+// A fence line: up to three spaces of indent, then a run of three or more
+// backticks or tildes. The closer allows only trailing spaces/tabs after it.
+const FENCE_OPENER_RE = /^ {0,3}(`{3,}|~{3,})/;
+const FENCE_CLOSER_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+
+/** Whether a fenced code token's closing fence has arrived. Its `text` cannot
+ *  tell: an unclosed fence at the end of the input is still a `code` token,
+ *  and one character before the closer completes its text equals the finished
+ *  text. Its `raw` can: a finished block's last line is a closing fence — the
+ *  same character as the opener, at least as many of them, nothing else. */
+function isFinishedFence(token: Tokens.Code): boolean {
+  const lines = token.raw.replace(/\n+$/, "").split("\n");
+  if (lines.length < 2) return false;
+  const opener = FENCE_OPENER_RE.exec(lines[0] ?? "")?.[1];
+  const closer = FENCE_CLOSER_RE.exec(lines[lines.length - 1] ?? "")?.[1];
+  return (
+    opener !== undefined &&
+    closer !== undefined &&
+    closer[0] === opener[0] &&
+    closer.length >= opener.length
+  );
+}
+
+/** THE PARSER THAT ONLY READS — built once, by the same `buildMarked` every
+ *  rendering parser is built by (one grammar), kept out of `INSTANCES`, and
+ *  never asked to render. A pass over a text's structure draws nothing, so it
+ *  must not be able to change what the next drawing says; the footnote plugin
+ *  counts references on the parser it is given (`useGfmExtensions`), and on
+ *  this one that count is read by nobody. */
+let structureReader: Marked | undefined;
+
+/** The document's top-level block tokens, lexed with the package's own
+ *  grammar on the parser that only reads ({@link structureReader}), with
+ *  `visit` called on every token, nested ones included. Block structure does
+ *  not depend on the `breaks` / `rawHtml` switches the rendering parsers
+ *  differ by, so one reader serves every variant. The extensions' own token
+ *  walk runs in the same pass, exactly as `parse` runs it: the footnote
+ *  plugin ends a document's notes there, and without it the next lex of a
+ *  reference on this parser throws. */
+function lexBlocks(
+  markdown: string,
+  visit?: (token: Token) => void,
+): TokensList {
+  structureReader ??= buildMarked(false, true);
+  const inst = structureReader;
+  const tokens = inst.lexer(markdown);
+  const extensionWalk = inst.defaults.walkTokens;
+  inst.walkTokens(tokens, (token) => {
+    extensionWalk?.call(inst, token);
+    visit?.(token);
+  });
+  return tokens;
+}
+
+/** The text of every FINISHED ` ```mermaid ` block in the document, in order —
+ *  the ones the component asks to have drawn. A block whose closing fence has
+ *  not arrived (a chat answer still streaming, an intent being typed, a file
+ *  still being written) is not listed, so it stays an ordinary code block and
+ *  never reaches mermaid. Nor is an empty (or whitespace-only) block: there is
+ *  nothing to draw, and mermaid would only answer "No diagram type detected".
+ *  Each entry equals the `textContent` the sanitizer reads from that block's
+ *  `<code>`, which is how a drawing finds its block.
+ *
+ *  Lexed with the package's own parser (`lexBlocks`, front-matter split off,
+ *  as the render does), walking into lists and quotes. */
+export function mermaidSources(markdown: string): string[] {
+  const sources: string[] = [];
+  lexBlocks(splitFrontMatter(markdown).body, (token) => {
+    if (
+      token.type === "code" &&
+      fenceLang(token as Tokens.Code) === DIAGRAM_LANG &&
+      (token as Tokens.Code).text.trim() !== "" &&
+      isFinishedFence(token as Tokens.Code)
+    ) {
+      sources.push((token as Tokens.Code).text);
+    }
+  });
+  return sources;
 }

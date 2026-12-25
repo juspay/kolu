@@ -82,6 +82,8 @@ const calls = vi.hoisted(() => ({
   /** Spawned terminal ids, in order — the order assertions the cwd log cannot
    *  carry when a family shares one cwd. */
   spawns: [] as string[],
+  /** The agent package each spawn was handed, in order (`undefined`: none). */
+  spawnAgents: [] as (string | undefined)[],
   writes: [] as string[],
   killFails: false,
   spawnFails: false,
@@ -111,10 +113,15 @@ vi.mock("../ptyHost/index.ts", async (importOriginal) => {
   const { emptySensorTaps } = await import("./sensorTaps.testlib.ts");
   return {
     ...actual,
-    buildTerminalSpawnInput: (args: { id: string; cwd?: string }) =>
+    buildTerminalSpawnInput: (args: {
+      id: string;
+      cwd?: string;
+      agents?: { bundle: string };
+    }) =>
       Effect.sync(() => {
         calls.log.push(`spawn:${args.cwd}`);
         calls.spawns.push(args.id);
+        calls.spawnAgents.push(args.agents?.bundle);
         // The id rides through: the spawn mock below fails per-terminal, and the
         // real input always names the terminal it is spawning.
         return { id: args.id } as never;
@@ -221,6 +228,7 @@ beforeEach(() => {
   agentDistroSettingStore.set({ enabled: true, profiles: [JUSPAY] });
   calls.log = [];
   calls.spawns = [];
+  calls.spawnAgents = [];
   calls.writes = [];
   calls.killFails = false;
   calls.spawnFails = false;
@@ -372,6 +380,20 @@ describe("restart — a new PTY in place", () => {
   it("agents on: the live agent's conversation resumes, and padi says so", async () => {
     seedTerminal();
     expect((await restartTerminal(ID))?.resumed).toBe(true);
+    await vi.waitFor(() => expect(calls.writes.length).toBe(1));
+  });
+
+  it("a terminal whose record has no agents, restarted once agents are on and delivered: back with them, its conversation resumed", async () => {
+    registerTerminal(ID, activeEntry(ID));
+    installSnapshot(ID);
+    expect(activeMeta().agents).toBeUndefined();
+
+    expect((await restartTerminal(ID))?.resumed).toBe(true);
+    expect(activeMeta().agents).toEqual({
+      bundle: deliveredPackage(),
+      profiles: [juspay()],
+    });
+    expect(calls.spawnAgents).toEqual([deliveredPackage()]);
     await vi.waitFor(() => expect(calls.writes.length).toBe(1));
   });
 

@@ -13,7 +13,7 @@
  *  ONE root, deliberately. The urgency mirror and the activity mirror used to
  *  be two `mapArray` fan-outs in two modules over the same `hostKeys()`
  *  membership, both building a `padiMap.entry`, both writing the same record,
- *  and both calling `writeHostMarks(encHost, undefined)` on cleanup — a
+ *  and both calling `setHostMarked(encHost, false)` on cleanup — a
  *  coherence rule ("either may do the delete") held by two matching comments
  *  instead of by the structure, with the record's completeness depending on two
  *  disposal orders being equivalent. One host, one root, one deleter.
@@ -40,21 +40,41 @@ import { createAttentionIndex } from "./createAttentionIndex";
 
 import { decodeHostKey, encodeHostKey } from "kolu-common/hostKey";
 import type { AttentionClass, TerminalId } from "kolu-common/surface";
-import { createEffect, createMemo, mapArray, onCleanup } from "solid-js";
+import {
+  type Accessor,
+  createEffect,
+  createMemo,
+  mapArray,
+  onCleanup,
+  onSettled,
+} from "solid-js";
+import { copyKeys, foldEach } from "@kolu/surface/solid";
+import type { PadiProgramNotification } from "@kolu/padi-client/surface";
 import { createSharedRoot } from "../createSharedRoot";
 import { hostKeys, interpretClientError, padiMap } from "../wire";
 import {
-  frameByClass,
+  emptyByClass,
+  type FrameClass,
+  type ProgramState,
+  programStatesOf,
   type TerminalAttention,
+  urgencyListOf,
 } from "@kolu/padi-client/attention";
 import {
-  forgetHostIndex,
-  registerHostIndex,
-  registerHostFacts,
+  dropHostLease,
+  leaseHost,
   terminalAttention,
   terminalClass,
-  writeHostMarks,
+  setHostMarked,
 } from "./attentionMarks";
+import { forgetAttentionRecord } from "./savedAttention";
+
+/** The empty source a copy reads when there is nothing to copy — one frozen
+ *  array, so an empty tick hands `mapArray` the same reference and it has
+ *  nothing to diff. */
+const NO_IDS: readonly TerminalId[] = Object.freeze([]);
+/** The same, for a host whose program notifications have not arrived. */
+const NO_NOTES: readonly PadiProgramNotification[] = Object.freeze([]);
 
 export const useAttentionFacts = createSharedRoot(() => {
   // One eager root per host, holding BOTH of that host's attention members.
@@ -94,61 +114,162 @@ export const useAttentionFacts = createSharedRoot(() => {
         () => entry.state().kind === "connected" && !sub.error() && !complete(),
       );
 
-      // The class lists — the ONE wire→frame translation in the app, which is
-      // also where the wire's positional `awaitingIds` name becomes the class
-      // name every reader speaks — `frameByClass`, in `@kolu/padi-client/attention`,
-      // beside the cell it reads, so this mirror and any other consumer of the
-      // same surface translate the wire identically (it also owns the copies that
-      // fence the `reconcile` proxy `.use()` hands back, which mutates in place
-      // across ticks).
-      const byClass = createMemo(() => {
-        const value = urgency();
-        return value === undefined
-          ? frameByClass({
-              awaitingIds: [],
-              finishedIds: [],
-              workingIds: [],
-              lingerIds: [],
-            })
-          : frameByClass(value);
-      });
-      const liveIds = createMemo<readonly TerminalId[]>(
-        (previous) => (activity.pending() ? previous : [...(activity() ?? [])]),
-        [],
+      // Has padi finished looking? Only a SETTLED frame moves the reading
+      // below. An unsettled one is padi saying it has not looked yet (a
+      // redeploy's fresh padi, a kaval recycle), so its empty lists are no
+      // news: the reading stays at what padi last said it saw, and the marks
+      // and counts it drives do not blink to idle and back.
+      const settled = createMemo(() => urgency()?.settled === true);
+
+      // ONE CLASS LIST, COPIED OFF THE WIRE. The wire→class rename is
+      // `urgencyListOf`, in `@kolu/padi-client/attention` beside the cell it
+      // reads, so this mirror and any other consumer of the same surface
+      // translate the wire identically.
+      //
+      // Copied through `copyKeys`, never a spread: `.use()` hands back a
+      // `reconcile` proxy that mutates in place across ticks, so the copy is
+      // what makes a held reading hold still, and the copy's shape is what
+      // keeps this scope narrow — four class lists plus the live set, read
+      // per id, is the dependency width that helper's own header owns.
+      const copyOf = (klass: FrameClass): Accessor<readonly TerminalId[]> =>
+        copyKeys(`attentionFacts.${klass}`, () => {
+          const value = urgency();
+          return value?.settled === true ? urgencyListOf(value, klass) : NO_IDS;
+        });
+      // Spelled out per class rather than folded over `FRAME_CLASSES`: the
+      // record type makes a sixth class a compile error here instead of a
+      // silently missing list.
+      const copies: Record<FrameClass, Accessor<readonly TerminalId[]>> = {
+        asking: copyOf("asking"),
+        working: copyOf("working"),
+        linger: copyOf("linger"),
+        finished: copyOf("finished"),
+      };
+      const byClass = createMemo(
+        (
+          previous: Record<FrameClass, readonly TerminalId[]> = emptyByClass(),
+        ) =>
+          settled()
+            ? {
+                asking: copies.asking(),
+                working: copies.working(),
+                linger: copies.linger(),
+                finished: copies.finished(),
+              }
+            : previous,
+        { name: "attentionFacts.byClass" },
       );
+      // WHICH LISTED TERMINALS ARE A PROGRAM'S, and what each reported —
+      // held with the lists (an unsettled frame keeps the last one), and
+      // copied into a map, never the store proxy itself.
+      const programStates = createMemo(
+        (
+          previous: ReadonlyMap<TerminalId, ProgramState> = new Map(),
+        ): ReadonlyMap<TerminalId, ProgramState> => {
+          const value = urgency();
+          if (value?.settled !== true) return previous;
+          return programStatesOf(value);
+        },
+        { name: "attentionFacts.programStates" },
+      );
+      // The live set is a store array too, so it is copied the same way.
+      const liveCopy = copyKeys(
+        "attentionFacts.liveCopy",
+        () => activity() ?? NO_IDS,
+      );
+      const liveIds = createMemo(
+        (previous: readonly TerminalId[] = []): readonly TerminalId[] =>
+          activity.pending() ? previous : liveCopy(),
+        { name: "attentionFacts.liveIds" },
+      );
+      // Has padi said what it SAW? Once it has, the held reading above is
+      // its word, so this stays true across a later unsettled frame.
       const reported = createMemo(
-        (previous: boolean) =>
-          activity.pending() ? previous : urgency() !== undefined,
-        false,
+        (previous: boolean = false) =>
+          activity.pending() ? previous : previous || settled(),
+        { name: "attentionFacts.reported" },
       );
-      registerHostFacts(encHost, () => ({
-        get reported() {
-          return reported();
-        },
-        get byClass() {
-          return byClass();
-        },
-        get liveIds() {
-          return liveIds();
-        },
-        get live() {
-          return live();
-        },
-      }));
-      // Publish membership, independent of the live facts above.
-      writeHostMarks(encHost, {});
-      registerHostIndex(encHost, createAttentionIndex(byClass, liveIds));
-      // Host left the pool — drop its whole record, and the index whose memos
-      // are disposed with this owner. The ONE deleter.
+      // THE HOST'S PROGRAM NOTIFICATIONS — the latest bell or message of each
+      // terminal running no agent, which `useAttention` folds into rings.
+      // Bare `.use()`: the cell declares its own `hostToast` policy. Copied
+      // one row memo per entry (`foldEach`): the list grows with the host's
+      // terminals, and `.use()` hands back a `reconcile` proxy that mutates
+      // in place, so the copy is what holds a reading still.
+      const { value: programNotes } = entry.cells.programNotifications.use();
+      const programRows = foldEach(
+        "attentionFacts.programNotifications",
+        () => programNotes() ?? NO_NOTES,
+        (e): PadiProgramNotification => ({
+          id: e.id,
+          at: e.at,
+          notification:
+            e.notification.type === "bell"
+              ? { type: "bell" }
+              : {
+                  type: "message",
+                  title: e.notification.title,
+                  body: e.notification.body,
+                },
+        }),
+        (a, b) => a.id === b.id && a.at === b.at,
+      );
+      leaseHost(encHost, {
+        facts: () => ({
+          get reported() {
+            return reported();
+          },
+          get byClass() {
+            return byClass();
+          },
+          get liveIds() {
+            return liveIds();
+          },
+          get live() {
+            return live();
+          },
+        }),
+        index: createAttentionIndex(byClass, liveIds),
+        // `null` until the cell's first frame: silence is not an empty list.
+        programNotifications: () =>
+          programNotes() === undefined ? null : programRows(),
+        programStates,
+      });
+      // Publish membership, independent of the live facts above. A store write
+      // cannot happen in this mapper's own computation, so it lands in the
+      // settled (imperative) phase of this host's owner — and its undo is the
+      // cleanup that callback returns. The removal cannot sit in `onCleanup`
+      // below: a write from there is refused in a development build
+      // (`REACTIVE_WRITE_IN_OWNED_SCOPE`), and a store has no `ownedWrite`
+      // to declare. A returned cleanup may write, and it is bound to the very
+      // settle that marked the host, so a host disposed before it settled was
+      // never marked and has nothing to unmark. It runs as this owner's child
+      // is disposed, just before the `onCleanup` below; nothing reads the
+      // store between the two, since a read re-runs only on a later flush.
+      onSettled(() => {
+        setHostMarked(encHost, true);
+        return () => setHostMarked(encHost, false);
+      });
+
+      // Host left the pool — drop its whole record, the index whose memos
+      // are disposed with this owner, and what this browser saved about its
+      // attention (a page reload does not run this). With the unmark above,
+      // the ONE deleter.
       onCleanup(() => {
-        forgetHostIndex(encHost);
-        writeHostMarks(encHost, undefined);
+        dropHostLease(
+          encHost,
+          "facts",
+          "index",
+          "programNotifications",
+          "programStates",
+        );
+        forgetAttentionRecord(encHost);
       });
       return null;
     },
   );
-  // Instantiate the roots (mapArray is lazy until read).
-  createEffect(() => void roots());
+  // Instantiate the roots (mapArray is lazy until read): the compute phase is
+  // that read, and there is nothing imperative to do with the result.
+  createEffect(roots, () => {});
 
   return {
     /** A terminal's class WITHOUT its live flag — the dock's rank/paint read.

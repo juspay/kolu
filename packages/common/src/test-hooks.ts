@@ -28,6 +28,11 @@ declare global {
       { method: "set"; count?: number } | { method: "clear" }
     >;
 
+    /** Stash of the sources the notification sound was asked to play,
+     *  captured by the alert e2e suite's `I stub the notification sound`
+     *  step. Test-only. */
+    __soundPlays?: string[];
+
     /** Reads the live xterm buffer for the `idx`-th element matching `sel`,
      *  installed once per scenario by the e2e harness in `hooks.ts` via
      *  `page.addInitScript`. Returns the joined visible-buffer text, or
@@ -52,13 +57,15 @@ declare global {
      *  steps `evaluate` and read this array. */
     __wsSent?: string[];
 
-    /** Append-only history of every `pendingLayouts.applyMany(...)`
-     *  call — set by `usePendingLayouts`. Each entry records the ids
-     *  the call seeded. E2e tests use this to assert that arrange
-     *  seeded pending synchronously without depending on the read
-     *  hitting the brief window before `dropEvicted` clears entries
-     *  (which under CI load can be shorter than the polling
-     *  interval). The history survives the cleanup. */
+    /** Append-only history of every `applyMany(...)` call on a canvas's
+     *  pending layouts — set by the client's `canvas/pendingLayouts.ts`.
+     *  Each entry records the ids the call seeded. E2e tests use this to
+     *  assert that arrange seeded pending synchronously without depending
+     *  on the read hitting the brief window before the dead-tile pass
+     *  clears entries — the canvas names the dead ids in an effect's
+     *  compute (`deadIds`) and drops them in that effect (`dropIds`) — a
+     *  window that under CI load can be shorter than the polling
+     *  interval. The history survives the cleanup. */
     __koluPendingApplyHistory?: string[][];
   }
 
@@ -88,8 +95,8 @@ declare global {
   /** xterm's per-container reference. `Terminal.tsx` attaches the xterm
    *  instance to the canvas tile's wrapping `<div>` so e2e tests can
    *  reach the terminal API without going through the SolidJS reactivity
-   *  layer. `__xterm` is `undefined` until the component's `onMount`
-   *  body runs and is cleared on cleanup (#591 leak fix). */
+   *  layer. `__xterm` is `undefined` until the component's mount-time
+   *  (`onSettled`) body runs and is cleared on cleanup (#591 leak fix). */
   interface HTMLDivElement {
     __xterm?: KoluXtermProbe;
   }

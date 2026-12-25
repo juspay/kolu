@@ -1,0 +1,246 @@
+---
+title: The work card
+description: "One card per piece of work the Conductor runs: where it stands, its stages, and the part of its history you need, one click from the rest."
+order: 52.6
+section: "Agents & Attention"
+---
+
+Every piece of work the [Conductor](/conductor) runs has a card, and an ended work a line in the Finished list. A card says where the work stands in plain words, and a work that needs you carries its question.
+
+## Where the cards are
+
+The works take the wide side of the Conductor.
+
+On a phone the works are the **Work** tab, beside **Chat**, opened by the status line's count or a work chip.
+
+The works come in four groups:
+
+| Group | What is in it |
+| --- | --- |
+| **Needs you · N** | Works waiting on you, as full-width cards with the question on them: one asked something, another holds a green PR handed over for you to merge. |
+| **In progress · N** | Every other work in progress, on a board of four columns. |
+| **Watching · N** | Terminals you asked the Conductor to watch, a card each. |
+| **Finished** | Works that ended, collapsed until you click it, one line each: title and repository, how it ended, how long it ran, and when. |
+
+With nothing in progress the list says **Nothing in progress.**
+
+### The board
+
+One column per stage:
+
+| Column | Holds works in |
+| --- | --- |
+| **Plan** | Plan, Approve, or a mode you have not answered. |
+| **Build** | Build, the setup, or the doubt between Build and Review. |
+| **Review** | Review. |
+| **Checks & merge** | Checks or Merge. |
+
+A work leaves its column when its stage changes, and within one the work started first is on top. Narrower than about 640px the columns stack into one list with a heading per stage; a phone always shows that list.
+
+## The works sidebar
+
+A sidebar beside the works lists every work, picked or not. A phone has no sidebar.
+
+| Part | What it shows |
+| --- | --- |
+| Top row | **All work** names where you are. With a work picked it is **← All work**, which goes back. |
+| **Needs you · N** | Pinned at the top, each work with the violet chip saying how long it has waited. |
+| Groups | **Plan**, **Build**, **Review**, **Checks & merge**, **Watching** and **Finished**, each with the stage's dot and its count. Empty groups are not drawn. **Finished** folds with the list's own **Finished**. |
+| An entry's first line | The repository's monogram, the title on up to two lines, and how long the work has stood. |
+| An entry's second line | The status line below, in the stage's own colour. |
+
+The sidebar groups by the board's own rule, so a work cannot be in different stages in the two. It carries no terminal or PR marks; those are on the card.
+
+Drag the sidebar's edge to make it wider or narrower, as you do the Dock's; double-click to reset it. kolu remembers it on this device.
+
+In a window under 1280px wide the sidebar is a strip of initials. A work that needs you wears a violet ring; hovering shows its title, standing and time.
+
+## A work's card
+
+A card's top line names the repository and the machine, then how long the work has been in this state. Under it the whole title wraps rather than cuts, then the status line in its stage's colour. Its foot holds one icon per terminal, the pull request as a link and a bar of its checks.
+
+A card nobody is working on has a dashed edge, a quieter title and a clock counting from the last agent's stop. Press a terminal's icon for its [Look window](/tiles#look-from-the-conductor); press the card to open the work.
+
+### The status line
+
+One line, the first match winning, on every face:
+
+| The work | Says |
+| --- | --- |
+| asked you something | what is wanted, in violet |
+| handed you a green PR | **Merge PR #n · green**, in violet |
+| waits on CI | **Checks running · 14/23**, in amber |
+| is a watch | **Watching**, with what the watched terminal is doing |
+| has no agent at work | **Nobody working · in Build**, grey, on a dashed card |
+| has failed checks | **Fixing checks · 2 failing**, red |
+| has a PR that conflicts | **Resolving conflicts**, in the stage's colour |
+| is being planned | **Planning** |
+| had its plan answered | **Starting the build** |
+| is being built | **Building · 7/12**, with a bar of the agent's tasks |
+| came back after a review | **Fixing review · round 2** |
+| is being reviewed | **In review · round 2** |
+| is in its setup | **Setting up** |
+| is between two stages | **Planning or starting the build**, or **Building or in review** |
+
+The word wears the stage's own colour (Plan grey, Approve pink, Build teal, Review blue, Checks amber, Merge green) and the detail after it is muted. Nobody working appears and clears with the agents, at once. A round counted from a doubt reads **round 2+**, and an ended work says how it ended, as in **Merged #700 · 1d ago**.
+
+## A work's face
+
+A work that needs you names its stage in a chip and how long it has waited. A merge that is yours offers **Open PR #n ↗**. There is no merge button: you merge on the forge, or tell the Conductor to. The opened work keeps the full record:
+
+| Line | What it says |
+| --- | --- |
+| Title and age | What the work is, and how long it has run. |
+| **repo · branch · host · mode** | The repository's monogram, the branch in the dock's colour, the PR as a link (`PR #n`, `draft PR #n`) and, while live, the dock's PR mark. **you 12m** is its total wait on you. |
+| Where it stands | The status line, led by **Needs you** while it waits. |
+| Stage map | Its six stages and the loops it has gone round. |
+| Terminals | One row each: its [dock](/dock) mark, role, name (click to go to the tile), what it runs, how it stands and for how long, **Look** and **Take over** or **Hand back**. |
+| The question waiting for you | Its form, the same decision the chat and the reader show. |
+
+The PR and its mark are the work's own branch's; a terminal elsewhere says so on its row, as **elsewhere · kolu · main**.
+
+A PR recorded before kolu kept PR addresses shows its number as plain text. A work still in progress gets the link the next time kolu reads its PR.
+
+## The stage map
+
+The map shows a work's six stages: **Plan**, **Approve**, **Build**, **Checks** and **Merge** in a row, **Review** above **Build**.
+
+<figure class="doc-figure">
+  <svg viewBox="0 0 720 190" role="img" aria-labelledby="wc-map-title">
+    <title id="wc-map-title">A stage map after six review rounds and two CI runs: Review over Build marked ×6, Build and Checks marked ×2 and ×1, Checks ringed with now 8m inside it.</title>
+    <defs>
+      <marker id="wc-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" class="ax-d-arrow"></path>
+      </marker>
+    </defs>
+
+    <rect x="10" y="108" width="100" height="44" rx="8" class="ax-d-box"></rect>
+    <text x="60" y="127" text-anchor="middle" class="ax-d-label2">Plan</text>
+    <text x="60" y="144" text-anchor="middle" class="ax-d-sub">1h</text>
+
+    <path d="M110,130 H146" class="ax-d-flow" marker-end="url(#wc-arrow)"></path>
+
+    <rect x="148" y="108" width="100" height="44" rx="8" class="ax-d-box"></rect>
+    <text x="198" y="127" text-anchor="middle" class="ax-d-label2">Approve</text>
+    <text x="198" y="144" text-anchor="middle" class="ax-d-sub">2m</text>
+
+    <path d="M248,130 H284" class="ax-d-flow" marker-end="url(#wc-arrow)"></path>
+
+    <rect x="286" y="108" width="100" height="44" rx="8" class="ax-d-box"></rect>
+    <text x="336" y="127" text-anchor="middle" class="ax-d-label2">Build</text>
+    <text x="336" y="144" text-anchor="middle" class="ax-d-sub">1h</text>
+
+    <rect x="286" y="14" width="100" height="44" rx="8" class="ax-d-box"></rect>
+    <text x="336" y="33" text-anchor="middle" class="ax-d-label2">Review</text>
+    <text x="336" y="50" text-anchor="middle" class="ax-d-sub">48m</text>
+
+    <path d="M321,108 V60" class="ax-d-flow" marker-end="url(#wc-arrow)"></path>
+    <path d="M351,58 V106" class="ax-d-flow" marker-end="url(#wc-arrow)"></path>
+    <text x="362" y="87" class="ax-d-sub">×6</text>
+
+    <path d="M386,122 H462" class="ax-d-flow" marker-end="url(#wc-arrow)"></path>
+    <text x="424" y="114" text-anchor="middle" class="ax-d-sub">×2</text>
+    <path d="M464,138 H388" class="ax-d-flow" marker-end="url(#wc-arrow)"></path>
+    <text x="424" y="156" text-anchor="middle" class="ax-d-sub">×1</text>
+
+    <rect x="464" y="101" width="100" height="58" rx="8" class="ax-d-daemon" style="stroke-width: 3"></rect>
+    <text x="514" y="120" text-anchor="middle" class="ax-d-daemon-label2">Checks</text>
+    <text x="514" y="137" text-anchor="middle" class="ax-d-sub">20m</text>
+    <text x="514" y="154" text-anchor="middle" class="ax-d-sub">now 8m</text>
+
+    <path d="M564,130 H600" class="ax-d-flow" marker-end="url(#wc-arrow)"></path>
+
+    <rect x="602" y="108" width="100" height="44" rx="8" class="ax-d-box" style="opacity: 0.5"></rect>
+    <text x="652" y="127" text-anchor="middle" class="ax-d-sub">Merge</text>
+  </svg>
+</figure>
+
+A loop the work went round says how often (**×6**). Each stage shows its total time (**Build 1h**).
+
+On a work saved before kolu kept hand-offs, time that could have been either of two stages, **Build or Review** or **Plan or Approve**, is a doubt. A count across one is at least that many (**×2+**), or unknown (**×?**).
+
+- A ring marks where the work is, with this visit's time inside (**now 8m**) when the stage had others.
+- A dashed stage did not happen: its mode has none, or the work went past it. A faint one is not reached.
+- A hatched stage may have had a doubt's time.
+- A doubt's mark, **▨ 1h 20m**, sits between its two stages: their time together. Both are ringed while the work is in it.
+
+The opened work draws the map; the board's column says the stage without it. On a narrow window a stage shows its first letter. Before the mode is chosen, all six are faint. Clicking a stage that happened, or a doubt's mark, shows its events.
+
+The stage is who holds the work; [Run a waterfall](/conductor-waterfall#which-stage-the-work-is-in) owns the rule.
+
+## Reach a work from anywhere
+
+Every work has an address, `#/work/…`, which opens the Conductor on it, or on one of its questions. A link to a work kolu no longer holds says so; [Link to any view](/power-features#link-to-any-view) lists the forms.
+
+The command palette lists what needs you first: a **Needs you** row says what is wanted and names its work, and a **Works** row gives the title and where the work stands. The **◆** mark on a [dock row](/dock#a-row-in-a-piece-of-work) links to its work.
+
+## The picked work
+
+Click a card or a sidebar entry and it is picked: it fills the works' side. The chat narrows to the picked work. Click **← All work**, or the work's head again, to go back.
+
+A work that needs you and a finished work can be picked too. On a phone it is a page of its own with **← All work** above it. A reload stays on it.
+
+A switch in the head of a picked work in progress has three views. It opens on **Terminals** while a terminal of the work is up, and on **Details** otherwise. **Code** is in front only when you choose it. A finished work shows only its details.
+
+- **Terminals**: each terminal of the work live, in a pane with the [Look](/tiles#look-from-the-conductor) window's head and **Inspect**, which opens Details on that terminal. One or two stack; three or more, or a window under 1280px wide, show one pane with a tab each. How big each terminal is depends on the pane ([in Tiles](/tiles#a-picked-works-panes)).
+- **Code**: the work's own folder in the [Code tab](/code-tab)'s view, read on the work's machine: the tree, the **Local** and **Branch** changes, and the files. It stays after the work's terminals have ended. When there is room, the tree stands beside the file, at a width you drag and this device keeps. Which of **All files**, **Local** and **Branch** you were on, and the file open in each, are kept for the work, across a reload and in another browser.
+- **Details**: the terminals' rows and the parts below. Clicking a stage on the map shows Details.
+
+Code shows less in two cases:
+
+| Case | What you see |
+| --- | --- |
+| kolu has not read the work's folder, or its branch is checked out nowhere | One line saying so, the same as the Worktree part. |
+| No terminal of the work stands in its folder | The tree, the changes, the files and comments still work. A picture or a download says in one line why it cannot be fetched. |
+
+### What Details hold
+
+Click a terminal's role to unfold its row. A terminal that is up shows the Right panel's own parts for it: the agent card, **Compose** to send it text, and the program in front. Compose writes to that terminal on its own machine, through the same [lock](/tiles#a-terminal-the-conductor-is-driving) as your keys.
+
+Below the rows:
+
+| Part | What you get |
+| --- | --- |
+| Worktree | Once for a work in progress: its branch and repository, the PR and checks, odu's CI, and the folder its branch is checked out in, as the [Right panel](/right-panel) shows them. It stays after the terminals end. |
+| Files | The worktree's `.waterfall/` files at any depth, and the copies kolu kept. A folder is one chip (`mockup/ · 49`) that unfolds. Click a file to open it in [the reader](/read-a-plan). Not shown until kolu has read the folder. |
+| Pull request | Its number as a link: open, merged or closed, and **draft** while it is one. The last check result, failed ones in one line (`7 failing: ci::nix, ci::unit, +5`) to click. While open, whether GitHub would merge it. |
+| Setup | One line: the mode, each role's harness and model, and what happens on green. |
+| Decisions | The latest three, one line each. **all N** shows the rest. Click a row for the question. |
+| Decided for you | Every question the Conductor answered for you here: the pick, why, when, and whether you read it. |
+| Trail | Every visit the work made to a stage, in order ([below](#the-trail)). |
+| Timeline | The events of one stage or one visit, with their time and duration. |
+
+The timeline shows the stage the work is in, or a finished work's last stage, until you click a stage, a doubt or a visit. **whole timeline · N events** unfolds it all in place. A watch, which has no stages, shows its latest five events.
+
+The gap between two events grows with the wait, up to about four rows; a wait near that maximum prints its time, such as **3h**.
+
+A question reads **Asked:** and your answer **You:** ([unless the Conductor decided it](/conductor-away#read-back-what-it-decided)). A run of files one agent wrote into a folder is one row, such as **Wrote mockup/ · 49 files**. A line too long for the row is cut; a folder's row lists its files, with **more** beside it.
+
+### The trail
+
+Each visit is one segment above the timeline. Clicking one, however short, shows its events.
+
+- The visit the work is in is ringed and labelled **now**.
+- A run of review rounds is labelled once, as in **6 review rounds · 1h 10m**; every other visit by itself, as in **Checks 12m**.
+- A doubt is hatched, set apart and labelled with both stages: **Build or Review 1h 20m**.
+
+### What a timeline keeps
+
+A timeline is kept short in four ways:
+
+- A work keeps its latest **30** agent state changes; older ones fold into one **N earlier agent state changes** line. Hand-offs, and stops that ended a hold, are never folded.
+- While a PR's checks run, only GitHub's latest answer about merging it is kept.
+- One commit keeps at most **8** check results and **8** merge answers. Past that, an old one in the middle is dropped, never the first or the newest.
+- kolu lists the first **200** files and folders in `.waterfall/`, and draws a run of files written into one folder as one row.
+
+Nothing else is dropped, and kolu keeps the **last 20** finished works with their files.
+
+## How a work ends
+
+A work ends four ways: the forge merges or closes its pull request, you click **Stop** and confirm, the Conductor stops it, or kolu stops it when another work runs its branch. Declining a setup on a work nothing has happened in removes it.
+
+An ended card's line says how it ended, such as **Merged #181 · 1d ago**. Open, it shows where the time went, the kept files, the decisions and the timeline; the merge and its end are one row. It never shows terminals, a lock or a question, and offers **Reopen**. [What becomes of its worktree](/worktree).
+
+kolu copies the work's `.waterfall/` files when it ends, up to 50 MiB per work. Under **Files (kept)**, a line starting **Not kept:** names what was left out and why: a file past that size, a listing that stopped at 200 files and folders, or a copy that failed.
+
+Reopening keeps a merged PR merged and is refused while another work runs the branch. A work saved before kolu keyed works by repository root moves to that key. If another work holds it, the card says **Kept under its old key: «title» holds csv in kolu**.

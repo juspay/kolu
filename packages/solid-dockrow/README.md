@@ -74,17 +74,18 @@ Part of the kolu monorepo — `"@kolu/solid-dockrow": "workspace:*"`.
 
   | prop | what it is |
   | --- | --- |
-  | `ref` | The row ROOT as a node (solid-dnd's `setNodeRef` — the droppable). Solid calls a `ref` function with the element. |
-  | `handle` | The consumer's activator dict (`DockDragHandlers`) for the row's own grip. **Supplying it renders the grip**; omitting it renders no grip at all, so a touch row or a row whose terminal is not live has nothing to re-home. |
+  | `ref` | The row ROOT as a node for the consumer's drag library — what it measures as the draggable and the droppable. Solid calls a `ref` function with the element. |
+  | `handle` | A ref for the row's own grip element, which the consumer's drag library binds as the row's drag handle. **Supplying it renders the grip**; omitting it renders no grip at all, so a touch row or a row whose terminal is not live has nothing to re-home. |
   | `drop` | The drop verdict the drag library is holding over this row — `"over"` (valid re-home target) or `"invalid"` (would be refused). Stamps `data-drop`, which `dockrow.css` paints. |
 
   The grip is the package's (`data-testid="dock-row-grip"`, `aria-label="Drag
   to nest this terminal"`), absolutely positioned at the row's right edge —
   never a grid item, or it would eat a subgrid track and shift the pip / label /
-  recency columns. Its listeners stop propagation before running the consumer's,
-  so a grip drag bubbles through the cluster's own activator without lifting the
-  whole branch. `handle`'s dict is spread as-is; the package invents no drag
-  library.
+  recency columns. A grip tap stops its `click`, so it never selects the row.
+  The grip sits inside the cluster's own draggable, so the consumer's library
+  must let the innermost handle claim the press — dnd-kit's sensors do: the
+  first to see the `pointerdown` marks it, and outer draggables leave it alone.
+  The package invents no drag library.
 - **`<DockNeedsYouRow>`** — an entry in the pinned needs-you strip, at `full` or
   `icon` density.
 - **`<DockSection>` · `<DockNeedsYouStrip>`** — the two outer CONTAINERS. They
@@ -95,13 +96,16 @@ Part of the kolu monorepo — `"@kolu/solid-dockrow": "workspace:*"`.
   branch/intent cluster (a named group of rows that drag as one). An anonymous
   fragment has no node a sortable can register; this is the element a drag
   gesture lands on. The package ships no drag lib of its own — `label` /
-  `ref` / `style` / `handlers` are the sockets the consumer wires its own
-  library through (e.g. solid-dnd's `createSortable` triple), while the paint
-  contract (the `.dock-cluster` scope the washes and dividers key on) stays in
-  `dockrow.css`. `DockDragHandlers` is the narrow `Record<string, (e) => void>`
-  shape `handlers` takes — just far enough from any one library's emit.
-- **`<PrPip>` · `<PrStateIcon>` · `<ChecksIndicator>` · `prTooltip`** — the PR
-  badge and its glyphs. The row's, and the repo's only copy of them.
+  `ref` / `style` are the sockets the consumer wires its own library through
+  (the `ref`'d element is both the sortable and its drag handle; `style`
+  carries its transform), while the paint contract (the `.dock-cluster` scope
+  the washes and dividers key on) stays in `dockrow.css`.
+- **`<PrPip>` · `<PrMarks>` · `<PrStateIcon>` · `<ChecksIndicator>` ·
+  `prTooltip`** — the PR badge and its glyphs. The row's, and the repo's only
+  copy of them. `<PrPip>` is a link wrapping `<PrMarks>` with the tooltip that
+  names every check; `<PrMarks>` is the state icon and checks dot alone, for a
+  place that holds them in a box of its own — one that is itself pressed, or
+  one that sets its own link and tooltip beside them.
 - **`<RecencyCell>` · `<RowLabel>`** — the two leaves both rows share.
 - **`dockRowFacts(meta)`** — the four facts a row reads off ONE terminal record
   (`agentState`, `model`, `subline`, `pr`), fused so a row's words and its PR
@@ -139,7 +143,7 @@ required prop and where its value comes from:
 | `model` | `dockRowFacts(meta).model`, or your wire's own model field — the model the SESSION is running, and `undefined` (never a placeholder) when the session has not named one |
 | `label` | `annotationLine(intent, branchLabel)` — exported; do not re-derive |
 | `labelColor` | `identityColor(branchLabel)` — exported; do not re-derive |
-| `subline` | `dockRowFacts(meta).subline` server-side (see below). From a flat wire: `{ text: summary ?? narrowAgentState(raw).label, fromAgent: true }` — the `summary ?? label` rule is the row's, do not drop the summary |
+| `subline` | `dockRowFacts(meta).subline` server-side (see below). From a flat wire: `{ text: summary ?? narrowAgentState(raw).label, reported: true }` — the `summary ?? label` rule is the row's, do not drop the summary. A program that is not an agent gets `name · state words · line` (`programStateWords`), also `reported: true` |
 | `recency` | `rowRecency(pip, { window, own }, { counting, glancing })` — ONE call. You own the two clocks; the package owns which rendering, which timestamp, which clock, and the words |
 | `pr` | `dockRowFacts(meta).pr`, or your own `PrInfo` |
 | `renderLabel` | your markdown renderer, or `(md) => md` |
@@ -388,6 +392,12 @@ so the browser-safe client face costs it nothing it does not already install —
 and `anyforge` (the PR badge's vocabulary) is already inside that manifest
 closure. What it does NOT depend on is `@kolu/padi`, the daemon: the arrow
 points at the *client* face, never at the PTY host.
+
+It also depends on `@kolu/surface` directly, for one thing: `<PrPip>` folds a
+PR's check runs into its tooltip through `@kolu/surface/solid`'s `foldEach`,
+the repo's one chunked fold, so a PR with hundreds of lanes keeps every memo
+under Solid's 200-source judge. That adds nothing to the install:
+`@kolu/padi-client` already depends on `@kolu/surface` and on `effect`.
 
 One consequence to know before you compile it: `@kolu/padi-client/surface`
 declares the whole `padiSurface` spec, whose types reach `@kolu/surface`'s

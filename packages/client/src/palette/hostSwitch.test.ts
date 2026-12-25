@@ -22,8 +22,8 @@ const BUILDER: HostKey = { kind: "remote", target: "builder" };
 // the visit order, so a test that passes by accident of position can't.
 const POOL = [LOCAL, GPU, BUILDER];
 
-type FleetActions = typeof import("./fleetActions");
-let hostRootActions: FleetActions["hostRootActions"];
+type HostActions = typeof import("./hostActions");
+let hostRootActions: HostActions["hostRootActions"];
 
 // A FRESH trail per case, without giving up the real composition: reset the
 // module registry so `hostRecency`'s app-lifetime root is rebuilt, wipe the tab
@@ -32,24 +32,46 @@ let hostRootActions: FleetActions["hostRootActions"];
 // is cached across `resetModules`, so its `activeHost` signal would belong to
 // the PREVIOUS `solid-js` instance and the rebuilt trail's effect would never
 // track it — the trail would record its boot host and nothing after.
-beforeEach(async () => {
+async function freshTrail(): Promise<void> {
   sessionStorage.clear();
   vi.resetModules();
   vi.doMock("../wire", async () => {
-    const { createSignal, createMemo, createRoot } = await import("solid-js");
+    const { createSignal, createMemo, createRoot, flush } = await import(
+      "solid-js"
+    );
+    // The REGISTRY of this module generation — the same instance the rebuilt
+    // trail registers with (a hoisted import would belong to the previous one).
+    const { hostSeated } = await import("../host/hostSeat");
     const [active, setActive] = createSignal<HostKey>({ kind: "local" });
-    bag.setActive = (h: HostKey) => setActive(h);
+    // THE SEAT, as wire.ts spells it: write the active-host pref, then announce
+    // the switch — synchronously, and only on a real host change.
+    bag.setActive = (h: HostKey) => {
+      const enc = encodeHostKey(h);
+      const switched = enc !== encodeHostKey(active());
+      setActive(h);
+      if (switched) hostSeated(enc);
+      flush();
+    };
     return {
-      // The trail keys on the ENCODED memo, as wire.ts exposes it.
       encActiveHost: createRoot(() =>
         createMemo(() => encodeHostKey(active())),
       ),
+      // The boot entry is seeded off THIS, as wire.ts exposes it: what the
+      // active-host pref's stored string parsed to — this tab was wiped, so
+      // the local default.
+      encBootHost: "local",
       // Every pool host reads connected — the row's status text, not the rank.
       padiMap: { entry: () => ({ state: () => ({ kind: "connected" }) }) },
     };
   });
-  ({ hostRootActions } = await import("./fleetActions"));
-});
+  ({ hostRootActions } = await import("./hostActions"));
+}
+
+// Load once at collection, before any test's clock starts: a worker's first
+// import costs one round trip to vitest's main process per module, and while
+// the suite is starting those add up to seconds. Each case then re-evaluates.
+await freshTrail();
+beforeEach(freshTrail);
 
 /** The row ⌘⇧H would activate on Enter, given who is active now. */
 function landsOn(active: HostKey, pool: HostKey[] = POOL): string | undefined {

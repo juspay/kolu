@@ -4,7 +4,8 @@
  *
  *  ONE size: logo + status dot, sized for an `h-7` chrome row. */
 
-import type { Component, JSX } from "solid-js";
+import type { Component } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type { WsStatus } from "../rpc/rpc";
 
 const identityMarkFrameClass =
@@ -27,7 +28,7 @@ export const IdentityMark: Component<{
   imgClass?: string;
 }> = (props) => (
   <span class="relative grid h-5 w-5 shrink-0 place-items-center">
-    <img src={props.logoSrc} alt="" class={`h-4 w-4 ${props.imgClass ?? ""}`} />
+    <img src={props.logoSrc} alt="" class={["h-4 w-4", props.imgClass]} />
     {props.children}
   </span>
 );

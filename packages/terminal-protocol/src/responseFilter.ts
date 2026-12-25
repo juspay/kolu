@@ -95,11 +95,21 @@ const OSC_COLOUR_RESPONSE = /^\x1b\](?:4|1[0-9]);[\s\S]*?(?:\x07|\x1b\\)$/;
 // is pinned to one arm — answered-and-forwarded, or uniformly silent.
 const DCS_RESPONSE = /^\x1bP(?:>\||[01]\$r)[\s\S]*?\x1b\\$/;
 
+// The Program Status Protocol reply (OSC 7501 ; ? … (BEL|ST)) — on the
+// ANSWERED arm: kaval answers a program's check itself with fixed bytes
+// (`PROGRAM_STATUS_CHECK_REPLY`), so a mirroring client whose own terminal
+// implements the protocol (a person attached from one) would otherwise hand the
+// program a second answer. Only the reply shape `?…` is matched: a REPORT
+// (`state=…`) is program output, never keyboard input.
+const OSC_PROGRAM_STATUS_RESPONSE =
+  /^\x1b\]7501;\?[^\x07\x1b]*(?:\x07|\x1b\\)$/;
+
 /** True when `data` is a complete terminal-generated query response. */
 export function isTerminalQueryResponse(data: string): boolean {
   return (
     CSI_RESPONSE.test(data) ||
     OSC_COLOUR_RESPONSE.test(data) ||
+    OSC_PROGRAM_STATUS_RESPONSE.test(data) ||
     DCS_RESPONSE.test(data)
   );
 }

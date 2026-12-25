@@ -23,7 +23,7 @@ import {
   _sharedCwdGitWatcherCount,
 } from "./cwd-git-watcher.ts";
 import { SKIP_DARWIN_FSWATCH } from "./fs-watch-delivery.testlib.ts";
-import { WATCHER_DEBOUNCE_MS } from "./git-dir.ts";
+import { isInsideWorkTree, WATCHER_DEBOUNCE_MS } from "./git-dir.ts";
 import {
   _resetSharedHeadWatchers,
   _settledSharedHeadWatchers,
@@ -375,6 +375,7 @@ describe("gitInfoEqual", () => {
     isWorktree: false,
     mainRepoRoot: "/home/user/repo",
     remoteUrl: null,
+    isBare: false,
   };
 
   it("returns true for identical references", () => {
@@ -402,6 +403,9 @@ describe("gitInfoEqual", () => {
     // remoteUrl is compared so a `git remote set-url` re-triggers the
     // downstream forge dispatch.
     { field: "remoteUrl", value: "https://github.com/o/r.git" },
+    // isBare is compared so a `core.bare` flip moves the Code tab between
+    // git and the disk.
+    { field: "isBare", value: true },
   ] as const)("detects different $field", ({ field, value }) => {
     expect(gitInfoEqual(info, { ...info, [field]: value })).toBe(false);
   });
@@ -460,6 +464,7 @@ describe("resolveGitInfo", () => {
     expect(result.value.branch).toBe("main");
     expect(result.value.isWorktree).toBe(false);
     expect(result.value.mainRepoRoot).toBe(fs.realpathSync(dir));
+    expect(result.value.isBare).toBe(false);
   });
 
   it("resolves a worktree", async () => {
@@ -475,6 +480,7 @@ describe("resolveGitInfo", () => {
     expect(result.value.branch).toBe("feature");
     expect(result.value.isWorktree).toBe(true);
     expect(result.value.mainRepoRoot).toBe(fs.realpathSync(mainDir));
+    expect(result.value.isBare).toBe(false);
   });
 
   it("resolves from a subdirectory", async () => {
@@ -512,6 +518,7 @@ describe("resolveGitInfo", () => {
     expect(result.value.repoName).toBe("plain-bare");
     expect(result.value.repoRoot).toBe(fs.realpathSync(dir));
     expect(result.value.mainRepoRoot).toBe(fs.realpathSync(dir));
+    expect(result.value.isBare).toBe(true);
   });
 
   it("resolves a bare repo with .git-suffix convention", async () => {
@@ -526,6 +533,7 @@ describe("resolveGitInfo", () => {
     if (!result.ok) return;
     expect(result.value.repoName).toBe("suffixed");
     expect(result.value.repoRoot).toBe(fs.realpathSync(dir));
+    expect(result.value.isBare).toBe(true);
   });
 
   it("resolves a sibling of a `.git` bare repo (project-layout)", async () => {
@@ -547,6 +555,12 @@ describe("resolveGitInfo", () => {
     expect(result.value.repoName).toBe("proj");
     expect(result.value.repoName).not.toBe(".worktrees");
     expect(result.value.mainRepoRoot).toBe(fs.realpathSync(proj));
+    expect(result.value.isBare).toBe(true);
+    // The listing and the working-tree watcher must agree about a root:
+    // `isBare` is the Code tab's "git cannot list this", and the watcher asks
+    // git the same question of the same root before it installs.
+    const watcherAnswer = await isInsideWorkTree(result.value.repoRoot);
+    expect(watcherAnswer).toEqual({ ok: true, value: false });
   });
 });
 
@@ -810,7 +824,7 @@ describe("watchGitHead", () => {
   it("returns a no-op for non-git directories", async () => {
     const dir = path.join(tmpDir, "no-git");
     fs.mkdirSync(dir, { recursive: true });
-    const stop = watchGitHead(dir, () => {});
+    const stop = watchGitHead(dir, "test", () => {});
     await settleWatchers();
     expect(_sharedHeadWatcherCount()).toBe(0);
     stop(); // must not throw
@@ -818,8 +832,8 @@ describe("watchGitHead", () => {
 
   it("two subscribers in the same repo share one fs.watch entry", async () => {
     const { dir } = await initRepo("shared-one-repo");
-    const stop1 = watchGitHead(dir, () => {});
-    const stop2 = watchGitHead(dir, () => {});
+    const stop1 = watchGitHead(dir, "test", () => {});
+    const stop2 = watchGitHead(dir, "test", () => {});
     await settleWatchers();
     expect(_sharedHeadWatcherCount()).toBe(1);
     stop1();
@@ -835,8 +849,8 @@ describe("watchGitHead", () => {
     const sub = path.join(dir, "src", "deep");
     fs.mkdirSync(sub, { recursive: true });
 
-    const stop1 = watchGitHead(dir, () => {});
-    const stop2 = watchGitHead(sub, () => {});
+    const stop1 = watchGitHead(dir, "test", () => {});
+    const stop2 = watchGitHead(sub, "test", () => {});
     await settleWatchers();
     expect(_sharedHeadWatcherCount()).toBe(1);
     stop1();
@@ -847,8 +861,8 @@ describe("watchGitHead", () => {
   it("different repos get independent shared watchers", async () => {
     const a = await initRepo("repo-a");
     const b = await initRepo("repo-b");
-    const stopA = watchGitHead(a.dir, () => {});
-    const stopB = watchGitHead(b.dir, () => {});
+    const stopA = watchGitHead(a.dir, "test", () => {});
+    const stopB = watchGitHead(b.dir, "test", () => {});
     await settleWatchers();
     expect(_sharedHeadWatcherCount()).toBe(2);
     stopA();
@@ -858,8 +872,8 @@ describe("watchGitHead", () => {
 
   it("double-cleanup from the same subscriber is a safe no-op", async () => {
     const { dir } = await initRepo("idempotent-repo");
-    const stop1 = watchGitHead(dir, () => {});
-    const stop2 = watchGitHead(dir, () => {});
+    const stop1 = watchGitHead(dir, "test", () => {});
+    const stop2 = watchGitHead(dir, "test", () => {});
     await settleWatchers();
     stop1();
     stop1(); // must not double-tear-down or affect stop2's subscription
@@ -903,10 +917,10 @@ describe("watchGitHead", () => {
       const { dir, git, gitDir } = await initRepo("dispatch-repo");
       let aFires = 0;
       let bFires = 0;
-      const stopA = watchGitHead(dir, () => {
+      const stopA = watchGitHead(dir, "test", () => {
         aFires++;
       });
-      const stopB = watchGitHead(dir, () => {
+      const stopB = watchGitHead(dir, "test", () => {
         bFires++;
       });
       await settleWatchers();
@@ -931,10 +945,10 @@ describe("watchGitHead", () => {
     async () => {
       const { dir, git, gitDir } = await initRepo("fault-isolation-repo");
       let bFires = 0;
-      const stopA = watchGitHead(dir, () => {
+      const stopA = watchGitHead(dir, "test", () => {
         throw new Error("boom");
       });
-      const stopB = watchGitHead(dir, () => {
+      const stopB = watchGitHead(dir, "test", () => {
         bFires++;
       });
       await settleWatchers();
@@ -988,7 +1002,7 @@ describe("watchGitConfig", () => {
   it("returns a no-op for non-git directories", async () => {
     const dir = path.join(tmpDir, "no-git");
     fs.mkdirSync(dir, { recursive: true });
-    const stop = watchGitConfig(dir, () => {});
+    const stop = watchGitConfig(dir, "test", () => {});
     await settleWatchers();
     expect(_sharedConfigWatcherCount()).toBe(0);
     stop(); // must not throw
@@ -997,7 +1011,7 @@ describe("watchGitConfig", () => {
   it("refcount goes 0→1→0 across subscribe/unsubscribe", async () => {
     const { dir } = await initRepo("config-refcount");
     expect(_sharedConfigWatcherCount()).toBe(0);
-    const stop = watchGitConfig(dir, () => {});
+    const stop = watchGitConfig(dir, "test", () => {});
     await settleWatchers();
     expect(_sharedConfigWatcherCount()).toBe(1);
     stop();
@@ -1012,8 +1026,8 @@ describe("watchGitConfig", () => {
     const worktreeDir = path.join(tmpDir, "config-shared-worktree");
     await git.raw(["worktree", "add", "-b", "feature", worktreeDir]);
 
-    const stopMain = watchGitConfig(dir, () => {});
-    const stopWorktree = watchGitConfig(worktreeDir, () => {});
+    const stopMain = watchGitConfig(dir, "test", () => {});
+    const stopWorktree = watchGitConfig(worktreeDir, "test", () => {});
     await settleWatchers();
     expect(_sharedConfigWatcherCount()).toBe(1);
     stopMain();
@@ -1079,7 +1093,7 @@ describe.skipIf(SKIP_DARWIN_FSWATCH)("subscribeGitInfo dual watcher", () => {
     const { dir } = await initRepo("dual-in-repo");
 
     const updates: (GitInfo | null)[] = [];
-    const sub = subscribeGitInfo(dir, (info) => {
+    const sub = subscribeGitInfo(dir, "test", (info) => {
       updates.push(info);
     });
 
@@ -1200,6 +1214,7 @@ describe.skipIf(SKIP_DARWIN_FSWATCH)("subscribeGitInfo watcher churn", () => {
     const updates: (GitInfo | null)[] = [];
     const sub = subscribeGitInfo(
       nonGitDir,
+      "test",
       (info) => {
         updates.push(info);
       },
@@ -1238,7 +1253,7 @@ describe.skipIf(SKIP_DARWIN_FSWATCH)("subscribeGitInfo watcher churn", () => {
     fs.mkdirSync(dir, { recursive: true });
 
     const updates: (GitInfo | null)[] = [];
-    const sub = subscribeGitInfo(dir, (info) => {
+    const sub = subscribeGitInfo(dir, "test", (info) => {
       updates.push(info);
     });
 
@@ -1274,6 +1289,7 @@ describe.skipIf(SKIP_DARWIN_FSWATCH)("subscribeGitInfo watcher churn", () => {
     const updates: (GitInfo | null)[] = [];
     const sub = subscribeGitInfo(
       gone,
+      "test",
       (info) => {
         updates.push(info);
       },
@@ -1295,6 +1311,7 @@ describe.skipIf(SKIP_DARWIN_FSWATCH)("subscribeGitInfo watcher churn", () => {
     const updates: (GitInfo | null)[] = [];
     const sub = subscribeGitInfo(
       dir,
+      "test",
       (info) => {
         updates.push(info);
       },
@@ -1345,6 +1362,7 @@ describe.skipIf(SKIP_DARWIN_FSWATCH)("subscribeGitInfo watcher churn", () => {
     const updates: (GitInfo | null)[] = [];
     const sub = subscribeGitInfo(
       dir,
+      "test",
       (info) => {
         updates.push(info);
       },
@@ -1386,6 +1404,7 @@ describe.skipIf(SKIP_DARWIN_FSWATCH)("subscribeGitInfo watcher churn", () => {
     const updates: (GitInfo | null)[] = [];
     const sub = subscribeGitInfo(
       a.dir,
+      "test",
       (info) => {
         updates.push(info);
       },
@@ -1426,6 +1445,7 @@ describe.skipIf(SKIP_DARWIN_FSWATCH)("subscribeGitInfo watcher churn", () => {
     const updates: (GitInfo | null)[] = [];
     const sub = subscribeGitInfo(
       dir,
+      "test",
       (info) => {
         updates.push(info);
       },

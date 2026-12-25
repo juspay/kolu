@@ -2,14 +2,26 @@
  * Shared modal dialog — Corvu Dialog with backdrop, centered layout,
  * and auto-refocus of the active terminal on close.
  *
- * Uses forceMount to keep the dialog always in the DOM. This avoids
- * perceptible mount lag when opening (portal + cmdk tree instantiation).
+ * WHAT STAYS IN THE PAGE WHILE A DIALOG IS SHUT: its portal, its backdrop
+ * and its frame, always (`forceMount`). Its content only when the dialog
+ * force-mounts its own `Dialog.Content`; Corvu removes the content on close
+ * otherwise. Force-mounting avoids a perceptible mount lag when opening
+ * (portal + cmdk tree instantiation).
+ *
+ * A SHUT DIALOG IS A RETAINED HOST (`RetainedHost`): the frame keeps its box,
+ * so whatever is mounted in it keeps its size and its scroll position, while
+ * none of it can be seen, pressed, focused or read out. The backdrop is an
+ * empty element with nothing to keep, so shut it simply has no box
+ * (`data-[closed]:hidden`).
+ *
  * Corvu still manages focus trapping, scroll lock, and Escape-to-close
- * based on the open prop — forceMount only affects DOM presence.
+ * based on the open prop — force-mounting only affects DOM presence.
  */
 
-import Dialog from "@corvu/dialog";
-import { type Component, createEffect, type JSX, onCleanup } from "solid-js";
+import Dialog from "@corvu-next/dialog";
+import { RetainedHost } from "@kolu/solid-retained";
+import { type Component, createEffect } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   getActiveTerminalNode,
   getFirstTerminalNode,
@@ -57,14 +69,20 @@ export function refocusIfNoDialogOpen() {
 // so the child's `w-full` resolves against a definite parent width — otherwise
 // `w-full` on a content-auto flex item collapses to min-content on desktop.
 const SIZE_CLASS = {
-  sm: "max-w-sm",
-  md: "max-w-md",
+  sm: "w-full max-w-sm",
+  md: "w-full max-w-md",
   // Unified ⌘K switcher: compact enough that identity + right rail stay
   // adjacent on wide monitors (not a name, a desert, then a lone tag).
   // 44rem ≈ 704px; 90vw keeps phone/narrow windows usable.
-  palette: "max-w-[min(90vw,44rem)]",
+  palette: "w-full max-w-[min(90vw,44rem)]",
   // Broad content dialogs that still need more room than md (rare).
-  lg: "max-w-[min(95vw,80rem)]",
+  lg: "w-full max-w-[min(95vw,80rem)]",
+  fit: "min-w-0 max-w-full max-h-full max-sm:w-full",
+} as const;
+
+const FRAME_CLASS = {
+  top: "fixed inset-0 z-50 flex items-start justify-center px-4 pt-[15vh] pointer-events-none",
+  fit: "fixed inset-0 z-50 flex items-center justify-center p-8 pointer-events-none max-sm:items-stretch max-sm:p-0",
 } as const;
 
 const ModalDialog: Component<{
@@ -74,19 +92,19 @@ const ModalDialog: Component<{
   transparentOverlay?: boolean;
   /** Element to receive focus when the dialog opens (passed to Corvu's focus trap). */
   initialFocusEl?: HTMLElement;
-  /** Disable Corvu's built-in focus trapping (for custom keyboard navigation). */
-  trapFocus?: boolean;
   /** Refocus the active terminal when the dialog closes. Off by default — the
    *  command palette runs its own guarded refocus, and CloseConfirm / the
    *  intent editor manage focus themselves. The simple dialogs (About, Welcome,
    *  Shortcuts help, Diagnostic info) opt in so the close-refocus policy lives
    *  in one place instead of being hand-duplicated at each call site. */
   refocusOnClose?: boolean;
-  /** Max width cap — "sm" (24rem) for confirms/help, "md" (28rem) for
-   *  medium dialogs, "palette" (min(90vw, 44rem)) for the unified ⌘K
-   *  switcher, "lg" (min(95vw, 80rem)) for rare broad content.
-   *  Defaults to "md". */
-  size?: "sm" | "md" | "palette" | "lg";
+  size?: "sm" | "md" | "palette" | "lg" | "fit";
+  escapeCloses?: boolean;
+  placesOwnFocus?: boolean;
+  /** Whether Escape and a click outside close it. `false` while another
+   *  dialog is open over this one: each is its own Corvu root, so a click or
+   *  an Escape in the dialog on top would otherwise close this one too. */
+  dismissible?: boolean;
   children: JSX.Element;
 }> = (props) => {
   // Every modal goes through this boundary, so reflecting `open` into the
@@ -94,12 +112,14 @@ const ModalDialog: Component<{
   // self-healing "is any dialog open" signal — no enumeration of per-dialog
   // signals to keep in sync.
   const dialogStack = useDialogStack();
-  createEffect(() => {
-    if (props.open) {
+  createEffect(
+    () => props.open,
+    (open) => {
+      if (!open) return;
       dialogStack.increment();
-      onCleanup(() => dialogStack.decrement());
-    }
-  });
+      return () => dialogStack.decrement();
+    },
+  );
 
   const handleOpenChange = (open: boolean) => {
     props.onOpenChange(open);
@@ -108,6 +128,7 @@ const ModalDialog: Component<{
     // `refocusIfNoDialogOpen`, shared with the command palette.
     if (props.refocusOnClose && !open) refocusIfNoDialogOpen();
   };
+  const change = withKeyboardDismiss(handleOpenChange);
 
   return (
     <Dialog
@@ -117,34 +138,49 @@ const ModalDialog: Component<{
       // keyboard down — the same overlay-close policy the mobile drawers carry.
       // restoreFocus={false} + refocusTerminal's touch no-op keep it from coming
       // back. No-op on desktop.
-      onOpenChange={withKeyboardDismiss(handleOpenChange)}
+      onOpenChange={change}
       restoreFocus={false}
       onFinalFocus={(e) => e.preventDefault()}
+      onInitialFocus={(e) => {
+        if (props.placesOwnFocus) e.preventDefault();
+      }}
       // terminal.focus() calls (visibility effects, click handlers) emit focusin
-      // events that solid-dismissible interprets as the user leaving the dialog.
+      // events that `@corvu-next/dismissible` interprets as the user leaving the dialog.
       closeOnOutsideFocus={false}
+      closeOnOutsidePointer={props.dismissible ?? true}
       initialFocusEl={props.initialFocusEl}
-      trapFocus={props.trapFocus}
+      // `trapFocus` is Corvu's own `true` and is left unsaid: Solid 2's `merge`
+      // takes the LAST source that carries a key, `undefined` included, so a
+      // forwarded `trapFocus={undefined}` would read as "no trap" and leave
+      // focus wherever it was — on the terminal, which eats the Escape that
+      // should close this dialog.
+      closeOnEscapeKeyDown={
+        (props.escapeCloses ?? true) && (props.dismissible ?? true)
+      }
+      onEscapeKeyDown={(event) => {
+        event.preventDefault();
+        change(false);
+      }}
     >
       <Dialog.Portal forceMount>
         <Dialog.Overlay
           forceMount
-          class="fixed inset-0 z-50 data-[closed]:hidden transition-colors"
-          classList={{
-            "bg-black/50": !props.transparentOverlay,
-            "bg-transparent": !!props.transparentOverlay,
-          }}
+          class={[
+            "fixed inset-0 z-50 data-[closed]:hidden transition-colors",
+            {
+              "bg-black/50": !props.transparentOverlay,
+              "bg-transparent": !!props.transparentOverlay,
+            },
+          ]}
         />
-        <div
-          class="fixed inset-0 z-50 flex items-start justify-center px-4 pt-[15vh] pointer-events-none"
-          classList={{ hidden: !props.open }}
+        <RetainedHost
+          shown={props.open}
+          class={props.size === "fit" ? FRAME_CLASS.fit : FRAME_CLASS.top}
         >
-          <div
-            class={`pointer-events-auto w-full ${SIZE_CLASS[props.size ?? "md"]}`}
-          >
+          <div class={["pointer-events-auto", SIZE_CLASS[props.size ?? "md"]]}>
             {props.children}
           </div>
-        </div>
+        </RetainedHost>
       </Dialog.Portal>
     </Dialog>
   );

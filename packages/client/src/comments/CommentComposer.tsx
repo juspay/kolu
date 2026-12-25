@@ -1,12 +1,20 @@
-/** Shared composer popover. Reads `composerState` (singleton), renders
- *  when a target is set, writes the comment to `useComments` on Save.
- *  Mounted ONCE per CodeTab — any capture surface (text browse, branch
- *  diff, HTML iframe) routes through the same composer. */
+/** A view's composer popover. Reads the draft of the view it is drawn in
+ *  (`useComposer`, from `CommentView`), renders when a target is set, writes
+ *  the comment to `useComments` on Save. Mounted ONCE per comment-capturing
+ *  view — any capture surface inside it (text browse, branch diff, HTML
+ *  iframe) routes through that view's composer, and no other view's. */
 
 import type { SelectionRect } from "@kolu/artifact-sdk/client";
-import { type Component, createSignal, Show } from "solid-js";
-import { Portal } from "solid-js/web";
-import { useComposer } from "./composerState";
+import {
+  type Component,
+  createMemo,
+  createSignal,
+  onSettled,
+  Show,
+} from "solid-js";
+import { Portal } from "@solidjs/web";
+import { useComposer } from "./commentView";
+import type { CommentQueue } from "./types";
 import { useComments } from "./useComments";
 
 const COMPOSER_WIDTH = 320;
@@ -30,7 +38,8 @@ function clampPosition(
 }
 
 export const CommentComposer: Component<{
-  terminalId: string;
+  /** The queue a submitted comment is filed in. */
+  queue: CommentQueue;
 }> = (props) => {
   const composer = useComposer();
   const [body, setBody] = createSignal("");
@@ -44,7 +53,7 @@ export const CommentComposer: Component<{
       setBody("");
       return;
     }
-    useComments(props.terminalId).add({
+    useComments(props.queue).add({
       path: target.path,
       locator: target.locator,
       lineRange: target.lineRange,
@@ -65,8 +74,20 @@ export const CommentComposer: Component<{
       {(target) => {
         // Estimated popover height (auto-sized; this is a reasonable
         // starting estimate for clamp math — the popover may render
-        // slightly taller, but clamp keeps it on screen).
-        const pos = clampPosition(target().rect, COMPOSER_WIDTH, 180);
+        // slightly taller, but clamp keeps it on screen). A memo, because
+        // a `<Show>` child callback's body is untracked: reading the target
+        // there directly would freeze the placement at the first draft.
+        const pos = createMemo(() =>
+          clampPosition(target().rect, COMPOSER_WIDTH, 180),
+        );
+        // THE COMPOSER TAKES THE KEYBOARD when it lands. A ref runs BEFORE
+        // its element is attached, so focusing from inside one does nothing;
+        // `onSettled` is the window after the DOM is in place. The element
+        // arrives through a setter ref, never a timer.
+        const [bodyEl, setBodyEl] = createSignal<HTMLTextAreaElement>();
+        onSettled(() => {
+          bodyEl()?.focus();
+        });
         return (
           <Portal>
             <div
@@ -76,8 +97,8 @@ export const CommentComposer: Component<{
               data-kolu-modal="true"
               style={{
                 position: "fixed",
-                top: `${pos.top}px`,
-                left: `${pos.left}px`,
+                top: `${pos().top}px`,
+                left: `${pos().left}px`,
                 width: `${COMPOSER_WIDTH}px`,
               }}
               class="z-50 rounded-md border border-edge bg-surface-1 shadow-xl p-3 font-sans text-[12px]"
@@ -108,7 +129,7 @@ export const CommentComposer: Component<{
                 "{target().locator.quote}"
               </div>
               <textarea
-                ref={(el) => setTimeout(() => el?.focus(), 0)}
+                ref={setBodyEl}
                 value={body()}
                 onInput={(e) => setBody(e.currentTarget.value)}
                 placeholder="What should the agent change?"

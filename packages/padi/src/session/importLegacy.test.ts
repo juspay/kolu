@@ -9,7 +9,15 @@
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SavedSessionSchema } from "@kolu/padi-client/surface";
+import { Schema } from "effect";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  __resetPadiSurfaceCtxForTest,
+  noopPadiSurfaceCtxForTest,
+  setPadiSurfaceCtx,
+} from "../padiSurfaceCtx.ts";
+import { trackRecentAgent } from "../activity/activity.ts";
 import { importLegacyConfigOnce } from "./importLegacy.ts";
 import {
   PADI_STATE_SCHEMA_VERSION,
@@ -49,7 +57,11 @@ const legacyBlob = () => ({
     terminals: [{ id: "11111111-1111-1111-1111-111111111111" }],
     activeTerminalId: null,
   },
-  activityFeed: { recentRepos: ["/repo/a"], recentAgents: ["claude"] },
+  activityFeed: {
+    recentRepos: [{ repoRoot: "/repo/a", repoName: "a", lastSeen: 5 }],
+    // An old-shape row: it carried a captured command, not `{ kind, argv }`.
+    recentAgents: [{ command: "claude --yolo", lastSeen: 5 }],
+  },
   lastPairedDaemon: { startedAt: 1234 },
   // preferences must NOT cross into padi's store — it stays kolu-server's.
   preferences: { theme: "dark", newTerminalTheme: "x", shuffleBehavior: "y" },
@@ -62,7 +74,12 @@ describe("importLegacyConfigOnce", () => {
     importLegacyConfigOnce(stores, log);
 
     expect(stores.session.get()?.terminals).toHaveLength(1);
-    expect(stores.activityFeed.get().recentRepos).toEqual(["/repo/a"]);
+    expect(stores.activityFeed.get().recentRepos).toEqual([
+      { repoRoot: "/repo/a", repoName: "a", lastSeen: 5 },
+    ]);
+    // The old-shape agent row is dropped at the door — it cannot be converted
+    // without re-parsing a captured command.
+    expect(stores.activityFeed.get().recentAgents).toEqual([]);
     expect(stores.lastPairedDaemon.get()).toEqual({ startedAt: 1234 });
     // preferences is not a padi key at all — it never entered padi's store.
     expect(stores.conf.get("importedLegacyConfig")).toBe(true);
@@ -88,7 +105,12 @@ describe("importLegacyConfigOnce", () => {
     writeLegacy(legacyBlob());
     const stores = openPadiStateStores(stateRoot);
     importLegacyConfigOnce(stores, log);
-    expect(stores.activityFeed.get().recentRepos).toEqual(["/repo/a"]);
+    expect(stores.activityFeed.get().recentRepos).toEqual([
+      { repoRoot: "/repo/a", repoName: "a", lastSeen: 5 },
+    ]);
+    // The old-shape agent row is dropped at the door — it cannot be converted
+    // without re-parsing a captured command.
+    expect(stores.activityFeed.get().recentAgents).toEqual([]);
 
     // The old file changes, but the marker blocks a re-import (padi owns its
     // state now — a re-import must never clobber padi's own later writes).
@@ -97,7 +119,51 @@ describe("importLegacyConfigOnce", () => {
       activityFeed: { recentRepos: ["/repo/b"], recentAgents: [] },
     });
     importLegacyConfigOnce(stores, log);
-    expect(stores.activityFeed.get().recentRepos).toEqual(["/repo/a"]);
+    expect(stores.activityFeed.get().recentRepos).toEqual([
+      { repoRoot: "/repo/a", repoName: "a", lastSeen: 5 },
+    ]);
+    // The old-shape agent row is dropped at the door — it cannot be converted
+    // without re-parsing a captured command.
+    expect(stores.activityFeed.get().recentAgents).toEqual([]);
+  });
+
+  it("an imported legacy MRU row cannot crash the first live track", () => {
+    // The regression: the 1.3.0 ladder ran on padi's EMPTY file before this
+    // import seeded an old-shape `{ command }` row, so the row survived stamped
+    // 1.3.0. The next `trackRecentAgent` → `upsertMru` → `argv.join` threw inside
+    // `emit`; the catch in `reconcile` swallowed it AFTER the mirror advanced, so
+    // every terminal on the host stopped committing. The door now normalizes the
+    // feed, so the first track is an ordinary write.
+    writeLegacy(legacyBlob());
+    const stores = openPadiStateStores(stateRoot);
+    importLegacyConfigOnce(stores, log);
+    expect(stores.activityFeed.get().recentAgents).toEqual([]);
+
+    __resetPadiSurfaceCtxForTest();
+    const base = noopPadiSurfaceCtxForTest();
+    setPadiSurfaceCtx({
+      ...base,
+      cells: new Proxy({} as never, {
+        get: (_t, name) =>
+          name === "activityFeed"
+            ? stores.activityFeed
+            : (base.cells as Record<string, unknown>)[name as string],
+      }),
+    } as ReturnType<typeof noopPadiSurfaceCtxForTest>);
+    try {
+      expect(() =>
+        trackRecentAgent("claude-code", ["--model", "sonnet"]),
+      ).not.toThrow();
+      expect(stores.activityFeed.get().recentAgents).toEqual([
+        {
+          kind: "claude-code",
+          argv: ["--model", "sonnet"],
+          lastSeen: expect.any(Number),
+        },
+      ]);
+    } finally {
+      __resetPadiSurfaceCtxForTest();
+    }
   });
 
   it("CRASHES loudly on a malformed old file — never starts empty", () => {
@@ -180,7 +246,12 @@ describe("importLegacyConfigOnce", () => {
     expect(stores.session.get()?.terminals[0]?.id).toBe(
       "11111111-1111-1111-1111-111111111111",
     );
-    expect(stores.activityFeed.get().recentRepos).toEqual(["/repo/a"]);
+    expect(stores.activityFeed.get().recentRepos).toEqual([
+      { repoRoot: "/repo/a", repoName: "a", lastSeen: 5 },
+    ]);
+    // The old-shape agent row is dropped at the door — it cannot be converted
+    // without re-parsing a captured command.
+    expect(stores.activityFeed.get().recentAgents).toEqual([]);
     expect(stores.lastPairedDaemon.get()).toEqual({ startedAt: 1234 });
     expect(stores.conf.get("importedLegacyConfig")).toBe(true);
     // The strip-backup is already durable — no SECOND `pre-padi-import` copy.
@@ -319,8 +390,177 @@ describe("padi's own migration ladder", () => {
       session: { terminals: Record<string, unknown>[] };
       __internal__: { migrations: { version: string } };
     };
-    expect(onDisk.__internal__.migrations.version).toBe("1.2.0");
+    // The ladder always runs to its LAST rung, so this is the schema version
+    // of the day rather than the era this rung belongs to — hardcoding a
+    // number here just means the next rung breaks a test about an older one.
+    expect(onDisk.__internal__.migrations.version).toBe(
+      PADI_STATE_SCHEMA_VERSION,
+    );
     expect(onDisk.session.terminals[0]).not.toHaveProperty("agents");
+  });
+
+  it("1.3.0: a captured command line and the old MRU rows are DROPPED, never re-parsed", () => {
+    // The forgery shape: a saved terminal whose restore target remembered the raw
+    // text a shell printed, plus a recent-agents row that did the same. The step
+    // keeps the STRUCTURED identity (so the conversation still resumes) with an
+    // empty argv, drops `lastAgentCommand`, maps the retired
+    // `legacyMostRecent` arm to `none`, and clears the MRU — no old text is ever
+    // turned into a flag or an executable line.
+    const sessionId = "0192f3a1-4c5b-7d8e-9f01-23456789abcd";
+    writeFileSync(
+      join(stateRoot, "config.json"),
+      JSON.stringify({
+        session: {
+          terminals: [
+            {
+              id: "exact",
+              state: "active",
+              cwd: "/tmp",
+              git: { kind: "unresolved" },
+              pr: { kind: "absent" },
+              location: { kind: "local" },
+              lastActivityAt: 5,
+              promptedAt: null,
+              lastAgentCommand: "LD_PRELOAD=/x claude --settings '{}'",
+              restoreTarget: {
+                kind: "exact",
+                command: "LD_PRELOAD=/x claude --settings '{}'",
+                agent: {
+                  kind: "claude-code",
+                  sessionId,
+                  resumeRef: sessionId,
+                },
+              },
+            },
+            {
+              id: "legacy",
+              state: "active",
+              cwd: "/tmp",
+              git: { kind: "unresolved" },
+              pr: { kind: "absent" },
+              location: { kind: "local" },
+              lastActivityAt: 5,
+              promptedAt: null,
+              restoreTarget: { kind: "legacyMostRecent", command: "codex" },
+            },
+          ],
+          activeTerminalId: "exact",
+          savedAt: 1,
+        },
+        activityFeed: {
+          // A 1.2.x-era repo row: the rung must LEAVE it alone (only the agent
+          // rows carried captured text) — and must not rewrite the key when there
+          // is nothing to clear.
+          recentRepos: [
+            { repoRoot: "/repo/kept", repoName: "kept", lastSeen: 5 },
+          ],
+          recentAgents: [{ command: "claude --yolo", lastSeen: 5 }],
+        },
+        __internal__: { migrations: { version: "1.2.0" } },
+      }),
+    );
+    const stores = openPadiStateStores(stateRoot);
+    const terminals = stores.session.get()?.terminals ?? [];
+    expect(terminals[0]?.restoreTarget).toEqual({
+      kind: "exact",
+      agent: { kind: "claude-code", sessionId, resumeRef: sessionId },
+      argv: [],
+    });
+    expect(terminals[1]?.restoreTarget).toEqual({ kind: "none" });
+    expect("lastAgentCommand" in (terminals[0] ?? {})).toBe(false);
+    expect(stores.activityFeed.get().recentAgents).toEqual([]);
+    expect(stores.activityFeed.get().recentRepos).toEqual([
+      { repoRoot: "/repo/kept", repoName: "kept", lastSeen: 5 },
+    ]);
+    // The dropped text is nowhere on disk: the file the next boot reads cannot
+    // resurrect it into a command.
+    expect(readFileSync(join(stateRoot, "config.json"), "utf8")).not.toContain(
+      "LD_PRELOAD",
+    );
+  });
+
+  it("1.6.0: a 1.5.0 file's resolved PR that never said draft becomes pending", () => {
+    /** A resolved PR as a 1.5.0 padi saved it: every field but `isDraft`. */
+    const oldOk = {
+      kind: "ok",
+      value: {
+        number: 7,
+        title: "Fix the parser",
+        url: "https://github.example/o/r/pull/7",
+        state: "open",
+        checks: "pass",
+        checkRuns: [],
+        reviewDecision: null,
+        mergeStateStatus: "CLEAN",
+        headSha: "4f21a9c0d3e5b7a9c1d3e5f7a9b1c3d5e7f9a1b3",
+      },
+    };
+    const saysDraft = {
+      kind: "ok",
+      value: { ...oldOk.value, number: 8, isDraft: true, closedAt: null },
+    };
+    const unavailable = {
+      kind: "unavailable",
+      source: { provider: "gh", code: "not-authenticated" },
+    };
+    /** A saved terminal as a 1.5.0 padi wrote it; `sleptAt` makes it the
+     *  sleeping arm. The id is a real `TerminalId` (a UUID). */
+    const terminal = (n: number, pr: unknown, sleptAt?: number) => ({
+      cwd: "/r",
+      git: { kind: "none" },
+      pr,
+      location: { kind: "local" },
+      restoreTarget: { kind: "none" },
+      lastActivityAt: null,
+      promptedAt: null,
+      ...(sleptAt === undefined
+        ? { state: "active" }
+        : { state: "sleeping", sleptAt }),
+      id: `${n}1111111-1111-4111-8111-111111111111`,
+    });
+    writeFileSync(
+      join(stateRoot, "config.json"),
+      JSON.stringify({
+        session: {
+          terminals: [
+            terminal(1, oldOk),
+            terminal(2, oldOk, 1_700_000_000_000),
+            terminal(3, saysDraft),
+            terminal(4, { kind: "absent" }),
+            terminal(5, unavailable),
+          ],
+          activeTerminalId: terminal(1, oldOk).id,
+          savedAt: 1,
+        },
+        __internal__: { migrations: { version: "1.5.0" } },
+      }),
+    );
+    const stores = openPadiStateStores(stateRoot);
+    const expected = [
+      { kind: "pending" },
+      { kind: "pending" },
+      saysDraft,
+      { kind: "absent" },
+      unavailable,
+    ];
+    expect(stores.session.get()?.terminals.map((t) => t.pr)).toEqual(expected);
+    const readDisk = () =>
+      JSON.parse(readFileSync(join(stateRoot, "config.json"), "utf8")) as {
+        session: unknown;
+        __internal__: { migrations: { version: string } };
+      };
+    const onDisk = readDisk();
+    expect(onDisk.__internal__.migrations.version).toBe("1.6.0");
+    // The file the next boot reads is CURRENT, not merely decodable: the
+    // session cell is served off it undecoded.
+    expect(
+      Schema.decodeUnknownSync(SavedSessionSchema)(
+        onDisk.session,
+      ).terminals.map((t) => t.pr),
+    ).toEqual(expected);
+    // Opening it again runs no rung and moves nothing.
+    openPadiStateStores(stateRoot);
+    expect(readDisk()).toEqual(onDisk);
   });
 
   it("a fresh state-root has no session to migrate", () => {

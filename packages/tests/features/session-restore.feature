@@ -92,7 +92,7 @@ Feature: Session restore
   # opts out. Regression: the client used to filter `!parentId` out of the resume
   # opt-in, so a split's agent was never resumed and its restoreTarget was wiped.
   #
-  # The launch line may carry an env-assignment prefix (an orchestrator's
+  # The launch line may carry an env-assignment prefix (a conductor's
   # `AI_PROFILE=… opencode`): the prefix is part of the remembered command, so
   # the split still resumes — WITH the same prefix. Regression: such a split
   # used to come back as a bare shell, its launch line unrecognized.
@@ -105,8 +105,8 @@ Feature: Session restore
     # the gate. It has to be: `restoreTarget: exact` (what makes the split
     # resumable) exists only once padi has OBSERVED the agent, and the
     # 500 ms-debounced autosave then persists whatever the fold holds. Kill
-    # kaval before both have happened and the frozen blob offers
-    # "Restore 2 terminals" with no agent to resume, for as long as you poll.
+    # kaval before both have happened and the restore brings 2 terminals back
+    # with no agent to resume, for as long as you poll.
     Given the terminal is ready
     When I create a sub-terminal via command palette
     And a Codex session is mocked with state "waiting" launched with the prefix "<prefix>"
@@ -115,36 +115,39 @@ Feature: Session restore
     Then the degraded canvas is shown
     When I restart kaval from the degraded canvas
     Then the daemon returns to running
-    And the session restore card should be visible
-    And the restore button should mention "resume 1 agent"
-    When I click the restore button
-    Then there should be 1 workspace switcher entries
+    And there should be 1 workspace switcher entries
+    And the session restore card should not be shown
     And the restored split sub-terminal should be visible
     And a restored terminal should replay the agent resume invocation "<resume>"
     And there should be no page errors
 
+    # A shell-typed env prefix is deliberately NOT replayed: the resume line is
+    # rendered from the agent process + its registry entry, never from the typed
+    # line. The prefixed launch still has to DETECT and RESUME the conversation —
+    # the prefix only no longer rides along.
     Examples:
-      | prefix                 | resume                                                                |
-      |                        | codex resume 00000000-0000-0000-0000-000000000001                     |
-      | KOLU_E2E_PROFILE=split | KOLU_E2E_PROFILE=split codex resume 00000000-0000-0000-0000-000000000001 |
+      | prefix                 | resume                                            |
+      |                        | codex resume 00000000-0000-0000-0000-000000000001 |
+      | KOLU_E2E_PROFILE=split | codex resume 00000000-0000-0000-0000-000000000001 |
 
-  # Captured agent commands (persisted on each SavedTerminal's `lastAgentCommand`)
-  # surface as a "resume M agents" suffix on the restore button, with each
-  # command shown beneath its terminal. A single "Resume agent sessions" toggle
-  # (default on) controls whether the agents are re-run at all — turning it off
-  # hides the CLI lines and drops the suffix.
-  Scenario: Restore card surfaces agent commands behind a global resume toggle
+  # A SavedTerminal's fold-derived `restoreTarget` (an OS-detected agent's
+  # identity + the flags its live process ran with) surfaces as a "resume M
+  # agents" suffix on the restore button, with each agent's launch line shown
+  # beneath its terminal. A single "Resume agent sessions" toggle (default on)
+  # controls whether the agents are re-run at all — turning it off hides the
+  # lines and drops the suffix.
+  Scenario: Restore card surfaces resumable agents behind a global resume toggle
     Given a saved session with 2 terminals
-    And terminal 0 has captured agent command "claude --model sonnet"
-    And terminal 1 has captured agent command "codex --yolo"
+    And terminal 0 has a resumable agent "claude --model sonnet"
+    And terminal 1 has a resumable agent "codex --yolo"
     When I open the app
     Then the session restore card should be visible
-    And the restore card should show agent command "claude --model sonnet"
-    And the restore card should show agent command "codex --yolo"
+    And the restore card should show the agent line "claude --model sonnet"
+    And the restore card should show the agent line "codex --yolo"
     And the restore button should mention "resume 2 agents"
     When I turn off the resume-agents toggle
     Then the restore button should not mention "resume"
-    And the restore card should not show agent command "claude --model sonnet"
+    And the restore card should not show the agent line "claude --model sonnet"
     And there should be no page errors
 
   Scenario: Plain shell terminals are grouped but carry no resume offer
@@ -165,4 +168,23 @@ Feature: Session restore
     Then the session restore card should be visible
     And the restore card heading should be "kolu-714-fixture"
     And the restore card heading should not contain "/"
+    And there should be no page errors
+
+  # A tab that already restored is brought back by itself after a Restart kaval:
+  # kolu replaced the daemon, so kolu restores the session with nothing to press,
+  # under the same ids, and the view re-seeds from the new kaval's stamp rather
+  # than from a click. Every other Restart-kaval scenario starts from a fresh
+  # tab, which is why none of them covered a tab that had already seeded.
+  @kaval-restart
+  Scenario: Restart kaval brings the session back by itself after an earlier Restore
+    Given a saved session with 2 terminals
+    When I open the app
+    Then the session restore card should be visible
+    When I click the restore button
+    Then there should be 2 workspace switcher entries
+    When I open the kaval rail dialog
+    And I restart kaval from the rail dialog
+    Then the daemon returns to running
+    And there should be 2 workspace switcher entries
+    And the session restore card should not be shown
     And there should be no page errors

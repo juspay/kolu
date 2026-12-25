@@ -8,7 +8,12 @@
  *  Anything exported here MUST stay free of `node:*` imports and filesystem
  *  access — `effect`'s Schema and `anyagent`'s schema re-exports only. */
 
-import { type AgentVocab, type FlagArity, TaskProgressSchema } from "anyagent";
+import {
+  type AgentVocab,
+  type FlagArity,
+  NODE_CLI_SHIMS,
+  TaskProgressSchema,
+} from "anyagent";
 import { Schema } from "effect";
 
 export type { TaskProgress } from "anyagent";
@@ -60,6 +65,7 @@ export const opencodeVocab: AgentVocab<OpenCodeInfo> = {
   mark: OPENCODE_MARK,
   cli: {
     basename: "opencode",
+    shims: NODE_CLI_SHIMS,
     stableFlags: new Map<string, FlagArity>([
       ["--model", "value"],
       ["--dangerously-skip-permissions", "boolean"],
@@ -67,15 +73,21 @@ export const opencodeVocab: AgentVocab<OpenCodeInfo> = {
       ["--agent", "value"],
       ["--pure", "boolean"],
     ]),
-    extraExitFlags: new Set<string>(),
-    nonSessionFlags: new Set<string>(),
-    nonSessionSubcommands: new Set<string>(),
   },
   resume: {
-    last: "--continue",
     byId: (id) => `--session ${id}`,
     idPattern: /^ses_[0-9a-zA-Z]{1,64}$/,
     ref: (info) => info.sessionId,
+  },
+  // Measured: `opencode` 2.2.7 in a kolu terminal on 2026-11-13. Idle, text
+  // plus one Enter submits. WHILE WORKING, the message is accepted (the
+  // composer clears and the row appears under the running answer) but the
+  // generation carries on to its end untouched — opencode holds it for the
+  // next turn, so it is a queue, not a steer.
+  say: {
+    idle: ["Enter"],
+    working: { keys: ["Enter"], delivery: "queue" },
+    verified: "ran opencode 2.2.7 in a kolu terminal, 2026-11-13",
   },
   infoSchema: OpenCodeInfoSchema,
 };

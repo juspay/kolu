@@ -99,11 +99,12 @@ function initialLines(state: AgentLifecycleState): object[] {
         assistantEntry("a2", "stop"),
       ];
     case "awaiting_user":
-      // Pi has no on-disk awaiting state — the schema's state literals carry
-      // no `awaiting_user` at all. A scenario asking for it is authoring
-      // fiction; fail the build of the fixture, loudly.
+      // Pi has no on-disk awaiting state: a dialog never reaches its
+      // transcript, and `awaiting_user` comes only from pi's own status
+      // report. A transcript fixture asking for it is authoring fiction; fail
+      // the build of the fixture, loudly.
       throw new Error(
-        "pi has no awaiting_user state — pi transcripts cannot express it",
+        "pi transcripts cannot express awaiting_user — only a status report can",
       );
   }
 }
@@ -120,7 +121,9 @@ function transitionLines(state: AgentLifecycleState, n: number): object[] {
     case "waiting":
       return [toolResultEntry(`r${n}`), assistantEntry(`a${n}b`, "stop")];
     case "awaiting_user":
-      throw new Error("pi has no awaiting_user state");
+      throw new Error(
+        "pi transcripts cannot express awaiting_user — only a status report can",
+      );
   }
 }
 

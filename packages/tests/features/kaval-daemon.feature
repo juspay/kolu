@@ -24,12 +24,12 @@ Feature: kaval daemon lifecycle (B2 — the door)
 
   # W2.2 — "Restart kaval" recycles KAVAL, not padi. The button force-recycles the
   # terminal daemon (padi's `lifecycle.recycleKaval` procedure → capture → drain →
-  # recycle kaval → park) while padi itself stays up. This is the DEAD-kaval arm:
-  # kaval is SIGKILLed first, then the degraded canvas' Restart spawns a fresh
-  # kaval — its gate pid changes, padi's does not — and the session captured
-  # before the kill is offered for restore on the empty canvas.
+  # recycle kaval → restore) while padi itself stays up. This is the DEAD-kaval
+  # arm: kaval is SIGKILLed first, then the degraded canvas' Restart spawns a
+  # fresh kaval — its gate pid changes, padi's does not — and the session
+  # captured before the kill comes back by itself, with no card to press.
   @kaval-restart
-  Scenario: Restarting a DEGRADED kaval spawns a fresh daemon, keeps padi up, and preserves the session
+  Scenario: Restarting a DEGRADED kaval spawns a fresh daemon, keeps padi up, and brings the session back
     Given the terminal is ready
     When I capture the padi and kaval daemon pids
     And the kaval daemon is killed
@@ -42,9 +42,8 @@ Feature: kaval daemon lifecycle (B2 — the door)
     Then the daemon returns to running
     And the kaval daemon has been recycled with a fresh pid
     And the padi daemon pid is unchanged
-    And the session restore card should be visible
-    When I click the restore button
-    Then there should be 1 workspace switcher entries
+    And there should be 1 workspace switcher entries
+    And the session restore card should not be shown
     And there should be no page errors
 
   # W2.2 — the LIVE-but-stuck arm, the crux of the fix. A running (not dead) kaval
@@ -52,8 +51,7 @@ Feature: kaval daemon lifecycle (B2 — the door)
   # `daemon.restart` → drain path ADOPTED a live kaval, so a wedged-but-alive daemon
   # was never un-wedged; `recycleKaval` (always-recycle) kills it. Proof: with the
   # daemon healthy, Restart from the rail dialog CHANGES the kaval gate pid while
-  # the padi gate pid stays put, and the live session survives the recycle to be
-  # restored.
+  # the padi gate pid stays put, and the live session comes back by itself.
   @kaval-restart
   Scenario: Recycling kaval with a split does not spuriously re-parent it and keeps it visible
     Given the terminal is ready
@@ -69,9 +67,23 @@ Feature: kaval daemon lifecycle (B2 — the door)
     And the kaval daemon has been recycled with a fresh pid
     And the padi daemon pid is unchanged
     And no "Failed to set parent" error toast should have been shown
-    And the session restore card should be visible
-    When I click the restore button
-    Then there should be 1 workspace switcher entries
+    And there should be 1 workspace switcher entries
+    And the session restore card should not be shown
     And the sub-panel should be visible
     And the restored split sub-terminal should be visible
+    And there should be no page errors
+
+  # The slow-daemon notice (juspay/kolu#2452). A daemon that ACCEPTS and answers
+  # nothing for a while used to be restarted; now padi waits, says so, and leaves
+  # it alone. SIGSTOP is the reproduction the incident itself presented: the
+  # socket keeps accepting, and every supervision probe goes unanswered until the
+  # pause ends. The notice must appear WHILE it is slow and go when it answers
+  # again — with the same pid, because nothing was restarted.
+  @kaval-restart
+  Scenario: A paused terminal daemon is reported as slow, and nothing is restarted
+    Given the terminal is ready
+    When I pause the kaval daemon for 20 seconds
+    Then the slow-daemon notice should be visible
+    And the slow-daemon notice should go away
+    And the kaval daemon still has the same pid
     And there should be no page errors

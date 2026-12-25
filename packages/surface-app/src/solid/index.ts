@@ -17,10 +17,11 @@ import {
   createContext,
   createSignal,
   getOwner,
-  type JSX,
   onCleanup,
+  onSettled,
   useContext,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import {
   type BuildInfoDef,
   buildInfo as defaultBuildInfo,
@@ -202,7 +203,7 @@ export function createServerLifecycle<
 >(opts: {
   /** The wire the lifecycle observes — `createSurfaceSocket(...).link.wire`. It
    *  reads the status stream (open/closed/retired) and, when it owns the
-   *  watchdog (below), calls `forceReconnect()` on a silently half-open wire. */
+   *  watchdog (below), calls `trySecondConnection()` on a missed probe. */
   wire: WatchableWire;
   /** The identity round-trip. An `Effect`, because a surface member call is one
    *  `probeSurfaceIdentity(client.rpc)` (`@kolu/surface/identity`) builds it and
@@ -219,8 +220,9 @@ export function createServerLifecycle<
    *  documented at the heartbeat site. */
   livenessProbe?: () => Effect.Effect<unknown, unknown>;
   /** Disable or tune the built-in liveness heartbeat (default ON). The watchdog
-   *  probes `livenessProbe` (the reserved `system.live`) on an interval and forces
-   *  `wire.forceReconnect()` on a silently half-open wire. Pass `false` only if you wire
+   *  probes `livenessProbe` (the reserved `system.live`) on an interval and, on a
+   *  missed probe, calls `wire.trySecondConnection()` — the wire tries another
+   *  connection before it drops this one. Pass `false` only if you wire
    *  your own `createHeartbeat`; pass an object to tune its `intervalMs` /
    *  `timeoutMs` / `onStale`. The same {@link HeartbeatConfig} knob `connectSurface`
    *  accepts (a `heartbeat.probe` override here wins over `livenessProbe`). */
@@ -245,8 +247,8 @@ export function createServerLifecycle<
   lifecycle: Accessor<ServerLifecycleEvent>;
   status: Accessor<ConnectionStatus>;
   serverProcessId: Accessor<string | undefined>;
-  /** Detach the wire subscription. Auto-wired to `onCleanup` under an owner;
-   *  call it directly for a module-level (owner-less) lifecycle. */
+  /** Detach the wire subscription. Auto-wired to the owner's cleanup under an
+   *  owner; call it directly for a module-level (owner-less) lifecycle. */
   dispose: () => void;
 } {
   const [lifecycle, setLifecycle] = createSignal<ServerLifecycleEvent>({
@@ -324,14 +326,16 @@ export function createServerLifecycle<
   // hold an already-open wire.)
   if (opts.wire.status() === "open") onOpen();
   // The lifecycle OWNS this wire's observation, so it also owns its LIVENESS: a
-  // default-on heartbeat probes `livenessProbe` on an interval and forces
-  // `wire.forceReconnect()` on a SILENTLY half-open socket (laptop sleep / Wi-Fi
+  // default-on heartbeat probes `livenessProbe` on an interval and, on a missed
+  // probe, has the wire try a second connection (`wire.trySecondConnection()`),
+  // which severs a SILENTLY half-open socket (laptop sleep / Wi-Fi
   // roam / NAT idle-eviction — TCP dead with no FIN/RST, so no status change ever
   // fires and the lifecycle alone would never notice; every stream hangs). This
   // folds in the watchdog that used to be a SECOND hand-wired `createHeartbeat`
   // beside every `createServerLifecycle` call (kolu's `rpc.ts`, the provider's
   // turnkey branch) — so deriving a lifecycle can no longer leave the wire
-  // without one. A missed probe just warns and reconnects (a routine recovery).
+  // without one. A missed probe just warns and starts the second-connection
+  // test; a slow server keeps its connection.
   //
   // The watchdog's job (is the link answering AT ALL?) is independent of the
   // lifecycle's job (WHICH process is on the other end?), so it does NOT reuse the
@@ -361,6 +365,9 @@ export function createServerLifecycle<
     detachWake?.();
     heartbeat?.dispose();
   };
+  // `onCleanup`, not `onSettled`: the wire subscription and the wake hook are
+  // taken before the first render, and `dispose` is handed to the caller, so a
+  // caller disposed before its first settle must detach them too.
   if (getOwner()) onCleanup(dispose);
   return {
     lifecycle,
@@ -666,14 +673,24 @@ export function SurfaceAppProvider<
   );
   if (typeof window !== "undefined") {
     const refresh = () => setInstallEnv(readInstallEnv());
-    window.addEventListener("appinstalled", refresh);
-    const mq = window.matchMedia("(display-mode: standalone)");
-    mq.addEventListener?.("change", refresh);
-    if (getOwner())
-      onCleanup(() => {
+    const bind = (): (() => void) => {
+      window.addEventListener("appinstalled", refresh);
+      const mq = window.matchMedia("(display-mode: standalone)");
+      mq.addEventListener?.("change", refresh);
+      return () => {
         window.removeEventListener("appinstalled", refresh);
         mq.removeEventListener?.("change", refresh);
+      };
+    };
+    // Bound and unbound together, once the first render has settled: an owner
+    // disposed before that never binds, so nothing is left behind. A
+    // module-level (owner-less) caller binds for the page's life.
+    if (getOwner())
+      onSettled(() => {
+        const unbind = bind();
+        return unbind;
       });
+    else bind();
   }
   const model: SurfaceAppModel<T> = {
     status,
@@ -690,7 +707,7 @@ export function SurfaceAppProvider<
     isInstalled: () => isInstalledFromEnv(installEnv()),
     canInstallPwa: () => canInstallFromEnv(installEnv()),
   };
-  return createComponent(SurfaceAppContext.Provider, {
+  return createComponent(SurfaceAppContext, {
     value: model as SurfaceAppModel,
     get children() {
       // The fault boundary sits INSIDE the context, so the app's `fault` LOOK
@@ -709,13 +726,11 @@ export function SurfaceAppProvider<
   });
 }
 
-/** Read the headless app-shell model. Must be used under `<SurfaceAppProvider>`. */
+/** Read the headless app-shell model. Must be used under `<SurfaceAppProvider>`:
+ *  the context has no default, so `useContext` throws (`ContextNotFoundError`)
+ *  anywhere else. */
 export function useSurfaceApp<
   T extends { commit: string } = { commit: string },
 >(): SurfaceAppModel<T> {
-  const model = useContext(SurfaceAppContext);
-  if (!model) {
-    throw new Error("useSurfaceApp must be used within <SurfaceAppProvider>");
-  }
-  return model as SurfaceAppModel<T>;
+  return useContext(SurfaceAppContext) as SurfaceAppModel<T>;
 }

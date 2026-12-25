@@ -1,4 +1,3 @@
-// @vitest-environment happy-dom
 /**
  * Lazily-loaded directory rows — juspay/kolu#2091.
  *
@@ -22,16 +21,16 @@
  * app observes it, and asserted on the callback and the painted rows rather
  * than on any internal call.
  */
-import { createSignal } from "solid-js";
-import { render } from "solid-js/web";
+import { createSignal, Show } from "solid-js";
+import { render } from "@solidjs/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FileTree } from "./FileTree";
 import {
   disposeAll,
   disposers,
-  flush,
   mountInto,
   paintedRows,
+  settle,
 } from "./FileTree.testlib.ts";
 
 afterEach(disposeAll);
@@ -63,14 +62,22 @@ function mountTree(
   return { setPaths, root, onExpandLazyDirectory };
 }
 
-/** Click a row the way a user does — Pierre's own row button, inside its shadow
- *  root. `composed` so the event crosses the boundary like a real one. */
-function clickRow(root: ShadowRoot, path: string): void {
+/** A row as Pierre painted it, so expansion and selection are read off the DOM
+ *  the user sees rather than off the wrapper's bookkeeping. */
+function rowOf(root: ShadowRoot, path: string): HTMLElement {
   const row = root.querySelector(
     `[role="treeitem"][data-item-path="${path}"]`,
   ) as HTMLElement | null;
   if (!row) throw new Error(`no painted row for ${path}`);
-  row.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true }));
+  return row;
+}
+
+/** Click a row the way a user does — Pierre's own row button, inside its shadow
+ *  root. `composed` so the event crosses the boundary like a real one. */
+function clickRow(root: ShadowRoot, path: string): void {
+  rowOf(root, path).dispatchEvent(
+    new MouseEvent("click", { bubbles: true, composed: true }),
+  );
 }
 
 describe("lazily-loaded directory rows (#2091)", () => {
@@ -85,7 +92,7 @@ describe("lazily-loaded directory rows (#2091)", () => {
     expect(onExpandLazyDirectory).not.toHaveBeenCalled();
 
     clickRow(root, "out/");
-    await flush();
+    await settle();
 
     expect(onExpandLazyDirectory).toHaveBeenCalledWith("out/");
   });
@@ -100,11 +107,11 @@ describe("lazily-loaded directory rows (#2091)", () => {
     );
 
     clickRow(root, "out/");
-    await flush();
+    await settle();
     expect(onExpandLazyDirectory).toHaveBeenCalledWith("out/");
 
     setPaths(["kept.md", "out/index.html", "out/style.css", "out/assets/"]);
-    await flush();
+    await settle();
 
     const rows = paintedRows(root);
     expect(rows).toContain("out/index.html");
@@ -126,7 +133,7 @@ describe("lazily-loaded directory rows (#2091)", () => {
     );
 
     clickRow(root, "src/");
-    await flush();
+    await settle();
 
     expect(onExpandLazyDirectory).not.toHaveBeenCalled();
   });
@@ -139,11 +146,11 @@ describe("lazily-loaded directory rows (#2091)", () => {
     const { root, onExpandLazyDirectory } = mountTree(["out/"], ["out/"]);
 
     clickRow(root, "out/"); // expand
-    await flush();
+    await settle();
     clickRow(root, "out/"); // collapse
-    await flush();
+    await settle();
     clickRow(root, "out/"); // expand again
-    await flush();
+    await settle();
 
     expect(onExpandLazyDirectory).toHaveBeenCalledTimes(2);
   });
@@ -176,7 +183,7 @@ describe("lazily-loaded directory rows (#2091)", () => {
     );
 
     clickRow(root, "out/");
-    await flush();
+    await settle();
     expect(onExpandLazyDirectory).toHaveBeenCalledTimes(1);
 
     const row = root.querySelector(
@@ -187,7 +194,7 @@ describe("lazily-loaded directory rows (#2091)", () => {
     // A click on an unrelated row is exactly the kind of store tick that used
     // to re-trigger the failed load.
     clickRow(root, "kept.md");
-    await flush();
+    await settle();
     expect(onExpandLazyDirectory).toHaveBeenCalledTimes(1);
   });
 
@@ -202,7 +209,7 @@ describe("lazily-loaded directory rows (#2091)", () => {
       ["out/"],
       "open",
     );
-    await flush();
+    await settle();
     expect(onExpandLazyDirectory).toHaveBeenCalledWith("out/");
   });
 
@@ -218,17 +225,17 @@ describe("lazily-loaded directory rows (#2091)", () => {
       ["out/"],
     );
     clickRow(root, "out/");
-    await flush();
+    await settle();
     expect(onExpandLazyDirectory).toHaveBeenCalledWith("out/");
     // The host answers by folding one level in, replacing the collapsed key.
     setPaths(["kept.md", "out/index.html", "out/style.css"]);
-    await flush();
+    await settle();
     expect(paintedRows(root)).toContain("out/index.html");
 
     setPaths(["kept.md"]); // a filter keystroke hides the subtree
-    await flush();
+    await settle();
     setPaths(["kept.md", "out/index.html", "out/style.css"]); // filter cleared
-    await flush();
+    await settle();
 
     // Still open: the children are painted rather than hidden behind a row the
     // user never closed. (Pierre paints only visible rows, so a collapsed
@@ -264,13 +271,13 @@ describe("lazily-loaded directory rows (#2091)", () => {
       host,
     );
     disposers.push(dispose, () => host.remove());
-    await flush();
+    await settle();
     expect(onExpandLazyDirectory).toHaveBeenCalledTimes(1);
 
     setLazy([]); // the overlay toggle goes off
-    await flush();
+    await settle();
     setLazy(["out/"]); // and back on
-    await flush();
+    await settle();
 
     expect(onExpandLazyDirectory).toHaveBeenCalledTimes(2);
   });
@@ -300,12 +307,190 @@ describe("lazily-loaded directory rows (#2091)", () => {
       host,
     );
     disposers.push(dispose, () => host.remove());
-    await flush();
+    await settle();
     expect(onExpandLazyDirectory).not.toHaveBeenCalled();
 
     setLazy(["out/"]);
-    await flush();
+    await settle();
 
     expect(onExpandLazyDirectory).toHaveBeenCalledWith("out/");
+  });
+});
+
+/** The host side of `CodeTab.loadLazyDirectory`, which is the shape the
+ *  wrapper's contract actually meets in the app: a NEWER read for a directory
+ *  aborts the one still in flight, and the aborted promise REJECTS. Every call
+ *  is recorded so a test can settle it by hand. */
+function supersedingLoader() {
+  type Pending = {
+    dir: string;
+    resolve: () => void;
+    reject: (err: Error) => void;
+    done: boolean;
+  };
+  const calls: Pending[] = [];
+  const load = (dir: string): Promise<void> => {
+    for (const c of calls) {
+      if (c.dir !== dir || c.done) continue;
+      c.done = true;
+      c.reject(new Error(`superseded read of ${dir}`));
+    }
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    calls.push({ dir, resolve, reject, done: false });
+    return promise;
+  };
+  /** Answer the newest read for `dir` the way the host does. Not `settle`: that
+   *  name belongs to the testlib's turn-yielding helper this file also uses. */
+  const answerRead = (dir: string): void => {
+    const c = [...calls].reverse().find((p) => p.dir === dir && !p.done);
+    if (!c) throw new Error(`no read of ${dir} in flight`);
+    c.done = true;
+    c.resolve();
+  };
+  return { calls, load, answerRead };
+}
+
+describe("a lazy directory under a host that rebuilds one props object", () => {
+  /** `CodeTab` hands every prop through ONE object: a per-mode `frame` memo
+   *  rebuilt on any tick — a selection, a git-status pulse, a loaded level —
+   *  and read through `<Show>`. Every prop read therefore notifies on every
+   *  tick, carrying the very same values. The wrapper must react to a prop's
+   *  VALUE; a bare notification is not a change. */
+  type Frame = {
+    paths: string[];
+    lazy: string[];
+    epoch: string;
+    selected: string | null;
+  };
+
+  function mountFrameHost(
+    initial: Frame,
+    load: (dir: string) => Promise<void>,
+  ) {
+    const [frame, setFrame] = createSignal<Frame>(initial);
+    const picked: Array<string | null> = [];
+    const root = mountInto((host) =>
+      render(
+        () => (
+          <Show when={frame()}>
+            {(current) => (
+              <FileTree
+                paths={current().paths}
+                selectedPath={current().selected}
+                lazyDirectories={current().lazy}
+                lazyEpoch={current().epoch}
+                onExpandLazyDirectory={load}
+                onSelect={(p) => {
+                  picked.push(p);
+                  // The host's answer to a pick: a NEW frame object, same
+                  // everything else.
+                  setFrame((f) => ({ ...f, selected: p }));
+                }}
+                search={false}
+                onError={(err) => {
+                  throw err;
+                }}
+              />
+            )}
+          </Show>
+        ),
+        host,
+      ),
+    );
+    return { root, setFrame, picked, frame };
+  }
+
+  it("loads it once, and keeps it open when a file inside is picked", async () => {
+    // The user's report: eye on, expand `.waterfall/`, click a file inside —
+    // the file loads and the folder snaps shut. Each rebuilt frame re-notified
+    // `lazyEpoch`, which wiped the record of which lazy directories are open;
+    // the next store tick then read "expanded, not recorded" and reported the
+    // already-open folder as a fresh expansion, so the level was re-fetched on
+    // every tick — and the re-fetch that the file click triggered superseded
+    // (aborted, hence rejected) the one before it, which closed the row.
+    const { calls, load, answerRead } = supersedingLoader();
+    const { root, setFrame, picked, frame } = mountFrameHost(
+      {
+        paths: ["kept.md", ".waterfall/"],
+        lazy: [".waterfall/"],
+        epoch: "/repo|browse",
+        selected: null,
+      },
+      load,
+    );
+
+    clickRow(root, ".waterfall/");
+    await settle();
+    expect(calls).toHaveLength(1);
+
+    // The host answers by folding the level into `paths` — a fresh frame, same
+    // epoch, a rebuilt (but equal) lazy list, exactly as the Code tab does.
+    answerRead(".waterfall/");
+    setFrame((f) => ({
+      ...f,
+      paths: ["kept.md", ".waterfall/brief.md", ".waterfall/notes.md"],
+      lazy: [".waterfall/"],
+    }));
+    await settle();
+    expect(paintedRows(root)).toContain(".waterfall/brief.md");
+
+    clickRow(root, ".waterfall/brief.md");
+    await settle();
+
+    // The pick itself landed — without this the rest could pass on the frame
+    // rebuild the load alone causes, with the click dropped (the provenance
+    // gate, a Pierre change) and nobody the wiser.
+    expect(picked).toEqual([".waterfall/brief.md"]);
+    expect(frame().selected).toBe(".waterfall/brief.md");
+    expect(
+      rowOf(root, ".waterfall/brief.md").getAttribute("aria-selected"),
+    ).toBe("true");
+    // One expansion, one read. Not three.
+    expect(calls.map((c) => c.dir)).toEqual([".waterfall/"]);
+    // And the folder the user opened is still open, with its contents on
+    // screen — Pierre paints only visible rows, so a shut folder shows neither.
+    expect(rowOf(root, ".waterfall/").getAttribute("aria-expanded")).toBe(
+      "true",
+    );
+    expect(paintedRows(root)).toContain(".waterfall/brief.md");
+    expect(paintedRows(root)).toContain(".waterfall/notes.md");
+  });
+});
+
+describe("a superseded load owns no outcome", () => {
+  it("keeps the row open when a replaced read rejects", async () => {
+    // Expand → collapse → expand is two reads of one directory, and the host
+    // aborts the first when the second starts, so the first REJECTS after the
+    // second has already been reported. A rejection still closes a folder it
+    // owns (an unreadable directory must not sit open and empty) — but this one
+    // owns nothing: a newer read has taken the directory, and collapsing on its
+    // behalf shuts a folder whose contents are still on their way.
+    const { calls, load } = supersedingLoader();
+    const root = mountInto((host) =>
+      render(
+        () => (
+          <FileTree
+            paths={["kept.md", "out/"]}
+            lazyDirectories={["out/"]}
+            onExpandLazyDirectory={load}
+            search={false}
+            onError={(err) => {
+              throw err;
+            }}
+          />
+        ),
+        host,
+      ),
+    );
+
+    clickRow(root, "out/"); // expand — read 1
+    await settle();
+    clickRow(root, "out/"); // collapse
+    await settle();
+    clickRow(root, "out/"); // expand again — read 2 supersedes read 1
+    await settle();
+
+    expect(calls).toHaveLength(2);
+    expect(rowOf(root, "out/").getAttribute("aria-expanded")).toBe("true");
   });
 });

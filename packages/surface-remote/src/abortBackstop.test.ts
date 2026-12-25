@@ -53,7 +53,6 @@ describe("#1908 R6b — recheck aborts an in-flight dial and redials now", () =>
     const session = makeSession<unknown, SshProv>({
       connectOnce: h.connectOnce,
       initialConnection: "probing",
-      liveness: false,
       log: silentLogger,
     });
     session.pin().catch(() => {});
@@ -91,7 +90,6 @@ describe("#1908 R6b — recheck aborts an in-flight dial and redials now", () =>
     const session = makeSession<unknown, SshProv>({
       connectOnce,
       initialConnection: "probing",
-      liveness: false,
       log: silentLogger,
     });
     // Capture dial 1's OWN promise (what a `pin()` awaiter holds); it must REJECT rather
@@ -120,7 +118,6 @@ describe("#1908 R6b — recheck aborts an in-flight dial and redials now", () =>
     resolveDial1?.({
       client: deadClient,
       closed: new Promise(() => {}),
-      isAlive: () => Promise.resolve(),
       teardown,
     });
     await flush();
@@ -145,7 +142,6 @@ describe("#1908 R6b — recheck aborts an in-flight dial and redials now", () =>
           resolveDial = res;
         }),
       initialConnection: "probing",
-      liveness: false,
       log: silentLogger,
     });
     session.pin().catch(() => {});
@@ -156,7 +152,6 @@ describe("#1908 R6b — recheck aborts an in-flight dial and redials now", () =>
     resolveDial?.({
       client: {},
       closed: new Promise(() => {}),
-      isAlive: () => Promise.resolve(),
       teardown,
     });
     await flush();
@@ -184,7 +179,6 @@ describe("#1908 R8b — the pre-connected liveness backstop", () => {
     const session = makeSession<unknown, SshProv>({
       connectOnce: h.connectOnce,
       initialConnection: "probing",
-      liveness: false,
       reconnectDelayMs: 5,
       log: silentLogger,
     });
@@ -209,7 +203,6 @@ describe("#1908 R8b — the pre-connected liveness backstop", () => {
         return new Promise(() => {}); // hang, but we feed it progress
       },
       initialConnection: "probing",
-      liveness: false,
       log: silentLogger,
     });
     session.pin().catch(() => {});
@@ -242,7 +235,6 @@ describe("#1908 R8b — the pre-connected liveness backstop", () => {
         return new Promise(() => {});
       },
       initialConnection: "probing",
-      liveness: false,
       log: silentLogger,
     });
     session.onState((st) => {

@@ -62,3 +62,48 @@ Feature: Printed URL joins the scanner (PRT4)
     Then the printed-url card should not be open
     And a raw popup should have opened for "http://localhost:8132/"
     And there should be no page errors
+
+  Scenario: A hyperlink opens its hidden address with one click
+    # OSC 8: the text on screen is not the address. Hovering shows where it
+    # goes; one click opens it like a printed URL, with no browser dialog.
+    # The dock goes to its rail first: in a narrow window (the 1280×720 the
+    # evidence recording uses) the full dock overlays the tile's left edge,
+    # where the link is printed.
+    When I collapse the dock to rail
+    And I print a hyperlink to "http://osc8.kolu-e2e.test/docs" reading "the docs"
+    And I hover the hyperlink text "the docs"
+    Then the link hover label should show "http://osc8.kolu-e2e.test/docs"
+    When I click the hyperlink text "the docs"
+    Then a new page should have opened for "http://osc8.kolu-e2e.test/docs"
+    And no browser dialog should have appeared
+    And there should be no page errors
+
+  Scenario: A hyperlink to a loopback address raises the join card
+    When I print a hyperlink to "http://localhost:8134/app" reading "open the app"
+    And I click the hyperlink text "open the app"
+    Then the printed-url card should be open without a known listener
+    And no browser dialog should have appeared
+    And there should be no page errors
+
+  Scenario: Cmd-click on a hyperlink opens its raw address
+    # Printed first: the listener then holds the shell's foreground, and its
+    # page is what the raw open lands on.
+    When I print a hyperlink to "http://localhost:8135/raw" reading "raw app"
+    And I start a path-aware listener on port 8135 bound to loopback only
+    And I cmd-click the hyperlink text "raw app"
+    Then the printed-url card should not be open
+    And a raw popup should have opened for "http://localhost:8135/raw"
+    And no browser dialog should have appeared
+    And there should be no page errors
+
+  Scenario Outline: A hyperlink to anything but a web address is not a link
+    When I print a hyperlink to "<target>" reading "<text>"
+    And I click the hyperlink text "<text>"
+    Then nothing should have opened from the click
+    And the link hover label should not be shown
+    And there should be no page errors
+
+    Examples:
+      | target              | text         |
+      | file:///etc/passwd  | a local file |
+      | javascript:alert(1) | a script     |

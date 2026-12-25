@@ -22,6 +22,7 @@
  */
 
 export {
+  EndpointUsage,
   EXIT,
   isSurfaceCliFailure,
   reportingRunEdge,
@@ -48,6 +49,7 @@ export type {
 // nested `cause.code` as well as the flat one.
 export { isConsumerHangup } from "./io";
 export {
+  type EndpointRequest,
   type EndpointSeam,
   JSON_FLAG,
   type ProjectedCommand,

@@ -17,9 +17,14 @@
  * root instead of tearing down and rebuilding.
  *
  * LIFETIME CONTRACT (the invariant the map's membership leans on):
- *   1. The shared root is owned by the CLIENT (the `clientOwner` passed explicitly),
- *      NEVER by whichever consumer happened to subscribe first — a first-consumer
- *      owner is the leak class this cache exists to kill.
+ *   1. The shared root is owned by the CLIENT — by the slot owner the cache makes
+ *      once, up front, as a child of the `clientOwner` passed explicitly, so it
+ *      dies with the client — NEVER by whichever consumer happened to subscribe
+ *      first: a first-consumer owner is the leak class this cache exists to kill.
+ *      Not by `clientOwner` itself either: a consumer sits under the client's
+ *      owner, and a slot it opens there would be a node created on an ancestor of
+ *      the running code, which Solid refuses (`RUN_WITH_ANCESTOR_OWNER`: "make the
+ *      owner up front … and run the lazy work under it").
  *   2. A slot is evicted from the map on the LAST-listener disposal (the root's
  *      `onCleanup`) AND on a TYPED completion (`make`'s `onTypedEnd`, fired only on
  *      a normal stream end — never on abort). So a re-added member never reuses an
@@ -33,7 +38,13 @@
  */
 
 import { createSingletonRoot } from "@solid-primitives/rootless";
-import { createRoot, getOwner, type Owner, onCleanup } from "solid-js";
+import {
+  createRoot,
+  getOwner,
+  type Owner,
+  onCleanup,
+  runWithOwner,
+} from "solid-js";
 
 export interface KeyedSubscriptionCache {
   /**
@@ -51,7 +62,7 @@ export interface KeyedSubscriptionCache {
 }
 
 // A module-private registry giving each distinct FUNCTION a stable short id, so a
-// function-valued option (applyPatch / mergeIntoStore / source / mutate) contributes a
+// function-valued option (applyPatch / source / mutate) contributes a
 // STABLE token to the cache key by IDENTITY — the same function → the same token, a
 // different function → a different one (never source text, which two closures share).
 const fnIds = new WeakMap<object, number>();
@@ -157,6 +168,15 @@ export function createKeyedSubscriptionCache(
   clientOwner: Owner | null,
 ): KeyedSubscriptionCache {
   const slots = new Map<string, () => unknown>();
+  // THE SLOTS' OWN OWNER, made here, once, while the cache is being built under
+  // `clientOwner` — not lazily by a consumer. A child of `clientOwner`, so every
+  // slot still dies with the client; but it is no consumer's ancestor, so opening
+  // a slot under it never places a node on an ancestor of the code that asked
+  // (Solid's `RUN_WITH_ANCESTOR_OWNER`). A client built with no owner keeps none.
+  const slotOwner: Owner | null =
+    clientOwner === null
+      ? null
+      : runWithOwner(clientOwner, () => createRoot(() => getOwner()));
 
   function use<R>(
     cacheKey: string,
@@ -188,7 +208,7 @@ export function createKeyedSubscriptionCache(
       //     consumers of this slot count once in health(), not N times.
       enroll?.(shared);
       return shared;
-    }, clientOwner);
+    }, slotOwner);
 
     slots.set(cacheKey, slot as () => unknown);
     return read(slot) as R;
@@ -214,7 +234,7 @@ export function createKeyedSubscriptionCache(
    *  leak. An owned call is completely unaffected (identical to calling `slot()`
    *  directly). */
   function read(slot: () => unknown): unknown {
-    return runUnderOwner(slot);
+    return runUnderOwner(slot, clientOwner);
   }
 
   return { use };
@@ -236,16 +256,42 @@ export function createKeyedSubscriptionCache(
  * real consumer that mounts and immediately unmounts. An owned call is completely
  * unaffected (identical to calling `fn()` directly).
  */
-export function runUnderOwner<R>(fn: () => R): R {
+export function runUnderOwner<R>(fn: () => R, parentOwner?: Owner | null): R {
   if (getOwner()) return fn();
-  // Non-null: `createRoot` invokes its callback synchronously (see solid-js's own
-  // implementation), so `value` is always assigned by the time this line runs — TS's
-  // control-flow analysis just can't see through the callback boundary. The repo's
-  // `noNonNullAssertion` rule is off (biome.jsonc), so no suppression is needed.
+  // The throwaway root is created UNDER `parentOwner` when there is one (the
+  // client's own owner, passed at both call sites), not bare. Solid 2's effect
+  // phase runs with NO ambient owner and FORBIDS creating an ownerless root there
+  // (`PRIMITIVE_IN_EFFECT_CALLBACK`), while explicitly allowing one parented
+  // through `runWithOwner` — so a bare `createRoot` here THROWS for exactly the
+  // ownerless callers this helper exists to serve whenever they sit in an effect's
+  // apply arm (padi's `entry(host).state()` read from a `createEffect` apply arm,
+  // the surface-map `pendingProcedureFromApplyArm` shape). Parenting changes
+  // nothing else: the root is disposed in the SAME tick, so it unlinks from the
+  // parent immediately and the increment+decrement still nets to zero — the parent
+  // never accumulates a child.
+  //
+  // THERE IS NO PARENT FOR EVERY CLIENT. `clientOwner` is whatever `getOwner()`
+  // answered where the client was built (`surfaceClient.ts:1135`), and a client
+  // built at module scope — kolu's own `connectSurfaces` at the top level of
+  // `client/src/wire.ts:183`, and `app.cells.*`/`surfaceApp` clients — was built
+  // with no owner at all, so `parentOwner` is null and this falls back to the bare
+  // root. An apply-arm read through such a client therefore still throws
+  // `PRIMITIVE_IN_EFFECT_CALLBACK`; only clients created under a reactive owner
+  // (`connectSurfaceMap` under a component) are safe to read from an apply arm.
+  // Take the entry in the owned scope and read it from the arm.
+  //
+  // Non-null assertion below: `createRoot` invokes its callback synchronously, so
+  // `value` is always assigned by the time this returns — TS's control-flow analysis
+  // just can't see through the callback boundary. The repo's `noNonNullAssertion`
+  // rule is off (biome.jsonc), so no suppression is needed.
   let value: R;
-  createRoot((dispose) => {
-    value = fn();
-    dispose();
-  });
+  const acquireAndRelease = () => {
+    createRoot((dispose) => {
+      value = fn();
+      dispose();
+    });
+  };
+  if (parentOwner) runWithOwner(parentOwner, acquireAndRelease);
+  else acquireAndRelease();
   return value!;
 }

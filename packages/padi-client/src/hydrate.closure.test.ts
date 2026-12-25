@@ -100,6 +100,20 @@ const DECLARED_ALLOWED = new Set([
   // in kolu's contract-with-upstream package; its manifest is `effect` plus
   // `solid-js` (for the logo component), both already in the framework tier.
   "@kolu/agent-distro",
+  // The ACP protocol's own vocabulary, reached THROUGH `kolu-agents` (the
+  // engine seating this package's agent vocabulary names). Nothing in
+  // `@kolu/padi-client` imports it any more — the orchestrator's wire shapes
+  // moved to `kolu-common` with the hosting — but it is still in the closure a
+  // consumer copies, and a closure member nobody declares is the drift this
+  // list exists to catch.
+  "@kolu/acp",
+  // The Claude Code agent's own package, reached the same way: `kolu-agents`
+  // seats the engine, and the leg this package's agent vocabulary names lives
+  // there. It arrived in K4 (juspay/kolu#2405), when the leg, the pinned
+  // adapter and the model table became one package both products vendor — a
+  // consumer of the padi contract now copies it too, and its manifest names
+  // `@kolu/acp`, which is already above.
+  "@kolu/acp-claude",
   // agent-distro's own pure vocabulary (its listing, history-line and versions
   // readers) that `@kolu/agent-distro` builds on — GRAFTED from the npins
   // `agent-distro` pin into `juspay/agent-distro`, never committed, like the
@@ -119,6 +133,12 @@ const DECLARED_ALLOWED = new Set([
   "@kolu/url-shape",
   "@kolu/surface-daemon",
   "@kolu/surface-daemon-supervisor",
+  // The Program Status Protocol's record type, which `anyagent`'s adapter
+  // contract names (`programStatus.apply(info, records)`). A zero-dependency
+  // leaf; the contract imports it through the `node:`-free `./programStatus`
+  // subpath, the same shape as `kolu-io/types` below, so a consumer's `tsc`
+  // compiles one module. Added by juspay/kolu#2443.
+  "@kolu/terminal-protocol",
   "@kolu/terminal-vocab",
   "@kolu/log",
   "@kolu/shell-quote",
@@ -138,6 +158,7 @@ const DECLARED_ALLOWED = new Set([
   "anyagent",
   "anyforge",
   "kolu-agents",
+  "kolu-antigravity",
   "kolu-claude-code",
   "kolu-codex",
   "kolu-git",
@@ -213,6 +234,8 @@ const IMPORTED_ALLOWED = new Set([
   "@kolu/surface",
   "@kolu/surface-daemon",
   "@kolu/surface-daemon-supervisor",
+  // Reached through `anyagent`'s contract (see DECLARED_ALLOWED).
+  "@kolu/terminal-protocol",
   "@kolu/terminal-vocab",
   // Reached through the grafted odu trio's `surface` modules (kolu imports
   // their schemas; see DECLARED_ALLOWED).
@@ -222,6 +245,7 @@ const IMPORTED_ALLOWED = new Set([
   "anyagent",
   "anyforge",
   "kolu-agents",
+  "kolu-antigravity",
   "kolu-claude-code",
   "kolu-codex",
   "kolu-git",
@@ -284,13 +308,14 @@ const HYDRATE_CLOSURE = declaredDependencyClosure({
  * `@odu/service-client`'s dial reaches `@kolu/surface-app` (declared for it in
  * `pnpm-workspace.yaml`'s `packageExtensions`, because a grafted manifest cannot
  * name the `@kolu/*` packages its source imports), and that package's own
- * closure is `solid-js`, two `@solid-primitives/*` and `ws` — all but `ws`
- * already here.
+ * closure is `solid-js`, `@solidjs/web`, two `@solid-primitives/*` and `ws` —
+ * all but `ws` already here.
  *
  * What is left, and where the remaining fat comes from — say it plainly rather
  * than let a reader assume this list is irreducible:
  *
  *  - `effect`, `@effect/platform-{node,browser}`, `ts-pattern`, `solid-js`,
+ *    `@solidjs/web` (Solid 2's renderer, which the `@solid-primitives/*` peer),
  *    `@solid-primitives/{rootless,scheduled}` — the framework tier, already
  *    installed by every `@kolu/surface` consumer (drishti, odu).
  *
@@ -307,12 +332,14 @@ const HYDRATE_CLOSURE = declaredDependencyClosure({
  *    these four lines; nothing else here moves.
  */
 const EXPECTED_EXTERNALS = [
+  "@agentclientprotocol/sdk",
   "@anthropic-ai/claude-agent-sdk",
   "@effect/platform-browser",
   "@effect/platform-node",
   "@parcel/watcher",
   "@solid-primitives/rootless",
   "@solid-primitives/scheduled",
+  "@solidjs/web",
   "effect",
   "p-limit",
   "simple-git",
@@ -324,6 +351,11 @@ const EXPECTED_EXTERNALS = [
   // websocket route needs it, and nothing in this package's own import graph
   // did before.
   "ws",
+  // The MCP SDKs (`@modelcontextprotocol/sdk`, `@anthropic-ai/claude-agent-sdk`)
+  // peer-require zod, and pnpm does not apply `overrides` to an auto-installed
+  // peer — so the packages carrying those SDKs declare it. That makes it a
+  // declared edge of this closure, not an assumed one.
+  "zod",
 ];
 
 describe("@kolu/padi-client hydrates without the daemon", () => {

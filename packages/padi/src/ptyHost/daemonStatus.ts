@@ -10,7 +10,7 @@
  * daemon-liveness collection is padi's to serve (W1.R7 — it left koluSurface).
  */
 
-import type { DaemonStatus } from "@kolu/padi-client/surface";
+import type { AutoRecoveredWhy, DaemonStatus } from "@kolu/padi-client/surface";
 import type { EndpointStatus } from "@kolu/surface-daemon-supervisor";
 import { padiSurfaceCtx } from "../padiSurfaceCtx.ts";
 import type { KavalConnectionMetadata } from "./connect.ts";
@@ -204,9 +204,35 @@ function stampOnConnected(
  *  that is `kavalSupervision`'s edge, not the endpoint's.
  *
  *  Sticky, replayed, deduped and implicitly cleared exactly as every stamp on
- *  this rail is — see {@link stampOnConnected}, which states the law once. */
-export function setAutoRecovered(hostId: string): void {
-  stampOnConnected(hostId, (at) => ({ autoRecoveredAt: at }));
+ *  this rail is — see {@link stampOnConnected}, which states the law once.
+ *
+ *  `why` is REQUIRED and travels with the stamp: the client's notice words
+ *  itself from it ("stopped answering" and "had stopped" are different things
+ *  to a reader), and a stamp without a reason would have to fall back to a
+ *  sentence that may be false. */
+export function setAutoRecovered(hostId: string, why: AutoRecoveredWhy): void {
+  stampOnConnected(hostId, (at) => ({
+    autoRecoveredAt: at,
+    autoRecoveredWhy: why,
+  }));
+}
+
+/** Fold "this daemon is answering padi's checks slowly" onto the host's CURRENT
+ *  status, or take it off. Publishes only when the value CHANGES, and only on a
+ *  `connected` status (any other status cannot carry it — the wire schema
+ *  rejects it there).
+ *
+ *  `since` is padi's clock, an identity for the notice rather than a duration:
+ *  a remote host's clock is not the browser's, so the client never subtracts. */
+export function setKavalSlow(hostId: string, since: number | undefined): void {
+  const current = store.get(hostId);
+  if (!current || current.state !== "connected") return;
+  if (current.slowSince === since) return;
+  const { slowSince: _was, ...rest } = current;
+  publishFullDaemonStatus(
+    hostId,
+    since === undefined ? rest : { ...rest, slowSince: since },
+  );
 }
 
 /** Fold "the link to this daemon died mid-session and padi re-made it — the

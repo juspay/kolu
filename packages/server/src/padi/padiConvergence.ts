@@ -25,6 +25,7 @@
 
 import {
   MAX_BUILD_DRAINS_PER_INSTANCE,
+  PADI_SOCKET_READY_MS,
   padiConvergencePolicy,
   padiConvergencePolicyForBinding,
 } from "@kolu/padi/convergence-policy";
@@ -43,6 +44,7 @@ import { Effect } from "effect";
 export {
   drainAndAwaitExit,
   MAX_BUILD_DRAINS_PER_INSTANCE,
+  PADI_SOCKET_READY_MS,
   padiConvergencePolicy,
   padiConvergencePolicyForBinding,
 };

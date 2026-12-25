@@ -1,15 +1,218 @@
 {
   "members": {
+    "@corvu-next/dialog": {
+      "dir": "corvu-next/dialog",
+      "pin": {
+        "built": true,
+        "name": "corvu-next",
+        "revision": "b9366af91e633cd92f18e1af283c3c4a86d96eab",
+        "subdir": "packages/dialog"
+      },
+      "workspace": [
+        "@corvu-next/dismissible",
+        "@corvu-next/focus-trap",
+        "@corvu-next/presence",
+        "@corvu-next/prevent-scroll",
+        "@corvu-next/utils"
+      ],
+      "external": {
+        "@solidjs/web": "^2.0.0",
+        "solid-js": "^2.0.0"
+      }
+    },
+    "@corvu-next/dismissible": {
+      "dir": "corvu-next/dismissible",
+      "pin": {
+        "built": true,
+        "name": "corvu-next",
+        "revision": "b9366af91e633cd92f18e1af283c3c4a86d96eab",
+        "subdir": "packages/solid-dismissible"
+      },
+      "workspace": [
+        "@corvu-next/utils"
+      ],
+      "external": {
+        "solid-js": "^2.0.0"
+      }
+    },
+    "@corvu-next/drawer": {
+      "dir": "corvu-next/drawer",
+      "pin": {
+        "built": true,
+        "name": "corvu-next",
+        "revision": "b9366af91e633cd92f18e1af283c3c4a86d96eab",
+        "subdir": "packages/drawer"
+      },
+      "workspace": [
+        "@corvu-next/dialog",
+        "@corvu-next/transition-size",
+        "@corvu-next/utils"
+      ],
+      "external": {
+        "@solidjs/web": "^2.0.0",
+        "solid-js": "^2.0.0"
+      }
+    },
+    "@corvu-next/focus-trap": {
+      "dir": "corvu-next/focus-trap",
+      "pin": {
+        "built": true,
+        "name": "corvu-next",
+        "revision": "b9366af91e633cd92f18e1af283c3c4a86d96eab",
+        "subdir": "packages/solid-focus-trap"
+      },
+      "workspace": [
+        "@corvu-next/utils"
+      ],
+      "external": {
+        "solid-js": "^2.0.0"
+      }
+    },
+    "@corvu-next/presence": {
+      "dir": "corvu-next/presence",
+      "pin": {
+        "built": true,
+        "name": "corvu-next",
+        "revision": "b9366af91e633cd92f18e1af283c3c4a86d96eab",
+        "subdir": "packages/solid-presence"
+      },
+      "workspace": [
+        "@corvu-next/utils"
+      ],
+      "external": {
+        "solid-js": "^2.0.0"
+      }
+    },
+    "@corvu-next/prevent-scroll": {
+      "dir": "corvu-next/prevent-scroll",
+      "pin": {
+        "built": true,
+        "name": "corvu-next",
+        "revision": "b9366af91e633cd92f18e1af283c3c4a86d96eab",
+        "subdir": "packages/solid-prevent-scroll"
+      },
+      "workspace": [
+        "@corvu-next/utils"
+      ],
+      "external": {
+        "solid-js": "^2.0.0"
+      }
+    },
+    "@corvu-next/resizable": {
+      "dir": "corvu-next/resizable",
+      "pin": {
+        "built": true,
+        "name": "corvu-next",
+        "revision": "b9366af91e633cd92f18e1af283c3c4a86d96eab",
+        "subdir": "packages/resizable"
+      },
+      "workspace": [
+        "@corvu-next/utils"
+      ],
+      "external": {
+        "@solidjs/web": "^2.0.0",
+        "solid-js": "^2.0.0"
+      }
+    },
+    "@corvu-next/tooltip": {
+      "dir": "corvu-next/tooltip",
+      "pin": {
+        "built": true,
+        "name": "corvu-next",
+        "revision": "b9366af91e633cd92f18e1af283c3c4a86d96eab",
+        "subdir": "packages/tooltip"
+      },
+      "workspace": [
+        "@corvu-next/dismissible",
+        "@corvu-next/presence",
+        "@corvu-next/utils"
+      ],
+      "external": {
+        "@floating-ui/dom": "^1.7.3",
+        "@solidjs/web": "^2.0.0",
+        "solid-js": "^2.0.0"
+      }
+    },
+    "@corvu-next/transition-size": {
+      "dir": "corvu-next/transition-size",
+      "pin": {
+        "built": true,
+        "name": "corvu-next",
+        "revision": "b9366af91e633cd92f18e1af283c3c4a86d96eab",
+        "subdir": "packages/solid-transition-size"
+      },
+      "workspace": [
+        "@corvu-next/utils"
+      ],
+      "external": {
+        "solid-js": "^2.0.0"
+      }
+    },
+    "@corvu-next/utils": {
+      "dir": "corvu-next/utils",
+      "pin": {
+        "built": true,
+        "name": "corvu-next",
+        "revision": "b9366af91e633cd92f18e1af283c3c4a86d96eab",
+        "subdir": "packages/utils"
+      },
+      "workspace": [],
+      "external": {
+        "@floating-ui/dom": "^1.7.3",
+        "@solidjs/web": "^2.0.0",
+        "solid-js": "^2.0.0"
+      }
+    },
     "@juspay/agent-distro": {
       "dir": "juspay/agent-distro",
       "pin": {
         "name": "agent-distro",
-        "revision": "ee7320bb5f23b3a5f23fe56da910716824c743bb",
+        "revision": "58c96b51e363ef0782101c01a8a4594c4bbf9a3e",
         "subdir": "src"
       },
       "vendored": true,
       "workspace": [],
       "external": {}
+    },
+    "@kolu/acp": {
+      "dir": "packages/acp",
+      "vendored": true,
+      "workspace": [],
+      "external": {
+        "@agentclientprotocol/sdk": "1.9.0",
+        "effect": "4.1.5"
+      }
+    },
+    "@kolu/acp-claude": {
+      "dir": "packages/acp-claude",
+      "vendored": true,
+      "workspace": [
+        "@kolu/acp"
+      ],
+      "external": {}
+    },
+    "@kolu/acp-client": {
+      "dir": "packages/acp-client",
+      "vendored": true,
+      "workspace": [
+        "@kolu/acp",
+        "@kolu/child"
+      ],
+      "external": {
+        "@agentclientprotocol/sdk": "1.9.0",
+        "effect": "4.1.5"
+      }
+    },
+    "@kolu/acp-harness": {
+      "dir": "packages/acp-harness",
+      "vendored": true,
+      "workspace": [
+        "@kolu/acp",
+        "@kolu/acp-client"
+      ],
+      "external": {
+        "effect": "4.1.5"
+      }
     },
     "@kolu/agent-distro": {
       "dir": "packages/agent-distro",
@@ -18,8 +221,9 @@
         "@juspay/agent-distro"
       ],
       "external": {
-        "effect": "4.0.0",
-        "solid-js": "^1.9.0"
+        "@solidjs/web": "^2.0.6",
+        "effect": "4.1.5",
+        "solid-js": "^2.0.6"
       }
     },
     "@kolu/artifact-sdk": {
@@ -35,6 +239,12 @@
     },
     "@kolu/byte-units": {
       "dir": "packages/byte-units",
+      "vendored": true,
+      "workspace": [],
+      "external": {}
+    },
+    "@kolu/child": {
+      "dir": "packages/child",
       "vendored": true,
       "workspace": [],
       "external": {}
@@ -77,12 +287,15 @@
       "workspace": [
         "@juspay/agent-distro",
         "@kolu/agent-distro",
+        "@kolu/detect",
         "@kolu/padi-client",
         "@kolu/serve-dir",
+        "@kolu/shell-quote",
         "@kolu/surface",
         "@kolu/surface-daemon",
         "@kolu/surface-daemon-supervisor",
         "@kolu/surface-remote",
+        "@kolu/terminal-protocol",
         "@kolu/terminal-vocab",
         "@odu/service-client",
         "anyagent",
@@ -129,7 +342,7 @@
         "kolu-transcript-core"
       ],
       "external": {
-        "effect": "4.0.0"
+        "effect": "4.1.5"
       }
     },
     "@kolu/port-forward": {
@@ -157,7 +370,7 @@
         "@kolu/url-shape"
       ],
       "external": {
-        "solid-js": "^1.9.0"
+        "solid-js": "^2.0.6"
       }
     },
     "@kolu/solid-browser-example-docsite": {
@@ -166,7 +379,8 @@
         "@kolu/solid-browser"
       ],
       "external": {
-        "solid-js": "^1.9.0"
+        "@solidjs/web": "^2.0.6",
+        "solid-js": "^2.0.6"
       }
     },
     "@kolu/solid-dockrow": {
@@ -175,22 +389,26 @@
       "workspace": [
         "@kolu/padi-client",
         "@kolu/solid-statepip",
+        "@kolu/surface",
         "@kolu/terminal-vocab",
         "@kolu/theme",
         "anyforge"
       ],
       "external": {
-        "solid-js": "^1.9.0"
+        "@solidjs/web": "^2.0.6",
+        "solid-js": "^2.0.6"
       }
     },
     "@kolu/solid-fileview": {
       "dir": "packages/solid-fileview",
       "workspace": [
         "@kolu/solid-markdown",
+        "@kolu/solid-retained",
         "@kolu/theme"
       ],
       "external": {
-        "solid-js": "^1.9.0"
+        "@solidjs/web": "^2.0.6",
+        "solid-js": "^2.0.6"
       }
     },
     "@kolu/solid-logtail": {
@@ -199,8 +417,9 @@
         "@kolu/theme"
       ],
       "external": {
+        "@solidjs/web": "^2.0.6",
         "effect": "catalog:",
-        "solid-js": "^1.9.0"
+        "solid-js": "^2.0.6"
       }
     },
     "@kolu/solid-markdown": {
@@ -210,13 +429,15 @@
         "@kolu/url-shape"
       ],
       "external": {
-        "dompurify": "^3.4.16",
+        "@solidjs/web": "^2.0.6",
+        "dompurify": "^3.5.0",
         "marked": "^18.0.2",
         "marked-alert": "^2.1.2",
         "marked-footnote": "^1.2.4",
         "marked-gfm-heading-id": "^4.1.1",
+        "mermaid": "^12.3.0",
         "shiki": "^4.2.0",
-        "solid-js": "^1.9.0",
+        "solid-js": "^2.0.6",
         "yaml": "^2.8.3"
       }
     },
@@ -224,17 +445,27 @@
       "dir": "packages/solid-pierre",
       "workspace": [],
       "external": {
-        "@pierre/diffs": "^1.3.5",
-        "@pierre/trees": "^1.0.0-beta.6",
-        "@solid-primitives/event-listener": "^2.4.5",
-        "solid-js": "^1.9.0"
+        "@pierre/diffs": "^1.6.4",
+        "@pierre/trees": "^1.0.0",
+        "@solid-primitives/event-listener": "^3.0.0",
+        "@solidjs/web": "^2.0.6",
+        "solid-js": "^2.0.6"
       }
     },
     "@kolu/solid-pwa-install": {
       "dir": "packages/solid-pwa-install",
       "workspace": [],
       "external": {
-        "solid-js": "^1.9.0"
+        "@solidjs/web": "^2.0.6",
+        "solid-js": "^2.0.6"
+      }
+    },
+    "@kolu/solid-retained": {
+      "dir": "packages/solid-retained",
+      "workspace": [],
+      "external": {
+        "@solidjs/web": "^2.0.6",
+        "solid-js": "^2.0.6"
       }
     },
     "@kolu/solid-statepip": {
@@ -246,7 +477,16 @@
         "kolu-agents"
       ],
       "external": {
-        "solid-js": "^1.9.0"
+        "@solidjs/web": "^2.0.6",
+        "solid-js": "^2.0.6"
+      }
+    },
+    "@kolu/solid-test-setup": {
+      "dir": "packages/solid-test-setup",
+      "workspace": [],
+      "external": {
+        "solid-js": "^2.0.6",
+        "vitest": "*"
       }
     },
     "@kolu/surface": {
@@ -256,12 +496,13 @@
         "@kolu/log"
       ],
       "external": {
-        "@effect/platform-browser": "4.0.0",
-        "@effect/platform-node": "4.0.0",
-        "@solid-primitives/rootless": "^1.5.3",
-        "@solid-primitives/scheduled": "^1.5.3",
-        "effect": "4.0.0",
-        "solid-js": "^1.9.0"
+        "@effect/platform-browser": "4.1.5",
+        "@effect/platform-node": "4.1.5",
+        "@solid-primitives/rootless": "^2.0.0",
+        "@solid-primitives/scheduled": "^2.0.0",
+        "@solidjs/web": "^2.0.6",
+        "effect": "4.1.5",
+        "solid-js": "^2.0.6"
       }
     },
     "@kolu/surface-app": {
@@ -272,11 +513,12 @@
         "@kolu/url-shape"
       ],
       "external": {
-        "@effect/platform-browser": "4.0.0",
-        "@effect/platform-node": "4.0.0",
-        "effect": "4.0.0",
-        "solid-js": "^1.9.0",
-        "ws": "^8.21.0"
+        "@effect/platform-browser": "4.1.5",
+        "@effect/platform-node": "4.1.5",
+        "@solidjs/web": "^2.0.6",
+        "effect": "4.1.5",
+        "solid-js": "^2.0.6",
+        "ws": "^8.23.0"
       }
     },
     "@kolu/surface-app-example": {
@@ -287,9 +529,10 @@
       ],
       "external": {
         "@effect/platform-node": "catalog:",
+        "@solidjs/web": "^2.0.6",
         "effect": "catalog:",
-        "solid-js": "^1.9.0",
-        "ws": "^8.21.0"
+        "solid-js": "^2.0.6",
+        "ws": "^8.23.0"
       }
     },
     "@kolu/surface-cli": {
@@ -299,7 +542,7 @@
         "@kolu/surface"
       ],
       "external": {
-        "effect": "4.0.0",
+        "effect": "4.1.5",
         "ts-pattern": "^5.9.0"
       }
     },
@@ -311,8 +554,8 @@
         "@kolu/surface"
       ],
       "external": {
-        "@effect/platform-node": "4.0.0",
-        "effect": "4.0.0",
+        "@effect/platform-node": "4.1.5",
+        "effect": "4.1.5",
         "ts-pattern": "^5.9.0"
       }
     },
@@ -325,8 +568,8 @@
         "osfacts-client"
       ],
       "external": {
-        "@effect/platform-node": "4.0.0",
-        "effect": "4.0.0",
+        "@effect/platform-node": "4.1.5",
+        "effect": "4.1.5",
         "ts-pattern": "^5.9.0"
       }
     },
@@ -338,9 +581,10 @@
       ],
       "external": {
         "@effect/platform-node": "catalog:",
+        "@solidjs/web": "^2.0.6",
         "effect": "catalog:",
-        "solid-js": "^1.9.0",
-        "ws": "^8.21.0"
+        "solid-js": "^2.0.6",
+        "ws": "^8.23.0"
       }
     },
     "@kolu/surface-example-fleet-top-part-1": {
@@ -351,9 +595,10 @@
       ],
       "external": {
         "@effect/platform-node": "catalog:",
+        "@solidjs/web": "^2.0.6",
         "effect": "catalog:",
-        "solid-js": "^1.9.0",
-        "ws": "^8.21.0"
+        "solid-js": "^2.0.6",
+        "ws": "^8.23.0"
       }
     },
     "@kolu/surface-example-fleet-top-part-2": {
@@ -378,10 +623,11 @@
       ],
       "external": {
         "@effect/platform-node": "catalog:",
+        "@solidjs/web": "^2.0.6",
         "effect": "catalog:",
-        "solid-js": "^1.9.0",
+        "solid-js": "^2.0.6",
         "ts-pattern": "^5.9.0",
-        "ws": "^8.21.0"
+        "ws": "^8.23.0"
       }
     },
     "@kolu/surface-example-mini-ci": {
@@ -403,9 +649,10 @@
       ],
       "external": {
         "@effect/platform-node": "catalog:",
+        "@solidjs/web": "^2.0.6",
         "effect": "catalog:",
-        "solid-js": "^1.9.0",
-        "ws": "^8.21.0"
+        "solid-js": "^2.0.6",
+        "ws": "^8.23.0"
       }
     },
     "@kolu/surface-example-snippets": {
@@ -423,7 +670,7 @@
       "external": {
         "@effect/platform-node": "catalog:",
         "effect": "catalog:",
-        "solid-js": "^1.9.0",
+        "solid-js": "^2.0.6",
         "ts-pattern": "^5.9.0"
       }
     },
@@ -434,10 +681,9 @@
         "@kolu/surface"
       ],
       "external": {
-        "@solid-primitives/keyed": "^1.5.3",
         "dequal": "^2.0.3",
-        "effect": "4.0.0",
-        "solid-js": "^1.9.0",
+        "effect": "4.1.5",
+        "solid-js": "^2.0.6",
         "ts-pattern": "^5.9.0"
       }
     },
@@ -449,8 +695,9 @@
       ],
       "external": {
         "@modelcontextprotocol/sdk": "^1.31.0",
-        "effect": "4.0.0",
-        "ts-pattern": "^5.9.0"
+        "effect": "4.1.5",
+        "ts-pattern": "^5.9.0",
+        "zod": "^4.6.6"
       }
     },
     "@kolu/surface-remote": {
@@ -464,8 +711,8 @@
         "@kolu/surface-map"
       ],
       "external": {
-        "@effect/platform-node": "4.0.0",
-        "effect": "4.0.0",
+        "@effect/platform-node": "4.1.5",
+        "effect": "4.1.5",
         "neverthrow": "^8.2.0",
         "quick-lru": "^7.3.0",
         "split2": "^4.2.0",
@@ -474,6 +721,7 @@
     },
     "@kolu/terminal-protocol": {
       "dir": "packages/terminal-protocol",
+      "vendored": true,
       "workspace": [],
       "external": {}
     },
@@ -488,7 +736,7 @@
         "kolu-github"
       ],
       "external": {
-        "effect": "4.0.0",
+        "effect": "4.1.5",
         "ts-pattern": "^5.9.0"
       }
     },
@@ -510,10 +758,10 @@
         "@kolu/url-shape"
       ],
       "external": {
-        "@solid-primitives/event-listener": "^2.4.5",
-        "@solid-primitives/media": "^2.3.5",
-        "@solid-primitives/resize-observer": "^2.1.5",
-        "@xterm/addon-fit": "^0.11.0",
+        "@solid-primitives/event-listener": "^3.0.0",
+        "@solid-primitives/media": "^4.0.0",
+        "@solid-primitives/resize-observer": "^4.0.0",
+        "@solidjs/web": "^2.0.6",
         "@xterm/addon-image": "^0.9.0",
         "@xterm/addon-search": "^0.16.0",
         "@xterm/addon-serialize": "^0.14.0",
@@ -522,14 +770,14 @@
         "@xterm/addon-webgl": "^0.19.0",
         "@xterm/xterm": "^6.0.0",
         "effect": "catalog:",
-        "solid-js": "^1.9.0"
+        "solid-js": "^2.0.6"
       }
     },
     "@odu/run-client": {
       "dir": "odu/run-client",
       "pin": {
         "name": "odu",
-        "revision": "f4ba5da2c691f9bbf17ced13a745be17cf7a6d13",
+        "revision": "069accdb14201a5d96bd5451faa67bccbde635f0",
         "subdir": "packages/run-client"
       },
       "vendored": true,
@@ -537,14 +785,14 @@
         "@kolu/surface"
       ],
       "external": {
-        "effect": "4.0.0"
+        "effect": "4.1.5"
       }
     },
     "@odu/run-history": {
       "dir": "odu/run-history",
       "pin": {
         "name": "odu",
-        "revision": "f4ba5da2c691f9bbf17ced13a745be17cf7a6d13",
+        "revision": "069accdb14201a5d96bd5451faa67bccbde635f0",
         "subdir": "packages/run-history"
       },
       "vendored": true,
@@ -552,14 +800,14 @@
         "@odu/run-client"
       ],
       "external": {
-        "effect": "4.0.0"
+        "effect": "4.1.5"
       }
     },
     "@odu/service-client": {
       "dir": "odu/service-client",
       "pin": {
         "name": "odu",
-        "revision": "f4ba5da2c691f9bbf17ced13a745be17cf7a6d13",
+        "revision": "069accdb14201a5d96bd5451faa67bccbde635f0",
         "subdir": "packages/service-client"
       },
       "vendored": true,
@@ -571,7 +819,7 @@
         "@odu/run-history"
       ],
       "external": {
-        "effect": "4.0.0"
+        "effect": "4.1.5"
       }
     },
     "anyagent": {
@@ -580,11 +828,12 @@
       "workspace": [
         "@kolu/log",
         "@kolu/shell-quote",
+        "@kolu/terminal-protocol",
         "kolu-io",
         "nonempty"
       ],
       "external": {
-        "effect": "4.0.0",
+        "effect": "4.1.5",
         "string-argv": "^0.3.2"
       }
     },
@@ -595,7 +844,7 @@
         "@kolu/log"
       ],
       "external": {
-        "effect": "4.0.0",
+        "effect": "4.1.5",
         "ts-pattern": "^5.9.0"
       }
     },
@@ -637,11 +886,21 @@
         "effect": "catalog:"
       }
     },
+    "kolu-acp-claude": {
+      "dir": "packages/acp-claude/adapter/shim",
+      "workspace": [],
+      "external": {
+        "@agentclientprotocol/claude-agent-acp": "0.117.1"
+      }
+    },
     "kolu-agents": {
       "dir": "packages/integrations/agents",
       "vendored": true,
       "workspace": [
+        "@kolu/acp",
+        "@kolu/acp-claude",
         "anyagent",
+        "kolu-antigravity",
         "kolu-claude-code",
         "kolu-codex",
         "kolu-grok",
@@ -652,7 +911,21 @@
         "kolu-xyne"
       ],
       "external": {
-        "effect": "4.0.0"
+        "effect": "4.1.5"
+      }
+    },
+    "kolu-antigravity": {
+      "dir": "packages/integrations/antigravity",
+      "vendored": true,
+      "workspace": [
+        "@kolu/terminal-protocol",
+        "anyagent",
+        "kolu-io",
+        "kolu-shared",
+        "kolu-transcript-core"
+      ],
+      "external": {
+        "effect": "4.1.5"
       }
     },
     "kolu-claude-code": {
@@ -666,8 +939,9 @@
       ],
       "external": {
         "@anthropic-ai/claude-agent-sdk": "^0.2.96",
-        "effect": "4.0.0",
-        "ts-pattern": "^5.9.0"
+        "effect": "4.1.5",
+        "ts-pattern": "^5.9.0",
+        "zod": "^4.6.6"
       }
     },
     "kolu-cli": {
@@ -696,6 +970,11 @@
     "kolu-client": {
       "dir": "packages/client",
       "workspace": [
+        "@corvu-next/dialog",
+        "@corvu-next/drawer",
+        "@corvu-next/resizable",
+        "@corvu-next/tooltip",
+        "@kolu/acp",
         "@kolu/agent-distro",
         "@kolu/artifact-sdk",
         "@kolu/byte-units",
@@ -711,6 +990,7 @@
         "@kolu/solid-markdown",
         "@kolu/solid-pierre",
         "@kolu/solid-pwa-install",
+        "@kolu/solid-retained",
         "@kolu/solid-statepip",
         "@kolu/surface",
         "@kolu/surface-app",
@@ -728,20 +1008,20 @@
         "terminal-snapshot"
       ],
       "external": {
-        "@corvu/dialog": "^0.2.4",
-        "@corvu/drawer": "^0.2.2",
-        "@corvu/resizable": "^0.2.5",
-        "@corvu/tooltip": "^0.2.2",
+        "@dnd-kit/abstract": "^0.5.3",
+        "@dnd-kit/collision": "^0.5.3",
+        "@dnd-kit/dom": "^0.5.3",
+        "@dnd-kit/geometry": "^0.5.3",
         "@effect/platform-browser": "catalog:",
-        "@pierre/diffs": "^1.3.5",
-        "@pierre/trees": "^1.0.0-beta.6",
-        "@solid-primitives/event-listener": "^2.4.5",
-        "@solid-primitives/keyed": "^1.5.3",
-        "@solid-primitives/media": "^2.3.5",
-        "@solid-primitives/resize-observer": "^2.1.5",
-        "@solid-primitives/storage": "^4.3.4",
-        "@solidjs/meta": "^0.29.4",
-        "@thisbeyond/solid-dnd": "^0.7.5",
+        "@pierre/diffs": "^1.6.4",
+        "@pierre/trees": "^1.0.0",
+        "@solid-primitives/event-listener": "^3.0.0",
+        "@solid-primitives/media": "^4.0.0",
+        "@solid-primitives/resize-observer": "^4.0.0",
+        "@solid-primitives/storage": "^5.0.1",
+        "@solid-primitives/virtual": "^1.1.2",
+        "@solidjs/meta": "^2.0.0",
+        "@solidjs/web": "^2.0.6",
         "@xterm/addon-clipboard": "^0.2.0",
         "@xterm/addon-search": "^0.16.0",
         "@xterm/addon-serialize": "^0.14.0",
@@ -749,8 +1029,8 @@
         "effect": "catalog:",
         "fix-webm-duration": "^1.0.6",
         "neverthrow": "^8.2.0",
-        "solid-js": "^1.9.0",
-        "solid-sonner": "^0.2.0",
+        "solid-js": "^2.0.6",
+        "solid-sonner": "^1.0.0",
         "ts-pattern": "^5.9.0",
         "yaml": "^2.8.3"
       }
@@ -764,13 +1044,14 @@
         "kolu-transcript-core"
       ],
       "external": {
-        "effect": "4.0.0",
+        "effect": "4.1.5",
         "ts-pattern": "^5.9.0"
       }
     },
     "kolu-common": {
       "dir": "packages/common",
       "workspace": [
+        "@kolu/acp",
         "@kolu/agent-distro",
         "@kolu/byte-units",
         "@kolu/padi-client",
@@ -783,11 +1064,31 @@
         "anyagent",
         "anyforge",
         "kolu-git",
-        "kolu-github"
+        "kolu-github",
+        "kolu-work"
       ],
       "external": {
         "effect": "catalog:",
         "ts-pattern": "^5.9.0"
+      }
+    },
+    "kolu-conductor": {
+      "dir": "packages/conductor",
+      "workspace": [
+        "@kolu/acp",
+        "@kolu/acp-harness",
+        "@kolu/agent-distro",
+        "@kolu/padi-client",
+        "@kolu/surface",
+        "@kolu/terminal-vocab",
+        "kolu-agents",
+        "kolu-common",
+        "kolu-mcp",
+        "kolu-work"
+      ],
+      "external": {
+        "effect": "catalog:",
+        "pino": "^10.3.1"
       }
     },
     "kolu-git": {
@@ -801,7 +1102,7 @@
       ],
       "external": {
         "@parcel/watcher": "^2.5.1",
-        "effect": "4.0.0",
+        "effect": "4.1.5",
         "p-limit": "^7.3.1",
         "simple-git": "^4.0.1"
       }
@@ -814,7 +1115,7 @@
         "kolu-shared"
       ],
       "external": {
-        "effect": "4.0.0",
+        "effect": "4.1.5",
         "ts-pattern": "^5.9.0"
       }
     },
@@ -828,33 +1129,41 @@
         "kolu-transcript-core"
       ],
       "external": {
-        "effect": "4.0.0"
+        "effect": "4.1.5"
       }
     },
     "kolu-io": {
       "dir": "packages/integrations/io",
       "vendored": true,
       "workspace": [
-        "@kolu/log"
+        "@kolu/log",
+        "osfacts-client"
       ],
-      "external": {}
+      "external": {
+        "effect": "4.1.5"
+      }
     },
     "kolu-mcp": {
       "dir": "packages/kolu-mcp",
       "workspace": [
+        "@kolu/agent-distro",
         "@kolu/padi",
         "@kolu/padi-client",
+        "@kolu/shell-quote",
         "@kolu/surface",
         "@kolu/surface-mcp",
         "@kolu/terminal-protocol",
         "@kolu/terminal-vocab",
-        "kolu-git"
+        "kolu-agents",
+        "kolu-git",
+        "kolu-work"
       ],
       "external": {
         "@effect/platform-node": "catalog:",
         "@modelcontextprotocol/sdk": "^1.31.0",
         "effect": "catalog:",
-        "ts-pattern": "^5.9.0"
+        "ts-pattern": "^5.9.0",
+        "zod": "^4.6.6"
       }
     },
     "kolu-omp": {
@@ -867,7 +1176,7 @@
         "kolu-transcript-core"
       ],
       "external": {
-        "effect": "4.0.0",
+        "effect": "4.1.5",
         "ts-pattern": "^5.9.0"
       }
     },
@@ -880,7 +1189,7 @@
         "kolu-transcript-core"
       ],
       "external": {
-        "effect": "4.0.0",
+        "effect": "4.1.5",
         "ts-pattern": "^5.9.0"
       }
     },
@@ -894,7 +1203,7 @@
         "kolu-transcript-core"
       ],
       "external": {
-        "effect": "4.0.0",
+        "effect": "4.1.5",
         "ts-pattern": "^5.9.0"
       }
     },
@@ -908,6 +1217,8 @@
       "dir": "packages/server",
       "workspace": [
         "@juspay/agent-distro",
+        "@kolu/acp",
+        "@kolu/acp-harness",
         "@kolu/agent-distro",
         "@kolu/artifact-sdk",
         "@kolu/heap-diag",
@@ -920,6 +1231,7 @@
         "@kolu/surface-app",
         "@kolu/surface-daemon",
         "@kolu/surface-daemon-supervisor",
+        "@kolu/surface-map",
         "@kolu/surface-remote",
         "@kolu/terminal-protocol",
         "@kolu/terminal-vocab",
@@ -929,22 +1241,26 @@
         "kaval",
         "kolu-agents",
         "kolu-common",
+        "kolu-conductor",
         "kolu-git",
         "kolu-github",
+        "kolu-mcp",
         "kolu-pty",
         "kolu-shared",
         "kolu-transcript-html",
+        "kolu-work",
         "osfacts-client"
       ],
       "external": {
         "@effect/platform-node": "catalog:",
+        "@modelcontextprotocol/sdk": "^1.31.0",
         "conf": "^15.1.0",
         "effect": "catalog:",
         "pino": "^10.3.1",
         "pino-pretty": "^13.1.3",
         "selfsigned": "^5.5.0",
         "ts-pattern": "^5.9.0",
-        "ws": "^8.21.0"
+        "ws": "^8.23.0"
       }
     },
     "kolu-shared": {
@@ -963,7 +1279,7 @@
         "@kolu/log"
       ],
       "external": {
-        "effect": "4.0.0"
+        "effect": "4.1.5"
       }
     },
     "kolu-transcript-html": {
@@ -976,6 +1292,15 @@
         "marked": "^18.0.2"
       }
     },
+    "kolu-work": {
+      "dir": "packages/work",
+      "workspace": [
+        "@kolu/agent-distro"
+      ],
+      "external": {
+        "effect": "catalog:"
+      }
+    },
     "kolu-xyne": {
       "dir": "packages/integrations/xyne",
       "vendored": true,
@@ -986,7 +1311,7 @@
         "kolu-transcript-core"
       ],
       "external": {
-        "effect": "4.0.0"
+        "effect": "4.1.5"
       }
     },
     "memorable-names": {
@@ -1007,13 +1332,13 @@
       "dir": "osfacts-client",
       "pin": {
         "name": "osfacts",
-        "revision": "0af7e8df98423aa3c62e7c43770bd38581ae7e18",
+        "revision": "8e083b733583f9f587d9493af6009e831ad19f8e",
         "subdir": "client-ts"
       },
       "vendored": true,
       "workspace": [],
       "external": {
-        "effect": "4.0.0"
+        "effect": "4.1.5"
       }
     },
     "padi-tui": {

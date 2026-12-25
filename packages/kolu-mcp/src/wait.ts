@@ -32,14 +32,14 @@
  * outcome the agent can retry.
  */
 
-// The tail slice is padi's — the same fold `screen_text`'s `tail` and `kolu
-// wait --snapshot` use, so "the last N lines" means one thing on every face.
+import { refusingAsleep } from "./asleep.ts";
 import { padiOf } from "./bundleClient.ts";
-import { tailLines } from "@kolu/padi-client/screenTail";
 // The dial kit arrives dynamically, INSIDE the handlers: this module is on the
 // static tree-build path of every `kolu` invocation (the surface face mounts
 // the table), so the waiters' socket/mirror closure may only load at call
 // time. WAIT_STATES has a schema home of its own and belongs here statically.
+// The tail RULE is padi's: `ScreenTextTailSchema` is what its decode accepts.
+import { ScreenTextTailSchema } from "@kolu/padi-client/surface";
 import {
   MAX_TIMER_MS,
   type WaitMet,
@@ -85,16 +85,16 @@ const TimeoutMsSchema = Schema.optionalKey(
 
 /** The `--snapshot` modifier, as an MCP option: how much screen a met carries.
  *
- *  LINES, not a boolean, because the face has to bound the payload anyway — the
- *  engine hands back the WHOLE rendered buffer and slicing it is the caller's
- *  rendering decision (`kolu wait --snapshot N` makes the same one). One number
- *  says both "yes, capture" and "this much", so there is no way to ask for a
- *  screen and forget to bound it. */
+ *  LINES, not a boolean: padi's engine reads the met's screen with
+ *  `screen.text { tail }`, so the count rides the read itself and only those
+ *  lines cross the wire (`kolu wait --snapshot N` asks the same way). One
+ *  number says both "yes, capture" and "this much", so there is no way to ask
+ *  for a screen and forget to bound it. */
 const ScreenTailSchema = Schema.optionalKey(
-  Schema.Number.annotate({
+  ScreenTextTailSchema.annotate({
     description:
       "Also return the terminal's last N rendered lines on the met, read INSIDE this wait — so no second screen_text call can race the terminal between the signal and the read.",
-  }).check(Schema.isInt(), Schema.isGreaterThan(0)),
+  }),
 );
 
 /** Serialize a wait outcome to the tool's JSON frame via the shared
@@ -105,37 +105,15 @@ const ScreenTailSchema = Schema.optionalKey(
  *  layer down, reopened at the wire) — nesting makes it inexpressible for ANY
  *  payload shape. The param stays `WaitMet`-typed for the same reason.
  *
- *  `screenTail` bounds a captured screen to its last N lines. It lives HERE, at
- *  the face's one met→frame projection, rather than in each handler, because it
- *  is one rendering decision about one wire: the engine hands back the WHOLE
- *  rendered buffer by design (bounding it is the caller's call), and both wait
- *  tools bound it identically. The slice is `@kolu/padi-client/screenTail`'s
- *  `tailLines` —
- *  the same fold `screen_text`'s own `tail` and `kolu wait --snapshot` use, so
- *  "the last N lines" means one thing across every face. */
+ *  The met's `screen`, when there is one, is already the last `screenTail`
+ *  lines — padi cut it before it crossed the wire, with the same fold
+ *  `screen_text`'s own `tail` and `kolu wait --snapshot` get — so this
+ *  projection passes it through untouched. */
 export function waitJson<Met extends WaitMet>(
   id: string,
   outcome: WaitOutcome<Met>,
-  screenTail?: number,
 ): Record<string, unknown> {
-  return waitOutcomeJson(id, outcome, (met) => ({
-    met: screenTail === undefined ? met : boundScreen(met, screenTail),
-  }));
-}
-
-/** The met payload with its `screen` cut to the last `tail` lines.
- *
- *  Typed as `object` because `waitOutcomeJson` hands the payload over opaque —
- *  this is the one place that reads a field out of it, so the narrowing is
- *  spelled once, here, rather than by making every met shape re-declare a key
- *  only two of them ever carry. There is no absent-screen arm to invent: the
- *  engine crashes rather than settling a met that asked for a screen without
- *  one, so a payload reaching here with none is a wait that never asked. */
-function boundScreen(met: object, tail: number): object {
-  const screen = (met as { readonly screen?: unknown }).screen;
-  return typeof screen === "string"
-    ? { ...met, screen: tailLines(screen, tail) }
-    : met;
+  return waitOutcomeJson(id, outcome, (met) => ({ met }));
 }
 
 // ── wait_outputSettled ────────────────────────────────────────────────────
@@ -160,7 +138,7 @@ export const waitOutputSettledTool: BespokeTool = {
   mutates: false,
   title: "Wait for a terminal to go quiet",
   description:
-    'Block until a terminal\'s output has been idle for idleMs milliseconds — the agent-agnostic done-signal (the dispatch loop\'s "observe the TUI settle" step). Pass screenTail: N to also get the last N screen lines, read inside the same wait, instead of a follow-up screen_text the terminal can move under. Returns {result: "met", met: {fired, elapsedMs, screen?}} or {result: "timeout"|"gone"|"closed", elapsedMs?, error?}. ONLY "gone" means the terminal is dead: "closed" means this subscription dropped while the terminal was still live, so retry rather than concluding anything about the agent. To supervise several terminals without re-arming a wait per turn, prefer watch_open + watch_next.',
+    'Block until a terminal\'s output has been idle for idleMs milliseconds — the agent-agnostic done-signal (the dispatch loop\'s "observe the TUI settle" step). Pass screenTail: N to also get the last N screen lines, read inside the same wait, instead of a follow-up screen_text the terminal can move under. Returns {result: "met", met: {fired, elapsedMs, screen?}} or {result: "timeout"|"gone"|"closed", elapsedMs?, error?}. ONLY "gone" means the terminal is dead: "closed" means this subscription dropped while the terminal was still live, so retry rather than concluding anything about the agent. A terminal that is ASLEEP is REFUSED immediately (an error naming it, with state "sleeping" or "parked") rather than waited on — wake it and wait again. To supervise several terminals without re-arming a wait per turn, prefer watch_open + watch_next.',
   // The one bespoke tool that does NOT compose a surface member: padi's
   // `awaitOutputSettled` is a Promise-shaped waiter that takes an AbortSignal,
   // so this LIFTS it rather than composing it. That is why `signal` survives on
@@ -173,24 +151,31 @@ export const waitOutputSettledTool: BespokeTool = {
   // Ctrl-C against an unbounded wait would hang instead of the matrix's 130.
   // `signal ?? fiberSignal`: the MCP edge's request signal when one was
   // handed, the fiber's own interrupt handle in every other case.
+  // `refusingAsleep`: the engine REFUSES a wait on a dormant terminal up front
+  // with padi's declared `TerminalNotActive` rather than settling an outcome
+  // that would be a lie (a sleeping terminal is not `gone`, and `closed` would
+  // tell a driver to retry a subscription that can never open). That refusal
+  // arrives here inside `tryPromise`'s `UnknownError`, which `asleep.ts`
+  // unwraps, so the agent gets the sentence AND the structured arm.
   handler: (args, client, signal) =>
-    Effect.tryPromise(async (fiberSignal) => {
-      const { id, idleMs, screenTail, timeoutMs } =
-        args as WaitOutputSettledArgs;
-      const { awaitOutputSettled } = await import("@kolu/padi-client/watch");
-      const outcome = await awaitOutputSettled(padiOf(client), {
-        id,
-        idleMs,
-        captureScreen: screenTail !== undefined,
-        timeoutMs,
-        signal: signal ?? fiberSignal,
-      });
-      return waitJson<{ fired: "idle"; elapsedMs: number; screen?: string }>(
-        id,
-        outcome,
-        screenTail,
-      );
-    }),
+    refusingAsleep(
+      Effect.tryPromise(async (fiberSignal) => {
+        const { id, idleMs, screenTail, timeoutMs } =
+          args as WaitOutputSettledArgs;
+        const { awaitOutputSettled } = await import("@kolu/padi-client/watch");
+        const outcome = await awaitOutputSettled(padiOf(client), {
+          id,
+          idleMs,
+          screenTail,
+          timeoutMs,
+          signal: signal ?? fiberSignal,
+        });
+        return waitJson<{ fired: "idle"; elapsedMs: number; screen?: string }>(
+          id,
+          outcome,
+        );
+      }),
+    ),
 };
 
 // ── wait_agentState ───────────────────────────────────────────────────────
@@ -200,7 +185,7 @@ export const WaitAgentStateArgsSchema = Schema.Struct({
   until: Schema.Array(Schema.Literals(WAIT_STATES))
     .annotate({
       description:
-        "Resolve once the terminal's detected agent enters ANY of these buckets: working (thinking/tool_use), awaiting (needs the human), waiting (idle prompt).",
+        "Resolve once the terminal's detected agent enters ANY of these buckets: working (thinking/tool_use), awaiting (needs the human), waiting (idle prompt, its turn over), starting (the agent came up and its screen is still being drawn), fresh (that screen has settled and nothing has been said to it yet — the one to wait for before briefing a worker you just launched).",
     })
     .check(Schema.isNonEmpty()),
   settledMs: Schema.optionalKey(
@@ -224,27 +209,30 @@ export const waitAgentStateTool: BespokeTool = {
   // force `kolu debrief`'s protocol constants out of the CLI leaf that owns
   // them into a home both faces reach, for defaults each face can just state.
   description:
-    'Block until a terminal\'s detected agent state enters a target bucket (working / awaiting / waiting) — the precise agent-state done-signal. An agent ALREADY in a target bucket resolves immediately. To ask "is this worker\'s turn REALLY over, and what did it say?" in ONE race-free call — the `kolu debrief` protocol — pass until: ["awaiting","waiting"], settledMs: 15000, screenTail: 40; the three-call version (wait for the bucket, wait for quiet, read the screen) has a hole in each gap. Returns {result: "met", met: {agent, elapsedMs, screen?}} or {result: "timeout"|"gone"|"closed", elapsedMs?, error?}. ONLY "gone" means the terminal is dead: "closed" means this subscription dropped while the terminal was still live, so retry rather than concluding anything about the agent. To supervise several terminals without re-arming a wait per turn, prefer watch_open + watch_next.',
+    'Block until a terminal\'s detected agent state enters a target bucket (working / awaiting / waiting / starting / fresh) — the precise agent-state done-signal. An agent ALREADY in a target bucket resolves immediately. To wait for a worker you have just LAUNCHED to be sayable, pass until: ["fresh"]: that is the agent up with its screen settled and nothing said to it yet, which is when agent_say takes (it REFUSES an agent that is still "starting"). To ask "is this worker\'s turn REALLY over, and what did it say?" in ONE race-free call — the `kolu debrief` protocol — pass until: ["awaiting","waiting"], settledMs: 15000, screenTail: 40; the three-call version (wait for the bucket, wait for quiet, read the screen) has a hole in each gap. Returns {result: "met", met: {agent, elapsedMs, screen?}} or {result: "timeout"|"gone"|"closed", elapsedMs?, error?}. ONLY "gone" means the terminal is dead: "closed" means this subscription dropped while the terminal was still live, so retry rather than concluding anything about the agent. A terminal that is ASLEEP is REFUSED immediately (an error naming it, with state "sleeping" or "parked") rather than waited on — wake it and wait again. To supervise several terminals without re-arming a wait per turn, prefer watch_open + watch_next.',
   // Lifted, not composed — same reason as `wait_outputSettled` above,
   // including the AbortSignal the one-form `tryPromise` would leave unmilled
   // (a Ctrl-C on an unbounded argv wait would hang, never the matrix's 130).
   handler: (args, client, signal) =>
-    Effect.tryPromise(async (fiberSignal) => {
-      const { id, until, settledMs, screenTail, timeoutMs } =
-        args as WaitAgentStateArgs;
-      const { awaitAgentState } = await import("@kolu/padi-client/watch");
-      const outcome = await awaitAgentState(padiOf(client), {
-        id,
-        targets: new Set(until),
-        settledMs,
-        captureScreen: screenTail !== undefined,
-        timeoutMs,
-        signal: signal ?? fiberSignal,
-      });
-      return waitJson<{
-        agent: AgentInfo;
-        elapsedMs: number;
-        screen?: string;
-      }>(id, outcome, screenTail);
-    }),
+    // Refused up front for a dormant terminal — see `wait_outputSettled`.
+    refusingAsleep(
+      Effect.tryPromise(async (fiberSignal) => {
+        const { id, until, settledMs, screenTail, timeoutMs } =
+          args as WaitAgentStateArgs;
+        const { awaitAgentState } = await import("@kolu/padi-client/watch");
+        const outcome = await awaitAgentState(padiOf(client), {
+          id,
+          targets: new Set(until),
+          settledMs,
+          screenTail,
+          timeoutMs,
+          signal: signal ?? fiberSignal,
+        });
+        return waitJson<{
+          agent: AgentInfo;
+          elapsedMs: number;
+          screen?: string;
+        }>(id, outcome);
+      }),
+    ),
 };

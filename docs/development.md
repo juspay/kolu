@@ -24,7 +24,14 @@ running:
 just dev-auto
 ```
 
-The recipe prints the server and Vite URLs. The client has hot reload.
+The recipe prints the server and Vite URLs. The client has hot reload, and the
+server restarts when you save its source; the terminals you opened survive that
+restart.
+
+The run ends everything it started when it ends. Ctrl-C, or a SIGTERM to the
+`just` process, stops the server and the client and ends the padi and kaval the
+server started, with the terminals in them. A `kill -9` of `just` cannot be
+passed on, so use SIGTERM.
 
 For the canonical development ports, use:
 

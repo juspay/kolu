@@ -1,7 +1,7 @@
 /**
  * Composed primitives that drive the live Code-view streaming endpoints.
  *
- *   `subscribeRepoChange(repoRoot)`  → axes 1+2+3+4 collapsed
+ *   `subscribeRepoChange(repoRoot)`  → axes 1+2+3+4+5+6 collapsed
  *   `subscribeFileChange(repoRoot, filePath)`  → axes 1+4 narrowed
  *
  * Both refcounted per their key, both fan out to listeners through one
@@ -33,11 +33,14 @@
  * `subscribeRepoChange` speculatively.
  */
 
+import { distinctAskerLabels, type WatchAsker } from "kolu-io";
 import type { Logger } from "kolu-shared";
 import { WATCHER_DEBOUNCE_MS } from "./git-dir.ts";
+import { watchGitConfig } from "./config-watcher.ts";
 import { watchGitHead } from "./head-watcher.ts";
 import { watchGitIndex } from "./index-watcher.ts";
 import { watchGitReflog } from "./reflog-watcher.ts";
+import { watchGitRemoteRefs } from "./remote-refs-watcher.ts";
 import { watchWorkingTree } from "./working-tree-watcher.ts";
 
 /** How long a composed entry outlives its LAST reference before the upstream
@@ -54,8 +57,21 @@ import { watchWorkingTree } from "./working-tree-watcher.ts";
 export const WATCHER_RETIRE_GRACE_MS = 30_000;
 
 interface SharedComposed {
-  subscribe(onChange: () => void): () => void;
+  subscribe(onChange: () => void, asker: WatchAsker): () => void;
 }
+
+interface ComposedListener {
+  readonly onChange: () => void;
+  readonly asker: WatchAsker;
+}
+
+/** One upstream leaf watcher a composed entry installs. It is handed the
+ *  entry's LIVE view of its own askers, so the leaf's diagnostic row names the
+ *  terminal or stream at the top, never the composer. */
+type UpstreamInstall = (
+  askers: () => readonly string[],
+  onChange: () => void,
+) => () => void;
 
 const repoChangeWatchers = new Map<string, SharedComposed>();
 const fileChangeWatchers = new Map<string, SharedComposed>();
@@ -73,13 +89,13 @@ const fileChangeWatchers = new Map<string, SharedComposed>();
  *  retiring twice would unsubscribe the upstreams twice and double-log the
  *  retire line #2286's measurement greps for. */
 function compose(
-  upstreamInstalls: ((onChange: () => void) => () => void)[],
+  upstreamInstalls: UpstreamInstall[],
   onLast: () => void,
   logLabel: string,
   logFields: Record<string, unknown>,
   log?: Logger,
 ): SharedComposed {
-  const listeners = new Set<() => void>();
+  const listeners = new Set<ComposedListener>();
   let timer: NodeJS.Timeout | undefined;
   let retireTimer: NodeJS.Timeout | undefined;
   let retired = false;
@@ -88,9 +104,9 @@ function compose(
     clearTimeout(timer);
     timer = setTimeout(() => {
       timer = undefined;
-      for (const cb of [...listeners]) {
+      for (const listener of [...listeners]) {
         try {
-          cb();
+          listener.onChange();
         } catch (e) {
           log?.error(
             { err: e instanceof Error ? e.message : String(e), ...logFields },
@@ -101,7 +117,17 @@ function compose(
     }, WATCHER_DEBOUNCE_MS);
   }
 
-  const upstreamUnsubs = upstreamInstalls.map((install) => install(tick));
+  /** Who this entry is held for, right now. In its retire grace it has no
+   *  listener, and says so rather than naming nobody. */
+  const askers = (): readonly string[] =>
+    listeners.size === 0
+      ? [
+          `${logLabel} (no subscriber; retiring within ${WATCHER_RETIRE_GRACE_MS / 1000} s)`,
+        ]
+      : distinctAskerLabels([...listeners].map((listener) => listener.asker));
+  const upstreamUnsubs = upstreamInstalls.map((install) =>
+    install(askers, tick),
+  );
   log?.info(logFields, `${logLabel} watcher installed`);
 
   /** A reference arrived — cancel any pending retirement, because the upstreams
@@ -131,11 +157,12 @@ function compose(
   }
 
   return {
-    subscribe(onChange) {
+    subscribe(onChange, asker) {
       acquired();
-      listeners.add(onChange);
+      const listener: ComposedListener = { onChange, asker };
+      listeners.add(listener);
       return () => {
-        if (!listeners.delete(onChange)) return;
+        if (!listeners.delete(listener)) return;
         released();
       };
     },
@@ -152,10 +179,12 @@ function repoChangeEntry(repoRoot: string, log?: Logger): SharedComposed {
   if (!entry) {
     entry = compose(
       [
-        (cb) => watchGitHead(repoRoot, cb, log),
-        (cb) => watchGitReflog(repoRoot, cb, log),
-        (cb) => watchGitIndex(repoRoot, cb, log),
-        (cb) => watchWorkingTree(repoRoot, cb, log),
+        (askers, cb) => watchGitHead(repoRoot, askers, cb, log),
+        (askers, cb) => watchGitReflog(repoRoot, askers, cb, log),
+        (askers, cb) => watchGitIndex(repoRoot, askers, cb, log),
+        (askers, cb) => watchWorkingTree(repoRoot, askers, cb, log),
+        (askers, cb) => watchGitConfig(repoRoot, askers, cb, log),
+        (askers, cb) => watchGitRemoteRefs(repoRoot, askers, cb, log),
       ],
       () => repoChangeWatchers.delete(repoRoot),
       "git: repo-change",
@@ -169,21 +198,44 @@ function repoChangeEntry(repoRoot: string, log?: Logger): SharedComposed {
 
 /**
  * Subscribe to "any file or git-state change in this repo." Refcounted per
- * `repoRoot`. Composes all four watcher primitives:
+ * `repoRoot`. Composes six watcher primitives:
  *
  *   1. `watchGitHead`          — branch identity (`.git/HEAD`)
  *   2. `watchGitReflog`        — HEAD movement (`.git/logs/HEAD`)
  *   3. `watchGitIndex`         — staging (`.git/index`)
  *   4. `watchWorkingTree`      — saves / creates / deletes / renames
+ *   5. `watchGitConfig`        — the repository's config (the shared `config`)
+ *   6. `watchGitRemoteRefs`    — the remote-tracking refs (`refs/remotes/`
+ *                                at any depth, and `packed-refs`)
+ *
+ * Axes 5 and 6 are here because the reads this pulse drives depend on more
+ * than the checkout. Axis 5 is the repository's own `config`: every git read
+ * depends on it (file mode, untracked-file settings, the ignore file's path),
+ * and a status in branch mode depends on its remotes — `resolveBase` answers
+ * "no base" for a repo with no `origin` and a `BASE_BRANCH_NOT_FOUND` error
+ * for one whose `origin` was never fetched, and `git remote add` moves a repo
+ * from the first to the second by writing `config` and nothing else. It is the
+ * refcounted watcher `subscribeGitInfo` already holds for a terminal in the
+ * repo, so a repo a terminal sits in gains no OS handle from it.
+ *
+ * Axis 6 is the base a branch status compares against: `origin/<default>`,
+ * found through `refs/remotes/origin/HEAD`. `git fetch`, `git push`, `git
+ * remote set-head` and a prune move those refs and write nothing any other
+ * axis watches. It hears the subtree appear, since a remote
+ * never fetched has no `refs/remotes/` yet, and a folder created under it
+ * later (a second remote, a branch name with a slash).
+ *
+ * Both are shared per COMMON git dir, so a repo's worktrees hold one of each.
  *
  * Drives `git.onStatusChange` and `git.onDiffChange`.
  */
 export function subscribeRepoChange(
   repoRoot: string,
+  asker: WatchAsker,
   onChange: () => void,
   log?: Logger,
 ): () => void {
-  return repoChangeEntry(repoRoot, log).subscribe(onChange);
+  return repoChangeEntry(repoRoot, log).subscribe(onChange, asker);
 }
 
 /**
@@ -199,6 +251,7 @@ export function subscribeRepoChange(
 export function subscribeFileChange(
   repoRoot: string,
   filePath: string,
+  asker: WatchAsker,
   onChange: () => void,
   log?: Logger,
 ): () => void {
@@ -207,8 +260,9 @@ export function subscribeFileChange(
   if (!entry) {
     entry = compose(
       [
-        (cb) => watchGitHead(repoRoot, cb, log),
-        (cb) => watchWorkingTree(repoRoot, cb, log, { filePath }),
+        (askers, cb) => watchGitHead(repoRoot, askers, cb, log),
+        (askers, cb) =>
+          watchWorkingTree(repoRoot, askers, cb, log, { filePath }),
       ],
       () => fileChangeWatchers.delete(key),
       "git: file-change",
@@ -217,7 +271,7 @@ export function subscribeFileChange(
     );
     fileChangeWatchers.set(key, entry);
   }
-  return entry.subscribe(onChange);
+  return entry.subscribe(onChange, asker);
 }
 
 /** Test-only — number of LIVE (repoRoot) entries: every entry whose upstream

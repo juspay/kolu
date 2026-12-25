@@ -27,9 +27,10 @@
 # ci/protect never grows a shard name. Our darwin pool is a single host, so
 # nothing is ever free to borrow there and every darwin lane resolves to TOTAL=1.
 #
-# Two leaves are sharded today: `e2e` (cucumber owns the split) and `daemon`
-# (vitest `--shard`, which is what makes a leaf whose wall time is a handful of
-# expensive files — not one long suite — divide at all). Each owns its own
+# Two leaves are sharded today: `e2e` (cucumber owns the split, translated in
+# `_e2e-suite`) and `daemon` (vitest
+# `--shard`, which is what makes a leaf whose wall time is a handful of
+# expensive files — not one long suite — divide at all). `daemon` owns its own
 # translation of the zero-based `ODU_SHARD_*` pair; see the recipes below.
 
 # Submodule recipes default to running from the submodule's directory (`ci/`),
@@ -59,7 +60,8 @@ nix_shell := if env('IN_NIX_SHELL', '') != '' { '' } else { 'nix develop --accep
 #     Their nodes depend on `nix` so Nix builds do not fight over CPU, memory,
 #     and store locks; each remains a separate status and source boundary.
 #   * Every other node that invokes `nix build` depends on `nix`: e2e's
-#     `.#koluBin`, smoke's `.#default`, and the pnpm hash rebuild. Their
+#     `.#koluBin-solid-dev`, e2e-prod's `.#koluBin`, smoke's `.#default`,
+#     and the pnpm hash rebuild. Their
 #     commands remain self-contained, but start from a warmed store after the
 #     root evaluator/build process has exited instead of competing with it for
 #     CPU, memory, and Nix locks.
@@ -67,11 +69,17 @@ nix_shell := if env('IN_NIX_SHELL', '') != '' { '' } else { 'nix develop --accep
 #
 # The remaining edges intentionally trade critical-path length for lower peak
 # contention.
+#
+# ONE ROOT FOR BOTH PLATFORMS, and every node it names must be enabled on each
+# of them: `just` resolves an enabled recipe's dependencies when it parses the
+# file, so a root naming a `[linux]`-only recipe on Darwin fails every Darwin
+# command with "unknown dependency" before any recipe runs
+# (`packages/tests/governance/ciDefaultLists.test.ts` holds that).
 [linux]
 [macos]
 [parallel]
 [metadata("ci")]
-default: nix agent-flake-nix agent-bake website-nix website-pnpm-hash-fresh surface-examples-nix solid-browser-example-nix odu-nix home-manager e2e e2e-governance dev-smoke smoke fmt biome unit daemon upgrade-window surface-example-build surface-app-example-build pnpm-hash-fresh
+default: nix agent-flake-nix agent-bake agent-models agent-published website-nix website-pnpm-hash-fresh surface-examples-nix solid-browser-example-nix odu-nix home-manager e2e e2e-prod e2e-governance dev-smoke smoke fmt biome unit daemon upgrade-window surface-example-build surface-app-example-build pnpm-hash-fresh
 
 # Single per-platform `pnpm install`. The runner fans every recipe out into
 # its own process and starts them all in parallel as soon as setup completes,
@@ -96,7 +104,7 @@ install:
 # path doesn't exist yet. The first `nix build` realizes the path (from
 # substituter or fresh fetch); --rebuild then forces re-execution and
 # compares, so a stale cached artifact at the declared hash (local store
-# or cache.nixos.asia) can't silently satisfy a hash that no longer
+# or cache.kolu.dev/kolu-r2) can't silently satisfy a hash that no longer
 # matches the lockfile.
 pnpm-hash-fresh: nix
     nix build .#pnpmDeps --no-link
@@ -110,8 +118,23 @@ pnpm-hash-fresh: nix
 # 2. Run `nix flake check --no-build` as the whole-output evaluation/schema
 #    gate. Step 1 already realizes the check derivations; this command exists
 #    only to validate the flake structure and evaluation.
+#
+# `--link` IS THE PUSH: odu globs `result*` in the directory the recipe ran in
+# and pushes each closure to the cache this repo already substitutes from, so
+# a `--no-link` build warms nothing (`ci/README.md`, "The cache is warmed by
+# the run"). Carried by the three invocations the GitHub workflow used to
+# `warm`; `surface-examples-nix`, `solid-browser-example-nix` and
+# `home-manager` below each own why they do not.
+#
+# `[metadata("odu:pin")]` HOLDS WHAT THAT PUSH LANDED: on a run on the default
+# branch odu re-points the pin `juspay/kolu@master/<system>` at this closure, so
+# GC never collects master's linux build. That is the same pin name
+# `.github/workflows/nix-cache.yml` makes for aarch64-darwin, so the two systems
+# share one naming scheme and linux needs no workflow of its own. A run on any
+# other branch — every PR — still pushes, and pins nothing.
+[metadata("odu:pin")]
 nix:
-    bash ci/flake-build .
+    bash ci/flake-build --link .
     nix flake check --no-build --accept-flake-config -L
 
 # Evaluate every remote-agent package from the exact minimal source flake baked
@@ -126,6 +149,15 @@ nix:
 # that file's expose/prove note). This recipe is therefore the ONLY gate on the
 # exposed attrs. Delete it and a fileset gap that reaches `default` or the TUIs
 # surfaces at dial time on a user's box.
+#
+# AND IT IS THE PURITY GATE. `--option allow-import-from-derivation false` is
+# the whole claim of this lane's eval: a binder resolves
+# `<baked-source>#packages.<system>.padi-agent.drvPath` with whatever store it
+# has — on a fresh host that is the shipped closure and nothing else — so an
+# eval that must first REALISE something (a workspace member read out of a
+# build; see `pinSource` in nix/workspace.nix) goes off to compile stdenv on
+# the user's machine, offline, and provisioning never ships an agent at all.
+# Here the same eval fails loudly instead, naming the derivation it wanted.
 agent-flake-nix: nix
     #!/usr/bin/env bash
     set -euo pipefail
@@ -136,18 +168,22 @@ agent-flake-nix: nix
     agent_packages="$({{ nix_shell }} jq -r '.expose[]' nix/agent-packages.json)"
     [[ -n "$agent_packages" ]]
     while IFS= read -r package; do
-      drv="$(nix eval --accept-flake-config --raw "$agent_flake_ref#packages.$system.$package.drvPath")"
+      drv="$(nix eval --accept-flake-config --option allow-import-from-derivation false --raw "$agent_flake_ref#packages.$system.$package.drvPath")"
       case "$drv" in
         *.drv) ;;
         *) echo "$package resolved to '$drv', not a derivation path" >&2; exit 1 ;;
       esac
+      # The gate's only output: a pass and an empty loop must not look alike.
+      echo "agent-flake-nix: $package -> $drv"
     done <<< "$agent_packages"
 
 # Build and schema-check the website subflake after the root Kolu build exits.
 # Packages and checks are both required; the website intentionally has no
-# development shell of its own.
+# development shell of its own. `--link` for the same reason `nix` carries it:
+# the website's closure shares nothing with the root flake (`./website` pins
+# its own nixpkgs), so this lane is its only writer.
 website-nix: nix
-    bash ci/flake-build --kinds packages,checks ./website
+    bash ci/flake-build --link --kinds packages,checks ./website
     nix flake check ./website --no-build --accept-flake-config -L
 
 # Verify website/pnpm-lock.yaml against the website subflake's declared fixed
@@ -159,19 +195,24 @@ website-pnpm-hash-fresh: website-nix
 
 # Build every Nix package shipped by the @kolu/surface examples. These depend
 # on Kolu's workspace source and pnpm closure, so run after the root Nix gate.
+#
+# No `--link`: these build docsites nobody substitutes, so they stay out of
+# the cache exactly as they stayed out of the GitHub workflow's warm set.
 surface-examples-nix: nix
     bash ci/flake-build --kinds packages ./packages/surface/example
     nix flake check ./packages/surface/example --no-build --accept-flake-config -L
 
 # Build the @kolu/solid-browser docsite from its independent example subflake.
+# No `--link`, same reason as `surface-examples-nix`.
 solid-browser-example-nix: nix
     bash ci/flake-build --kinds packages ./packages/solid-browser/example
     nix flake check ./packages/solid-browser/example --no-build --accept-flake-config -L
 
 # Build the repository-pinned Odu coordinator from ci/flake.nix. Odu drives the
 # pipeline, but its package must not make `nix run` evaluate CI tooling.
+# `--link`: `./ci` pins its own nixpkgs too, so nothing else warms it.
 odu-nix: nix
-    bash ci/flake-build --kinds packages ./ci
+    bash ci/flake-build --link --kinds packages ./ci
     nix flake check ./ci --no-build --accept-flake-config -L
 
 # Build the separate home-manager example flake. Deliberately NOT dependent on
@@ -181,6 +222,11 @@ odu-nix: nix
 # this node behind the root gate. Darwin checks the activation package and
 # launchd configuration. Linux checks the NixOS configuration and runs the
 # service, adoption, and upgrade VM tests.
+#
+# No `--link`, and never add one: these outputs are NixOS system toplevels and
+# VM-test runners for an EXAMPLE configuration. Nobody substitutes them, and a
+# machine that did would be pulling a test fixture's system closure out of
+# kolu's cache.
 home-manager:
     if [ "$(uname)" = Darwin ]; then \
       bash ci/flake-build --kinds checks ./nix/home/example -- --override-input kolu .; \
@@ -220,20 +266,105 @@ dev-smoke: install
 agent-bake: nix
     {{ nix_shell }} just --no-deps test-agent-bake
 
-# `just test` builds `.#koluBin` itself (justfile `test` recipe). Depend on
-# `nix` as well as the shared pnpm install so that build is an already-realized
-# lookup, not a concurrent Nix build.
+# Padi's model call against the TWO REAL PACKAGES — this tree's floor and
+# upstream's package from the commit before `--models` existed — rationale with
+# the recipe (root justfile `test-agent-models`). A LANE, not a check inside
+# `ci::nix`: real launchers want a writable HOME, and a harness that lists asks
+# its own catalogue, neither of which the build sandbox has. Depends on
+# `install` (vitest) and `nix` so both `nix build`s are already-realized
+# lookups rather than builds racing ci::nix.
+agent-models: install nix
+    {{ nix_shell }} just --no-deps test-agent-models
+
+# Can every kind of host take the package kolu DELIVERS — upstream's newest
+# published, which is what every host actually serves — and does it answer
+# every call kolu's contract makes? Rationale with the recipe (root justfile
+# `test-agent-published`). A LANE because it reads upstream's HTTPS index and
+# pulls that closure from upstream's binary cache; a sandboxed check has no
+# network and could only stay silent, which is how the model question shipped
+# unanswerable on every delivered host. RED until upstream publishes a package
+# that each kind of host takes and that answers, and green then with no change
+# in this repo.
+agent-published: install nix
+    {{ nix_shell }} just --no-deps test-agent-published
+
+# THE E2E LANE: the whole browser suite, run against a server whose client is
+# built on Solid's DEVELOPMENT runtime (`.#koluBin-solid-dev`, default.nix
+# `koluBinSolidDev`), failing any scenario whose pages print a Solid dev
+# diagnostic or warning (packages/tests/support/solidDevBuild.ts). One run
+# gives both verdicts: every step's functional assertion, and the diagnostics
+# only the running app reaches (unit and component tests already fail on
+# theirs). The diagnostic codes do not exist in Solid's production engine at
+# all, so this is the only build that can report them. A deploy mid-scenario
+# lands on the dev-mode client too (`.#koluBin-solid-dev-next-padi-build`).
+# The shipped build is driven by `e2e-prod` below.
+#
+# IT PASSES ON THE FIRST ATTEMPT. The lane sets no `CUCUMBER_RETRY` budget at
+# all, so every scenario either passes first time or fails the lane. It used
+# to narrow a shared budget to one flaky scenario (`@flaky-2440`); that flake
+# was fixed at its source (juspay/kolu#2440), and a budget narrowed to nobody
+# would still be a retry arm waiting to be re-pointed. `KOLU_E2E_SOLID_DEV=1`
+# below asserts the server, and a diagnostic raised on any attempt fails the
+# scenario for good — the verdict is carried across attempts by
+# `SolidVerdictLedger` (packages/tests/support/solidDevBuild.ts), so a retry
+# a developer sets locally cannot hide a finding either. A retry is what hid a
+# real defect behind a green lane when the full suite also ran on the
+# production build with a budget for every scenario.
+# `packages/tests/governance/devLaneRetry.test.ts` holds both halves to the
+# real suite.
+#
+# Depends on `nix` as well as the shared pnpm install, so the two server
+# builds are already-realized lookups, not concurrent Nix builds.
 #
 # The sharded browser leaf (the shard contract is at the top of this file):
 # the browser suite is the longest pole on the Linux lane and dwarfs the burst
 # `install`+`nix` copies a borrowed box pays, so it is worth up to four slots.
 # Cucumber owns the actual split (`CUCUMBER_SHARD`, packages/tests/cucumber.js);
-# this recipe only translates odu's zero-based index into Cucumber's one-based
+# `_e2e-suite` only translates odu's zero-based index into Cucumber's one-based
 # one, and refuses a pair that does not parse. With neither variable set — a
-# local `just ci::e2e`, and every darwin lane — this is the command it has
-# always been.
+# local `just ci::e2e`, and every darwin lane — the whole suite runs in one
+# process.
 [metadata("odu:shard=4")]
 e2e: install nix
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dev_build_start="$(date +%s)"
+    export KOLU_SERVER="$(nix build .#koluBin-solid-dev --no-link --print-out-paths)/bin/kolu"
+    export KOLU_SERVER_NEXT_BUILD="$(nix build .#koluBin-solid-dev-next-padi-build --no-link --print-out-paths)/bin/kolu"
+    # What the lane's two dev-mode builds cost this slice, in its own log.
+    echo "e2e: dev-build=$(( $(date +%s) - dev_build_start ))s"
+    # The harness turns the console check on from what the server SERVES
+    # (`/solid-dev.json`, shipped by the dev-mode dist). This flag is this
+    # lane's assertion that it must be there: a run handed a production server
+    # fails in BeforeAll instead of passing with the check off.
+    export KOLU_E2E_SOLID_DEV=1
+    just --no-deps ci::_e2e-suite
+
+# THE SHIPPED BUILD, IN A BROWSER: a short set of scenarios against the
+# production server (`.#koluBin`, which `just test` builds when no
+# `KOLU_SERVER` is given) and its deploy build (`.#koluBin-next-padi-build`).
+# The production engine is a different file from the development one — it
+# lacks the dev engine's checks and its attribution memory — and nothing else
+# on the gate loads the shipped client in a browser (`smoke` boots the binary
+# and reads `/api/health`). The set is the scenarios tagged `@shipped-build`:
+# the fewest that prove the shipped build boots, connects, opens a terminal
+# that takes input, and survives an upgrade (a deploy under the open page,
+# then Reload onto the new build). What the full suite asserts on the
+# development build is NOT re-asserted on the production one; that is the
+# trade this lane makes.
+#
+# FIRST ATTEMPT ONLY: no `CUCUMBER_RETRY`, so a failure is a failure.
+# `CUCUMBER_TAGS` replaces cucumber.js's default filter, so `@skip` is
+# excluded here explicitly. `packages/tests/governance/devLaneRetry.test.ts`
+# holds the tag, the set and the missing retry budget to this recipe.
+e2e-prod: install nix
+    CUCUMBER_TAGS='@shipped-build and not @skip' {{ nix_shell }} just --no-deps test
+
+# The browser suite the e2e lane runs: odu's shard pair translated for
+# Cucumber, then the root `test` recipe, which takes `KOLU_SERVER` /
+# `KOLU_SERVER_NEXT_BUILD` from the caller.
+[private]
+_e2e-suite:
     #!/usr/bin/env bash
     set -euo pipefail
     # Fail loud on a half-set or out-of-range pair rather than silently running
@@ -243,25 +374,21 @@ e2e: install nix
       if [[ ! "${ODU_SHARD_INDEX:-}" =~ ^(0|[1-9][0-9]*)$ ]] \
         || [[ ! "${ODU_SHARD_TOTAL:-}" =~ ^[1-9][0-9]*$ ]] \
         || ((ODU_SHARD_INDEX >= ODU_SHARD_TOTAL)); then
-        echo "ci::e2e: invalid shard pair ODU_SHARD_INDEX='${ODU_SHARD_INDEX:-}' ODU_SHARD_TOTAL='${ODU_SHARD_TOTAL:-}'" >&2
+        echo "ci::_e2e-suite: invalid shard pair ODU_SHARD_INDEX='${ODU_SHARD_INDEX:-}' ODU_SHARD_TOTAL='${ODU_SHARD_TOTAL:-}'" >&2
         exit 2
       fi
       export CUCUMBER_SHARD="$((ODU_SHARD_INDEX + 1))/$ODU_SHARD_TOTAL"
       echo "e2e: shard=$CUCUMBER_SHARD (odu index=$ODU_SHARD_INDEX of $ODU_SHARD_TOTAL)"
     fi
-    # CUCUMBER_RETRY is the residual safety net for darwin-runner-load flakes
-    # that survive the structural fixes in #955. Darwin runs at 2, linux at 1:
-    # the darwin residual is an fs-event-drop class (e.g. the live-reload
-    # edit→preview refresh whose single FSEvents notification the kernel
-    # occasionally drops under the post-koluBin-build storm) that can lose two
-    # attempts; the third absorbs that tail. Linux's filesystem watch is
-    # reliable, so it stays at 1. Local `just test-quick` leaves it unset
-    # (0 = off) so real failures surface on the first attempt.
+    # No CUCUMBER_RETRY: every scenario passes on its first attempt or the
+    # lane fails. Retries are what hid a real defect behind a green lane before,
+    # and the one scenario that had a budget (`@flaky-2440`) was fixed at its
+    # source. See the `e2e` comment above.
     # `--no-deps`: ci::install already installed the workspace; without it the
     # `test: install` dep re-runs `pnpm install` concurrently with the unit lane
     # and the two races corrupt the shared node_modules/.bin (vitest exit 126).
     # See the funnel rule at the top of this file and the `test` recipe comment.
-    CUCUMBER_RETRY=$([ "$(uname)" = Darwin ] && echo 2 || echo 1) {{ nix_shell }} just --no-deps test
+    {{ nix_shell }} just --no-deps test
 
 # Wave 0's non-browser guard: parse the real Gherkin suite, compare its
 # immutable inventory with every committed inventory reachable from HEAD, and
@@ -300,16 +427,40 @@ unit: install
 # What it cost was structural: `unit` on `daemon`'s critical path, and that
 # closure replayed on every borrowed shard box before its own slice.
 #
-# SHARDED (the shard contract is at the top of this file): the Linux lane's
-# second-longest pole. Its wall time is a handful of expensive FILES, not one
-# long suite — `packages/padi/src/dial.test.ts` alone is ~170 s of padi's 308 s,
-# almost all of it wall-clock deadlines baked into ONE test — so no package-level
-# fan-out helps and a borrowed box is already worth it.
+# SHARDED (the shard contract is at the top of this file): one of the Linux
+# lane's two long poles. Its wall time is a handful of expensive FILES, not one
+# long suite: of ~760 s of vitest time unsharded, `@kolu/padi` is ~420 and
+# `kaval` ~115, and nine of their files — wall-clock product deadlines the
+# tests wait out, the same on every machine — are ~430 of that. So no
+# package-level fan-out helps and a borrowed box is already worth it.
+#
+# WHO SPLITS WHAT. `test-daemon` hands every package the same vitest
+# `--shard=<i>/<n>`. padi and kaval deal their files by MEASURED TIME
+# (`DaemonShardSequencer`, packages/daemon-test-gate/src/shardSequencer.ts: a
+# table of those nine files' seconds, longest first to the lightest slice, the
+# rest dealt evenly around them), because vitest's own split — a contiguous
+# run of the list sorted by the SHA-1 of each path — put all the long files in
+# slice 1: 608–713 s against ~175 s for slice 2, over 18 two-machine runs.
+# Every other daemon package keeps vitest's split. The table only moves
+# balance: every file is in exactly one slice either way.
+#
+# INSIDE padi, files run one at a time — except the dial suite's three
+# kaval-deadline files (`PADI_SIDE_BY_SIDE_TESTS`, the same module), which run
+# SIDE BY SIDE as their own vitest project: 258 s of waiting on product
+# deadlines becomes the longest of the three, ~123 s. They are one row of the
+# table, so they always share a slice and the overlap happens on one machine.
+# Every other padi file, and every kaval file, still runs one at a time.
+# padi's config also names the two files only their own lanes run
+# (`upgrade-window` below and `agent-models`) as an `on-request` project, and
+# its `test:daemon` runs every project but that one: a command-line
+# `--exclude` reaches no vitest project, so the config is where a file's lane
+# is said.
 #
 # N is MEASURED, not guessed. One run at a time with the whole pool free
 # (`selectors: ["ci::daemon"]`, x86_64-linux), the folded `ci::daemon` duration
 # and the slowest slice against the ceiling — measured while the node still
-# carried the `unit` edge, so each borrowed box's closure included it:
+# carried the `unit` edge, so each borrowed box's closure included it, and
+# while padi's dial suite was one file that vitest's split placed:
 #
 #     N   folded daemon   slowest slice
 #     2        352 s           352 s
@@ -320,10 +471,10 @@ unit: install
 #
 # The slowest slice stops moving between 5 and 6 (146 s → 144 s, inside host
 # noise), so 5 is the ceiling: past it a shard only costs a saturated pool and
-# an extra `install` closure without shortening the lane. The residual is
-# padi's ~70 s `dial.test.ts` — ONE file, indivisible by any file-level split —
-# plus the primary box's own `install` closure, which a shard cannot borrow
-# away. These six runs had the pool to themselves; `e2e` shares the SAME
+# an extra `install` closure without shortening the lane. What no shard can
+# borrow away is the longest single file (`dial.kavalComatose.test.ts`, ~123 s
+# of probe deadlines) and the primary box's own `install` closure.
+# These six runs had the pool to themselves; `e2e` shares the SAME
 # optional-worker pool (each root takes a prefix up to its own ceiling, so the
 # two compete only when both are live), which is why the ceiling is not raised
 # further: a count the pool cannot feed is a wait, not a speedup.
@@ -336,7 +487,9 @@ daemon: install
 # fetches tags, nix-builds previous-tag #kaval AND current #kaval, refuses if
 # their store paths are identical (that would collapse the window to a
 # same-version recycle — the failure mode that green-washed a first landing),
-# then runs one vitest file under the daemon gate. Both platforms.
+# then runs one vitest file under the daemon gate — named by path, which finds
+# it in padi's `on-request` vitest project, the one the `daemon` lane does not
+# run. Both platforms.
 # KOLU_UPGRADE_WINDOW_REQUIRE=1 makes a missing/non-tag/identical previous a
 # hard fail (so CI never silently skips or same-versions). Depends on `nix`
 # so the current flake is already warm; the previous-ref build is additional.
@@ -457,29 +610,27 @@ biome: install
 
 # Attach a live dashboard to a run in progress (paints over `.ci/odu.sock`).
 attach:
-    nix run ./ci#odu -- attach
+    nix run ./ci#odu -- ci attach
 
 # The final green-gate: the COMPLETE required-status-check set, which is two
 # lists — odu's canonical `<recipe>@<platform>` contexts for the gated CI
 # platform (`x86_64-linux`, pinned by the script so the required list can never
 # drift with a machine-local host file; pass `--platform aarch64-darwin` to add
 # a darwin lane deliberately), PLUS the GitHub Actions contexts that
-# `.github/workflows/nix-cache.yml` posts for the Attic cache warm — those stay
+# `.github/workflows/nix-cache.yml` posts for the binary-cache warm — those stay
 # two-platform, and the macOS one stays required, because a cold darwin cache is
 # what #2101 was about. This is the source of truth for "is CI done"; verify
 # each is green with `gh pr checks`.
 # Extra args pass straight through to odu, so `just ci::protect --dry-run`
 # prints the whole set without touching the branch.
 #
-# The append lives in `ci/protect` — inside this path — because `odu protect`
-# REPLACES `required_status_checks.contexts` with its DAG list and has no
-# extra-context flag: a context enrolled by hand survives only until the next
-# person runs protect. And the cache warm has to be gated, not merely green:
-# when it was green-but-not-required, a deploy off that commit found no agent
-# closure in the cache and compiled the daemon on the remote host over ssh
-# (juspay/kolu#2101, G7). The script derives those context names by parsing the
-# workflow (a check-run is named `<job-id> (<matrix value>)`) and refuses to
-# touch branch protection at all if that shape has drifted.
+# The two lists live in two places GitHub enforces together; which goes where,
+# and why the classic list is replaced rather than appended to, is odu's
+# behaviour and lives in `ci/protect`'s header, the one place to update when it
+# moves. The cache warm has to be gated, not merely green: when it was
+# green-but-not-required, a deploy off that commit found no agent closure in
+# the cache and compiled the daemon on the remote host over ssh
+# (juspay/kolu#2101, G7).
 protect *args:
     bash ci/protect {{ args }}
 

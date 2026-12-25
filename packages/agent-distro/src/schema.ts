@@ -54,7 +54,9 @@ export type AgentDistroSetting = typeof AgentDistroSettingSchema.Type;
 
 /** What padi holds between its boot and the binder's first push: OFF. A
  *  terminal opened in that window gets no agents (and no chip), which is the
- *  honest reading of "nobody has told this daemon the user's choice yet". */
+ *  honest reading of "nobody has told this daemon the user's choice yet" —
+ *  and why the restore padi starts by itself waits for that push rather than
+ *  spawn under this value. */
 export const DEFAULT_AGENT_DISTRO_SETTING: AgentDistroSetting = {
   enabled: false,
   profiles: [],
@@ -82,10 +84,14 @@ export function agentDistroSettingEqual(
  *     lands: a terminal never starts without a profile the setting names.
  *   - `ready` — new terminals get `set` (the package's exact store path and
  *     the built profiles, in stack order; its stack is theirs) — `delivering`
- *     while kolu-server delivers a newer set and this one keeps serving.
+ *     while kolu-server delivers a newer set and this one keeps serving — and
+ *     `answers`, the flags that package's picker answers (its own
+ *     `share/agent-distro/answers`, `[]` for one older than the file): a
+ *     package older than kolu's calls (`./models.ts`' `missingPackageCalls`)
+ *     still serves terminals, but no model can be asked of it.
  *   - `error` — the delivery failed and nothing serves: `message` states its
- *     cause (kolu-server's words, with Nix's own line). New terminals get no
- *     agents.
+ *     cause (kolu-server's words) on its first line, and Nix's own output on
+ *     the lines after it (`./failure.ts`). New terminals get no agents.
  *
  *  A `Schema.Union` of structs discriminated on `kind`, like
  *  `NewTerminalPolicySchema`. */
@@ -104,6 +110,7 @@ export const AgentDistroStatusSchema = Schema.Union([
     kind: Schema.Literal("ready"),
     set: DeliveredSetSchema,
     delivering: Schema.Boolean,
+    answers: Schema.Array(Schema.String),
   }),
   Schema.Struct({
     kind: Schema.Literal("error"),
@@ -139,7 +146,8 @@ export function statusStack(
  *   - `pending` — locking or building it now (a first fetch can take a while);
  *   - `resolved` — it built: the name and description it gives itself, and
  *     the revision it was locked to (absent for a path);
- *   - `failed` — it did not: Nix's or agent-distro's own words, on one line. */
+ *   - `failed` — it did not: Nix's or agent-distro's own words — the cause on
+ *     the first line, Nix's output on the lines after it (`./failure.ts`). */
 export const AgentProfileResolutionSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("pending") }),
   Schema.Struct({
@@ -192,8 +200,9 @@ export const AgentDistroReceiptSchema = Schema.Struct({
   lastRun: Schema.optionalKey(AgentUpdateRunSchema),
   events: Schema.Array(AgentUpdateEventSchema),
   /** The host's files would not read (a format upstream changed, say):
-   *  why, in padi's words. The rest is then empty — never a stale receipt
-   *  passed off as current. */
+   *  why, in padi's words — its first line the cause, any lines after it the
+   *  evidence (`./failure.ts`). The rest is then empty — never a stale
+   *  receipt passed off as current. */
   error: Schema.optionalKey(Schema.String),
 });
 
@@ -240,8 +249,9 @@ export type TerminalAgents = typeof TerminalAgentsSchema.Type;
  *   - `landed` — every path of `set` is valid in this host's store and
  *     rooted there: padi points `current` at the package, records the set,
  *     and new terminals get it. Its stack is the set's own;
- *   - `failed` — the delivery did not land: its cause in kolu-server's words.
- *     Whatever served keeps serving. */
+ *   - `failed` — the delivery did not land: its cause in kolu-server's words
+ *     on the first line, and the evidence (what Nix or the copy printed) on
+ *     the lines after it (`./failure.ts`). Whatever served keeps serving. */
 export const AgentDistroDeliveryReportSchema = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("delivering"),

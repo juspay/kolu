@@ -20,6 +20,20 @@ packages:
   # `agent-distro` pin by the same mechanism — `@kolu/agent-distro` imports the
   # updater's own due rule, history line and versions wording from it.
   - juspay/agent-distro
+  # corvu-next's dialog, drawer, resizable and tooltip and the six packages
+  # they depend on — GENERATED, never committed (`.gitignore`), grafted from a
+  # BUILD of the npins `corvu-next` pin (`builtPins` in `nix/workspace.nix`).
+  # Ten paths, not a glob, for the same reason as odu's.
+  - corvu-next/dialog
+  - corvu-next/drawer
+  - corvu-next/resizable
+  - corvu-next/tooltip
+  - corvu-next/utils
+  - corvu-next/presence
+  - corvu-next/dismissible
+  - corvu-next/focus-trap
+  - corvu-next/prevent-scroll
+  - corvu-next/transition-size
 
 # Effect 4 (stable). Every @effect/* package must resolve to the SAME version as
 # `effect` itself, so these are exact pins (no `^`) for kolu-private members.
@@ -53,10 +67,10 @@ packages:
 #   1. this catalog, 2. `pnpm.overrides` in package.json,
 #   3. every literal spec — `grep -rl '"effect": "4' packages/*/package.json packages/integrations/*/package.json`
 catalog:
-  effect: 4.0.0
-  "@effect/platform-node": 4.0.0
-  "@effect/platform-browser": 4.0.0
-  "@effect/vitest": 4.0.0
+  effect: 4.1.5
+  "@effect/platform-node": 4.1.5
+  "@effect/platform-browser": 4.1.5
+  "@effect/vitest": 4.1.5
 
 # @pierre/trees and @pierre/diffs declare react/react-dom as peer deps but only
 # need them for their /react entry points. Kolu consumes the vanilla classes

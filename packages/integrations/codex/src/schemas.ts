@@ -8,7 +8,13 @@
  *  Anything exported here MUST stay free of `node:*` imports and filesystem
  *  access — Effect Schema and `anyagent`'s schema re-exports only. */
 
-import { type AgentVocab, type FlagArity, TaskProgressSchema } from "anyagent";
+import {
+  type AgentVocab,
+  type FlagArity,
+  NODE_CLI_SHIMS,
+  TaskProgressSchema,
+  UUID_RE,
+} from "anyagent";
 import { Schema } from "effect";
 
 export type { TaskProgress } from "anyagent";
@@ -66,6 +72,7 @@ export const codexVocab: AgentVocab<CodexInfo> = {
   mark: CODEX_MARK,
   cli: {
     basename: "codex",
+    shims: NODE_CLI_SHIMS,
     stableFlags: new Map<string, FlagArity>([
       ["--model", "value"],
       ["--yolo", "boolean"],
@@ -80,16 +87,24 @@ export const codexVocab: AgentVocab<CodexInfo> = {
       ["--full-auto", "boolean"],
       ["--oss", "boolean"],
     ]),
-    extraExitFlags: new Set<string>(),
-    nonSessionFlags: new Set<string>(),
-    nonSessionSubcommands: new Set<string>(),
   },
   resume: {
-    last: "resume --last",
     byId: (id) => `resume ${id}`,
-    idPattern:
-      /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/,
+    idPattern: UUID_RE,
     ref: (info) => info.sessionId,
+  },
+  // Measured: `codex` 0.167.1 (GPT-6-Luna) in a kolu terminal on 2026-11-13.
+  // Idle, text plus one Enter submits. WHILE WORKING, the message is appended
+  // to the transcript as a user row INSIDE the running turn and the same turn
+  // carries on past it under one "Worked for 55s" footer — codex hands it to
+  // the model at the turn's next step rather than opening a new turn. How a
+  // steer that is HELD looks (and whether its transcript row lands only when
+  // taken) has not been measured, so `agent_say` reports a steer to codex as
+  // not observable rather than guess at it.
+  say: {
+    idle: ["Enter"],
+    working: { keys: ["Enter"], delivery: "steer", sight: "unmeasured" },
+    verified: "ran codex-cli 0.167.1 in a kolu terminal, 2026-11-13",
   },
   infoSchema: CodexInfoSchema,
 };

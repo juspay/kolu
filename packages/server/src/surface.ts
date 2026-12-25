@@ -49,6 +49,7 @@ import {
   type CellStore,
   confStore,
   type ImplementSurfaceDeps,
+  inMemoryCollection,
   inMemoryStore,
   implementSurfacesOnPublisher,
   publisherChannel,
@@ -65,6 +66,7 @@ import { Effect } from "effect";
 import type { RpcGroup } from "effect/rpc";
 import type {
   AgentDistroListing,
+  ConductorCompactsAt,
   ForwardCreateInput,
   Forwards,
   KoluBuildInfo,
@@ -73,6 +75,7 @@ import type {
   PadiLink,
   Preferences,
   ProcessStartedAt,
+  PrResult,
   ViewerMode,
 } from "kolu-common/surface";
 import {
@@ -83,6 +86,7 @@ import {
   surfaces,
 } from "kolu-common/surface";
 import { koluWireGroup } from "kolu-common/surfacesWithPadi";
+import type { MemberReading, WorkCodeView } from "kolu-common/works";
 import { serverCommit, serverStartedAt, serverVersion } from "./hostname.ts";
 import { log } from "./log.ts";
 import {
@@ -91,6 +95,25 @@ import {
 } from "./memorySampler.ts";
 import { DAEMON_INVENTORY_SAMPLE_INTERVAL_MS } from "./padi/daemonInventory.ts";
 import { FORWARD_REAP_INTERVAL_MS } from "./portForward/forwards.ts";
+import { conductorSurfaceMembers } from "kolu-conductor/surface";
+import type {
+  ConductorSetAwayInput,
+  ConductorStoreKey,
+} from "kolu-common/conductor";
+import { ConductorRefused } from "kolu-common/conductorErrors";
+import {
+  EMPTY_MEMORY_VIEW,
+  type MemoryText,
+  MemoryRefused,
+} from "kolu-common/conductorMemory";
+import { recoverConductorStore } from "./conductorRecovery.ts";
+import { type Work, type WorkMember, WorkRefusal } from "kolu-work";
+import {
+  liveServerConductor,
+  setConductorCellWriter,
+  setConductorMemoryWriter,
+  setWorksCollectionWriters,
+} from "./conductor/live.ts";
 import { store } from "./state.ts";
 
 // ── The WIDENING SEAM: kolu-server's served superset group ─────────────────
@@ -217,9 +240,16 @@ const agentProfilesStore: CellStore<AgentProfiles> =
 
 /** The Agents setting the padi pusher publishes — the user's preference read off
  *  the SAME store the `preferences` cell serves, through the one fold that turns
- *  "never chosen" (`null`) into off. padi's wire never sees the `null`. */
+ *  "never chosen" (`null`) into the agents on, as they ship. padi's wire never
+ *  sees the `null`. */
 export function currentAgentDistroSetting(): AgentDistroSetting {
   return agentDistroSettingOf(preferencesStore.get().agentDistro);
+}
+
+/** Where the Conductor compacts its conversation — the preference read off the
+ *  SAME store the `preferences` cell serves (`index.ts` hands it over). */
+export function currentConductorCompactsAt(): ConductorCompactsAt {
+  return preferencesStore.get().conductorCompactsAt;
 }
 
 // ── The bound padi's rail state — the projected payload the push cells derive from ──
@@ -319,12 +349,53 @@ export interface StoreCellWriters {
   setViewerMode: (value: ViewerMode) => void;
 }
 
+/** THE HAND-OVER BRIDGE — `conductor.takeOver` / `conductor.handBack` as the
+ *  one declared failure they carry. The work refuses with a sentence (not a
+ *  driven member, already yours, already the Conductor's); anything else is a
+ *  bug in the bookkeeping and dies loudly, the same line the conductor's own
+ *  fragment draws for its verbs. */
+function handOver(act: () => void): Effect.Effect<void, ConductorRefused> {
+  return Effect.suspend(() => {
+    try {
+      act();
+      return Effect.void;
+    } catch (err) {
+      return err instanceof WorkRefusal
+        ? Effect.fail(new ConductorRefused({ why: err.message }))
+        : Effect.die(err);
+    }
+  });
+}
+
+/** THE MEMORY BRIDGE — the human's choices on the Conductor's memory as the
+ *  one declared failure they carry: the store's refusal, with its sentence.
+ *  Anything else is a bug and dies loudly. */
+function onMemory<A>(act: () => A): Effect.Effect<A, MemoryRefused> {
+  return Effect.suspend(() => {
+    try {
+      return Effect.succeed(act());
+    } catch (err) {
+      return err instanceof MemoryRefused ? Effect.fail(err) : Effect.die(err);
+    }
+  });
+}
+
 /** Serve kolu-server's OWN two sibling surfaces (kolu + surfaceApp) on the shared
  *  `@kolu/padi` publisher, wire the runtime's deliberately-fatal `done`, and return the
  *  built router + kolu ctx. `index.ts`'s boot splices the RE-SERVED `padi` sibling into
  *  `.router.surface`; every kolu member is the reactor graph's own writer now (no
  *  ctx-write path). Call exactly once, after `padiSession`. */
 export function implementKoluSurface(deps: KoluSurfaceDeps) {
+  // THE CONDUCTOR'S OWN MEMBERS, from the package that owns the
+  // conversation. kolu-server mounts them; what a verb DOES is a sentence
+  // about the conversation, not about the web server carrying it. The host is
+  // a thunk, not a value: the ACP child is built on its first reader, and the
+  // cell's seed below is one of those readers — holding the host here would
+  // force a subprocess up at boot, which is the one thing that laziness is for.
+  const conductorMembers = conductorSurfaceMembers({
+    host: liveServerConductor,
+    log,
+  });
   // The daemon-inventory read made TOTAL — the guard has ONE home, here beside the cell.
   // `deps.readDaemonInventory` may throw (a discovery fs-walk / session readout), and a
   // poll source's T+0 SEED throw faults the runtime's `done` → `process.exit(1)` (below),
@@ -482,6 +553,40 @@ export function implementKoluSurface(deps: KoluSurfaceDeps) {
           install: everyMsOr(FORWARD_REAP_INTERVAL_MS, deps.forwards.onChange),
         }),
       ),
+      // KOLU'S ONE CONVERSATION. Seeded from the host's own first reading —
+      // `offline`, with this agent's name and this machine's `$HOME`, and with
+      // the REMEMBERED half still unread: the host reads its record on the
+      // first reader's edge and publishes it through the writer registered
+      // below a moment later, the same way `agentDistroStatus` lands on padi.
+      conductor: { store: inMemoryStore(conductorMembers.state()) },
+      // THE MEMORY, empty until the host reads its record on the first
+      // reader's edge and publishes it through the writer registered below.
+      conductorMemory: { store: inMemoryStore(EMPTY_MEMORY_VIEW) },
+    },
+    // THE WORKS and their members' readings, each EMPTY until the host reads
+    // its record off disk on the first reader's edge (the watch, started right
+    // after this surface is served) and publishes it key by key through the
+    // writers registered below. Empty before then says "kolu has not read its
+    // works yet", which is true; seeding would mean building the conversation
+    // at boot merely to draw a column.
+    //
+    // The map behind each one IS this process's served copy — the host holds
+    // the record, these hold what has been published off it — so `upsert` and
+    // `remove` store as well as fan out (unlike padi's registry-backed
+    // collections, where the registry is the authority and both are no-ops).
+    collections: {
+      works: inMemoryCollection<string, Work>(),
+      workMembers: inMemoryCollection<string, WorkMember>(),
+      memberReadings: inMemoryCollection<string, MemberReading>(),
+      workPrs: inMemoryCollection<string, PrResult>(),
+      workCodeViews: inMemoryCollection<string, WorkCodeView>(),
+    },
+    streams: {
+      // THE CONDUCTOR'S TRANSCRIPT — explicit snapshot-then-deltas. The
+      // snapshot is queued synchronously inside the subscribe, so a reader's
+      // first frame can never race a delta, and a re-subscribe after a dropped
+      // socket re-leads with a fresh one the reducer assigns over.
+      conductorTranscript: { source: () => conductorMembers.transcript() },
     },
     procedures: {
       // Thin by design: each is one call into `forwards.ts`, which owns every rule.
@@ -502,6 +607,183 @@ export function implementKoluSurface(deps: KoluSurfaceDeps) {
       agentDistro: {
         deliver: ({ input }) =>
           Effect.sync(() => deps.deliverAgents(input.host)),
+      },
+      // TALKING TO KOLU'S CONVERSATION. Every verb routes through the host's
+      // one seam, which translates the harness's two refusals into the two
+      // DECLARED errors a caller branches on — `ConductorUnavailable` (no
+      // adapter, no fleet endpoint, or no child) and `ConductorRefused`
+      // (the agent said no). Anything else stays a defect and crosses the wire
+      // as one.
+      //
+      // The two HAND-OVER verbs are bound HERE rather than in the conductor's
+      // own fragment, because they are the two that never ask the agent
+      // anything: they move the WORK (the act is appended to its timeline) and
+      // then wake the conversation if there is one. A person taking the
+      // keyboard of a terminal in front of them must not be stopped by an
+      // agent that is down or signed out, so the only failure they can raise is
+      // the work's own refusal — `WorkRefusal`, carried over with its sentence
+      // whole, because the sentence names what to do ("it is already yours").
+      conductor: {
+        ...conductorMembers.procedures,
+        takeOver: ({ input }: { input: { terminal: string } }) =>
+          handOver(() => liveServerConductor().takeOver(input.terminal)),
+        handBack: ({ input }: { input: { terminal: string } }) =>
+          handOver(() => liveServerConductor().handBack(input.terminal)),
+        // STOP and REOPEN, bound beside the hand-over verbs and for the same
+        // reason: they move the WORK and ask the agent nothing, so a person
+        // can end (or resume) a piece of work while the conversation is down.
+        stopWork: ({ input }: { input: { work: string } }) =>
+          handOver(() => liveServerConductor().stopWork(input.work, "you")),
+        reopenWork: ({ input }: { input: { work: string } }) =>
+          handOver(() => liveServerConductor().reopenWork(input.work)),
+        // THE HUMAN'S READ MARK, bound here for the same reason: it writes the
+        // work's own record and asks the agent nothing.
+        markDecisions: ({
+          input,
+        }: {
+          input: {
+            work: string;
+            decisions: ReadonlyArray<string>;
+            to: "read" | "unread";
+          };
+        }) =>
+          handOver(() =>
+            liveServerConductor().markDecisions(
+              input.work,
+              input.decisions,
+              input.to,
+            ),
+          ),
+        // THE AWAY SWITCH, bound beside them for the same reason: it moves
+        // kolu's own state and asks the agent nothing, so a person can leave
+        // (or come back) while the conversation is down. It refuses nothing;
+        // anything thrown is a defect and dies loudly.
+        setAway: ({ input }: { input: ConductorSetAwayInput }) =>
+          Effect.sync(() => liveServerConductor().setAway(input)),
+        // WHERE A PERSON LEFT A WORK'S CODE VIEW, bound beside them for the
+        // same reason: it writes a record and asks the agent nothing. A work
+        // kolu does not hold is the work's own refusal, carried whole.
+        setWorkCodeView: ({
+          input,
+        }: {
+          input: { work: string; view: WorkCodeView };
+        }) =>
+          handOver(() =>
+            liveServerConductor().setWorkCodeView(input.work, input.view),
+          ),
+        // PUTTING A RECORD KOLU CANNOT READ BACK IN A STATE IT CAN, bound
+        // here for the third variant of the same reason: it is the one verb
+        // that runs BECAUSE there is no conversation. It reaches no agent —
+        // it writes a conf key and asks the live host to read its records
+        // again — and the store, the backup ring and the state root it works
+        // on are kolu-server's, not the conductor package's. Its refusals are
+        // sentences a person reads under the two buttons ("no backup reads
+        // either"); anything else is a defect and dies loudly.
+        recoverStore: ({
+          input,
+        }: {
+          input: { key: ConductorStoreKey; how: "backup" | "empty" };
+        }) =>
+          Effect.suspend(() => {
+            try {
+              const host = liveServerConductor();
+              return Effect.succeed(
+                recoverConductorStore(input, {
+                  state: () => host.state(),
+                  reload: () => host.reloadRecords(),
+                }),
+              );
+            } catch (err) {
+              return err instanceof ConductorRefused
+                ? Effect.fail(err)
+                : Effect.die(err);
+            }
+          }),
+        // ANSWERING ONE OF KOLU'S OWN QUESTIONS is bound here for exactly the
+        // same reason, and it is the whole of why asking no longer waits: the
+        // question is a DECISION on the work, so answering it is a write to
+        // the record and a wake — never a call into an agent that may be
+        // down, busy, or a session later. A person reading a plan for ten
+        // minutes answers it the same way they would in ten seconds.
+        //
+        // The values arrive keyed by decision id, a bare string being the
+        // one-value spelling and `{ typed }` a model the person typed, and
+        // `null` for a decline; they become the record's own reply HERE, at
+        // the wire, so the record only ever sees one shape.
+        answerWork: ({
+          input,
+        }: {
+          input: {
+            work: string;
+            ask: string;
+            answers: Readonly<
+              Record<
+                string,
+                ReadonlyArray<string> | string | { readonly typed: string }
+              >
+            > | null;
+            from: "card" | "chat" | "reader" | "popout";
+          };
+        }) =>
+          Effect.tryPromise({
+            try: () =>
+              liveServerConductor().answerWork({
+                work: input.work,
+                ask: input.ask,
+                from: input.from,
+                reply:
+                  input.answers === null
+                    ? { kind: "declined" }
+                    : {
+                        kind: "answered",
+                        values: new Map(
+                          Object.entries(input.answers).map(
+                            ([decision, sent]) => [
+                              decision,
+                              typeof sent === "string" ? [sent] : sent,
+                            ],
+                          ),
+                        ),
+                      },
+              }),
+            catch: (err: unknown) => err,
+          }).pipe(
+            Effect.catch((err: unknown) =>
+              err instanceof WorkRefusal
+                ? Effect.fail(new ConductorRefused({ why: err.message }))
+                : Effect.die(err),
+            ),
+          ),
+        // THE HUMAN'S CHOICES ON THE MEMORY, bound here for answerWork's
+        // reason: they write the record and ask the agent nothing.
+        approveMemory: ({
+          input,
+        }: {
+          input: { proposal: string; edited: MemoryText | null };
+        }) =>
+          onMemory(() => ({
+            ended: liveServerConductor().approveMemory(
+              input.proposal,
+              input.edited,
+            ),
+          })),
+        declineMemory: ({ input }: { input: { proposal: string } }) =>
+          onMemory(() => liveServerConductor().declineMemory(input.proposal)),
+        saveMemory: ({
+          input,
+        }: {
+          input: { entry: string | null; text: MemoryText };
+        }) =>
+          onMemory(() =>
+            liveServerConductor().saveMemory(input.text, input.entry),
+          ),
+        deleteMemory: ({ input }: { input: { entry: string } }) =>
+          onMemory(() => liveServerConductor().deleteMemory(input.entry)),
+        importMemory: ({
+          input,
+        }: {
+          input: { entries: ReadonlyArray<MemoryText> };
+        }) => onMemory(() => liveServerConductor().importMemory(input.entries)),
       },
     },
   };
@@ -575,6 +857,54 @@ export function implementKoluSurface(deps: KoluSurfaceDeps) {
       kolu: koluDeps,
     },
   );
+
+  // THE CONDUCTOR'S WRITE PATH, registered exactly once and right here —
+  // the first line after the ctx exists. The host publishes every movement of
+  // the conversation through it; before this line it has nothing to publish
+  // through, which is why `liveServerConductor()` above only SEEDS the cell
+  // from a value it already holds and the host refuses a publish that beats
+  // this registration rather than swallowing one.
+  setConductorCellWriter((state) => {
+    koluSurfaces.ctx.kolu.cells.conductor.set(state);
+  });
+  setConductorMemoryWriter((memory) => {
+    koluSurfaces.ctx.kolu.cells.conductorMemory.set(memory);
+  });
+  // ...and the works', registered in the same breath. Separate members because
+  // a keystroke in the chat, a work moving and a member's agent going quiet are
+  // three different movements, and a reader of one has no business
+  // re-receiving the others. A `null` value is the key GOING — a work that fell
+  // off the twenty-finished cap, or a terminal the watch no longer reads.
+  setWorksCollectionWriters({
+    work: (id, work) => {
+      if (work === null) koluSurfaces.ctx.kolu.collections.works.remove(id);
+      else koluSurfaces.ctx.kolu.collections.works.upsert(id, work);
+    },
+    member: (terminal, member) => {
+      if (member === null)
+        koluSurfaces.ctx.kolu.collections.workMembers.remove(terminal);
+      else
+        koluSurfaces.ctx.kolu.collections.workMembers.upsert(terminal, member);
+    },
+    reading: (terminal, reading) => {
+      if (reading === null)
+        koluSurfaces.ctx.kolu.collections.memberReadings.remove(terminal);
+      else
+        koluSurfaces.ctx.kolu.collections.memberReadings.upsert(
+          terminal,
+          reading,
+        );
+    },
+    pr: (id, pr) => {
+      if (pr === null) koluSurfaces.ctx.kolu.collections.workPrs.remove(id);
+      else koluSurfaces.ctx.kolu.collections.workPrs.upsert(id, pr);
+    },
+    codeView: (id, view) => {
+      if (view === null)
+        koluSurfaces.ctx.kolu.collections.workCodeViews.remove(id);
+      else koluSurfaces.ctx.kolu.collections.workCodeViews.upsert(id, view);
+    },
+  });
 
   // Observe the surface runtime's `done` and route it into kolu-server's EXISTING
   // deliberately-fatal fault policy (the same disposition a floated cell-connector

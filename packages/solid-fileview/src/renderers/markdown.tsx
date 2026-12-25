@@ -36,7 +36,7 @@ export type MarkdownRendererProps = {
 export const MarkdownRenderer: Component<MarkdownRendererProps> = (props) => (
   <div
     data-testid="browse-preview-markdown"
-    class={`h-full w-full overflow-auto ${props.class ?? ""}`}
+    class={["h-full w-full overflow-auto", props.class]}
   >
     <div class="mx-auto max-w-3xl p-6 text-fg sm:p-8">
       <Markdown

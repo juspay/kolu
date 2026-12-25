@@ -11,8 +11,8 @@
 # Instead, use fetchTarball or callPackage in nix/ files.
 {
   nixConfig = {
-    extra-substituters = "https://cache.nixos.asia/oss";
-    extra-trusted-public-keys = "oss:KO872wNJkCDgmGN3xy9dT89WAhvv13EiKncTtHDItVU=";
+    extra-substituters = "https://cache.kolu.dev/kolu-r2";
+    extra-trusted-public-keys = "kolu-r2-1:7KmFrK05rVrnxkyZi9hJGnJJmRCpg87u6MUQIk7nokQ=";
   };
 
   outputs = { self, ... }:
@@ -44,10 +44,11 @@
         # closure it can provision. The SET is read from the manifest, never
         # hand-listed — `nix/agent-packages.json`'s `expose` is already the one
         # answer to "which attrs may a remote resolve", shared with
-        # `nix/agent-flake.nix`, `ci/agent-substitutable` and
-        # `ci/agent-preflight`. A newly exposed agent therefore ships with the
-        # next deploy and no second edit; a hand-listed set here would be a
-        # second source of truth that goes stale exactly where it hurts.
+        # `nix/agent-flake.nix`, `ci/agent-preflight` and the `publish-closures`
+        # job that proves each one fetchable. A newly exposed agent therefore
+        # ships with the next deploy and no second edit; a hand-listed set here
+        # would be a second source of truth that goes stale exactly where it
+        # hurts.
         config.services.kolu.agentPackages = lib.mkDefault (
           map (name: self.packages.${pkgs.stdenv.hostPlatform.system}.${name})
             (lib.importJSON ./nix/agent-packages.json).expose
@@ -62,9 +63,42 @@
           # and its sourceable env file are re-exposed under kebab CLI spellings
           # for their two callers — `just dev`/`just server` and
           # ci::agent-flake-nix.
-        (removeAttrs kolu [ "agentFlakeSrc" "agentFlakeEnv" "koluEnv" "typecheck" ]) // {
+          #
+          # `agent-distro-pre-models` and `agent-distro-delivery` are the two
+          # CI-lane reads of `default.nix` (their comment there says what each
+          # is), kept out of `packages` because `ci/flake-build` builds — and
+          # odu PUSHES — every package this flake exposes: the first is an old
+          # upstream closure nobody ships, and neither is something a kolu user
+          # installs. `ci::agent-models` / `ci::agent-published` reach them with
+          # `nix build -f default.nix`.
+        (removeAttrs kolu [ "agentFlakeSrc" "agentFlakeEnv" "koluEnv" "typecheck" "agent-distro-pre-models" "agent-distro-delivery" "koluBinSolidDev" ]) // {
           agent-flake-source = kolu.agentFlakeSrc;
           agent-flake-env = kolu.agentFlakeEnv;
+        });
+      # THE E2E DEPLOY'S SECOND BUILD: `koluBin` from this same source, pkgs and
+      # commit string, with a different padi build id (`padiBuildIdOverride`) —
+      # so `padi.drv` and `kolu-bin.drv` are the only derivations that differ
+      # from `.#koluBin`. `just test` builds it as `.#koluBin-next-padi-build`
+      # for `kolu is deployed under this page` (packages/tests/support/hooks.ts,
+      # `deployKoluServer`). Not a package: `ci/flake-build` builds, and odu
+      # pushes, every package, and this is nothing a kolu user installs.
+      #
+      # THE E2E LANE'S SERVERS (`ci::e2e`): the same two
+      # builds serving the client built on Solid's development runtime
+      # (`koluBinSolidDev`, default.nix), so a deploy mid-scenario lands on a
+      # dev-mode client too. Test artifacts, not packages, for the same reason.
+      legacyPackages = platform.mapSystems (system:
+        let
+          nextBuild = import ./default.nix {
+            pkgs = pkgsBySystem.${system};
+            inherit commitHash;
+            padiBuildIdOverride = "e2e-deploy-next-build";
+          };
+        in
+        {
+          koluBin-next-padi-build = nextBuild.koluBin;
+          koluBin-solid-dev = koluBySystem.${system}.koluBinSolidDev;
+          koluBin-solid-dev-next-padi-build = nextBuild.koluBinSolidDev;
         });
       # Type gates on every system. The build environment (nodejs/pnpm and the
       # platform-resolved deps `pnpmConfigHook` installs) differs per platform,

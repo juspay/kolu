@@ -191,13 +191,14 @@ describe("a link heal re-wires the terminals padi holds (#2182)", () => {
 
     await Effect.runPromise(rewireSurvivingSession);
 
-    // The five per-terminal taps are bridged once each; re-wiring opens them
+    // The six per-terminal taps are bridged once each; re-wiring opens them
     // again, which is the entire job the heal has.
     expect(taps.opened).toEqual(
       expect.arrayContaining([
         "cwd",
         "title",
         "commandRun",
+        "programStatus",
         "foreground",
         "exit",
       ]),

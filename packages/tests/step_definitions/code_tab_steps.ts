@@ -2,7 +2,9 @@ import { readFile } from "node:fs/promises";
 import { Given, Then, When } from "@cucumber/cucumber";
 import type { Locator } from "playwright";
 import { waitForBufferContains } from "../support/buffer.ts";
+import { waitForPaintedDiagram } from "../support/diagram.ts";
 import { nudgeDir, nudgeFiles } from "../support/nudge.ts";
+import { dragResizeHandle } from "../support/pointerDrag.ts";
 import { pollFor } from "../support/poll.ts";
 import {
   HYDRATION_TIMEOUT,
@@ -101,8 +103,14 @@ function fileRow(path: string): string {
   return `${TREE} [data-item-path="${path}"][data-item-type="file"]:not([data-file-tree-sticky-row])`;
 }
 
+/** A real folder row, wherever it sits — {@link dirRow} scopes it to the shown
+ *  tree; the "not shown" wait needs it bare, relative to that tree. */
+function folderItem(path: string): string {
+  return `[data-item-path="${path}/"][data-item-type="folder"]:not([data-file-tree-sticky-row])`;
+}
+
 function dirRow(path: string): string {
-  return `${TREE} [data-item-path="${path}/"][data-item-type="folder"]:not([data-file-tree-sticky-row])`;
+  return `${TREE} ${folderItem(path)}`;
 }
 
 /** First-appearance wait for a Pierre tree row / Code-tab chrome element.
@@ -443,6 +451,54 @@ Then(
   },
 );
 
+// A bare repository's folder: git has no file list there, so the Code tab
+// reads the folder from disk and says so. Browse-only — no scope switch and no
+// eye toggle, because there is nothing to diff and nothing git calls ignored.
+Then(
+  "the Code tab should read the folder from disk",
+  async function (this: KoluWorld) {
+    await ensurePanelOpen(this);
+    await this.page
+      .locator('[data-testid="code-tab-disk-notice"]', {
+        hasText: "Bare repository.",
+      })
+      .waitFor({ state: "visible", timeout: HYDRATION_TIMEOUT });
+    const switches = await this.page
+      .locator('[data-testid^="diff-mode-"]')
+      .count();
+    const eyes = await this.page
+      .locator('[data-testid="code-tab-show-ignored-toggle"]')
+      .count();
+    if (switches !== 0 || eyes !== 0)
+      throw new Error(
+        `A folder read from disk is browse-only, but the toolbar shows ${switches} scope segment(s) and ${eyes} eye toggle(s)`,
+      );
+  },
+);
+
+Then("the Code tab should show no error", async function (this: KoluWorld) {
+  const banner = this.page.locator('[data-testid="diff-error"]');
+  if ((await banner.count()) !== 0)
+    throw new Error(
+      `Expected no Code tab error, but it says: ${await banner.first().textContent()}`,
+    );
+});
+
+Then(
+  "the Code tab error should say {string}",
+  async function (this: KoluWorld, needle: string) {
+    const banner = this.page.locator('[data-testid="diff-error"]');
+    await banner
+      .filter({ hasText: needle })
+      .waitFor({ state: "visible", timeout: HYDRATION_TIMEOUT })
+      .catch(async (e: Error) => {
+        throw new Error(
+          `Code tab error never said "${needle}": ${e.message}; ${await codeTabTimeoutDiagnostic(this)}`,
+        );
+      });
+  },
+);
+
 Then(
   "the Code tab should show the empty-changes message for repo {string}",
   async function (this: KoluWorld, repoPath: string) {
@@ -702,6 +758,15 @@ When(
   },
 );
 
+When("I click the show-gitignored toggle", async function (this: KoluWorld) {
+  // The eye in the Code-tab toolbar. Browse-only, and it arms the separate
+  // `fs.listIgnored` query rather than re-reading the tracked listing.
+  const eye = this.page.locator('[data-testid="code-tab-show-ignored-toggle"]');
+  await eye.waitFor({ state: "visible", timeout: POLL_TIMEOUT });
+  await eye.click();
+  await this.waitForFrame();
+});
+
 // ── File browser assertions ──
 
 Then(
@@ -726,6 +791,35 @@ Then(
 );
 
 Then(
+  "the directory {string} should stay expanded in the file browser",
+  async function (this: KoluWorld, path: string) {
+    // The STAYS-open assertion, not the becomes-open one: the folder is
+    // already painted open when this runs, and the defect shut it a beat later
+    // (a superseded lazy read rejecting). Asserting straight away would pass
+    // against the bug, so settle first — one frame, then a beat long enough
+    // for the load round-trip the collapse rode on — and only then read the
+    // row. Mirrors the settle in "should not be selected" above.
+    const row = this.page.locator(
+      `${TREE} [data-item-path="${path}/"][data-item-type="folder"]:not([data-file-tree-sticky-row])`,
+    );
+    await waitTreeReady(
+      this,
+      `${TREE} [data-item-path="${path}/"][data-item-type="folder"][aria-expanded="true"]:not([data-file-tree-sticky-row])`,
+    );
+    await this.waitForFrame();
+    await new Promise((r) => setTimeout(r, 1500));
+    const expanded = await row.first().getAttribute("aria-expanded");
+    if (expanded !== "true") {
+      throw new Error(
+        `Expected "${path}" to still be expanded after things settled, but ` +
+          `aria-expanded is "${expanded}" — the folder folded away under the ` +
+          `file that was just opened`,
+      );
+    }
+  },
+);
+
+Then(
   "the file browser should show a file {string}",
   async function (this: KoluWorld, path: string) {
     await waitTreeReady(this, fileRow(path));
@@ -737,6 +831,21 @@ Then(
   async function (this: KoluWorld, path: string) {
     const item = this.page.locator(fileRow(path));
     await item.waitFor({ state: "detached", timeout: POLL_TIMEOUT });
+  },
+);
+
+// One query for "a shown tree that holds no such folder row" — not "the row
+// is gone". `TREE` skips a dimmed (inert) tree, so a bare `detached` wait on
+// `dirRow` also passes while the tree is dimmed or not mounted at all, which
+// proves nothing about what the tree lists.
+Then(
+  "the file browser should not show a directory {string}",
+  async function (this: KoluWorld, path: string) {
+    await this.page
+      .locator(TREE)
+      .filter({ hasNot: this.page.locator(folderItem(path)) })
+      .first()
+      .waitFor({ state: "visible", timeout: POLL_TIMEOUT });
   },
 );
 
@@ -1171,27 +1280,16 @@ Then(
 );
 
 /** Drag the tree/content split handle upward, growing the preview
- *  (content) pane. The handle element is zero-height (`h-0`) with a
- *  `::before` pseudo drawing the real hit area, so Playwright's
- *  `boundingBox()`/`dragTo()` (which require visibility) can't drive it —
- *  read the rect directly and run a raw mouse drag through the hit zone. */
+ *  (content) pane. */
 When(
   "I drag the Code tab tree\\/content split handle up by {int} pixels",
   async function (this: KoluWorld, pixels: number) {
-    const handle = this.page.locator(
+    await dragResizeHandle(
+      this,
       '[data-testid="diff-tree-content-handle"][data-corvu-resizable-handle]',
+      0,
+      -pixels,
     );
-    await handle.waitFor({ state: "attached", timeout: POLL_TIMEOUT });
-    const rect = await handle.evaluate((el) => {
-      const r = el.getBoundingClientRect();
-      return { x: r.x, y: r.y, width: r.width };
-    });
-    const x = rect.x + rect.width / 2;
-    await this.page.mouse.move(x, rect.y);
-    await this.page.mouse.down();
-    await this.page.mouse.move(x, rect.y - pixels, { steps: 5 });
-    await this.page.mouse.up();
-    await this.waitForFrame();
   },
 );
 
@@ -1312,6 +1410,36 @@ Then(
       .locator('[data-testid="browse-preview-markdown"] pre.shiki')
       .first()
       .waitFor({ state: "visible", timeout: HYDRATION_TIMEOUT });
+  },
+);
+
+// A drawn ` ```mermaid ` block is an <img> whose source is the SVG the
+// sandboxed renderer produced. Its DOM says nothing about whether that SVG is
+// a valid picture — only the browser decoding it does, so this waits for the
+// shown image's natural width.
+Then(
+  "the markdown preview should show a painted diagram",
+  async function (this: KoluWorld) {
+    await waitForPaintedDiagram(
+      this.page.locator('[data-testid="browse-preview-markdown"]'),
+      "the markdown preview",
+    );
+  },
+);
+
+// A renderer frame is single-use: it draws one block and is removed, so it
+// never holds the text of a later one. Once a diagram has painted, no frame
+// may remain. Selected by the frame's own `data-*` marker.
+Then(
+  "the page should hold no diagram renderer frame",
+  async function (this: KoluWorld) {
+    await this.page.waitForFunction(
+      () =>
+        document.querySelectorAll("iframe[data-md-diagram-renderer]").length ===
+        0,
+      undefined,
+      { timeout: POLL_TIMEOUT },
+    );
   },
 );
 

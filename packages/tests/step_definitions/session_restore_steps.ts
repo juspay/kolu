@@ -6,6 +6,7 @@ import { Given, Then, When } from "@cucumber/cucumber";
 import { resumableTerminalIds } from "@kolu/padi/resumable";
 import {
   LOCAL_LOCATION,
+  type RestoreTarget,
   SavedSessionSchema,
   type SavedTerminal,
 } from "@kolu/padi-client/surface";
@@ -21,6 +22,24 @@ import {
   POLL_TIMEOUT,
 } from "../support/world.ts";
 
+/** The id the Nth fixture terminal is planted under.
+ *
+ *  A saved record's `id` is a `TerminalId` BY SCHEMA (`SavedTerminalIdSchema`),
+ *  and restore re-spawns each terminal UNDER ITS SAVED ID — so a fixture id is
+ *  a real registry key and a real PTY id on kaval, not a label. The ordinals
+ *  these fixtures used to plant ("0", "1") failed that decode once the field
+ *  was tightened; before it was, they reached kaval as unrepresentable PTY ids
+ *  and rode padi's roster census, which took the daemon's whole surface down
+ *  (#2376).
+ *
+ *  DERIVED FROM THE INDEX, never minted: the self-heal re-POSTs below rebuild
+ *  the terminal list from `savedSessionTerminalCount`, and a fresh
+ *  `randomUUID()` per POST would re-plant a DIFFERENT session each tick —
+ *  orphaning the stashed `activeTerminalId` and whatever the assertions
+ *  matched on. */
+const fixtureTerminalId = (index: number): string =>
+  `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+
 /** Post the saved-session payload to the server. Used both at scenario
  *  setup (Given) and as a self-heal in the assertion. Idempotent. */
 async function postSavedSession(
@@ -30,7 +49,11 @@ async function postSavedSession(
   const dirs = [os.homedir(), os.tmpdir(), "/"].slice(0, count);
   await postSavedSessionPayload(
     world,
-    dirs.map((cwd, i) => ({ id: String(i), cwd, git: { kind: "none" } })),
+    dirs.map((cwd, i) => ({
+      id: fixtureTerminalId(i),
+      cwd,
+      git: { kind: "none" },
+    })),
   );
 }
 
@@ -63,7 +86,7 @@ async function postSavedSessionPayload(
   } = {
     // Stamp the now-required `location` (local), `state` (active) discriminant, and
     // `pr` here so the call sites stay focused on what they test
-    // (cwd/themeName/lastAgentCommand) and never re-spell them. Unlike
+    // (cwd/themeName/restoreTarget) and never re-spell them. Unlike
     // `lastActivityAt` — which the server backfills from its Zod `.default(0)` when
     // it validates this payload — none of `location`, the `state` discriminant, or
     // `pr` has a schema default (a required host / a discriminant / a restore-relevant
@@ -129,6 +152,24 @@ Then(
   },
 );
 
+// After kolu restarted the kaval itself it restores the session by itself, so
+// there is nothing to press: the canvas holds the terminals and no card shows.
+// Read once the terminals are back (the step before waits for them), so a card
+// that flashed during the restart is not what this asserts about.
+Then(
+  "the session restore card should not be shown",
+  async function (this: KoluWorld) {
+    const shown = await this.page
+      .locator('[data-testid="session-restore"]')
+      .count();
+    assert.equal(
+      shown,
+      0,
+      "the restore card is shown after kolu's own restart",
+    );
+  },
+);
+
 Then(
   "the restore button should mention {string}",
   async function (this: KoluWorld, text: string) {
@@ -182,10 +223,12 @@ When(
 Then(
   "a restored terminal should replay the agent resume invocation {string}",
   async function (this: KoluWorld, resumeInvocation: string) {
-    // After session.restore every terminal has a FRESH id, so we cannot scope
-    // by a pre-restart id. Scan every live xterm buffer for the resume form
-    // the host typed into the PTY — proof a split's agent actually resumed
-    // (a bare shell would show nothing of the kind).
+    // The scenario never noted which terminal the split was, so this scans
+    // every live xterm buffer for the resume form the host typed into the PTY
+    // — proof a split's agent actually resumed (a bare shell would show
+    // nothing of the kind). Not an id question: `session.restore` brings each
+    // terminal back under its OWN id, and scanning them all is a superset of
+    // scoping to one.
     try {
       await this.page.waitForFunction(
         (exp) => {
@@ -227,7 +270,12 @@ Then(
       ({ selector, count }) =>
         document.querySelectorAll(selector).length === count,
       { selector: DOCK_ROW_SELECTOR, count: expected },
-      { timeout: 15000 },
+      // A DAEMON-DRIVEN WAIT, so it gets the daemon's budget: after a kaval
+      // restart the switcher is empty until padi has re-spawned the programs and
+      // the client's reseed lands. That is not a click's direct answer — the
+      // daemon's own wait allows 45s for a fresh spawn under CI load — and a
+      // fixed 15s here has already been outrun on a loaded shard.
+      { timeout: HYDRATION_TIMEOUT },
     );
     const actual = await entries.count();
     assert.strictEqual(
@@ -245,7 +293,12 @@ Given(
   async function (this: KoluWorld, themeName: string) {
     this.savedSessionTerminalCount = 1;
     const terminals = [
-      { id: "0", cwd: os.homedir(), git: { kind: "none" }, themeName },
+      {
+        id: fixtureTerminalId(0),
+        cwd: os.homedir(),
+        git: { kind: "none" },
+        themeName,
+      },
     ];
     this.savedSessionTerminals = terminals;
     await postSavedSessionPayload(this, terminals);
@@ -260,7 +313,7 @@ Given(
     this.savedSessionTerminalCount = 1;
     const terminals = [
       {
-        id: "0",
+        id: fixtureTerminalId(0),
         cwd: os.homedir(),
         git: { kind: "none" },
         canvasLayout: { x, y, w, h },
@@ -307,44 +360,43 @@ Given(
     this.savedSessionTerminalCount = 2;
     const terminals = [
       {
-        id: "0",
+        id: fixtureTerminalId(0),
         cwd: os.homedir(),
         git: { kind: "none" },
         canvasLayout: { x: -1200, y: -800, w: 480, h: 320 },
       },
       {
-        id: "1",
+        id: fixtureTerminalId(1),
         cwd: os.tmpdir(),
         git: { kind: "none" },
         canvasLayout: { x: 1200, y: 800, w: 480, h: 320 },
       },
     ];
     this.savedSessionTerminals = terminals;
-    await postSavedSessionPayload(this, terminals, "1");
+    await postSavedSessionPayload(this, terminals, fixtureTerminalId(1));
   },
 );
 
 Then(
   "the active canvas tile should match the saved-session second tile",
   async function (this: KoluWorld) {
-    // After restore, the server stamps new terminal ids, so we can't
-    // assert by saved id directly. Identify the second tile by its
-    // saved canvas-layout coordinates instead — load-bearing for this
-    // scenario, since the bug we're guarding against is "active id
-    // not preserved across restore". `canvasLayout` round-trips
-    // verbatim (covered by `session-restore.feature:37`), so matching
-    // on layout uniquely identifies the second saved tile.
+    // The active tile IS the saved one, by id: restore re-spawns each terminal
+    // under the id it was saved with, so the second saved record's id is what
+    // the active tile must carry. (It used to be matched by its saved canvas
+    // coordinates, because restore minted a fresh id for every record and the
+    // saved id named nothing on screen.)
     await this.page.waitForFunction(
-      (activeTileSel) => {
+      ({ activeTileSel, id }) => {
         const tiles = document.querySelectorAll<HTMLElement>(activeTileSel);
         for (const tile of tiles) {
-          if (tile.style.left === "1200px" && tile.style.top === "800px") {
-            return true;
-          }
+          if (tile.getAttribute("data-terminal-id") === id) return true;
         }
         return false;
       },
-      ACTIVE_CANVAS_TILE_SELECTOR,
+      {
+        activeTileSel: ACTIVE_CANVAS_TILE_SELECTOR,
+        id: fixtureTerminalId(1),
+      },
       { timeout: POLL_TIMEOUT },
     );
   },
@@ -486,34 +538,56 @@ Then(
 
 // --- Agent-resume scenarios ---
 
+/** The structured resume facts behind each label these scenarios plant — the
+ *  SAME shape the fold derives from an OS-detected agent (identity + the live
+ *  process's allowlisted argv). Written as a table because the scenario names the
+ *  DISPLAY line, and a restore target can never be rebuilt by re-parsing text:
+ *  that parse is exactly what the forgery fix removed. An unknown label fails
+ *  loudly rather than fabricating a target. */
+const RESUME_TARGETS: Record<string, RestoreTarget> = {
+  "claude --model sonnet": {
+    kind: "exact",
+    agent: {
+      kind: "claude-code",
+      sessionId: "00000000-0000-4000-8000-0000000000c1",
+      resumeRef: "00000000-0000-4000-8000-0000000000c1",
+    },
+    argv: ["--model", "sonnet"],
+  },
+  "codex --yolo": {
+    kind: "exact",
+    agent: {
+      kind: "codex",
+      sessionId: "00000000-0000-4000-8000-0000000000c2",
+      resumeRef: "00000000-0000-4000-8000-0000000000c2",
+    },
+    argv: ["--yolo"],
+  },
+};
+
 Given(
-  "terminal {int} has captured agent command {string}",
-  async function (this: KoluWorld, index: number, command: string) {
-    // Idempotent edit to the saved session's remembered agent fields for the
-    // matching terminal. Sets `lastAgentCommand` AND a discriminated
-    // `restoreTarget` — the restore card + the resumable count read the target now,
-    // not a bare `lastAgentCommand`. A `legacyMostRecent` target carries the command
-    // (so the card shows it) and counts as resumable (so the "resume N agents"
-    // suffix appears), resuming the most-recent conversation — exactly the offer
-    // this scenario asserts, with no synthetic session id to fabricate. Relies on an
-    // earlier "a saved session with N terminals" step seeding ids "0", "1", … and
-    // stashing the payload on `this.savedSessionTerminals`.
-    const id = String(index);
+  "terminal {int} has a resumable agent {string}",
+  async function (this: KoluWorld, index: number, label: string) {
+    // Idempotent edit to the saved session's restore target for the matching
+    // terminal. The card counts and renders from `restoreTarget` (the fold-derived
+    // structured value), so planting one is what makes the terminal resumable —
+    // there is no remembered launch line to plant.
+    const id = fixtureTerminalId(index);
+    const restoreTarget = RESUME_TARGETS[label];
+    if (restoreTarget === undefined) {
+      throw new Error(
+        `no structured restore target for "${label}" — add one to RESUME_TARGETS`,
+      );
+    }
     const terminals =
       this.savedSessionTerminals ??
       [...Array(this.savedSessionTerminalCount ?? 0)].map((_, i) => ({
-        id: String(i),
+        id: fixtureTerminalId(i),
         cwd: [os.homedir(), os.tmpdir(), "/"][i] ?? "/",
         git: { kind: "none" },
       }));
     const updated: SavedTerminal[] = terminals.map((t) =>
-      t.id === id
-        ? {
-            ...t,
-            lastAgentCommand: command,
-            restoreTarget: { kind: "legacyMostRecent", command },
-          }
-        : t,
+      t.id === id ? { ...t, restoreTarget } : t,
     );
     this.savedSessionTerminals = updated;
     await postSavedSessionPayload(this, updated);
@@ -521,11 +595,11 @@ Given(
 );
 
 Then(
-  "the restore card should show agent command {string}",
+  "the restore card should show the agent line {string}",
   async function (this: KoluWorld, command: string) {
     // Same race as the visibility step: under parallel-worker load the
     // client can hydrate `savedSession` before the server snapshot
-    // includes the most recent `lastAgentCommand` POST. Re-POSTing on
+    // includes the most recent restore target POST. Re-POSTing on
     // each poll iteration drives a `serverState.savedSession()` change
     // that re-fires `useSessionRestore`'s recovery effect — so the
     // commands eventually land in the rendered card. The replayed POST
@@ -548,7 +622,7 @@ Then(
       },
       onTimeout: (_, ms) =>
         new Error(
-          `Restore card never showed agent command "${command}" within ${ms}ms`,
+          `Restore card never showed the agent line "${command}" within ${ms}ms`,
         ),
       timeoutMs: POLL_TIMEOUT,
     });
@@ -575,7 +649,7 @@ When("I turn off the resume-agents toggle", async function (this: KoluWorld) {
 });
 
 Then(
-  "the restore card should not show agent command {string}",
+  "the restore card should not show the agent line {string}",
   async function (this: KoluWorld, command: string) {
     // Wait for the command row to disappear. Uses waitForFunction so we poll
     // the reactive DOM rather than race the toggle's state flush.
@@ -599,7 +673,7 @@ Given(
   async function (this: KoluWorld, cwd: string) {
     this.savedSessionTerminalCount = 1;
     const terminals: SavedTerminal[] = [
-      { id: "0", cwd, git: { kind: "none" } },
+      { id: fixtureTerminalId(0), cwd, git: { kind: "none" } },
     ];
     this.savedSessionTerminals = terminals;
     await postSavedSessionPayload(this, terminals);

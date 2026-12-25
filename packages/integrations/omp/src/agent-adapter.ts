@@ -39,18 +39,14 @@ import {
   type AgentAdapter,
   type AgentTerminalState,
   matchesAgent,
+  programStatusReading,
 } from "anyagent";
 import type { Logger } from "kolu-shared";
 import { type AgentDirResolution, resolveAgentDir } from "./agent-dir.ts";
 import { type OmpSession, readBreadcrumb, ttyIdForPid } from "./breadcrumb.ts";
 import { AGENT_DIR_OVERRIDE, BREADCRUMB_DIR } from "./config.ts";
 import { subscribeBreadcrumbDir } from "./core.ts";
-import type { OmpInfo } from "./schemas.ts";
-import {
-  isOmpScreenPollable,
-  promoteOmpFromScreen,
-  TAIL_REGION_LINES,
-} from "./screen-scrape.ts";
+import { type OmpInfo, ompVocab } from "./schemas.ts";
 import { createOmpWatcher } from "./session-watcher.ts";
 
 /**
@@ -125,9 +121,10 @@ function noteBreadcrumbDir(dir: string): void {
  *  `#resetToNewSession` leaves `#sessionFile` undefined and never re-stamps
  *  this tty's breadcrumb, so whatever crumb the tty already carries belongs to
  *  an EARLIER run — a stale answer that must not stand for this one
- *  (session-manager.ts in omp's source). The fold refuses it here rather than
- *  in the vocab's `nonSessionFlags`, because a `--no-session` launch still
- *  matches `omp` on the kernel basename and ends up here.
+ *  (session-manager.ts in omp's source). The fold refuses it here because a
+ *  `--no-session` launch still matches `omp` on the kernel basename and ends up
+ *  here — the typed line is no longer parsed for it (pi's adapter has the same
+ *  argv guard).
  *
  *  One platform caveat, inherited from the shared snapshot and documented the
  *  same way pi documents it: on macOS the kernel redacts even a same-user
@@ -173,11 +170,17 @@ function agentDirFor(
   return resolved;
 }
 
+/** The `app` omp puts on its Program Status reports (OSC 7501, since
+ *  18.8.7): `APP_NAME = "omp"` in `packages/utils/src/dirs.ts`, written by
+ *  `run-status.ts` as `state=…:kind=…:app=omp`. omp sends them without waiting
+ *  for kolu's answer, unless `terminal.programStatus` is off. */
+const OMP_STATUS_APP = "omp";
+
 export const ompAdapter: AgentAdapter<OmpSession, OmpInfo> = {
   kind: "omp",
 
   resolveSessions(state, log) {
-    if (!matchesAgent(state, "omp")) return [];
+    if (!matchesAgent(state, ompVocab.cli)) return [];
     const pid = state.foregroundPid;
     if (pid === undefined) return null;
     const dir = agentDirFor(state, log);
@@ -199,6 +202,17 @@ export const ompAdapter: AgentAdapter<OmpSession, OmpInfo> = {
     return session.id;
   },
 
+  // omp KNOWS MORE BEFORE IT IS PROMPTED. Its breadcrumb names the session the
+  // moment omp creates it — a brand-new one is written `fresh`, with the JSONL
+  // still to come — so while that session's watcher has nothing to read, the
+  // presence padi publishes (`starting`, then `fresh`) carries this id rather
+  // than none. The id is the crumb's own (its transcript's filename), the same
+  // one the session-backed info will carry once the first turn lands, so the
+  // conversation's identity does not move when it does.
+  presenceSessionId(session) {
+    return session.id;
+  },
+
   sessionStartedAt(session) {
     return session.startedAt;
   },
@@ -209,7 +223,7 @@ export const ompAdapter: AgentAdapter<OmpSession, OmpInfo> = {
 
   externalChanges: {
     isPresent(state) {
-      return matchesAgent(state, "omp") || fs.existsSync(BREADCRUMB_DIR);
+      return matchesAgent(state, ompVocab.cli) || fs.existsSync(BREADCRUMB_DIR);
     },
     install(onChange, onError, log) {
       installed = { onChange, onError, log: log ?? undefined };
@@ -224,17 +238,9 @@ export const ompAdapter: AgentAdapter<OmpSession, OmpInfo> = {
   },
 
   // The transcript can show the tool call (`tool_use`) but not the dialog the
-  // user is looking at: omp's approval gate and its `ask` question render on
-  // the terminal while the tail stays on the in-flight call. So when the host
-  // can read the rendered screen (`readScreenText`), the orchestrator polls
-  // while `isOmpScreenPollable` holds for `thinking` / `tool_use` and promotes
-  // the active state → `awaiting_user`. `promote` only ever lifts (never
-  // lowers); the orchestrator self-demotes when the dialog clears, because the
-  // watcher's change gate drops the structurally-identical settle-back. Both
-  // halves of the policy live in `screen-scrape.ts` next to the detector.
-  screenScrape: {
-    tailLines: TAIL_REGION_LINES,
-    isPollable: isOmpScreenPollable,
-    promote: promoteOmpFromScreen,
-  },
+  // user is looking at: omp's approval gate, its `ask` question and its plan
+  // review render on the terminal while the tail stays on the in-flight call.
+  // omp says so itself in its Program Status reports (every dialog since
+  // 18.18.9).
+  programStatus: programStatusReading(OMP_STATUS_APP),
 };

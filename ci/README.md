@@ -22,20 +22,20 @@ just ci::e2e
 Run the canonical multi-platform pipeline:
 
 ```sh
-nix run ./ci#odu -- run
+nix run ./ci#odu -- ci run
 ```
 
 Only odu posts GitHub commit statuses. Add its live NDJSON feed when another
 tool is supervising the run:
 
 ```sh
-nix run ./ci#odu -- run --progress json
+nix run ./ci#odu -- ci run --progress json
 ```
 
 Attach a terminal dashboard to a run already in progress:
 
 ```sh
-nix run ./ci#odu -- attach
+nix run ./ci#odu -- ci attach
 # or
 just ci::attach
 ```
@@ -47,7 +47,9 @@ Every reachable recipe is attributed for both `x86_64-linux` and
 on **`x86_64-linux`** — that is what `ci/protect` pins and what agents run.
 Add `aarch64-darwin` explicitly (`platforms=`, or `--platform aarch64-darwin`
 for `just ci::protect`) when you actually want the darwin lane. Darwin's Nix
-closure is still built on every push by `.github/workflows/nix-cache.yml`.
+closure is built on every push by `.github/workflows/nix-cache.yml`, which is
+darwin-only for exactly that reason — the linux closure is warmed by this
+pipeline itself (below).
 
 Lane hosts come from `$ODU_HOSTS`, then `~/.config/odu/hosts.json`, with
 `~/.config/justci/hosts.json` accepted as the legacy location. A localhost lane
@@ -97,9 +99,80 @@ The `daemon` node is separate from `unit` because it forks real padi and kaval
 processes. Keeping it explicit prevents the default-off daemon suites from
 silently disappearing from CI.
 
+`agent-models` and `agent-published` are lanes rather than Nix checks because
+each needs something the build sandbox withholds. `agent-models` runs padi's
+model call against two real agent-distro packages — this tree's floor and
+upstream's package from the commit before `--models` existed — and real
+launchers want a writable `HOME`, with a listing harness asking its own
+catalogue. `agent-published` reads upstream's published index over HTTPS and
+pulls that closure from upstream's binary cache, because the package a host
+serves is the one kolu delivered, never this tree's floor. It runs
+kolu-server's own delivery pull twice, as a host on Nix 2.34 (sent the
+content-addressed form) and on Nix 2.35 (sent the signed form), each into an
+empty scratch store from that cache alone, with both Nixes from kolu's pin. It
+is red while either kind of host cannot take the published package, or kolu's
+contract calls something that package cannot answer.
+
+## The cache is warmed by the run
+
+Linux CI builds for kolu's own binary cache. `ci/flake-build --link` leaves
+`result-<flake>` out-links in the repo root, and odu pushes each closure to
+the substituter `flake.nix`'s `nixConfig` already declares when the node exits
+0. A push failure reddens the node, so a green `ci::nix` means "built **and**
+warmed".
+
+`nix` also carries `[metadata("odu:pin")]`, so on a run on the **default
+branch** odu holds that closure under the pin `juspay/kolu@master/<system>` and
+GC never collects master's linux build. It is the same pin name
+`.github/workflows/nix-cache.yml` makes for `aarch64-darwin`; a run on any other
+branch pushes as usual and pins nothing.
+
+What starts that run is the `linux-pin` job in
+`.github/workflows/nix-cache.yml`: on every push to master it asks the pod
+(`https://odu-k3s.rooster-blues.ts.net`) to run `ci::nix@x86_64-linux` for the
+commit that just landed, in the pod's own clone, which `--branch master` makes
+it fetch and move onto that commit first. The job waits for the run and is red
+when it fails, so master's linux pin follows master's newest green commit
+instead of whoever last started a run by hand. It runs on master pushes only —
+a pull request must not move the pod's clone, and the `ODU_TOKEN` the job sends
+is a repo secret. On a pull request it only ever skips, so there is nothing to
+gate on and `ci/protect` leaves it out of the required set (that script's one
+exemption from "every job in the workflow is a gated context").
+
+| Node | Flake | Out-link prefix |
+| --- | --- | --- |
+| `nix` | `.` | `result-root` |
+| `website-nix` | `./website` | `result-website` |
+| `odu-nix` | `./ci` | `result-ci` |
+
+One `--link` recipe per flake, so the prefixes are unique — which matters
+because those three nodes run concurrently in one workspace and nix names a
+multi-output build `<prefix>`, `<prefix>-1`, …
+
+Each `--link` build drops its own prefix's links first, so what is on disk
+afterwards is exactly what that invocation built — nix never removes a link a
+previous run left, and a stale one is both a closure odu would push and a GC
+root pinning it.
+
+Everything else keeps `--no-link`: the two example subflakes build docsites
+nobody substitutes, and `home-manager` builds NixOS toplevels and VM tests for
+an example configuration.
+
+This push is a warm: it skips what cache.nixos.org signs, so it is not
+something a host can fetch from kolu's cache alone. That proof lives in
+`.github/workflows/nix-cache.yml`'s `publish-closures` job, which pushes every
+exposed agent whole and imports each one from the cache alone into an empty
+store, on Linux and macOS.
+
+A lane pushes only when its daemon serves `kolu-r2`: odu sets `ODU_CACHE_ORIGIN`
+/ `ODU_CACHE_BUCKET` in a recipe's environment exactly when it is pushing that
+lane's outputs. Whether a run pushed at all is `run_read`'s `push.target` and
+the `_ci-setup` log.
+
 ## Sharding the browser lane
 
-`e2e` is the one sharded node. It carries `[metadata("odu:shard=4")]`, so on a
+`e2e` is one of the two sharded nodes. It carries
+`[metadata("odu:shard=4")]`, so on a
 Linux run odu may borrow up to four free slots from the venue pool and give
 each one up to a quarter of the Cucumber scenarios — fewer slots means bigger
 slices, never uncovered ones. Four is a **ceiling, not a
@@ -123,6 +196,25 @@ Three consequences worth knowing:
   borrow and the lane resolves to `ODU_SHARD_TOTAL=1` — the whole suite, as
   before. The same is true of a local `just ci::e2e`, which sets neither
   variable.
+
+## Sharding the service lane
+
+`daemon` is the other sharded node (`[metadata("odu:shard=5")]`, the same
+ceiling-not-reservation contract). `just test-daemon` turns odu's pair into one
+vitest `--shard=<i>/<n>` for every daemon package, so slice `i` of every
+package runs on the same machine.
+
+Who decides which file goes to which slice:
+
+| Package | Split |
+| --- | --- |
+| `@kolu/padi`, `kaval` | `DaemonShardSequencer` from [`@kolu/daemon-test-gate`](../packages/daemon-test-gate/README.md): a table of their slow files' measured seconds, dealt longest-first to the lightest slice |
+| every other daemon package | vitest's own: a contiguous run of the files sorted by the SHA-1 of their path |
+
+The lane's wall time is a handful of files that wait on real product
+deadlines, and vitest's split put them all in one slice. Each sharded padi or
+kaval run prints what it dealt:
+`daemon-shard: <i>/<n> <package>: <k> files; listed: <names>`.
 
 ## Critical path
 
@@ -159,3 +251,18 @@ After changing the DAG, inspect the required status contexts:
 ```sh
 just ci::protect --dry-run
 ```
+
+## The merge gate
+
+`just ci::protect` (the [`ci/protect`](./protect) script) sets master's
+required status checks. They live in two places, and GitHub requires both:
+
+| Where | What | Written by |
+| --- | --- | --- |
+| Repository ruleset | odu's DAG contexts for the gated platform | `odu ci protect` |
+| Classic branch protection | exactly the `.github/workflows/nix-cache.yml` cache-warm contexts | `ci/protect` itself |
+
+The classic list is replaced on every run, so a re-run changes nothing and a
+context the workflow no longer posts leaves the gate instead of blocking every
+merge. [`ci/protect`](./protect)'s header says why, and what each flag
+prints.

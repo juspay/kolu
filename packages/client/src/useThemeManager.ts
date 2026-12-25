@@ -19,6 +19,7 @@ import {
   pickTheme,
   resolveThemeBgs,
 } from "terminal-themes";
+import { createKeySelector } from "./createKeySelector";
 import { createSharedRoot } from "./createSharedRoot";
 import { runAction } from "./runAction";
 import { useColorScheme } from "./settings/useColorScheme";
@@ -48,13 +49,35 @@ function init() {
 
   const activeTheme = createMemo(() => getThemeByName(activeThemeName()));
 
-  /** A tile's resolved theme name before the default fallback: the active
-   *  tile's live preview if any, else its committed `themeName` (which may be
-   *  unset). Shared by the ITheme and name-string accessors below so the
-   *  preview-vs-committed rule lives in exactly one place. */
+  /** THE PREVIEWED TILE — the one tile a live preview is being tried on: the
+   *  active tile while a preview exists, nobody otherwise. It reads the
+   *  active id only while there is a preview, so with none a switch moves
+   *  nothing here. */
+  const previewedTile = createMemo(() =>
+    previewThemeName() === undefined ? null : store.activeId(),
+  );
+  /** "Is THIS the previewed tile?", told per tile: a change of the previewed
+   *  tile reaches the tile that stopped being it and the tile that became
+   *  it, and no other. */
+  const isPreviewedTile = createKeySelector(previewedTile);
+
+  /** A tile's resolved theme name before the default fallback: the live
+   *  preview if this is the previewed tile, else its committed `themeName`
+   *  (which may be unset). Shared by the ITheme and name-string accessors
+   *  below so the preview-vs-committed rule lives in exactly one place.
+   *
+   *  Everything that paints a tile reads its theme — its style, its
+   *  attributes, the minimap, the terminal's own theme effect, which
+   *  re-assigns the theme and clears the glyph cache — so what a theme reads
+   *  is what re-runs all of that. A theme that read the active id would
+   *  re-run it on every tile for every switch; one that read the preview, on
+   *  every tile for every step through the theme picker. So a tile asks only
+   *  whether it is the previewed one, and reads the preview's name only when
+   *  it is. */
   function effectiveThemeName(id: TerminalId): string | undefined {
-    const preview = store.activeId() === id ? previewThemeName() : undefined;
-    return preview ?? getThemeName(id);
+    return (
+      (isPreviewedTile(id) ? previewThemeName() : undefined) ?? getThemeName(id)
+    );
   }
 
   function getTerminalTheme(id: TerminalId): ITheme {
@@ -123,7 +146,6 @@ function init() {
     activeTheme,
     getTerminalTheme,
     getTerminalThemeName,
-    isPreviewingTheme: () => previewThemeName() !== undefined,
     handleSetTheme,
     handleShuffleTheme,
     setThemeName,

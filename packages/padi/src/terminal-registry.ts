@@ -15,7 +15,7 @@ import type {
   AuthoredSleepingTerminal,
   TerminalInfo,
 } from "@kolu/padi-client/surface";
-import { TerminalNotFound } from "@kolu/padi-client/surface";
+import { TerminalNotActive, TerminalNotFound } from "@kolu/padi-client/surface";
 import type { TerminalId, TerminalSnapshot } from "@kolu/terminal-vocab/schema";
 import type { TerminalHandle } from "./endpoint.ts";
 
@@ -94,6 +94,31 @@ export type TerminalProcess =
 
 const terminals = new Map<TerminalId, TerminalProcess>();
 
+/** Who is told when a terminal LEAVES THE ACTIVE ARM — its PTY is no longer
+ *  this record's: removed, flipped to sleeping or parked, or replaced by an
+ *  entry with another handle. Said from the registry's own doors, so no
+ *  removal path can skip it. */
+const activeLeftListeners = new Set<(id: TerminalId) => void>();
+
+/** Hear every terminal that leaves the active arm. Returns the stop. */
+export function onActiveTerminalLeft(
+  listener: (id: TerminalId) => void,
+): () => void {
+  activeLeftListeners.add(listener);
+  return () => activeLeftListeners.delete(listener);
+}
+
+/** Tell the listeners when `before` was active and `after` is not the same
+ *  live PTY. */
+function noteActiveLeft(
+  id: TerminalId,
+  before: TerminalProcess | undefined,
+  after: TerminalProcess | undefined,
+): void {
+  if (before?.handle === undefined || after?.handle === before.handle) return;
+  for (const listener of activeLeftListeners) listener(id);
+}
+
 /** Insert/replace a terminal entry in the registry.
  *
  *  **CALL ORDER IS THE CLIENT'S ROW ORDER.** The registry is a `Map`, so a new
@@ -104,7 +129,8 @@ const terminals = new Map<TerminalId, TerminalProcess>();
  *
  *  So any path that REBUILDS the registry from a saved session must walk that
  *  session in saved order: `adoptSurvivingSession` dispatches `reconcile`'s
- *  ordered plan, `restoreSession` walks its saved list. Rebuilding in two
+ *  ordered plan, `restoreSession` walks its saved list (and, because it flips
+ *  parked entries in place, finishes with {@link arrangeTerminals}). Rebuilding in two
  *  passes — every active, then every sleeper — is what used to move each ☾ tile
  *  to the tail of its repo section on a padi restart, silently renumbering the
  *  shortcuts. Re-registering an EXISTING id keeps its slot (`Map.set` on a
@@ -113,12 +139,43 @@ const terminals = new Map<TerminalId, TerminalProcess>();
  *  Stated here, on the write side, because this is the function a new rebuild
  *  path calls; the read side only reports the consequence. */
 export function registerTerminal(id: TerminalId, entry: TerminalProcess): void {
+  const before = terminals.get(id);
   terminals.set(id, entry);
+  noteActiveLeft(id, before, entry);
 }
 
 /** Remove a terminal by id. Returns true if the entry was present. */
 export function unregisterTerminal(id: TerminalId): boolean {
-  return terminals.delete(id);
+  const before = terminals.get(id);
+  const removed = terminals.delete(id);
+  noteActiveLeft(id, before, undefined);
+  return removed;
+}
+
+/** Put the registered ids in `order` among THEMSELVES, inside the slots they
+ *  already hold — every other terminal keeps its slot, and no entry enters or
+ *  leaves (so nothing is published: the census is the same set, and a client
+ *  reads the new order with the next membership frame). Ids `order` names that
+ *  the registry does not hold are ignored.
+ *
+ *  The one rebuild that cannot walk in saved order by construction: a session
+ *  restore flips each PARKED entry in place (its slot was fixed when the recycle
+ *  parked the actives) and seeds each sleeper at the tail, so without this every
+ *  ☾ tile would land after every restored active — the renumbering
+ *  {@link registerTerminal}'s call-order rule exists to prevent. */
+export function arrangeTerminals(order: readonly TerminalId[]): void {
+  const wanted = [...new Set(order)].filter((id) => terminals.has(id));
+  const placed = new Set(wanted);
+  let next = 0;
+  const rebuilt = [...terminals].map(
+    ([id, entry]): [TerminalId, TerminalProcess] => {
+      if (!placed.has(id)) return [id, entry];
+      const mover = wanted[next++] as TerminalId;
+      return [mover, terminals.get(mover) as TerminalProcess];
+    },
+  );
+  terminals.clear();
+  for (const [id, entry] of rebuilt) terminals.set(id, entry);
 }
 
 /** CLAIM a terminal for termination — remove it from the registry and hand the
@@ -146,6 +203,7 @@ export function claimActiveTerminal(
   const entry = terminals.get(id);
   if (!entry?.handle) return undefined;
   terminals.delete(id);
+  noteActiveLeft(id, entry, undefined);
   return entry;
 }
 
@@ -155,9 +213,10 @@ export function claimActiveTerminal(
  *  entries keeps the clear-then-dispose ordering in the caller rather
  *  than forcing it into the registry API. */
 export function drainTerminals(): TerminalProcess[] {
-  const entries = [...terminals.values()];
+  const entries = [...terminals.entries()];
   terminals.clear();
-  return entries;
+  for (const [id, entry] of entries) noteActiveLeft(id, entry, undefined);
+  return entries.map(([, entry]) => entry);
 }
 
 /** Entries in canonical `Map` insertion order — the client's display
@@ -166,6 +225,15 @@ export function terminalEntries(): IterableIterator<
   [TerminalId, TerminalProcess]
 > {
   return terminals.entries();
+}
+
+/** THE CENSUS — every registered terminal's id, in canonical `Map` insertion
+ *  order. What padi states about itself on the `roster` cell
+ *  (`attention/fleetGate.ts`): the registry is the authority for which
+ *  terminals exist, so the list a consumer reads an absence against is taken
+ *  from here and nowhere else. */
+export function terminalIds(): TerminalId[] {
+  return [...terminals.keys()];
 }
 
 /** Current terminals in their canonical `Map` insertion order.
@@ -313,16 +381,28 @@ export function getActiveTerminal(
   return entry?.handle ? entry : undefined;
 }
 
-/** `getActiveTerminal` or throw the typed not-found fault — for handlers where a
- *  missing terminal must surface LOUDLY (e.g. attach, screen reads, file uploads).
- *  A sleeping or absent id is "not found" to them by the same code, since neither
- *  can take the operation. NOTE: the
- *  fire-and-forget stream ops (`resize`, `sendInput`) deliberately do NOT use this —
- *  a late call landing just after a kill is an expected race, so they take the
- *  quiet `getActiveTerminal(input.id)?.handle.x()` path and drop it (#1628). */
+/** `getActiveTerminal` or throw — the ONE active-terminal gate, for handlers
+ *  where a terminal that cannot take the operation must surface LOUDLY (attach,
+ *  screen reads, file uploads, a `child-of` create's parent).
+ *
+ *  It raises TWO declared errors, because "there is no such terminal" and "it
+ *  exists, but it is asleep" are different facts and every face needs to tell
+ *  them apart: an absent id is {@link TerminalNotFound} (drop it); a record in
+ *  the registry's dormant arms is {@link TerminalNotActive} carrying the arm it
+ *  is in (`sleeping` | `parked` — wake it, then read it). Until kolu#2361 both
+ *  answered not-found, so an agent was told a terminal it could see in the
+ *  roster did not exist. The state is read off the SAME entry the gate already
+ *  looked up, so the two answers can never disagree about which arm a record
+ *  is in.
+ *
+ *  NOTE: the fire-and-forget stream ops (`resize`, `sendInput`) deliberately do
+ *  NOT use this — a late call landing just after a kill is an expected race, so
+ *  they take the quiet `getActiveTerminal(input.id)?.handle.x()` path and drop
+ *  it (#1628). */
 export function requireActiveTerminal(id: TerminalId): ActiveTerminalProcess {
-  const entry = getActiveTerminal(id);
+  const entry = terminals.get(id);
   if (!entry) throw terminalNotFound(id);
+  if (!entry.handle) throw terminalNotActive(id, entry.meta.state);
   return entry;
 }
 
@@ -352,7 +432,12 @@ export function requireTerminal(id: TerminalId): TerminalProcess {
  *  The exact sibling of `requireTerminal`, minus the parked arm: it still ACCEPTS
  *  the ACTIVE and SLEEPING arms (a chrome edit — theme / intent / layout — on a
  *  sleeping tile is valid), and rejects PARKED and absent alike with the same
- *  `terminalNotFound` the active-only guard uses for a wrong arm. READ / QUERY
+ *  `terminalNotFound`. It does NOT raise {@link terminalNotActive}, and that is
+ *  deliberate rather than an oversight: this guard's refusal is not "the record
+ *  is dormant" (a SLEEPING record passes it) but "this record is an immutable
+ *  restore placeholder", and the six chrome members declare `TerminalNotFound`
+ *  alone. The gate that narrows to the LIVE arm — `requireActiveTerminal` — is
+ *  the one that owes its callers the dormant/absent distinction. READ / QUERY
  *  paths keep using `requireTerminal` (parked included) — only mutation handlers
  *  take this. */
 export function requireMutableTerminal(id: TerminalId): TerminalProcess {
@@ -368,4 +453,16 @@ export function requireMutableTerminal(id: TerminalId): TerminalProcess {
  *  with its `_tag` and its `id` intact and a caller narrows on it. */
 export function terminalNotFound(id: string): TerminalNotFound {
   return new TerminalNotFound({ id });
+}
+
+/** The terminal-EXISTS-BUT-IS-NOT-LIVE fault as the surface's DECLARED tagged
+ *  error — {@link terminalNotFound}'s sibling, minted in the same one place for
+ *  the same reason. `state` is the registry arm the record is actually in, read
+ *  off the entry by the gate that refused, so a face can say "wake it"
+ *  (sleeping) or "restore the session" (parked) without parsing a sentence. */
+export function terminalNotActive(
+  id: string,
+  state: "sleeping" | "parked",
+): TerminalNotActive {
+  return new TerminalNotActive({ id, state });
 }

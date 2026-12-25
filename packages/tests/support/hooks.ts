@@ -10,39 +10,80 @@
  */
 
 import type { ChildProcess } from "node:child_process";
-import { execSync, spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
-import { After, AfterAll, Before, BeforeAll, Status } from "@cucumber/cucumber";
-import { padiKavalSocketPath } from "@kolu/padi/stateRoot";
-import { padiGatePath, padiSocketPath } from "@kolu/padi-client/rendezvous";
-import type { NewTerminalPolicy } from "@kolu/padi-client/surface";
+import {
+  After,
+  AfterAll,
+  AfterStep,
+  Before,
+  BeforeAll,
+  BeforeStep,
+  Status,
+} from "@cucumber/cucumber";
 import type { AgentDistroSetting } from "@kolu/agent-distro/schema";
+import { padiKavalSocketPath } from "@kolu/padi/stateRoot";
+import { padiClientOver } from "@kolu/padi-client/dial";
+import { padiGatePath, padiSocketPath } from "@kolu/padi-client/rendezvous";
+import {
+  type NewTerminalPolicy,
+  type PadiIdentity,
+  type PadiUrgency,
+  padiDaemonGroup,
+} from "@kolu/padi-client/surface";
+import { unixSocketLink } from "@kolu/surface/links/unix-socket";
+import { Effect, Option, Stream } from "effect";
 import getPort from "get-port";
 import { composeSpawnEnv, NIX_ENV_WHITELIST, pickEnv } from "kolu-pty";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { chromium } from "playwright";
-import { agentDistroFixtureEnv } from "./agentDistroFixture.ts";
-import { AGENT_DIR_VARS, FAKE_BIN_NAMES } from "./agentHarnessLists.ts";
-import { waitForPadiCell } from "./padiCellWait.ts";
 import * as engine from "../screencast/engine.ts";
 import { getRecording } from "../screencast/recordings/index.ts";
+import { agentDistroFixtureEnv } from "./agentDistroFixture.ts";
+import { AGENT_DIR_VARS, FAKE_BIN_NAMES } from "./agentHarnessLists.ts";
+import { stageFakeGh } from "./fake-gh.ts";
+import { waitForPadiCell } from "./padiCellWait.ts";
+import { watchContextPages } from "./pageWatch.ts";
+import { pollFor } from "./poll.ts";
+import {
+  RECOMPUTE_TALLY_GLOBAL,
+  type RecomputeTally,
+  type RecomputeTallyMode,
+  recomputeTallyMode,
+  recomputeTallySource,
+  tallyWords,
+} from "./recomputeTally.ts";
+import { stageRenamedBash } from "./renamed-bash.ts";
 import {
   disposeRpcWire,
   isPadiWarmingUp,
   padiCall,
+  padiFirstFrame,
   RpcCallFailed,
   setRpcBaseUrl,
   surfaceCall,
+  surfaceFirstFrame,
 } from "./rpcWire.ts";
 import {
   retryPadiScenarioReset,
   retryTransient,
 } from "./scenarioSetupRetry.ts";
 import { retireWorldScrollFifo } from "./scrollFifo.ts";
-import type { KoluWorld } from "./world.ts";
+import { padiBuildEnv, type ServerBuild } from "./serverBuild.ts";
+import {
+  type PageDiagnostic,
+  SOLID_DIAGNOSTIC_BINDING,
+  type SolidDevCheck,
+  solidDevCheckFor,
+  solidDiagnosticVerdict,
+  solidObserveInitScript,
+  SolidVerdictLedger,
+  stampDiagnostic,
+} from "./solidDevBuild.ts";
+import { type KoluWorld, STEP_GUARD, STEP_TIMEOUT } from "./world.ts";
 
 const workerId = parseInt(process.env.CUCUMBER_WORKER_ID || "0", 10);
 
@@ -96,6 +137,15 @@ const claudeProjectsDir = mkSubDir("claude-projects");
 const codexDir = mkSubDir("codex");
 const opencodeDbDir = mkSubDir("opencode");
 const opencodeDbPath = path.join(opencodeDbDir, "opencode.db");
+
+/** Per-worker `XDG_STATE_HOME` for the server — and so for the padi it spawns,
+ *  `XDG_STATE_HOME` being an operational spawn-env var a harness's own value
+ *  would otherwise ride through on. It is where padi finds agent-distro's host
+ *  state (`hostStateHome`), the fixture's update log among it
+ *  (`agentDistroFixture.ts`). Everyday e2e only, with the throwaway HOME (see
+ *  `serverModeEnv`); EXPORTED so a step that seeds that log writes HERE, never
+ *  under the developer's real state home. */
+export const stateHomeDir = mkSubDir("state-home");
 
 /** The everyday-e2e vs recording (KOLU_X11CAP) divergence for the server's
  *  environment, decided ONCE here so no `if (KOLU_X11CAP)` has to be re-derived
@@ -177,10 +227,11 @@ const grokDir = RECORDING ? undefined : mkSubDir("grok");
 const piDir = RECORDING ? undefined : mkSubDir("pi");
 const ompDir = RECORDING ? undefined : mkSubDir("omp");
 const xyneDir = RECORDING ? undefined : mkSubDir("xyne");
+const antigravityDir = RECORDING ? undefined : mkSubDir("antigravity");
 const serverModeEnv: Record<
   (typeof AGENT_DIR_VARS)[number],
   string | undefined
-> & { HOME?: string } = RECORDING
+> & { HOME?: string; XDG_STATE_HOME?: string } = RECORDING
   ? {
       KOLU_CLAUDE_SESSIONS_DIR: undefined,
       KOLU_CLAUDE_PROJECTS_DIR: undefined,
@@ -189,6 +240,7 @@ const serverModeEnv: Record<
       KOLU_PI_DIR: undefined,
       KOLU_OMP_DIR: undefined,
       KOLU_XYNE_DIR: undefined,
+      KOLU_ANTIGRAVITY_DIR: undefined,
     }
   : {
       KOLU_CLAUDE_SESSIONS_DIR: claudeSessionsDir,
@@ -198,7 +250,9 @@ const serverModeEnv: Record<
       KOLU_PI_DIR: piDir,
       KOLU_OMP_DIR: ompDir,
       KOLU_XYNE_DIR: xyneDir,
+      KOLU_ANTIGRAVITY_DIR: antigravityDir,
       HOME: fixtureHome,
+      XDG_STATE_HOME: stateHomeDir,
     };
 for (const name of AGENT_DIR_VARS) {
   const value = serverModeEnv[name];
@@ -219,17 +273,9 @@ else process.env.KOLU_OPENCODE_DB = opencodeDbPath;
  *  PATH override we set via the whitelist, so a real codex/opencode
  *  install on the host silently wins against the fake.
  *
- *  Each stub is a copy of `bash`, renamed to `codex` / `opencode`. The
- *  kernel's `/proc/<pid>/comm` (Linux) and sysctl KERN_PROC_PATHNAME
- *  (macOS) both reflect the execve basename, so a bash copy launched as
- *  `.../bin/codex -c "..."` shows up with comm="codex" — satisfying
- *  `readForegroundBasename() === "codex"` without requiring the real
- *  CLI to be installed.
- *
- *  `/bin/sleep` tempted as a simpler stub but fails on nixpkgs: coreutils
- *  ships as a multi-call binary that inspects argv[0] and errors with
- *  "unknown program 'codex'" when renamed. Bash is a single-purpose
- *  binary and copies cleanly.
+ *  Each stub is a renamed copy of `bash` (see `stageRenamedBash` for why a
+ *  copy, and why not `/bin/sleep`), so `readForegroundBasename()` reads
+ *  "codex" without the real CLI being installed.
  *
  *  Paths are surfaced to step definitions via KOLU_FAKE_CODEX_BIN,
  *  KOLU_FAKE_OPENCODE_BIN, KOLU_FAKE_GROK_BIN, KOLU_FAKE_PI_BIN,
@@ -238,20 +284,14 @@ else process.env.KOLU_OPENCODE_DB = opencodeDbPath;
  *  forwarded to the spawned server — the step defs read them directly
  *  and type the absolute path into the pty). */
 const fakeBinDir = mkSubDir("bin");
-const bashPath = execSync("command -v bash", { encoding: "utf8" }).trim();
-const fakeBins: Record<string, string> = {};
-for (const name of FAKE_BIN_NAMES) {
-  const target = path.join(fakeBinDir, name);
-  fs.copyFileSync(bashPath, target);
-  fs.chmodSync(target, 0o755);
-  fakeBins[name] = target;
-}
+const fakeBins = stageRenamedBash(fakeBinDir, FAKE_BIN_NAMES);
 process.env.KOLU_FAKE_CODEX_BIN = fakeBins.codex;
 process.env.KOLU_FAKE_OPENCODE_BIN = fakeBins.opencode;
 process.env.KOLU_FAKE_GROK_BIN = fakeBins.grok;
 process.env.KOLU_FAKE_PI_BIN = fakeBins.pi;
 process.env.KOLU_FAKE_OMP_BIN = fakeBins.omp;
 process.env.KOLU_FAKE_XYNE_BIN = fakeBins.xyne;
+process.env.KOLU_FAKE_AGY_BIN = fakeBins.agy;
 // The `claude` and `node` stubs are ROOT processes for the command-rooted spawn
 // repro (`spawn_detection_steps.ts`), run as the PTY's argv[0] with no shell,
 // exactly as `kaval-tui create -- <agent> …` does. `claude` (comm="claude")
@@ -260,6 +300,17 @@ process.env.KOLU_FAKE_XYNE_BIN = fakeBins.xyne;
 // detection through the seeded command hint (the two-lock path).
 process.env.KOLU_FAKE_CLAUDE_BIN = fakeBins.claude;
 process.env.KOLU_FAKE_NODE_BIN = fakeBins.node;
+
+/** The `gh` the PR sensor runs (see `support/fake-gh.ts`). Staged per worker
+ *  beside the other fake binaries and handed to the server child explicitly —
+ *  `KOLU_GH_BIN` is a which-binary var outside the shared spawn allowlist, the
+ *  same class as `KOLU_KAVAL_BIN`, so it can only reach the server by being
+ *  named there; the server forwards it to the padi it spawns (`daemonEnv`),
+ *  and both nix wrappers bake it with `--set-default`, so the nix-built lane
+ *  (`just test`, CI) gets the fake too. Without it the REAL `gh` would answer
+ *  the suite's repositories — a network call, a token, and an answer no
+ *  scenario stated. */
+const fakeGhBin = stageFakeGh(fakeBinDir, process.execPath);
 
 /** Per-worker ephemeral state dir for the kolu server under test. Routing
  *  to $TMPDIR keeps test state out of `~/.config`; nesting under
@@ -412,6 +463,39 @@ export function readKavalGatePid(): number | undefined {
   return readPidAtGate(kavalGate());
 }
 
+/** padi's `urgency` and `identity`, read off THIS worker's padi socket — the
+ *  padi itself, not the server's mirror of it. The mirror holds a cell's last
+ *  value across a padi restart and serves it until the new padi's first frame
+ *  for that cell, so a read through the server just after padi is replaced can
+ *  be the OLD padi's word. Throws when no padi answers on the socket. */
+export async function readPadiDirect(): Promise<{
+  urgency: PadiUrgency;
+  identity: PadiIdentity;
+}> {
+  const link = await unixSocketLink({
+    group: padiDaemonGroup,
+    socketPath: withWorkerRuntimeDir(() => padiSocketPath(padiStateDir)),
+  });
+  try {
+    const { surface } = padiClientOver(link.dispatch).padi;
+    const head = <A, E>(stream: Stream.Stream<A, E>): Promise<A> =>
+      Effect.runPromise(
+        Effect.map(Stream.runHead(stream), (frame) =>
+          Option.getOrThrowWith(
+            frame,
+            () => new Error("padi closed a cell before its first frame"),
+          ),
+        ),
+      );
+    return {
+      urgency: await head(surface.urgency.get(undefined)),
+      identity: await head(surface.identity.get(undefined)),
+    };
+  } finally {
+    await link.dispose();
+  }
+}
+
 /** SIGKILL the padi PROCESS this worker's server spawned. The cutover put padi
  *  BETWEEN the server and kaval: the server spawns padi (detached in e2e, so it
  *  outlives the server), padi spawns kaval. padi's single-instance gate
@@ -507,6 +591,14 @@ let x11Stem: string | undefined;
 let baseUrl: string;
 let browser: Browser;
 let serverProcess: ChildProcess | undefined;
+/** Set once per worker in BeforeAll: the Solid dev-diagnostics console check,
+ *  present exactly when the server under test serves the dev-runtime client
+ *  (`support/solidDevBuild.ts`), absent for a production one. */
+let solidDevCheck: SolidDevCheck | undefined;
+/** Set once per worker in BeforeAll: is this run counting what each step
+ *  recomputes, and how much of it (`KOLU_E2E_RECOMPUTE`,
+ *  `support/recomputeTally.ts`)? */
+let recomputeTally: RecomputeTallyMode = "off";
 
 // Reuse TCP connections across scenarios to avoid TIME_WAIT socket
 // accumulation on macOS (see #334).
@@ -550,13 +642,22 @@ function httpGet(url: string): Promise<{ ok: boolean }> {
  *  detached daemons the cutover chains BELOW it — padi (the server's child) and
  *  padi's kaval (padi's child) — both of which outlive the server. Order matters:
  *  server → padi → kaval, so a still-live parent can't race a respawn of a child
- *  we just reaped (kill padi before its kaval, and the server before padi). */
-function killServer() {
+ *  we just reaped (kill padi before its kaval, and the server before padi).
+ *
+ *  `kaval: "keep"` stops one level short, and is THE REDEPLOY (see
+ *  {@link restartKoluServer}): a new build replaces kolu-server and the padi
+ *  under it, while the kaval holding the PTYs keeps running — so the fresh padi
+ *  converges on a survivor and ADOPTS its terminals under the ids they already
+ *  had, which is what a person's terminals do when kolu is redeployed under
+ *  them. The runtime dir is left alone too: kaval's socket and gate live there,
+ *  so removing it would strand the daemon we deliberately kept. */
+function killServer(kaval: "reap" | "keep" = "reap") {
   if (serverProcess) {
     serverProcess.kill("SIGTERM");
     serverProcess = undefined;
   }
   killPadiDaemon();
+  if (kaval === "keep") return;
   killKavalDaemon();
   // The per-worker runtime dir lives outside `testBaseDir` (short path, see its
   // comment), so the run's recursive remove won't catch it — reap it here.
@@ -566,7 +667,9 @@ function killServer() {
     // Best-effort: already gone / never created.
   }
 }
-process.on("exit", killServer);
+// `exit` hands its listener the exit CODE; take none, so the reap is never
+// read as a mode.
+process.on("exit", () => killServer());
 
 const ciArgs = [
   "--no-sandbox",
@@ -584,11 +687,27 @@ const ciArgs = [
 const PHONE_VIEWPORT = { width: 390, height: 844 };
 const COMPACT_VIEWPORT = { width: 900, height: 1000 };
 
+/** `@retina` — the device pixel ratio such a scenario asks for. 2.25 is not a
+ *  round number on purpose: it is a ratio real machines report (and the one
+ *  kolu's renderer-dependent resize was measured at), and a FRACTIONAL ratio
+ *  is what makes xterm's two renderers derive different cell widths from one
+ *  character measurement. At the default 1 — with a font this harness measures
+ *  as a whole pixel — the two agree by accident, which silently turns a sizing
+ *  scenario into an unconditional pass. Untagged scenarios keep Playwright's
+ *  own default of 1. */
+const RETINA_DEVICE_SCALE_FACTOR = 2.25;
+
 async function newScenarioPage(
   isMobile: boolean,
   chrome: "app" | "browser",
   vp: { width: number; height: number } = X11_VIEWPORT,
   touchViewport: { width: number; height: number } = PHONE_VIEWPORT,
+  deviceScaleFactor?: number,
+  /** Everything that must be on the CONTEXT before a document exists —
+   *  bindings, init scripts, the `page` listener. Run before `newPage()`, so
+   *  nothing can navigate unwatched. The app-mode branch has no such moment:
+   *  Chrome opens its window at launch, so there it runs as early as it can. */
+  prepare: (context: BrowserContext) => Promise<void> = async () => {},
 ): Promise<{ context: BrowserContext; page: Page }> {
   // KOLU_X11CAP app-mode: a frameless `--app=` window (the installed-PWA look)
   // needs its own persistent context — Playwright drives the page Chrome opens
@@ -609,6 +728,7 @@ async function newScenarioPage(
       permissions: ["clipboard-write", "clipboard-read"],
       slowMo: X11_SLOWMO,
     });
+    await prepare(context);
     const page = context.pages()[0] ?? (await context.waitForEvent("page"));
     return { context, page };
   }
@@ -634,6 +754,9 @@ async function newScenarioPage(
             ? EVIDENCE_VIEWPORT
             : { width: 1920, height: 1080 },
       ...(isMobile && { hasTouch: true, isMobile: true }),
+      // `@retina`: a fractional device pixel ratio, so a scenario about SIZE
+      // runs where the two xterm renderers can actually disagree.
+      ...(deviceScaleFactor === undefined ? {} : { deviceScaleFactor }),
       baseURL: baseUrl,
       ignoreHTTPSErrors: true,
       // clipboard-write: lets tests place images in the clipboard for paste testing.
@@ -649,6 +772,7 @@ async function newScenarioPage(
         : {}),
     });
     previousContext = context;
+    await prepare(context);
     const page = await context.newPage();
     previousContext = undefined;
     return { context, page };
@@ -783,7 +907,54 @@ function composeE2eServerEnv(): Record<string, string> {
  *  server respawns a worker makes). */
 const agentDistroFixture = agentDistroFixtureEnv();
 
-async function startServerChild(koluServer: string): Promise<void> {
+/** The scripted ACP agent the conductor's scenarios run against. An
+ *  absolute path, never a bare name: a production kolu BAKES this variable
+ *  with a store path, and the one thing a from-source e2e must not do is
+ *  depend on whatever the PTY's PATH happens to resolve
+ *  (`skill://e2e-testing`'s third rule). */
+const acpFixtureAgent = path.resolve(
+  import.meta.dirname,
+  "acp-fixture-agent.ts",
+);
+
+/** ... and the store it remembers prompted sessions in, per worker. */
+const acpFixtureSessions = mkSubDir("acp-sessions");
+
+/** The commit the source wrapper runs from — the other half of the padi build
+ *  identity a start gives it ({@link padiBuildEnv}). */
+const sourceCommit = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
+  cwd: import.meta.dirname,
+  encoding: "utf8",
+}).trim();
+
+/** The build the running server is — the one a deploy replaces. */
+let runningBuild: ServerBuild = "base";
+
+function serverBinary(koluServer: string, build: ServerBuild): string {
+  if (build === "base") return koluServer;
+  const next = process.env.KOLU_SERVER_NEXT_BUILD;
+  if (!next) {
+    throw new Error(
+      "a scenario deploys a second server build, but KOLU_SERVER_NEXT_BUILD is not set (the `just test` / `just test-quick` recipes set it)",
+    );
+  }
+  return next;
+}
+
+async function startServerChild(
+  koluServer: string,
+  /** How this start proves padi is live — see {@link waitForPadiLive}. A
+   *  start that precedes a FRESH scenario wipes as it probes; a restart in the
+   *  MIDDLE of one must not, because what the new padi parked from the saved
+   *  session is what that scenario is about. */
+  probe: "killAll" | "read" = "killAll",
+  /** Start on THIS port rather than a random one — a deploy keeps the address,
+   *  and so the origin, the open page has. One child only, with no fresh port
+   *  to move to: a child that exits fails the start at once, and a live child
+   *  gets the whole budget every other start gets across its tries. */
+  fixedPort?: number,
+  build: ServerBuild = "base",
+): Promise<void> {
   // Refuse a destructive ssh-leg bind BEFORE spawning the child — the spawn itself is
   // destructive, so the ack cannot wait until after (P2/F1).
   assertRemoteDestructiveAck();
@@ -803,16 +974,31 @@ async function startServerChild(koluServer: string): Promise<void> {
 
   // Spawn on a random port, retrying on a fresh port if our child can't take
   // ownership of it (a stale orphan may be squatting — see waitForOwnedServer).
-  const MAX_SPAWN_ATTEMPTS = 5;
+  // All tries share ONE budget, which ends a step guard short of the limit of
+  // the hooks that start a server and set none of their own (BeforeAll, the
+  // @kaval-restart After): a try still waiting when that limit fires is cut
+  // off by cucumber's bare timeout instead of failing with this start's own
+  // diagnosis. A child that finds its port taken EXITS, so a live child that
+  // has not yet announced is still starting: on a fixed port, with nowhere to
+  // retry, it gets the whole budget in one wait, and only an exit fails it early.
+  const SPAWN_BUDGET_MS = STEP_TIMEOUT - STEP_GUARD;
+  const OWN_PORT_WAIT_MS = 15_000;
+  const MAX_SPAWN_ATTEMPTS =
+    fixedPort === undefined
+      ? Math.floor(SPAWN_BUDGET_MS / OWN_PORT_WAIT_MS)
+      : 1;
+  const attemptWaitMs =
+    fixedPort === undefined ? OWN_PORT_WAIT_MS : SPAWN_BUDGET_MS;
+  let lastFailure = "";
   let started = false;
   for (let attempt = 1; attempt <= MAX_SPAWN_ATTEMPTS && !started; attempt++) {
-    const port = await getPort();
+    const port = fixedPort ?? (await getPort());
     const url = `http://localhost:${port}`;
     console.log(
       `[worker:${workerId}] Starting server on port ${port} (attempt ${attempt}/${MAX_SPAWN_ATTEMPTS})...`,
     );
     const child = spawn(
-      koluServer,
+      serverBinary(koluServer, build),
       [
         // `web` is spelled explicitly: bare `kolu` lists its subcommands and
         // exits non-zero now — it stopped being an alias for the server when
@@ -827,7 +1013,7 @@ async function startServerChild(koluServer: string): Promise<void> {
         stdio: "pipe",
         env: {
           // Composed from a NAMED base (shared spawn allowlist + devshell/runtime
-          // keys), NOT a wholesale `...process.env` — so an orchestrator's ambient
+          // keys), NOT a wholesale `...process.env` — so a conductor's ambient
           // identity vars (CLAUDE_CODE_*, #1872) that leaked into the harness can't
           // ride into the server → padi → and muddy agent-detection scenarios.
           ...composeE2eServerEnv(),
@@ -858,16 +1044,15 @@ async function startServerChild(koluServer: string): Promise<void> {
           // run on a box with no systemd user session (where the production
           // `systemd-run --user` path would fail).
           KOLU_KAVAL_SPAWN: "detached",
-          // Bind every daemon this run spawns (padi, and the kaval padi spawns) to
-          // THIS cucumber worker's pid — the harness/run pid, NOT the server's. The
-          // server forwards it to padi, padi to kaval, so BOTH daemons die the moment
-          // this worker is gone (a signal-killed or crashed run whose After hooks
-          // never ran, and whose digest-scoped reapers can't reach a foreign-digest
-          // daemon). This binds padi + kaval only; the kolu-server is a child of the
-          // worker reaped by the harness itself, not via this mechanism. padi/kaval
-          // surviving the SERVER's death stays intact — the bind is to the worker,
-          // which outlives the server across kaval-restart/session-restore scenarios.
-          // Absence would leave the production `forever`.
+          // Tie the server AND every daemon it spawns (padi, and the kaval padi
+          // spawns) to THIS cucumber worker — the harness/run pid, NOT the
+          // server's. The server ends when this worker is gone and forwards the
+          // tie to padi, padi to kaval, so all three end with a signal-killed or
+          // crashed worker whose `AfterAll` and `exit` listener never ran (a cut
+          // run otherwise leaves its server listening for weeks). padi/kaval surviving the
+          // SERVER's death stays intact — the tie is to the worker, which outlives
+          // the server across kaval-restart/session-restore scenarios. Absence
+          // would leave the production `forever`.
           KOLU_DAEMON_BIND_PID: String(process.pid),
           // The everyday-e2e vs recording env divergence, decided once above:
           // mock agent dirs + a throwaway HOME normally; agent dirs absent and
@@ -899,9 +1084,38 @@ async function startServerChild(koluServer: string): Promise<void> {
           ...(process.env.KOLU_E2E_PADI_HOST_SEED
             ? { KOLU_PADI_HOST: process.env.KOLU_E2E_PADI_HOST_SEED }
             : {}),
+          // THE CONDUCTOR'S ADAPTER. kolu-server hosts the one conversation
+          // now, so the nix wrapper that bakes `KOLU_ACP_AGENT` is `koluBin` —
+          // the very binary this harness spawns — and a from-source e2e run has
+          // no wrapper at all, so the value has to arrive here. It is the
+          // scripted ACP agent in `support/`, run through this node: the
+          // conductor the browser talks to is a real subprocess speaking the
+          // real protocol, not a stubbed store. The bake is `--set-default`
+          // precisely so this line wins.
+          //
+          // `KOLU_MCP_BIN` is GONE with the hosting move: the session's one MCP
+          // server is kolu-server's own loopback HTTP face, so there is no
+          // `kolu mcp` child to name and no path to forward.
+          //
+          // Its one argument is the directory it keeps PROMPTED sessions in —
+          // a per-worker dir that outlives a server respawn, the way a real
+          // adapter's store outlives kolu-server.
+          KOLU_ACP_AGENT: `${process.execPath} ${acpFixtureAgent} ${acpFixtureSessions}`,
+          // THE PR SENSOR'S `gh`. It runs inside padi; the server forwards it
+          // there (`daemonEnv`), and the suite's answer must be the one a
+          // scenario wrote into its own repo rather than whatever the real
+          // `gh` can reach.
+          KOLU_GH_BIN: fakeGhBin,
+          // The padi build this start runs as, and the commit it is built
+          // from — see `padiBuildEnv`.
+          ...padiBuildEnv(build, sourceCommit),
         },
       },
     );
+    // The worker owns this child from the moment it exists, not from the
+    // moment it answers: a hook whose limit fires mid-try ends the worker, and
+    // the exit handler's `killServer` reaches only the child named here.
+    serverProcess = child;
 
     // Detect when OUR child announces it bound the port. The address in the
     // `kolu listening {...,"address":"http://127.0.0.1:<port>"}` log proves
@@ -909,6 +1123,7 @@ async function startServerChild(koluServer: string): Promise<void> {
     let outBuf = "";
     let ownsPort = false;
     let exited = false;
+    let exitedAs = "";
     const scan = (data: Buffer) => {
       serverLog.write(data);
       if (!ownsPort) {
@@ -935,6 +1150,7 @@ async function startServerChild(koluServer: string): Promise<void> {
     // failure (port squatted) shows up here and flips `exited`.
     child.on("exit", (code, signal) => {
       exited = true;
+      exitedAs = `code=${code} signal=${signal}`;
       const line = `[server:${workerId}] process exited code=${code} signal=${signal}\n`;
       serverLog.write(line);
       process.stderr.write(line);
@@ -944,10 +1160,10 @@ async function startServerChild(koluServer: string): Promise<void> {
       url,
       () => ownsPort,
       () => exited,
-      15_000,
+      attemptWaitMs,
     );
     if (owned) {
-      serverProcess = child;
+      runningBuild = build;
       baseUrl = url;
       // Re-point the shared RPC wire at THIS server: a restart lands on a fresh
       // random port, and a socket left dialling the old one would retry against a
@@ -956,16 +1172,28 @@ async function startServerChild(koluServer: string): Promise<void> {
       started = true;
       console.log(`[worker:${workerId}] Server is healthy on ${port}.`);
     } else {
-      console.log(
-        `[worker:${workerId}] Server did not take ownership of port ${port} ` +
-          `(ownsPort=${ownsPort} exited=${exited}) — likely a squatter; retrying on a fresh port.`,
-      );
-      child.kill("SIGKILL");
+      lastFailure = ownsPort
+        ? exited
+          ? `the server announced port ${port} and then exited (${exitedAs}) before it answered /api/health`
+          : `the server was alive and announced port ${port} but did not answer /api/health within ${attemptWaitMs}ms`
+        : exited
+          ? `the server exited (${exitedAs}) before it owned port ${port} — the port may be held by another process`
+          : `the server was alive but had not announced owning port ${port} after ${attemptWaitMs}ms`;
+      const action =
+        [
+          exited ? null : "killing it",
+          attempt < MAX_SPAWN_ATTEMPTS ? "retrying on a fresh port" : null,
+        ]
+          .filter((step) => step !== null)
+          .join(" and ") || "giving up";
+      console.log(`[worker:${workerId}] ${lastFailure}; ${action}.`);
+      if (!exited) child.kill("SIGKILL");
+      serverProcess = undefined;
     }
   }
   if (!started) {
     throw new Error(
-      `[worker:${workerId}] could not start a kolu server that owns its port after ${MAX_SPAWN_ATTEMPTS} attempts`,
+      `[worker:${workerId}] could not start a kolu server that owns its port after ${MAX_SPAWN_ATTEMPTS} attempt(s): ${lastFailure}`,
     );
   }
   // BOTH arms now warm padi ASYNC (fail-open by design: the local arm's boot no
@@ -973,9 +1201,9 @@ async function startServerChild(koluServer: string): Promise<void> {
   // extend-fail-open-to-local fix — so the server is up before EITHER a local or a
   // remote padi is live). Wait for it here, on EVERY server start (boot AND the
   // mid-run restarts reconnect/session-restore/@kaval-restart trigger), so scenarios
-  // never race the warm-up (a `killAll` against a not-yet-connected binding is the
+  // never race the warm-up (a probe against a not-yet-connected binding is the
   // re-serve's "no live upstream link").
-  await waitForPadiLive();
+  await waitForPadiLive({ probe });
 }
 
 /** Poll a padi procedure until the (async-warming) bound arm — local or, under
@@ -983,19 +1211,33 @@ async function startServerChild(koluServer: string): Promise<void> {
  *  Local warm-up is normally sub-second (a from-source spawn + connect); the remote
  *  leg's ssh provisioning is what needs the longer startup default. Runs
  *  UNCONDITIONALLY: since neither arm's boot blocks the server's listen anymore, a
- *  scenario racing padi's warm-up is possible on EITHER leg, not just the ssh one. */
+ *  scenario racing padi's warm-up is possible on EITHER leg, not just the ssh one.
+ *
+ *  THE PROBE IS A CHOICE, because "is it up?" and "wipe it" are two questions
+ *  and one helper used to mean both. `killAll` is right where the next thing
+ *  that happens is a fresh scenario (the suite's own boot): it answers the
+ *  liveness question AND clears whatever a previous run left. It is WRONG on a
+ *  mid-scenario restart, where what padi has just parked from its saved session
+ *  is the very thing the scenario is about — the probe killed the restored
+ *  terminal a second after the daemon parked it, and the work's member really
+ *  did go (kolu#2376's redeploy scenario read `gone` honestly about a terminal
+ *  the harness had destroyed). `read` asks the same question of the terminals
+ *  collection and changes nothing. */
 async function waitForPadiLive({
   announce = true,
   timeoutMs = 120_000,
+  probe = "killAll",
 }: {
   announce?: boolean;
   timeoutMs?: number;
+  probe?: "killAll" | "read";
 } = {}): Promise<void> {
   const remotePadiHost = process.env.KOLU_E2E_PADI_HOST;
   // Belt-and-suspenders: the ack was already enforced before the spawn (assertRemoteDestructiveAck
   // in startServerChild); re-assert here so this destructive killAll poll can't run without it
-  // even if a future caller reaches it another way. A no-op on the local leg.
-  assertRemoteDestructiveAck();
+  // even if a future caller reaches it another way. A no-op on the local leg, and
+  // nothing to ask about a read-only probe.
+  if (probe === "killAll") assertRemoteDestructiveAck();
   const deadline = Date.now() + timeoutMs;
   let lastDiagnostic = "no attempt completed";
   while (true) {
@@ -1005,9 +1247,15 @@ async function waitForPadiLive({
       // Bound each attempt so a wedged call (socket up, handler hung mid-boot)
       // can't outlive the caller's deadline. The final attempt gets only the time
       // still available rather than a fresh five-second budget.
-      await padiCall("lifecycle/killAll", undefined, {
-        timeoutMs: Math.min(5_000, remainingBeforeAttempt),
-      });
+      const attempt = { timeoutMs: Math.min(5_000, remainingBeforeAttempt) };
+      if (probe === "killAll") {
+        await padiCall("lifecycle/killAll", undefined, attempt);
+      } else {
+        // The collection's `keys` is a subscription whose opening frame is the
+        // roster padi is serving right now — the same "has the re-serve a live
+        // upstream?" answer the killAll gave, with nothing destroyed.
+        await padiFirstFrame("terminals/keys", undefined, attempt);
+      }
       if (announce)
         console.log(
           remotePadiHost
@@ -1087,18 +1335,35 @@ async function waitForInheritPolicy(): Promise<void> {
   });
 }
 
-/** Block until padi's `agentDistro` cell reads OFF — what the suite's "never
- *  chosen" preference folds to, so a terminal a scenario opens never gets the
- *  fixture agents (or their `claude`, which would shadow the mock agent bins)
- *  unless the scenario turns them on itself. Same hop, same reason as the policy
- *  wait above. */
-async function waitForAgentsOff(): Promise<void> {
+/** Block until padi's `agentDistro` cell reads `enabled` — the suite's EXPLICIT
+ *  Off keeps the fixture agents (and their `claude`, which would shadow the
+ *  mock agent bins) off every scenario's PATH; `resetAgentsToNeverChosen` reads
+ *  it on. Same server→padi hop, and the same loud failure on a push that never
+ *  converges, as the policy wait above. */
+async function waitForAgentsSetting(
+  enabled: boolean,
+  what: string,
+): Promise<void> {
   await waitForPadiCell({
     memberVerb: "agentDistro/get",
-    accept: (s) => (s as AgentDistroSetting).enabled === false,
-    what: `the Agents setting off [worker:${workerId}]`,
+    accept: (s) => (s as AgentDistroSetting).enabled === enabled,
+    what: `${what} [worker:${workerId}]`,
     timeoutMs: POLICY_PUSH_TIMEOUT,
   });
+}
+
+/** Put the store back to NEVER CHOSEN (`null`, a fresh install), which folds to
+ *  the agents ON — the default `agents.feature` reads. A scenario that wants
+ *  the shipped default asks for it here, and blocks until padi holds it. */
+export async function resetAgentsToNeverChosen(): Promise<void> {
+  const preferences = (await surfaceFirstFrame(
+    "surface/kolu/preferences/get",
+  )) as Record<string, unknown>;
+  await surfaceCall("surface/kolu/preferences/test__set", {
+    ...preferences,
+    agentDistro: null,
+  });
+  await waitForAgentsSetting(true, "the Agents setting never chosen, on");
 }
 
 BeforeAll(async () => {
@@ -1128,6 +1393,18 @@ BeforeAll(async () => {
   } else {
     await startServerChild(koluServer); // waits for a live bound padi internally
   }
+  // Does this server serve the dev-runtime client? Asking it is what turns the
+  // console check on — and on the Solid-diagnostics lane, a server that does
+  // not fails here rather than passing for having nothing to report.
+  solidDevCheck = await solidDevCheckFor(baseUrl);
+  // The tally reads Solid's record channel, which only the development
+  // runtime has: counting against a production server would print nothing
+  // and read as "nothing recomputed".
+  recomputeTally = recomputeTallyMode();
+  if (recomputeTally !== "off" && solidDevCheck === undefined)
+    throw new Error(
+      `KOLU_E2E_RECOMPUTE needs a server whose client is built on Solid's development runtime (.#koluBin-solid-dev), and ${baseUrl} serves no /solid-dev.json`,
+    );
 
   // Launch browser — always use CI args for consistency and performance.
   // KOLU_X11CAP: go HEADFUL at 2× inside Xvfb so x11grab captures real physical
@@ -1148,7 +1425,9 @@ BeforeAll(async () => {
   });
 });
 
-AfterAll(async () => {
+AfterAll(tearDownWorker);
+
+async function tearDownWorker(): Promise<void> {
   if (browser) await browser.close();
   // KOLU_X11CAP: tear down the virtual display once the browser is gone.
   if (xvfbProc) {
@@ -1161,6 +1440,26 @@ AfterAll(async () => {
   // left open would keep the process alive past the run.
   await disposeRpcWire();
   killServer();
+  // PADI'S OWN LOGS, kept beside the server's. The daemon writes them inside
+  // its state root, which lives under `testBaseDir` and is about to be
+  // removed — and they are the only account of what the daemon did on BOOT
+  // (what it found in the saved session and parked), which is exactly what a
+  // scenario about a restart has to be read against. Every `.log` in that
+  // root is taken rather than one name: the daemon keeps its own log and its
+  // raw stderr apart, and which of the two holds the line a post-mortem wants
+  // is not this harness's business. `reports/` is gitignored run output, like
+  // `server-w<N>.log`.
+  try {
+    for (const entry of fs.readdirSync(padiStateDir)) {
+      if (!entry.endsWith(".log")) continue;
+      fs.copyFileSync(
+        path.join(padiStateDir, entry),
+        path.join(serverLogDir, `padi-w${workerId}-${entry}`),
+      );
+    }
+  } catch {
+    // Best-effort: a run that never started a padi has no log to keep.
+  }
   // Remove the per-worker base dir created with `mkdtempSync` above. Without
   // this, every `just test` invocation leaks ~100–200MB of JSONL transcripts
   // and session files into /tmp/kolu-test-*, and a long ralph loop or CI
@@ -1177,7 +1476,7 @@ AfterAll(async () => {
     // don't have permission for some reason) there's nothing productive
     // to do in a test teardown. The OS will clean /tmp eventually.
   }
-});
+}
 
 const SCENARIO_PADI_LIVE_TIMEOUT = 60_000;
 const SCENARIO_SETUP_GUARD = 30_000;
@@ -1230,19 +1529,26 @@ Before(
         size: 0.25,
         codeTabTreeSize: 0.35,
       },
-      // Agents NEVER CHOSEN for the suite, as a fresh install ships (`null`, which
-      // behaves as off): the fixture bake gives every terminal a `claude` that
-      // would shadow the mock agent bins the agent-detection scenarios run, and
-      // the welcome card asks first. `agents.feature` chooses them itself.
-      agentDistro: null,
+      // Agents explicitly OFF for the suite: the fixture bake gives every
+      // terminal a `claude` that would shadow the mock agent bins the
+      // agent-detection scenarios run. `agents.feature` turns them on itself,
+      // or asks for the shipped never-chosen default (on) with
+      // `resetAgentsToNeverChosen`.
+      agentDistro: { enabled: false, profiles: [] },
       agentProfilesRecent: [],
       tipBarCollapsed: false,
+      // No host arrangement: the strip is in pool order, local pinned first —
+      // what every scenario that lists hosts expects.
+      hostOrder: [],
+      // The Conductor compacts at the shipped point, which
+      // `conductor-compaction.feature` reads back as "about 200k".
+      conductorCompactsAt: 200_000,
     });
     // Reset padi's terminals + cells as one retryable transaction. It waits for
     // padi to be live, which is what bounds the tight policy poll that follows.
     await resetPadiScenarioState(SCENARIO_PADI_LIVE_TIMEOUT);
     await waitForInheritPolicy();
-    await waitForAgentsOff();
+    await waitForAgentsSetting(false, "the Agents setting off");
 
     // @mobile tag → emulate a touch phone (flips `(pointer: coarse)` to true,
     // mounts the mobile drag handle). @compact → emulate a roomy touch device
@@ -1254,6 +1560,12 @@ Before(
     const isMobile =
       isCompact || scenario.pickle.tags.some((t) => t.name === "@mobile");
     const touchViewport = isCompact ? COMPACT_VIEWPORT : PHONE_VIEWPORT;
+    // @retina → a fractional device pixel ratio (see RETINA_DEVICE_SCALE_FACTOR).
+    const deviceScaleFactor = scenario.pickle.tags.some(
+      (t) => t.name === "@retina",
+    )
+      ? RETINA_DEVICE_SCALE_FACTOR
+      : undefined;
 
     // KOLU_X11CAP: the recording (keyed by scenario name) decides app-mode vs
     // browser chrome and its capture viewport — read it so the launch + grab match.
@@ -1262,7 +1574,63 @@ Before(
     const vp = rec?.viewport ?? X11_VIEWPORT;
 
     this.browser = browser;
-    const created = await newScenarioPage(isMobile, chrome, vp, touchViewport);
+    this.errors = [];
+    this.solidDiagnostics = [];
+    this.solidDiagnosticFooters = [];
+    this.solidDiagnosticEvents = [];
+    const check = solidDevCheck;
+    // WHAT THE CONSOLE CANNOT SAY, FROM THE CHANNEL ITSELF, INSTALLED BEFORE
+    // THE PAGE EXISTS. On a dev-runtime server the client hands its `OBSERVE`
+    // to the page (`client/src/solidDiagnosticsExpose.ts`, development
+    // runtimes only); this init script subscribes to the diagnostics channel
+    // and reports each event's code, location and owner path through a binding
+    // — the fields a diagnostic whose call site throws never reaches the
+    // console with. On the CONTEXT, so a window the page opens is subscribed
+    // too, and before `newPage()`, so no document can load unwatched. Each
+    // event is stamped with the step the run was on when it arrived.
+    const created = await newScenarioPage(
+      isMobile,
+      chrome,
+      vp,
+      touchViewport,
+      deviceScaleFactor,
+      async (context) => {
+        // Everything any document of this scenario throws, and on a
+        // dev-runtime server every console line that is a Solid dev
+        // diagnostic or warning. ONE subscription for all of them — the
+        // scenario's own page included, since Playwright emits `page` for
+        // `newPage()` too — each line named by where it came from
+        // (see `pageWatch.ts`).
+        watchContextPages({
+          context,
+          scenarioPage: () => this.page,
+          check,
+          reports: {
+            errors: this.errors,
+            diagnostics: this.solidDiagnostics,
+            footers: this.solidDiagnosticFooters,
+          },
+        });
+        if (!check) return;
+        await context.exposeBinding(
+          SOLID_DIAGNOSTIC_BINDING,
+          (_source, event: PageDiagnostic) =>
+            void this.solidDiagnosticEvents.push(
+              stampDiagnostic(event, {
+                scenario: this.currentScenario,
+                step: this.currentStep,
+              }),
+            ),
+        );
+        await context.addInitScript(
+          solidObserveInitScript(
+            recomputeTally === "off"
+              ? undefined
+              : recomputeTallySource(recomputeTally),
+          ),
+        );
+      },
+    );
     this.context = created.context;
     this.page = created.page;
     // Disable CSS transitions/animations so Corvu dialogs open/close instantly.
@@ -1334,8 +1702,23 @@ Before(
       return lines.join("\\n");
     };
   `);
-    this.errors = [];
-    this.page.on("pageerror", (err) => this.errors.push(err.message));
+    // A phone that opens kolu FRESH lands on the Conductor
+    // (`freshChromeTab`). The touch scenarios written before that were written
+    // for a tab already on its host, so a touch page starts on its host —
+    // unless it is tagged `@fresh-open`, the scenarios about that very open.
+    // Only when nothing is stored: a scenario that picks the Conductor and
+    // reloads must land back on it.
+    const freshOpen = scenario.pickle.tags.some(
+      (t) => t.name === "@fresh-open",
+    );
+    if (isMobile && !freshOpen) {
+      await this.page.addInitScript(`
+      try {
+        if (sessionStorage.getItem("kolu-active-chrome-tab") === null)
+          sessionStorage.setItem("kolu-active-chrome-tab", "hosts");
+      } catch (e) {}
+    `);
+    }
 
     // KOLU_X11CAP: start grabbing the Xvfb framebuffer now. x11grab runs off its
     // own 30 fps clock independent of Chrome's paint speed, so the recording is
@@ -1363,6 +1746,75 @@ Before(
   },
 );
 
+// WHERE THE RUN IS, for anything that arrives between steps. A diagnostic
+// reaches the binding with no notion of what provoked it; the scenario name
+// alone cannot say, because four workers interleave and one scenario runs
+// dozens of steps. So the step text is recorded as each step starts, and each
+// event is stamped with it as it arrives.
+BeforeStep(function (this: KoluWorld, { pickle, pickleStep }) {
+  this.currentScenario = pickle.name;
+  this.currentStep = pickleStep.text;
+});
+
+// WHAT THE STEP MADE SOLID RECOMPUTE, taken as the step ends
+// (`KOLU_E2E_RECOMPUTE` only). Every take is one line in
+// `reports/recompute.ndjson`, and a step that flushed or re-ran anything is
+// printed too. A page that is closed has nothing to ask, and one that has not
+// booted the client yet (the global is installed when the client hands
+// `OBSERVE` over) has counted nothing.
+AfterStep(async function (this: KoluWorld, { pickle, pickleStep }) {
+  if (recomputeTally === "off" || this.page.isClosed()) return;
+  const tally = (await this.page.evaluate(
+    `window[${JSON.stringify(RECOMPUTE_TALLY_GLOBAL)}]?.take() ?? null`,
+  )) as RecomputeTally | null;
+  if (tally === null) return;
+  const at = { scenario: pickle.name, step: pickleStep.text };
+  fs.appendFileSync(
+    path.join("reports", "recompute.ndjson"),
+    `${JSON.stringify({ ...at, ...tally })}\n`,
+  );
+  if (tally.flushes > 0 || tally.reruns > 0)
+    console.info(`[worker:${workerId}] ${tallyWords(tally, at)}`);
+});
+
+// THE SOLID-DIAGNOSTICS LANE'S VERDICT: a scenario whose pages raised a Solid
+// dev diagnostic fails, naming each — what the diagnostics channel handed
+// over (code, grade, location, owner path, node name) and what reached the
+// console, plus everything the pages threw, since a diagnostic that throws is
+// also a page error. EXACTLY ONE finding is advisory — an `EFFECT_RELAY_TEAR`
+// graded `info` whose relaying effect is on the shared measurement ledger
+// (`MEASUREMENT_RELAY_TEARS`, `kolu-common/solidDiagnostics`) — printed and
+// failing nothing, because a reading of layout, focus or time cannot become a
+// memo. Everything else fails whatever its grade: `info` is not a blanket
+// pass, and neither is an `info` relay tear, since a write deferred out of
+// its flush earns exactly that grade.
+//
+// AND IT SURVIVES THE RETRY. Each attempt gets a fresh World, so this hook
+// alone would let a scenario that raises a finding on attempt one and not on
+// attempt two pass. `SOLID_VERDICTS` is the worker-long memory that stops
+// that: a pickle that failed once fails every later attempt with the first
+// attempt's words. The other half of the bar is in `cucumber.js`, which gives
+// this lane a `retryTagFilter` so only one named scenario is retried at all.
+//
+// Defined BEFORE the main After hook because Cucumber runs After hooks in
+// reverse definition order, so this runs last — after the teardown and failure
+// artifacts, which a throw here must not skip. On a production server it has
+// nothing to look at: nothing collected it.
+const SOLID_VERDICTS = new SolidVerdictLedger();
+
+After(function (this: KoluWorld, { pickle }) {
+  const verdict = solidDiagnosticVerdict({
+    events: this.solidDiagnosticEvents,
+    lines: this.solidDiagnostics,
+    footers: this.solidDiagnosticFooters,
+    pageErrors: this.errors,
+  });
+  const failure = SOLID_VERDICTS.judge(pickle.id, verdict);
+  if (failure !== undefined) throw new Error(failure);
+  if (verdict !== undefined)
+    console.info(`[worker:${workerId}] ${verdict.words}`);
+});
+
 // Generous timeout: under KOLU_X11CAP this hook transcodes the raw grab (mp4 +
 // VP9 webm + poster). A long clip at 3200×1800 takes well over Cucumber's 70s
 // default, so give it room. The raw hero-demo grab is now up to ~6 minutes, and
@@ -1373,6 +1825,20 @@ After({ timeout: 600_000 }, async function (this: KoluWorld, scenario) {
   // never ran — `rm` of the dir alone leaves `cat` blocked on the unlinked
   // inode (juspay/kolu#2178).
   await retireWorldScrollFifo(this);
+  // A FAILED SCENARIO SAYS WHAT THE PAGES THREW — the main page's and any
+  // window it opened — so a throw that left the page half-drawn names itself
+  // in the failure rather than only in a later "no page errors" step that a
+  // failure never reaches.
+  if (
+    scenario.result?.status === Status.FAILED &&
+    // Set with the page; a scenario that failed before it has none.
+    this.errors !== undefined &&
+    this.errors.length > 0
+  ) {
+    console.error(
+      `[worker:${workerId}] page errors in "${scenario.pickle.name}":\n  ${this.errors.join("\n  ")}`,
+    );
+  }
   // Screenshot on failure
   if (scenario.result?.status === Status.FAILED && this.page) {
     const dir = path.resolve(
@@ -1478,6 +1944,28 @@ After({ timeout: 600_000 }, async function (this: KoluWorld, scenario) {
   }
 });
 
+/** Take this worker's server down and bring another up IN THE MIDDLE of the
+ *  run. When that fails, the worker is left with no server, and every scenario
+ *  cucumber hands it next would fail against nothing — fast enough to drain the
+ *  queue that healthy workers could have run. So a failure ends the worker,
+ *  the way cucumber ends one whose BeforeAll failed: the cause on stderr, the
+ *  worker's own teardown, exit 1. Cucumber marks the run failed and gives the
+ *  scenarios still queued to the other workers. */
+async function replaceServer(downThenUp: () => Promise<void>): Promise<void> {
+  try {
+    await downThenUp();
+  } catch (err) {
+    console.error(
+      new Error(
+        `[worker:${workerId}] replacing the server mid-run failed, so this worker has none; worker exiting`,
+        { cause: err },
+      ),
+    );
+    await tearDownWorker();
+    process.exit(1);
+  }
+}
+
 /** Restore the worker after a `@kaval-restart` scenario (kaval-daemon.feature) —
  *  one that SIGKILLed its kaval daemon (the degraded-state e2e) OR recycled it via
  *  the Restart button (the live/dead recycle arms). A kill leaves the worker's
@@ -1494,6 +1982,136 @@ After({ tags: "@kaval-restart" }, async function (this: KoluWorld) {
   console.log(
     `[worker:${workerId}] @kaval-restart: rebooting server to respawn its kaval daemon.`,
   );
-  killServer(); // also reaps any surviving kaval
-  await startServerChild(koluServer);
+  await replaceServer(async () => {
+    killServer(); // also reaps any surviving kaval
+    await startServerChild(koluServer);
+  });
 });
+
+/** REDEPLOY THE WORKER'S SERVER MID-SCENARIO — what a person's machine lives
+ *  through when a new kolu build lands under them: the server child is killed
+ *  along with the padi it spawned, and a fresh one is started on a fresh port.
+ *  The new port is answered so the caller can navigate the page at it — a page
+ *  left on the old URL would be talking to a corpse.
+ *
+ *  THE KAVAL IS KEPT, because that is what actually happens (kolu#2376): a
+ *  redeploy replaces kolu-server and drain-replaces its padi, while the daemon
+ *  holding the PTYs keeps running — so the fresh padi converges on a survivor
+ *  and adopts its terminals, under the SAME ids. A restart that reaped kaval
+ *  too would ask the suite a question nobody has: it would destroy the
+ *  terminals and then observe that they were destroyed. Reaping it belongs to
+ *  the worker's teardown, not to a scenario (see {@link killServer}).
+ *
+ *  What survives is therefore of two kinds, and both are honest: what was
+ *  WRITTEN (the state dir is the worker's and does not move, so a restart is
+ *  the real test of "is this remembered?" rather than of a signal that happened
+ *  to stay in a browser tab), and what was never killed (the terminals, adopted
+ *  by the new padi).
+ *
+ *  Refuses when `KOLU_SERVER` is a URL: that mode reuses a server this run
+ *  neither owns nor may restart.
+ *
+ *  `whileDown` runs between the kill and the start, with the state file's path
+ *  — the one window in which a scenario can SEED that file, because the
+ *  running server is its one writer and would overwrite anything written
+ *  under it. That is what lets a scenario put a store this build cannot read
+ *  in front of a boot. */
+export async function restartKoluServer(
+  whileDown?: (stateFile: string) => void,
+): Promise<string> {
+  const koluServer = process.env.KOLU_SERVER;
+  if (!koluServer || koluServer.startsWith("http")) {
+    throw new Error(
+      "a scenario asked for a server restart, but KOLU_SERVER is a reused URL this run does not own",
+    );
+  }
+  console.log(`[worker:${workerId}] redeploying the server for a scenario.`);
+  await replaceServer(async () => {
+    killServer("keep");
+    whileDown?.(path.join(koluStateDir, "config.json"));
+    // READ-ONLY, because this restart happens INSIDE a scenario: the fresh padi
+    // adopts the surviving kaval's terminals (and parks whatever its saved
+    // session holds that is not live), and the destructive probe would kill
+    // exactly those terminals a second later — which is what a work's member
+    // leaving a redeploy really was.
+    await startServerChild(koluServer, "read");
+  });
+  return baseUrl;
+}
+
+/** DEPLOY UNDER AN OPEN PAGE, the way a deploy does it: stop ONLY the server
+ *  (SIGTERM, as a service manager would), leave padi and kaval running, and
+ *  start the OTHER build of the server ({@link ServerBuild}: a different padi
+ *  build id) on the SAME port. Nothing here touches padi: what replaces it is
+ *  the new server's binder, draining a padi whose build is not its own.
+ *
+ *  Resolves once the deploy has taken that path, and throws unless it has:
+ *  the old padi outlived the old server, the new server logged its binder's
+ *  `padi build change on boot`, a NEW padi holds the gate, and kaval is the
+ *  process it was. The server listens before its binder has replaced padi, so
+ *  "the new server is up" is not yet any of that — it is waited for. */
+export async function deployKoluServer(): Promise<void> {
+  const koluServer = process.env.KOLU_SERVER;
+  if (!koluServer || koluServer.startsWith("http")) {
+    throw new Error(
+      "a scenario asked for a deploy, but KOLU_SERVER is a reused URL this run does not own",
+    );
+  }
+  const old = serverProcess;
+  if (!old) throw new Error("no server child to deploy over");
+  const port = Number(new URL(baseUrl).port);
+  const logFile = path.join(serverLogDir, `server-w${workerId}.log`);
+  const logOffset = fs.statSync(logFile).size;
+  const padiBefore = readPadiGatePid();
+  const kavalBefore = readKavalGatePid();
+  if (padiBefore === undefined || kavalBefore === undefined) {
+    throw new Error(
+      `nothing to deploy over: padi pid ${padiBefore}, kaval pid ${kavalBefore}`,
+    );
+  }
+  console.log(
+    `[worker:${workerId}] deploying: stopping only the server (padi ${padiBefore} and kaval ${kavalBefore} keep running).`,
+  );
+  await replaceServer(async () => {
+    const { promise: exited, resolve: onExit } = Promise.withResolvers<void>();
+    old.once("exit", () => onExit());
+    old.kill("SIGTERM");
+    serverProcess = undefined;
+    await exited;
+    if (!isPidLive(padiBefore)) {
+      throw new Error(
+        `padi (pid ${padiBefore}) did not outlive the old server: that is a kill, not a deploy`,
+      );
+    }
+    await startServerChild(
+      koluServer,
+      "read",
+      port,
+      runningBuild === "base" ? "next" : "base",
+    );
+  });
+  await pollFor({
+    observe: async () => ({
+      logged: fs
+        .readFileSync(logFile)
+        .subarray(logOffset)
+        .toString("utf8")
+        .includes("padi build change on boot"),
+      pid: readPadiGatePid(),
+    }),
+    isDone: ({ logged, pid }) =>
+      logged && pid !== undefined && pid !== padiBefore && isPidLive(pid),
+    timeoutMs: 60_000,
+    intervalMs: 100,
+    onTimeout: (last, ms) =>
+      new Error(
+        `after ${ms}ms the new server had not replaced padi: \`padi build change on boot\` logged: ${last?.logged}; padi pid ${padiBefore} -> ${last?.pid}`,
+      ),
+  });
+  const kavalAfter = readKavalGatePid();
+  if (kavalAfter !== kavalBefore) {
+    throw new Error(
+      `kaval was replaced by the deploy (pid ${kavalBefore} -> ${kavalAfter}): the terminals did not survive it`,
+    );
+  }
+}

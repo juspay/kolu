@@ -79,3 +79,66 @@ describe("computeVisibleHosts — overflow", () => {
     expect(result.visible).toContain("huge");
   });
 });
+
+/** FIVE HOSTS IN A REAL CHROME BAR, with the widths the browser actually
+ *  reports — re-measured off the live bar on a host tab at 1920, 1280 and
+ *  1024px windows: a host tab is 124px, the identity rail 28px, the
+ *  `◆ Conductor` tab at the head of the row 99.5px (measured 99.53125 at all
+ *  three widths, after its `alpha` tag was removed), the control cluster
+ *  397px, and the bar's own padding (24) plus its three flex gaps (36) 60px.
+ *
+ *  This is where the five-host fold is proved, because the e2e worker holds
+ *  one padi and its strip never folds; that lane pins the INPUT (the strip's
+ *  measured width really is the row's leftover, Conductor tab and all), and
+ *  this pins what the arithmetic does with it. */
+describe("computeVisibleHosts — five hosts in the real chrome bar", () => {
+  const CHIP = 124;
+  const ADD_BUTTON_RESERVE = 38;
+  const OVERFLOW_TRIGGER_RESERVE = 44;
+  /** The measured `◆ Conductor` tab, whole. */
+  const CONDUCTOR = 99.5;
+  /** The strip's measured width at a given window, from the row's geometry:
+   *  identity (28) + the Conductor's tab (99.5) + control cluster (397) + the
+   *  bar's padding and gaps (60) are taken before the strip sees anything.
+   *  Measured 1335.5 / 695.5 / 439.5 at 1920 / 1280 / 1024. */
+  const stripAt = (window: number): number =>
+    window - 28 - CONDUCTOR - 397 - 60;
+  const five = chips({ local: CHIP, a: CHIP, b: CHIP, c: CHIP, d: CHIP });
+  const seating = (window: number) =>
+    computeVisibleHosts(
+      five,
+      "local",
+      stripAt(window) - ADD_BUTTON_RESERVE,
+      OVERFLOW_TRIGGER_RESERVE,
+    );
+
+  it("seats every tab in a wide window", () => {
+    // 1920 ⇒ strip 1290.5 ⇒ budget 1252.5 against 620px of tabs.
+    expect(seating(1920).overflowed).toEqual([]);
+  });
+
+  it("folds into `⋯ +N` before the tabs reach the control cluster", () => {
+    // 1024 ⇒ strip 394.5 ⇒ budget 356.5, trigger reserved ⇒ 312.5 ⇒ two seated.
+    expect(seating(1024)).toEqual({
+      visible: ["local", "a"],
+      overflowed: ["b", "c", "d"],
+    });
+    // The seated tabs plus the trigger fit the strip itself — the fold is only
+    // worth anything if what it leaves behind cannot overflow the row.
+    expect(
+      2 * CHIP + OVERFLOW_TRIGGER_RESERVE + ADD_BUTTON_RESERVE,
+    ).toBeLessThanOrEqual(stripAt(1024));
+  });
+
+  it("keeps folding as the window narrows, down to the active tab alone", () => {
+    expect(seating(900).visible).toEqual(["local"]);
+    expect(seating(820).visible).toEqual(["local"]);
+  });
+
+  it("seats one tab fewer at a window just short of all five", () => {
+    // 1240 ⇒ strip 655.5 ⇒ budget 617.5 against 620px of tabs, trigger
+    // reserved ⇒ 573.5 ⇒ four seated.
+    expect(seating(1240).visible).toEqual(["local", "a", "b", "c"]);
+    expect(seating(1240).overflowed).toEqual(["d"]);
+  });
+});

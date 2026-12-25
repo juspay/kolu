@@ -325,7 +325,7 @@ const KavalInfoDialog: Component<{
                 }}
               />
               <p class="text-[11px] leading-relaxed text-fg-3">
-                Captures the session first, then offers restore on the fresh
+                Captures the session first, then brings it back on the fresh
                 daemon.
               </p>
               <Show when={convergePending()}>

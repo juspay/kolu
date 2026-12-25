@@ -27,10 +27,33 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { isDeepStrictEqual } from "node:util";
 import { shellJoin } from "@kolu/shell-quote";
-import { shouldForwardHeadlessReply } from "@kolu/terminal-protocol";
+import {
+  admitProgramNotification,
+  applyProgramStatusReport,
+  decodeOsc9,
+  decodeOsc777,
+  FULL_PROGRAM_NOTIFICATION_BUDGET,
+  NO_OSC99_PENDING,
+  NO_PROGRAM_STATUS,
+  type Osc99Pending,
+  onShellPrompt,
+  PROGRAM_BELL,
+  PROGRAM_NOTIFICATION_OSC,
+  PROGRAM_STATUS_CHECK_REPLY,
+  PROGRAM_STATUS_OSC,
+  type ProgramNotification,
+  type ProgramNotificationBudget,
+  type ProgramStatusRecord,
+  parseProgramStatus,
+  programStatusView,
+  reduceOsc99,
+  shouldForwardHeadlessReply,
+} from "@kolu/terminal-protocol";
 import type { Logger } from "@kolu/surface-daemon";
 import {
+  BIRTH_GRID,
   createMirrorAnchor,
   type MirrorAnchor,
   snapToWrapHead,
@@ -45,9 +68,6 @@ import {
   PtyNotFound,
 } from "./ptyHostSurface.ts";
 
-/** Default terminal grid dimensions (matches xterm/VT100 standard). */
-const DEFAULT_COLS = 80;
-const DEFAULT_ROWS = 24;
 /** The per-live-terminal headless-mirror depth, in lines — the SINGLE source of
  *  truth for "how deep a mirror kaval keeps per terminal". It lives in kaval
  *  because the mirror lives in kaval: this is the number every spawn path lands
@@ -73,7 +93,17 @@ export const DEFAULT_MIRROR_SCROLLBACK = 10_000;
  *  a time. Deliberately far below the mirror depth — the whole point is to stop
  *  shipping 10k lines on every host switch (the W9 full-replay cost). The client
  *  seeds its backfill cursor from what it actually received, so the exact value
- *  is a perf knob, not a correctness one. */
+ *  is a perf knob, not a correctness one.
+ *
+ *  **Kept at 1,000 by kolu#2362, deliberately.** That change made the snapshot
+ *  the unit everything else is priced in — a viewer more than one snapshot
+ *  behind is dropped and re-synced ({@link MIN_DATA_BUDGET_CHARS}), and a
+ *  resize now costs each viewer exactly one — so shrinking it to the screen
+ *  alone (the backfill path can serve the rest) would cut both the attach cost
+ *  AND the drop threshold. That is a real option and it is NOT taken here:
+ *  there was no measurement of what a screen-only snapshot does to the scroll-up
+ *  experience, and #2362's Step 0 counters (`deltaChars` / `skipAheads` per
+ *  attachment) are what will answer it with numbers rather than a guess. */
 export const SNAPSHOT_SCROLLBACK = 1_000;
 /** How many exited-PTY exit codes to retain after teardown, so a late
  *  `exit(id)` succeeds with the real code rather than a fabricated
@@ -231,7 +261,7 @@ export interface PtySpawnOpts {
   args?: string[];
   /** True when `shell` is not a shell but the ROOT COMMAND itself — a
    *  `kaval-tui create -- <cmd>` PTY with the command as `argv[0]` and no shell
-   *  wrapping it. The host seeds {@link PtyHost.getLastCommand} from the argv (a
+   *  wrapping it. The host seeds the retained command from the argv (a
    *  shell-less PTY never emits the OSC 633;E mark that is otherwise
    *  `lastCommand`'s only writer), and reports the fact on the inventory row so
    *  the workspace sensors read foreground==root as BUSY, not as an idle shell
@@ -241,9 +271,9 @@ export interface PtySpawnOpts {
   env: Record<string, string>;
   /** Starting working directory. */
   cwd: string;
-  /** Grid width (default 80). */
+  /** Grid width (default `BIRTH_GRID.cols`). */
   cols?: number;
-  /** Grid height (default 24). */
+  /** Grid height (default `BIRTH_GRID.rows`). */
   rows?: number;
   /** Headless scrollback override for this PTY. */
   scrollback?: number;
@@ -257,6 +287,28 @@ export interface PtySpawnOpts {
 export interface PtySpawnResult {
   id: PtyId;
   pid: number;
+}
+
+/** One item on a PTY's data feed: bytes the mirror parsed, or the mirror
+ *  CHANGING SIZE.
+ *
+ *  Two kinds in ONE ordered channel, because the order between them is the
+ *  fact being published — a separate channel, or no channel at all, would let
+ *  a resize race the bytes around it. `ptyHostSurface.ts`'s contract-version
+ *  note is where that argument lives; this is its in-process shape.
+ *
+ *  `resized` is a CONTROL item: it carries no bytes, is never withheld by the
+ *  resize window, and costs nothing against the byte budget (see
+ *  `dataItemChars`). */
+export type PtyDataItem =
+  | { kind: "bytes"; data: string }
+  | { kind: "resized"; grid: PtyGrid };
+
+/** The byte cost of one data item — the fan-out's budget unit. A `resized` is
+ *  free: it is a few numbers, and a consumer that is behind needs the new size
+ *  MORE than it needs to be dropped for having been told it. */
+export function dataItemChars(item: PtyDataItem): number {
+  return item.kind === "bytes" ? item.data.length : 0;
 }
 
 /** Result of {@link PtyHost.attach}: the screen state at attach time plus
@@ -289,12 +341,14 @@ export interface PtyAttachment {
    *  renderer sized by guess wraps the bytes into garbage. Every attach can now
    *  answer "what shape is this screen" from the frame itself. */
   grid: PtyGrid;
-  /** Live output deltas after the snapshot. Ends when the attachment's scope
-   *  closes (unsubscribing IS interrupting the consuming fiber) or the PTY
-   *  exits, and FAILS with {@link SubscriberOverflow} when this attachment
-   *  lagged past the bound — so the serving layer tells a slow-consumer drop
-   *  apart from a graceful end by the channel it arrives on, not by a flag. */
-  deltas: Stream.Stream<string, SubscriberOverflow>;
+  /** Live output after the snapshot — bytes AND the mirror's own resizes, in
+   *  the one order they happened ({@link PtyDataItem}). Ends when the
+   *  attachment's scope closes (unsubscribing IS interrupting the consuming
+   *  fiber) or the PTY exits, and FAILS with {@link SubscriberOverflow} when
+   *  this attachment lagged past the bound — so the serving layer tells a
+   *  slow-consumer drop apart from a graceful end by the channel it arrives on,
+   *  not by a flag. */
+  deltas: Stream.Stream<PtyDataItem, SubscriberOverflow>;
 }
 
 /** One older-history chunk from {@link PtyHost.getHistory}: a serialized slice
@@ -373,6 +427,16 @@ export type PtyInventoryEvent =
  *  exclude the repaint, because it is the one place that knows it just resized. */
 export type PtyActivityEdge = { id: PtyId };
 
+/** A program in this PTY asked for attention — a bell, or an OSC 9 / 99 / 777
+ *  message (`@kolu/terminal-protocol` programNotification), already cleaned and
+ *  past this PTY's limiter. Host-global and live-only, like
+ *  {@link PtyActivityEdge}: a notification nobody hears is gone, never queued.
+ *  SENSOR DATA: who, if anyone, is told is a consumer's call. */
+export type PtyProgramNotification = {
+  id: PtyId;
+  notification: ProgramNotification;
+};
+
 /** One row of {@link PtyHost.list}: a live PTY's id, pid, cwd, last activity,
  *  and the metadata taps' current values (so a one-shot `list` carries the full
  *  picture without per-row tap subscriptions). */
@@ -432,24 +496,33 @@ export interface PtyAttachOpts {
   resizeTo?: PtyGrid;
 }
 
-/** The command a PTY has already run, retained so a late subscriber still learns
- *  it, with the QUOTING DIALECT it was written in (`true` = the command-rooted
- *  `shellJoin` seed, reparse with `shellSplit`; `false` = a raw OSC 633;E line,
- *  reparse with `string-argv`). */
-export interface RetainedCommand {
-  readonly command: string;
-  readonly shellJoin: boolean;
-}
-
 /** {@link PtyHost.subscribeCommandRun}'s two halves, taken in ONE synchronous
  *  step so a mark published between them can neither be lost nor delivered
  *  twice. */
 export interface CommandRunSubscription {
   /** The command retained at subscribe time, or `undefined` before the first
-   *  mark. A consumer replays it as its snapshot frame. */
-  readonly retained: RetainedCommand | undefined;
+   *  mark. A consumer replays it as its snapshot frame. SENSOR DATA, never a
+   *  command kolu replays: the only readers take its head basename. */
+  readonly retained: string | undefined;
   /** Live OSC 633;E marks published AFTER the reading. */
   readonly marks: Stream.Stream<string, SubscriberOverflow>;
+}
+
+/** {@link PtyHost.subscribeProgramStatus}'s two halves, taken in ONE
+ *  synchronous step so a change published between them can neither be lost nor
+ *  delivered twice. */
+export interface ProgramStatusSubscription {
+  /** Every Program Status record this terminal holds at subscribe time (as
+   *  {@link programStatusView} shows them) — empty when none. A consumer
+   *  replays it as its first frame. */
+  readonly current: readonly ProgramStatusRecord[];
+  /** The whole set again, each time it changes AFTER the reading. A reader
+   *  that lags is never dropped: it holds only the newest set it has not
+   *  pulled ({@link FanOut}'s `keep: "latest"`), which is all it needs. */
+  readonly frames: Stream.Stream<
+    readonly ProgramStatusRecord[],
+    SubscriberOverflow
+  >;
 }
 
 /** {@link PtyHost.subscribeForeground}'s two halves, taken in ONE synchronous
@@ -512,6 +585,14 @@ export interface PtyHost {
   subscribeForeground(
     id: PtyId,
   ): Effect.Effect<ForegroundSubscription, never, Scope.Scope>;
+  /** Per-PTY Program Status records (OSC 7501 reports, kept per the
+   *  protocol's rules), with the CURRENT set read in the same synchronous step
+   *  (see {@link ProgramStatusSubscription}). A frame is the whole set and is
+   *  published only when the set changes; a reader that falls behind gets the
+   *  newest set, never an overflow. */
+  subscribeProgramStatus(
+    id: PtyId,
+  ): Effect.Effect<ProgramStatusSubscription, never, Scope.Scope>;
   /** Succeeds with the exit code when the child exits; immediately for an
    *  already-exited PTY (the tombstone keeps the real code). Interrupting the
    *  waiting fiber deregisters the waiter, so a long-lived host doesn't retain
@@ -548,6 +629,12 @@ export interface PtyHost {
   /** Host-global meaningful-output edges — every PTY's resize-excluded output
    *  bursts. A consumer subscribes ONCE and hears the whole host. */
   subscribeActivity(): Stream.Stream<PtyActivityEdge, SubscriberOverflow>;
+  /** Host-global program notifications — every PTY's admitted bells and
+   *  messages, live only. A consumer subscribes ONCE and hears the whole host. */
+  subscribeProgramNotifications(): Stream.Stream<
+    PtyProgramNotification,
+    SubscriberOverflow
+  >;
   /** Whether this host still owns a PTY with `id` (an existence check, not a
    *  data read — distinct from `getCwd(id) !== undefined`, which happens to
    *  coincide today only because cwd is always set at spawn). */
@@ -559,15 +646,6 @@ export interface PtyHost {
   getForegroundPid(id: PtyId): number | undefined;
   /** Current foreground process name, or `undefined` if gone. */
   getProcess(id: PtyId): string | undefined;
-  /** Last command line seen on an OSC 633;E mark, or `undefined` if none yet /
-   *  gone. The synchronous read the `commandRun` source replays snapshot-first,
-   *  mirroring {@link getProcess} for the `foreground` source. */
-  getLastCommand(id: PtyId): string | undefined;
-  /** Quoting dialect of the current {@link getLastCommand}: `true` = the
-   *  command-rooted `shellJoin` seed (reparse with `shellSplit`), `false` = a raw
-   *  OSC 633;E line (reparse with `string-argv`). `false` when there is no command
-   *  yet. The `commandRun` snapshot carries it so a reparse is never guessed. */
-  getLastCommandShellJoin(id: PtyId): boolean;
   /** Current cwd, or `undefined` if gone. */
   getCwd(id: PtyId): string | undefined;
   /** Last OSC 0/2 title (empty string if none yet), or `undefined` if
@@ -609,6 +687,57 @@ export interface PtyHost {
   dispose(): void;
 }
 
+/**
+ * One open RESIZE WINDOW — the WITHHOLD-AND-DECIDE policy for a PTY whose grid
+ * just moved (kolu#2362).
+ *
+ * A resize is the one moment kaval KNOWS the bytes about to arrive are a redraw
+ * of a screen it already mirrors: an agent clears its scrollback and reprints
+ * its whole transcript on every SIGWINCH — 0.57–3.5 MB in the sessions measured
+ * on #2362 — and a viewer that watches that arrive byte-for-byte sees its
+ * terminal scroll through the session for seconds before settling at the end it
+ * asked for.
+ *
+ * What the window does NOT do is drop everyone and make them re-snapshot. That
+ * is the right answer for an agent and the wrong one for a plain shell, whose
+ * repaint is a hundred bytes: a reset costs that viewer its scrollback above
+ * the bounded snapshot (until backfill re-fetches it), its selection, and its
+ * scroll position. So the window WITHHOLDS and then DECIDES, with the same
+ * question the byte budget already answers — is catching you up cheaper than
+ * re-sending the screen?
+ *
+ *   · While it is open, parsed output is kept here instead of published.
+ *   · Past the budget ({@link dataBudgetChars}) the kept bytes are DISCARDED and
+ *     `resync` is set, so memory is bounded by the budget, not by the reprint.
+ *   · At close, what fits is PUBLISHED — nobody is reset, nobody loses a line —
+ *     and `resync` instead drops every subscriber through the existing overflow
+ *     path, so each gets exactly one snapshot of the settled screen.
+ *
+ * The invariants, which the tests pin: no byte is delivered twice, none is lost
+ * (a viewer either receives the withheld bytes or a snapshot that already
+ * contains them), and the memory held is at most one budget. The first of those
+ * is held by {@link claimWithheldOverlap}, not by timing — see there.
+ */
+interface ResizeWindow {
+  /** Closes the window {@link RESIZE_WINDOW_MS} after the latest resize — one
+   *  timer, re-armed by a later resize, never extended by output. */
+  timer: ReturnType<typeof setTimeout> | undefined;
+  /** Parsed chunks held back, in arrival order. Empty once `resync` is set. */
+  withheld: string[];
+  /** `withheld`'s total length, so the budget check costs no re-scan. */
+  withheldChars: number;
+  /** The decision, latched as soon as it is forced: this window can no longer
+   *  be settled by replaying what it kept, so its subscribers must re-sync. Set
+   *  by passing the budget, and by a second resize landing inside the window
+   *  (which invalidates everything kept for the grid that just went away). */
+  resync: boolean;
+  /** Attaches parked until this window closes — released after its subscribers
+   *  are settled, so the snapshot they then take already contains the withheld
+   *  bytes their siblings were just sent. Released by teardown too, so a PTY
+   *  that exits mid-window never leaves a fiber parked forever. */
+  waiters: Set<() => void>;
+}
+
 interface Entry {
   id: PtyId;
   proc: pty.IPty;
@@ -636,10 +765,23 @@ interface Entry {
   anchor: MirrorAnchor;
   cwd: string;
   title: string;
+  /** Wall-clock of the last chunk this PTY wrote — the inventory row's idle
+   *  proxy. */
   lastActivity: number;
-  /** Wall-clock until which output is a RESIZE repaint, not work — set by
-   *  `resize()`, read by the meaningful-output edge to exclude the SIGWINCH burst. */
-  resizeMuteUntil: number;
+  /** Length (UTF-16 code units) of the most recent BOUNDED snapshot serialized
+   *  for this PTY — the derived half of the data fan-out's byte budget (see
+   *  `dataBudgetChars`). Written by `boundedSnapshotOf`, which is the one
+   *  producer; 0 until a first attach has taken one, where the baked floor
+   *  governs. Kept on the entry rather than read off the memo because the memo
+   *  is invalidated by every parse and the budget must survive that: the
+   *  question it answers is "what would a fresh snapshot cost", and the last one
+   *  taken is the only evidence available. */
+  lastBoundedSnapshotChars: number;
+  /** The open RESIZE WINDOW, or `undefined` when this PTY is not inside one.
+   *  Its presence IS the predicate "this output is the resize's repaint" — read
+   *  by the meaningful-output edge and by the withhold-and-decide publish path.
+   *  See {@link ResizeWindow} and {@link RESIZE_WINDOW_MS}. */
+  window: ResizeWindow | undefined;
   /** Wall-clock of the last meaningful-output edge published, to throttle it (see
    *  `ACTIVITY_EDGE_THROTTLE_MS`). */
   lastActivityEdgeAt: number;
@@ -649,21 +791,24 @@ interface Entry {
    *  kolu-server restart. */
   exitWaiters: Set<(code: number) => void>;
   disposables: { dispose(): void }[];
-  data: FanOut<string>;
+  data: FanOut<PtyDataItem>;
   cwdFanOut: FanOut<string>;
   titleFanOut: FanOut<string>;
   commandRunFanOut: FanOut<string>;
-  /** Last command line seen on an OSC 633;E mark (`undefined` until the first),
-   *  retained so the `commandRun` source can replay it snapshot-first to a late
-   *  subscriber — mirroring how `foreground` replays the current process. */
+  /** This terminal's Program Status records, as the reports left them (see
+   *  `@kolu/terminal-protocol` programStatus). Readers get
+   *  {@link programStatusView} of them. SENSOR DATA. */
+  programStatus: readonly ProgramStatusRecord[];
+  programStatusFanOut: FanOut<readonly ProgramStatusRecord[]>;
+  /** This PTY's program-notification limiter (a token bucket), and the OSC 99
+   *  notifications still arriving in chunks. A full reset empties the latter. */
+  notificationBudget: ProgramNotificationBudget;
+  osc99Pending: Osc99Pending;
+  /** Last command line seen on an OSC 633;E mark — or, for a command-rooted PTY,
+   *  the `shellJoin` seed of its spawn argv (`undefined` until then). Retained so
+   *  the `commandRun` source can replay it snapshot-first to a late subscriber —
+   *  mirroring how `foreground` replays the current process. SENSOR DATA ONLY. */
   lastCommand: string | undefined;
-  /** Quoting dialect of the CURRENT `lastCommand`: `true` when it is the
-   *  command-rooted SEED (`shellJoin(argv)` — reparse with `shellSplit`), `false`
-   *  when it is a raw OSC 633;E line (reparse with `string-argv`). A later 633
-   *  mark overwrites both the value and this flag, so the retained command's
-   *  dialect is always known — the `commandRun` snapshot carries it so a
-   *  reconnect/late subscriber reparses correctly regardless of which wrote last. */
-  lastCommandShellJoin: boolean;
   /** True when this PTY's root process IS the spawned command (no shell) — the
    *  seed source for `lastCommand` at spawn, and the fact reported on the
    *  inventory row so the sensors read `foreground === root` as busy. */
@@ -702,12 +847,52 @@ const FOREGROUND_SAMPLE_DELAYS_MS = [0, 75, 300, 700, 1200] as const;
  *  of output. Dedup (`lastForegroundKey`) makes a steady foreground free. */
 const FOREGROUND_SAMPLE_THROTTLE_MS = 250;
 
-/** After kaval resizes a PTY, the shell REPAINTS (SIGWINCH) — a genuine byte burst
- *  that is NOT work. Output within this window of a resize is excluded from the
- *  meaningful-output edge. This is the client's old `RESIZE_ACTIVITY_SUPPRESS_MS`
- *  hack, moved to the one process that actually causes the repaint (so every
- *  consumer inherits the exclusion, and the client copy is deleted). */
-const RESIZE_ACTIVITY_MUTE_MS = 600;
+/** The RESIZE WINDOW: how long after a size change kaval treats a PTY's output
+ *  as the SIGWINCH repaint rather than as work (kolu#2362).
+ *
+ *  ONE clock answering one question — "is this output the resize's repaint?" —
+ *  read by both things that ask it: the meaningful-output edge (a repaint is
+ *  not work, the old `RESIZE_ACTIVITY_MUTE_MS`, itself the client's older
+ *  `RESIZE_ACTIVITY_SUPPRESS_MS` moved to the process that causes the repaint)
+ *  and the withhold-and-decide policy below (a repaint is not something a
+ *  viewer should watch arrive byte-for-byte). They were briefly two clocks;
+ *  two clocks that can disagree about one fact is a defect, not a design.
+ *
+ *  It does NOT close early on silence, and that is the whole correction over
+ *  the first spelling of this change. Measured on omp 18.18.8 against a 3.7 MB
+ *  session (the issue's probe, timestamped per read): after a SIGWINCH omp
+ *  writes a few KB within ~4 ms, then goes SILENT for 318–375 ms, and only then
+ *  emits its whole ~3.5 MB reprint in under 100 ms. A window that closed on
+ *  100 ms of quiet would close before the reprint had started, and 99.8% of it
+ *  would arrive as ordinary deltas. The pause is the agent thinking, not the
+ *  agent finished.
+ *
+ *  It is a FLAT span, with no extension. An earlier spelling kept the window
+ *  open while output was still arriving — "a burst is still in flight" — but a
+ *  gap between writes cannot tell a burst from a spinner: any program writing
+ *  more often than the extension's own interval holds the window open to its
+ *  cap. A working agent's spinner does exactly that, so resizing its tile would
+ *  have frozen its output, and the echo of anything typed into it, for seconds.
+ *  A reprint that starts after this span is simply published as it arrives, and
+ *  the per-subscriber byte budget is what spares a viewer the rest of it: one
+ *  drop and one snapshot instead of none. That is the fallback, not the design,
+ *  and it is cheaper than freezing every resized terminal that happens to be
+ *  busy. */
+const RESIZE_WINDOW_MS = 600;
+
+/** The floor under a data subscriber's byte budget, in UTF-16 code units of
+ *  serialized VT text (what `boundedSnapshotOf` produces and what the budget is
+ *  otherwise derived from).
+ *
+ *  The budget says "once more than a fresh snapshot is queued for you, a
+ *  snapshot is the cheaper way to catch you up". That reasoning collapses on a
+ *  nearly-blank screen, whose bounded snapshot is a few hundred bytes — a single
+ *  ordinary PTY read (node-pty hands up 64 KiB at a time) would exceed it and
+ *  every viewer of a freshly-spawned shell would thrash the re-snapshot path.
+ *  Two full reads is the floor: a viewer that is one chunk behind is not behind.
+ *  Baked, not configurable — the fail-fast rule: a derived bound with a baked
+ *  floor, never a knob. */
+export const MIN_DATA_BUDGET_CHARS = 128 * 1024;
 
 /** Coalesce the meaningful-output edge to at most one per PTY per window — a
  *  streaming agent produces thousands of chunks/sec, but the edge only needs to
@@ -718,17 +903,19 @@ const RESIZE_ACTIVITY_MUTE_MS = 600;
 const ACTIVITY_EDGE_THROTTLE_MS = 200;
 
 /** Whether an output chunk at `now` should publish a meaningful-output edge:
- *  NOT inside a resize-mute window (the SIGWINCH repaint is not work) AND not
+ *  NOT inside the resize window (the SIGWINCH repaint is not work) AND not
  *  throttle-coalesced with the last edge. Pure so the resize-exclusion + throttle
- *  are unit-testable without a real PTY or a wall clock. */
+ *  are unit-testable without a real PTY or a wall clock.
+ *
+ *  `inResizeWindow` is the WINDOW ITSELF, not a second deadline computed beside
+ *  it: the window already decides when a repaint stops being a repaint, and one
+ *  answer cannot disagree with itself. */
 export function shouldEmitActivityEdge(
   now: number,
-  resizeMuteUntil: number,
+  inResizeWindow: boolean,
   lastEdgeAt: number,
 ): boolean {
-  return (
-    now >= resizeMuteUntil && now - lastEdgeAt >= ACTIVITY_EDGE_THROTTLE_MS
-  );
+  return !inResizeWindow && now - lastEdgeAt >= ACTIVITY_EDGE_THROTTLE_MS;
 }
 
 /** A dynamic loader's basename — glibc's `ld-linux*.so*`, musl's
@@ -866,6 +1053,8 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
   const inventoryFanOut = new FanOut<PtyInventoryEvent>();
   // Host-global meaningful-output edges — every PTY's resize-excluded output bursts.
   const activityFanOut = new FanOut<PtyActivityEdge>();
+  // Host-global program notifications — every PTY's admitted bells and messages.
+  const notificationFanOut = new FanOut<PtyProgramNotification>();
 
   /** The entry, or the host's DECLARED "no such PTY" — never an anonymous
    *  `Error`.
@@ -971,6 +1160,7 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
     entry.cwdFanOut.closeUnsafe();
     entry.titleFanOut.closeUnsafe();
     entry.commandRunFanOut.closeUnsafe();
+    entry.programStatusFanOut.closeUnsafe();
     entry.foregroundFanOut.closeUnsafe();
     entry.headless.dispose();
     if (entry.onDispose) {
@@ -986,6 +1176,14 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
       if (oldest !== undefined) exitCodes.delete(oldest);
     }
     entries.delete(entry.id);
+    // Close any open resize window, AFTER the delete above: a PTY that exits
+    // mid-window must not leave a fiber parked on a window that will never
+    // close, and releasing them once the id is gone means each re-resolves to
+    // the honest `PtyNotFound` rather than serializing a mirror this teardown
+    // has already disposed. The fan-out is already closed by this point, so
+    // the settle branches are no-ops and only the release and the timer clear
+    // do anything — a dead entry schedules nothing.
+    closeResizeWindow(entry);
     // Announce the membership change AFTER the delete, so a consumer reacting to
     // `exited` that re-checks `has`/`list` sees the PTY already gone.
     inventoryFanOut.publishUnsafe({ kind: "exited", id: entry.id });
@@ -1000,8 +1198,8 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
     if (entries.has(id)) {
       throw new Error(`pty-host: PTY ${id} already exists`);
     }
-    const cols = spawnOpts.cols ?? DEFAULT_COLS;
-    const rows = spawnOpts.rows ?? DEFAULT_ROWS;
+    const cols = spawnOpts.cols ?? BIRTH_GRID.cols;
+    const rows = spawnOpts.rows ?? BIRTH_GRID.rows;
     const scrollback = spawnOpts.scrollback ?? defaultScrollback;
 
     log.debug({ id, shell: spawnOpts.shell, cwd: spawnOpts.cwd }, "spawning");
@@ -1052,7 +1250,8 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
       proc,
       headless,
       serialize,
-      resizeMuteUntil: 0,
+      lastBoundedSnapshotChars: 0,
+      window: undefined,
       lastActivityEdgeAt: 0,
       snapshotCache: undefined,
       boundedSnapshotCache: undefined,
@@ -1066,12 +1265,29 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
       exitCode: undefined,
       exitWaiters: new Set(),
       disposables: [],
-      data: new FanOut<string>({ maxQueue: dataMaxQueue }),
+      // The data feed is the one fan-out whose items are PTY reads, so it is
+      // the one that carries a BYTE budget: a viewer more than a fresh snapshot
+      // behind is dropped and re-synced instead of being shown the replay (see
+      // `dataBudgetChars`). The metadata taps below keep the item bound alone —
+      // their items are a cwd, a title, a command line.
+      data: new FanOut<PtyDataItem>({
+        maxQueue: dataMaxQueue,
+        byteBudget: {
+          sizeOf: dataItemChars,
+          limit: () => dataBudgetChars(entries.get(id)),
+        },
+      }),
       cwdFanOut: new FanOut<string>(),
       titleFanOut: new FanOut<string>(),
       commandRunFanOut: new FanOut<string>(),
+      programStatus: NO_PROGRAM_STATUS,
+      // Whole sets: a reader that lags keeps only the newest.
+      programStatusFanOut: new FanOut<readonly ProgramStatusRecord[]>({
+        keep: "latest",
+      }),
+      notificationBudget: FULL_PROGRAM_NOTIFICATION_BUDGET,
+      osc99Pending: NO_OSC99_PENDING,
       lastCommand: undefined,
-      lastCommandShellJoin: false,
       commandRooted: spawnOpts.commandRooted ?? false,
       foregroundFanOut: new FanOut<ForegroundSample>(),
       lastForegroundKey: undefined,
@@ -1088,17 +1304,17 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
     // field + channel the 633;E handler uses (so the sync getter and the stream
     // never disagree), and it is only a SEED — a later live 633;E mark (if a shell
     // ever runs inside) is the temporal last-writer and overwrites it. `shellJoin`
-    // (the repo's POSIX-quote source of truth, the same helper kaval-tui/padi-tui
-    // rebuild a command line with), NOT a bare `join(" ")`, so a stable flag whose
-    // value carries spaces (`--settings '{"x": 1}'`) survives `parseAgentCommand`'s
-    // tokenizer instead of word-splitting. (We deliberately do NOT seed the title:
-    // the title tap is live-only — no snapshot-first replay — so a seeded title is
-    // erased by the foreground sensor's first sample; the tile carries the agent's
-    // foreground process name instead, and the Dock reads state from the command.)
+    // (the repo's POSIX-quote source of truth) keeps tokens intact so a value with
+    // spaces stays one word if anyone ever re-tokenizes it; today's only reader
+    // takes the head basename. This is SENSOR data: `commandRooted` also stays the
+    // `isShellIdle` seed, and nothing here becomes a command kolu replays.
+    // (We deliberately do NOT seed the title: the title tap is live-only — no
+    // snapshot-first replay — so a seeded title is erased by the foreground
+    // sensor's first sample; the tile carries the agent's foreground process name
+    // instead, and the Dock reads state from the command.)
     if (entry.commandRooted) {
       const command = shellJoin([spawnOpts.shell, ...(spawnOpts.args ?? [])]);
       entry.lastCommand = command;
-      entry.lastCommandShellJoin = true;
       entry.commandRunFanOut.publishUnsafe(command);
     }
 
@@ -1140,6 +1356,17 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
     // OSC 633 ; E ; <command> — VS Code's "exact command line" mark. The
     // payload arrives as "E;<command>"; accept only the E sub-code so
     // future VS Code sequences (A/B/C/D) pass through untouched.
+    //
+    // PTY output is a SENSOR. Nothing that executes may read a value whose
+    // provenance is PTY bytes. This payload is attacker-controlled — anyone whose
+    // text the user displays (`cat` a file, curl, an ssh banner) can emit the
+    // mark while the shell is idle, and the normalizer would keep env assignments
+    // and value flags, so `LD_PRELOAD=/x claude --settings '{…}'` would become a
+    // command wake typed into a fresh shell. So the mark stays a sensor here and
+    // downstream: it re-samples the foreground (an agent forks a beat after it)
+    // and its head basename may name a shim for the adapters. A restore replays
+    // the LIVE PROCESS's allowlisted argv plus the OS-derived session identity
+    // (`resumeFormFor`), never this text.
     entry.disposables.push(
       headless.parser.registerOscHandler(633, (data: string) => {
         if (!data.startsWith("E;")) return false;
@@ -1148,12 +1375,9 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
         // including any secrets; consumers normalize before logging at
         // higher levels.
         log.debug({ id, command }, "command run (OSC 633;E)");
-        // Retain the command BEFORE publishing so the synchronous
-        // `getLastCommand` is already current for anyone the publish wakes. A 633
-        // line is raw shell (string-argv), so it clears the shellJoin-seed dialect
-        // even if it overwrites a command-rooted PTY's seed (precedence).
+        // Retain the command BEFORE publishing so `subscribeCommandRun`'s
+        // snapshot-first reading is already current for anyone the publish wakes.
         entry.lastCommand = command;
-        entry.lastCommandShellJoin = false;
         entry.commandRunFanOut.publishUnsafe(command);
         // The agent process forks AFTER this mark — re-sample foreground
         // across the settle window so detection sees the real foreground.
@@ -1198,6 +1422,100 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
       }),
     );
 
+    // The Program Status Protocol (OSC 7501, `@kolu/terminal-protocol`
+    // programStatus). A support check (`?`) is answered AT ONCE with fixed
+    // bytes, written straight to the child like XTVERSION above — nothing from
+    // any report is in them, and a mirroring client's own answer is suppressed
+    // by the response filter. A report changes this terminal's records; the
+    // set is published whole, and only when it changed.
+    // Records are SENSOR DATA: nothing that executes reads them.
+    const setProgramStatus = (next: readonly ProgramStatusRecord[]): void => {
+      if (isDeepStrictEqual(next, entry.programStatus)) return;
+      entry.programStatus = next;
+      entry.programStatusFanOut.publishUnsafe(programStatusView(next));
+    };
+    entry.disposables.push(
+      headless.parser.registerOscHandler(PROGRAM_STATUS_OSC, (data: string) => {
+        const message = parseProgramStatus(data);
+        if (message === null) return true;
+        if (message.type === "check") proc.write(PROGRAM_STATUS_CHECK_REPLY);
+        else
+          setProgramStatus(
+            applyProgramStatusReport(entry.programStatus, message),
+          );
+        return true;
+      }),
+    );
+    // A new shell prompt (OSC 133 `A`) ends whatever was working, blocked or
+    // failed (`onShellPrompt`); idle and done records stay.
+    // Not consumed (`false`): the mark is the shell's, not this tap's.
+    entry.disposables.push(
+      headless.parser.registerOscHandler(133, (data: string) => {
+        if (data === "A" || data.startsWith("A;"))
+          setProgramStatus(onShellPrompt(entry.programStatus));
+        return false;
+      }),
+    );
+    // A full reset (RIS, `ESC c`) removes every record, and every OSC 99
+    // notification still arriving in chunks. Seen in parse order, so a report
+    // written after the reset in the same read survives it; `false` leaves the
+    // reset itself to the terminal.
+    entry.disposables.push(
+      headless.parser.registerEscHandler({ final: "c" }, () => {
+        setProgramStatus(NO_PROGRAM_STATUS);
+        entry.osc99Pending = NO_OSC99_PENDING;
+        return false;
+      }),
+    );
+
+    // "A program wants to notify" (`@kolu/terminal-protocol`
+    // programNotification): the bell outside any sequence, and the three
+    // notification OSCs. Each is decoded and cleaned there, capped by this
+    // PTY's limiter here, and what survives is published host-wide. Nothing is
+    // ever written back to the child — not even to an OSC 99 query. The words
+    // are a program's (anything `cat` prints can send them), so they are logged
+    // at debug only.
+    const notify = (notification: ProgramNotification | null): void => {
+      if (notification === null) return;
+      const step = admitProgramNotification(
+        entry.notificationBudget,
+        Date.now(),
+        notification,
+      );
+      entry.notificationBudget = step.budget;
+      log.debug(
+        { id, notification, admitted: step.admitted },
+        "program notification",
+      );
+      if (step.admitted) notificationFanOut.publishUnsafe({ id, notification });
+    };
+    entry.disposables.push(
+      headless.onBell(() => notify(PROGRAM_BELL)),
+      headless.parser.registerOscHandler(
+        PROGRAM_NOTIFICATION_OSC.iterm,
+        (data: string) => {
+          notify(decodeOsc9(data));
+          return true;
+        },
+      ),
+      headless.parser.registerOscHandler(
+        PROGRAM_NOTIFICATION_OSC.rxvt,
+        (data: string) => {
+          notify(decodeOsc777(data));
+          return true;
+        },
+      ),
+      headless.parser.registerOscHandler(
+        PROGRAM_NOTIFICATION_OSC.kitty,
+        (data: string) => {
+          const step = reduceOsc99(entry.osc99Pending, data);
+          entry.osc99Pending = step.pending;
+          notify(step.notification);
+          return true;
+        },
+      ),
+    );
+
     // PTY data → headless mirror → fan-out. Publish in the headless write
     // *callback* (post-parse), not on arrival: `@xterm/headless`'s write is
     // async — the buffer only reflects the data once the callback fires —
@@ -1207,13 +1525,16 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
     entry.disposables.push(
       proc.onData((data: string) => {
         const now = Date.now();
+        // Stamped on arrival, before the parse.
         entry.lastActivity = now;
         // Meaningful-output edge — the resize-aware activity signal every consumer
-        // reads. Resize repaint excluded + throttled (see `shouldEmitActivityEdge`).
+        // reads. Repaint excluded + throttled (see `shouldEmitActivityEdge`); the
+        // exclusion reads the WINDOW itself, so it can never disagree with the
+        // publish path below about whether this output is a repaint.
         if (
           shouldEmitActivityEdge(
             now,
-            entry.resizeMuteUntil,
+            entry.window !== undefined,
             entry.lastActivityEdgeAt,
           )
         ) {
@@ -1246,7 +1567,11 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
           // the discarded rows, re-subscribe the trim pin, bump the generation so
           // every outstanding cursor re-seeds — F3 halt-not-corrupt).
           entry.anchor.reanchorIfReset();
-          entry.data.publishUnsafe(data);
+          // Published — or WITHHELD, when a resize window is open. Either way
+          // the chunk is already in the mirror, which is what lets the window
+          // decide later between replaying it and handing out a snapshot that
+          // already contains it.
+          publishParsed(entry, data);
         });
       }),
     );
@@ -1320,16 +1645,180 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
         0,
         normal.length - entry.headless.rows - start,
       );
-      return {
-        topLine: entry.anchor.baseLine() + start,
-        snapshot: entry.serialize.serialize({ scrollback }),
-      };
+      const snapshot = entry.serialize.serialize({ scrollback });
+      // The cost of a fresh snapshot, remembered — this is what the data
+      // fan-out's byte budget is derived from (`dataBudgetChars`). Recorded
+      // here because this is the one place a bounded snapshot is produced, so
+      // the budget can never be derived from a number no attach ever paid.
+      entry.lastBoundedSnapshotChars = snapshot.length;
+      return { topLine: entry.anchor.baseLine() + start, snapshot };
     })();
     return entry.boundedSnapshotCache;
   }
   function invalidateSnapshot(entry: Entry): void {
     entry.snapshotCache = undefined;
     entry.boundedSnapshotCache = undefined;
+  }
+
+  /** The most a data subscriber may have QUEUED before it is dropped and
+   *  re-synced, in UTF-16 code units (kolu#2362).
+   *
+   *  DERIVED, not configured: once more bytes are queued for a viewer than a
+   *  fresh bounded snapshot would cost, the snapshot IS the cheaper way to make
+   *  it current — and a far better one, because it is the screen the viewer
+   *  wants rather than the history of how the screen got there. That is the
+   *  whole of the policy; {@link MIN_DATA_BUDGET_CHARS} is the floor under it
+   *  for a screen too small to measure sensibly. A PTY that has gone (the map
+   *  lookup is how the budget reaches the entry from inside the fan-out's own
+   *  closure) reads as the floor, which is unreachable in practice: a closed
+   *  fan-out publishes nothing. */
+  function dataBudgetChars(entry: Entry | undefined): number {
+    return Math.max(
+      MIN_DATA_BUDGET_CHARS,
+      entry?.lastBoundedSnapshotChars ?? 0,
+    );
+  }
+
+  /** The ONE door parsed output leaves by: published now, or withheld for the
+   *  open resize window to decide on at close. See {@link ResizeWindow}. */
+  function publishParsed(entry: Entry, data: string): void {
+    const w = entry.window;
+    if (w === undefined) {
+      entry.data.publishUnsafe({ kind: "bytes", data });
+      return;
+    }
+    // Already past the budget: this window can only end in a re-sync, so there
+    // is nothing to gain by keeping another byte.
+    if (w.resync) return;
+    w.withheld.push(data);
+    w.withheldChars += data.length;
+    if (w.withheldChars > dataBudgetChars(entry)) {
+      // Catching the viewers up would now cost more than re-sending the screen,
+      // which is the same question the per-subscriber byte budget answers — one
+      // policy, asked in two places. Drop what we held: it is memory we have
+      // decided not to use.
+      w.withheld.length = 0;
+      w.withheldChars = 0;
+      w.resync = true;
+    }
+  }
+
+  /** Tell every data subscriber the mirror is now `grid`, AT THIS POINT in
+   *  their byte stream (contract 9.0).
+   *
+   *  Straight to the fan-out, never through {@link publishParsed}: this item is
+   *  a CONTROL fact, not output, and withholding it would leave a viewer
+   *  painting the repaint of a resize nobody told it about. It is free against
+   *  the byte budget ({@link dataItemChars}) for the same reason.
+   *
+   *  "Never withheld" and "always in order" are not in tension, and the reason
+   *  is the window's own rule rather than timing: the only way this can run
+   *  with a window ALREADY open is a second resize, and `openResizeWindow`
+   *  answers that by discarding what it held and latching `resync`. So every
+   *  byte this item could have jumped ahead of is dropped in the same
+   *  synchronous breath, and those subscribers are re-snapshotted at the
+   *  settled screen instead. Nothing is ever delivered out of order; the
+   *  alternative — withholding the size until the window closes — would deliver
+   *  it LATE, which is the defect. */
+  function publishResized(entry: Entry, grid: PtyGrid): void {
+    entry.data.publishUnsafe({ kind: "resized", grid });
+  }
+
+  /** Open a resize window, or restart the one already open.
+   *
+   *  A SECOND resize inside an open window discards what was kept and latches
+   *  `resync`: those bytes were written for a grid that has just gone away, and
+   *  replaying them into viewers that are about to be told a new size would
+   *  paint a screen nobody ever had. A drag that walks a PTY through five sizes
+   *  therefore settles once, at the end. */
+  function openResizeWindow(entry: Entry): void {
+    const open: ResizeWindow = entry.window ?? {
+      timer: undefined,
+      withheld: [],
+      withheldChars: 0,
+      resync: false,
+      waiters: new Set(),
+    };
+    if (entry.window !== undefined) {
+      open.withheld.length = 0;
+      open.withheldChars = 0;
+      open.resync = true;
+    }
+    entry.window = open;
+    // ONE timer for the whole window, re-armed from the LATEST resize and never
+    // from output — see {@link RESIZE_WINDOW_MS} for why output must not extend
+    // it.
+    clearTimeout(open.timer);
+    open.timer = setTimeout(() => closeResizeWindow(entry), RESIZE_WINDOW_MS);
+  }
+
+  /** The subscriber about to be registered will serialize the mirror in this
+   *  same synchronous step, so anything the open window is holding is ALSO in
+   *  its snapshot — and would reach it a SECOND time when the window closes.
+   *  Discard what is held and latch `resync`; that is the honest cost, and the
+   *  siblings that were counting on those bytes get one snapshot instead.
+   *
+   *  Called from inside `subscribeWith`'s `read()`, because that is the only
+   *  point at which "registered" and "serialized" are one instant. `attach()`
+   *  already tries to keep this unreachable — an attach whose own `resizeTo`
+   *  opens a FRESH window runs before any chunk can be withheld, and one
+   *  arriving into a window already open PARKS instead — but "unreachable"
+   *  there rests on a fiber not yielding between the resize and the
+   *  registration, which `fanOut.ts`'s own header refuses to assume. So the
+   *  partition's hardest invariant — no byte delivered twice — is held HERE, by
+   *  construction, rather than by timing. */
+  function claimWithheldOverlap(entry: Entry): void {
+    const w = entry.window;
+    if (w === undefined || w.withheldChars === 0) return;
+    w.withheld.length = 0;
+    w.withheldChars = 0;
+    w.resync = true;
+  }
+
+  /** Close the window: SETTLE the existing subscribers, then release the parked
+   *  attaches — in that order, so a released attach serializes a mirror whose
+   *  withheld bytes its siblings have already been sent. Reversed, the snapshot
+   *  would contain bytes that were still queued as deltas elsewhere, and the
+   *  "every byte lands in exactly one of snapshot / deltas" partition would hold
+   *  per subscriber but not across them.
+   *
+   *  Idempotent, and called from teardown too: a PTY that exits mid-window must
+   *  not leave a fiber parked on a window that will never close. On that path
+   *  the fan-out is already closed, so both settle branches are no-ops and only
+   *  the release matters. */
+  function closeResizeWindow(entry: Entry): void {
+    const w = entry.window;
+    if (w === undefined) return;
+    // Cleared FIRST: `publishUnsafe` below must publish, not re-withhold.
+    entry.window = undefined;
+    clearTimeout(w.timer);
+    if (w.resync) {
+      entry.data.dropAllUnsafe();
+    } else {
+      for (const chunk of w.withheld)
+        entry.data.publishUnsafe({ kind: "bytes", data: chunk });
+    }
+    w.withheld.length = 0;
+    const waiters = [...w.waiters];
+    w.waiters.clear();
+    for (const release of waiters) release();
+  }
+
+  /** Park until this PTY's resize window closes. The finalizer deregisters the
+   *  waiter, so an interrupted attach releases its slot rather than leaving a
+   *  dead callback for the window to invoke. */
+  function awaitResizeWindow(entry: Entry): Effect.Effect<void> {
+    return Effect.suspend(() => {
+      const w = entry.window;
+      if (w === undefined) return Effect.void;
+      return Effect.callback<void>((resume) => {
+        const waiter = (): void => resume(Effect.void);
+        w.waiters.add(waiter);
+        return Effect.sync(() => {
+          w.waiters.delete(waiter);
+        });
+      });
+    });
   }
 
   function attach(
@@ -1360,7 +1849,51 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
       // does — which is what makes the process repaint into the new grid. This is
       // the WRITE the `resizeTo` name advertises: it is visible to every other
       // client attached to this PTY, not private to this attachment.
+      // Whether a window was ALREADY open decides what happens next, so it is
+      // read before the resize can open one.
+      const windowWasOpen = entry.window !== undefined;
       if (resizeTo) resize(id, resizeTo.cols, resizeTo.rows);
+      // An attach whose own `resizeTo` opens a FRESH window is not delayed at
+      // all: nothing has been withheld yet, so subscribing and serializing right
+      // here still partitions the byte stream at a single point, and first paint
+      // costs what it always did. It then receives the withheld bytes, or a
+      // re-sync, when the window closes — like every other viewer.
+      //
+      // An attach arriving into a window that was ALREADY open must PARK. The
+      // bytes that window is holding are already in the mirror, so a snapshot
+      // taken now would contain them AND they would arrive again as deltas at
+      // close: the one duplication this design has to rule out — and the one
+      // `claimWithheldOverlap` then rules out structurally, for the race this
+      // check cannot see. Parking costs it the rest of the window; the
+      // mirror parses throughout, so what moves is only WHEN its one reading is
+      // taken.
+      if (!windowWasOpen) return attachNow(id, entry);
+      return Effect.flatMap(awaitResizeWindow(entry), () =>
+        attachNow(id, entry),
+      );
+    });
+  }
+
+  /** The fused subscribe+serialize half of {@link attach}, after any resize
+   *  window it had to wait for has closed.
+   *
+   *  `id` is re-resolved rather than trusting the `entry` the caller parked
+   *  with: a PTY can EXIT while its attach is parked (teardown releases the
+   *  waiters), and that entry's mirror is disposed — serializing it would read
+   *  a dead terminal. Re-resolving gives the same answer an attach to an
+   *  already-gone PTY has always given: `requireEntry` throws `PtyNotFound`,
+   *  which the serving layer carries as a defect because a `StreamSpec` has no
+   *  error channel to declare it on. The parked `entry` is still taken as an
+   *  argument so the common case (same object) needs no second lookup to reason
+   *  about — it is the identity check that makes "the PTY I waited for" and
+   *  "the PTY I serialize" provably the same one. */
+  function attachNow(
+    id: PtyId,
+    parked: Entry,
+  ): Effect.Effect<PtyAttachment, never, Scope.Scope> {
+    return Effect.suspend(() => {
+      const entry = requireEntry(id);
+      if (entry !== parked) throw new PtyNotFound({ id });
       // Subscribe and serialize in ONE synchronous step (`subscribeWith` — the
       // two halves are not separately spellable): no headless parse, and thus no
       // post-parse publish, can interleave between them, so every chunk lands in
@@ -1377,16 +1910,24 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
       // snapshot from the same serialize, so the backfill seed can never drift
       // from the bytes the client received.
       return Effect.map(
-        entry.data.subscribeWith(() => ({
-          ...boundedSnapshotOf(entry),
-          reflowEpoch: entry.anchor.reflowEpoch(),
-          // Read INSIDE the same synchronous reading as the serialize and the
-          // epoch — `resize()` mutates the mirror and invalidates the snapshot
-          // memo, both synchronously, so a grid read out here could describe a
-          // reflow the bytes never saw. The whole point of this field is that it
-          // cannot drift from the snapshot it rides with.
-          grid: { cols: entry.headless.cols, rows: entry.headless.rows },
-        })),
+        entry.data.subscribeWith(() => {
+          // Anything an open window still holds is about to be in this
+          // snapshot, so it must not also be replayed at close. See
+          // `claimWithheldOverlap` — this is the one instant where the
+          // registration and the serialize are the same step, which is what
+          // makes the claim structural rather than lucky.
+          claimWithheldOverlap(entry);
+          return {
+            ...boundedSnapshotOf(entry),
+            reflowEpoch: entry.anchor.reflowEpoch(),
+            // Read INSIDE the same synchronous reading as the serialize and the
+            // epoch — `resize()` mutates the mirror and invalidates the snapshot
+            // memo, both synchronously, so a grid read out here could describe a
+            // reflow the bytes never saw. The whole point of this field is that
+            // it cannot drift from the snapshot it rides with.
+            grid: { cols: entry.headless.cols, rows: entry.headless.rows },
+          };
+        }),
         ({ stream, reading }): PtyAttachment => ({
           snapshot: reading.snapshot,
           topLine: reading.topLine,
@@ -1585,12 +2126,67 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
     // entry exists and is already at the requested grid, which is exactly the
     // caller's claim satisfied.
     if (cols === prevCols && rows === prevRows) return true;
-    // Open the resize-mute window BEFORE the resize: the SIGWINCH repaint this
-    // triggers is a genuine byte burst that must NOT count as meaningful output
-    // (the reveal/resize "un-finish" regression, killed at the source).
-    entry.resizeMuteUntil = Date.now() + RESIZE_ACTIVITY_MUTE_MS;
-    entry.proc.resize(cols, rows);
+    // A REAL size change opens the RESIZE WINDOW (kolu#2362) — before the
+    // SIGWINCH, so not one byte of the repaint it provokes can escape as
+    // ordinary output.
+    //
+    // The window owns both things that follow from the grid moving: this
+    // output is a repaint and therefore not WORK (the meaningful-output edge
+    // reads the window), and this output is a repaint and therefore not
+    // something a viewer should watch arrive byte-for-byte. An agent reprints
+    // its entire transcript on SIGWINCH — 0.57–3.5 MB in the sessions measured
+    // on #2362, with no synchronized-output wrapper — and a viewer receiving
+    // that byte-for-byte watches the session scroll past for seconds before
+    // landing on the end it asked for.
+    //
+    // What it does NOT do is drop everyone. A plain shell's repaint is a
+    // hundred bytes; resetting its viewers would cost each of them a snapshot,
+    // its scrollback above the bounded window, its selection and its scroll
+    // position — "always resend" in place of "always replay". So the window
+    // WITHHOLDS and decides at close, by the same budget the per-subscriber
+    // bound already uses. See {@link ResizeWindow}.
+    //
+    // ORDER MATTERS, and it is not the obvious one. `headless.resize()` now
+    // drains the mirror's queued writes SYNCHRONOUSLY before it reflows —
+    // `CoreTerminal.resize()` calls `WriteBuffer.flushSyncAttempt()` first, so
+    // a queued write cannot be parsed at a width it was not written for — and
+    // each drained chunk fires the write callback that publishes it. Those
+    // bytes were produced BEFORE this grid change: they are ordinary output,
+    // not the repaint. Draining them while the window is open withholds them,
+    // and anything withheld that is ALSO in a snapshot forces
+    // `claimWithheldOverlap` to re-sync EVERY viewer of this PTY.
+    //
+    // The drain stops early only at a chunk whose parser handler returns a
+    // promise (xtermjs/xterm.js#6327). Every handler this mirror registers —
+    // OSC 7, OSC 633 and the CSI one above — answers synchronously, so here
+    // the drain is always complete.
+    //
+    // That drain is new in the `@xterm/headless` this repo pins (kolu#2377):
+    // 6.0.0's `resize()` went straight to `_bufferService.resize()` and had no
+    // flush at all, so a chunk still queued when a resize arrived was
+    // parsed afterwards, at the NEW width. The old ordering here was resting
+    // on that — which is why it only started re-syncing on the bump.
+    //
+    // So: drain and reflow the mirror FIRST, PUBLISH the new size SECOND, open
+    // the window THIRD, and SIGWINCH the child LAST. Nothing can interleave —
+    // all four are synchronous — so not one byte of the repaint can still
+    // escape, and not one pre-resize byte is mistaken for it.
+    //
+    // The publish sits between the drain and the window because those are the
+    // two things that would make it wrong: before the drain, bytes written for
+    // the OLD grid would still follow it; after the window opens, it would be
+    // withheld.
     entry.headless.resize(cols, rows);
+    // Read back off the MIRROR, not restated from the request: a snapshot's
+    // grid is `entry.headless.cols/rows`, and xterm clamps a degenerate request
+    // to its own minimum — so restating `{ cols, rows }` here would let the two
+    // frames describe one screen with two different sizes.
+    publishResized(entry, {
+      cols: entry.headless.cols,
+      rows: entry.headless.rows,
+    });
+    openResizeWindow(entry);
+    entry.proc.resize(cols, rows);
     // resize() reflows the mirror (reflowCursorLine rewraps lines on a width
     // change), so the serialized layout changes with NO data publish to clear
     // the memo — invalidate here too, or a same-epoch attach after a resize
@@ -1643,17 +2239,26 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
       Effect.suspend(() => {
         const entry = requireEntry(id);
         return Effect.map(
-          entry.commandRunFanOut.subscribeWith(() =>
-            entry.lastCommand === undefined
-              ? undefined
-              : {
-                  command: entry.lastCommand,
-                  shellJoin: entry.lastCommandShellJoin,
-                },
-          ),
+          entry.commandRunFanOut.subscribeWith(() => entry.lastCommand),
           ({ stream, reading }): CommandRunSubscription => ({
             retained: reading,
             marks: stream,
+          }),
+        );
+      }),
+    // The current set is read in the SAME step as the registration, so the set a
+    // late subscriber starts from and the frames it then hears partition the
+    // changes exactly once.
+    subscribeProgramStatus: (id) =>
+      Effect.suspend(() => {
+        const entry = requireEntry(id);
+        return Effect.map(
+          entry.programStatusFanOut.subscribeWith(() =>
+            programStatusView(entry.programStatus),
+          ),
+          ({ stream, reading }): ProgramStatusSubscription => ({
+            current: reading,
+            frames: stream,
           }),
         );
       }),
@@ -1684,13 +2289,11 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
         }),
       ),
     subscribeActivity: () => activityFanOut.stream,
+    subscribeProgramNotifications: () => notificationFanOut.stream,
     has: (id) => entries.has(id),
     size: () => entries.size,
     getForegroundPid,
     getProcess: foregroundProcessName,
-    getLastCommand: (id) => entries.get(id)?.lastCommand,
-    getLastCommandShellJoin: (id) =>
-      entries.get(id)?.lastCommandShellJoin ?? false,
     getCwd: (id) => entries.get(id)?.cwd,
     getTitle: (id) => entries.get(id)?.title,
     getScreenState,
@@ -1716,6 +2319,7 @@ export function createPtyHost(opts: PtyHostOptions): PtyHost {
       // closed channel (a no-op), which is fine: the host is going away.
       inventoryFanOut.closeUnsafe();
       activityFanOut.closeUnsafe();
+      notificationFanOut.closeUnsafe();
     },
   };
 }

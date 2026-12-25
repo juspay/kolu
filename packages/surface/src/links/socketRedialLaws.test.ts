@@ -10,7 +10,7 @@
  *     entry, so an in-flight stream fails and the per-subscription fence
  *     ({@link fenceStream}) re-subscribes on the new wire. This is the covered
  *     channel, and the first law below pins it — including the exact shape H3's
- *     hypothesis named: the half-open watchdog's `forceReconnect` severing an
+ *     hypothesis named: the link severing an
  *     OPEN socket with code 1000 before a stream's first frame.
  *  2. **A DIAL fails before the socket opens** (`SocketOpenError` — a pre-open
  *     `error` event, the 10s open timeout, or a throwing URL thunk). With
@@ -21,127 +21,36 @@
  *     there learning nothing, for as long as the dials keep failing.
  *
  *  3. **An established socket's ping timeout fails every registered call.**
- *     Stable Effect broadcasts SocketReadError(Error("ping timeout")); it no
- *     longer swallows this as a dial failure. A fenced stream re-subscribes
+ *     Effect broadcasts SocketReadError(Error("ping timeout")); it does not
+ *     swallow this as a dial failure. A fenced stream re-subscribes
  *     once, and an unfenced unary fails before the next socket opens.
  *
  * A genuinely open wire with a stalled upstream still owes a first frame:
  * reattachingStream.ts bounds that silence separately.
- * This file is the measuring law for that module's `BETA-ASSUMPTION(4.0.0)`
+ * This file is the measuring law for that module's `BETA-ASSUMPTION(4.1.5)`
  * marker AND for `websocket.ts`'s — bump the pin, re-run this file, re-stamp.
  */
 
-import { NetAddress } from "effect/net";
-import { Effect, Exit, Layer, Schema, Scope, Stream } from "effect";
-import { RpcServer } from "effect/rpc";
-import { Socket, SocketServer } from "effect/socket";
-import { describe, expect, it, vi } from "vitest";
+import { setTimeout as breathe } from "node:timers/promises";
+import { Effect, Stream } from "effect";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fenceStream } from "../client";
-import { defineSurface } from "../define";
-import { rpcSerializationLayer } from "../frameLimit";
+import { RPC_PING_FATAL_SILENCE_MS } from "../keepAlive";
 import type { WireStatus } from "../link";
-import { implementSurface, surfaceRpcServerLayer } from "../server";
 import {
   resetSubscriptionLiveness,
   subscriptionLiveness,
 } from "../subscriptions";
+import {
+  ASK_TAG,
+  FakeWebSocket,
+  nthSocket,
+  requestsOn,
+  servedHarness,
+  surface,
+  TICKS_TAG,
+} from "./servedSocket.testlib";
 import { websocketLink } from "./websocket";
-
-const surface = defineSurface({
-  streams: { ticks: { inputSchema: Schema.Void, outputSchema: Schema.String } },
-  procedures: { probe: { ask: { output: Schema.String } } },
-});
-const TICKS_TAG = "surface/ticks/get";
-const ASK_TAG = "surface/probe/ask";
-
-/** Enough of the `WebSocket` API for `Socket.fromWebSocket`. Two sockets can be
- *  PAIRED (`peer`), which is what makes a real client↔server round trip possible
- *  without a server process — law 3's post-fix arm has to prove that a re-drive
- *  renders CURRENT truth, which needs something that answers. The unpaired shape
- *  is still what laws 1 and 2 use: they are about which failures reach a
- *  registered entry, and a response would only add nondeterminism. */
-class FakeWebSocket extends EventTarget {
-  readyState = 0; // CONNECTING
-  readonly sent: (string | Uint8Array)[] = [];
-  /** When set, everything this socket sends arrives as a `message` on the peer. */
-  peer?: FakeWebSocket;
-  /** Frames that arrived before anything was listening for `message`. The two
-   *  sides are not in the same tick — the RPC server attaches its listener inside
-   *  an Effect run, while a client sends the moment its socket opens — so a
-   *  buffer is the difference between a test about re-dialing and a test about
-   *  scheduling luck. (`@kolu/surface-app`'s `bufferedSocketView` exists for the
-   *  same reason on the real serving path.) */
-  private buffered: (string | Uint8Array)[] = [];
-  private listening = false;
-  constructor(readonly url: string) {
-    super();
-  }
-  override addEventListener(
-    type: string,
-    listener: EventListenerOrEventListenerObject | null,
-    options?: boolean | AddEventListenerOptions,
-  ): void {
-    super.addEventListener(type, listener, options);
-    if (type !== "message" || this.listening) return;
-    this.listening = true;
-    const queued = this.buffered;
-    this.buffered = [];
-    // A microtask, so the flush never re-enters the caller's own registration.
-    queueMicrotask(() => {
-      for (const data of queued) this.deliver(data);
-    });
-  }
-  send(data: string | Uint8Array): void {
-    this.sent.push(data);
-    const peer = this.peer;
-    // A microtask, not a synchronous hand-off: a real socket never re-enters its
-    // sender, and the RPC protocol's own fibers must get a turn between frames.
-    if (peer !== undefined) queueMicrotask(() => peer.receive(data));
-  }
-  receive(data: string | Uint8Array): void {
-    if (this.readyState !== 1) return;
-    if (!this.listening) {
-      this.buffered.push(data);
-      return;
-    }
-    this.deliver(data);
-  }
-  private deliver(data: string | Uint8Array): void {
-    if (this.readyState !== 1) return;
-    const event = new Event("message") as Event & {
-      data: string | Uint8Array;
-    };
-    event.data = data;
-    this.dispatchEvent(event);
-  }
-  open(): void {
-    if (this.readyState === 3) return;
-    this.readyState = 1;
-    this.dispatchEvent(new Event("open"));
-  }
-  // 1000 is `websocketLink`'s FORCE_RECONNECT_CLOSE_CODE — an ORDINARY closure,
-  // on purpose: the watchdog is recovering the link, so the schedule must re-dial.
-  close(code = 1000, reason = ""): void {
-    if (this.readyState === 3) return;
-    this.readyState = 3;
-    const event = new Event("close") as Event & {
-      code: number;
-      reason: string;
-    };
-    event.code = code;
-    event.reason = reason;
-    this.dispatchEvent(event);
-    // A close is a fact about the CONNECTION, so it reaches the far end too.
-    this.peer?.close(code, reason);
-  }
-}
-
-/** How many SUBSCRIBE requests for `TICKS_TAG` this socket carried. `sent` also
- *  carries the protocol's own pings, which is exactly why "one re-drive, not two"
- *  cannot be asserted on a raw length. */
-function requestsOn(ws: FakeWebSocket, tag: string): number {
-  return ws.sent.filter((frame) => String(frame).includes(tag)).length;
-}
 
 function harness(opts?: {
   /** Start with EVERY url-thunk evaluation throwing — each dial then fails
@@ -172,146 +81,6 @@ function harness(opts?: {
     attempts: () => attempts,
     setDialFails: (v: boolean) => {
       dialsFail = v;
-    },
-  };
-}
-
-/** The `SocketServer` Effect's server-side socket protocol wants, whose whole
- *  population is ONE already-open socket — the in-test twin of
- *  `@kolu/surface-app`'s `oneConnectionSocketServer`. */
-function oneConnectionSocketServer(
-  ws: FakeWebSocket,
-): Layer.Layer<SocketServer.SocketServer> {
-  return Layer.effect(SocketServer.SocketServer)(
-    Effect.map(
-      Socket.fromWebSocket(
-        Effect.acquireRelease(
-          Effect.succeed(ws as unknown as WebSocket),
-          (socket) =>
-            Effect.sync(() => {
-              if (socket.readyState <= 1) socket.close();
-            }),
-        ),
-      ),
-      (accepted) =>
-        SocketServer.SocketServer.of({
-          address: NetAddress.inetAddressUnsafe(NetAddress.ipv4Loopback, 0),
-          run: (handler) =>
-            Effect.flatMap(
-              handler(accepted),
-              () => Effect.never,
-            ) as unknown as Effect.Effect<
-              never,
-              SocketServer.SocketServerError,
-              never
-            >,
-        }),
-    ),
-  );
-}
-
-/** The dial runs on the protocol's own fiber. */
-async function nthSocket(
-  dialled: FakeWebSocket[],
-  n: number,
-  timeout = 5_000,
-): Promise<FakeWebSocket> {
-  await expect
-    .poll(() => dialled.length, { timeout })
-    .toBeGreaterThanOrEqual(n);
-  const ws = dialled[n - 1];
-  if (ws === undefined) throw new Error(`no socket #${n}`);
-  return ws;
-}
-
-/** A `websocketLink` whose every dial lands on a REAL served surface: each dialled
- *  socket is paired with a server-side twin running its own `RpcServer` over ONE
- *  shared, mutable server state.
- *
- *  Sharing the state across connections is the point (the reviewer's post-script):
- *  a re-drive must render the CURRENT truth off a fresh subscribe, with no
- *  session-side action at all — exactly what a hard reload of the stuck tab did
- *  in the field. */
-function servedHarness() {
-  /** The one fact the served surface publishes; the incident's `connecting` →
-   *  `connected` in miniature. Every write is timestamped so the test can prove
-   *  nothing server-side happened after the wire came back. */
-  let state = "provisioning";
-  const serverWrites: { at: number; value: string }[] = [];
-
-  const runtime = implementSurface(surface, {
-    streams: {
-      // Snapshot-then-nothing: the whole claim is that a FRESH subscribe renders
-      // current truth, so the snapshot IS the payload under test.
-      ticks: {
-        source: () =>
-          Stream.suspend(() => Stream.concat(Stream.make(state), Stream.never)),
-      },
-    },
-    procedures: { probe: { ask: () => Effect.succeed(state) } },
-  });
-
-  const dialled: FakeWebSocket[] = [];
-  const servers: FakeWebSocket[] = [];
-  const scopes: Scope.Closeable[] = [];
-
-  const link = websocketLink({
-    group: surface.group,
-    url: () => "ws://localhost/rpc",
-    isTerminalClose: () => false,
-    connect: (url) => {
-      const client = new FakeWebSocket(url);
-      const server = new FakeWebSocket(url);
-      client.peer = server;
-      server.peer = client;
-      // The server side is ALREADY accepted, so `fromWebSocket`'s open-wait
-      // short-circuits; the CLIENT side stays CONNECTING until the test opens it.
-      server.readyState = 1;
-      dialled.push(client);
-      servers.push(server);
-      const scope = Scope.makeUnsafe();
-      scopes.push(scope);
-      void Effect.runPromise(
-        Scope.provide(
-          Layer.build(
-            surfaceRpcServerLayer(runtime.group, runtime.handlers).pipe(
-              Layer.provide(RpcServer.layerProtocolSocketServer),
-              Layer.provide(rpcSerializationLayer),
-              Layer.provide(oneConnectionSocketServer(server)),
-            ),
-          ),
-          scope,
-        ),
-      );
-      return client as unknown as WebSocket;
-    },
-  });
-
-  return {
-    link,
-    dialled,
-    /** Sever the wire SILENTLY — no close frame in either direction, which is
-     *  what a laptop lid or a wifi roam actually does. The socket stays `open` at
-     *  both ends and only the RPC pinger will ever notice. */
-    cut: (n: number) => {
-      const client = dialled[n - 1];
-      const server = servers[n - 1];
-      if (client === undefined || server === undefined) {
-        throw new Error(`no socket #${n} to cut`);
-      }
-      client.peer = undefined;
-      server.peer = undefined;
-    },
-    setState: (value: string) => {
-      state = value;
-      serverWrites.push({ at: Date.now(), value });
-    },
-    serverWrites: () => serverWrites,
-    dispose: async () => {
-      await runtime.close();
-      for (const scope of scopes) {
-        await Effect.runPromise(Scope.close(scope, Exit.void));
-      }
     },
   };
 }
@@ -367,7 +136,7 @@ describe("re-dial law 1 — a CLOSE fails registered entries, so the fence re-dr
 });
 
 describe("re-dial law 2 — a pre-open DIAL FAILURE is swallowed, so a registered stream learns nothing", () => {
-  it("BETA-ASSUMPTION(4.0.0): repeated SocketOpenError re-dials never fail an in-flight stream", async () => {
+  it("BETA-ASSUMPTION(4.1.5): repeated SocketOpenError re-dials never fail an in-flight stream", async () => {
     // `retryTransientErrors: true` (websocketLink) makes RpcClient's `tapCause`
     // return early for a `SocketOpenError` WITHOUT broadcasting
     // `ClientProtocolError` — and that broadcast is the only thing that fails
@@ -423,7 +192,7 @@ describe("re-dial law 2 — a pre-open DIAL FAILURE is swallowed, so a registere
     await link.dispose();
   });
 
-  it("BETA-ASSUMPTION(4.0.0): every swallowed attempt still publishes a connecting → closed pair", async () => {
+  it("BETA-ASSUMPTION(4.1.5): every swallowed attempt still publishes a connecting → closed pair", async () => {
     // The OBSERVABILITY the fix rests on. `Effect.ensuring(hooks.onDisconnect)`
     // wraps the whole attempt in `RpcClient.makeProtocolSocket`, OUTSIDE the
     // `tapCause` that swallows a `SocketOpenError` — so an attempt whose failure
@@ -459,17 +228,49 @@ describe("re-dial law 2 — a pre-open DIAL FAILURE is swallowed, so a registere
 /**
  * Law 3 — established-socket heartbeat failures are broadcast by Effect.
  * The retry fence opens exactly one replacement subscription; unaries fail
- * without waiting for a new socket. These drives use the real ping cadence.
+ * without waiting for a new socket.
+ *
+ * The two drives that wait for the pinger's death run on a VIRTUAL clock (only
+ * `setTimeout` and `Date` are faked, as in `stdioPingStall.test.ts`): the
+ * backstop is a minute, so real time is out, and the pinger under test is
+ * still Effect's own with the numbers `websocketLink` passes.
  */
-describe("re-dial law 3 — heartbeat failure and one re-subscription", () => {
-  /** How long to allow for the protocol to notice a socket that died silently:
-   *  the pinger writes a ping every 5s and opens its timeout latch on the next
-   *  tick that got no pong, so ~10s. These fixtures exercise the real timeout. */
-  const PING_TIMEOUT_WINDOW_MS = 25_000;
+describe("re-dial law 3 — heartbeat failure and one re-subscription (virtual clock)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({
+      toFake: [
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        "Date",
+      ],
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
-  it("THE FIELD SHAPE: a silently-dead socket's parked subscription re-drives on the next open, with no server-side action", {
-    timeout: 90_000,
-  }, async () => {
+  /** Walk the virtual clock in 100ms steps, with a real breath between them,
+   *  until `holds()` — failing loudly past `budgetMs` of virtual time. The
+   *  budget for a heartbeat death is the backstop itself plus slack for the
+   *  re-dial backoff. */
+  async function virtually(
+    holds: () => boolean,
+    budgetMs: number,
+    what: string,
+  ): Promise<void> {
+    for (let walked = 0; !holds(); walked += 100) {
+      if (walked > budgetMs) {
+        throw new Error(`${what} did not hold within ${budgetMs}ms (virtual)`);
+      }
+      await vi.advanceTimersByTimeAsync(100);
+      await breathe(1);
+    }
+  }
+  const DEATH_BUDGET_MS = RPC_PING_FATAL_SILENCE_MS + 5_000;
+
+  it("THE FIELD SHAPE: a silently-dead socket's parked subscription re-drives on the next open, with no server-side action", async () => {
     const h = servedHarness();
     const link = await h.link;
     const first = await nthSocket(h.dialled, 1);
@@ -513,9 +314,15 @@ describe("re-dial law 3 — heartbeat failure and one re-subscription", () => {
     // comes back — see the assertion at the end.
     h.setState("connected");
 
-    // The pinger broadcasts SocketReadError, failing the subscription before
-    // the schedule re-dials. The fence queues its replacement on the new wire.
-    const second = await nthSocket(h.dialled, 2, PING_TIMEOUT_WINDOW_MS);
+    // The pinger broadcasts SocketReadError at the backstop, failing the
+    // subscription before the schedule re-dials. The fence queues its
+    // replacement on the new wire.
+    await virtually(
+      () => h.dialled.length >= 2,
+      DEATH_BUDGET_MS,
+      "the re-dial after the heartbeat death",
+    );
+    const second = await nthSocket(h.dialled, 2);
     const secondOpenedAt = Date.now();
     second.open();
     await expect
@@ -524,9 +331,12 @@ describe("re-dial law 3 — heartbeat failure and one re-subscription", () => {
 
     // The whole claim: exactly ONE re-subscribe lands on the new socket, and it
     // renders the state the server has held all along.
-    await expect
-      .poll(() => items, { timeout: 10_000 })
-      .toEqual(["provisioning", "connected"]);
+    await virtually(
+      () => items.length >= 2,
+      10_000,
+      "the re-subscribe's first frame",
+    );
+    expect(items).toEqual(["provisioning", "connected"]);
     expect(requestsOn(second, TICKS_TAG)).toBe(1);
     expect(onRetry).toHaveBeenCalledTimes(1);
     expect(failures).toEqual([]); // retried, never surfaced
@@ -559,6 +369,65 @@ describe("re-dial law 3 — heartbeat failure and one re-subscription", () => {
     await h.dispose();
   });
 
+  it("an in-flight UNARY fails on heartbeat silence before the next open", async () => {
+    // A reconnect orphans every in-flight unary BY CONSTRUCTION: the answer can
+    // only travel the socket the request went out on, and nothing re-sends it.
+    // Un-failed, the call's promise never settles — a `runAction` that never
+    // reports, a `catch` arm that never runs, a spinner with no end.
+    const h = harness();
+    const link = await h.link;
+    const first = await nthSocket(h.dialled, 1);
+    first.open();
+    await expect
+      .poll(() => link.wire.status(), { timeout: 5_000 })
+      .toBe("open");
+
+    let settled: { ok: boolean; value: unknown } | undefined;
+    const call = Effect.runPromise(
+      link.dispatch.unary(ASK_TAG, undefined),
+    ).then(
+      (value) => {
+        settled = { ok: true, value };
+      },
+      (error) => {
+        settled = { ok: false, value: error };
+      },
+    );
+
+    // The request is on socket #1. Nothing will ever answer it: this socket has
+    // no peer, so the pinger hears no frame either.
+    await expect
+      .poll(() => requestsOn(first, ASK_TAG), { timeout: 5_000 })
+      .toBe(1);
+    expect(settled).toBe(undefined);
+
+    // The protocol fails the call BEFORE the next socket opens.
+    await virtually(
+      () => h.dialled.length >= 2,
+      DEATH_BUDGET_MS,
+      "the re-dial after the heartbeat death",
+    );
+    const second = await nthSocket(h.dialled, 2);
+    await virtually(() => settled !== undefined, 5_000, "the unary settling");
+    expect(settled?.ok).toBe(false);
+    const error = settled?.value as {
+      _tag: string;
+      reason: { _tag: string; cause: Error };
+    };
+    expect(error._tag).toBe("RpcClientError");
+    expect(error.reason._tag).toBe("SocketReadError");
+    expect(error.reason.cause.message).toBe("ping timeout");
+    expect(requestsOn(second, ASK_TAG)).toBe(0);
+    second.open();
+
+    await call;
+    await link.dispose();
+  });
+});
+
+/** Law 3, continued — the fence's coalescing, which needs no heartbeat death
+ *  and so runs in real time. */
+describe("re-dial law 3 — one re-subscription per cycle", () => {
   it("law 1 still coalesces to ONE re-drive: a force-cycle does not double-subscribe", async () => {
     // A force-cycle and a protocol failure share one fence: count the
     // replacement request to prove they do not double-subscribe.
@@ -631,58 +500,6 @@ describe("re-dial law 3 — heartbeat failure and one re-subscription", () => {
     expect(fiber.pollUnsafe()).toBe(undefined);
 
     fiber.interruptUnsafe();
-    await link.dispose();
-  });
-
-  it("an in-flight UNARY fails on heartbeat silence before the next open", {
-    timeout: 90_000,
-  }, async () => {
-    // A reconnect orphans every in-flight unary BY CONSTRUCTION: the answer can
-    // only travel the socket the request went out on, and nothing re-sends it.
-    // Un-failed, the call's promise never settles — a `runAction` that never
-    // reports, a `catch` arm that never runs, a spinner with no end.
-    const h = harness();
-    const link = await h.link;
-    const first = await nthSocket(h.dialled, 1);
-    first.open();
-    await expect
-      .poll(() => link.wire.status(), { timeout: 5_000 })
-      .toBe("open");
-
-    let settled: { ok: boolean; value: unknown } | undefined;
-    const call = Effect.runPromise(
-      link.dispatch.unary(ASK_TAG, undefined),
-    ).then(
-      (value) => {
-        settled = { ok: true, value };
-      },
-      (error) => {
-        settled = { ok: false, value: error };
-      },
-    );
-
-    // The request is on socket #1. Nothing will ever answer it: this socket has
-    // no peer, so the pinger gets no pong either.
-    await expect
-      .poll(() => requestsOn(first, ASK_TAG), { timeout: 5_000 })
-      .toBe(1);
-    expect(settled).toBe(undefined);
-
-    // The stable protocol fails the call BEFORE the next socket opens.
-    const second = await nthSocket(h.dialled, 2, PING_TIMEOUT_WINDOW_MS);
-    await expect.poll(() => settled, { timeout: 5_000 }).toBeDefined();
-    expect(settled?.ok).toBe(false);
-    const error = settled?.value as {
-      _tag: string;
-      reason: { _tag: string; cause: Error };
-    };
-    expect(error._tag).toBe("RpcClientError");
-    expect(error.reason._tag).toBe("SocketReadError");
-    expect(error.reason.cause.message).toBe("ping timeout");
-    expect(requestsOn(second, ASK_TAG)).toBe(0);
-    second.open();
-
-    await call;
     await link.dispose();
   });
 });

@@ -474,6 +474,34 @@
   margin-bottom: 0.3em;
 }
 
+/* ── Mermaid diagrams ────────────────────────────────────────── */
+/* A drawn ` ```mermaid ` block is a `<figure data-md-diagram>` holding two
+ * images, one per theme (see sanitize.ts). Like the Shiki colour swap above,
+ * the light image shows by default and the dark one under `.dark`, so a theme
+ * switch never re-renders. Each image carries its natural size: it scales
+ * down to the column and is never upscaled. */
+.kolu-md figure[data-md-diagram] img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+  border-radius: 0;
+}
+.kolu-md figure[data-md-diagram] img[data-md-scheme="dark"],
+.dark .kolu-md figure[data-md-diagram] img[data-md-scheme="light"] {
+  display: none;
+}
+.dark .kolu-md figure[data-md-diagram] img[data-md-scheme="dark"] {
+  display: block;
+}
+/* Why a finished mermaid block could not be drawn, under its source. */
+.kolu-md [data-md-diagram-error] {
+  margin-top: calc(var(--md-gap) * -0.5);
+  font-size: 0.85em;
+  color: color-mix(in oklch, var(--color-danger, #dc2626) 70%, currentColor);
+  white-space: pre-wrap;
+}
+
 /* ── GFM footnotes (marked-footnote) ─────────────────────────── */
 /* The reference superscript links down to a "Footnotes" section at the end.
  * marked-footnote's `class="sr-only"` on the section heading is stripped by
@@ -573,6 +601,15 @@
   padding: 0.5em 0.65em;
   border-radius: 6px;
 }
+.kolu-md[data-md-variant="compact"] :is(th, td) {
+  padding: 0.25em 0.6em;
+}
+/* A header the delimiter row left unaligned starts its column, over its
+ * cells, rather than centring: in a chat-width table that scrolls, a centred
+ * header over a wide column sits out of view. */
+.kolu-md[data-md-variant="compact"] th:not([align]) {
+  text-align: start;
+}
 
 /* ── Inline variant (single-line annotation slots) ───────────── */
 .kolu-md[data-md-variant="inline"] {
@@ -587,4 +624,28 @@
   padding: 0.1em 0.3em;
   background: color-mix(in oklch, currentColor 12%, transparent);
   border-radius: 3px;
+}
+/* Inline code the host can act on (`inlineCode`): a real button around the
+ * same code, so it reads as the code it is, coloured and underlined as a link
+ * — and filled while it is the one the host has open (`aria-current`). */
+.kolu-md button[data-md-code-action] {
+  all: unset;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.kolu-md button[data-md-code-action] > code {
+  color: var(--md-link);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklch, var(--md-link) 45%, transparent);
+  text-underline-offset: 2px;
+}
+.kolu-md button[data-md-code-action]:hover > code {
+  text-decoration-color: var(--md-link);
+}
+.kolu-md button[data-md-code-action]:focus-visible {
+  outline: 2px solid var(--md-link);
+  outline-offset: 1px;
+}
+.kolu-md button[data-md-code-action][aria-current="true"] > code {
+  background: color-mix(in oklch, var(--md-link) 18%, transparent);
 }

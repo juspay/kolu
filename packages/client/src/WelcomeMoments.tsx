@@ -22,12 +22,13 @@ import { LOCAL_HOST } from "kolu-common/hostKey";
 import { useSurfaceApp } from "@kolu/surface-app/solid";
 import {
   type Component,
+  createEffect,
   createMemo,
   createSignal,
   For,
-  type JSX,
   Show,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { makeEventListener } from "@solid-primitives/event-listener";
 import AgentsChooser from "./agents/AgentsChooser";
 import {
@@ -37,7 +38,7 @@ import {
   agentProfilesNow,
   hostAgentStatusOf,
 } from "./agents/useAgentDistro";
-import { useHostMembers } from "./host/useHostMembers";
+import { hostKeys } from "./wire";
 import { ACTIONS, advertisedNewTerminalKey } from "./input/actions";
 import { formatKeybind } from "./input/keyboard";
 import { shortcutsHelp } from "./ShortcutsHelp";
@@ -152,27 +153,31 @@ const MomentShell: Component<{
 /** The agents choice: the same `AgentsChooser` as Settings → Agents, laid out
  *  as a welcome row with agent-distro's logo — the profile list (always empty
  *  to start with, the agents as they ship) opening with a one-click
- *  "+ Juspay" row, "Turn on" to take it, and "Not now" to go on with plain
- *  terminals.
+ *  "+ Juspay" row, "Done" to take it, and "Not now" to ask again later.
  *
- *  Nothing is written until "Turn on": the list is held by the step, and "Not
+ *  The agents themselves are ON by default (never chosen folds to them as
+ *  agent-distro ships them), so this step does not turn anything on: it offers
+ *  a profile on top of them, and "Done" records the default when no profile is
+ *  picked. It says "Turn on" only when someone switched the agents off, which
+ *  is the other way the row comes back.
+ *
+ *  Nothing is written until "Done": the list is held by the step, and "Not
  *  now" must leave the preference UNchosen — it hides the row for this session
- *  and the card asks again next time. The row stays at the top while agents
- *  are off (nothing chosen, or switched off). Only while NOTHING is chosen does
- *  "Turn on" take focus on mount, so **Enter** turns agents on. Someone who
+ *  and the card asks again next time. Only while NOTHING is chosen does
+ *  "Done" take focus on mount, so **Enter** answers the step. Someone who
  *  switched agents off sees the row at every empty canvas, but an Enter out of
  *  habit must not switch them back on, so nothing is focused then. ⌘⏎ still
  *  creates a terminal from anywhere.
  *
- *  **Enter belongs to the STEP**, not to "Turn on": whatever in the step has
- *  the focus, Enter turns agents on — except on a control of its own (a
+ *  **Enter belongs to the STEP**, not to "Done": whatever in the step has
+ *  the focus, Enter answers it — except on a control of its own (a
  *  button, the add field, the list's arrows), which keeps its Enter. Editing
  *  the list can take the focused control away ("+ Juspay" goes once it is
  *  added, a removed row's ✕ with its row), and
  *  focus then falls to the page, so while nothing is chosen an Enter there is
  *  the step's too — the same rule as the mount focus above — claimed by the
  *  one copy of the step that had the focus last, never by every copy
- *  mounted. The ⏎ on "Turn on" is painted only while that holds. */
+ *  mounted. The ⏎ on "Done" is painted only while that holds. */
 const ChooseAgentsMoment: Component<{ onNotNow: () => void }> = (props) => (
   <AgentsChooser deferred>
     {(parts) => {
@@ -196,10 +201,10 @@ const ChooseAgentsMoment: Component<{ onNotNow: () => void }> = (props) => (
         )
           setOwned(false);
       });
-      /** An Enter on the page itself turns agents on: only while nothing is
+      /** An Enter on the page itself answers the step: only while nothing is
        *  chosen (an Enter out of habit never re-enables agents someone
        *  switched off), only for the copy that had the focus, and only while
-       *  that copy can be seen. The ⏎ on "Turn on" is painted exactly then. */
+       *  that copy can be seen. The ⏎ on "Done" is painted exactly then. */
       const pageEnterArmed = () =>
         owned() &&
         step?.checkVisibility() === true &&
@@ -211,7 +216,7 @@ const ChooseAgentsMoment: Component<{ onNotNow: () => void }> = (props) => (
           e.ctrlKey ||
           e.altKey ||
           e.shiftKey ||
-          !parts.canTurnOn()
+          !parts.canAccept()
         )
           return;
         const target = e.target;
@@ -224,8 +229,23 @@ const ChooseAgentsMoment: Component<{ onNotNow: () => void }> = (props) => (
         )
           return;
         e.preventDefault();
-        parts.turnOn();
+        parts.accept();
       });
+      // "Done" takes the focus as it mounts, while nothing is chosen. The
+      // element arrives through a signal and the focus is moved from an effect:
+      // a `ref` callback is no scope to read reactive state in, and "is
+      // anything chosen" is reactive state. Once per ELEMENT, as the ref was —
+      // a choice made and undone while the row stays up never re-steals focus.
+      const [acceptEl, setAcceptEl] = createSignal<HTMLButtonElement>();
+      let focusedEl: HTMLButtonElement | undefined;
+      createEffect(
+        () => (agentsChosen(agentDistroStored()) ? undefined : acceptEl()),
+        (el) => {
+          if (!el || el === focusedEl) return;
+          focusedEl = el;
+          el.focus();
+        },
+      );
       return (
         <MomentShell
           testId="welcome-moment-choose-agents"
@@ -236,18 +256,15 @@ const ChooseAgentsMoment: Component<{ onNotNow: () => void }> = (props) => (
             <div ref={step}>
               {parts.profiles}
               <div class="mt-2.5 flex items-center gap-3.5">
-                <Show when={parts.canTurnOn()}>
+                <Show when={parts.canAccept()}>
                   <button
-                    ref={(el) => {
-                      if (!agentsChosen(agentDistroStored()))
-                        queueMicrotask(() => el.focus());
-                    }}
+                    ref={setAcceptEl}
                     type="button"
-                    data-testid="welcome-agents-turn-on"
+                    data-testid="welcome-agents-accept"
                     class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-surface-1 transition-all hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 focus-visible:ring-offset-1"
-                    onClick={() => parts.turnOn()}
+                    onClick={() => parts.accept()}
                   >
-                    Turn on
+                    {agentDistroSetting().enabled ? "Done" : "Turn on"}
                     {/* Painted only while the page's Enter does it. */}
                     <Show when={pageEnterArmed()}>
                       <Kbd>⏎</Kbd>
@@ -260,7 +277,7 @@ const ChooseAgentsMoment: Component<{ onNotNow: () => void }> = (props) => (
                   class="cursor-pointer text-xs text-fg-3 hover:text-fg-2 hover:underline"
                   onClick={() => props.onNotNow()}
                 >
-                  Not now — plain terminals, ask again later
+                  Not now — ask again later
                 </button>
               </div>
             </div>
@@ -335,7 +352,6 @@ const WelcomeMoments: Component<{
   onBeforeOpenPalette?: () => void;
 }> = (props) => {
   const app = useSurfaceApp();
-  const hosts = useHostMembers();
   const actions = useActionContext();
   const commandPalette = useCommandPalette();
   // Auto-detected, per-browser install steps — used when no one-click prompt is
@@ -387,7 +403,7 @@ const WelcomeMoments: Component<{
       chooseAgentsDismissed: agentsStepDismissed(),
       pinDone: pinState() === "installed",
       reachDone: location.protocol === "https:",
-      hostsDone: hosts().length > 1,
+      hostsDone: hostKeys().length > 1,
     }),
   );
 

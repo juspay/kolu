@@ -10,31 +10,34 @@
  *  at, and prefixes the split's own name when the shown pane is a split.
  *
  *  Pure presenter — no shell positioning, no resize handle. The desktop
- *  host wraps this in a `@corvu/resizable` `Resizable` (in `App.tsx`)
+ *  host wraps this in a `@corvu-next/resizable` `Resizable` (in `App.tsx`)
  *  for the horizontal split + drag-to-resize; the mobile host wraps
- *  this in a `@corvu/drawer` (`RightPanelDrawer.tsx`). Both hosts thread
+ *  this in a `@corvu-next/drawer` (`RightPanelDrawer.tsx`). Both hosts thread
  *  the same `visible` accessor — desktop reads `collapsed()`, mobile
  *  reads `drawerOpen()` — so `inert` (and the `data-collapsed` marker)
  *  reflect actual visibility on both surfaces. `data-collapsed` is emitted
  *  when `!visible` so e2e selectors can assert collapse state without
  *  inspecting widths. */
 
-import { PanelShown } from "./panelShown";
+import { RetainedHost } from "@kolu/solid-retained";
+import { Shown } from "../ui/shown";
 
 import type {
   RightPanelTabKind,
   TerminalMetadata,
 } from "@kolu/padi-client/surface";
 import type { TerminalId } from "kolu-common/surface";
-import { type Component, For, Show } from "solid-js";
+import { type Component, createEffect, createMemo, For, Show } from "solid-js";
 import { match } from "ts-pattern";
 import { dockRowLabel } from "../canvas/dock/dockRowData";
 import { CHROME_ICON_BUTTON_CLASS } from "../ui/chromeSpacing";
 import { ChevronRightIcon } from "../ui/Icons";
 import { ACTIVE_TERMINAL_ACCENT } from "./activeTerminalAccent";
-import CodeTab from "./CodeTab";
+import CodeTab from "../code-view/CodeTab";
+import { rightPanelCodeQueries, rightPanelCodeSubject } from "./hostCodeTab";
 import MetadataInspector from "./MetadataInspector";
-import { paneDirectory } from "./paneDirectory";
+import { rightPanelCodeDoor } from "./openInCodeTab";
+import { paneDirectory, samePaneDirectory } from "./paneDirectory";
 import { useRightPanel } from "./useRightPanel";
 
 /** Ordered tab kinds shown in the tab bar. Adding a new kind to the
@@ -88,7 +91,41 @@ const RightPanel: Component<{
    *  — `~`-shortened by the ONE shortener, so the root keeps the emphasis and
    *  everything below it dims. The split itself lives in `paneDirectory`, with
    *  its own test. */
-  const directory = () => paneDirectory(props.meta);
+  // Memoised on the line's own equality: the fold re-reads the whole metadata
+  // proxy, so any leaf tick re-minted an equal record and re-published the
+  // header's `<Show>`.
+  const directory = createMemo(() => paneDirectory(props.meta), {
+    equals: samePaneDirectory,
+  });
+
+  /** The Code view's door: the panel's front door, opening in the pane the
+   *  view shows. */
+  const codeDoor = rightPanelCodeDoor(() => rightPanelCodeSubject().terminalId);
+
+  // Keep the shown pane's back/forward history in step with its root. History
+  // records repo-relative `{ mode, path }` locations with no repo identity of
+  // their own, so a stack captured in repo A must not be replayed against repo
+  // B after a `cd`; `syncRepo` drops a pane's stack when THAT pane's root moves
+  // (keyed per terminal, so a repo change made while the pane was unfocused is
+  // caught when it is next shown, and a plain pane switch resets nothing).
+  //
+  // The pane and its root come from ONE value — the Code view's subject, read
+  // off the store's (id, record) bundle — so a focus move can never pair the
+  // new pane with the previous pane's root and wipe the new pane's history.
+  // While git is still unresolved there is no root to record: recording "no
+  // repo" then would make the first real answer look like a repo change and
+  // drop a restored stack.
+  createEffect(
+    () => {
+      const { terminalId, git } = rightPanelCodeSubject();
+      if (terminalId === null || git.kind === "unresolved") return null;
+      return { terminalId, root: git.kind === "repo" ? git.root : null };
+    },
+    (subject) => {
+      if (subject === null) return;
+      rightPanel.syncRepo(subject.terminalId, subject.root);
+    },
+  );
 
   return (
     <div
@@ -111,17 +148,21 @@ const RightPanel: Component<{
       <div class="flex items-center h-8 shrink-0 bg-surface-1 border-b border-edge">
         <For each={TAB_KINDS}>
           {(kind) => {
-            const isActive = () => rightPanel.activeTab().kind === kind;
+            // One value: three bindings of the button read it.
+            const isActive = createMemo(
+              () => rightPanel.activeTab().kind === kind,
+            );
             return (
               <button
                 type="button"
                 data-testid={`right-panel-tab-${kind}`}
                 data-active={isActive() ? "" : undefined}
-                class={`h-full px-3 text-xs cursor-pointer transition-colors ${
+                class={[
+                  "h-full px-3 text-xs cursor-pointer transition-colors",
                   isActive()
                     ? "font-medium text-fg-2 bg-surface-0 border-b-2"
-                    : "text-fg-3/50 hover:text-fg-2 hover:bg-surface-0/50 border-b-2 border-transparent"
-                }`}
+                    : "text-fg-3/50 hover:text-fg-2 hover:bg-surface-0/50 border-b-2 border-transparent",
+                ]}
                 style={{
                   "border-bottom-color": isActive()
                     ? ACTIVE_TERMINAL_ACCENT
@@ -182,7 +223,8 @@ const RightPanel: Component<{
           </div>
         )}
       </Show>
-      {/* Both tabs are always rendered; the inactive one is display:none.
+      {/* Both tabs are always rendered; the inactive one is hidden
+       *  (`RetainedHost`, stacked under the active one).
        *  Mounting both keeps each tab's local state (CodeTab's selected file,
        *  Pierre's tree expansion, scroll position) alive across tab switches
        *  — wrapping a single `match(...).exhaustive()` over `activeTab()`
@@ -194,19 +236,19 @@ const RightPanel: Component<{
       <div class="relative flex-1 min-h-0 overflow-hidden">
         <For each={TAB_KINDS}>
           {(kind) => {
-            const isActive = () => rightPanel.activeTab().kind === kind;
+            const isActive = createMemo(
+              () => rightPanel.activeTab().kind === kind,
+            );
+            // Whether anybody is looking at this tab, as ONE value: every
+            // consumer of work under it asks this (`ui/shown.ts`), and each
+            // would otherwise read the panel's visibility and the active tab
+            // for itself.
+            const shown = createMemo(() => props.visible && isActive(), {
+              name: "rightPanel.shown",
+            });
             return (
-              <div
-                class="h-full w-full"
-                style={{
-                  position: isActive() ? "relative" : "absolute",
-                  inset: "0",
-                  "content-visibility": isActive() ? "visible" : "hidden",
-                }}
-                inert={!isActive()}
-                aria-hidden={!isActive()}
-              >
-                <PanelShown.Provider value={() => props.visible && isActive()}>
+              <RetainedHost shown={isActive()} stacked class="h-full w-full">
+                <Shown value={shown}>
                   {match(kind)
                     .with("inspector", () => (
                       <MetadataInspector
@@ -219,13 +261,16 @@ const RightPanel: Component<{
                     ))
                     .with("code", () => (
                       <CodeTab
-                        terminalId={props.terminalId}
-                        meta={props.meta}
+                        subject={rightPanelCodeSubject()}
+                        state={rightPanel.code}
+                        queries={rightPanelCodeQueries}
+                        door={codeDoor}
+                        arrangement="stacked"
                       />
                     ))
                     .exhaustive()}
-                </PanelShown.Provider>
-              </div>
+                </Shown>
+              </RetainedHost>
             );
           }}
         </For>

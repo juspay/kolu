@@ -14,12 +14,14 @@
  */
 
 import { inMemoryChannel } from "@kolu/surface/server";
+import type { ProgramStatusRecord } from "@kolu/terminal-protocol";
 import type {
   TerminalGrid,
   TerminalId,
   TerminalPorts,
 } from "@kolu/terminal-vocab/schema";
 import type { ForegroundSample } from "kaval";
+
 import type { ProcessSnapshot } from "kolu-io/types";
 import pino from "pino";
 import { afterEach, expect, it, vi } from "vitest";
@@ -65,21 +67,20 @@ function flush(): Promise<void> {
 }
 
 /** One terminal's engine state, shared by both sensors below exactly as
- *  `startSensors` shares it across all seven registered adapters. */
+ *  `startSensors` shares it across every registered adapter. */
 const sharedState = freshAgentEngineState();
 
 function startOmpSensor() {
   const signals = {
     cwd: inMemoryChannel<string>(),
     title: inMemoryChannel<string>(),
-    commandRun: inMemoryChannel<{
-      command: string;
-      replayed: boolean;
-      shellJoin: boolean;
-    }>(),
+    commandRun: inMemoryChannel<string>(),
+    programStatus: inMemoryChannel<readonly ProgramStatusRecord[]>(),
     foreground: inMemoryChannel<ForegroundSample>(),
     ports: inMemoryChannel<TerminalPorts>(),
     grid: inMemoryChannel<TerminalGrid>(),
+    screenSettled: inMemoryChannel<void>(),
+    submitted: inMemoryChannel<void>(),
   };
   // Two sensors over ONE engine state — the production arrangement, where every
   // registered adapter shares the terminal's `AgentEngineState`. Both are the
@@ -93,10 +94,10 @@ function startOmpSensor() {
       "/repo",
       "T1" as TerminalId,
       signals,
-      undefined,
       () => {},
       log,
       false,
+      () => {},
     ),
     startAgentSensor(
       AGENT_PLUGINS.omp.adapter,
@@ -105,10 +106,10 @@ function startOmpSensor() {
       "/repo",
       "T1" as TerminalId,
       signals,
-      undefined,
       () => {},
       log,
       false,
+      () => {},
     ),
   ];
   return {

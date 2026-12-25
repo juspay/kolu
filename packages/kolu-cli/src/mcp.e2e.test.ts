@@ -375,7 +375,9 @@ describeDaemon("kolu mcp — the headless graduation pin", () => {
       uri: "surface://collections/terminals",
     });
 
-    // (a) kaval recycle — session-preserving by contract: the id survives.
+    // (a) kaval recycle — session-preserving by contract: the id survives,
+    // and padi restores it by itself (kolu replaced the kaval), so it is
+    // ACTIVE again under the fresh kaval, never left parked.
     {
       const supervisor = await unixSocketLink({
         group: padiDaemonGroup,
@@ -396,9 +398,17 @@ describeDaemon("kolu mcp — the headless graduation pin", () => {
           mcp,
           "surface://collections/terminals",
         )) as string[];
-        if (keys.includes(id)) break;
+        if (keys.includes(id)) {
+          const item = (await readJson(
+            mcp,
+            `surface://collections/terminals/${id}`,
+          )) as { state: string };
+          if (item.state === "active") break;
+        }
         if (Date.now() > deadline) {
-          throw new Error(`id ${id} did not survive the kaval recycle`);
+          throw new Error(
+            `id ${id} was not restored by itself after the kaval recycle`,
+          );
         }
         await sleep(300);
       }
@@ -473,15 +483,14 @@ describeDaemon("kolu mcp — the headless graduation pin", () => {
       }
     }
 
-    // The id survived as the honest PARKED projection: the restarted padi
-    // parks the persisted session for the restore decision (session.restore
-    // is a named DENIAL — waking it is the human's verb, never the agent's),
-    // while kaval keeps holding the PTY.
+    // The id survived ACTIVE: the recycle above restored it into the fresh
+    // kaval, which outlived padi, so the restarted padi adopts its live PTY
+    // rather than parking a record whose program is gone.
     const item = (await readJson(
       mcp,
       `surface://collections/terminals/${id}`,
     )) as { state: string };
-    expect(item.state).toBe("parked");
+    expect(item.state).toBe("active");
 
     // And the restart is VISIBLE, never spliced: the identity cell carries
     // the new generation's boot time.

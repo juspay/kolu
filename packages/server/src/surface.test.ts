@@ -45,11 +45,23 @@ describe("surfaces map — two siblings (the W1 padi seam)", () => {
     // `agentDistroListing` (the harnesses THIS kolu's build's agent-distro
     // package brings, read once off the floor — a build fact, not a host's),
     // and `agentProfiles` (whether each profile of the Agents setting builds,
-    // as kolu-server's delivery finds when it locks and builds them HERE).
-    // No collections, no events.
+    // as kolu-server's delivery finds when it locks and builds them HERE),
+    // and `conductor` (kolu's ONE supervising conversation — hosted HERE
+    // because its hands reach every host at once, where a padi can only see
+    // its own terminals; what it drives is terminals, but the member is a
+    // conversation this process owns). Its COLLECTIONS ride with it — `works`,
+    // `workMembers` and `memberReadings`, the pieces of work that conversation
+    // is running and what kolu has read off each member terminal, `workPrs`,
+    // each work's own pull request as its branch's watch read it, and
+    // `workCodeViews`, where a person left each work's Code view: facts about
+    // a WORK rather than about a terminal, published per key because a reader
+    // of one has no business re-receiving the others. No events; the one
+    // STREAM is that conversation's transcript.
     expect(Object.keys(spec.cells ?? {}).sort()).toEqual([
       "agentDistroListing",
       "agentProfiles",
+      "conductor",
+      "conductorMemory",
       "daemonInventory",
       "forwards",
       "padiLink",
@@ -61,8 +73,18 @@ describe("surfaces map — two siblings (the W1 padi seam)", () => {
     expect(spec.cells?.session).toBeUndefined();
     expect(spec.cells?.activityFeed).toBeUndefined();
     expect(spec.cells?.terminalList).toBeUndefined();
-    expect(spec.collections).toBeUndefined();
+    expect(Object.keys(spec.collections ?? {}).sort()).toEqual([
+      "memberReadings",
+      "workCodeViews",
+      "workMembers",
+      "workPrs",
+      "works",
+    ]);
     expect(spec.events).toBeUndefined();
+    const streams = (
+      surfaces.kolu.spec as { streams?: Record<string, unknown> }
+    ).streams;
+    expect(Object.keys(streams ?? {})).toEqual(["conductorTranscript"]);
   });
 
   it("koluSurface's only procedures move the forward map and deliver agents", () => {
@@ -78,6 +100,7 @@ describe("surfaces map — two siblings (the W1 padi seam)", () => {
     expect(Object.keys(spec.procedures ?? {})).toEqual([
       "forwards",
       "agentDistro",
+      "conductor",
     ]);
     expect(Object.keys(spec.procedures?.forwards ?? {}).sort()).toEqual([
       "cancel",
@@ -85,6 +108,49 @@ describe("surfaces map — two siblings (the W1 padi seam)", () => {
     ]);
     expect(Object.keys(spec.procedures?.agentDistro ?? {})).toEqual([
       "deliver",
+    ]);
+    // The verbs that ASK the one conversation for something. The cell beside
+    // them is read-only, which is why every write is here.
+    expect(Object.keys(spec.procedures?.conductor ?? {})).toEqual([
+      "prompt",
+      "attach",
+      "cancel",
+      "answer",
+      "answerWork",
+      "signIn",
+      "signInInput",
+      "signInCancel",
+      "askSignIn",
+      "reloadAgent",
+      "setOption",
+      "newSession",
+      "clearSession",
+      "takeOver",
+      "handBack",
+      // The two endings nobody observed, and the way back from one: a work is
+      // stopped and reopened from its card.
+      "stopWork",
+      "reopenWork",
+      // ...and the human's read mark on what was decided for them.
+      "markDecisions",
+      // ...and the Away switch, which moves kolu's own state.
+      "setAway",
+      // ...and where a person left a work's Code view, which asks the agent
+      // nothing either.
+      "setWorkCodeView",
+      // ...and the one that runs BECAUSE there is no conversation: putting a
+      // remembered record this build cannot read back in a state it can.
+      "recoverStore",
+      // The human's choices on the Conductor's memory, which ask the agent
+      // nothing either.
+      "approveMemory",
+      "declineMemory",
+      "saveMemory",
+      "deleteMemory",
+      "importMemory",
+      // ...and bringing over what the agent remembered on its own, which is a
+      // message to the conversation.
+      "importOwnMemory",
     ]);
   });
 });

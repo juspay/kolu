@@ -1,6 +1,6 @@
 /**
  * W12 — the create-input TYPE fence. The three server-derived authored facts
- * (`lastActivityAt`, `lastAgentCommand`, `restoreTarget`) must be unspellable by an
+ * (`lastActivityAt`, `promptedAt`, `restoreTarget`) must be unspellable by an
  * ordinary create and reachable only through `restoreSpawn`'s distinct `restoreOnly`
  * arm — the fence is the TYPE, not a convention. Before this split the exclusion was a
  * maintained `.omit(...)` on a shared shape; a future field could leak to the wire by
@@ -11,6 +11,7 @@ import {
   PadiCreateInputSchema,
   TOPLEVEL_PLACEMENT,
 } from "@kolu/padi-client/surface";
+import type { TerminalId } from "@kolu/terminal-vocab/schema";
 import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import { createTerminal, restoreSpawn } from "./terminals.ts";
@@ -26,11 +27,11 @@ describe("create-input fence — restore-only facts never ride an ordinary creat
       cwd: "/x",
       themeName: "dracula",
       lastActivityAt: 5,
-      lastAgentCommand: "claude",
+      promptedAt: 4,
       restoreTarget: { kind: "none" },
     });
     expect("lastActivityAt" in parsed).toBe(false);
-    expect("lastAgentCommand" in parsed).toBe(false);
+    expect("promptedAt" in parsed).toBe(false);
     expect("restoreTarget" in parsed).toBe(false);
     // The base chrome + cwd still round-trip.
     expect(parsed.cwd).toBe("/x");
@@ -48,8 +49,10 @@ describe("create-input fence — restore-only facts never ride an ordinary creat
         // @ts-expect-error — CreateTerminalInput has no `restoreTarget`; an ordinary create can't forge a resume target.
         restoreTarget: { kind: "none" },
       });
-      // restoreSpawn takes the restore-only facts through its distinct `restoreOnly` arm — no error.
+      // restoreSpawn takes the terminal's OWN id (identity survives a recycle) and the
+      // restore-only facts through its distinct `restoreOnly` arm — no error.
       restoreSpawn(
+        "00000000-0000-4000-8000-000000000000" as TerminalId,
         undefined,
         undefined,
         {},

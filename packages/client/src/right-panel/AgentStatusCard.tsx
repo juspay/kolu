@@ -23,13 +23,18 @@ import {
   agentName,
   agentWorkflow,
   formatContextTokens,
+  formatTaskProgress,
   stateLabels,
   stateTones,
 } from "../ui/agentDisplay";
 
 /** Tone → the card's two paints, one entry per tone so a new bucket is a single
  *  edit here. The linger bucket (post-turn `waiting`) keeps the violet family at
- *  reduced strength, mirroring `AWAITING_LINGER_CLASS` in the header cluster. */
+ *  reduced strength, mirroring `AWAITING_LINGER_CLASS` in the header cluster.
+ *  The quiet bucket is an agent that is only PRESENT (`starting` / `fresh`):
+ *  the card's own neutral edge and the muted `fg-3` the Inspector uses for a
+ *  fact nobody needs to act on — and never the pulse, which is a claim that
+ *  something is running. */
 const TONE: Record<
   AgentStateTone,
   { chip: string; rail: string; pulse: boolean }
@@ -41,6 +46,7 @@ const TONE: Record<
     rail: "border-alert/50",
     pulse: false,
   },
+  quiet: { chip: "bg-fg-3/10 text-fg-3", rail: "border-edge", pulse: false },
 };
 
 const AgentStatusCard: Component<{ agent: AgentInfo }> = (props) => {
@@ -64,10 +70,10 @@ const AgentStatusCard: Component<{ agent: AgentInfo }> = (props) => {
           class={`ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${tone().chip}`}
         >
           <span
-            class="h-1.5 w-1.5 rounded-full bg-current"
-            classList={{
-              "animate-pulse motion-reduce:animate-none": tone().pulse,
-            }}
+            class={[
+              "h-1.5 w-1.5 rounded-full bg-current",
+              { "animate-pulse motion-reduce:animate-none": tone().pulse },
+            ]}
           />
           {stateLabels[props.agent.state] ?? props.agent.state}
         </span>
@@ -93,11 +99,7 @@ const AgentStatusCard: Component<{ agent: AgentInfo }> = (props) => {
           )}
         </Show>
         <Show when={props.agent.taskProgress}>
-          {(tp) => (
-            <span>
-              {tp().completed}/{tp().total} tasks
-            </span>
-          )}
+          {(tp) => <span>{formatTaskProgress(tp())} tasks</span>}
         </Show>
         <Show when={agentWorkflow(props.agent)}>
           {(wf) => (

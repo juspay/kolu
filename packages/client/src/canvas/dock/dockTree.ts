@@ -55,8 +55,8 @@
  *
  *  `flatShortcutRows` is the top-level order `App.tsx` projects to feed
  *  `ActionContext.dockOrderedIds`. Splits deliberately do not claim numeric
- *  shortcuts. `railEntries` is the separate expanded projection for the
- *  collapsed rail, where every split still earns a landing chip.
+ *  shortcuts. The collapsed rail, where every split still earns a landing
+ *  chip, walks the same `topRows` and their `subRows` the cards do.
  *
  *  Repo identity comes from `info.key.group` — the same canonical key
  *  `placementPolicy.ts:getBucketFor` uses for canvas tile clustering,
@@ -78,6 +78,28 @@ import {
 // overlay over structural (creation) order, and the tree carries the
 // arrangement as one derived value (`tree.order`); a drop handler writes the
 // moved result back through `setDockOrder`.
+
+/** WHERE ONE ROW FILES — the three facts, and only those three, that a row's
+ *  {@link TerminalDisplayInfo} contributes to the tree: its repo section, its
+ *  branch cluster, and the section's colour.
+ *
+ *  Three plain strings, not the display record itself, because the record is a
+ *  projection STORE row: reading `key.group` / `key.label` / `repoColor` off it
+ *  subscribes the reader to three leaves per tile, which would make the tree
+ *  memo grow with the fleet. The caller reads them per tile, in that tile's own
+ *  scope, and hands this fold the result. */
+export type DockRowSection = {
+  /** `info.key.group` — git repo name or cwd basename. */
+  group: string;
+  /** `info.key.label` — the branch/intent cluster inside that repo. */
+  label: string;
+  /** `info.repoColor` — the section's OKLCH hue. */
+  color: string;
+};
+
+/** Two readings of one tile's section facts. */
+export const sameSection = (a: DockRowSection, b: DockRowSection): boolean =>
+  a.group === b.group && a.label === b.label && a.color === b.color;
 
 /** One branch/intent cluster — the draggable unit inside a repo section:
  *  a named group of rows that drag together. Named "branch cluster" (not
@@ -112,14 +134,10 @@ export type DockGroup = {
    *  counts. Same DISPLAY order as `clusters` (pre-filter), so "needs-you in
    *  the same order as below" holds by construction. */
   allTopRows: readonly RankedDockRow[];
-  /** Expanded rendered-entry projection. Its length is the section's visible
-   * terminal count; shortcut indices remain on top-level rows only. */
-  railEntries: readonly DockRailEntry[];
+  /** How many terminals the section shows: its `topRows` and every split
+   *  under them, after the filters. The header's "N terminals". */
+  terminalCount: number;
 };
-
-export type DockRailEntry =
-  | { kind: "top"; row: RankedDockRow }
-  | { kind: "split"; row: RankedDockRow["subRows"][number] };
 
 /** One entry of the pinned strip: `needsYouEntry`'s tile/blocked pair plus the
  *  one fact only this module can answer — whether the dock's own filters
@@ -214,7 +232,7 @@ export type DockTree = {
  *     behaving as before.
  *  3. **Derive** — one pass over the sequenced buckets producing every
  *     projection from the same sequence: `clusters` → `allTopRows` → `topRows`
- *     → `railEntries` → `needsYou`, then `flatShortcutRows` / `needsYou`
+ *     → `terminalCount` → `needsYou`, then `flatShortcutRows` / `needsYou`
  *     across groups. Every projection reads the same sequence, so "needs-you
  *     is in the same order as below" is true BY CONSTRUCTION — and the old
  *     intra-group drift the doc called out (the strip accumulated in creation
@@ -225,7 +243,7 @@ export type DockTree = {
  *  row the window parks leaves but the survivors keep their relative order. */
 export function buildDockTree(
   ranked: readonly RankedDockRow[],
-  getDisplayInfo: (id: TerminalId) => TerminalDisplayInfo | undefined,
+  sectionOf: (id: TerminalId) => DockRowSection | undefined,
   hideSleeping: boolean,
   order: DockOrder = [],
 ): DockTree {
@@ -260,15 +278,15 @@ export function buildDockTree(
   let hiddenCount = 0;
 
   for (const row of ranked) {
-    const info = getDisplayInfo(row.id);
+    const info = sectionOf(row.id);
     if (!info) continue;
-    let group = byName.get(info.key.group);
+    let group = byName.get(info.group);
     if (!group) {
       group = {
-        color: info.repoColor,
+        color: info.color,
         byLabel: new Map(),
       };
-      byName.set(info.key.group, group);
+      byName.set(info.group, group);
     }
     if (row.bucket === "parked") parkedCount++;
     // Count every fresh sleeping row the dock holds — the tile AND every split
@@ -284,9 +302,9 @@ export function buildDockTree(
     // so its splits are hidden rows too.
     if (filteredOut(row)) hiddenCount += 1 + row.subRows.length;
     else hiddenCount += row.subRows.filter(filteredOut).length;
-    const list = group.byLabel.get(info.key.label);
+    const list = group.byLabel.get(info.label);
     if (list) list.push(row);
-    else group.byLabel.set(info.key.label, [row]);
+    else group.byLabel.set(info.label, [row]);
   }
 
   // ---- Step 2: Sequence ---------------------------------------------
@@ -342,18 +360,28 @@ export function buildDockTree(
           .filter((row) => !filteredOut(row))
           // The surviving rows' splits, minus the ones the ☾ toggle hides — the
           // rendered row set, so a hidden split cannot sit under a visible parent.
-          .map((row) => ({
-            ...row,
-            subRows: row.subRows.filter((sub) => !filteredOut(sub)),
-          })),
+          //
+          // A row that loses no split is handed back AS IT CAME. The rank
+          // memos upstream keep an untouched tile's row object, and the dock's
+          // lists are keyed by id with the row as the item: a copy here would
+          // rewrite every row's item on every rebuild, so one agent's change
+          // would re-run every row in the dock.
+          .map((row) =>
+            row.subRows.some(filteredOut)
+              ? {
+                  ...row,
+                  subRows: row.subRows.filter((sub) => !filteredOut(sub)),
+                }
+              : row,
+          ),
       }))
       .filter(({ rows }) => rows.length > 0);
     const allTopRows = sequenced.flatMap(([, rows]) => rows);
     const topRows = clusters.flatMap((c) => c.rows);
-    const railEntries = topRows.flatMap<DockRailEntry>((row) => [
-      { kind: "top", row },
-      ...row.subRows.map((sub) => ({ kind: "split" as const, row: sub })),
-    ]);
+    const terminalCount = topRows.reduce(
+      (count, row) => count + 1 + row.subRows.length,
+      0,
+    );
     // The strip's entry, folded over the SAME sequenced unfiltered rows the
     // header counts — so strip membership and order agree with the sections
     // below by construction.
@@ -369,7 +397,7 @@ export function buildDockTree(
       clusters,
       allTopRows,
       topRows,
-      railEntries,
+      terminalCount,
     };
   });
   // A repo whose every row is filtered out has no header to hang its

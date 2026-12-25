@@ -45,7 +45,15 @@ import {
   migratePreferences_1_39_0,
   migratePreferences_1_40_0,
   migratePreferences_1_41_0,
-} from "./state.ts";
+  migratePreferences_1_43_0,
+  migratePreferences_1_66_0,
+} from "./stateLadder.ts";
+import {
+  EMPTY_PERSISTED_CONDUCTOR,
+  PersistedConductorSchema,
+  PersistedMembersSchema,
+  PersistedWorksSchema,
+} from "kolu-conductor";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -61,12 +69,15 @@ function makeStore(): Conf<Record<string, unknown>> {
   dirs.push(dir);
   return new Conf<Record<string, unknown>>({
     cwd: dir,
-    projectVersion: "1.41.0",
+    projectVersion: "1.49.0",
     configFileMode: 0o600,
     defaults: {
       preferences: DEFAULT_PREFERENCES,
       hosts: [],
       viewerMode: "dark",
+      conductor: EMPTY_PERSISTED_CONDUCTOR,
+      works: {},
+      members: {},
     },
   });
 }
@@ -97,15 +108,27 @@ describe("the persisted state file — aggregate bytes", () => {
 \t\t},
 \t\t"agentDistro": null,
 \t\t"agentProfilesRecent": [],
-\t\t"tipBarCollapsed": false
+\t\t"tipBarCollapsed": false,
+\t\t"hostOrder": [],
+\t\t"conductorCompactsAt": 200000
 \t},
 \t"hosts": [],
-\t"viewerMode": "dark"
+\t"viewerMode": "dark",
+\t"conductor": {
+\t\t"sessionId": null,
+\t\t"cwd": "",
+\t\t"model": null,
+\t\t"fleet": [],
+\t\t"taught": false,
+\t\t"away": null
+\t},
+\t"works": {},
+\t"members": {}
 }`,
     );
   });
 
-  it("a POPULATED state round-trips byte-for-byte through the three domain schemas", () => {
+  it("a POPULATED state round-trips byte-for-byte through every domain schema", () => {
     const store = makeStore();
     store.set("preferences", {
       ...DEFAULT_PREFERENCES,
@@ -116,6 +139,65 @@ describe("the persisted state file — aggregate bytes", () => {
     });
     store.set("hosts", ["remote:zest", "remote:srid@box"]);
     store.set("viewerMode", "light");
+    // A conversation with something in it: the two halves of a resume (the
+    // session and the fleet it was working with), a chosen model, whether the
+    // standing prompt has already gone out in that session, whether the human
+    // is away, and a row carrying the fields every transcript row has. The
+    // fleet entry is a FLEET REF — one conversation spans every host, so a
+    // bare id would be the one shape this record must never go back to.
+    store.set("conductor", {
+      sessionId: "sess-live",
+      cwd: "/home/tester",
+      model: "claude-sonnet-4",
+      fleet: ["local/11111111-1111-4111-8111-111111111111"],
+      taught: true,
+      away: {
+        since: "2026-01-01T23:00:00.000Z",
+        until: "2026-01-02T11:00:00.000Z",
+        turnedAway: 1,
+      },
+    });
+    // ... and the terminals kolu wakes it about: their own key since 1.50.0,
+    // keyed by fleet ref — which work the terminal is in and what part it
+    // plays, beside what was last seen of it: the level the conversation has
+    // already been told, how it joined, whether it has been spoken to and
+    // whether a command was seen running in it.
+    store.set("works", {
+      "branch:local/%2Fsrv%2Frepo/fix-the-parser": {
+        key: {
+          kind: "branch",
+          host: "local",
+          repo: "/srv/repo",
+          branch: "fix-the-parser",
+          repoBy: { kind: "git" },
+        },
+        title: "fix the parser",
+        startedAt: "2026-01-01T00:00:00.000Z",
+        decisions: [],
+        events: [],
+        state: { kind: "open" },
+        // Where it works, on its own record: git's last answer for its key
+        // (1.68.0), with no host of its own.
+        worktree: { kind: "at", path: "/srv/repo" },
+      },
+    });
+    store.set("members", {
+      "local/11111111-1111-4111-8111-111111111111": {
+        work: "branch:local/%2Fsrv%2Frepo/fix-the-parser",
+        role: "implementor",
+        joinedAt: "2026-01-01T00:00:00.000Z",
+        watch: {
+          name: "fix the parser",
+          agent: "claude-code",
+          told: "stopped",
+          joined: "created-run",
+          spoken: true,
+          ran: true,
+          cut: null,
+          kaval: null,
+        },
+      },
+    });
 
     const onDisk = JSON.parse(readFileSync(store.path, "utf8")) as Record<
       string,
@@ -128,6 +210,9 @@ describe("the persisted state file — aggregate bytes", () => {
       ["preferences", PreferencesSchema],
       ["hosts", PersistedHostsSchema],
       ["viewerMode", ViewerModeSchema],
+      ["conductor", PersistedConductorSchema],
+      ["works", PersistedWorksSchema],
+      ["members", PersistedMembersSchema],
     ] as const) {
       const decoded = Schema.decodeUnknownSync(schema)(onDisk[key]);
       expect(JSON.stringify(Schema.encodeUnknownSync(schema)(decoded))).toBe(
@@ -138,6 +223,28 @@ describe("the persisted state file — aggregate bytes", () => {
       '["remote:zest","remote:srid@box"]',
     );
     expect(JSON.stringify(onDisk.viewerMode)).toBe('"light"');
+    // The record's own bytes, pinned: the two halves of a resume, the model a
+    // person chose, whether the session has been taught and whether (and
+    // until when) the human is away — with the fleet as a list of `host/id`
+    // strings. The rows left for the transcript FILE at 1.50.0, the watch
+    // list became the `works` and `members` keys beside this one, `taught`
+    // joined at 1.60.0, `away` joined with a decoding default (no rung), and
+    // `until` joined it at 1.69.0 with a rung that wrote one onto every saved
+    // Away.
+    expect(JSON.stringify(onDisk.conductor)).toBe(
+      '{"sessionId":"sess-live","cwd":"/home/tester","model":"claude-sonnet-4",' +
+        '"fleet":["local/11111111-1111-4111-8111-111111111111"],"taught":true,' +
+        '"away":{"since":"2026-01-01T23:00:00.000Z",' +
+        '"until":"2026-01-02T11:00:00.000Z","turnedAway":1}}',
+    );
+    expect(JSON.stringify(onDisk.members)).toBe(
+      '{"local/11111111-1111-4111-8111-111111111111":' +
+        '{"work":"branch:local/%2Fsrv%2Frepo/fix-the-parser",' +
+        '"role":"implementor","joinedAt":"2026-01-01T00:00:00.000Z",' +
+        '"watch":{"name":"fix the parser",' +
+        '"agent":"claude-code","told":"stopped","joined":"created-run",' +
+        '"spoken":true,"ran":true,"cut":null,"kaval":null}}}',
+    );
   });
 
   it("REJECTS a store whose preferences lost a required field", () => {
@@ -164,16 +271,22 @@ describe("the migration ladder over legacy on-disk blobs", () => {
         `"terminalRenderer":"auto","rightPanel":{"collapsed":true,"size":0.25,"codeTabTreeSize":0.35}}`,
     ) as Record<string, unknown>;
 
-    // The ladder, in order — the same eight bodies `state.ts`'s `migrations`
+    // The ladder, in order — the same ten bodies `state.ts`'s `migrations`
     // map calls at 1.30.0 / 1.32.0 / 1.34.0 / 1.37.0 / 1.38.0 / 1.39.0 / 1.40.0 /
-    // 1.41.0.
-    const migrated = migratePreferences_1_41_0(
-      migratePreferences_1_40_0(
-        migratePreferences_1_39_0(
-          migratePreferences_1_38_0(
-            migratePreferences_1_37_0(
-              migratePreferences_1_34_0(
-                migratePreferences_1_32_0(migratePreferences_1_30_0(legacy)),
+    // 1.41.0 / 1.43.0 / 1.66.0.
+    const migrated = migratePreferences_1_66_0(
+      migratePreferences_1_43_0(
+        migratePreferences_1_41_0(
+          migratePreferences_1_40_0(
+            migratePreferences_1_39_0(
+              migratePreferences_1_38_0(
+                migratePreferences_1_37_0(
+                  migratePreferences_1_34_0(
+                    migratePreferences_1_32_0(
+                      migratePreferences_1_30_0(legacy),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
@@ -190,7 +303,8 @@ describe("the migration ladder over legacy on-disk blobs", () => {
         `"newTerminalCollapsed":true,"shuffleBehavior":"auto","scrollLock":true,` +
         `"attentionAlerts":false,"colorScheme":"dark","terminalRenderer":"auto",` +
         `"rightPanel":{"size":0.25,"codeTabTreeSize":0.35},` +
-        `"agentDistro":null,"agentProfilesRecent":[],"tipBarCollapsed":false}`,
+        `"agentDistro":null,"agentProfilesRecent":[],"tipBarCollapsed":false,` +
+        `"hostOrder":[],"conductorCompactsAt":200000}`,
     );
     // …and it DECODES. This is the assertion a drifted zod→Schema mapping breaks:
     // under zod a stray/missing key surfaced only at the first client connect
@@ -216,11 +330,15 @@ describe("the migration ladder over legacy on-disk blobs", () => {
         `"activityAlerts":true,"colorScheme":"dark","terminalRenderer":"dom",` +
         `"rightPanel":{"size":0.25,"codeTabTreeSize":0.35}}`,
     ) as Record<string, unknown>;
-    const migrated = migratePreferences_1_41_0(
-      migratePreferences_1_40_0(
-        migratePreferences_1_39_0(
-          migratePreferences_1_38_0(
-            migratePreferences_1_37_0(migratePreferences_1_34_0(legacy)),
+    const migrated = migratePreferences_1_66_0(
+      migratePreferences_1_43_0(
+        migratePreferences_1_41_0(
+          migratePreferences_1_40_0(
+            migratePreferences_1_39_0(
+              migratePreferences_1_38_0(
+                migratePreferences_1_37_0(migratePreferences_1_34_0(legacy)),
+              ),
+            ),
           ),
         ),
       ),
@@ -230,7 +348,8 @@ describe("the migration ladder over legacy on-disk blobs", () => {
         `"newTerminalCollapsed":false,"shuffleBehavior":"auto","scrollLock":true,` +
         `"colorScheme":"dark","terminalRenderer":"dom","rightPanel":{"size":0.25,` +
         `"codeTabTreeSize":0.35},"attentionAlerts":true,` +
-        `"agentDistro":null,"tipBarCollapsed":false,"agentProfilesRecent":[]}`,
+        `"agentDistro":null,"tipBarCollapsed":false,"agentProfilesRecent":[],` +
+        `"hostOrder":[],"conductorCompactsAt":200000}`,
     );
     expect(accepts(PreferencesSchema, migrated)).toBe(true);
   });

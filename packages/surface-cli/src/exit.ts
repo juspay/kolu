@@ -9,10 +9,14 @@
  *
  *   0    the verb did what it was asked
  *   1    the verb's DECLARED error — its refusal, as JSON on stderr
- *   2    a usage error this face raised (an input that does not decode, an
- *        argument naming no member, a `--json` payload that is not JSON)
- *   3    nothing is serving the endpoint — the dial failed, or the transport
- *        died mid-call
+ *   2    a usage error, before anything is dialled: the request never left this
+ *        process. This face raises most of them (an input that does not decode,
+ *        an argument naming no member, an `--input` payload that is not JSON),
+ *        and a host's resolution raises one more by refusing the COMMAND itself
+ *        with `EndpointUsage` ("this verb changes something, and you named no
+ *        endpoint")
+ *   3    nothing is serving the endpoint — the dial failed, the transport died
+ *        mid-call, or the host's resolution found nothing to dial
  *   130  interrupted (Ctrl-C)
  *
  * `1` and `2` are the split that matters: a refusal is an ANSWER from the far
@@ -150,7 +154,7 @@ const line = (binary: string, message: string): string =>
   `${binary}: ${message}\n`;
 
 /** A usage error — the request never left this process (exit 2). The argument
- *  did not decode, the `--json` payload was not JSON, the member named nothing.
+ *  did not decode, the `--input` payload was not JSON, the member named nothing.
  *
  *  Its own code, distinct from a refusal's, because only one of the two means
  *  the far side answered. A loop that retries a refusal must not retry a typo. */
@@ -189,6 +193,43 @@ export const unresolvable = (
     stderr: line(binary, `no endpoint to dial — ${detail}`),
     code: EXIT.unreachable,
   });
+
+/** A resolution that finds the COMMAND at fault rather than finding nothing to
+ *  dial: "this verb changes something, and you named no endpoint".
+ *
+ *  Exit 2, not 3: the command line is what has to change — naming the endpoint a
+ *  write must name — and retrying the same words against another endpoint is not
+ *  the answer. That is the arm a host whose default address is safe for a read
+ *  and not for a write needs.
+ *
+ *  A VALUE carrying only `why`: the face words the line, as it does for every
+ *  other usage arm, because only the projection knows the binary's name. Any
+ *  other failure of `resolve`, or a throw, stays {@link unresolvable}'s exit 3. */
+export class EndpointUsage extends Data.TaggedError("EndpointUsage")<{
+  readonly why: string;
+}> {}
+
+/** Is this a resolution's refusal of the COMMAND — and not some other value that
+ *  happens to share the tag?
+ *
+ *  Matched on the tag rather than by `instanceof`, the rule this module already
+ *  states for {@link isSurfaceCliFailure}: a host running its own copy of
+ *  `@kolu/surface-cli` mints its `EndpointUsage` from ITS copy of the class, and
+ *  an `instanceof` at the consumer would call that refusal "no endpoint to
+ *  dial".
+ *
+ *  `why` must be a string as well, because it is the sentence the face prints: a
+ *  value carrying the tag and nothing else would be written as
+ *  `<binary>: undefined`, so it falls through to the exit-3 arm like any other
+ *  failure instead of becoming a usage error with no reason.
+ *
+ *  Exported for the consumer that has to make this call — `commands.ts`'s
+ *  `withConnection` — and not for the package barrel: a host has no use for it. */
+export function isEndpointUsage(value: unknown): value is EndpointUsage {
+  if (typeof value !== "object" || value === null) return false;
+  if (!("_tag" in value) || value._tag !== "EndpointUsage") return false;
+  return "why" in value && typeof value.why === "string";
+}
 
 /** The verb's DECLARED error (exit 1) — its refusal, as JSON on stderr.
  *

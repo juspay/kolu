@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@astrojs/mdx": "^7.0.0",
-    "astro": "^7.2.8",
+    "astro": "^7.4.7",
     "d3-force": "^3.0.0"
   },
   "devDependencies": {
@@ -32,7 +32,9 @@
       "sharp": "^0.35.5",
       "smol-toml": "^1.9.0",
       "source-map-js": "^1.2.2",
-      "svgo": "^4.1.0"
+      "svgo": "^4.1.0",
+      "css-select": "^7.0.0",
+      "css-what": "^8.1.0"
     }
   }
 }

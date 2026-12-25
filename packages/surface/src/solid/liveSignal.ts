@@ -152,8 +152,8 @@ export interface CreateLiveSignalOptions extends HeartbeatTuning {
  *  client union to materialise for the multi-surface case. */
 export interface LiveSignalHandle {
   /** The watchdog-backed transport-liveness accessor — `true` only while the wire
-   *  is `live`; a `down`/`reconnecting` transport (including after the watchdog
-   *  forces a reconnect on a half-open wire) flips it `false`. `surfaceClient`/
+   *  is `live`; a `down`/`reconnecting` transport (including while the watchdog
+   *  tries a second connection after a missed probe) flips it `false`. `surfaceClient`/
    *  `surfaceClients` read it off the handle themselves; do not pull it out and
    *  pass it alone. */
   live: LiveSignal;
@@ -180,14 +180,14 @@ export interface LiveSignalHandle {
 
 const warnStale = () =>
   console.warn(
-    "surface: heartbeat probe timed out — forcing reconnect (half-open wire)",
+    "surface: heartbeat probe timed out — trying a second connection before dropping this one",
   );
 
 // `error` level, not `warn`: a synchronous throw from the probe is an unexpected
 // exception that leaves the watchdog permanently INERT (a half-open wire then goes
 // undetected — the exact failure this whole primitive exists to prevent), not a
-// degraded-but-recoverable blip like a timed-out probe (`warnStale`, which recovers
-// by reconnecting).
+// degraded-but-recoverable blip like a timed-out probe (`warnStale`, which a
+// second-connection test follows).
 const warnProbeThrew = (error: unknown) =>
   console.error(
     "surface: heartbeat probe threw synchronously — no round-trip was made; " +
@@ -266,9 +266,12 @@ export function createLiveSignal(
   };
   // The half-open watchdog — ALWAYS wired (there is no disable knob). It probes the
   // reserved liveness member over the owned dispatch while the wire is OPEN and, on
-  // a TIMEOUT, forces `status` to `reconnecting` (so `live` flips false even if the
-  // wire's own re-dial somehow never reports a close) AND calls
-  // `wire.forceReconnect()` to recover. The race/settle/skip-overlap/dispose
+  // a TIMEOUT, forces `status` to `reconnecting` (the tab is not being served, so
+  // `live` is false) AND asks the wire to try a second connection
+  // (`wire.trySecondConnection()`) — it drops nothing itself. On `"spoke"` the
+  // first connection was only slow, so the status comes back from the wire, which
+  // reopens the probe gate; on `"replaced"` / `"ended"` the wire's own status
+  // events drive it, as for any drop. The race/settle/skip-overlap/dispose
   // algorithm is the framework-free `@kolu/surface/heartbeat` primitive.
   //
   // ONE source of truth for "is the wire live": the heartbeat's probe gate AND the
@@ -292,11 +295,16 @@ export function createLiveSignal(
     probeFiber?.interruptUnsafe();
     probeFiber = undefined;
   };
+  let disposed = false;
   const heartbeat = createHeartbeat({
     isLive,
     onStale: () => {
       setStatus("reconnecting");
-      wire.forceReconnect();
+      void wire.trySecondConnection().then((verdict) => {
+        if (verdict === "spoke" && !disposed) {
+          setStatus(projectStatus(wire.status(), everOpened));
+        }
+      });
     },
     // The heartbeat is framework-free and Promise-shaped (it races a probe against a
     // timer and is shared with non-Effect consumers), so bridging the dispatch to a
@@ -353,6 +361,7 @@ export function createLiveSignal(
     status,
     dispatch,
     dispose: () => {
+      disposed = true;
       heartbeat.dispose();
       // The heartbeat stops waiting on an in-flight probe; only this interrupts the
       // fiber (and the request) behind it, so a disposed handle leaves nothing

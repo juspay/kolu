@@ -12,7 +12,8 @@
  * via a fontSize signal, passed to <Xterm> as the fontSize prop.
  */
 
-import { registerTerminalElement } from "./terminalElements";
+import { writeTextToClipboard } from "@kolu/solid-logtail";
+import { RetainedHost } from "@kolu/solid-retained";
 import { makeEventListener } from "@solid-primitives/event-listener";
 import { ClipboardAddon } from "@xterm/addon-clipboard";
 import type { ITheme, Terminal as XTerm } from "@xterm/xterm";
@@ -20,27 +21,27 @@ import {
   type Component,
   createEffect,
   createSignal,
-  on,
   onCleanup,
   Show,
+  untrack,
 } from "solid-js";
 import { toast } from "solid-sonner";
 import { match } from "ts-pattern";
-import { writeTextToClipboard } from "@kolu/solid-logtail";
 import { SafeClipboardProvider } from "../ui/clipboard";
+import { registerTerminalElement } from "./terminalElements";
 import "@xterm/xterm/css/xterm.css";
 import { TERMINAL_RESET } from "@kolu/padi/endpoint";
-import { rejectionFor, sizeRejectionFor } from "@kolu/padi-client/upload";
-import { activeArm } from "@kolu/padi-client/surface";
 import {
+  frameGrid,
+  isResizedFrame,
   isSnapshotFrame,
-  snapshotAnswersGrid,
-  snapshotGrid,
-  snapshotGridMoved,
 } from "@kolu/padi-client/attach";
+import { type AttachCause, activeArm } from "@kolu/padi-client/surface";
+import { rejectionFor, sizeRejectionFor } from "@kolu/padi-client/upload";
 import { unenrolledStreamCall } from "@kolu/surface/client";
 import { toError } from "@kolu/surface/run-stream";
 import {
+  isReadingReport,
   isTerminalQueryResponse,
   wrapBracketedPaste,
 } from "@kolu/terminal-protocol";
@@ -49,15 +50,13 @@ import {
   createBackfillController,
 } from "@kolu/xterm-kit/backfill";
 import { cellAtPoint, readBufferBytes } from "@kolu/xterm-kit/internals";
-import {
-  type TerminalGrid,
-  Xterm,
-  type XtermHandle,
-} from "@kolu/xterm-kit/solid";
+import { Xterm, type XtermHandle } from "@kolu/xterm-kit/solid";
 import { Effect, type Fiber } from "effect";
 import { DEFAULT_SCROLLBACK } from "kolu-common/config";
 import type { TerminalId } from "kolu-common/surface";
 import { FONT_FAMILY } from "terminal-themes";
+import { activeTerminalRef, personInput } from "../conductor/personInput";
+import WorkLock from "../conductor/WorkLock";
 import {
   ACTIONS,
   matchesAnyShortcut,
@@ -68,12 +67,7 @@ import { createZoom } from "../input/zoom";
 import { refitOnTabVisible } from "../refitOnTabVisible";
 import { openInCodeTab } from "../right-panel/openInCodeTab";
 import { isDeclared, TERMINAL_NOT_FOUND } from "../rpc/declaredErrors";
-import {
-  runAction,
-  runActionPromise,
-  runOwnedAction,
-  type UiAction,
-} from "../runAction";
+import { runAction, runActionPromise, type UiAction } from "../runAction";
 import type { LineRef } from "../ui/lineRef";
 import { isTouch } from "../useMobile";
 import {
@@ -83,25 +77,39 @@ import {
   padiMap,
   preferences,
 } from "../wire";
-import { createAttemptGate, onlyWhenCurrent } from "./attachAttempts";
+import {
+  createAttemptGate,
+  createOwnFiber,
+  onlyWhenCurrent,
+} from "./attachAttempts";
 import {
   createFileRefLinkProvider,
   fileRefAtCell,
 } from "./fileRefLinkProvider";
+import {
+  attachRetry,
+  type TileAttachInput,
+  tileAttachInput,
+} from "./attachInput";
 import { installTerminalFocusProvenance } from "./focusProvenance";
+import {
+  createForeignGridWatcher,
+  FOREIGN_GRID_SETTLE_MS,
+  gridHeldByAnother,
+} from "./foreignGrid";
 import { handleWebLink } from "./handleWebLink";
-import { trackPrintedPorts } from "./printedPorts";
+import { createLinkHover, LinkHoverLabel } from "./LinkHoverLabel";
 import { PrintedUrlCardMount } from "./PrintedUrlCard";
 import { deliverScratchPaste } from "./pasteDelivery";
-import { createForeignGridWatcher } from "./foreignGrid";
+import { indexPrintedPorts } from "./printedPorts";
 import { createGridPublisher } from "./publishGrid";
 import {
   consumeReattachingStream,
   REATTACH_BACKOFF_MS,
-  StaleSnapshotGrid,
 } from "./reattachingStream";
 import ScrollToBottom from "./ScrollToBottom";
 import SearchBar from "./SearchBar";
+import { createShownPane, type ShownPaneFacts } from "./shownPane";
 import { applyStickyModifiers } from "./stickyModifiers";
 import { registerTerminalRefs, unregisterTerminalRefs } from "./terminalRefs";
 import { registerDiagnostics } from "./useTerminalDiagnostics";
@@ -130,20 +138,18 @@ function errMsg(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** How long the pty's grid must sit at a size this pane did not ask for before
- *  the pane treats it as a FOREIGN resize and re-attaches.
- *
- *  A mismatch is also the ordinary transient shape of the pane's OWN resize —
- *  it measures first and the record catches up a round-trip later — so the
- *  window is what separates "someone else holds this terminal" from "my own
- *  resize is still in flight". Comfortably longer than a local publish + fold +
- *  collection push, and short enough that a genuinely foreign resize is repaired
- *  before the user has read a screenful of mis-wrapped output. */
-const FOREIGN_GRID_SETTLE_MS = 750;
-
 const Terminal: Component<{
   terminalId: TerminalId;
   visible: boolean;
+  /** Is the box this pane sits in the one its TILE's layout decided? The tile
+   *  states it (`TerminalContent`); the pane only carries it to the kit, which
+   *  refuses to measure an undecided box (`XtermOwnProps.boxDecided`). */
+  boxDecided: boolean;
+  /** Is the VIEW this pane is drawn in the one in front? The shell that places
+   *  the tile states it (false while the Conductor covers the workspace). The
+   *  pane stays attached and drawing either way; behind the Conductor it
+   *  states no size (`shownPane.ts`, `foreignGrid.ts`). */
+  viewShown: boolean;
   /** When true, this terminal should grab keyboard focus. */
   focused?: boolean;
   /** Bumped by the host to force a focus re-assert when the reactive `focused`
@@ -176,34 +182,74 @@ const Terminal: Component<{
    *  pane is gone — so "am I torn down" stays a synchronous fact, exactly as the
    *  `signal.aborted` it replaces was. */
   let attachTornDown = false;
-  /** The pending {@link REATTACH_BACKOFF_MS} pause of a stale-grid reopen — the
+  /** The pending {@link REATTACH_BACKOFF_MS} pause of the RE-ASSERT lane — the
    *  fourth reopen lane (kolu#2101 K5). Held so teardown can cancel it, the same
    *  way interrupting `attachFiber` cancels the loop's own sleeping backoff. */
-  let staleGridReopenTimer: ReturnType<typeof setTimeout> | null = null;
-  /** The LIVE attach attempt's stale-grid reopen, exposed so the served-grid
-   *  watcher below can pull the same lane a refused snapshot pulls.
+  let reassertTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The LIVE attach attempt's RE-ASSERT lane, exposed so the served-grid
+   *  watcher below can end this attempt and open one at the grid this pane
+   *  actually wants. Its one caller is that watcher.
    *
    *  Each attempt overwrites it on open, and that IS the correctness property
    *  rather than the hazard the attempt-local state warns about: the watcher
    *  must reach whichever attempt is running now, and the closure stored here is
    *  already wrapped in that attempt's own liveness latch, so a stale one is
    *  inert rather than a second successor. */
-  let reopenForForeignGrid: (() => void) | null = null;
+  let reassertGrid: (() => void) | null = null;
+  /** The LIVE attach attempt's own supersession latch, exposed for the one
+   *  caller that has to end an attach WITHOUT opening a successor: the pane
+   *  going hidden. Every other route out of an attempt is a REPLACEMENT, and a
+   *  replacement supersedes by opening (`attempts.open()`); a close has nothing
+   *  to open, so it has to reach the latch the attempt guards itself with, or
+   *  the attempt would stay "current" and a late frame would paint into a pane
+   *  nobody is watching. Same reason `reassertGrid` is held here: the
+   *  live attempt's state is in its closure, and a cross-lane caller needs a
+   *  door to it. */
+  let supersedeAttempt: (() => void) | null = null;
   let disposeDiagnostics: (() => void) | null = null;
   let webglTrackerId: number | null = null;
-  const [handle, setHandle] = createSignal<XtermHandle | null>(null);
+  /** `ownedWrite`: this signal is written from `onReady`, which the kit calls
+   *  inside the component's own owner, re-entered with `runWithOwner` after the
+   *  font await — an OWNED scope whose contract says a signal written there
+   *  must declare it (`xterm-kit/src/solid/xtermLifecycle.ts:76-81`). Without
+   *  it the write throws in a development build, the throw unwinds into the
+   *  lifecycle's `console.error` catch, and the rest of `onReady` — the `__xterm`
+   *  bridge, the link provider, the refs, the attach stream, the first focus —
+   *  never runs. The kit's own signals declare it for the same reason
+   *  (`Xterm.tsx`'s two grids, `webgl.ts`). */
+  const [handle, setHandle] = createSignal<XtermHandle | null>(null, {
+    ownedWrite: true,
+  });
+  /** The live handle as a PLAIN reference — the imperative half's copy of the
+   *  signal above, set beside it in `onReady` and cleared in the consumer
+   *  teardown (the signal is not cleared there: it dies with this component,
+   *  and its only readers are this component's). The SIGNAL is what the JSX
+   *  reads; this is what the attach loop, the focus verbs and the reset read,
+   *  because they run from effect callbacks and stream callbacks, where
+   *  reading a signal is STRICT_READ_UNTRACKED. */
+  let live: XtermHandle | null = null;
+  /** This pane's terminal id, read ONCE. A pane is created FOR an id and is
+   *  never re-pointed at another — the canvas and the tab strip key their
+   *  lists by it, so a different terminal is a different `<Terminal>` — and
+   *  the whole imperative half below (the attach loop, the publisher, the
+   *  refs, the diagnostics) holds it for the pane's lifetime. Read untracked
+   *  because a prop read in the component body is a strict-read warning, and
+   *  this one is a deliberate one-time snapshot of a value that cannot move. */
+  const terminalId = untrack(() => props.terminalId);
   const terminalStore = useTerminalStore();
+  // The address behind a hyperlink the pointer rests on — see LinkHoverLabel.
+  const linkHover = createLinkHover(() => props.visible);
 
-  // Gate zoom on `focused`, not `visible`: in canvas mode every tile is
-  // `visible` (so inactive xterms stay sized), so a `visible` gate let every
-  // tile's capture-phase zoom listener fire at once — Cmd/Ctrl +/- zoomed all
-  // terminals together (#1238). `focused` is true for exactly one tile (the
-  // active one in canvas; the single visible one in mobile), so only it zooms.
+  // Gate zoom on `focused`, not `visible`: a canvas shows many tiles at once,
+  // so a `visible` gate let every shown tile's capture-phase zoom listener
+  // fire at once — Cmd/Ctrl +/- zoomed all terminals together (#1238).
+  // `focused` is true for exactly one tile (the active one in canvas; the
+  // single shown one in mobile), so only it zooms.
   // One predicate for "is this the focused tile" — fed to both the zoom gate
   // and the data-focused attribute the e2e harness reads, so the attribute is
   // provably equal to the gate it stands in for (no divergence on `undefined`).
   const isFocused = () => props.focused === true;
-  const fontSize = createZoom(props.terminalId, isFocused);
+  const fontSize = createZoom(terminalId, isFocused);
 
   /** Capability: a terminal may hold a WebGL context only when it's both
    *  rendering (`visible`) and within the WebGL budget — the most-recently-active
@@ -212,11 +258,13 @@ const Terminal: Component<{
    *  rather than the single focused tile keeps WebGL on both sides of an A↔B
    *  switch, so the ~7.7% font reflow on focus swap is gone. Terminals outside
    *  the budget fall back to xterm's built-in DOM renderer. The `visible` guard
-   *  keeps mobile (one visible tile) and collapsed splits off WebGL regardless of
-   *  recency. Distinct from `isFocused` (zoom + `data-focused`): a budgeted tile
-   *  holds WebGL even when it isn't the focused one. */
+   *  keeps a pane nobody is looking at off WebGL regardless of recency —
+   *  mobile's one shown tile, a collapsed split, a canvas tile panned out of
+   *  view or covered by a maximized one (kolu#2362). Distinct from `isFocused`
+   *  (zoom + `data-focused`): a budgeted tile holds WebGL even when it isn't
+   *  the focused one. */
   const canUseWebgl = () =>
-    props.visible && terminalStore.holdsWebgl(props.terminalId);
+    props.visible && terminalStore.holdsWebgl(terminalId);
   /** Dispatch on user renderer policy:
    *  - `auto`: honor the capability gate (see `canUseWebgl`).
    *  - `webgl`: WebGL on every tile (opt-in; reintroduces #575 risk at scale).
@@ -233,19 +281,25 @@ const Terminal: Component<{
   // rise from an explicit tap (<Xterm>'s tap surface), never as a side-effect of
   // switching/revealing a tile. So this is a no-op on touch. Real taps still
   // call terminal.focus() directly.
-  function focusOnSelection() {
-    if (isTouch()) return;
-    handle()?.terminal?.focus();
+  //
+  // The pointer kind is a PARAMETER rather than a read: the three focus effects
+  // below call this from their effect phase, which may not read a signal
+  // (`isTouch` is a live media query), so each of them samples it in its
+  // compute. An event handler passes `isTouch()` straight in.
+  function focusOnSelection(touch: boolean) {
+    if (touch) return;
+    // The PLAIN reference, not the signal: same reason.
+    live?.terminal?.focus();
   }
 
   // Open a `path:line` reference in the Code tab. Shared by the hover link
   // provider (desktop mouse click) and the mobile tap handler — both resolve
   // the same ref against this terminal's repo and route through one front door.
   function activateFileRef(ref: LineRef) {
-    const meta = terminalStore.getMetadata(props.terminalId);
+    const meta = terminalStore.getMetadata(terminalId);
     if (!meta) return;
     openInCodeTab({
-      terminalId: props.terminalId,
+      terminalId,
       ref,
       cwd: meta?.cwd,
       targetMode: "browse",
@@ -276,40 +330,44 @@ const Terminal: Component<{
    *  owner-free point lens (`wire.ts`). */
   const hostEntryKind = () => padiMap.entry(activeHost()).state().kind;
 
-  /** Resize the server-side PTY so node-pty matches the xterm grid. Driven off
-   *  `XtermHandle.grid` — the one door a measured grid leaves the kit through.
+  /** State this pane's WANTED grid to the server-side PTY. Driven off
+   *  `XtermHandle.wantedGrid` — the one door a measured box leaves the kit
+   *  through, and a REQUEST rather than a description: the terminal does not
+   *  become this size until the host says it did, on the attach stream.
    *
-   *  The POLICY (H1's not-connected suppression, K4's latch, and the convergence
-   *  argument for both) lives in `publishGrid.ts`; this binds the three real
-   *  facts. A PTY resize makes the shell REPAINT (SIGWINCH) — but that repaint
-   *  no longer needs suppressing here: kaval excludes resize repaints from its
-   *  meaningful-output edge at the source, so the live dot (mirrored off padi's
-   *  `activity` set) never lights on a reveal/resize in the first place.
+   *  The POLICY (H1's not-connected suppression, K4's latch, the settle window,
+   *  and the convergence argument for all three) lives in `publishGrid.ts`; this
+   *  binds the facts it reads and the edge a settled publish runs on
+   *  ({@link GridPublisherDeps}). A PTY resize makes the shell REPAINT
+   *  (SIGWINCH) — but that repaint no longer needs suppressing here: kaval
+   *  excludes resize repaints from its meaningful-output edge at the source, so
+   *  the live dot (mirrored off padi's `activity` set) never lights on a
+   *  reveal/resize in the first place.
    *
    *  ONE publisher per tile, built at component scope so the suppression latch
    *  lives exactly as long as the pane does. */
   const gridPublisher = createGridPublisher({
-    terminalId: props.terminalId,
+    terminalId: () => terminalId,
     hostState: hostEntryKind,
     ptyLive: () =>
-      activeArm(terminalStore.getMetadata(props.terminalId)) !== undefined,
+      activeArm(terminalStore.getMetadata(terminalId)) !== undefined,
     resize: (grid) =>
       activePadiRpc.lifecycle.resize({
-        id: props.terminalId,
+        id: terminalId,
         cols: grid.cols,
         rows: grid.rows,
       }),
+    run: (action) => {
+      runAction("publish terminal grid", action);
+    },
   });
-
-  function publishDimensions(size: TerminalGrid): UiAction {
-    return gridPublisher.publish(size);
-  }
 
   // Wire kolu's policy over the live terminal. Runs inside <Xterm>'s reactive
   // owner, so every listener / disposable registered here is cleaned up on
   // disposal alongside the terminal the kit owns.
   const onReady = (h: XtermHandle) => {
-    onCleanup(registerTerminalElement(props.terminalId, h.container));
+    onCleanup(registerTerminalElement(terminalId, h.container));
+    live = h;
     setHandle(h);
     const term = h.terminal;
 
@@ -322,34 +380,36 @@ const Terminal: Component<{
 
     // Index the loopback URLs this terminal prints, so its Ports section can
     // claim a server that detached from its process subtree (see printedPorts).
-    const printedPorts = trackPrintedPorts(term, props.terminalId);
+    // The index starts when this scope settles and stops and drops in the
+    // undo of that step, which runs before the teardown below.
+    const printedPorts = indexPrintedPorts(term, terminalId);
 
     // Consumer teardown registered HERE, inside onReady — NOT at the component
     // body top. `<Xterm>` is a plain JSX child (no own reactive owner), so a
     // body-registered `onCleanup` lands FIRST on the shared owner and runs LAST
-    // under SolidJS LIFO — after the kit's `terminal.dispose()` / webgl-unload,
-    // and (since `cleanNode` has no per-entry try/catch) skipped entirely if
-    // either throws. Registered from inside `onReady` it lands AFTER the kit's
+    // under Solid's LIFO — after the kit's `terminal.dispose()` / webgl-unload,
+    // so it would be the one that sees an already-disposed graph (Solid 2 runs
+    // every cleanup even when one throws, but ORDER is still ours to get
+    // right). Registered from inside `onReady` it lands AFTER the kit's
     // disposal registrations, so LIFO runs it FIRST: the stream aborted, the
     // refs/diagnostics deregistered, backfill disposed, and the `__xterm` #606
     // bridge cleared BEFORE the terminal is disposed — the old single-function
     // order (`Terminal.tsx`'s pre-cut cleanup), restored across the boundary.
     onCleanup(() => {
       attachTornDown = true;
-      attachFiber?.interruptUnsafe();
-      attachFiber = null;
-      if (staleGridReopenTimer !== null) clearTimeout(staleGridReopenTimer);
-      staleGridReopenTimer = null;
-      unregisterTerminalRefs(props.terminalId);
+      // The same end the hide takes, in the same order and for the same reason
+      // (`closeAttachStream`) — plus the publish the pane still owes nobody.
+      closeAttachStream();
+      gridPublisher.cancel();
+      unregisterTerminalRefs(terminalId);
       disposeDiagnostics?.();
       disposeDiagnostics = null;
       linkProviderDisposable?.dispose();
       linkProviderDisposable = null;
-      printedPorts.dispose();
       backfill?.dispose();
       backfill = null;
       (h.container as HTMLElement & { __xterm?: XTerm }).__xterm = undefined;
-      setHandle(null);
+      live = null;
     });
 
     // Linkify `path:line[:col][-end]` references in terminal output. The link
@@ -362,7 +422,7 @@ const Terminal: Component<{
 
     // Production path for handlers that need live xterm/addon refs (e.g.
     // export-as-PDF reads the serialize addon; diagnostics read the probes).
-    registerTerminalRefs(props.terminalId, {
+    registerTerminalRefs(terminalId, {
       xterm: term,
       serialize: h.addons.serialize,
       probes: {
@@ -374,16 +434,16 @@ const Terminal: Component<{
     });
     // Diagnostics subscribes to hasWebgl via accessor — keeps it the single
     // source of truth, no imperative updater to forget.
-    disposeDiagnostics = registerDiagnostics(props.terminalId, {
-      xterm: term,
+    disposeDiagnostics = registerDiagnostics(terminalId, {
       renderer: () => (h.webgl.hasWebgl() ? "webgl" : "dom"),
-      // The gate on ALL bytes. `cols`/`rows` above are read off xterm, which
-      // reports its invented 80×24 for a pane that has never measured its own
-      // box — so without this the dialog cannot tell "waiting to be measured,
-      // no attach stream open" from "attached and quiet". On screen the two are
-      // identical (a blank terminal), which is why the fact has to be named
-      // somewhere the code can see it.
-      measured: () => h.grid() !== null,
+      // Both grids, from the kit's own two signals — the size the terminal IS
+      // and the size this pane's box WANTS. They differ for a settle window
+      // plus a round trip after any box change, so a dialog showing one of them
+      // cannot explain a terminal that looks a row short; and `wanted` being
+      // null is also "this pane has never measured, so no attach stream has
+      // opened" — a state that looks exactly like attached-and-quiet on screen.
+      term: h.termGrid,
+      wanted: h.wantedGrid,
       scrollLock: {
         locked: h.scrollLock.isLocked,
         pendingChunks: h.scrollLock.pendingChunks,
@@ -394,22 +454,6 @@ const Terminal: Component<{
     // xterm.js has attachCustomKeyEventHandler for intercepting keys.
     // Return false to prevent xterm from handling the key.
     term.attachCustomKeyEventHandler((e: KeyboardEvent) => {
-      // Shift+PageUp / Shift+PageDown are the ONLY chords this xterm build turns
-      // into a viewport scroll (KeyboardResultType.PAGE_UP / PAGE_DOWN →
-      // scrollLines). Shift+Home/End emit escape SEQUENCES, not scrolls — arming
-      // on them would leave a stale intent that an unrelated programmatic
-      // off-bottom scroll could latch onto within the window (#1272). So arm
-      // only on the keys that actually scroll; the resulting synchronous
-      // onScroll must read as user intent or the latch suppresses it. The key
-      // still falls through to xterm below.
-      if (
-        e.type === "keydown" &&
-        e.shiftKey &&
-        (e.key === "PageUp" || e.key === "PageDown")
-      ) {
-        h.scrollLock.armUserScrollIntent("keyboard");
-      }
-
       // Let Cmd+key pass through to browser (except copy/paste without Shift)
       if (e.metaKey) {
         const key = e.key.toLowerCase();
@@ -502,7 +546,7 @@ const Terminal: Component<{
       fetch: (before, max, epoch) =>
         runActionPromise(
           activePadiRpc.screen.history({
-            id: props.terminalId,
+            id: terminalId,
             before,
             max,
             // SPREAD, never `epoch` outright (#17): the field is
@@ -538,114 +582,169 @@ const Terminal: Component<{
     // `attention/useAttentionFacts`), so the client no longer needs a snapshot-vs-delta
     // boundary here: the backfill controller keys off the frame's own
     // `kind === "snapshot"` discriminator below.
-    // Reset xterm + the scroll lock so the NEXT stream's first frame (a fresh
-    // snapshot) replaces stale bytes without double-painting. Shared by the inner
-    // `onRetry` (a transparent STREAM_RETRY re-subscribe on a transport blip) and
+    // Make the pane ready for the NEXT stream's first frame (a fresh snapshot),
+    // so it replaces stale bytes without double-painting. Used by the inner
+    // `onRetry` (a transparent STREAM_RETRY re-subscribe on a transport blip),
     // the outer re-attach (a mid-chain padi death STREAM_RETRY won't retry —
-    // done-criterion (c)).
-    const resetForFreshSnapshot = () => {
+    // done-criterion (c)), and the reveal.
+    //
+    // TWO halves, because the reveal may use only one of them. CLEARING is the
+    // half nobody can see: the write pipeline, the scroll lock and the backfill
+    // cursor, all of which describe bytes that are about to be superseded.
+    const clearForFreshSnapshot = () => {
       // Drop write-pipeline pending (coalesce + scroll-lock) WITHOUT writing —
-      // a flush would re-paint pre-reset chunks onto the cleared screen.
+      // a flush would re-paint pre-reset chunks onto the snapshot that replaces
+      // them. First, because `terminal.reset()` clears the screen buffer only:
+      // a chunk already queued in xterm parses after it (`internals.ts`).
       h.clearPendingOutput();
-      handle()?.terminal?.reset();
       h.scrollLock.reset("drop");
       // Forget the backfill cursor: the next frame is a fresh snapshot that
       // re-seeds it (below). Fetching against the old cursor would splice onto
-      // the terminal we just reset.
+      // a buffer the snapshot has since replaced.
       backfill?.reset();
     };
-    // The attach stream may not open until this pane has MEASURED its own box.
+    // …and BLANKING, which is visible, and therefore only for the ends that
+    // have NO snapshot in hand: a transport re-subscribe (`onRetry`) and a
+    // stale-grid reopen, both of which are getting rid of bytes the pane must
+    // stop looking at, with the replacement a round trip away. A reveal is not
+    // one of those — it blanks nothing, and its snapshot carries its own reset
+    // instead (the open's `repaint`).
+    const resetForFreshSnapshot = () => {
+      clearForFreshSnapshot();
+      live?.terminal?.reset();
+    };
+    // The attach stream may open only while this pane is SHOWN — measured AND
+    // visible — and it ENDS the moment the pane stops being either.
     //
-    // The snapshot the host serializes is bytes laid out FOR A GRID — cursor
-    // moves and wraps are only meaningful at the width they were written for.
-    // An unmeasured xterm reports the 80×24 its constructor invents, and a pane
-    // that is hidden at mount (a collapsed split, a background sub-tab) can
-    // never be measured, so it keeps reporting that invented grid. Attaching
-    // there paints a screen laid out for the real width into 80 columns;
-    // revealing the pane then REFLOWS the damage rather than repainting it, and
-    // the repair never comes, because the grid the client finally publishes is
-    // the one the PTY already had — and kaval no-ops a same-dimensions resize,
-    // so no SIGWINCH ever reaches the process. Only a genuine resize (nudging
-    // the divider) fixed it.
-    //
-    // So: no grid, no bytes. Gating here — rather than dropping or buffering
-    // frames after the fact — is what makes the bad state unrepresentable,
-    // because the grid is also what we ASK for the snapshot AT (below), and a
-    // request can't carry a size we haven't measured.
-    //
-    // The latch is the kit's (`onceMeasured`), not a local boolean: it owns the
-    // measurement hazard, so "wait for a real grid" is one call here rather than
-    // a re-derivation of the rule beside the rule.
-    h.onceMeasured(() => openAttachStream());
+    // The JUDGMENT — why each half is required, and why a hidden pane's
+    // measurement is not lost — is `shownPane.ts`'s; what stays here is the two
+    // live facts and the acts they drive. MEASURED is `h.wantedGrid()`, the
+    // kit's one door for a real measurement of this pane's box (an unmeasured
+    // xterm reports the 80×24 its constructor invents); VISIBLE is the tile's
+    // own `visible` prop, which a mobile body hidden with `content-visibility`
+    // still has a measurable box under.
+    const shown = () => h.wantedGrid() !== null && props.visible;
+    // IN FRONT is the shell's other fact: whether the view this pane is drawn
+    // in is the one being looked at (false while the Conductor covers the
+    // workspace). It does not touch the attach — the pane keeps drawing — only
+    // whether it states a size (`shownPane.ts`).
+    const viewShown = () => props.viewShown;
+    const shownPane = createShownPane({
+      attach: (facts) => {
+        // Everything the pane still holds from the attach its last hide ended
+        // has to go — but the SCREEN is not cleared, because the snapshot this
+        // open is answered with carries its own reset (`repaint` below).
+        clearForFreshSnapshot();
+        openAttachStream({ cause: "attach", repaint: true }, facts);
+      },
+      detach: closeAttachStream,
+      publish: gridPublisher.publish,
+      cancelPublish: gridPublisher.cancel,
+      // The OTHER thing that can owe the PTY a size: a grid change that
+      // happened while this pane's host was not connected (kolu#2101 K4). The
+      // grid effect below fires per GRID CHANGE, so nothing re-observes the host
+      // coming back — and if the open attach stays silent through the outage
+      // there is no re-attach to restate it either, leaving the PTY at its old
+      // size with no symptom but wrong output. So the gate is re-observed on the
+      // host's state too (below), and leans on the latch for idempotence: with
+      // nothing owed it does nothing, and a restatement that lands clears the
+      // latch. Reachable on the LOCAL host too — `daemon.restart` drains it out
+      // of `connected`. No settle window: the latched grid is a measurement that
+      // stopped moving an outage ago. Behind the Conductor it stays owed.
+      restateOwed: gridPublisher.republishSuppressed,
+    });
+    // The facts come from the COMPUTE and travel as values: the effect phase is
+    // untracked, so a read down in the gate — or in the attach the gate opens —
+    // would see them without depending on them, and warn besides. What wakes
+    // the gate is named here, once. `wanted` rides along for the attach: it is
+    // already a dependency through `shown`, and the open needs the grid itself.
+    createEffect(
+      () => ({
+        shown: shown(),
+        viewShown: viewShown(),
+        hostState: hostEntryKind(),
+        wanted: h.wantedGrid(),
+      }),
+      (facts) => {
+        shownPane.observe(facts);
+      },
+      // Named by hand: the compiler names no effect, so every effect in this
+      // component otherwise reports at the `<Terminal>` JSX site alone.
+      { name: "observeShownPane" },
+    );
 
-    // The ONE publisher of this pane's grid CHANGES → the PTY. (The attach's own
+    // The ONE publisher of this pane's WANTED grid → the PTY. (The attach's own
     // `resizeTo` states the grid the pane OPENS at; every change after that
-    // travels here.) `grid` is value-compared inside the kit, so this fires
-    // exactly once per REAL grid change — the initial fit included — and never
-    // for a re-fit that measured nothing new.
+    // travels here — and a change measured while the pane is hidden travels
+    // nowhere, because the attach the reveal opens restates it.) `wantedGrid` is
+    // value-compared inside the kit, so this fires exactly once per REAL
+    // measurement change — the initial fit included — and never for a re-fit
+    // that measured nothing new.
     // Driving it from the signal rather than a second `onResize` callback door
     // means "who states this pane's size" has a single answer.
     createEffect(
-      on(h.grid, (measured) => {
-        if (measured)
-          runOwnedAction("publish terminal grid", publishDimensions(measured));
+      // `shown`/`viewShown` are SAMPLED here, not tracked: a measurement is
+      // what publishes, and a visibility change is the other effect's to act
+      // on.
+      () => ({
+        measured: h.wantedGrid(),
+        shown: untrack(shown),
+        viewShown: untrack(viewShown),
       }),
+      ({ measured, shown: isShown, viewShown: inFront }) => {
+        if (measured)
+          shownPane.measured(measured, { shown: isShown, viewShown: inFront });
+      },
+      { name: "publishMeasuredGrid" },
     );
 
-    // The pty's OWN grid, as the record states it — the one fact that makes a
-    // FOREIGN resize observable, and this pane's route into the same re-attach
-    // lane a refused snapshot takes.
-    //
-    // `snapshotGridMoved` (the frame check below) catches only the narrow case
-    // where another viewer's resize beat OUR snapshot back. Once attached there
-    // is no frame at all: the other viewer's attach reflows the pty and this
-    // pane goes on receiving deltas laid out for a grid it never asked for. The
-    // record is the channel that carries it (`TerminalEndpoint.noteGrid`).
-    //
-    // The JUDGMENT — a settle window, and the one mismatch to sit out — is
-    // `foreignGrid.ts`'s; what stays here is the three live facts and the
-    // re-attach. See that module's header for why waiting is the whole policy.
+    // The pty's OWN grid, as the record states it — the standing fact that says
+    // this pane is not getting the size it ASKED for, and its route back to one
+    // it wants. The WHY and the judgment (a settle window, and the one mismatch
+    // to sit out) are `foreignGrid.ts`'s; what stays here is the live facts it
+    // binds and the re-attach.
     const foreignGrid = createForeignGridWatcher({
-      served: () =>
-        activeArm(terminalStore.getMetadata(props.terminalId))?.grid,
-      mine: h.grid,
+      served: () => activeArm(terminalStore.getMetadata(terminalId))?.grid,
+      // The grid this pane WANTS, never the one its terminal currently has: the
+      // terminal follows the pty by design now, so comparing the two served
+      // facts would always agree and the watcher would never fire. Absent while
+      // the view is behind the Conductor: a pane that states no size has none
+      // to compare.
+      mine: () => (viewShown() ? h.wantedGrid() : null),
       hostState: hostEntryKind,
-      reopen: () => reopenForForeignGrid?.(),
+      reopen: () => reassertGrid?.(),
       settleMs: FOREIGN_GRID_SETTLE_MS,
     });
     onCleanup(() => foreignGrid.dispose());
     createEffect(
-      on(
-        () => activeArm(terminalStore.getMetadata(props.terminalId))?.grid,
-        () => foreignGrid.observe(),
-      ),
-    );
-
-    // …and the OTHER thing that can owe the PTY a size: a grid change that
-    // happened while this pane's host was not connected (kolu#2101 K4). The
-    // effect above fires per GRID CHANGE, so nothing re-observes the host coming
-    // back — and if the open attach stays silent through the outage there is no
-    // re-attach to restate it either, leaving the PTY at its old size with no
-    // symptom but wrong output. This watches the host entry instead, and leans
-    // on the latch for idempotence: with nothing owed the action is
-    // `Effect.void`, and a restatement that lands clears the latch, so the
-    // effect's re-runs (and a tile that mounts while the host is already up)
-    // cost nothing. Reachable on the LOCAL host too — `daemon.restart` drains
-    // it out of `connected`.
-    createEffect(
-      on(hostEntryKind, (kind) => {
-        if (kind === "connected")
-          runOwnedAction(
-            "publish terminal grid",
-            gridPublisher.republishSuppressed(),
-          );
-      }),
+      () => {
+        const served = activeArm(terminalStore.getMetadata(terminalId))?.grid;
+        // The pane's own wanted grid is SAMPLED: this watcher is armed by the
+        // RECORD moving (and by the view coming back in front), never by the
+        // pane's own measurements, which would re-arm the settle window on
+        // every frame of a divider drag.
+        const mine = viewShown() ? untrack(h.wantedGrid) : null;
+        return gridHeldByAnother(served, mine);
+      },
+      (held) => {
+        foreignGrid.observe(held);
+      },
+      { name: "observeForeignGrid" },
     );
 
     // Supersession for restartable attach loops: every attempt holds its OWN
     // state in its closure and asks the gate whether it is still the live one.
     // See `attachAttempts.ts`.
     const attempts = createAttemptGate();
+
+    /** WHY an attach opens — the one fact the lanes differ by, carried as an
+     *  argument of the open rather than as a mark left on the pane for the next
+     *  one to find. Each lane names both halves at the call site: a reveal owes
+     *  its first snapshot a repaint (the hide deliberately left the old screen
+     *  standing), the foreign-grid watcher's reopen is `"foreign"` on the wire
+     *  so the host can count attaches a user never asked for, and every other
+     *  reopen is an ordinary `"attach"` that blanked the screen itself. */
+    type OpenReason = { cause: AttachCause; repaint: boolean };
 
     // Carve-out (Leak A): `terminalAttach` is a padi SURFACE stream member
     // (`padiSurface.streams.terminalAttach`), but its health is the terminal's
@@ -665,17 +764,31 @@ const Terminal: Component<{
     // ends, dies through the run edge (console + toast). Enrolling here instead
     // would flicker the fleet's health on every ordinary overflow re-attach and
     // still not answer "is THIS pane alive".
-    function openAttachStream() {
+    function openAttachStream(why: OpenReason, opened?: ShownPaneFacts) {
       // ALL of this attempt's state lives here, in its closure — never in a
       // binding a successor could overwrite. `attempt` decides whether this
       // loop's work still counts; `superseded` is this attempt's own teardown
       // latch, set BEFORE its fiber is interrupted.
       const attempt = attempts.open();
       let superseded = false;
-      /** The grid THIS attach attempt asked the host to serialize at. Written by
-       *  the thunk on every open, read by the snapshot frame that answers it — so
-       *  an attempt and the grid it is only valid for are one thing, not two. */
-      let requestedGrid: TerminalGrid | null = null;
+      /** THIS attempt's fiber — never the shared `attachFiber`, which a
+       *  successor may already hold, and interruptible before the fork has
+       *  returned it (`attachAttempts.ts`). */
+      const ownFiber = createOwnFiber();
+      /** The reason, spent. Both halves are ONE-SHOT and the shot is this
+       *  attempt's FIRST: the repaint is owed to the first snapshot frame, and
+       *  the cause describes the open, so the loop's own re-subscribe after a
+       *  transport blip reports the ordinary one. */
+      let repaintOwed = why.repaint;
+      let causeOwed: AttachCause | null = why.cause;
+      /** The pane as it stood when this attempt was OPENED, when the opener was
+       *  a Solid effect — the reveal. Spent on the FIRST subscribe below,
+       *  because that subscribe happens on the effect's own stack, where
+       *  reading `h.wantedGrid()` / `props.viewShown` would be
+       *  STRICT_READ_UNTRACKED. Every later entry of the thunk (the loop's own
+       *  re-attach) is off that stack and reads the pane as it is THEN, which
+       *  is the point of re-entering it. */
+      let openedWith: ShownPaneFacts | null = opened ?? null;
 
       /** Live = still the current attempt AND not torn down. `isCurrent()` alone
        *  stays true forever when no successor opens, so an unmounted pane's
@@ -698,86 +811,108 @@ const Terminal: Component<{
         resetForFreshSnapshot,
       );
 
-      /** Does a snapshot answered by THIS attempt still describe the pane?
+      /** End this loop and start exactly one replacement, built from the pane
+       *  as it is NOW — the FOURTH reopen lane, named in `reattachingStream.ts`'s
+       *  module-header taxonomy along with the other three (kolu#2101 K5).
        *
-       *  An absent side ANSWERS: with nothing to compare there is no evidence of
-       *  a mismatch, and refusing on ignorance would livelock the reopen loop
-       *  rather than protect anything. The reachable absences are both benign —
-       *  no request has been made yet, or the pane has been disposed and its grid
-       *  released. */
-      // The predicate itself is `@kolu/padi-client/attach`'s, not this pane's:
-      // "a snapshot is only valid at the grid it was asked for" is a property of
-      // the `terminalAttach` CONTRACT — including the clause no consumer guesses,
-      // that another client attaching at its own size resizes this pty underneath
-      // us — so it lives with the stream rather than in whichever app learned it
-      // the expensive way. What stays here is the pane's own inputs: the grid it
-      // asked at, and the grid it has now.
-      const answersCurrentGrid = (): boolean =>
-        snapshotAnswersGrid(requestedGrid, h.grid());
-
-      /** End this loop and start exactly one replacement — the FOURTH reopen
-       *  lane, named in `reattachingStream.ts`'s module-header taxonomy along
-       *  with the other three (kolu#2101 K5).
+       *  Two callers, both about a size rather than a failure:
+       *   - the served-grid watcher (`"foreign"`): the pty is sitting at a size
+       *     this pane did not ask for and has stayed there past the settle, so
+       *     re-attaching is how the pane asks again (`resizeTo` is
+       *     last-attach-wins — the attach IS the assertion);
+       *   - a transport retry behind the Conductor (`"attach"`): the fence would
+       *     replay this attempt's captured `resizeTo`, and a tile behind the
+       *     Conductor states no size (`attachInput.ts`), so it reopens instead
+       *     and the successor asks for nothing.
+       *  Neither can go through the loop's own error channel because nothing
+       *  failed that a replay would repair: what is wrong is a size.
        *
-       *  It cannot go through the loop's own error channel and that is why it
-       *  exists: the second grid check runs in an xterm WRITE CALLBACK, not in
-       *  the iterator, so there is no return value the loop would read. Routing
-       *  it through the loop proper would mean plumbing a refusal back out of a
-       *  callback the loop has no handle on — surgery, not a cheap re-route — so
-       *  what it takes instead is the loop's DISCIPLINE: the same
+       *  What it takes instead is the loop's DISCIPLINE: the same
        *  {@link REATTACH_BACKOFF_MS} pause, in the same order the loop uses
        *  (reset now, re-subscribe after the pause), rather than reopening
        *  instantly and letting one lane jump the queue. Its episode accounting
-       *  needs no special case: it fires only after a snapshot has actually been
-       *  WRITTEN, and a delivered frame refills both budgets, so the fresh loop
-       *  legitimately starts a fresh episode instead of escaping an old one's.
+       *  needs no special case: a delivered frame refills both budgets.
        *
        *  Guarded by `attemptLive()` at every call site, so several superseded
        *  callbacks reaching here produce ONE successor, not a cascade. */
-      const reopenForStaleGrid = () => {
+      const endAndReopen = (cause: AttachCause) => {
         // Latch first, interrupt second — the window between them is exactly
         // where a late frame of this attempt would otherwise land.
+        //
+        // The interrupt is this attempt's OWN fiber's. From the fence's retry
+        // hook the fiber is the one running the hook; the runtime applies the
+        // interrupt at the next step of its run loop, before the retry's
+        // pause, so the replay never goes out. And should a drop ever fail the
+        // first subscribe in the same turn as the fork, before the handle
+        // exists, the interrupt is owed and applied when the fork returns —
+        // while the fence sits in that pause.
+        //
+        // BETA-ASSUMPTION(4.1.5): an interrupt issued from inside the fence's onRetry hook stops the stream before the retry's re-subscribe.
+        // Measured by packages/client/src/terminal/ownFiber.test.ts with the
+        // real `unenrolledStreamCall`: one subscribe, not two.
         superseded = true;
-        attachFiber?.interruptUnsafe();
+        ownFiber.interrupt();
         resetForFreshSnapshot();
         // The pause is a timer rather than a sleeping fiber because there is no
         // fiber left to sleep in — this attempt's was just interrupted. It is
         // cancelled by the component teardown, which is the same lifetime the
         // interrupt above respects.
-        if (staleGridReopenTimer !== null) clearTimeout(staleGridReopenTimer);
-        staleGridReopenTimer = setTimeout(() => {
-          staleGridReopenTimer = null;
+        clearTimeout(reassertTimer ?? undefined);
+        reassertTimer = setTimeout(() => {
+          reassertTimer = null;
           if (attachTornDown) return;
-          openAttachStream();
+          openAttachStream({ cause, repaint: false });
         }, REATTACH_BACKOFF_MS);
       };
+      /** The input the fence will replay on a transport retry — the one the
+       *  current subscribe of THIS attempt was opened with. */
+      let sent: TileAttachInput | null = null;
+      /** The fence's retry hook: replay as always (clearing the screen for the
+       *  fresh snapshot the replay brings), or — behind the Conductor, with a
+       *  size captured — end this attempt and reopen asking for nothing. */
+      const onRetry = onlyWhenCurrent({ isCurrent: attemptLive }, () => {
+        if (sent && attachRetry(sent, viewShown()) === "reopen")
+          endAndReopen("attach");
+        else resetForFreshSnapshot();
+      });
 
       // The served-grid watcher's route into THIS attempt (see the binding's
       // note). Guarded exactly as every other cross-lane callback is, so a
       // watcher tick that lands on a superseded attempt does nothing.
-      reopenForForeignGrid = onlyWhenCurrent(
-        { isCurrent: attemptLive },
-        reopenForStaleGrid,
+      // `"foreign"` is the watcher lane's only cause: an attach that exists
+      // because another viewer took the terminal is not the same event as a
+      // user revealing a pane, and the host can only tell them apart if the
+      // client says which it is.
+      reassertGrid = onlyWhenCurrent({ isCurrent: attemptLive }, () =>
+        endAndReopen("foreign"),
       );
+
+      // The hide route into THIS attempt (see the binding's note). A close is
+      // the one end that opens no successor, so it has to set the attempt's own
+      // latch: `attempts.open()` is what supersedes everywhere else, and there
+      // is no open here to do it.
+      supersedeAttempt = () => {
+        superseded = true;
+      };
 
       const consume = consumeReattachingStream(
         () => {
-          // Read the grid at the moment this stream is opened, and REMEMBER it:
-          // the snapshot that comes back is only meaningful at this exact grid,
-          // so the frame handler checks it before painting a single byte.
+          // The grid this pane WANTS, read at the moment the stream opens,
+          // and the input built from it (`attachInput.ts`, which says what an
+          // attach may carry and what a transport retry may replay). Nothing
+          // downstream compares a frame against it: what comes back states
+          // its OWN grid and the pane follows that.
           //
-          // This thunk is NOT the transport-retry path: `unenrolledStreamCall`
-          // invokes the procedure once and oRPC's retry plugin re-subscribes by
-          // replaying that captured input, so a STREAM_RETRY re-sends the grid
-          // recorded here even if the pane has resized since.
-          // `consumeReattachingStream`'s own outer re-attach DOES re-enter this
-          // thunk and picks up a fresh grid — which is why the frame handler's
-          // response to a stale answer is to REFUSE the frame (returning a
-          // `StaleSnapshotGrid`, channel 2) and let that outer loop reopen,
-          // rather than to paint and correct afterwards.
+          // This thunk is NOT the transport-retry path: the fence re-subscribes
+          // by replaying the input captured here (`dev/skills/streaming/
+          // SKILL.md`, "A member's input is CAPTURED"), while
+          // `consumeReattachingStream`'s own outer re-attach DOES re-enter it
+          // and picks up a fresh one. In front, a replayed stale grid is
+          // repaired by the served-grid watcher, the lane a foreign viewer's
+          // resize takes; behind the Conductor `onRetry` reopens instead.
           //
-          // Absent is unreachable — `onceMeasured` opens the stream only once a
-          // grid exists, and a measured grid is never un-measured.
+          // Absent is unreachable — the shown-pane gate opens the stream only
+          // once a measurement exists, and a measured box is never un-measured.
           //
           // So a throw here is a DEFECT (channel 1 in `reattachingStream`'s
           // header) and that is what makes it fail loud: the re-attach loop
@@ -786,33 +921,46 @@ const Terminal: Component<{
           // Retrying it would instead run `resetForFreshSnapshot` every 300ms,
           // blanking the user's pane three times a second. This is the ONE throw
           // on the attach path that means it: the unreachable-by-construction
-          // breach, with no repair to attempt. Every recoverable condition on
-          // this path is a returned value, never a throw.
-          const measured = h.grid();
+          // breach, with no repair to attempt.
+          // The opening facts, when the opener handed them over (the reveal's
+          // effect), else the pane as it is right now — the loop's own
+          // re-attach, which is exactly the open that must look again.
+          const facts = openedWith;
+          openedWith = null;
+          const measured = facts ? facts.wanted : h.wantedGrid();
           if (!measured) {
             throw new Error(
-              `terminal ${props.terminalId}: attach opened without a measured grid`,
+              `terminal ${terminalId}: attach opened without a measured grid`,
             );
           }
-          requestedGrid = measured;
+          // The reason this attempt opened, spent as it is sent: the loop's
+          // own re-attach re-enters this thunk, and that open is an ordinary
+          // one rather than a second foreign one. (A transport retry does NOT
+          // re-enter it — see above — it replays this input, cause and all.)
+          const cause = causeOwed ?? "attach";
+          causeOwed = null;
+          sent = tileAttachInput({
+            id: terminalId,
+            cause,
+            wanted: measured,
+            viewShown: facts ? facts.viewShown : viewShown(),
+          });
           return unenrolledStreamCall(
             activePadiStreams.terminalAttach.unenrolled,
-            // `resizeTo`, not a description of this pane: the host resizes the
-            // shared PTY to it before serializing.
-            { id: props.terminalId, resizeTo: measured },
+            sent,
             {
               // Names the PANE, in the framework's `<key>[<id>]` spelling and
               // with the same terminal id the attach loop's log lines carry — a
               // canvas of panes attaches the same member N times, and a
               // liveness table that could not tell them apart would name none
               // of them (kolu#2101 J2).
-              label: `terminalAttach[${props.terminalId}]`,
+              label: `terminalAttach[${terminalId}]`,
               // The attempt's lifetime IS its fiber — interrupting it tears the
               // subscription down through the stream's own finalizers, so there
-              // is no signal to thread into the call (D10/#18). The reset hook
-              // stays guarded for the same reason as before: a superseded
-              // attempt's retry must not wipe the successor's screen.
-              onRetry: resetIfLive,
+              // is no signal to thread into the call (D10/#18). The hook stays
+              // guarded for the same reason as before: a superseded attempt's
+              // retry must not wipe the successor's screen, or reopen past it.
+              onRetry,
             },
           );
         },
@@ -822,67 +970,27 @@ const Terminal: Component<{
           // arrive here — and consuming one would paint into a terminal the
           // successor has already reset.
           if (!attemptLive()) return;
-          // REFUSE a snapshot that answers a grid this pane no longer has.
+          // THE STREAM OWNS THIS TERMINAL'S SIZE (`@kolu/padi-client/attach`,
+          // rule 1, which is where the argument lives). Two frames state a
+          // size and the pane obeys both, HERE, in the order they arrived:
           //
-          // A snapshot is bytes laid out for the grid it was serialized at, and
-          // THREE paths can make that grid stale between the ask and the answer:
-          // a resize while the request is in flight (a reload's one-column
-          // layout settle is the common one), a STREAM_RETRY, which re-subscribes
-          // by replaying the ORIGINAL captured input, and another client
-          // attaching at its own size — `resizeTo` is last-attach-wins on a
-          // SHARED pty (`@kolu/padi-client/surface`'s `PadiTerminalAttachInputSchema`),
-          // so a phone joining this terminal resizes it under this pane. Painting
-          // the answer anyway and correcting the PTY afterwards does NOT undo the
-          // damage — a later SIGWINCH repaints a full-screen app, but nothing
-          // rebuilds scrollback that has already been wrapped at the wrong width.
+          //   · a `resized` — the pty's mirror changed size at this exact point
+          //     between two bytes. Nothing else happens: no bytes, no backfill
+          //     seed, no repaint debt spent. `h.resize` walks it through the
+          //     same write door the bytes take, so it lands behind everything
+          //     the unfocused coalescer or an engaged scroll lock is holding
+          //     and ahead of everything that follows.
+          //   · a `snapshot` — bytes already laid out for the frame's own grid.
+          //     The terminal is set to that grid FIRST and painted SECOND, so a
+          //     screen is never parsed at a width it was not serialized for.
           //
-          // So: do not paint at all. RETURNING the refusal fails the attempt in
-          // the recoverable channel, and `consumeReattachingStream` resets the
-          // screen and reopens through the thunk above, which reads the CURRENT
-          // grid. Its 300ms backoff bounds the loop, and a pane that has stopped
-          // resizing converges on its first reopen.
-          //
-          // It is a RETURN and not a throw because that promise has to be true.
-          // Spelled as a throw, this refusal was a defect the failure-only retry
-          // never saw: the loop died, the pane went permanently blank over a live
-          // agent, and the toast said "reopening" (kolu#2101 deploy #2 incident
-          // #3 — three panes at once on a 66→65 column settle, and again from a
-          // phone attaching mid-session). The channel is now in the type.
-          //
-          // This is the FIRST of two checks — the cheap guard that stops the
-          // common case before a single byte is written or any backfill state is
-          // touched. Receipt is not when the bytes LAND, so the write callback
-          // re-checks; the why is stated in full there.
-          if (isSnapshotFrame(frame) && !answersCurrentGrid()) {
-            return new StaleSnapshotGrid({
-              terminalId: props.terminalId,
-              requested: requestedGrid,
-              current: h.grid(),
-            });
-          }
-          // THE FOREIGN RESIZE — the case the check above structurally cannot
-          // see, and the reason contract 5.5 put the SERVED grid on the frame.
-          //
-          // `answersCurrentGrid` compares two LOCAL measurements, so it is blind
-          // to another viewer asserting its own size: `resizeTo` is
-          // last-attach-wins on a shared pty, and our own attach asked at OUR
-          // grid, so asked === current and it waves the frame through. But the
-          // bytes came back serialized at the OTHER viewer's width, and painting
-          // them wraps scrollback at a width this pane never had — the same
-          // damage, from a cause the local check cannot detect.
-          //
-          // Same disposition, and deliberately so: refuse in the recoverable
-          // channel and let the loop reopen at the current grid. Two viewers
-          // then ping-pong the width, which is the multi-client contract's own
-          // stated outcome — "contention costs a repaint, never the attach
-          // loop" — bounded by the loop's backoff.
-          if (snapshotGridMoved(frame, requestedGrid)) {
-            return new StaleSnapshotGrid({
-              terminalId: props.terminalId,
-              requested: requestedGrid,
-              current: snapshotGrid(frame) ?? h.grid(),
-            });
-          }
+          // ONE reading for both arms (`frameGrid`), so covering `snapshot`
+          // while forgetting `resized` is not spellable here. There is no
+          // refusal arm: `reattachingStream.ts` keeps the obituary of the one
+          // that used to be here.
+          const statedGrid = frameGrid(frame);
+          if (statedGrid) h.resize(statedGrid);
+          if (isResizedFrame(frame)) return;
           // A `snapshot` frame begins a fresh snapshot (initial attach or a
           // MID-STREAM overflow re-attach). Consume it as one indivisible act:
           // `consumeSnapshotFrame` INVALIDATES the backfill controller synchronously
@@ -897,19 +1005,33 @@ const Terminal: Component<{
           // fetch fires until a real user scroll-up. The committer rides the write
           // callback, which scroll-lock preserves across a buffered flush — so the
           // seed can't be lost while the user is scrolled up.
+          //
+          // Two things can make this frame a REPAINT rather than a paint. padi's
+          // overflow re-attach already sends `TERMINAL_RESET + snapshot` as one
+          // frame; a REVEAL-opened attach owes its first snapshot the same shape,
+          // because the hide deliberately left the old screen standing so that
+          // this frame could replace it in a single write instead of the pane
+          // going blank for the round trip. A pane's FIRST attach takes the same
+          // road, onto an empty terminal where a RIS paints nothing — one rule
+          // instead of two. The debt is spent HERE, past the refusal above: a
+          // snapshot that is never painted leaves it standing for the frame that
+          // is.
+          const ownReset =
+            isSnapshotFrame(frame) && frame.data.startsWith(TERMINAL_RESET);
+          const addReset = isSnapshotFrame(frame) && repaintOwed && !ownReset;
+          if (isSnapshotFrame(frame)) repaintOwed = false;
           const commitSeed = isSnapshotFrame(frame)
             ? backfill?.consumeSnapshotFrame(
                 frame.topLine,
                 frame.reflowEpoch,
-                // An overflow re-attach snapshot's data LEADS with a RIS
-                // (`TERMINAL_RESET + snapshot`); the initial attach does not. The
-                // controller's esc handler pauses on THIS frame's own leading RIS
-                // too, so the controller must know it's coming: the seam captures
+                // The controller's esc handler pauses on THIS frame's own leading
+                // RIS too, so the controller must know one is coming — whether the
+                // host sent it or the reveal prepended it below: the seam captures
                 // the committer's baseline one generation-bump BEFORE that RIS and
                 // PREDICTS it, so the frame's own reset doesn't read as an
                 // invalidation that revokes this frame's re-seed — otherwise
                 // backfill pauses forever after a re-attach (F11).
-                frame.data.startsWith(TERMINAL_RESET),
+                ownReset || addReset,
               )
             : undefined;
           // A consumed snapshot frame carries its OWN seed seam (with a per-frame
@@ -919,10 +1041,12 @@ const Terminal: Component<{
           // otherwise steal its seed. The controller mints the seam bytes
           // (`commitSeed.seam`); prepended ONLY when a controller actually consumed
           // the frame, so the seam and the controller's pending-seed FIFO stay 1:1.
-          const data = commitSeed
-            ? `${commitSeed.seam}${frame.data}`
-            : frame.data;
-          if (handle()) {
+          // The seam stays AHEAD of the reveal's RIS for exactly the reason the
+          // prediction above works: it must parse one bump before the reset it
+          // predicts, never after it.
+          const body = addReset ? `${TERMINAL_RESET}${frame.data}` : frame.data;
+          const data = commitSeed ? `${commitSeed.seam}${body}` : body;
+          if (live) {
             // The live-activity dot is no longer lit from this attach sink — it
             // mirrors padi's `activity` set (kaval's resize-excluded edge) off the
             // wire, so it works for background terminals and never flashes on a
@@ -948,25 +1072,14 @@ const Terminal: Component<{
               // those effects can precede it.
               if (!attemptLive()) return;
               h.recovery.noteData();
-              // SECOND grid check — this is where the bytes actually landed.
-              // Receipt is not that moment: the write above parses
-              // asynchronously, and scroll lock stashes the chunk until unlock,
-              // which the user controls. A pane that resized inside that window
-              // has just had a snapshot for the OLD grid parsed into it, so the
-              // seed computed from those bytes must not be committed (it would
-              // anchor backfill to a layout the buffer no longer has) and the
-              // screen must be repainted from a snapshot for the grid it now is.
-              // The frame handler's REFUSAL channel is unavailable here — this
-              // runs in an xterm callback, not the iterator, so there is no
-              // return value the loop will read — and the attempt is aborted and
-              // reopened explicitly instead. Same repair, same promise (a reopen
-              // really does follow), reached by the one route this callsite has.
-              // The first stale callback installs the one replacement; the rest
-              // are superseded by the guard above.
-              if (commitSeed && !answersCurrentGrid()) {
-                reopenForStaleGrid();
-                return;
-              }
+              // There is no second grid check here any more, and that is the
+              // point of the change: a snapshot's bytes are parsed into a
+              // terminal already set to the grid they were laid out at, and the
+              // resize that follows them arrives as its own frame BEHIND this
+              // chunk in the same door. So "did the pane move while these bytes
+              // were in flight" can no longer make the seed wrong — the buffer
+              // these bytes landed in is the one they describe, whenever scroll
+              // lock chooses to let them in.
               // Seed the backfill cursor now that this snapshot has landed in the
               // buffer (see the note above the write) — undefined, hence a no-op,
               // for a plain delta frame, which carries no `topLine`.
@@ -979,7 +1092,7 @@ const Terminal: Component<{
         // the loop logs AND keys the verdict's toast id, so an un-labelled one
         // would collapse a canvas of separately-wedged panes into a single
         // message naming none of them (kolu#2101 K1/K3-client).
-        `Terminal attach ${props.terminalId}`,
+        `Terminal attach ${terminalId}`,
         {
           // The tile's OWN exit fact, for classifying a CLEAN stream end
           // (kolu#2101): a clean end is a real PTY exit only if this tile knows
@@ -995,7 +1108,7 @@ const Terminal: Component<{
           // RPC that padi answers `TerminalNotFound` (which ends the loop), a
           // wrong "exited" costs the blank pane this change exists to kill.
           hasExited: () => {
-            const meta = terminalStore.getMetadata(props.terminalId);
+            const meta = terminalStore.getMetadata(terminalId);
             return meta !== undefined && activeArm(meta) === undefined;
           },
         },
@@ -1008,10 +1121,41 @@ const Terminal: Component<{
       // here is unreachable by construction and says so loudly rather than
       // silently ending the attach.
       attachFiber = runAction("Terminal attach", consume.pipe(Effect.orDie));
+      ownFiber.set(attachFiber);
+    }
+
+    /** End the live attach and open NOTHING — the pane stopped being shown.
+     *
+     *  The ONE teardown with no successor, which is what makes it its own
+     *  function rather than a call to an existing lane: every other end here is
+     *  a replacement, and a replacement supersedes by opening. This has to do by
+     *  hand what `attempts.open()` does for them, in the SAME order the component
+     *  teardown uses — latch first, interrupt second, cancel the pending reopen
+     *  last — because the window between the latch and the (asynchronous)
+     *  interrupt is exactly where a late frame or a stashed xterm write callback
+     *  of the dying attempt would otherwise land, and the pending
+     *  {@link REATTACH_BACKOFF_MS} timer would resurrect the loop a third of a
+     *  second after the pane went dark.
+     *
+     *  The screen is left alone: hiding a pane must not blank it, and revealing
+     *  it must not either — the stale bytes stay where nobody is looking at
+     *  them until the reveal's own snapshot arrives and replaces them in one
+     *  write.
+     *
+     *  The pane's PENDING PUBLISH goes, though, and it goes through the gate
+     *  (`shownPane.ts`), which owns what hiding costs. */
+    function closeAttachStream() {
+      supersedeAttempt?.();
+      supersedeAttempt = null;
+      reassertGrid = null;
+      attachFiber?.interruptUnsafe();
+      attachFiber = null;
+      clearTimeout(reassertTimer ?? undefined);
+      reassertTimer = null;
     }
 
     // Initial focus, mirroring the old post-fit focus on first mount.
-    if (props.visible && props.focused !== false) focusOnSelection();
+    if (props.visible && props.focused !== false) focusOnSelection(isTouch());
 
     // Bridge browser clipboard images → PTY. Capture phase fires before xterm's
     // own paste handler on the textarea, letting us intercept images while text
@@ -1027,12 +1171,12 @@ const Terminal: Component<{
       base64: string,
     ): Effect.Effect<void, unknown> {
       return deliverScratchPaste({
-        terminalId: props.terminalId,
+        terminalId: terminalId,
         name,
         base64,
         scratchWrite: (args) => activePadiRpc.scratch.write(args),
         isActive: () =>
-          activeArm(terminalStore.getMetadata(props.terminalId)) !== undefined,
+          activeArm(terminalStore.getMetadata(terminalId)) !== undefined,
         sendInput: (args) => activePadiRpc.lifecycle.sendInput(args),
         wrapPath: wrapBracketedPaste,
       });
@@ -1045,16 +1189,24 @@ const Terminal: Component<{
       name: string,
       failed: (message: string) => string,
     ): UiAction {
-      return Effect.tryPromise(() => file.arrayBuffer()).pipe(
-        Effect.flatMap((buf) =>
-          writeScratchAndPaste(name, bufferToBase64(buf)),
-        ),
-        Effect.catch((err) =>
-          Effect.sync(() => {
-            toast.error(failed(errMsg(err)));
-          }),
-        ),
-      );
+      return Effect.suspend(() => {
+        // THE LOCK, at the one place both upload paths (clipboard image and
+        // drop) deliver through: pasting a file into a terminal the Conductor
+        // drives is a person typing a path into it, so it is gated exactly
+        // like a keystroke and nudges rather than quietly writing a scratch
+        // file nothing will ever paste.
+        if (!personInput(terminalId)) return Effect.void;
+        return Effect.tryPromise(() => file.arrayBuffer()).pipe(
+          Effect.flatMap((buf) =>
+            writeScratchAndPaste(name, bufferToBase64(buf)),
+          ),
+          Effect.catch((err) =>
+            Effect.sync(() => {
+              toast.error(failed(errMsg(err)));
+            }),
+          ),
+        );
+      });
     }
 
     function uploadPastedImage(file: File): UiAction {
@@ -1147,14 +1299,19 @@ const Terminal: Component<{
   // if it should have focus. The re-fit / scroll-to-bottom on visible is owned by
   // <Xterm>; this is the focus half. defer: true — onReady handles first focus.
   createEffect(
-    on(
-      () => props.visible,
-      (visible) => {
-        if (!visible) return;
-        if (props.focused !== false) focusOnSelection();
-      },
-      { defer: true },
-    ),
+    // `focused` and the pointer kind are SAMPLED (untracked): only a visibility
+    // flip refocuses, and the focus-owning check (and whether this pointer may
+    // raise a keyboard) is a read of how things stand when it does.
+    () => ({
+      visible: props.visible,
+      focused: untrack(() => props.focused),
+      touch: untrack(isTouch),
+    }),
+    ({ visible, focused, touch }) => {
+      if (!visible) return;
+      if (focused !== false) focusOnSelection(touch);
+    },
+    { defer: true, name: "focusOnReveal" },
   );
 
   // Restore focus from two trigger sources, one guard. The `focused` prop
@@ -1166,34 +1323,42 @@ const Terminal: Component<{
   // pane's `focused`, so the nonce is what repairs it before the browser's
   // non-deterministic focus-after-removal lands (the linux flake this fixes).
   createEffect(
-    on(
-      () => [props.focused, props.refocusNonce] as const,
-      () => {
-        // A dock/canvas click writes selection from its click handler, before
-        // the browser has necessarily finished its own focus default. Focusing
-        // synchronously here lets that final default put focus back on the row.
-        // Re-check after the event turn and apply the already-written fact to
-        // the DOM; no selection write occurs on this path.
-        queueMicrotask(() => {
-          if (props.focused && props.visible) {
-            focusOnSelection();
-          }
-        });
-      },
-      { defer: true },
-    ),
+    // All three facts the refocus needs come from the COMPUTE: the trigger
+    // pair, whether this pane is on screen, and the pointer kind. An effect
+    // callback may read none of them, and a microtask that re-read them would
+    // be reading reactive state outside the window rather than taking it in.
+    () => ({
+      focused: props.focused,
+      nonce: props.refocusNonce,
+      visible: props.visible,
+      touch: isTouch(),
+    }),
+    ({ focused, visible, touch }) => {
+      if (!focused || !visible) return;
+      // A dock/canvas click writes selection from its click handler, before
+      // the browser has necessarily finished its own focus default. The one
+      // thing left to the microtask is the DOM act: it lands after that
+      // default, so the browser's own focus-after-removal cannot overwrite
+      // this pane's claim.
+      queueMicrotask(() => focusOnSelection(touch));
+    },
+    { defer: true, name: "refocusOnNonce" },
   );
 
   // Refocus terminal when search bar closes — only if this terminal should have focus.
   createEffect(
-    on(
-      () => props.searchOpen,
-      (open) => {
-        if (!open && props.visible && props.focused !== false)
-          focusOnSelection();
-      },
-      { defer: true },
-    ),
+    // Visibility, focus ownership and the pointer kind are SAMPLED: the find
+    // bar closing is the only thing that refocuses.
+    () => ({
+      open: props.searchOpen,
+      visible: untrack(() => props.visible),
+      focused: untrack(() => props.focused),
+      touch: untrack(isTouch),
+    }),
+    ({ open, visible, focused, touch }) => {
+      if (!open && visible && focused !== false) focusOnSelection(touch);
+    },
+    { defer: true, name: "refocusOnSearchClose" },
   );
 
   return (
@@ -1202,14 +1367,13 @@ const Terminal: Component<{
     // terminal search; outside any terminal it defers to the browser's native
     // find-in-page. The global dispatcher reads this marker via the
     // `findInTerminal` action's `focusScopeMarker` (input/actions.ts).
-    <div
-      class="w-full h-full relative"
-      style={{
-        position: props.visible ? "relative" : "absolute",
-        inset: "0",
-        "content-visibility": props.visible ? "visible" : "hidden",
-      }}
-      inert={!props.visible}
+    //
+    // A terminal that is not the visible one stays mounted and leaves the
+    // flow (`RetainedHost`, stacked): its xterm keeps its buffer and its box.
+    <RetainedHost
+      shown={props.visible}
+      stacked
+      class="w-full h-full"
       {...TERMINAL_SEARCH_ATTR_PROP}
     >
       <Show when={handle()?.addons.search}>
@@ -1237,13 +1401,14 @@ const Terminal: Component<{
           // FAB to catch up on output must not summon the soft keyboard (only an
           // explicit tap on the terminal does). Desktop still refocuses so the
           // user can keep typing.
-          focusOnSelection();
+          focusOnSelection(isTouch());
         }}
       />
       <Xterm
         theme={props.theme}
         fontSize={fontSize()}
         visible={props.visible}
+        boxDecided={props.boxDecided}
         webgl={shouldUseWebgl}
         scrollLockEnabled={() => preferences().scrollLock}
         fullRate={isFocused}
@@ -1271,13 +1436,21 @@ const Terminal: Component<{
         // over the network get printed as visible garbage. Fold any sticky
         // Ctrl/Alt armed on the mobile key bar into the keystroke (no-op on
         // desktop, where nothing is ever armed).
+        //
+        // THE LOCK is the next gate: xterm's `onData` carries BOTH keys and a
+        // text paste, so one check here covers every byte a person types into
+        // this terminal. A query response is the terminal answering kolu, not
+        // a person, and is dropped above before the gate ever sees it; a
+        // focus or wheel report is a person READING (clicking into the tile,
+        // scrolling a mouse-tracking TUI), so it passes the gate unasked.
         onData={(data) => {
           if (isTerminalQueryResponse(data)) return;
+          if (!isReadingReport(data) && !personInput(terminalId)) return;
           runAction(
             "send input",
             activePadiRpc.lifecycle
               .sendInput({
-                id: props.terminalId,
+                id: terminalId,
                 data: applyStickyModifiers(data),
               })
               // A keystroke has no UI to report to — the terminal is the
@@ -1287,14 +1460,14 @@ const Terminal: Component<{
         }}
         onReady={onReady}
         onTap={onTap}
-        // Injected web-link seam — loopback URLs raise the join card; ⌘-click
-        // and non-loopback keep a raw open. Lives beside fileRefLinkProvider.
-        webLinkHandler={(event, uri) =>
-          handleWebLink(event, uri, props.terminalId)
-        }
+        // Injected web-link seam, for printed URLs and OSC 8 hyperlinks alike —
+        // loopback URLs raise the join card; ⌘-click and non-loopback keep a
+        // raw open. Lives beside fileRefLinkProvider.
+        webLinkHandler={(event, uri) => handleWebLink(event, uri, terminalId)}
+        linkHover={linkHover.seam}
         webglHooks={{
           onCanvas: (c) => {
-            webglTrackerId = trackCreate(props.terminalId, c);
+            webglTrackerId = trackCreate(terminalId, c);
           },
           onBeforeRelease: () => {
             if (webglTrackerId !== null) trackLoseContextCalled(webglTrackerId);
@@ -1311,17 +1484,29 @@ const Terminal: Component<{
         // file drag is hovering — set/cleared by the dragover/drop/dragleave
         // listeners in onReady.
         class="w-full h-full overflow-hidden touch-manipulation data-[drop-target]:outline data-[drop-target]:outline-2 data-[drop-target]:-outline-offset-2 data-[drop-target]:outline-sky-400/70"
-        data-terminal-id={props.terminalId}
+        data-terminal-id={terminalId}
         data-visible={props.visible ? "" : undefined}
         data-focused={isFocused() ? "" : undefined}
         data-sub-terminal={props.isSub ? "" : undefined}
         data-font-size={fontSize()}
-        data-renderer={(handle()?.webgl.hasWebgl() ?? false) ? "webgl" : "dom"}
+        // `data-renderer` is the kit's own: it owns `hasWebgl`, and routing
+        // that effect-written fact back through this spread painted the div
+        // twice for one box change.
       />
+      {/* THE LOCK, on the terminal's own BODY — the thin frame that says the
+       *  Conductor is driving this terminal, the card a blocked keystroke
+       *  raises, and the "Hand back" pill while the person has it. Here
+       *  rather than in the tile's title bar (which the phone does not even
+       *  have) because the frame IS the body's edge, and because a card that
+       *  answers typing has to be where the typing went. Nothing is drawn
+       *  for a terminal no work drives, which is every terminal outside a
+       *  waterfall. */}
+      <WorkLock terminal={activeTerminalRef(terminalId)} />
       {/* Join card for a printed loopback URL — only while this terminal owns the
        *  open card. Portal-rendered; lives here so App stays a thin shell. */}
-      <PrintedUrlCardMount terminalId={props.terminalId} />
-    </div>
+      <PrintedUrlCardMount terminalId={terminalId} />
+      <LinkHoverLabel target={linkHover.target()} />
+    </RetainedHost>
   );
 };
 

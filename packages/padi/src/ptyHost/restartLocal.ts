@@ -18,21 +18,27 @@
  *     registry. The daemon (about to be recycled) takes the PTYs with it; this
  *     just clears kolu's side so the canvas goes honestly empty. It fires no
  *     `terminals:dirty`, so it arms no autosave that could race the capture.
- *   - **reattach** — PARK the captured session (W1.R6). A B3.2 restart kills the
- *     daemon, so *nothing survives*: every terminal is one you still want,
- *     restored from the captured session on the now-empty canvas (no live
- *     survivors, no autosave race). `parkSavedSession` seeds a parked registry
- *     entry per saved active record so the restore card shows and
- *     `session.restore` re-spawns them — the same no-survivor parking the cold
- *     boot runs (`ensureLocalEndpoint`'s `onNotAdopted`). Previously a no-op that
- *     left the client to drive restore off the raw saved session; the parked
- *     entries are now the restore idempotency token. (B3.3's adoption is what
- *     fills `reattach` on the SURVIVOR path instead.)
+ *   - **reattach** — RESTORE the captured session, as the person would have by
+ *     pressing Restore. A B3.2 restart kills the daemon, so *nothing survives*,
+ *     and kolu is why every program ended: `restoreAfterOwnRestart` parks the
+ *     saved actives and restores them — in the same tick when this host knows
+ *     what a new terminal gets (the Agents setting pushed, its set landed),
+ *     else the moment it does — each terminal under its
+ *     own id (a parked entry flips to active in place), every resumable agent
+ *     resuming and sleepers coming back dormant. A spawn that fails stays
+ *     parked for the browser's Restore. The Restart kaval button and the
+ *     supervision repair both run this one routine. (B3.3's adoption is what
+ *     fills `reattach` on the SURVIVOR path instead; the cold boot, where no
+ *     kaval was running, still parks for the restore card.)
  *
  * See `docs/atlas/src/content/atlas/pty-daemon.mdx` (B3.2 — supervised restart).
  */
 
 import { isContractSkewError } from "@kolu/surface-daemon-supervisor";
+import {
+  markRosterEstablished,
+  markRosterSettling,
+} from "../attention/fleetGate.ts";
 import {
   type AutosaveFreeze,
   cancelPendingAutosave,
@@ -40,8 +46,9 @@ import {
   unfreezeAutosave,
 } from "../session/autosaveGate.ts";
 import { log } from "../log.ts";
+import type { KavalKillEvidence } from "../kavalObservation.ts";
 import { setSavedSessionFromSnapshot } from "../session/session.ts";
-import { parkSavedSession } from "../terminalEndpoint/reattach.ts";
+import { restoreAfterOwnRestart } from "../session/sessionRestore.ts";
 import { killAllTerminals, snapshotSession } from "../terminals.ts";
 import { Effect } from "effect";
 import { HANDSHAKE_READ_DEADLINE_MS } from "./connect.ts";
@@ -59,9 +66,16 @@ export function restartLocalDaemon(): Effect.Effect<void, unknown> {
     // own steps, in order, and never leaves this expression.
     let freeze: AutosaveFreeze | undefined;
     return restartLocalEndpoint({
-      // Snapshot + persist BEFORE the kill — the session must outlive the daemon.
       capture: Effect.sync(() => {
         log.info({}, "session-trace restart: capture");
+        // THE ROSTER STOPS BEING EVIDENCE HERE. The drain below empties the
+        // registry on purpose and the park re-seeds it; between the two, "that
+        // terminal is not listed" is this recycle's doing, not a terminal that
+        // died. Said on the wire (`padiSurface`'s `roster` cell) so the readers
+        // of an ABSENCE — the Conductor's watch, the client's standing —
+        // withhold instead of guessing, the same way padi's own attention folds
+        // already do (#2376).
+        markRosterSettling();
         // Freeze the autosave for the WHOLE critical section before anything can arm
         // it: the drain below kills the PTYs → they fire `terminals:dirty` → the 500ms
         // autosave would fire in the recycle GAP with an empty registry and no parked
@@ -84,14 +98,13 @@ export function restartLocalDaemon(): Effect.Effect<void, unknown> {
           // that that daemon ACCEPTS and never answers. Unbounded, this step waits
           // forever on a comatose peer and the recycle never reaches the reap
           // ladder that would have fixed it: the repair deadlocks on the fault.
-          // The deadline is the SAME baked constant the handshake read uses, and
-          // for the same reason — a kaval that has not answered one RPC in ten
-          // seconds is not busy, it is wedged — reused rather than re-derived.
+          // The deadline is the SAME baked constant the handshake read uses.
           // Losing the race abandons the WAIT, not the work: the underlying
           // promise settles whenever it settles, and it is moot either way
-          // because `reapHolder`'s SIGTERM→SIGKILL takes the PTYs next. Skipping
-          // the courtesy drain costs a less graceful shell teardown; waiting on it
-          // forever costs the entire repair.
+          // because `reapHolder`'s SIGTERM→SIGKILL takes the PTYs next. The race
+          // is won or lost inside a recycle that is ALREADY decided, so losing it
+          // only costs a less graceful shell teardown; waiting on it forever
+          // costs the entire repair.
           //
           // The deadline is a PROMISE race, not `Effect.timeout`: `killAllTerminals`
           // is a bare promise with no `AbortSignal`, so the effect wrapping it is
@@ -99,6 +112,7 @@ export function restartLocalDaemon(): Effect.Effect<void, unknown> {
           // thing it was meant to give up on. (Observed: the recycle parked on this
           // line for the whole life of a SIGSTOP'd kaval, with `Effect.timeoutOrElse`
           // in place.) Racing the promise abandons the WAIT for real.
+          const drainStartedAt = Date.now();
           const drained = yield* Effect.promise(() =>
             Promise.race([
               killAllTerminals().then(() => true as const),
@@ -111,24 +125,32 @@ export function restartLocalDaemon(): Effect.Effect<void, unknown> {
               }),
             ]),
           );
-          if (!drained) {
+          if (drained) {
+            log.info(
+              { tookMs: Date.now() - drainStartedAt },
+              "session-trace restart: drain (killAll) finished",
+            );
+          } else {
             log.warn(
               { deadlineMs: HANDSHAKE_READ_DEADLINE_MS },
               "session-trace restart: drain (killAll) did not answer within the deadline — the daemon is unserving; proceeding to the recycle, which takes the PTYs anyway",
             );
           }
         }),
-      // B3.2: nothing survives a daemon kill — park the captured session so the
-      // restore card shows and `session.restore` re-spawns it (W1.R6). Same
-      // no-survivor parking the cold boot runs. (B3.3 adopts survivors here.)
+      // B3.2: nothing survives a daemon kill, and kolu killed it — restore the
+      // captured session by itself (park, then restore once this host knows
+      // what a new terminal gets). (B3.3 adopts survivors here.)
       reattach: () =>
         Effect.sync(() => {
-          log.info({}, "session-trace restart: reattach (park)");
-          parkSavedSession();
+          log.info({}, "session-trace restart: reattach (restore)");
+          restoreAfterOwnRestart();
+          // The roster is a complete census again: what is listed now (the
+          // restored terminals, and any still parked) is what this host has.
+          markRosterEstablished();
         }),
     }).pipe(
-      // Park has seeded the parked entries (`hasParkedTerminals()` guards the autosave
-      // from here), OR the restart FAILED before park — either way lift THIS restart's
+      // Restore has re-seeded the registry (a parked entry `hasParkedTerminals()`
+      // guards), OR the restart FAILED before it — either way lift THIS restart's
       // freeze lease (undefined if it failed before `capture` ran) and cancel any
       // drain-armed timer, so a failed restart can't null the captured session after the
       // freeze lifts. Releasing only our own token leaves a concurrent restore's lease
@@ -167,9 +189,14 @@ export type KavalRecycleTrigger =
  */
 export function recycleLocalKaval(
   trigger: KavalRecycleTrigger,
+  evidence?: KavalKillEvidence,
 ): Effect.Effect<void, unknown> {
   return Effect.gen(function* () {
-    log.info({ trigger }, `recycle kaval (${trigger})`);
+    const startedAt = Date.now();
+    log.info(
+      { trigger, ...(evidence === undefined ? {} : { evidence }) },
+      `recycle kaval (${trigger})`,
+    );
     yield* Effect.catch(restartLocalDaemon(), (err) => {
       // A failed restart otherwise surfaces ONLY as a client toast — padi's
       // journal would show the "recycle kaval" start line and then an
@@ -185,5 +212,9 @@ export function recycleLocalKaval(
       );
       return Effect.fail(err);
     });
+    log.info(
+      { trigger, tookMs: Date.now() - startedAt },
+      `recycle kaval (${trigger}) finished`,
+    );
   });
 }

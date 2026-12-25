@@ -1,0 +1,29 @@
+{
+  "index.ts": {
+    "exports": [
+      "CLAUDE",
+      "COMPACTION_OVERRIDES",
+      "compactingAt",
+      "NAME",
+      "REMOTE_SIGNALS",
+      "spelling"
+    ],
+    "members": []
+  },
+  "leg.ts": {
+    "exports": ["CLAUDE", "compactingAt", "spelling"],
+    "members": []
+  },
+  "env.ts": {
+    "exports": ["COMPACTION_OVERRIDES", "REMOTE_SIGNALS"],
+    "members": []
+  },
+  "name.ts": {
+    "exports": ["NAME"],
+    "members": []
+  },
+  "models.ts": {
+    "exports": ["MODELS"],
+    "members": []
+  }
+}

@@ -78,6 +78,7 @@ export {
   isUnspeakableProtocolError,
   type UnspeakableEvidence,
   unspeakableClause,
+  unspeakableVerdict,
   UnspeakablePeerError,
   UnspeakableProtocolError,
 } from "./unspeakable.ts";

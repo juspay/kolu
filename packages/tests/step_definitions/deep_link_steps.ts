@@ -8,6 +8,7 @@
 
 import * as assert from "node:assert";
 import { Then, When } from "@cucumber/cucumber";
+import { pollFor } from "../support/poll.ts";
 import { type KoluWorld, POLL_TIMEOUT } from "../support/world.ts";
 
 /** Expand `{id1}`/`{id2}`/`{sub}` placeholders in a link template to live ids. */
@@ -42,7 +43,7 @@ When(
   },
 );
 
-/** Cold boot — set the hash, then reload so the boot parse (onMount) fires
+/** Cold boot — set the hash, then reload so the boot parse (at settle) fires
  *  against it, re-attaching to the still-live terminals as it settles. */
 When(
   "I open the deep link {string} on a cold boot",
@@ -59,14 +60,22 @@ When(
     await this.page.reload();
     await this.waitForSettled();
     // `waitForSettled` can return after the first terminal paints. A cold boot
-    // is complete only once the route was consumed, every pre-existing terminal
-    // reattached, and the requested one owns focus.
+    // is complete only once the route was consumed, every pre-existing
+    // terminal is MOUNTED, and the requested one owns focus.
+    //
+    // Mounted, not attached: since kolu#2362 a desktop tile holds a live feed
+    // (and so carries `data-visible`) only while it is on screen, so a
+    // restored tile parked off the canvas would never satisfy an
+    // attach-shaped wait. What this step is really waiting for is that the
+    // restored session's terminals exist and the link's target has focus —
+    // and `data-focused` is set on the pane the route landed on, which is the
+    // active tile and therefore attached anyway.
     await this.page.waitForFunction(
       ({ target, ids }) => {
         const terminals = Array.from(
-          document.querySelectorAll("[data-visible][data-terminal-id]"),
+          document.querySelectorAll("[data-terminal-id][data-font-size]"),
         );
-        const attached = new Set(
+        const mounted = new Set(
           terminals
             .map((el) => el.getAttribute("data-terminal-id"))
             .filter((id): id is string => id !== null),
@@ -74,10 +83,11 @@ When(
         return (
           (history.state as { koluRouted?: boolean } | null)?.koluRouted ===
             true &&
-          ids.every((id) => attached.has(id)) &&
+          ids.every((id) => mounted.has(id)) &&
           terminals.some(
             (el) =>
               el.getAttribute("data-terminal-id") === target &&
+              el.hasAttribute("data-visible") &&
               el.hasAttribute("data-focused"),
           )
         );
@@ -85,6 +95,61 @@ When(
       { target: targetId, ids: expectedIds },
       { timeout: POLL_TIMEOUT },
     );
+  },
+);
+
+/** A FRESH OPEN at a link — what a new browser tab opened on a shared link
+ *  sees: nothing in this tab's `sessionStorage` (so no remembered chrome tab
+ *  or host), the link in the address bar, and a cold boot. The terminals the
+ *  scenario created are still live on the server, as they would be. */
+When(
+  "I open the deep link {string} as a fresh open",
+  async function (this: KoluWorld, template: string) {
+    const hash = expandDeepLink(this, template);
+    await this.page.evaluate((h) => {
+      sessionStorage.clear();
+      history.replaceState(null, "", h);
+    }, hash);
+    await this.page.reload();
+    await this.waitForSettled();
+  },
+);
+
+/** The terminal a person is looking at: the one terminal screen on screen.
+ *  Read from the panes' own geometry, so a tile mounted but off screen or
+ *  under a covering layer does not count. */
+Then(
+  "the terminal on screen should be {string}",
+  async function (this: KoluWorld, template: string) {
+    const expected = expandDeepLink(this, template);
+    await pollFor({
+      observe: () =>
+        this.page.evaluate(() => {
+          const onScreen: string[] = [];
+          for (const el of document.querySelectorAll<HTMLElement>(
+            "[data-visible][data-terminal-id]:not([data-sub-terminal])",
+          )) {
+            const r = el.getBoundingClientRect();
+            const shown =
+              r.width > 0 &&
+              r.height > 0 &&
+              r.right > 0 &&
+              r.bottom > 0 &&
+              r.left < window.innerWidth &&
+              r.top < window.innerHeight &&
+              el.checkVisibility();
+            const id = el.getAttribute("data-terminal-id");
+            if (shown && id) onScreen.push(id);
+          }
+          return onScreen;
+        }),
+      isDone: (ids) => ids.length === 1 && ids[0] === expected,
+      onTimeout: (last, ms) =>
+        new Error(
+          `after ${ms}ms the terminals on screen are ${JSON.stringify(last)}, not ["${expected}"]`,
+        ),
+      timeoutMs: POLL_TIMEOUT,
+    });
   },
 );
 
@@ -107,6 +172,19 @@ Then(
     const expected = expandDeepLink(this, template);
     const actual = await this.page.evaluate(() => window.location.hash);
     assert.strictEqual(actual, expected);
+  },
+);
+
+/** A toast has timed out and left the screen, so a later toast with the same
+ *  text can only be a new one. */
+Then(
+  "the toast {string} should go away",
+  async function (this: KoluWorld, text: string) {
+    await this.page
+      .locator("[data-sonner-toaster] li")
+      .filter({ hasText: text })
+      .first()
+      .waitFor({ state: "hidden", timeout: POLL_TIMEOUT });
   },
 );
 

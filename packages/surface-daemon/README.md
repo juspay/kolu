@@ -4,7 +4,11 @@ The **durable-daemon spine** — the daemon *binary* half every long-lived proce
 that owns a unix socket and serves a typed [`@kolu/surface`](../surface) repeats.
 **Serve it**: a pid-gated single-instance entry with a `gate → serve → teardown`
 skeleton (`daemonMain`), a lifetime policy, and a bin half (`daemonProcessMain`)
-that owns the process exit. **Front it** over ssh-stdio so a
+that owns the process exit. **Tie it to a run**: `runTieFromEnv` reads the run a
+process was started for (`KOLU_DAEMON_BIND_PID`) as a pid AND a start instant,
+and pins that identity for everything the process starts, so a test, dev or
+evidence run's processes end with it and a reused pid never passes for the run
+— kolu's web server honours the same tie. **Front it** over ssh-stdio so a
 remote session outlives the link (`frontDaemonOverStdio`). **Collect after it**:
 `reapStaleDaemonHomes` removes an app's runtime homes whose gate file proves
 their owner is gone, under the regimes you pass it — `daemonSweepRegimes()` is
@@ -64,5 +68,6 @@ Part of the kolu monorepo — `"@kolu/surface-daemon": "workspace:*"`.
 - How-to — [Bake an identity](https://kolu.dev/surface/bake-an-identity)
 - Nix — the `nix/` recipes (`mkDaemonIdentity`, `mkWorkspaceClosure`, `mkProvenAgentSource`): [Bake an identity](https://kolu.dev/surface/bake-an-identity#2-derive-the-fileset--dont-list-it)
 - Nix — `mkProvenAgentSource`'s required `closureIndex` (`{ repo, branch }` or `null`): where the binder's builds are published content-addressed, baked into `binary-cache.json` — [Publish your daemon content-addressed](https://kolu.dev/surface/publish-content-addressed)
+- Nix — `mkProvenAgentSource`'s optional `pusher` (`{ kind = "attic"; }`, `{ kind = "odu"; }`, or `null`): how that cache is pushed, emitted into the same declaration — [Publish your daemon content-addressed](https://kolu.dev/surface/publish-content-addressed#how-the-cache-is-pushed)
 - Reference — [@kolu/surface-daemon](https://kolu.dev/surface/ref-surface-daemon) · [Daemon invariants](https://kolu.dev/surface/surface-daemon-invariants)
 - Explanation — [The daemon spine](https://kolu.dev/surface/the-daemon-spine)

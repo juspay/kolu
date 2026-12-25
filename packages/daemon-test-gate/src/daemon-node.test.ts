@@ -26,10 +26,6 @@ const REPO_ROOT = join(
 );
 const CI = readFileSync(join(REPO_ROOT, "ci", "mod.just"), "utf8");
 const ROOT = readFileSync(join(REPO_ROOT, "justfile"), "utf8");
-const DEV_SMOKE = readFileSync(
-  join(REPO_ROOT, "packages", "tests", "devSmoke.ts"),
-  "utf8",
-);
 
 function recipeBody(source: string, recipe: string): string {
   const lines = source.split("\n");
@@ -156,7 +152,7 @@ test("e2e `test` keeps the janitor on EXIT after the suite-lock acquire (#2178)"
 
 test("e2e `test` assigns lock= only after mkdir owns the suite lock", () => {
   // cleanup() rms `$lock` whenever it is non-empty. Assigning the suite
-  // path before mkdir succeeds means a waiter killed on `sleep 15` deletes
+  // path before mkdir succeeds means a waiter killed while sleeping deletes
   // a live peer's lock. The wait loop must use a different name; `lock=`
   // of the path is allowed only after mkdir.
   const body = recipeBody(ROOT, "test");
@@ -179,7 +175,7 @@ test("e2e `test` assigns lock= only after mkdir owns the suite lock", () => {
 
 test("create sites import the janitor's leftover prefixes (#2178)", () => {
   const dial = readFileSync(
-    join(REPO_ROOT, "packages", "padi", "src", "dial.test.ts"),
+    join(REPO_ROOT, "packages", "padi", "src", "dial.testlib.ts"),
     "utf8",
   );
   expect(
@@ -221,11 +217,4 @@ test("the shipped janitor recipe drives ciReap.cli.ts", () => {
     body,
     "`_reap-ci-run` must pin the runtime root so nix develop cannot retarget TMPDIR",
   ).toContain("KOLU_CI_REAP_ROOT");
-});
-
-test("the dev smoke binds its detached daemon tree to the smoke process", () => {
-  expect(
-    DEV_SMOKE,
-    "`dev-smoke` must not leave its detached padi/kaval tree alive after CI",
-  ).toContain("KOLU_DAEMON_BIND_PID: String(process.pid)");
 });

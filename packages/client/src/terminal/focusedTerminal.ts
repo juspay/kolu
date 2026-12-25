@@ -2,8 +2,10 @@ import type { TerminalId } from "kolu-common/surface";
 import { match } from "ts-pattern";
 import { containingTileOf, type ParentEdge } from "./terminalTree";
 
-/** The one written focus value. `tileHint` bridges only the interval before a
- *  newly-created terminal's retained metadata arrives. */
+/** The one written focus value. `tileHint` is the tile the landing lands IN —
+ *  its containing tile, stated by every writer. It answers for the tile while
+ *  a newly-created terminal's retained metadata has not arrived, and it is the
+ *  tile a landing's visit is recorded against (`createViewState.writeFocus`). */
 export interface TerminalFocus {
   id: TerminalId;
   tileHint: TerminalId;
@@ -25,9 +27,10 @@ export type LivePlacement =
   | { kind: "top-level" }
   | { kind: "split"; parentId: TerminalId };
 
-/** Parent-edge adapter over a placement lookup — the walk used by
- *  `activeTileOf` so nested splits resolve to the root canvas tile. */
-function parentEdgeFromPlacement(
+/** Parent-edge adapter over a placement lookup — the walk `activeTileOf` uses
+ *  so nested splits resolve to the root canvas tile, and the one the host view
+ *  state groups a tile's panes by. */
+export function parentEdgeFromPlacement(
   placementOf: (id: TerminalId) => LivePlacement,
 ): ParentEdge {
   return (id) => {

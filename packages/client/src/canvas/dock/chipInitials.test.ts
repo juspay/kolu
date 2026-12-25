@@ -26,6 +26,7 @@ function meta(intent?: string): TerminalMetadata {
     agent: null,
     foreground: null,
     ports: { status: "unknown" },
+    program: null,
     lastActivityAt: 0,
     promptedAt: null,
     intent,

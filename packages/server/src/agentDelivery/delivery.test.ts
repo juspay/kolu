@@ -7,12 +7,17 @@
  * lock, build or ship fails that host in words naming it; what Settings is
  * told of each profile (`onResolution`); that upstream's index and each lock
  * are read ONCE per run (and reused within a schedule period for a host's
- * connect, afresh for the user's check and the schedule); that a build is
- * remembered by revision, tree and system; that a stack change is its own
- * delivery, the outdated run ending superseded; and that a re-check keeps the
- * answers Settings already has.
+ * connect, afresh for the user's check and the schedule); that a build made
+ * here is remembered by revision, tree and system, while one made in a HOST's
+ * store — where a profile for another system than this machine's must be
+ * built — is asked of that host again on every delivery, since its store can
+ * collect it; that `ship` is told which seat a profile was built in; that a
+ * stack change is its own delivery, the outdated run ending superseded; and
+ * that a re-check keeps the answers Settings already has.
  */
 
+import assert from "node:assert";
+import { FAILURE_DETAIL_LINES, failureWords } from "@kolu/agent-distro/failure";
 import { referencesOf } from "@kolu/agent-distro/landing";
 import type {
   AgentDistroSetting,
@@ -66,29 +71,39 @@ const LOCKED_REV = "a".repeat(40);
 function fakeOps(
   opts: {
     systems?: Record<string, string>;
-    result?: () => Awaited<ReturnType<DeliveryOps["pull"]>>;
+    result?: (
+      onProgress: (line: string) => void,
+    ) => Awaited<ReturnType<DeliveryOps["pull"]>>;
     published?: (system: string) => PublishedClosure | Error | undefined;
     lock?: (reference: string) => LockedProfile | Error | undefined;
     build?: (args: {
       rev: string;
       locked: LockedProfile;
       hostSystem: string;
+      host?: { ssh: string; label: string };
     }) => BuiltProfile | Error | undefined;
     ship?: (args: {
       ssh: string;
       reference: string;
       path: string;
+      onProgress: (line: string) => void;
     }) => Awaited<ReturnType<DeliveryOps["ship"]>> | undefined;
   } = {},
 ) {
   const reads: string[] = [];
   const locks: string[] = [];
-  const builds: { rev: string; tree: string; hostSystem: string }[] = [];
+  const builds: {
+    rev: string;
+    tree: string;
+    hostSystem: string;
+    host: { ssh: string; label: string } | undefined;
+  }[] = [];
   const shipped: {
     ssh: string;
     system: string;
     reference: string;
     path: string;
+    hostBuilt: boolean;
   }[] = [];
   const pulled: { ssh: string; system: string; storePath: string }[] = [];
   /** Every step in the order it was asked, as `op:subject`. */
@@ -122,6 +137,7 @@ function fakeOps(
         rev: args.rev,
         tree: args.locked.tree,
         hostSystem: args.hostSystem,
+        host: args.host,
       });
       const answer = opts.build?.(args);
       if (answer instanceof Error) throw answer;
@@ -134,11 +150,17 @@ function fakeOps(
         }
       );
     },
-    ship: async ({ ssh, hostNix, reference, path }) => {
-      shipped.push({ ssh, system: hostNix.system, reference, path });
+    ship: async ({ ssh, hostNix, reference, path, hostBuilt, onProgress }) => {
+      shipped.push({
+        ssh,
+        system: hostNix.system,
+        reference,
+        path,
+        hostBuilt,
+      });
       steps.push(`ship:${ssh}:${reference}`);
       return (
-        opts.ship?.({ ssh, reference, path }) ?? {
+        opts.ship?.({ ssh, reference, path, onProgress }) ?? {
           ok: true,
           path: `${path}-on-${ssh}`,
         }
@@ -146,12 +168,12 @@ function fakeOps(
     },
     // Which form a host runs is the ops' call (`closureRoute`,
     // `@kolu/surface-remote`); this fake lands `ca`.
-    pull: async ({ ssh, hostNix, published }) => {
+    pull: async ({ ssh, hostNix, published, onProgress }) => {
       const storePath = published.ca ?? published.ia;
       pulled.push({ ssh, system: hostNix.system, storePath });
       steps.push(`pull:${ssh}`);
       if (gate !== undefined) await gate;
-      return opts.result?.() ?? { ok: true, bundle: storePath };
+      return opts.result?.(onProgress) ?? { ok: true, bundle: storePath };
     },
   };
   return {
@@ -306,6 +328,53 @@ describe("createAgentDelivery — the package", () => {
     });
   });
 
+  it("a pull that fails with a bare reason carries what the delivery narrated under it", async () => {
+    const nix = fakeOps({
+      result: (onProgress) => {
+        onProgress("copying path '/nix/store/aaa-agent-distro' to 'ssh://box'");
+        onProgress("error: cannot add path: disk full");
+        return { ok: false, message: "box: exited with code 1" };
+      },
+    });
+    const box = fakeHost("remote:box", "box");
+    const { delivery } = setup({ ops: nix.ops, hosts: [box.host] });
+    expect(await delivery.run({ trigger: "user" })).toEqual(["failed"]);
+    expect(box.reports.at(-1)).toEqual({
+      kind: "failed",
+      profiles: [],
+      message: [
+        "box: exited with code 1",
+        "copying path '/nix/store/aaa-agent-distro' to 'ssh://box'",
+        "error: cannot add path: disk full",
+      ].join("\n"),
+    });
+  });
+
+  it("a long narration arrives as its last lines, counting the rest", async () => {
+    const total = FAILURE_DETAIL_LINES + 25;
+    const nix = fakeOps({
+      result: (onProgress) => {
+        for (let i = 0; i < total; i++) onProgress(`copying path ${i}`);
+        return { ok: false, message: "box: exited with code 1" };
+      },
+    });
+    const box = fakeHost("remote:box", "box");
+    const { delivery } = setup({ ops: nix.ops, hosts: [box.host] });
+    expect(await delivery.run({ trigger: "user" })).toEqual(["failed"]);
+    const last = box.reports.at(-1);
+    assert(last?.kind === "failed");
+    expect(failureWords(last.message)).toEqual({
+      headline: "box: exited with code 1",
+      detail: [
+        "… 25 earlier lines not shown",
+        ...Array.from(
+          { length: FAILURE_DETAIL_LINES },
+          (_, i) => `copying path ${i + 25}`,
+        ),
+      ],
+    });
+  });
+
   it("a failure is not remembered: a reconnect delivers again", async () => {
     let fail = true;
     const nix = fakeOps({
@@ -393,16 +462,19 @@ describe("createAgentDelivery — the profiles", () => {
     });
     expect(await delivery.run({ trigger: "user" })).toEqual(["landed"]);
     // Each profile is built for the host's system with agent-distro at the
-    // revision the host's package was published at.
+    // revision the host's package was published at — in the box's own store,
+    // this machine's Nix being no aarch64-linux machine.
     expect(nix.builds).toContainEqual({
       rev: REV,
       tree: treeOf(JUSPAY),
       hostSystem: "aarch64-linux",
+      host: { ssh: "box", label: "box" },
     });
     expect(nix.builds).toContainEqual({
       rev: REV,
       tree: MINE,
       hostSystem: "aarch64-linux",
+      host: { ssh: "box", label: "box" },
     });
     // Shipped in stack order, every one before the package is pulled.
     expect(nix.steps).toEqual([
@@ -475,6 +547,89 @@ describe("createAgentDelivery — the profiles", () => {
     ).toHaveLength(2);
   });
 
+  it("a profile for another system is built in that host's own store — each such host builds its own, and a profile for this machine's system is still built here once", async () => {
+    const nix = fakeOps({
+      systems: {
+        box: "x86_64-linux",
+        mac: "aarch64-darwin",
+        imac: "aarch64-darwin",
+      },
+    });
+    const hosts = [
+      fakeHost("remote:box", "box"),
+      fakeHost("remote:mac", "mac"),
+      fakeHost("remote:imac", "imac"),
+    ];
+    const { delivery } = setup({
+      ops: nix.ops,
+      hosts: hosts.map((h) => h.host),
+      stack: () => [JUSPAY],
+    });
+    expect(await delivery.run({ trigger: "user" })).toEqual([
+      "landed",
+      "landed",
+      "landed",
+    ]);
+    // A host of this machine's system takes the build made here: one build,
+    // shared with Settings' own answer.
+    expect(nix.builds.filter((b) => b.hostSystem === "x86_64-linux")).toEqual([
+      {
+        rev: REV,
+        tree: treeOf(JUSPAY),
+        hostSystem: "x86_64-linux",
+        host: undefined,
+      },
+    ]);
+    // Neither Mac can take a build from anywhere but itself — a profile's
+    // packages are built by the machine that runs them — so each names the
+    // host whose store the build belongs in, and they share nothing.
+    const macs = nix.builds.filter((b) => b.hostSystem === "aarch64-darwin");
+    expect(macs.map((b) => b.host)).toEqual(
+      expect.arrayContaining([
+        { ssh: "mac", label: "mac" },
+        { ssh: "imac", label: "imac" },
+      ]),
+    );
+    expect(macs).toHaveLength(2);
+    // `ship` is told which seat built each profile — a host-built path is only
+    // ever in that host's store, and its failure must name the host, never
+    // this machine.
+    expect(
+      nix.shipped.map((s) => ({ ssh: s.ssh, hostBuilt: s.hostBuilt })),
+    ).toEqual([
+      { ssh: "box", hostBuilt: false },
+      { ssh: "mac", hostBuilt: true },
+      { ssh: "imac", hostBuilt: true },
+    ]);
+  });
+
+  it("a host of another system is asked to build again on every delivery — its store can collect the profile", async () => {
+    const nix = fakeOps({ systems: { mac: "aarch64-darwin" } });
+    const mac = fakeHost("remote:mac", "mac");
+    let now = at("2026-10-08T09:00:00Z");
+    const { delivery } = setup({
+      ops: nix.ops,
+      hosts: [mac.host],
+      stack: () => [JUSPAY],
+      now: () => now,
+    });
+    await delivery.run({ trigger: "connect" });
+    // A reconnect in the same period: a same-system host reuses its build, but
+    // this profile's path lives in a store kolu does not own — remembering it
+    // would hand `ship` a path this machine has no copy of, and the next
+    // delivery's promise to build it there again would be untrue.
+    now = at("2026-10-08T13:00:00Z");
+    expect(await delivery.run({ trigger: "connect" })).toEqual(["landed"]);
+    expect(
+      nix.builds.filter((b) => b.hostSystem === "aarch64-darwin"),
+    ).toHaveLength(2);
+    // This machine's own build, for Settings' answer, is still asked once.
+    expect(
+      nix.builds.filter((b) => b.hostSystem === "x86_64-linux"),
+    ).toHaveLength(1);
+    expect(nix.shipped.map((s) => s.hostBuilt)).toEqual([true, true]);
+  });
+
   it("a profile that will not build fails that host, naming the reference — and nothing past it ships, nor is the package pulled", async () => {
     const BAD = "github:me/broken";
     const nix = fakeOps({
@@ -509,6 +664,34 @@ describe("createAgentDelivery — the profiles", () => {
     expect(last[1]?.resolution).toEqual({
       kind: "failed",
       message: `cannot build ${BAD} for x86_64-linux: error: attribute 'x' missing`,
+    });
+  });
+
+  it("a profile failure that brings its own evidence is reported as it is — nothing the delivery narrated is added", async () => {
+    const BAD = "github:me/broken";
+    const built = `cannot build ${BAD} for x86_64-linux: error: 1 dependencies failed\nerror: builder for '/nix/store/a.drv' failed\n       > exit 1`;
+    const nix = fakeOps({
+      build: ({ locked }) =>
+        locked.reference === BAD ? new Error(built) : undefined,
+      // The profile before it ships, narrating as it goes.
+      ship: ({ onProgress }) => {
+        onProgress(
+          "copying path '/nix/store/jjj-profile-skills' to 'ssh://box'",
+        );
+        return undefined;
+      },
+    });
+    const box = fakeHost("remote:box", "box");
+    const { delivery } = setup({
+      ops: nix.ops,
+      hosts: [box.host],
+      stack: () => [JUSPAY, BAD],
+    });
+    expect(await delivery.run({ trigger: "user" })).toEqual(["failed"]);
+    expect(box.reports.at(-1)).toEqual({
+      kind: "failed",
+      profiles: [JUSPAY, BAD],
+      message: `the ${BAD} profile: ${built}`,
     });
   });
 

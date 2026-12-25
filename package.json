@@ -3,25 +3,25 @@
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "scripts": {
-    "typecheck": "pnpm -r --filter=!osfacts-client --filter=!@odu/* --filter=!@juspay/* typecheck",
-    "test:unit": "pnpm -r --filter=!osfacts-client --filter=!@odu/* --filter=!@juspay/* test:unit",
+    "typecheck": "pnpm -r --filter=!osfacts-client --filter=!@odu/* --filter=!@juspay/* --filter=!@corvu-next/* typecheck",
+    "test:unit": "pnpm -r --filter=!osfacts-client --filter=!@odu/* --filter=!@juspay/* --filter=!@corvu-next/* test:unit",
     "postinstall": "chmod +x node_modules/.pnpm/node-pty@*/node_modules/node-pty/prebuilds/darwin-*/spawn-helper 2>/dev/null || true"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
-    "vitest": "^5.0.3"
+    "vitest": "^5.1.1"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
       "@parcel/watcher",
       "esbuild",
-      "node-pty"
+      "node-pty@https://codeload.github.com/juspay/node-pty/tar.gz/999e2bdae2aeed45008bd34d8e886258f34eae8d"
     ],
     "overrides": {
-      "effect": "4.0.0",
-      "@effect/platform-node": "4.0.0",
-      "@effect/platform-browser": "4.0.0",
-      "@effect/vitest": "4.0.0",
+      "effect": "4.1.5",
+      "@effect/platform-node": "4.1.5",
+      "@effect/platform-browser": "4.1.5",
+      "@effect/vitest": "4.1.5",
       "@babel/core": "^7.29.6",
       "esbuild": "^0.28.1",
       "serialize-javascript": "^7.0.3",
@@ -29,29 +29,35 @@
       "yaml": "^2.8.3",
       "defu": "^6.1.5",
       "postcss": "^8.5.23",
-      "fast-uri": "3.1.8",
-      "ip-address": "10.7.3",
+      "fast-uri": "3.1.9",
+      "ip-address": "10.7.5",
       "shell-quote": "^1.11.0",
-      "qs": "^6.16.0",
-      "body-parser": "^2.3.0",
+      "qs": "^6.16.1",
+      "body-parser": "^2.4.0",
       "brace-expansion": "^5.0.12",
-      "dompurify": "^3.4.16",
+      "dompurify": "^3.5.0",
       "hono": "^4.13.7",
       "nanoid": "^3.3.18",
-      "seroval": "^1.5.3",
-      "seroval-plugins": "^1.5.3",
+      "seroval": "^1.8.0",
+      "seroval-plugins": "^1.8.0",
       "browserslist": "^4.28.7",
       "baseline-browser-mapping": "^2.11.0",
       "source-map-js": "^1.2.2",
-      "undici": "^8.10.2",
+      "undici": "^8.12.2",
+      "zod": "^4.6.6",
+      "vite": "^8.1.6",
       "fast-copy": "^4.1.0",
       "proxy-addr": "^2.0.8",
-      "osfacts-client>vitest": "^4.1.11",
-      "@modelcontextprotocol/sdk": "^1.31.0",
-      "@modelcontextprotocol/sdk>@hono/node-server": "^2.0.10",
+      "ws": "^8.23.0",
+      "osfacts-client>vitest": "^5.1.1",
+      "@modelcontextprotocol/sdk": "^1.32.2",
+      "@modelcontextprotocol/sdk>@hono/node-server": "^2.1.3",
+      "@cucumber/cucumber>glob": "^14.0.6",
+      "@cucumber/cucumber>semver": "^7.8.6",
       "@anthropic-ai/sdk": "^0.91.1",
-      "@xterm/xterm": "6.1.0-beta.302",
-      "@xterm/addon-webgl": "0.20.0-beta.298"
+      "@xterm/xterm": "6.1.0-beta.339",
+      "@xterm/addon-webgl": "0.20.0-beta.332",
+      "@xterm/headless": "6.1.0-beta.337"
     }
   }
 }

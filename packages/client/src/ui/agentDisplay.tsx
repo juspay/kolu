@@ -7,11 +7,11 @@
 
 import {
   type AgentMark,
-  agentKindFromCommand,
   agentVocab,
+  isAgentKind,
   mapAgentVocabs,
 } from "kolu-agents/vocab";
-import type { AgentInfo } from "kolu-common/surface";
+import type { AgentInfo, TaskProgress } from "kolu-common/surface";
 import type { Component } from "solid-js";
 import { MarkIcon } from "./Icons";
 
@@ -29,7 +29,7 @@ export function agentMark(kind: AgentInfo["kind"]): AgentMark {
 
 /** Stable per-kind icon components for the command palette, which carries an
  *  `icon: Component`. Built ONCE — a fresh component per call would make
- *  `<Dynamic>` tear down and recreate the SVG on every re-render. */
+ *  `dynamic()` tear down and recreate the SVG on every re-render. */
 const AGENT_ICONS: Record<
   AgentInfo["kind"],
   Component<{ class?: string }>
@@ -64,18 +64,49 @@ const tokenFormat = new Intl.NumberFormat("en", {
 export const formatContextTokens = (tokens: number): string =>
   tokenFormat.format(tokens);
 
+/** AN AGENT'S TASK PROGRESS as the fraction every surface prints — `"7/12"`.
+ *
+ *  ONE spelling, because there are four places that print it (the tile's meta
+ *  line, its compact twin, the Inspector's status card and the Conductor's
+ *  status line) and `${completed}/${total}` is small enough that each of them
+ *  would have written its own. A separator or a zero-total rule reconsidered
+ *  in one of them is then a readout that disagrees with itself across one
+ *  window, which is the whole reason the display strings live in this module
+ *  rather than at their render sites. */
+export const formatTaskProgress = (progress: TaskProgress): string =>
+  `${progress.completed}/${progress.total}`;
+
+/** The same fraction as the SENTENCE a tooltip says, for the sites that draw
+ *  the number bare — a bar, or a word-less chip, means nothing until something
+ *  says what it counts. */
+export const taskProgressTitle = (progress: TaskProgress): string =>
+  `${formatTaskProgress(progress)} tasks completed`;
+
 /** Semantic bucket per state — THE shared "which color family" fact, so the
  *  compact header cluster (AgentIndicator) and the Inspector's status card
  *  paint the same state the same way. `alert-linger` is post-turn `waiting`:
  *  needs-you violet at reduced strength (same distinction the dock StatePip
- *  draws), vs full-strength `alert` for a genuine `awaiting_user` block. */
-export type AgentStateTone = "busy" | "alert" | "alert-linger";
+ *  draws), vs full-strength `alert` for a genuine `awaiting_user` block —
+ *  and `quiet` is the muted family for an agent that is merely PRESENT
+ *  (`starting` / `fresh`), which no surface may paint as activity. A
+ *  `prompted` agent is not merely present: it was given work, so it is busy. */
+export type AgentStateTone = "busy" | "alert" | "alert-linger" | "quiet";
 export const stateTones: Record<AgentInfo["state"], AgentStateTone> = {
   thinking: "busy",
   tool_use: "busy",
   waiting: "alert-linger",
   awaiting_user: "alert",
   running_background: "busy",
+  // THE TWO PRE-SESSION STATES ARE QUIET. An agent that is still coming up,
+  // or is up and has never been prompted, is news to nobody: it has made no
+  // claim on a person's attention, so it must not borrow the working rust or
+  // the needs-you violet. `quiet` is the same muted family the "no agent" dot
+  // uses — the agent's own mark and its word ("Starting" / "Ready") are what
+  // say it is there.
+  starting: "quiet",
+  fresh: "quiet",
+  // Submitted to and not yet heard from: at work, as far as anybody can tell.
+  prompted: "busy",
 };
 
 /** Claude-Code's dynamic-workflow fan-out info, or null. Narrows the
@@ -94,14 +125,12 @@ export function agentWorkflow(agent: AgentInfo | null | undefined) {
     : null;
 }
 
-/** Resolve the icon for a raw agent command string (e.g. `"claude --model
- *  sonnet"`). Returns `undefined` for detection-only agents that have no
- *  `AgentInfo` discriminator (aider/goose/gemini/cursor-agent) and for
- *  unknown commands. Bridges the basename axis to the per-kind marks; the
- *  component is a STABLE per-kind reference (see `AGENT_ICONS`). */
-export function iconForCommand(
-  command: string,
+/** Resolve the icon for an agent KIND (e.g. `"claude-code"`). Returns `undefined`
+ *  for a kind this build no longer knows — a stale recent-agents row renders no
+ *  icon rather than a guess. The component is a STABLE per-kind reference (see
+ *  `AGENT_ICONS`). */
+export function iconForKind(
+  kind: string,
 ): Component<{ class?: string }> | undefined {
-  const kind = agentKindFromCommand(command);
-  return kind === null ? undefined : AGENT_ICONS[kind];
+  return isAgentKind(kind) ? AGENT_ICONS[kind] : undefined;
 }
