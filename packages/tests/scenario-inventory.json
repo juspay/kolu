@@ -14968,6 +14968,18 @@
       "exampleRows": [],
       "executions": 1,
       "firstSeenSha": "3b80b60a48ce33cd2027448899998bddbb7a8cd3"
+    },
+    {
+      "revisionId": "revision-7800c9fc79bf3612d361",
+      "scenarioKey": "scenario-743979aa4c61f4cb4260",
+      "feature": "features/conductor-reader.feature",
+      "scenario": "A form taller than the reader still leaves the plan readable",
+      "kind": "scenario",
+      "tags": [],
+      "bodyHash": "572dc7d86fd32e44be12730a819dfb071a8ca19496b1ea6f703fcc08516044d2",
+      "exampleRows": [],
+      "executions": 1,
+      "firstSeenSha": "fb215aafddaa67051c64f2ab95741f6d8dbdbfdc"
     }
   ]
 }
