@@ -34,6 +34,8 @@ export function canvasTransformCSS(
  *  draggable's `transform` in screen-space pixels).
  *
  *  Snap the composed translation to device pixels to prevent hairline seams.
+ *  `CanvasTile` passes the watched `devicePixelRatio` signal as `dpr`, so a
+ *  browser-zoom or screen change re-snaps every tile.
  *  At zoom ≠ 100%, CSS scale can still introduce fractional interior positions
  *  that translate rounding cannot fix — accepted, since tiles are read at 100%. */
 export function tileTransformCSS(
